@@ -21,6 +21,7 @@ import {loginOAuth} from './subscriptions/login';
 import {chooseGatewayModel, loginWizard} from './auth-wizard';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup, type Application} from './bootstrap/startup';
+import {permissionFlagsToCliArgs} from './bootstrap/commands';
 import {ChatInput, ask, readSecretStdin, secretInput} from './input';
 import {execCli, redactJsonValue} from './exec';
 import {mcpCli, MCP_HELP} from './mcp-cli';
@@ -243,13 +244,7 @@ async function runTuiWithBackgroundMcp(
 }
 
 function permissionCliArgs(options: Options): string[] {
-  const args: string[] = [];
-  const mode = str(options, 'permission-mode');
-  if (mode) args.push('--permission-mode', mode);
-  if (options['dangerously-skip-permissions'] === true) args.push('--dangerously-skip-permissions');
-  for (const rule of list(options, 'allowedTools')) args.push('--allowedTools', rule);
-  for (const rule of list(options, 'disallowedTools')) args.push('--disallowedTools', rule);
-  return args;
+  return permissionFlagsToCliArgs(resolvePermissionFlags(options));
 }
 
 /**
