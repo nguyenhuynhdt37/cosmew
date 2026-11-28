@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {CosmewError, ProviderBillingError} from '@cosmew/contracts';
 import {
-  FUTRYN_CLIENT_SURFACE,
+  COSMEW_CLIENT_SURFACE,
   FutrynClient,
   McpManagementError,
   REMOTE_IPC_PROTOCOL_VERSION,
@@ -19,7 +19,7 @@ import {
   type RemoteClientTransport,
 } from '@cosmew/sdk';
 
-function extractPublicFutrynClientMembers(): string[] {
+function extractPublicCosmewClientMembers(): string[] {
   const src = readFileSync(resolve('packages/sdk/src/client.ts'), 'utf8');
   const lines = src.split('\n');
   const start = lines.findIndex(line => line.startsWith('export class FutrynClient'));
@@ -37,11 +37,11 @@ function extractPublicFutrynClientMembers(): string[] {
 }
 
 describe('Remote SDK surface classification & wire protocol', () => {
-  test('every public FutrynClient member is classified in FUTRYN_CLIENT_SURFACE', () => {
-    const publicMembers = extractPublicFutrynClientMembers();
-    const classified = Object.keys(FUTRYN_CLIENT_SURFACE);
+  test('every public FutrynClient member is classified in COSMEW_CLIENT_SURFACE', () => {
+    const publicMembers = extractPublicCosmewClientMembers();
+    const classified = Object.keys(COSMEW_CLIENT_SURFACE);
 
-    const missing = publicMembers.filter(name => !Object.hasOwn(FUTRYN_CLIENT_SURFACE, name));
+    const missing = publicMembers.filter(name => !Object.hasOwn(COSMEW_CLIENT_SURFACE, name));
     const extra = classified.filter(name => !publicMembers.includes(name));
 
     expect(missing).toEqual([]);
@@ -96,7 +96,7 @@ describe('Remote SDK surface classification & wire protocol', () => {
     const client = await RemoteCosmewClient.connect(transport);
     try {
       for (const method of UNSUPPORTED_REMOTE_METHODS) {
-        const entry = FUTRYN_CLIENT_SURFACE[method];
+        const entry = COSMEW_CLIENT_SURFACE[method];
         expect(entry.asyncAlternative).toBeTruthy();
         let caught: unknown;
         try {

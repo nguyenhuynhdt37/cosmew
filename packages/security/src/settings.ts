@@ -484,8 +484,8 @@ export function sandboxPathGlobs(
   workspace: string,
   home: string,
 ): string[] {
-  const workspaces = canonicalVariants(workspace);
-  const homes = canonicalVariants(home);
+  let workspaces: string[] | undefined;
+  let homes: string[] | undefined;
   const out = new Set<string>();
   for (const rule of rules) {
     const match = /^(Read|Edit)\((.+)\)$/.exec(rule);
@@ -495,11 +495,14 @@ export function sandboxPathGlobs(
       out.add(normalizeAbsoluteGlob(pattern.slice(1)));
     } else if (pattern === '~' || pattern.startsWith('~/')) {
       const tail = pattern.slice(1);
+      homes ??= canonicalVariants(home);
       for (const h of homes) out.add(normalizeAbsoluteGlob(h + tail));
     } else if (pattern.startsWith('/')) {
+      workspaces ??= canonicalVariants(workspace);
       for (const ws of workspaces) out.add(normalizeAbsoluteGlob(ws + pattern));
     } else {
       const rel = pattern.replace(/^\.\//, '');
+      workspaces ??= canonicalVariants(workspace);
       for (const ws of workspaces) out.add(normalizeAbsoluteGlob(ws + '/' + rel));
     }
   }

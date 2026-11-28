@@ -15,7 +15,7 @@ export interface RemoteSurfaceEntry {
   readonly note: string;
 }
 
-export type FutrynClientMethodName = keyof FutrynClient;
+export type CosmewClientMethodName = keyof FutrynClient;
 
 const rpc = (note: string, mutatesState = false): RemoteSurfaceEntry => ({
   category: 'rpc',
@@ -73,7 +73,7 @@ const unsupportedRead = (method: string, note: string, asyncAlternative?: string
  * Adding a new public member to `FutrynClient` without adding it here fails
  * both `bun run typecheck` and the remote surface completeness test.
  */
-export const FUTRYN_CLIENT_SURFACE: Record<FutrynClientMethodName, RemoteSurfaceEntry> = {
+export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurfaceEntry> = {
   // --- Attachments & prompt staging ---
   stagePromptAttachments: unsupported('stagePromptAttachments', 'Mutates pending prompt attachments on backend'),
   clearPromptAttachments: unsupported('clearPromptAttachments', 'Clears pending prompt attachments on backend'),
@@ -307,10 +307,8 @@ export const FUTRYN_CLIENT_SURFACE: Record<FutrynClientMethodName, RemoteSurface
   context: snap('Reads context token estimate from snapshot (adjusts locally when draft text is provided)'),
 };
 
-export const COSMEW_CLIENT_SURFACE = FUTRYN_CLIENT_SURFACE;
-
-export const UNSUPPORTED_REMOTE_METHODS: readonly FutrynClientMethodName[] = Object.freeze(
-  (Object.entries(FUTRYN_CLIENT_SURFACE) as [FutrynClientMethodName, RemoteSurfaceEntry][])
+export const UNSUPPORTED_REMOTE_METHODS: readonly CosmewClientMethodName[] = Object.freeze(
+  (Object.entries(COSMEW_CLIENT_SURFACE) as [CosmewClientMethodName, RemoteSurfaceEntry][])
     .filter(([, entry]) => entry.category === 'unsupported-remote')
     .map(([name]) => name),
 );
@@ -324,7 +322,7 @@ export function summarizeRemoteSurface(): Record<RemoteSurfaceCategory, number> 
     'reverse-rpc': 0,
     'unsupported-remote': 0,
   };
-  for (const entry of Object.values(FUTRYN_CLIENT_SURFACE)) {
+  for (const entry of Object.values(COSMEW_CLIENT_SURFACE)) {
     counts[entry.category] += 1;
   }
   return counts;

@@ -98,13 +98,27 @@ export const providerPresets: readonly Provider[] = [
 export const reservedProviderIds: ReadonlySet<string> = new Set(
   providerPresets.filter(p => p.auth === 'oauth').map(p => p.id),
 );
+type VersionedSettingsStore = SettingsStore & {cacheKey?: () => string};
+
 export class ProviderRegistry {
+  private cached?: {key: string | undefined; list: Provider[]; byId: Map<string, Provider>};
   constructor(private readonly store: SettingsStore) {}
+  private storeKey(): string | undefined {
+    return (this.store as VersionedSettingsStore).cacheKey?.();
+  }
+  private invalidate(): void {
+    this.cached = undefined;
+  }
   list(): Provider[] {
-    return this.store.read().providers;
+    const key = this.storeKey();
+    if (this.cached && (key === undefined || this.cached.key === key)) return this.cached.list;
+    const list = this.store.read().providers;
+    this.cached = {key, list, byId: new Map(list.map(p => [p.id, p]))};
+    return list;
   }
   get(id: string): Provider {
-    const p = this.list().find(p => p.id === id);
+    this.list();
+    const p = this.cached!.byId.get(id);
     if (!p) throw new FutrynError('NOT_FOUND');
     return p;
   }
@@ -119,6 +133,7 @@ export class ProviderRegistry {
       if (s.providers.some(x => x.id === p.id)) throw new FutrynError('INVALID_INPUT');
       s.providers.push(p);
     });
+    this.invalidate();
     return p;
   }
   remove(id: string): void {
@@ -127,6 +142,7 @@ export class ProviderRegistry {
       if (s.accounts.some(a => a.providerId === id)) throw new FutrynError('POLICY');
       s.providers = s.providers.filter(p => p.id !== id);
     });
+    this.invalidate();
   }
 }
 

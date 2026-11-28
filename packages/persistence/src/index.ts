@@ -39,28 +39,43 @@ export {SqliteConversations} from './session-store';
 export {ToolAuditStore, type ToolAuditEntry} from './tool-audit';
 
 export class SqliteSettings implements SettingsStore {
+  private cached?: {version: string; value: Settings};
   constructor(private readonly db: Database) {}
+  /** Cheap O(1) SQLite change token invalidated by same-connection writes and cross-process commits. */
+  cacheKey(): string {
+    const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
+    const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
+    return `${dataVersion}:${totalChanges}`;
+  }
   read(): Settings {
     try {
+      const version = this.cacheKey();
+      if (this.cached && this.cached.version === version) return this.cached.value;
       const row = this.db.query('SELECT data FROM settings WHERE id=1').get() as {data: string} | null;
-      return settingsSchema.parse(row ? JSON.parse(row.data) : emptySettings());
+      const parsed = settingsSchema.parse(row ? JSON.parse(row.data) : emptySettings());
+      this.cached = {version, value: parsed};
+      return parsed;
     } catch {
       throw new FutrynError('STORAGE');
     }
   }
   update(change: (settings: Settings) => void): void {
     try {
+      let validated!: Settings;
       this.db
         .transaction(() => {
-          const settings = this.read();
+          const row = this.db.query('SELECT data FROM settings WHERE id=1').get() as {data: string} | null;
+          const settings = settingsSchema.parse(row ? JSON.parse(row.data) : emptySettings());
           change(settings);
-          const validated = settingsSchema.parse(settings);
+          validated = settingsSchema.parse(settings);
           this.db
             .query('INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
             .run(JSON.stringify(validated));
         })
         .immediate();
+      this.cached = {version: this.cacheKey(), value: validated};
     } catch (e) {
+      this.cached = undefined;
       if (e instanceof FutrynError) throw e;
       throw new FutrynError('STORAGE');
     }

@@ -2,7 +2,7 @@ import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
 import {
-  FutrynIpcHost,
+  CosmewIpcHost,
   RemoteCosmewClient,
   type BackendExitedEvent,
   type RemoteBackendMessage,
@@ -112,7 +112,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
     },
   };
 
-  let host: FutrynIpcHost;
+  let host: CosmewIpcHost;
   const shutdown = async (exitCode: number) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -130,7 +130,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
     }
   };
 
-  host = new FutrynIpcHost(client, transport, {
+  host = new CosmewIpcHost(client, transport, {
     onShutdown: async () => {
       await flushAndClose();
       if (!shuttingDown) {

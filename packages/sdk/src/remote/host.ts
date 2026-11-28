@@ -20,7 +20,7 @@ import {
   type RemoteStateSnapshot,
   type WireValue,
 } from './protocol';
-import {FUTRYN_CLIENT_SURFACE, type FutrynClientMethodName} from './surface';
+import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName} from './surface';
 
 const APPEARANCE_KEYS: readonly (keyof AppearanceConfig)[] = [
   'theme',
@@ -119,7 +119,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
   };
 }
 
-export interface FutrynIpcHostOptions {
+export interface CosmewIpcHostOptions {
   onShutdown?: () => Promise<void> | void;
 }
 
@@ -138,7 +138,7 @@ interface ActiveStream {
  * Serves a real `FutrynClient` over a bidirectional IPC transport (`RemoteHostTransport`).
  * All permission decisions, persistence writes and tool execution stay in this process.
  */
-export class FutrynIpcHost {
+export class CosmewIpcHost {
   private handshakeDone = false;
   private closed = false;
   private revision = 0;
@@ -157,7 +157,7 @@ export class FutrynIpcHost {
   constructor(
     private readonly client: FutrynClient,
     private readonly transport: RemoteHostTransport,
-    private readonly options: FutrynIpcHostOptions = {},
+    private readonly options: CosmewIpcHostOptions = {},
   ) {
     this.unsubscribeTransport = this.transport.onMessage(message => {
       void this.handleMessage(message);
@@ -434,7 +434,7 @@ export class FutrynIpcHost {
       return;
     }
 
-    const entry = FUTRYN_CLIENT_SURFACE[message.method as FutrynClientMethodName];
+    const entry = COSMEW_CLIENT_SURFACE[message.method as CosmewClientMethodName];
     if (!entry || !entry.rpcCallable) {
       this.send({type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
       return;
@@ -465,7 +465,7 @@ export class FutrynIpcHost {
       return;
     }
 
-    const entry = FUTRYN_CLIENT_SURFACE[message.method as FutrynClientMethodName];
+    const entry = COSMEW_CLIENT_SURFACE[message.method as CosmewClientMethodName];
     if (!entry || entry.category !== 'stream') {
       this.send({type: 'stream-error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
       return;
@@ -561,5 +561,3 @@ export class FutrynIpcHost {
     await this.options.onShutdown?.();
   }
 }
-
-export {FutrynIpcHost as CosmewIpcHost};

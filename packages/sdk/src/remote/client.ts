@@ -108,7 +108,7 @@ import {
   type RemoteStateSnapshot,
   type WireValue,
 } from './protocol';
-import {FUTRYN_CLIENT_SURFACE, type FutrynClientMethodName} from './surface';
+import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName} from './surface';
 
 export interface RemoteUiHandlers {
   /** Reverse-RPC handler for backend permission prompts; return a decision or `'dismiss'`. */
@@ -327,7 +327,7 @@ export class RemoteCosmewClient implements CosmewClient {
    * Type-safe asynchronous RPC escape hatch for invoking any RPC-callable `FutrynClient` method
    * (including synchronous mutations and backend queries that throw `UNSUPPORTED_REMOTE` when called synchronously).
    */
-  call<K extends FutrynClientMethodName>(
+  call<K extends CosmewClientMethodName>(
     method: K,
     ...args: Parameters<FutrynClient[K]>
   ): Promise<Awaited<ReturnType<FutrynClient[K]>>> {
@@ -642,8 +642,8 @@ export class RemoteCosmewClient implements CosmewClient {
     });
   }
 
-  private unsupported(method: FutrynClientMethodName): never {
-    const entry = FUTRYN_CLIENT_SURFACE[method];
+  private unsupported(method: CosmewClientMethodName): never {
+    const entry = COSMEW_CLIENT_SURFACE[method];
     throw new UnsupportedRemoteError(method, entry.asyncAlternative ?? `client.call('${method}', ...args)`);
   }
 

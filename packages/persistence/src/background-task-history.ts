@@ -7,11 +7,20 @@ export interface BackgroundTaskHistory {
   list(sessionId: string): BackgroundTask[];
 }
 
+const MAX_HISTORY_CACHE_ENTRIES = 16;
+
 export class SqliteBackgroundTaskHistory implements BackgroundTaskHistory {
+  private readonly listCache = new Map<string, {dbVersion: string; value: BackgroundTask[]}>();
   constructor(
     private readonly db: Database,
     private readonly redact: (text: string) => string,
   ) {}
+
+  private dbVersion(): string {
+    const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
+    const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
+    return `${dataVersion}:${totalChanges}`;
+  }
 
   save(sessionId: string, task: BackgroundTask): void {
     if (task.kind !== 'shell') return;
@@ -48,20 +57,34 @@ export class SqliteBackgroundTaskHistory implements BackgroundTaskHistory {
           this.db.exec(`DELETE FROM background_task_history WHERE rowid IN (
           SELECT rowid FROM background_task_history ORDER BY updated_at DESC,rowid DESC LIMIT -1 OFFSET 5000)`);
       })();
+      this.listCache.delete(sessionId);
     } catch {
+      this.listCache.delete(sessionId);
       throw new FutrynError('STORAGE');
     }
   }
 
   list(sessionId: string): BackgroundTask[] {
     try {
+      const version = this.dbVersion();
+      const cached = this.listCache.get(sessionId);
+      if (cached && cached.dbVersion === version) {
+        return cached.value.map(task => ({...task}));
+      }
       const rows = this.db
         .query(
           `SELECT data FROM background_task_history WHERE conversation=?
         ORDER BY updated_at DESC,rowid DESC LIMIT 200`,
         )
         .all(sessionId) as {data: string}[];
-      return rows.map(row => JSON.parse(row.data) as BackgroundTask);
+      const parsed = rows.map(row => JSON.parse(row.data) as BackgroundTask);
+      if (this.listCache.has(sessionId)) this.listCache.delete(sessionId);
+      else if (this.listCache.size >= MAX_HISTORY_CACHE_ENTRIES) {
+        const oldest = this.listCache.keys().next().value;
+        if (oldest !== undefined) this.listCache.delete(oldest);
+      }
+      this.listCache.set(sessionId, {dbVersion: version, value: parsed});
+      return parsed.map(task => ({...task}));
     } catch {
       throw new FutrynError('STORAGE');
     }
