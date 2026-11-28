@@ -1,6 +1,6 @@
 import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
 import {useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore} from 'react';
-import {usePaste, type Key} from 'ink';
+import {usePaste, type Key} from '../../render';
 import {FutrynError} from '@cosmew/contracts';
 import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
 import {

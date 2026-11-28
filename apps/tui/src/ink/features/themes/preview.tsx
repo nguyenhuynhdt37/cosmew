@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {memo} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useTheme} from '../../theme';
 import {CodeBlock, DiffView, useUiTheme} from '../../ui';
 

@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useState} from 'react';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useFutrynClient, useKeybindings, useTextInput} from '../../hooks';
 import {useOverlay} from '../../core';
 import {useTheme} from '../../theme';

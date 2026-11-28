@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {useState} from 'react';
-import {Box} from 'ink';
+import {Box} from '../../render';
 import {cleanup} from 'ink-testing-library';
 import type {WorkspaceDiffReport} from '@cosmew/sdk';
 import type {TerminalMouseEvent, TerminalMouseInput} from '../../../input/mouse-input';

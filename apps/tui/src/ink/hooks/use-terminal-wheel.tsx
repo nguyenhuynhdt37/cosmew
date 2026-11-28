@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {createContext, useContext, useEffect, useRef, useState} from 'react';
-import type {DOMElement} from 'ink';
+import type {DOMElement} from '../render';
 import {useInputEnabled} from './input-scope';
 import type {TerminalMouseEvent, TerminalMouseInput, TerminalWheel} from '../../input/mouse-input';
 

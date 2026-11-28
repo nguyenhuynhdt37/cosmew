@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {memo, useEffect, useState} from 'react';
 import {useFutrynClient, useStatus, useKeymap, useTextInput} from '../../hooks';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useTheme} from '../../theme';
 import {useUiTheme} from '../../ui';
 import {SettingsDialog} from '../settings';

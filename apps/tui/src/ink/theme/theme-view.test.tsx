@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {expect, test} from 'bun:test';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {ThemeEngine, ansiCacheSize, fgHex} from '../../theme/theme';
 import {renderInk} from '../testing';
 import {useUiTheme} from '../ui';

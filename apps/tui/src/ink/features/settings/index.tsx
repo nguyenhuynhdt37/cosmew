@@ -3,7 +3,7 @@ import {ThemesDialog} from '../themes';
 import {SandboxDialog} from '../sandbox';
 /** @jsxImportSource react */
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useFutrynClient, useKeybindings, useTextInput} from '../../hooks';
 import {useTheme} from '../../theme';
 import {useTerminalSize} from '../../hooks/use-terminal-size';

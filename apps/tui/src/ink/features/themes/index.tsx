@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useBindingLabel, useFutrynClient, useKeybindings} from '../../hooks';
 import {ThemePreviewScope, useTheme} from '../../theme';
 import {useOverlay} from '../../core';

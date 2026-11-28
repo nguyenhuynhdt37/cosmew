@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode} from 'react';
-import {useInput} from 'ink';
+import {useInput} from '../../render';
 import {useInputEnabled} from '../input-scope';
 import {KeyRouter, type ContextHandlers, type Registration} from './router';
 import {keymapStore} from './store';

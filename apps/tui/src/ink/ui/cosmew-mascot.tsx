@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useState} from 'react';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {
   COSMEW_MASCOT_COLOR,
   COSMEW_MASCOT_FRAME_MS,

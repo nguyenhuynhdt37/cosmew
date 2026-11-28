@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {useState} from 'react';
 import type {ModelEvent, WorkspaceDiffReport} from '@cosmew/contracts';
 import {InkApp} from '../app';

@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text, type TextProps} from 'ink';
+import {Box, Text, type TextProps} from '../render';
 import {Fragment, memo, useMemo, type ReactNode} from 'react';
 import type {ThemeTokenKey} from '@cosmew/contracts';
 import {Lexer, type Token, type Tokens} from 'marked';

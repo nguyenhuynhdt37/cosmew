@@ -301,7 +301,7 @@ for (const scenario of [
   },
 ]) {
   test(`120-column frame: ${scenario.name} has a visible body`, async () => {
-    const {Box} = await import('ink');
+    const {Box} = await import('../../render');
     const layout = diffPanelLayout(120, true);
     const view = renderInk(
       <Box width={120} height={30}>

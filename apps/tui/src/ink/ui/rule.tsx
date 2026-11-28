@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useTerminalSize} from '../hooks/use-terminal-size';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {useUiTheme} from './ui-theme';
 /** `─` frames the composer and permission/question dialogs; `▔` opens panels (spec 7). */
 export function Rule({width, color, glyph = '─'}: {width?: number; color?: string; glyph?: '─' | '▔' | '╌'}) {

@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {Text} from 'ink';
+import {Text} from '../../render';
 import {McpManagementError} from '@cosmew/sdk';
 import type {McpCatalogItem, McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
 import {useFutrynClient, useKeymap, useTextInput} from '../../hooks';

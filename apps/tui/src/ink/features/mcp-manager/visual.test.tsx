@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
-import {Box, renderToString} from 'ink';
+import {Box, renderToString} from '../../render';
 import {cleanup} from 'ink-testing-library';
 import type {McpManagedServer} from '@cosmew/sdk';
 import type {ThemeTokens} from '@cosmew/contracts';
@@ -123,7 +123,7 @@ for (const columns of [40, 60]) {
 function colorFrame(mode: 'dark' | 'light', noColor = false): {tokens: ThemeTokens; frame: string} {
   const code = `
     import React from 'react';
-    import {Box, renderToString} from 'ink';
+    import {Box, renderToString} from '../../render';
     import {ThemeEngine} from ${JSON.stringify(`${import.meta.dir}/../../../theme/theme.ts`)};
     import {ThemeProvider} from ${JSON.stringify(`${import.meta.dir}/../../theme/index.tsx`)};
     import {Overview, ServerLabel} from ${JSON.stringify(`${import.meta.dir}/components.tsx`)};

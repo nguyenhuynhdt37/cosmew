@@ -1,4 +1,4 @@
-import type {Key} from 'ink';
+import type {Key} from '../../render';
 
 /** One key press with its modifiers. `alt` also stands for Option and Meta; `super` for Cmd/Win. */
 export interface Keystroke {

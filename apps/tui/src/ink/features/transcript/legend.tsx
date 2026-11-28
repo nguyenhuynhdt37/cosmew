@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useSyncExternalStore} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {keymapStore, transcriptLegend} from '../../hooks/keymap';
 import {Rule, stringCells} from '../../ui';
 

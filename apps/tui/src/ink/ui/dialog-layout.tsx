@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {createContext, useContext, type ReactNode} from 'react';
-import {Box} from 'ink';
+import {Box} from '../render';
 const DialogRows = createContext<number | undefined>(undefined);
 export const useDialogRows = () => useContext(DialogRows);
 /** The dialog replaces live controls; transcript Static output stays in terminal scrollback. */

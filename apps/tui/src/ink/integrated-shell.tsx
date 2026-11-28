@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {Box, Text, renderToString, useApp, useStdout, type DOMElement} from 'ink';
+import {Box, Text, renderToString, useApp, useStdout, type DOMElement} from './render';
 import {
   BYPASS_PERMISSIONS_WARNING,
   FutrynError,
@@ -368,6 +368,7 @@ export function IntegratedShell({
       if ((client.status().activeSessionId ?? undefined) !== session.current) reset();
     };
     const show = (id: string, content: ReactNode) => {
+      transcript.flush();
       opened.current = routing.current ? {id, route, raw: routing.current} : null;
       overlay.open(id, content);
     };
@@ -558,6 +559,7 @@ export function IntegratedShell({
       if (mounted.current) setCheckingAccount(false);
     }
     turn.current = abort;
+    abort.signal.addEventListener('abort', transcript.flush, {once: true});
     setBusy(true);
     pending.current = (async () => {
       let prompt: string | undefined = text;
@@ -747,7 +749,7 @@ export function IntegratedShell({
     try {
       dir = await mkdtemp(join(tmpdir(), 'futryn-transcript-'));
       const file = join(dir, 'transcript.md');
-      await writeFile(file, transcriptPlainText(transcript.items) + '\n', {mode: 0o600});
+      await writeFile(file, transcriptPlainText(transcript.snapshot()) + '\n', {mode: 0o600});
       if (!(await runEditor(file))) notices.addNotice('The editor did not exit cleanly.');
     } catch {
       notices.addNotice('Could not open the editor.');
@@ -778,7 +780,7 @@ export function IntegratedShell({
       notices.addNotice('The conversation is already in the terminal scrollback.');
       return;
     }
-    const text = transcriptPlainText(transcript.items);
+    const text = transcriptPlainText(transcript.snapshot());
     await suspendTerminal(() => {
       stdout.write(`${text}\n`);
     });
@@ -830,7 +832,7 @@ export function IntegratedShell({
     reset,
     submit,
     setTheme: id => engine.setTheme(id),
-    exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.items)).content),
+    exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.snapshot())).content),
     responseText: index => {
       for (let i = transcript.items.length - 1; i >= 0; i--) {
         const item = transcript.items[i]!;
@@ -1028,8 +1030,14 @@ export function IntegratedShell({
   // Reconcile pending requests after every interaction; replacing an overlay dismisses its old SDK request.
   const [interaction, setInteraction] = useState(0);
   useClientEvents({
-    interaction: () => setInteraction(n => n + 1),
-    plan: () => setInteraction(n => n + 1),
+    interaction: () => {
+      transcript.flush();
+      setInteraction(n => n + 1);
+    },
+    plan: () => {
+      transcript.flush();
+      setInteraction(n => n + 1);
+    },
     background: event => {
       const notice = taskNotifications.current.background(client.status().activeSessionId ?? undefined, event);
       if (notice) transcript.addNotification(notice.id, notice.text);

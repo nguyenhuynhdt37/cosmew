@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import {MouseRow} from './mouse-row';
 import {useUiTheme} from './ui-theme';
 import {safeText} from './text-line';

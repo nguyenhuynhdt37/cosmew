@@ -2,7 +2,7 @@
 import {expect, test} from 'bun:test';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {Box, renderToString} from 'ink';
+import {Box, renderToString} from '../render';
 import {renderInk, waitForFrame} from './index';
 import {COSMEW_MASCOT_FRAMES} from '../../theme/cosmew-mascot';
 import {ThemeEngine} from '../../theme/theme';

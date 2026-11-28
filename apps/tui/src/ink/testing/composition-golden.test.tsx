@@ -2,7 +2,7 @@
 import {expect, test} from 'bun:test';
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {renderToString} from 'ink';
+import {renderToString} from '../render';
 import {InkApp} from '../app';
 import {Transcript} from '../features/transcript';
 import {LiveDialog} from '../ui';

@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useState} from 'react';
-import {Box} from 'ink';
+import {Box} from '../../render';
 import {useFutrynClient, useKeymap} from '../../hooks';
 import {useTheme} from '../../theme';
 import {Panel, TextLine} from '../../ui';

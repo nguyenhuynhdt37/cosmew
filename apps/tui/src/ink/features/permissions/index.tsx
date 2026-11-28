@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
-import {useEffect, useState} from 'react';
-import {Box, Text} from 'ink';
+import {useEffect, useMemo, useState} from 'react';
+import {Box, Text} from '../../render';
 import {
   BYPASS_PERMISSIONS_WARNING,
   PERMISSION_MODE_HINTS,
@@ -12,7 +12,7 @@ import {
   type PermissionResolutionScope,
   type PermissionRuleEffect,
 } from '@cosmew/contracts';
-import {useFutrynClient, useKeybindings, useTextInput} from '../../hooks';
+import {useFutrynClient, useKeybindings, useStatus, useTextInput} from '../../hooks';
 import {useTheme} from '../../theme';
 import {useOverlay} from '../../core';
 import {
@@ -49,12 +49,14 @@ import {
 export {permissionChoices, isEscalation, permissionTitle} from './logic';
 export function usePermissions() {
   const client = useFutrynClient();
-  useDialogRefresh();
+  const status = useStatus();
+  const {revision} = useDialogRefresh();
+  const rules = useMemo(() => client.permissionRules(), [client, status, revision]);
   const router = usePicker();
   return {
     ...router,
     pending: client.listPendingPermissions(),
-    rules: client.permissionRules(),
+    rules,
     mode: client.permissionMode(),
     /** Shift+Tab: default -> acceptEdits -> plan (-> bypassPermissions when launched in it). */
     cycleMode: () => client.cyclePermissionMode(),

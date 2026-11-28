@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import {memo, useMemo} from 'react';
 import {DEFAULT_THEME, highlight, supportsLanguage, type Theme} from 'cli-highlight';
 import {fgHex} from '../../theme/theme';

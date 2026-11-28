@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import {useTheme} from '../theme';
 import {ResultLine, safeText} from './text-line';
 import {useUiTheme} from './ui-theme';

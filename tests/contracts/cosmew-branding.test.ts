@@ -10,7 +10,7 @@ test('active project documentation and CLI help use Cosmew as the product name',
   expect(read('CLAUDE.md')).toContain('Cosmew');
   expect(read('AGENTS.md')).toContain('Cosmew');
   expect(read('docs/README.md')).toContain('Cosmew');
-  expect(read('apps/cli/src/index.ts')).toContain('Cosmew (cosmew)');
+  expect(read('apps/cli/src/main.ts')).toContain('Cosmew (cosmew)');
   expect(read('apps/tui/src/ink/features/header/index.tsx')).toContain('COSMEW');
 });
 

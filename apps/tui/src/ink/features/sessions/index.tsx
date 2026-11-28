@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import {useFutrynClient, useTextInput} from '../../hooks';
 import {useOverlay} from '../../core';
-import {Text} from 'ink';
+import {Text} from '../../render';
 import {useTheme} from '../../theme';
 import {ListPicker, Panel, TextLine, useUiTheme} from '../../ui';
 import {PickerDialog, useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';

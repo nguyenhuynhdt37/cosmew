@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text, measureElement, type DOMElement} from 'ink';
+import {Box, Text, measureElement, type DOMElement} from '../render';
 import {
   Children,
   Fragment,

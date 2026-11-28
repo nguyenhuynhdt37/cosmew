@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, type BoxProps} from 'ink';
+import {Box, type BoxProps} from '../render';
 import type {ReactNode} from 'react';
 import {useMouseTarget} from '../hooks/use-terminal-wheel';
 

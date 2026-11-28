@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useState} from 'react';
 import {parseMemoryCitations} from '@cosmew/sdk';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {SubagentSummaryView, Usage} from '@cosmew/contracts';
 import {useEvents, useFutrynClient, useKeymap} from '../../hooks';
 import {useTheme} from '../../theme';

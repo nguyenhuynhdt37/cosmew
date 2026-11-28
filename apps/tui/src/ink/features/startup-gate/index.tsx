@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useRef, useState} from 'react';
-import {Box} from 'ink';
+import {Box} from '../../render';
 import {useFutrynClient, useKeymap} from '../../hooks';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {useTheme} from '../../theme';

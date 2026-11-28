@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {PendingQuestion} from '@cosmew/contracts';
 import {useFutrynClient, useKeybindings, useKeymap, useTextInput} from '../../hooks';
 import {useOverlay} from '../../core';

@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useCallback, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {ModelEvent, SubagentNotice} from '@cosmew/contracts';
 import {useEvents} from '../../hooks';
 import {useTheme} from '../../theme';

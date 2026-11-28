@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box} from 'ink';
+import {Box} from '../render';
 import {useState} from 'react';
 import {useKeymap} from '../hooks';
 import {KeyHint} from './key-hint';

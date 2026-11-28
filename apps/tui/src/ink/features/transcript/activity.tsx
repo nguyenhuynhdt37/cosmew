@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {createContext, useCallback, useContext, type ReactNode} from 'react';
-import {Box, type DOMElement} from 'ink';
+import {Box, type DOMElement} from '../../render';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
 
 export interface ActivityAnchor {

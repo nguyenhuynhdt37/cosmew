@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Text} from 'ink';
+import {Text} from '../../render';
 import type {McpManagementAction, McpManagerSnapshot, McpCatalogItem} from '@cosmew/sdk';
 import {renderInk, settle} from '../../testing';
 import {dialogFixture} from '../picker/test-fixture';

@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {MouseRow} from '../../ui/mouse-row';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
 import type {RewindScope} from '@cosmew/sdk';

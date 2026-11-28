@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {renderToString} from 'ink';
+import {renderToString} from '../render';
 import {InkApp} from '../app';
 import {ThemeEngine} from '../../theme/theme';
 import {dialogFixture} from '../features/picker/test-fixture';

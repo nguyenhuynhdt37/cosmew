@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {render, renderToString} from 'ink';
+import {render, renderToString} from './render';
 import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
 import type {FutrynTuiOptions} from '../types';
 import {ThemeEngine} from '../theme/theme';

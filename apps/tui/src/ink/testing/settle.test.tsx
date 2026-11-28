@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {useEffect, useState} from 'react';
 import {renderInk, settle} from './index';
 

@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {Box} from 'ink';
+import {Box} from '../../render';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
 import {FutrynError} from '@cosmew/contracts';
 import {useOverlay} from '../../core';

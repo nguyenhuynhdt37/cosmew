@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {MCP_OAUTH_ISSUES} from '@cosmew/contracts';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {McpManagedServer} from '@cosmew/sdk';
 import {useTheme} from '../../theme';
 import {TextLine, safeText, stringCells} from '../../ui';

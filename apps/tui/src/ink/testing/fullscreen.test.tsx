@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {cleanup} from 'ink-testing-library';
 import {noteInput, settle, trackFrames, waitForCondition, waitForFrame} from './wait';
-import {Text, renderToString, render as inkRender} from 'ink';
+import {Text, renderToString, render as inkRender} from '../render';
 import type {ModelEvent} from '@cosmew/contracts';
 import {ThemeEngine} from '../../theme/theme';
 import {InkApp} from '../app';

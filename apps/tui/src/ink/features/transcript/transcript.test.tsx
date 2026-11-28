@@ -1,9 +1,9 @@
 /** @jsxImportSource react */
 import {afterEach, describe, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {InputScope} from '../../hooks';
-import {renderInk, settle} from '../../testing';
+import {renderInk, settle, waitForFrame} from '../../testing';
 import {Markdown, wrapText} from '../../ui';
 import {
   Transcript,
@@ -251,7 +251,7 @@ describe('Ink transcript', () => {
     state!.begin('hello', 't');
     await settle();
     state!.applyEvent({type: 'textDelta', text: 'response'});
-    await settle();
+    await waitForFrame(view, frame => frame.includes('hello|response'));
     expect(view.lastFrame()).toContain('hello|response');
     state!.finish({cancelled: true});
     await settle();

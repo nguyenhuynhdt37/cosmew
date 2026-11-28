@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {useState} from 'react';
-import {Box} from 'ink';
+import {Box} from '../../render';
 import {SLASH_COMMANDS, normalizeSlashCommandName, type FutrynClient, type McpPromptView} from '@cosmew/sdk';
 import {Pointer, TextLine, safeText} from '../../ui';
 import {graphemes, textWidth, wrapWords} from '../../../input/text';

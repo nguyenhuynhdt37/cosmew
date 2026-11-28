@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {expect, test} from 'bun:test';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {render} from 'ink-testing-library';
 import {OverlayProvider, useOverlay, type OverlayRouter} from './overlay';
 

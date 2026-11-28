@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {renderToString, Box} from 'ink';
+import {renderToString, Box} from '../../render';
 import {ThemeProvider} from '../../theme';
 import {ThemeEngine} from '../../../theme/theme';
 import {DiffFileRow, DiffFileGroup} from './file-list';

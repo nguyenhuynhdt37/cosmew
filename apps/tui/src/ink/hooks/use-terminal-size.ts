@@ -1,5 +1,5 @@
 import {useCallback, useSyncExternalStore} from 'react';
-import {useStdout} from 'ink';
+import {useStdout} from '../render';
 
 // Transcript rows and rules may mount in large numbers. Share one native listener
 // per stream, and detach it when the final consumer leaves.

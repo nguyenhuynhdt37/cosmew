@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {renderToString} from 'ink';
+import {renderToString} from '../../render';
 import {FutrynClientProvider} from '../../hooks';
 import {ThemeProvider} from '../../theme';
 import {OverlayProvider} from '../../core';

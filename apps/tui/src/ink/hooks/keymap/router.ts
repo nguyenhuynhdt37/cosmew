@@ -1,4 +1,4 @@
-import type {Key} from 'ink';
+import type {Key} from '../../render';
 import {CONTEXT_RANK, type KeyContext} from './defaults';
 import {hasPrefix, lookup, type Keymap} from './keymap';
 import {displayChord, formatChord, fromInk, isPrintable, type Chord, type Keystroke} from './keystroke';

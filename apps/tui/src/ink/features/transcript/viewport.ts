@@ -1,5 +1,5 @@
 import {useLayoutEffect, useMemo, useReducer} from 'react';
-import type {DOMElement} from 'ink';
+import type {DOMElement} from '../../render';
 import type {TranscriptItem} from './logic';
 
 export const TRANSCRIPT_ITEM_GAP = 1;

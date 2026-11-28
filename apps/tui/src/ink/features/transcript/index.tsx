@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import {Box, Static, Text, type DOMElement} from 'ink';
+import {Box, Static, Text, type DOMElement} from '../../render';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
 import {parseMemoryCitations} from '@cosmew/sdk';
 import {keyLabels, keymapStore, useKeymap} from '../../hooks';

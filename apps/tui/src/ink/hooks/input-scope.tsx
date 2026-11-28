@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {createContext, useContext, type ReactNode} from 'react';
-import {useInput, useStdin, type Key} from 'ink';
+import {useInput, useStdin, type Key} from '../render';
 const InputContext = createContext(true);
 /** Shell disables background input without unmounting transcript/composer state. */
 export function InputScope({active, children}: {active: boolean; children: ReactNode}) {

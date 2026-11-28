@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import {useEffect, useMemo, useState} from 'react';
 import {WindowedRows} from '../screen';
 import {useKeymap} from '../hooks';

@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {TextLine} from '../../ui';
 import {useFutrynClient, useStatus, useClientEvents} from '../../hooks';
 import {useReducer} from 'react';

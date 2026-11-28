@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import type {ReactNode} from 'react';
-import {Box, Text, type TextProps} from 'ink';
+import {Box, Text, type TextProps} from '../render';
 import {useTheme} from '../theme';
 /** Strip terminal commands and control bytes before they reach Ink. Preserve text newlines. */
 export function safeText(text: string): string {

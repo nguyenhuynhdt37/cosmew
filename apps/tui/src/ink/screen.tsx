@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import {Box, Text, measureElement, type DOMElement} from 'ink';
+import {Box, Text, measureElement, type DOMElement} from './render';
 import {useTerminalSize} from './hooks/use-terminal-size';
 import {useTerminalSelectionDragging} from './hooks/use-terminal-wheel';
 import {useUiTheme} from './ui/ui-theme';

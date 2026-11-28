@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
-import {Text} from 'ink';
+import {Text} from '../render';
 import {cleanup} from 'ink-testing-library';
 import {useEffect, useState} from 'react';
 import {InkApp} from '../app';
@@ -345,7 +345,7 @@ test('public runtime entry is Ink without any opt-in and writes one frame withou
 
 test('keymap ignores releases and modified navigation', async () => {
   const {fromInk, defaultKeymap, lookup} = await import('../hooks');
-  const key: import('ink').Key = {
+  const key: import('../render').Key = {
     upArrow: false,
     downArrow: false,
     leftArrow: false,
@@ -368,7 +368,7 @@ test('keymap ignores releases and modified navigation', async () => {
     numLock: false,
   };
   const keymap = defaultKeymap();
-  const action = (context: 'Global' | 'Chat', input: string, k: import('ink').Key) => {
+  const action = (context: 'Global' | 'Chat', input: string, k: import('../render').Key) => {
     const stroke = fromInk(input, k);
     return stroke ? lookup(keymap, context, [stroke]) : undefined;
   };

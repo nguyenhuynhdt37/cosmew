@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Text} from 'ink';
+import {Text} from '../../render';
 import type {ToolResult, WorkspaceDiffReport} from '@cosmew/contracts';
 import {renderInk, settle, createClientFixture} from '../../testing';
 import {Diff, ToolDiff, changeReceipt, useDiff, workspaceUnifiedDiff} from './index';

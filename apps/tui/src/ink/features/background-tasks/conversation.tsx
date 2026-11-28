@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
-import {Box, Text, type DOMElement} from 'ink';
+import {Box, Text, type DOMElement} from '../../render';
 import type {FutrynClient} from '@cosmew/sdk';
 import type {SubagentSummaryView, ToolCall, ToolResult} from '@cosmew/contracts';
 import {useFutrynClient, useKeybindings} from '../../hooks';

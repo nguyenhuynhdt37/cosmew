@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {renderToString} from 'ink';
+import {renderToString} from '../render';
 import {ThemeEngine} from '../../theme/theme';
 import {InkApp} from '../app';
 import {OverlayProvider} from '../core';

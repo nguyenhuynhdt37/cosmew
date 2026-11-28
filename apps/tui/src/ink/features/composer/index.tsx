@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {useBindingLabel} from '../../hooks/keymap';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import {useMemo, type ReactNode} from 'react';
 import {nextGrapheme, textWidth} from '../../../input/text';
 import {useTheme} from '../../theme';

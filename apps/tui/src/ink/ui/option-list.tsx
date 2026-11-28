@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import type {ReactNode} from 'react';
 import {useTheme} from '../theme';
 import {useUiTheme} from './ui-theme';

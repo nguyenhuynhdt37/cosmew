@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useTerminalSize} from './hooks/use-terminal-size';
-import {Box, Text, useApp} from 'ink';
+import {Box, Text, useApp} from './render';
 import type {ReactNode} from 'react';
 import type {FutrynClient} from '@cosmew/sdk';
 import {ThemeEngine} from '../theme/theme';

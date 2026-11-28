@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {ToolResult, WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
 import {useEvents, useFutrynClient, useKeybindings, useKeymap} from '../../hooks';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';

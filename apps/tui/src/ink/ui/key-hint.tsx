@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Text} from 'ink';
+import {Text} from '../render';
 import {useTheme} from '../theme';
 import {safeText} from './text-line';
 export interface KeyHintProps {

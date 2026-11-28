@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import {useMemo, useState} from 'react';
-import {Box, Text} from 'ink';
+import {Box, Text} from '../../render';
 import type {WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
 import {useKeybindings} from '../../hooks';
 import {useBindingLabel} from '../../hooks/keymap';

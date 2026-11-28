@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Box} from 'ink';
+import {Box} from '../render';
 import {useState, type ReactElement} from 'react';
 import type {TerminalMouseEvent, TerminalMouseInput} from '../../input/mouse-input';
 import {TerminalMouseProvider} from '../hooks/use-terminal-wheel';

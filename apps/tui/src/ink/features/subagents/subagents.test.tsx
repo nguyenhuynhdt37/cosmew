@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {afterEach, expect, test} from 'bun:test';
 import {cleanup} from 'ink-testing-library';
-import {Text} from 'ink';
+import {Text} from '../../render';
 import type {SubagentSummaryView} from '@cosmew/contracts';
 import {renderInk, settle} from '../../testing';
 import {Subagents, tokenTotal, useSubagents} from './index';

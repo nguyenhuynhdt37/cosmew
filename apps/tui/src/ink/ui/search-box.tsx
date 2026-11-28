@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import {Box, Text} from 'ink';
+import {Box, Text} from '../render';
 import {useTerminalSize} from '../hooks/use-terminal-size';
 import {useTheme} from '../theme';
 import {useUiTheme} from './ui-theme';
