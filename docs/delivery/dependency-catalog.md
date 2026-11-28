@@ -233,3 +233,14 @@ Direct dependency pinned in `packages/models/package.json`:
 - **Threat surface:** Cosmew disables the SDK's ambient AWS env/SigV4 fallback by injecting a placeholder key and replacing auth inside `ProviderTransport.request()` with Cosmew's own SigV4 signer (`packages/models/src/aws-sigv4.ts`) or Bedrock Bearer key after `NetworkPolicy` and `decorate()`. Azure OpenAI and Google Vertex AI add **no** new dependencies.
 - **Compatibility evidence:** Verified against AWS SigV4 official vectors and local HTTP/EventStream fixtures under Bun 1.4.4 on Darwin arm64. Live AWS Bedrock, Google Vertex AI, and Azure OpenAI tenant verification remains **Needs verification**.
 - **Primer palettes (không phải dependency):** giá trị màu của `@primer/primitives` 11.10.0 (MIT) được chép vào `apps/tui/src/theme/github-palettes.ts` bởi `scripts/import-primer-themes.ts`; package không có trong `package.json`/`bun.lock`. [ADR 0127](../adr/0127-github-themes-and-sync-appearance.md).
+
+### Solid foundation (ADR 0129, 2026-11-29)
+
+| Dependency | Phiên bản khóa | License | Vai trò |
+| --- | --- | --- | --- |
+| `@opentui/solid` | `0.9.9` | MIT | Renderer Solid cho OpenTUI; compiler universal JSX dùng các Babel/preset phụ thuộc đã khóa của package, giới hạn thư mục Solid. |
+| `solid-js` | `1.9.12` | MIT | Signals, effects, contexts và lifecycle của TUI Solid chuyển tiếp. |
+
+Nguồn: `apps/tui/package.json`, package.json/README của các package đã cài trong
+`node_modules/.bun/` (đọc ngày 2026-11-29). Không thêm dependency ngoài danh sách
+được duyệt cho foundation.

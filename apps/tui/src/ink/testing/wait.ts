@@ -1,3 +1,5 @@
+import {nextTurn, waitForCondition} from '../../testing/wait';
+export {waitForCondition} from '../../testing/wait';
 import {render as testingRender} from 'ink-testing-library';
 
 export interface FrameView {
@@ -47,10 +49,6 @@ export function noteInput(keys: string, throughMouse = false): void {
   );
 }
 
-function nextTurn(): Promise<void> {
-  return new Promise(resolve => setImmediate(() => queueMicrotask(resolve)));
-}
-
 /**
  * Drain queued effects and promise work until frame text and paint counts stabilize.
  * Use a timed quiet window for fixtures with deliberate timers or out-of-process rendering.
@@ -79,19 +77,6 @@ export async function settle(ms = 0, timeoutMs = defaultTimeoutMs, {quietMs = 0}
     if (quiet >= quietTurns && !pendingEscape && paintedAt >= Math.max(start + ms, quietSince + quietMs)) return;
   }
   throw new Error(`Ink did not settle within ${timeoutMs}ms; last frame:\n${previous.at(-1)?.[1] ?? ''}`);
-}
-
-/** Check immediately, then give queued work a few turns before polling for slower external work. */
-export async function waitForCondition<T>(check: () => T | undefined, timeoutMs: number): Promise<T | undefined> {
-  const deadline = performance.now() + timeoutMs;
-  for (let turn = 0; ; turn++) {
-    const result = check();
-    if (result !== undefined) return result;
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) return undefined;
-    if (turn >= quietTurns) await Bun.sleep(Math.min(5, remaining));
-    await nextTurn();
-  }
 }
 
 /** Wait for a specific current frame, with the last observed frame in timeout diagnostics. */

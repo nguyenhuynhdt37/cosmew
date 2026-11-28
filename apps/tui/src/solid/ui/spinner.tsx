@@ -1,0 +1,56 @@
+/** @jsxImportSource @opentui/solid */
+import {createEffect, createSignal, onCleanup} from 'solid-js';
+import {Box, Text} from './primitives';
+import {useTheme} from '../contexts/theme';
+import {ResultLine, safeText} from './text-line';
+import {useUiTheme} from './ui-theme';
+import {
+  SPINNER_FRAMES,
+  turnVerb,
+  SPINNER_DETAIL_AFTER_SECONDS,
+  formatElapsed,
+  spinnerTokens,
+} from '../../ink/ui/spinner-logic';
+export * from '../../ink/ui/spinner-logic';
+export type {SpinnerProps} from '../../ink/ui/spinner';
+import type {SpinnerProps} from '../../ink/ui/spinner';
+export function Spinner(props: SpinnerProps) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const start = props.startedAt ?? Date.now();
+  const [now, setNow] = createSignal(Date.now());
+  const moving = () => props.animate !== false && theme.animate;
+  createEffect(() => {
+    if (props.elapsedMs !== undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), moving() ? 100 : 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+  const elapsed = () => Math.max(0, props.elapsedMs ?? now() - (props.startedAt ?? start));
+  const label = () => `${safeText(props.verb ?? turnVerb(props.seed ?? props.startedAt ?? start).present)}…`;
+  return (
+    <Box flexDirection="column" width={props.width} minWidth={0}>
+      <Text>
+        <Text color={ui.color(props.thinking ? 'thinking' : 'rule')}>
+          {moving() ? SPINNER_FRAMES[Math.floor(elapsed() / 100) % SPINNER_FRAMES.length] : '✻'} {label()}
+        </Text>
+        {Math.floor(elapsed() / 1000) >= SPINNER_DETAIL_AFTER_SECONDS ? (
+          <Text color={ui.color('dim')}>
+            {` (${formatElapsed(elapsed())}${spinnerTokens(props.tokens)}`}
+            {props.thinking && props.effort ? (
+              <>
+                {' '}
+                · <Text color={ui.color('thinking')}>{`thinking with ${safeText(props.effort)} effort`}</Text>
+              </>
+            ) : null}
+            {')'}
+          </Text>
+        ) : null}
+      </Text>
+      {props.tip ? (
+        <ResultLine width={props.width}>
+          <Text color={ui.color('dim')}>{`Tip: ${safeText(props.tip)}`}</Text>
+        </ResultLine>
+      ) : null}
+    </Box>
+  );
+}

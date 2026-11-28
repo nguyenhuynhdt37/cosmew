@@ -4,14 +4,8 @@ import {Box, Text} from '../../render';
 import {useTheme} from '../../theme';
 import {CodeBlock, DiffView, useUiTheme} from '../../ui';
 
-/** Sample change drawn in the preview so every theme is judged on real diff colours. */
-const SAMPLE: readonly {sign: ' ' | '-' | '+'; text: string}[] = [
-  {sign: ' ', text: ' function greet() {'},
-  {sign: '-', text: '  console.log("Hello, World!");'},
-  {sign: '+', text: '  console.log("Hello, Cosmew!");'},
-  {sign: ' ', text: ' }'},
-];
-export const SAMPLE_DIFF = '@@ -1,3 +1,3 @@\n' + SAMPLE.map(row => row.sign + row.text).join('\n');
+import {SAMPLE_DIFF} from '../../../theme/preview-sample';
+export {SAMPLE_DIFF} from '../../../theme/preview-sample';
 
 /**
  * Renders under a ThemePreviewScope: every colour comes from the scoped context, never from the engine's

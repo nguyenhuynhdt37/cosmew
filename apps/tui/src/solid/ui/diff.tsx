@@ -1,0 +1,137 @@
+/** @jsxImportSource @opentui/solid */
+import {createEffect, createMemo, mergeProps} from 'solid-js';
+import {Box, Text} from './primitives';
+import {useTheme} from '../contexts/theme';
+import {useUiTheme} from './ui-theme';
+import {safeText, stringCells} from './text-line';
+import {parseUnifiedDiff, wrapSource} from '../../ink/ui/diff-logic';
+import {HighlightedText, useHighlightedCode} from './highlight';
+import type {DiffViewProps} from '../../ink/ui/diff';
+export type {DiffViewProps} from '../../ink/ui/diff';
+export * from '../../ink/ui/diff-logic';
+interface ViewRow {
+  kind: 'added' | 'removed' | 'context' | 'gap' | 'hunk';
+  number?: number;
+  text: string;
+}
+/**
+ * Claude Code style diff body (spec 3/8). Rows are `[pad][number][space][sign]content`, wrapped by cell width with a blank
+ * gutter on continuation rows. The caller positions it (the transcript puts it under `  ⎿  `, the diff panel in its pane).
+ */
+export function DiffView(input: DiffViewProps) {
+  const props = mergeProps(
+    {
+      variant: 'update' as const,
+      offset: 0,
+      language: '',
+      showHunks: false,
+      foldHint: true,
+      tailLines: 0,
+      windowRows: false,
+    },
+    input,
+  );
+  const {color} = useTheme();
+  const ui = useUiTheme();
+  const all = createMemo(() => {
+    const rows: ViewRow[] = [];
+    let hunks = 0;
+    for (const row of props.lines ?? parseUnifiedDiff(props.diff ?? '')) {
+      if (row.kind === 'hunk') {
+        if (props.showHunks) rows.push({kind: 'hunk', text: safeText(row.text).replace(/\n/g, ' ')});
+        else if (hunks++ > 0 && props.variant === 'update') rows.push({kind: 'gap', text: '…'});
+      } else if (row.kind !== 'meta')
+        rows.push({
+          kind: row.kind,
+          number: row.kind === 'removed' ? row.oldLine : row.newLine,
+          text: safeText(row.text.slice(1)).replace(/\n/g, ' '),
+        });
+      else if (props.showHunks) rows.push({kind: 'gap', text: safeText(row.text).replace(/\n/g, ' ')});
+    }
+    return rows;
+  });
+  const limit = () => (props.maxLines === undefined ? all().length : Math.max(1, Math.floor(props.maxLines)));
+  const digits = createMemo(() => all().reduce((n, row) => Math.max(n, String(row.number ?? '').length), 1));
+  const gutter = () => 1 + digits() + 1 + (props.variant === 'update' ? 1 : 0);
+  const total = () => Math.max(gutter() + 2, Math.floor(props.width));
+  const body = () => Math.max(1, total() - gutter());
+  // Only plain layout is cached for the file. Highlighting and colour work are viewport bounded.
+  const physical = createMemo(() => {
+    const tail = Math.min(props.tailLines, limit() - 1);
+    const folded = all().length > limit() && tail > 0;
+    const rows = folded
+      ? [
+          ...all().slice(0, limit() - tail),
+          {kind: 'gap', text: `… +${all().length - limit()} lines`} as const,
+          ...all().slice(-tail),
+        ]
+      : all().slice(0, limit());
+    return rows.flatMap((row, at) =>
+      wrapSource(row.text, row.kind === 'gap' || row.kind === 'hunk' ? total() : body()).map((text, index) => ({
+        row,
+        at,
+        index,
+        text,
+      })),
+    );
+  });
+  createEffect(() => props.onRowCount?.(physical().length));
+  const start = () =>
+    Math.max(0, Math.min(props.offset, Math.max(0, physical().length - (props.viewportRows ?? physical().length))));
+  const tints = createMemo(() => ({added: ui.diffTint('diffAdded'), removed: ui.diffTint('diffRemoved')}));
+  const hunkColor = () => (props.showHunks ? ui.diffHunk() : undefined);
+  const renderRows = (first: number, end: number) =>
+    physical()
+      .slice(first, end)
+      .map(({row, index, text}) => {
+        if (row.kind === 'gap' || row.kind === 'hunk')
+          return (
+            <Text
+              color={row.kind === 'hunk' ? hunkColor() : ui.color('dim')}
+              dimColor={row.kind === 'hunk'}
+              wrap="truncate-end"
+            >
+              {text}
+            </Text>
+          );
+        const marked = props.variant === 'update' && row.kind !== 'context';
+        const bg = marked ? tints()[row.kind === 'added' ? 'added' : 'removed'] : undefined;
+        const sign = row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' ';
+        const head = ` ${index === 0 ? String(row.number ?? '').padStart(digits()) : ' '.repeat(digits())} `;
+        return (
+          <Text wrap="truncate-end" backgroundColor={bg}>
+            <Text color={color('foregroundSubtle')}>{head}</Text>
+            {props.variant === 'update' ? (
+              <Text color={marked ? color(row.kind === 'added' ? 'diffAdded' : 'diffRemoved') : color('diffContext')}>
+                {index === 0 ? sign : ' '}
+              </Text>
+            ) : null}
+            <DiffSource text={text} language={props.language} kind={row.kind} />
+            {bg ? ' '.repeat(Math.max(0, body() - stringCells(text))) : ''}
+          </Text>
+        );
+      });
+  return (
+    <Box flexDirection="column" width={total()} minWidth={0}>
+      {props.windowRows
+        ? renderRows(0, physical().length)
+        : renderRows(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows)}
+      {props.foldHint && !props.tailLines && all().length > limit() ? (
+        <Text color={ui.color('dim')}>{`… +${all().length - limit()} lines`}</Text>
+      ) : null}
+    </Box>
+  );
+}
+
+function DiffSource(props: {text: string; language: string; kind: ViewRow['kind']}) {
+  const theme = useTheme();
+  const highlighted = useHighlightedCode(
+    () => props.text,
+    () => props.language,
+  );
+  return (
+    <Text color={theme.color(props.kind === 'context' ? 'diffContext' : 'foreground')}>
+      <HighlightedText text={highlighted()} />
+    </Text>
+  );
+}

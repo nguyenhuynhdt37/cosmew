@@ -14,7 +14,7 @@ plugin({
   name: 'cosmew-production-jsx',
   setup(build) {
     build.onLoad({filter: /\.tsx$/}, async ({path}) => {
-      if (!path.startsWith(tuiSource)) return;
+      if (!path.startsWith(tuiSource) || path.startsWith(`${tuiSource}solid/`)) return;
       return {contents: transpiler.transformSync(await Bun.file(path).text()), loader: 'js'};
     });
   },

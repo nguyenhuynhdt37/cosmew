@@ -1,2 +1,4 @@
+preload = ["./apps/tui/src/solid/plugin.ts"]
+
 [test]
-preload = ["./tests/preload.ts"]
+preload = ["./apps/tui/src/solid/plugin.ts", "./tests/preload.ts"]

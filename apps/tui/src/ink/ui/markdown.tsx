@@ -1,61 +1,18 @@
 /** @jsxImportSource react */
-import {Box, Text, type TextProps} from '../render';
+import {Box, Text} from '../render';
 import {Fragment, memo, useMemo, type ReactNode} from 'react';
-import type {ThemeTokenKey} from '@cosmew/contracts';
 import {Lexer, type Token, type Tokens} from 'marked';
 import {WindowedRows} from '../screen';
 import {useTheme} from '../theme';
 import {DiffView} from './diff';
 import {CodeBlock} from './code-block';
-import {safeText, stringCells, TextLine, wrapRuns, type WrapRun} from './text-line';
-import {renderCache} from './render-cache';
+import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
 export interface MarkdownProps {
   text: string;
   width?: number;
   tone?: 'thinking';
 }
-function decode(text: string): string {
-  return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, entity: string) => {
-    const named: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
-    if (named[entity]) return named[entity];
-    const code = entity.startsWith('#x') ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-    return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
-}
-type InlineStyle = Pick<TextProps, 'bold' | 'italic' | 'strikethrough' | 'underline'> & {colorToken?: ThemeTokenKey};
-
-function inlineRuns(tokens: Token[], style?: InlineStyle, depth = 0): WrapRun<InlineStyle>[] {
-  if (depth > 24) return [{text: '…', style}];
-  return tokens.flatMap(token => {
-    const nested = (tone = style) =>
-      'tokens' in token && token.tokens
-        ? inlineRuns(token.tokens, tone, depth + 1)
-        : [{text: safeText(decode('text' in token ? token.text : token.raw)), style: tone}];
-    switch (token.type) {
-      case 'strong':
-        return nested({...style, bold: true});
-      case 'em':
-        return nested({...style, italic: true});
-      case 'del':
-        return nested({...style, strikethrough: true});
-      case 'codespan':
-        return nested({...style, colorToken: 'markdownCode'});
-      case 'link': {
-        const link = {...style, underline: true, colorToken: 'info'} as const;
-        return [...nested(link), {text: ` (${safeText(token.href)})`, style: link}];
-      }
-      case 'image':
-        return [
-          {text: `[image: ${safeText(token.text)}] (${safeText(token.href)})`, style: {...style, colorToken: 'info'}},
-        ];
-      case 'br':
-        return [{text: '\n', style}];
-      default:
-        return nested();
-    }
-  });
-}
-
+import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from './markdown-logic';
 function Inline({tokens, width}: {tokens: Token[]; width?: number}) {
   const {color} = useTheme();
   const lines = useMemo(() => {
@@ -272,52 +229,8 @@ function Blocks({
     </Box>
   );
 }
-/**
- * Common long Markdown answers consist of short paragraphs, headings and single-line code fences.
- * Each supported block is known to consume one Ink row. Fall back to the regular layout for blocks
- * whose exact height depends on wrapping, nested structure or a multi-line code renderer.
- */
-function singleLineBlocks(tokens: Token[], width: number): (Token | null)[] | undefined {
-  const blocks = tokens.filter(token => token.type !== 'space');
-  if (blocks.length < 48) return;
-  const rows: (Token | null)[] = [];
-  for (let index = 0; index < blocks.length; index++) {
-    const token = blocks[index]!;
-    if (token.type === 'code') {
-      if (
-        !token.text ||
-        /[\t\n]/.test(token.text) ||
-        ['diff', 'patch'].includes(token.lang ?? '') ||
-        stringCells(token.text) > width
-      )
-        return;
-    } else if (
-      !['text', 'heading', 'paragraph'].includes(token.type) ||
-      /[\n&<>\[]/.test(token.raw.trim()) ||
-      !token.raw.trim() ||
-      stringCells(token.raw.trim()) > width
-    )
-      return;
-    rows.push(token);
-    if (index < blocks.length - 1 && token.type !== 'text') rows.push(null);
-  }
-  return rows;
-}
-const markdownTokens = renderCache<string, Token[]>(32, {
-  maxWeight: 2 * 1024 * 1024,
-  weight: source => source.length * 2,
-});
 export const Markdown = memo(function Markdown({text, width = 80, tone}: MarkdownProps) {
-  const tokens = useMemo(() => {
-    const source = safeText(text.slice(0, 262144));
-    return markdownTokens(source, () => {
-      try {
-        return Lexer.lex(source, {gfm: true});
-      } catch {
-        return [{type: 'text', raw: source, text: source}];
-      }
-    });
-  }, [text]);
+  const tokens = useMemo(() => parseMarkdown(text), [text]);
   const columns = Math.max(1, Math.floor(width));
   const rows = useMemo(() => singleLineBlocks(tokens, columns), [tokens, columns]);
   return (
