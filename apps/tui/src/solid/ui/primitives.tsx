@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable} from '@opentui/core';
-import {truncateRuns, wrapTextPreservingSpaces} from '../../ink/ui/text-layout';
+import {truncateRuns} from '../../ink/ui/text-layout';
+import {wrapStyledText} from './wrap-styled-text';
 import {createContext, createEffect, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';
 import type {BoxProps as NativeBoxProps, TextProps as NativeTextProps, JSX} from '@opentui/solid';
@@ -127,13 +128,7 @@ export function Text(props: TextProps) {
       }
       const clipped: TextChunk[] =
         local.preserveWhitespace && !local.wrap?.startsWith('truncate')
-          ? [
-              {
-                ...chunks[0],
-                __isChunk: true,
-                text: wrapTextPreservingSpaces(chunks.map(chunk => chunk.text).join(''), node.width),
-              },
-            ]
+          ? wrapStyledText(chunks, node.width)
           : lines.flatMap((line, index) => [
               ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
               ...truncateRuns(line, node.width, position).map(run => ({...run.style!, text: run.text})),

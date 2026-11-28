@@ -40,6 +40,8 @@ import {
 } from '../picker';
 import {
   createsFile,
+  previewTarget,
+  COMPACT_LABELS,
   permissionChoices,
   isEscalation,
   permissionQuestion,
@@ -117,18 +119,6 @@ function EditPreview({request, width, maxLines}: {request: PermissionPromptReque
     </Box>
   );
 }
-function previewTarget(target: string, maxLines: number): string {
-  const lines = target.split('\n');
-  const room = Math.max(1, Math.floor(maxLines));
-  if (lines.length <= room) return target;
-  return `${lines.slice(0, room).join('\n')}\n… ${lines.length - room} more lines`;
-}
-/** One-line wording for short terminals: every offered choice keeps its scope and stays on screen. */
-const COMPACT_LABELS: Partial<Record<PermissionChoiceId, string>> = {
-  acceptEdits: 'Yes, accept edits (shift+tab)',
-  session: 'Yes, for this session',
-  always: 'Yes, always (save rule)',
-};
 export function PermissionRequestDialog({
   request,
   toolName,

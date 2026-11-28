@@ -77,7 +77,7 @@ export interface ConfigurationRow extends SettingRow {
 
 /** Effective values and actions derive from the SDK, not a second configuration store. */
 export function configurationRows(
-  client: import('@cosmew/sdk').FutrynClient,
+  client: Pick<import('@cosmew/sdk').FutrynClient, keyof import('@cosmew/sdk').FutrynClient>,
   section: SettingsSection,
   appearance: AppearanceConfig,
   effectiveMode: 'dark' | 'light',
@@ -261,7 +261,9 @@ type Fields = readonly (readonly [string, string])[];
 const NOT_REPORTED = 'Not reported';
 
 /** Empty user config is "None", never a fake connected row. */
-function mcpServersField(client: import('@cosmew/sdk').FutrynClient): string {
+function mcpServersField(
+  client: Pick<import('@cosmew/sdk').FutrynClient, keyof import('@cosmew/sdk').FutrynClient>,
+): string {
   const report = client.mcpStatus();
   if (report.servers.length === 0) return 'None · /mcp';
   const connected = report.servers.filter(server => server.state === 'connected').length;
@@ -269,7 +271,9 @@ function mcpServersField(client: import('@cosmew/sdk').FutrynClient): string {
 }
 
 /** Render the settings sources the SDK actually loaded, rather than a fixed parity placeholder. */
-function settingsSourcesField(client: import('@cosmew/sdk').FutrynClient): {sources: string; diagnostics: string[]} {
+function settingsSourcesField(
+  client: Pick<import('@cosmew/sdk').FutrynClient, keyof import('@cosmew/sdk').FutrynClient>,
+): {sources: string; diagnostics: string[]} {
   try {
     const snapshot = client.permissionSettings();
     const labels = snapshot.files
@@ -292,7 +296,9 @@ function settingsSourcesField(client: import('@cosmew/sdk').FutrynClient): {sour
 }
 
 /** `Status` tab: connection and session facts straight from the SDK (no request is sent). */
-export function statusFields(client: import('@cosmew/sdk').FutrynClient): Fields {
+export function statusFields(
+  client: Pick<import('@cosmew/sdk').FutrynClient, keyof import('@cosmew/sdk').FutrynClient>,
+): Fields {
   const status = client.status();
   const settings = settingsSourcesField(client);
   return [
@@ -319,7 +325,9 @@ export function statusFields(client: import('@cosmew/sdk').FutrynClient): Fields
 }
 
 /** `Stats` tab: session totals the SDK actually measured. */
-export function statsFields(client: import('@cosmew/sdk').FutrynClient): Fields {
+export function statsFields(
+  client: Pick<import('@cosmew/sdk').FutrynClient, keyof import('@cosmew/sdk').FutrynClient>,
+): Fields {
   const usage = client.usage();
   let diff: ReturnType<typeof client.getWorkspaceDiff> | null = null;
   try {

@@ -76,3 +76,16 @@ export function permissionQuestion(request: PermissionPromptRequest, title: stri
   if (title === 'Edit file' || title === 'Write file') return `Do you want to make this edit to ${request.target}?`;
   return 'Do you want to proceed?';
 }
+
+export function previewTarget(target: string, maxLines: number): string {
+  const lines = target.split('\n');
+  const room = Math.max(1, Math.floor(maxLines));
+  if (lines.length <= room) return target;
+  return `${lines.slice(0, room).join('\n')}\n… ${lines.length - room} more lines`;
+}
+/** One-line wording for short terminals: every offered choice keeps its scope and stays on screen. */
+export const COMPACT_LABELS: Partial<Record<PermissionChoiceId, string>> = {
+  acceptEdits: 'Yes, accept edits (shift+tab)',
+  session: 'Yes, for this session',
+  always: 'Yes, always (save rule)',
+};

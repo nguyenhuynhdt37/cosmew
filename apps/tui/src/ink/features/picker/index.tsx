@@ -2,7 +2,8 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Box} from '../../render';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
-import {FutrynError} from '@cosmew/contracts';
+import {describeDialogError} from './errors';
+export {describeDialogError} from './errors';
 import {useOverlay} from '../../core';
 import {useClientEvents, useKeymap, useTextInput} from '../../hooks';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
@@ -197,13 +198,6 @@ export function Detail({text, visibleRows = 10, onBack}: {text: string; visibleR
       <TextLine>{`${start + 1}–${Math.min(lines.length, start + limit)}/${lines.length}${text.length > 262144 ? ' · truncated' : ''}`}</TextLine>
     </>
   );
-}
-export function describeDialogError(error: unknown): string {
-  return error instanceof FutrynError
-    ? error.code === 'UNSUPPORTED'
-      ? `${error.code}: ${error.message}`
-      : `${error.code}: Action failed; review current state and retry.`
-    : 'Action failed; review current state and retry.';
 }
 /** One task per dialog; close aborts work and late completions cannot mutate UI. */
 export function useDialogTask() {

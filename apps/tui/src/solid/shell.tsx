@@ -3,6 +3,13 @@ import {createEffect, createMemo, createSignal, For, onMount, Show, onCleanup} f
 import type {JSX} from '@opentui/solid';
 import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
 import {useStatus, useClientState, type CosmewClient} from './contexts/client';
+import {InputScope} from './contexts/input-scope';
+import {routeCommand} from '../ink/features/commands';
+import {useFeatureDialogs} from './features/picker/shell-dialogs';
+import {StartupGate, useStartupGate} from './features/startup-gate';
+import {useSubmission} from './features/startup-gate/submission';
+import {Plan, usePlan} from './features/plan';
+import {usePermissions} from './features/permissions';
 import {createKeybindings} from './contexts/keymap';
 import {useOverlay} from './contexts/overlay';
 import {useTerminalSize} from './contexts/terminal-size';
@@ -33,6 +40,9 @@ export interface SolidShellProps {
   initialCommand?: string;
   onExit?: () => void;
   onEdit?: (draft: string) => Promise<string | undefined>;
+  /** Plan editors preserve markdown bytes; hosts may provide a distinct editor adapter. */
+  onEditPlan?: (plan: string) => Promise<string | undefined>;
+  planEditorLabel?: string;
   onSuspend?: () => void | Promise<void>;
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
 }
@@ -68,7 +78,56 @@ export function SolidShell(props: SolidShellProps) {
   };
   const [exitPending, setExitPending] = createSignal(false);
   const [notice, setNotice] = createSignal('');
-  const [submitted, setSubmitted] = createSignal<string[]>([]);
+  const client = clientState.client;
+  // SolidApp supplies client and owns startup. Context-only component embedding
+  // leaves startup to its host; toolsEnabled never stands in for folder consent.
+  const hostReady = props.client === undefined;
+  const [ready, setReady] = createSignal(hostReady);
+  const plan = usePlan();
+  const permissions = usePermissions();
+  let gateExit: (() => void) | undefined;
+  const gate = () => {
+    const state = useStartupGate({onReady: () => setReady(true), onExit: () => props.onExit?.()});
+    gateExit = state.exit;
+    return (
+      <Show when={!overlay.active}>
+        <StartupGate state={state} width={terminal().columns} />
+      </Show>
+    );
+  };
+  const submission = useSubmission({
+    ready,
+    transcript,
+    notice: notices.addNotice,
+    open: route => {
+      dialogs.open(route);
+    },
+    accepted: () => {
+      setDraft('');
+      setExitPending(false);
+    },
+  });
+  const dialogs = useFeatureDialogs({
+    width: () => terminal().columns,
+    ready,
+    busy: submission.busy,
+    notice: setNotice,
+    command: value => {
+      void command(value);
+    },
+    changed: () => transcript.reset(),
+    cancelTurn: submission.cancel,
+    edit: props.onEditPlan ?? (props.onEdit ? text => props.onEdit!(text) : undefined),
+    editorLabel: props.planEditorLabel,
+  });
+  onMount(() => client.setUserInputAvailable(true));
+  onCleanup(() => {
+    client.setUserInputAvailable(false);
+    for (const request of client.listPendingPermissions()) client.dismissPermissionDialog(request.approvalId);
+    for (const request of client.listPendingQuestions()) client.dismissQuestion(request.questionId);
+    client.revokeToolGrants();
+    client.setToolsEnabled(false);
+  });
   createEffect(() => {
     if (diffOpen() && terminal().columns < 110) {
       setDiffOpen(false);
@@ -77,33 +136,62 @@ export function SolidShell(props: SolidShellProps) {
     }
   });
   let lastInterrupt = 0;
-  const command = (value: string) => {
-    const name = value.trim();
+  const command = async (value: string) => {
     setShortcuts(false);
-    if (name === '/theme') overlay.open('theme', null);
-    else if (name === '/help' || name === '?') overlay.open('help', null);
-    else if (name === '/diff') {
-      if (terminal().columns >= 110) setDiffOpen(value => !value);
-      else
-        overlay.open('diff', () => (
-          <Diff
-            report={diff.report()}
-            width={terminal().columns}
-            isActive
-            onRefresh={() => {
-              void diff.refresh();
-            }}
-          />
-        ));
-    } else if (name)
-      setNotice(`The Solid shell currently supports /theme, /help and /diff. Received ${safeText(name)}.`);
+    const raw = value.trim() === '?' ? '/help' : value;
+    await routeCommand(
+      {
+        // The legacy command host names the concrete SDK class; it uses only its public interface.
+        client: client as Parameters<typeof routeCommand>[0]['client'],
+        busy: () => submission.busy() || submission.checking(),
+        open: (route, args) => {
+          if (route === 'diff') {
+            if (terminal().columns >= 110) setDiffOpen(value => !value);
+            else
+              overlay.open('diff', () => (
+                <Diff
+                  report={diff.report()}
+                  width={terminal().columns}
+                  isActive
+                  onRefresh={() => {
+                    void diff.refresh();
+                  }}
+                />
+              ));
+          } else if (!dialogs.open(route, args)) setNotice(`The Solid shell does not yet support /${safeText(route)}.`);
+        },
+        notice: setNotice,
+        reset: () => transcript.reset(),
+        setTheme: id => theme.engine.setTheme(id),
+        submit: submission.submit,
+        exit: () => props.onExit?.(),
+      },
+      raw,
+    );
   };
   onMount(() => {
-    if (props.initialCommand) command(props.initialCommand);
+    if (props.initialCommand) void command(props.initialCommand);
   });
-  const interrupt = () => {
+  let dialogPress: {key: 'Ctrl-C' | 'Ctrl-D'; at: number} | undefined;
+  const interrupt = (label: 'Ctrl-C' | 'Ctrl-D' = 'Ctrl-C') => {
     if (overlay.active) {
-      overlay.close();
+      const now = Date.now();
+      if (dialogPress?.key === label && now - dialogPress.at < 1500) {
+        dialogPress = undefined;
+        if (overlay.active.id.startsWith('plan:')) submission.cancel();
+        overlay.close();
+      } else {
+        dialogPress = {key: label, at: now};
+        notices.addNotice(`Press ${label} again to close`);
+      }
+      return;
+    }
+    if (!ready()) {
+      gateExit?.();
+      return;
+    }
+    if (submission.busy() || submission.checking()) {
+      submission.cancel();
       return;
     }
     if (detail.detailed) {
@@ -144,17 +232,27 @@ export function SolidShell(props: SolidShellProps) {
       },
     },
     Global: {
-      'app:interrupt': interrupt,
+      'app:interrupt': () => interrupt(),
+      'app:toggleTodos': () => {
+        if (!overlay.active) plan.toggleTodos();
+      },
       'app:toggleTranscript': () => {
         if (!overlay.active) detail.toggleDetailed();
       },
       'app:exit': () => {
-        if (!draft()) interrupt();
+        if (overlay.active || !draft()) interrupt('Ctrl-D');
       },
     },
     Chat: {
+      'chat:cycleMode': () => {
+        if (ready() && !overlay.active && !submission.busy() && !submission.checking()) permissions.cycleMode();
+      },
       'chat:cancel': () => {
-        if (overlay.active) overlay.close();
+        if (overlay.active) {
+          if (overlay.active.id.startsWith('plan:')) submission.cancel();
+          overlay.close();
+        } else if (!ready()) gateExit?.();
+        else if (submission.busy() || submission.checking()) submission.cancel();
         else if (detail.detailed) detail.setDetailed(false);
         else setShortcuts(false);
       },
@@ -162,6 +260,7 @@ export function SolidShell(props: SolidShellProps) {
     Select: {
       'select:cancel': () => {
         if (!overlay.active) return false;
+        if (overlay.active.id.startsWith('plan:')) submission.cancel();
         overlay.close();
       },
     },
@@ -177,10 +276,11 @@ export function SolidShell(props: SolidShellProps) {
       Chat: {
         'chat:submit': () => {
           const value = draft();
-          setDraft('');
-          setExitPending(false);
-          if (value.trim().startsWith('/') || value.trim() === '?') command(value);
-          else if (value.trim()) setSubmitted(previous => [...previous, safeText(value)]);
+          if (value.trim().startsWith('/') || value.trim() === '?') {
+            setDraft('');
+            setExitPending(false);
+            void command(value);
+          } else if (value.trim()) void submission.submit(value);
         },
         'chat:newline': () => {
           setDraft(value => value + '\n');
@@ -198,7 +298,7 @@ export function SolidShell(props: SolidShellProps) {
       },
     },
     {
-      isActive: () => !overlay.active && !detail.detailed && !diffFocused(),
+      isActive: () => ready() && !overlay.active && !detail.detailed && !diffFocused(),
       onKey: (input, key) => {
         if (
           key.eventType === 'release' ||
@@ -231,61 +331,65 @@ export function SolidShell(props: SolidShellProps) {
   );
   return (
     <Box flexDirection="column" width={terminal().columns} height={terminal().rows}>
-      <Box flexDirection="row" flexGrow={1} minHeight={overlay.active ? 2 : 1}>
-        {props.slots?.transcript ?? (
-          <Box flexDirection="column" flexGrow={1} minHeight={1}>
-            <Show when={overlay.active}>
-              <Box height={1} flexShrink={0}>
-                <Text bold color={theme.color('accent')}>
-                  Cosmew
-                </Text>
-              </Box>
-            </Show>
-            <TranscriptViewport
-              items={[
-                ...transcript.items,
-                ...submitted().map((content, index) => ({id: `submitted-${index}`, role: 'user' as const, content})),
-              ]}
-              width={diffLayout().mainWidth}
-              detailed={detail.detailed}
-              isActive={!overlay.active && !diffFocused()}
-              activityKeys={detail.detailed || (!draft() && !shortcuts())}
-              showTurnDuration={preferences().showTurnDuration}
-              model={status().selection?.modelId}
-              onExitDetailed={() => detail.setDetailed(false)}
-            >
-              <Welcome status={status()} width={diffLayout().mainWidth} />
-              <TextLine color={theme.color('foregroundMuted')}>Solid + OpenTUI · /theme · /help</TextLine>
-              <Show when={status().permissionMode === 'bypassPermissions'}>
-                <TextLine color={theme.color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+      <InputScope active={ready() && !overlay.active}>
+        <Box flexDirection="row" flexGrow={1} minHeight={overlay.active ? 2 : 1}>
+          {props.slots?.transcript ?? (
+            <Box flexDirection="column" flexGrow={1} minHeight={1}>
+              <Show when={overlay.active}>
+                <Box height={1} flexShrink={0}>
+                  <Text bold color={theme.color('accent')}>
+                    Cosmew
+                  </Text>
+                </Box>
               </Show>
-              <Notices notices={notices.notices()} width={diffLayout().mainWidth} />
-            </TranscriptViewport>
-          </Box>
-        )}
-        <Show when={diffLayout().visible}>
-          <DiffSidePanel
-            report={diff.report()}
-            width={diffLayout().panelWidth}
-            height={Math.max(1, terminal().rows - 3)}
-            isActive={!overlay.active && !detail.detailed}
-            focused={diffFocused()}
-            onClose={() => {
-              setDiffOpen(false);
-              setDiffFocused(false);
-            }}
-            onFocus={() => setDiffFocused(true)}
-            onBlur={() => setDiffFocused(false)}
-            onNotice={setNotice}
-            onChangeBase={base => {
-              void diff.refresh(base);
-            }}
-          />
+              <TranscriptViewport
+                items={transcript.items}
+                width={diffLayout().mainWidth}
+                detailed={detail.detailed}
+                isActive={!overlay.active && !diffFocused()}
+                activityKeys={detail.detailed || (!draft() && !shortcuts())}
+                showTurnDuration={preferences().showTurnDuration}
+                model={status().selection?.modelId}
+                onExitDetailed={() => detail.setDetailed(false)}
+              >
+                <Welcome status={status()} width={diffLayout().mainWidth} />
+                <TextLine color={theme.color('foregroundMuted')}>Solid + OpenTUI · /theme · /help</TextLine>
+                <Show when={status().permissionMode === 'bypassPermissions'}>
+                  <TextLine color={theme.color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+                </Show>
+                <Notices notices={notices.notices()} width={diffLayout().mainWidth} />
+              </TranscriptViewport>
+            </Box>
+          )}
+          <Show when={diffLayout().visible}>
+            <DiffSidePanel
+              report={diff.report()}
+              width={diffLayout().panelWidth}
+              height={Math.max(1, terminal().rows - 3)}
+              isActive={!overlay.active && !detail.detailed}
+              focused={diffFocused()}
+              onClose={() => {
+                setDiffOpen(false);
+                setDiffFocused(false);
+              }}
+              onFocus={() => setDiffFocused(true)}
+              onBlur={() => setDiffFocused(false)}
+              onNotice={setNotice}
+              onChangeBase={base => {
+                void diff.refresh(base);
+              }}
+            />
+          </Show>
+        </Box>
+      </InputScope>
+      {props.slots?.plan ?? (
+        <Show when={submission.busy() && plan.todosVisible}>
+          <Plan plan={plan.plan} width={terminal().columns} />
         </Show>
-      </Box>
-      {props.slots?.plan}
+      )}
+      <Show when={!hostReady}>{gate()}</Show>
       <Show
-        when={!overlay.active}
+        when={ready() && !overlay.active}
         fallback={
           <Show when={overlay.active} keyed>
             {entry => (
@@ -293,7 +397,11 @@ export function SolidShell(props: SolidShellProps) {
                 {entry.id === 'theme' ? (
                   <ThemesDialog />
                 ) : entry.id === 'help' ? (
-                  <HelpDialog onCommand={command} />
+                  <HelpDialog
+                    onCommand={value => {
+                      void command(value);
+                    }}
+                  />
                 ) : typeof entry.content === 'function' ? (
                   entry.content()
                 ) : (
@@ -324,16 +432,18 @@ export function SolidShell(props: SolidShellProps) {
           <TextLine color={theme.color('warning')}>{notice()}</TextLine>
         </Show>
         <Show when={!detail.detailed}>
-          {props.slots?.composer ?? <TextLine>{`❯ ${draft()}▏`}</TextLine>}
-          {props.slots?.status ?? (
-            <ComposerFooter
-              mode={status().permissionMode}
-              width={terminal().columns}
-              context={{usedTokens: context().estimateTokens, modelLimitTokens: context().limitTokens ?? null}}
-              message={exitPending() ? 'Press Ctrl+C again to exit' : undefined}
-              transcriptHint="? for shortcuts"
-            />
-          )}
+          <InputScope active={ready() && !overlay.active}>
+            {props.slots?.composer ?? <TextLine>{`❯ ${draft()}▏`}</TextLine>}
+            {props.slots?.status ?? (
+              <ComposerFooter
+                mode={status().permissionMode}
+                width={terminal().columns}
+                context={{usedTokens: context().estimateTokens, modelLimitTokens: context().limitTokens ?? null}}
+                message={exitPending() ? 'Press Ctrl+C again to exit' : undefined}
+                transcriptHint="? for shortcuts"
+              />
+            )}
+          </InputScope>
         </Show>
       </Show>
     </Box>

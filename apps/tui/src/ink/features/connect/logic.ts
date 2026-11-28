@@ -130,7 +130,11 @@ const PROVIDER_HINTS: Record<string, string> = {
 };
 
 /** Redacted, actionable text for a provider failure; never includes response bodies. */
-export function describeProviderError(client: FutrynClient, error: unknown, providerId: string | undefined): string {
+export function describeProviderError(
+  client: Pick<FutrynClient, keyof FutrynClient>,
+  error: unknown,
+  providerId: string | undefined,
+): string {
   const code = error instanceof FutrynError ? error.code : 'INVALID_INPUT';
   const provider =
     client.listProviders().find(p => p.id === providerId) ??

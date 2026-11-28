@@ -88,7 +88,7 @@ function Blocks(input: {
             return null;
           case 'heading':
             content = (
-              <Text bold color={color('markdownHeading')}>
+              <Text minHeight={1} bold color={color('markdownHeading')}>
                 {inline(token as Tokens.Heading)}
               </Text>
             );
