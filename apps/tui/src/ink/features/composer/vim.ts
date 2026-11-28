@@ -1,5 +1,5 @@
 import {graphemes, textWidth} from '../../../input/text';
-import {replaceRange, type PasteState} from '../paste';
+import {replaceRange, type PasteState} from '../paste/logic';
 import {spanText, visualRows} from './logic';
 
 type Mode = 'INSERT' | 'NORMAL' | 'VISUAL' | 'VISUAL LINE';

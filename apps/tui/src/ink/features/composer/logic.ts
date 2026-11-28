@@ -1,5 +1,5 @@
 import {graphemes, previousGrapheme, nextGrapheme, textWidth} from '../../../input/text';
-import {expandPastes, replaceRange, type PasteState} from '../paste';
+import {expandPastes, replaceRange, type PasteState} from '../paste/logic';
 
 export interface VisualRow {
   text: string;
@@ -242,4 +242,18 @@ export function emojiShortcode(value: string, cursor: number): {from: number; em
   const match = /(?:^|\s):([a-z0-9_+-]{1,32}):$/.exec(value.slice(0, cursor));
   const emoji = match ? EMOJI[match[1]!] : undefined;
   return match && emoji ? {from: cursor - match[1]!.length - 2, emoji} : undefined;
+}
+/** Editor named in the multi-line hint: `$VISUAL`/`$EDITOR` when set, else the literal variable. */
+export function editorName(env: Record<string, string | undefined> = process.env): string {
+  const raw = (env.VISUAL || env.EDITOR || '').trim().split(/\s+/)[0] ?? '';
+  const name = raw.split('/').pop() ?? '';
+  if (!name) return '$EDITOR';
+  return (
+    (
+      {code: 'VS Code', cursor: 'Cursor', vim: 'Vim', nvim: 'Neovim', nano: 'nano', emacs: 'Emacs'} as Record<
+        string,
+        string
+      >
+    )[name] ?? name
+  );
 }
