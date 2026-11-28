@@ -5,31 +5,11 @@ import type {WorkspaceDiffFile} from '@cosmew/sdk';
 import {useBindingLabel} from '../../hooks/keymap';
 import {useMouseTarget} from '../../hooks/use-terminal-wheel';
 import {MouseRow} from '../../ui/mouse-row';
-import {graphemes, safeText, stringCells} from '../../ui/text-line';
+import {stringCells} from '../../ui/text-line';
 import {useTheme} from '../../theme';
 import {useUiTheme} from '../../ui/ui-theme';
 
-const statusStyles = {
-  added: {marker: 'A', token: 'diffAdded'},
-  deleted: {marker: 'D', token: 'diffRemoved'},
-  modified: {marker: 'M', token: 'warning'},
-  renamed: {marker: 'R', token: 'info'},
-  untracked: {marker: '?', token: 'info'},
-} as const;
-
-/** Clip by terminal cells, preserving the filename before sacrificing its directory. */
-function clipPath(path: string, width: number) {
-  const text = safeText(path).replace(/\n/g, ' ');
-  if (stringCells(text) <= width) return text;
-  let tail = '';
-  let remaining = width - 1;
-  for (const {segment} of Array.from(graphemes.segment(text)).reverse()) {
-    remaining -= stringCells(segment);
-    if (remaining < 0) break;
-    tail = segment + tail;
-  }
-  return width > 0 ? `…${tail}` : '';
-}
+import {diffFileStatusStyles as statusStyles, clipDiffPath as clipPath} from './logic';
 export function DiffFileRow({
   file,
   width,

@@ -2,39 +2,8 @@ import {useLayoutEffect, useMemo, useReducer} from 'react';
 import type {DOMElement} from '../../render';
 import type {TranscriptItem} from './logic';
 
-export const TRANSCRIPT_ITEM_GAP = 1;
-
-const OVERSCAN_ROWS = 6;
-const MIN_VIRTUAL_ITEMS = 12;
-
-function estimatedHeight(item: TranscriptItem, width: number, detailed: boolean) {
-  const textRows = (text: string) => {
-    let rows = 0;
-    for (const line of text.slice(0, 262144).split('\n')) rows += Math.max(1, Math.ceil(line.length / width));
-    return rows;
-  };
-  let rows = item.content ? textRows(item.content) : 0;
-  if (item.streaming) rows = Math.min(rows, 24);
-  if (item.context) rows += 20;
-  rows += item.notices?.length ?? 0;
-  for (const part of item.parts ?? []) {
-    if (part.kind === 'reasoning') rows += detailed ? 2 + textRows(part.text) : 2;
-    if (part.kind === 'hook' && detailed) rows += 2;
-  }
-  if (item.toolCalls?.length) rows += detailed ? item.toolCalls.length * 16 : 2;
-  return Math.max(2, rows + 1);
-}
-
-function itemAt(offsets: readonly number[], row: number) {
-  let low = 0;
-  let high = offsets.length - 1;
-  while (high - low > 1) {
-    const mid = (low + high) >>> 1;
-    if (offsets[mid]! <= row) low = mid;
-    else high = mid;
-  }
-  return low;
-}
+import {TRANSCRIPT_ITEM_GAP, OVERSCAN_ROWS, MIN_VIRTUAL_ITEMS, estimatedHeight, itemAt} from './viewport-logic';
+export {TRANSCRIPT_ITEM_GAP} from './viewport-logic';
 
 /** Maintain logical rows for unmounted items, correcting estimates as their Ink boxes are measured. */
 export function useTranscriptViewport(

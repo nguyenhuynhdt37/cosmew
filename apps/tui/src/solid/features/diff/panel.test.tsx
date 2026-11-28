@@ -1,0 +1,320 @@
+/** @jsxImportSource @opentui/solid */
+import {afterEach, expect, test} from 'bun:test';
+import {createSignal} from 'solid-js';
+import {cleanup} from './test-harness';
+import type {WorkspaceDiffReport} from '@cosmew/contracts';
+import {renderFeature, settle} from './test-harness';
+import {DiffSidePanel, diffPanelLayout} from './panel';
+import {workspaceViewRows} from './logic';
+afterEach(cleanup);
+const report: WorkspaceDiffReport = {
+  workspace: '/w',
+  gitAvailable: true,
+  state: 'ready',
+  totalAdditions: 1,
+  totalDeletions: 1,
+  files: [
+    {
+      path: 'a.txt',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      lines: [
+        {type: 'del', oldLine: 7, newLine: null, content: 'hello'},
+        {type: 'add', oldLine: null, newLine: 12, content: 'HELLO'},
+        {type: 'context', oldLine: 8, newLine: 13, content: 'world'},
+      ],
+    },
+    {
+      path: 'b.txt',
+      status: 'added',
+      additions: 1,
+      deletions: 0,
+      lines: [{type: 'add', oldLine: null, newLine: 1, content: 'next file'}],
+    },
+  ],
+};
+test('responsive pane reserves 52 body columns only from 110 columns upward', () => {
+  expect(diffPanelLayout(109, true)).toEqual({visible: false, mainWidth: 109, panelWidth: 0});
+  expect(diffPanelLayout(110, true)).toEqual({visible: true, mainWidth: 56, panelWidth: 54});
+  expect(diffPanelLayout(120, true).mainWidth).toBe(66);
+  expect(diffPanelLayout(120, false)).toEqual({visible: false, mainWidth: 120, panelWidth: 0});
+});
+test('reconstructed diff retains SDK old/new numbers across hunks', () => {
+  const file = report.files[0]!;
+  const rows = workspaceViewRows({
+    ...file,
+    lines: [...file.lines, {type: 'add', oldLine: null, newLine: 50, content: 'later'}],
+  });
+  expect(rows.find(row => row.kind === 'removed')?.oldLine).toBe(7);
+  expect(rows.find(row => row.kind === 'added')?.newLine).toBe(12);
+  expect(rows.at(-1)?.newLine).toBe(50);
+});
+test('pane renders reference structure, SDK rows, modified keys and truthful unsupported bases', async () => {
+  let notice = '';
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={report}
+      height={24}
+      onNotice={text => {
+        notice = text;
+      }}
+    />
+  ));
+  await settle();
+  const frame = view.frame()!;
+  expect(frame).toContain('source: Current');
+  expect(frame).toContain('[ ask ]');
+  expect(frame).toContain('7 -hello');
+  expect(frame).toContain('12 +HELLO');
+  expect(frame).not.toContain('\x1b[');
+  expect(frame.split('\n')).toHaveLength(24);
+  await view.press('\x1b[1;5B');
+  await settle();
+  expect(view.frame()).toContain('next file');
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  expect(notice).toBe('');
+  expect(view.frame()).toContain('Comparison bases unavailable');
+  expect(view.frame()).toContain('source: Current');
+});
+test('shrinking reports clamps stale file selection and small panes retain their bounds', async () => {
+  const [current, setCurrent] = createSignal(report);
+  const view = await renderFeature(() => <DiffSidePanel report={current()} height={12} />);
+  await settle();
+  await view.press('\x1b[1;5B');
+  await settle();
+  setCurrent({...report, files: [], message: 'Git access denied'});
+  await settle();
+  expect(view.frame()).toContain('Git access denied');
+  expect(view.frame()!.split('\n').length).toBeLessThanOrEqual(12);
+});
+test('focused paging reaches the last row and clamps repeated page-down; inactive pane ignores keys', async () => {
+  const longReport = {
+    ...report,
+    files: [
+      {
+        ...report.files[0]!,
+        lines: Array.from({length: 50}, (_, at) => ({
+          type: 'add' as const,
+          oldLine: null,
+          newLine: at + 1,
+          content: `row-${at + 1}`,
+        })),
+      },
+    ],
+  };
+  const [active, setActive] = createSignal(true);
+  const [current, setCurrent] = createSignal<WorkspaceDiffReport>(longReport);
+  const view = await renderFeature(() => <DiffSidePanel report={current()} height={18} focused isActive={active()} />);
+  await settle();
+  expect(view.frame()).toContain('row-1');
+  expect(view.frame()).not.toContain('row-50');
+  await view.press('\r'); // Paging operates on the body after Enter.
+  await settle();
+  await view.press('G');
+  await settle();
+  expect(view.frame()).toContain('row-50');
+  await view.press('\x1b[6~');
+  await settle();
+  expect(view.frame()).toContain('row-50');
+  await view.press('g');
+  await settle();
+  expect(view.frame()).toContain('row-1');
+  setCurrent(report);
+  setActive(false);
+  await settle();
+  await view.press('\x1b[1;5B');
+  await settle();
+  expect(view.frame()).not.toContain('next file');
+});
+test('Enter opens the file, Esc returns to the list before closing, and source arrows report unsupported', async () => {
+  let closed = 0;
+  let notice = '';
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={report}
+      focused
+      height={24}
+      onClose={() => {
+        closed++;
+      }}
+      onNotice={text => {
+        notice = text;
+      }}
+    />
+  ));
+  await settle();
+  await view.press('\r');
+  await settle();
+  expect(view.frame()).not.toContain('b.txt');
+  await view.press('\x1b');
+  await settle();
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('b.txt');
+  await view.press('\x1b[C');
+  await settle();
+  expect(notice).toBe('');
+  expect(view.frame()).toContain('Comparison bases unavailable');
+  expect(view.frame()).toContain('source: Current');
+  await view.press('\x1b');
+  await settle();
+  expect(closed).toBe(1);
+});
+test('Ctrl+X B cycles real comparison bases and skips unavailable bases with their reason', async () => {
+  let selected = 'session',
+    notice = '';
+  const supported = {
+    ...report,
+    base: 'session' as const,
+    capabilities: {
+      session: {available: true},
+      uncommitted: {available: true},
+      branch: {available: false, reason: 'Detached HEAD'},
+    },
+  };
+  const change = (base: string) => {
+    selected = base;
+  };
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={supported}
+      onChangeBase={change}
+      onNotice={text => {
+        notice = text;
+      }}
+    />
+  ));
+  await settle();
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  expect(selected).toBe('uncommitted');
+  await view.rerender(() => (
+    <DiffSidePanel
+      report={{...supported, base: 'uncommitted'}}
+      onChangeBase={change}
+      onNotice={text => {
+        notice = text;
+      }}
+    />
+  ));
+  await settle();
+  expect(view.frame()).toContain('source: Uncommitted');
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  expect(selected).toBe('session');
+  expect(notice).toBe('');
+  expect(view.frame()).toContain('Detached HEAD');
+  expect(view.frame()).toContain('Branch unavailable');
+  await view.rerender(() => (
+    <DiffSidePanel
+      report={{...supported, base: 'branch', capabilities: {...supported.capabilities, branch: {available: true}}}}
+      onChangeBase={change}
+    />
+  ));
+  await settle();
+  expect(view.frame()).toContain('source: Branch');
+});
+
+test('mode-only file changes show metadata in the side panel', async () => {
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={{
+        ...report,
+        files: [
+          {
+            ...report.files[0]!,
+            additions: 0,
+            deletions: 0,
+            lines: [
+              {type: 'hunk', oldLine: null, newLine: null, content: 'old mode 100644'},
+              {type: 'hunk', oldLine: null, newLine: null, content: 'new mode 100755'},
+            ],
+          },
+        ],
+      }}
+    />
+  ));
+  await settle();
+  expect(view.frame()).toContain('old mode 100644');
+  expect(view.frame()).toContain('new mode 100755');
+});
+
+for (const scenario of [
+  {name: 'changes', value: {...report, base: 'uncommitted' as const}, text: '12 +HELLO'},
+  {name: 'empty', value: {...report, files: [], totalAdditions: 0, totalDeletions: 0}, text: 'No changes'},
+  {
+    name: 'denied',
+    value: {
+      ...report,
+      state: 'denied' as const,
+      gitAvailable: false,
+      files: [],
+      totalAdditions: 0,
+      totalDeletions: 0,
+      message: 'Folder consent required.',
+    },
+    text: 'Folder consent required.',
+  },
+  {
+    name: 'branch error',
+    value: {
+      ...report,
+      base: 'branch' as const,
+      state: 'error' as const,
+      files: [],
+      message: 'No local default branch or merge base. No network fetch is performed.',
+    },
+    text: 'No local default branch or merge base.',
+  },
+]) {
+  test(`120-column frame: ${scenario.name} has a visible body`, async () => {
+    const {Box} = await import('../../ui/primitives');
+    const layout = diffPanelLayout(120, true);
+    const view = await renderFeature(() => (
+      <Box width={120} height={30}>
+        <Box width={layout.mainWidth} />
+        <DiffSidePanel report={scenario.value} width={layout.panelWidth} height={30} />
+      </Box>
+    ));
+    await settle();
+    const frame = view.frame()!;
+    expect(frame).toContain(scenario.text);
+    expect(frame.split('\n')).toHaveLength(30);
+    for (const row of frame.split('\n')) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(120);
+    if (scenario.name === 'changes') expect(frame).toContain('source: Uncommitted');
+  });
+}
+
+test('identical capability failures appear once in the panel and never in transcript notices', async () => {
+  const reason = 'Git inspection exceeded its aggregate deadline.';
+  let notices = 0;
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={{
+        ...report,
+        base: 'uncommitted',
+        capabilities: {
+          session: {available: false, reason},
+          uncommitted: {available: false, reason},
+          branch: {available: false, reason},
+        },
+      }}
+      onChangeBase={() => {}}
+      onNotice={() => {
+        notices++;
+      }}
+      height={30}
+    />
+  ));
+  await settle();
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  expect(view.frame()!.split(reason)).toHaveLength(2);
+  expect(notices).toBe(0);
+  expect(view.frame()).toContain('source: Uncommitted');
+});

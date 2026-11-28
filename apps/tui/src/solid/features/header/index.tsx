@@ -1,0 +1,47 @@
+/** @jsxImportSource @opentui/solid */
+import {Box, Text, safeText} from '../../ui';
+import {useStatus} from '../../contexts/client';
+import {useTheme} from '../../contexts/theme';
+import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
+import {CosmewMascot} from '../../ui/cosmew-mascot';
+import type {HeaderProps} from '../../../ink/features/header';
+export type {HeaderProps} from '../../../ink/features/header';
+export const useHeader = () => useStatus();
+export function Header(props: HeaderProps) {
+  const theme = useTheme();
+  const phase = () =>
+    safeText(props.stateLabel ?? (props.reactiveEffectsEnabled !== false ? props.status.phase : 'ready')).replace(
+      /\n/g,
+      ' ',
+    );
+  const mascotWidth = () => cosmewMascotWidth(props.width ?? 80);
+  const compact = () => mascotWidth() === 3;
+  const model = () => props.status.selection?.modelId ?? 'No model selected';
+  const title = () => `✻ COSMEW${props.version ? ` ${props.version}` : ''}`;
+  const context = () => safeText(compact() ? model() : `${props.status.workspace} · ${model()}`).replace(/\n/g, ' ');
+  return (
+    <Box width={props.width} flexDirection="row" columnGap={1} minWidth={0}>
+      <Box width={mascotWidth()} flexShrink={0}>
+        <CosmewMascot width={props.width} animate={props.reactiveEffectsEnabled} />
+      </Box>
+      <Box flexDirection="column" flexGrow={1} minWidth={0}>
+        <Text wrap="truncate-end" color={theme.color('foregroundMuted')}>
+          <Text bold color={theme.color('accent')}>
+            {title()}
+          </Text>
+          {compact() ? null : ` · ${phase()}`}
+          {!compact() && props.preview ? <Text color={theme.color('info')}> · preview</Text> : null}
+        </Text>
+        {compact() ? (
+          <Text wrap="truncate-end" color={theme.color('foregroundMuted')}>
+            {phase()}
+            {props.preview ? <Text color={theme.color('info')}> · preview</Text> : null}
+          </Text>
+        ) : null}
+        <Text wrap="truncate-end" color={theme.color('foregroundMuted')}>
+          {context()}
+        </Text>
+      </Box>
+    </Box>
+  );
+}

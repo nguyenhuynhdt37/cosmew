@@ -12,20 +12,15 @@ import {DiffFileList, useDiffFiles} from './file-list';
 import {diffLanguage, workspaceViewRows} from './logic';
 import {useUiTheme} from '../../ui/ui-theme';
 
-export const DIFF_PANEL_MIN_COLUMNS = 110;
-export const DIFF_PANEL_WIDTH = 54;
-export const DIFF_PANEL_RESIZE_MESSAGE = 'Resize your terminal to at least 110 columns to show the diff panel';
-export const DIFF_BASE_UNSUPPORTED = 'Comparison bases unavailable: this host does not expose diff base capabilities.';
-export const DIFF_BASE_LABELS = {session: 'Current', uncommitted: 'Uncommitted', branch: 'Branch'} as const;
-/** Includes the vertical separator and one trailing cell: the reference body is 52 cells at 120 columns. */
-export function diffPanelLayout(columns: number, open: boolean) {
-  const visible = open && columns >= DIFF_PANEL_MIN_COLUMNS;
-  return {
-    visible,
-    mainWidth: Math.max(1, columns - (visible ? DIFF_PANEL_WIDTH : 0)),
-    panelWidth: visible ? DIFF_PANEL_WIDTH : 0,
-  };
-}
+export {
+  DIFF_PANEL_MIN_COLUMNS,
+  DIFF_PANEL_WIDTH,
+  DIFF_PANEL_RESIZE_MESSAGE,
+  DIFF_BASE_UNSUPPORTED,
+  DIFF_BASE_LABELS,
+  diffPanelLayout,
+} from './logic';
+import {DIFF_PANEL_WIDTH, DIFF_BASE_UNSUPPORTED, DIFF_BASE_LABELS} from './logic';
 
 export interface DiffSidePanelProps {
   report: WorkspaceDiffReport;

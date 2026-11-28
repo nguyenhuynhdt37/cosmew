@@ -1,0 +1,45 @@
+/** @jsxImportSource @opentui/solid */
+import {createContext, createSignal, useContext, type Accessor} from 'solid-js';
+import type {JSX} from '@opentui/solid';
+import type {Renderable} from '@opentui/core';
+import {Box} from './primitives';
+export interface ScrollCoordinatesValue {
+  topRow: Accessor<number>;
+  viewRows: Accessor<number>;
+  content: () => {y: number} | undefined;
+}
+export const ScrollCoordinates = createContext<ScrollCoordinatesValue | null>(null);
+export function rowWithin(element: {y: number}, root: {y: number}): number {
+  return element.y - root.y;
+}
+/** Preserve logical height while mounting only prewrapped rows near the native scroll viewport. */
+export function WindowedRows(props: {count: number; children(start: number, end: number): JSX.Element}) {
+  const scroll = useContext(ScrollCoordinates);
+  const [top, setTop] = createSignal(0);
+  const measure = (node: Renderable) => {
+    const update = () => {
+      const root = scroll?.content();
+      if (root) setTop(rowWithin(node, root));
+    };
+    node.onSizeChange = update;
+    const prior = node.onLifecyclePass;
+    node.onLifecyclePass = () => {
+      prior?.();
+      update();
+    };
+  };
+  const first = () => (scroll ? Math.max(0, Math.min(props.count, scroll.topRow() - top() - 4)) : 0);
+  const end = () =>
+    scroll ? Math.max(first(), Math.min(props.count, scroll.topRow() + scroll.viewRows() - top() + 4)) : props.count;
+  return (
+    <Box ref={measure} height={props.count} flexDirection="column" minWidth={0} flexShrink={0}>
+      {first() > 0 ? <Box height={first()} flexShrink={0} /> : null}
+      {end() > first() ? (
+        <Box height={end() - first()} flexDirection="column" flexShrink={0}>
+          {props.children(first(), end())}
+        </Box>
+      ) : null}
+      {end() < props.count ? <Box height={props.count - end()} flexShrink={0} /> : null}
+    </Box>
+  );
+}

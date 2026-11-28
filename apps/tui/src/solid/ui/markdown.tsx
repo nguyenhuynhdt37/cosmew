@@ -3,11 +3,12 @@ import {createMemo, mergeProps} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {Lexer, type Token, type Tokens} from 'marked';
 import {Box, Text} from './primitives';
+import {WindowedRows} from './windowed-rows';
 import {useTheme} from '../contexts/theme';
 import {DiffView} from './diff';
 import {CodeBlock} from './code-block';
 import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
-import {decode, inlineRuns, parseMarkdown} from '../../ink/ui/markdown-logic';
+import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from '../../ink/ui/markdown-logic';
 export type {MarkdownProps} from '../../ink/ui/markdown';
 import type {MarkdownProps} from '../../ink/ui/markdown';
 function Inline(props: {tokens: Token[]; width?: number}) {
@@ -37,23 +38,29 @@ function LongParagraph(props: {token: Tokens.Paragraph | Tokens.Text; width: num
     wrapRuns(inlineRuns(props.token.tokens ?? Lexer.lexInline(props.token.text)), props.width),
   );
   return (
-    <Text color={props.color}>
-      {lines().map((line, row) => (
-        <>
-          {row ? '\n' : null}
-          {line.length
-            ? line.map(({text, style}) => {
-                const {colorToken, ...modifiers} = style ?? {};
-                return (
-                  <Text {...modifiers} color={colorToken ? theme.color(colorToken) : undefined}>
-                    {text}
-                  </Text>
-                );
-              })
-            : ' '}
-        </>
-      ))}
-    </Text>
+    <WindowedRows count={lines().length}>
+      {(first, end) => (
+        <Text color={props.color}>
+          {lines()
+            .slice(first, end)
+            .map((line, row) => (
+              <>
+                {row ? '\n' : null}
+                {line.length
+                  ? line.map(({text, style}) => {
+                      const {colorToken, ...modifiers} = style ?? {};
+                      return (
+                        <Text {...modifiers} color={colorToken ? theme.color(colorToken) : undefined}>
+                          {text}
+                        </Text>
+                      );
+                    })
+                  : ' '}
+              </>
+            ))}
+        </Text>
+      )}
+    </WindowedRows>
   );
 }
 function Blocks(input: {
@@ -98,7 +105,7 @@ function Blocks(input: {
           case 'code':
             content =
               token.lang === 'diff' || token.lang === 'patch' ? (
-                <DiffView diff={token.text} width={props.width ?? 80} showHunks />
+                <DiffView diff={token.text} width={props.width ?? 80} showHunks windowRows />
               ) : (
                 <CodeBlock
                   code={token.text}
@@ -224,9 +231,18 @@ function Blocks(input: {
 export function Markdown(props: MarkdownProps) {
   const tokens = createMemo(() => parseMarkdown(props.text));
   const columns = () => Math.max(1, Math.floor(props.width ?? 80));
+  const rows = createMemo(() => singleLineBlocks(tokens(), columns()));
   return (
     <Box width={columns()} flexDirection="column" minWidth={0}>
-      <Blocks tokens={tokens()} width={columns()} tone={props.tone} />
+      {rows() ? (
+        <WindowedRows count={rows()!.length}>
+          {(first, end) => (
+            <Blocks tokens={rows()!.slice(first, end)} width={columns()} explicitSpacing tone={props.tone} />
+          )}
+        </WindowedRows>
+      ) : (
+        <Blocks tokens={tokens()} width={columns()} tone={props.tone} />
+      )}
       {props.text.length > 262144 ? <Text>… Markdown truncated at 262144 characters</Text> : null}
     </Box>
   );

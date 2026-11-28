@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
-import {createSignal, For, onMount, Show, onCleanup} from 'solid-js';
+import {createEffect, createMemo, createSignal, For, onMount, Show, onCleanup} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
-import {useStatus, type CosmewClient} from './contexts/client';
+import {useStatus, useClientState, type CosmewClient} from './contexts/client';
 import {createKeybindings} from './contexts/keymap';
 import {useOverlay} from './contexts/overlay';
 import {useTerminalSize} from './contexts/terminal-size';
@@ -12,6 +12,13 @@ import {ThemesDialog} from './features/themes';
 import {HelpDialog} from './features/help';
 import {keymapStore} from '../ink/hooks/keymap/store';
 import {footerShortcutColumns} from './features/help/logic';
+import {useTranscript, useDetailedTranscript} from './features/transcript';
+import {TranscriptViewport} from './features/transcript/viewport';
+import {Welcome} from './features/welcome';
+import {ComposerFooter} from './features/status';
+import {useContextMeter} from './features/context-meter';
+import {Notices, useNotices} from './features/notices';
+import {Diff, DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE} from './features/diff';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -30,13 +37,28 @@ export interface SolidShellProps {
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
 }
 
-/** Migration shell: transcript placeholder, composer and the first fully ported feature dialogs. */
+/** Transitional Solid composition; feature ports share the SDK snapshot and central keymap. */
 export function SolidShell(props: SolidShellProps) {
   const theme = useTheme();
   const status = useStatus();
   const overlay = useOverlay();
   const terminal = useTerminalSize();
   const [draft, setDraft] = createSignal('');
+  const transcript = useTranscript();
+  const clientState = useClientState();
+  const preferences = createMemo(() => {
+    clientState.revision();
+    return clientState.client.userPreferences();
+  });
+  const verbose = createMemo(() => preferences().verbose);
+  const detail = useDetailedTranscript(verbose());
+  createEffect(() => detail.setDetailed(verbose()));
+  const notices = useNotices();
+  const context = useContextMeter(draft);
+  const [diffOpen, setDiffOpen] = createSignal(false);
+  const [diffFocused, setDiffFocused] = createSignal(false);
+  const diff = useDiff(() => diffOpen() || overlay.active?.id === 'diff');
+  const diffLayout = () => diffPanelLayout(terminal().columns, diffOpen());
   const [shortcuts, setShortcuts] = createSignal(false);
   const [keymapRevision, refreshKeymap] = createSignal(0);
   onCleanup(keymapStore.subscribe(() => refreshKeymap(value => value + 1)));
@@ -47,13 +69,34 @@ export function SolidShell(props: SolidShellProps) {
   const [exitPending, setExitPending] = createSignal(false);
   const [notice, setNotice] = createSignal('');
   const [submitted, setSubmitted] = createSignal<string[]>([]);
+  createEffect(() => {
+    if (diffOpen() && terminal().columns < 110) {
+      setDiffOpen(false);
+      setDiffFocused(false);
+      setNotice(DIFF_PANEL_RESIZE_MESSAGE);
+    }
+  });
   let lastInterrupt = 0;
   const command = (value: string) => {
     const name = value.trim();
     setShortcuts(false);
     if (name === '/theme') overlay.open('theme', null);
     else if (name === '/help' || name === '?') overlay.open('help', null);
-    else if (name) setNotice(`The Solid shell currently supports /theme and /help. Received ${safeText(name)}.`);
+    else if (name === '/diff') {
+      if (terminal().columns >= 110) setDiffOpen(value => !value);
+      else
+        overlay.open('diff', () => (
+          <Diff
+            report={diff.report()}
+            width={terminal().columns}
+            isActive
+            onRefresh={() => {
+              void diff.refresh();
+            }}
+          />
+        ));
+    } else if (name)
+      setNotice(`The Solid shell currently supports /theme, /help and /diff. Received ${safeText(name)}.`);
   };
   onMount(() => {
     if (props.initialCommand) command(props.initialCommand);
@@ -61,6 +104,10 @@ export function SolidShell(props: SolidShellProps) {
   const interrupt = () => {
     if (overlay.active) {
       overlay.close();
+      return;
+    }
+    if (detail.detailed) {
+      detail.setDetailed(false);
       return;
     }
     if (draft()) {
@@ -86,8 +133,21 @@ export function SolidShell(props: SolidShellProps) {
     }
   };
   createKeybindings({
+    DiffPanel: {
+      'diff:focus': () => {
+        if (!diffLayout().visible || overlay.active || detail.detailed) return false;
+        setDiffFocused(true);
+      },
+      'diff:blur': () => {
+        if (!diffFocused()) return false;
+        setDiffFocused(false);
+      },
+    },
     Global: {
       'app:interrupt': interrupt,
+      'app:toggleTranscript': () => {
+        if (!overlay.active) detail.toggleDetailed();
+      },
       'app:exit': () => {
         if (!draft()) interrupt();
       },
@@ -95,6 +155,7 @@ export function SolidShell(props: SolidShellProps) {
     Chat: {
       'chat:cancel': () => {
         if (overlay.active) overlay.close();
+        else if (detail.detailed) detail.setDetailed(false);
         else setShortcuts(false);
       },
     },
@@ -137,7 +198,7 @@ export function SolidShell(props: SolidShellProps) {
       },
     },
     {
-      isActive: () => !overlay.active,
+      isActive: () => !overlay.active && !detail.detailed && !diffFocused(),
       onKey: (input, key) => {
         if (
           key.eventType === 'release' ||
@@ -170,15 +231,57 @@ export function SolidShell(props: SolidShellProps) {
   );
   return (
     <Box flexDirection="column" width={terminal().columns} height={terminal().rows}>
-      <Box flexDirection="column" flexGrow={1}>
-        <Text bold color={theme.color('accent')}>
-          Cosmew
-        </Text>
-        <TextLine color={theme.color('foregroundMuted')}>Solid + OpenTUI · /theme · /help</TextLine>
-        <Show when={status().permissionMode === 'bypassPermissions'}>
-          <TextLine color={theme.color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+      <Box flexDirection="row" flexGrow={1} minHeight={overlay.active ? 2 : 1}>
+        {props.slots?.transcript ?? (
+          <Box flexDirection="column" flexGrow={1} minHeight={1}>
+            <Show when={overlay.active}>
+              <Box height={1} flexShrink={0}>
+                <Text bold color={theme.color('accent')}>
+                  Cosmew
+                </Text>
+              </Box>
+            </Show>
+            <TranscriptViewport
+              items={[
+                ...transcript.items,
+                ...submitted().map((content, index) => ({id: `submitted-${index}`, role: 'user' as const, content})),
+              ]}
+              width={diffLayout().mainWidth}
+              detailed={detail.detailed}
+              isActive={!overlay.active && !diffFocused()}
+              activityKeys={detail.detailed || (!draft() && !shortcuts())}
+              showTurnDuration={preferences().showTurnDuration}
+              model={status().selection?.modelId}
+              onExitDetailed={() => detail.setDetailed(false)}
+            >
+              <Welcome status={status()} width={diffLayout().mainWidth} />
+              <TextLine color={theme.color('foregroundMuted')}>Solid + OpenTUI · /theme · /help</TextLine>
+              <Show when={status().permissionMode === 'bypassPermissions'}>
+                <TextLine color={theme.color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+              </Show>
+              <Notices notices={notices.notices()} width={diffLayout().mainWidth} />
+            </TranscriptViewport>
+          </Box>
+        )}
+        <Show when={diffLayout().visible}>
+          <DiffSidePanel
+            report={diff.report()}
+            width={diffLayout().panelWidth}
+            height={Math.max(1, terminal().rows - 3)}
+            isActive={!overlay.active && !detail.detailed}
+            focused={diffFocused()}
+            onClose={() => {
+              setDiffOpen(false);
+              setDiffFocused(false);
+            }}
+            onFocus={() => setDiffFocused(true)}
+            onBlur={() => setDiffFocused(false)}
+            onNotice={setNotice}
+            onChangeBase={base => {
+              void diff.refresh(base);
+            }}
+          />
         </Show>
-        {props.slots?.transcript ?? <For each={submitted()}>{value => <TextLine>{`❯ ${value}`}</TextLine>}</For>}
       </Box>
       {props.slots?.plan}
       <Show
@@ -220,12 +323,18 @@ export function SolidShell(props: SolidShellProps) {
         <Show when={notice()}>
           <TextLine color={theme.color('warning')}>{notice()}</TextLine>
         </Show>
-        {props.slots?.composer ?? <TextLine>{`❯ ${draft()}▏`}</TextLine>}
-        {props.slots?.status ?? (
-          <TextLine color={theme.color('foregroundMuted')}>
-            {exitPending() ? 'Press Ctrl+C again to exit' : '? for shortcuts'}
-          </TextLine>
-        )}
+        <Show when={!detail.detailed}>
+          {props.slots?.composer ?? <TextLine>{`❯ ${draft()}▏`}</TextLine>}
+          {props.slots?.status ?? (
+            <ComposerFooter
+              mode={status().permissionMode}
+              width={terminal().columns}
+              context={{usedTokens: context().estimateTokens, modelLimitTokens: context().limitTokens ?? null}}
+              message={exitPending() ? 'Press Ctrl+C again to exit' : undefined}
+              transcriptHint="? for shortcuts"
+            />
+          )}
+        </Show>
       </Show>
     </Box>
   );

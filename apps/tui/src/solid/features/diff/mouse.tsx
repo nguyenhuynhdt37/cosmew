@@ -1,0 +1,39 @@
+/** @jsxImportSource @opentui/solid */
+import type {Renderable} from '@opentui/core';
+import {type Accessor, splitProps} from 'solid-js';
+import {Box, type BoxProps} from '../../ui/primitives';
+import {useInputEnabled} from '../../contexts/input-scope';
+
+type DiffMouseEvent = {direction: number} | {kind: 'click'};
+/** Native hit testing confines wheels and clicks to the measured target. */
+export function useMouseTarget(handler: (event: DiffMouseEvent) => void, active: Accessor<boolean>) {
+  const enabled = useInputEnabled(active);
+  return (node: Renderable) => {
+    node.onMouseDown = event => {
+      if (!enabled()) return;
+      handler({kind: 'click'});
+      event.stopPropagation();
+    };
+    node.onMouseScroll = event => {
+      if (!enabled() || !event.scroll) return;
+      if (event.scroll.direction !== 'up' && event.scroll.direction !== 'down') return;
+      handler({direction: event.scroll.direction === 'up' ? -1 : 1});
+      event.stopPropagation();
+    };
+  };
+}
+export function MouseRow(props: BoxProps & {isActive?: boolean; onHighlight?: () => void}) {
+  const [local, rest] = splitProps(props, ['isActive', 'onHighlight']);
+  const enabled = useInputEnabled(() => local.isActive !== false && !!local.onHighlight);
+  return (
+    <Box
+      {...rest}
+      flexShrink={0}
+      onMouseDown={event => {
+        if (!enabled()) return;
+        local.onHighlight?.();
+        event.stopPropagation();
+      }}
+    />
+  );
+}

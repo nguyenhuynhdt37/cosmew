@@ -1,5 +1,6 @@
 import type {ToolResult, WorkspaceDiffFile} from '@cosmew/sdk';
 import type {DiffLine} from '../../ui/diff';
+import {graphemes, safeText, stringCells} from '../../ui/text-layout';
 export interface ChangeReceipt {
   changes: {path: string; action: string; diff: string}[];
   diagnostics: string[];
@@ -126,4 +127,41 @@ export function workspaceViewRows(file: WorkspaceDiffFile): DiffLine[] {
   }
   flush();
   return rows;
+}
+
+export const DIFF_PANEL_MIN_COLUMNS = 110;
+export const DIFF_PANEL_WIDTH = 54;
+export const DIFF_PANEL_RESIZE_MESSAGE = 'Resize your terminal to at least 110 columns to show the diff panel';
+export const DIFF_BASE_UNSUPPORTED = 'Comparison bases unavailable: this host does not expose diff base capabilities.';
+export const DIFF_BASE_LABELS = {session: 'Current', uncommitted: 'Uncommitted', branch: 'Branch'} as const;
+/** Includes the vertical separator and one trailing cell: the reference body is 52 cells at 120 columns. */
+export function diffPanelLayout(columns: number, open: boolean) {
+  const visible = open && columns >= DIFF_PANEL_MIN_COLUMNS;
+  return {
+    visible,
+    mainWidth: Math.max(1, columns - (visible ? DIFF_PANEL_WIDTH : 0)),
+    panelWidth: visible ? DIFF_PANEL_WIDTH : 0,
+  };
+}
+
+export const diffFileStatusStyles = {
+  added: {marker: 'A', token: 'diffAdded'},
+  deleted: {marker: 'D', token: 'diffRemoved'},
+  modified: {marker: 'M', token: 'warning'},
+  renamed: {marker: 'R', token: 'info'},
+  untracked: {marker: '?', token: 'info'},
+} as const;
+
+/** Clip by terminal cells, preserving the filename before sacrificing its directory. */
+export function clipDiffPath(path: string, width: number) {
+  const text = safeText(path).replace(/\n/g, ' ');
+  if (stringCells(text) <= width) return text;
+  let tail = '';
+  let remaining = width - 1;
+  for (const {segment} of Array.from(graphemes.segment(text)).reverse()) {
+    remaining -= stringCells(segment);
+    if (remaining < 0) break;
+    tail = segment + tail;
+  }
+  return width > 0 ? `…${tail}` : '';
 }

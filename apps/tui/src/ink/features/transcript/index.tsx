@@ -13,7 +13,6 @@ import {
 } from 'react';
 import {Box, Static, Text, type DOMElement} from '../../render';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
-import {parseMemoryCitations} from '@cosmew/sdk';
 import {keyLabels, keymapStore, useKeymap} from '../../hooks';
 import {useTheme} from '../../theme';
 import {
@@ -24,26 +23,33 @@ import {
   TextLine,
   emphasizeDigits,
   formatElapsed,
-  leadingSlashCommand,
   safeText,
   turnVerb,
   wrapRuns,
   stringCells,
-  type WrapRun,
 } from '../../ui';
 import {WindowedRows} from '../../screen';
-import {createPresentationCache} from './presentation-cache';
 import {useUiTheme} from '../../ui/ui-theme';
 import {TodoItems, todosFromInput} from '../plan';
 import {ToolDiff} from '../diff';
 import {changeReceipt} from '../diff/logic';
 import {Notices} from '../notices';
 import {ContextBlockView} from '../usage';
-import {toolDisplay, transcriptParts, transcriptWindow, type TranscriptItem as Item} from './logic';
+import {toolDisplay, transcriptWindow, type TranscriptItem as Item} from './logic';
 import {ActivityNavigation, ActivityRow} from './activity';
 import {segmentTools} from './summary';
 import {TRANSCRIPT_ITEM_GAP} from './viewport';
 import {DETAILED_RECENT_LIMIT, visibleWindow} from './show-all';
+import {
+  activityIds,
+  liveTail,
+  formatClock,
+  promptRuns,
+  isUserShell,
+  previewToolLines,
+  itemPresentation,
+} from './presentation';
+export {activityIds, liveTail, formatClock} from './presentation';
 /** The detailed-transcript viewer jumps between prompts (`{` / `}`): user items register their box here. */
 export const SearchAnchors = createContext<Map<string, DOMElement> | null>(null);
 export const PromptAnchors = createContext<Map<string, DOMElement> | null>(null);
@@ -52,48 +58,6 @@ export * from './logic';
 export * from './summary';
 export type TranscriptItem = Item;
 export * from './use-transcript';
-export function activityIds(item: Item): string[] {
-  return transcriptParts(item).flatMap((part, index) =>
-    part.kind === 'reasoning'
-      ? [`${item.id}:reasoning:${index}`]
-      : part.kind === 'tools'
-        ? part.callIds.map(id => `${item.id}:tool:${id}`)
-        : [],
-  );
-}
-/** Bound live Markdown work by both lines and viewport width, including unbroken paragraphs. */
-export function liveTail(text: string, rows: number, width = 80): string {
-  const lineLimit = Math.max(1, Math.floor(rows));
-  // Two UTF-16 units per cell accommodate astral characters without passing a huge
-  // single paragraph to Markdown/Ink on every delta. The source item stays intact.
-  const characterLimit = lineLimit * Math.max(1, Math.floor(width)) * 2;
-  let lineStart = 0;
-  let scan = text.length;
-  for (let line = 0; line < lineLimit; line++) {
-    const newline = scan > 0 ? text.lastIndexOf('\n', scan - 1) : -1;
-    if (newline < 0) {
-      lineStart = 0;
-      break;
-    }
-    lineStart = newline + 1;
-    scan = newline;
-  }
-  let start = Math.max(lineStart, text.length - characterLimit, 0);
-  if (!start) return text;
-  if (/[\uDC00-\uDFFF]/.test(text[start]!)) start++;
-  let hiddenLines = 0;
-  if (start === lineStart) {
-    for (let at = text.indexOf('\n'); at >= 0 && at < start; at = text.indexOf('\n', at + 1)) hiddenLines++;
-  }
-  const label = start === lineStart ? `${hiddenLines} earlier lines` : 'earlier text';
-  return `… ${label} (shown in full when the answer completes)\n${text.slice(start)}`;
-}
-/** `11:00 PM` from local time (12-hour, no locale data: ICU spacing differs between runtimes). */
-export function formatClock(ms: number): string {
-  const date = new Date(ms);
-  const hours = date.getHours();
-  return `${hours % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
-}
 /** Ctrl+O: the shell binds `toggleDetailed` and passes `detailed` to `Transcript`. */
 export function useDetailedTranscript(initial = false) {
   const [detailed, setDetailed] = useState(initial);
@@ -129,19 +93,6 @@ export function ToolDot({
 }
 const MAX_USER_ROWS = 200;
 /** Preserve the command name and inline code styling through line wrapping. */
-function promptRuns(text: string): WrapRun[] {
-  const slash = leadingSlashCommand(text);
-  const runs: WrapRun[] = slash ? [{text: slash[1]!}, {text: slash[2]!, style: 'command'}] : [];
-  return runs.concat(
-    text
-      .slice(slash?.[0].length ?? 0)
-      .split(/(`[^`\n]+`)/)
-      .filter(part => part !== '')
-      .map(part => (/^`[^`\n]+`$/.test(part) ? {text: part.slice(1, -1), style: 'code' as const} : {text: part})),
-  );
-}
-/** Calls the user started with `!command` keep their own entry and output, as in Claude Code's bash mode. */
-const isUserShell = (callId: string) => callId.startsWith('shell-');
 export interface UserMessageProps {
   text: string;
   width?: number;
@@ -384,69 +335,6 @@ function WindowedOutput({lines, width, color}: {lines: string[]; width: number; 
       {(first, end) => <Text color={color}>{rows.slice(first, end).join('\n')}</Text>}
     </WindowedRows>
   );
-}
-function previewToolLines(lines: string[], live: boolean) {
-  const limit = 12;
-  if (lines.length <= limit) return {head: lines, tail: [], missing: 0};
-  const head = live ? 0 : limit / 2;
-  return {head: lines.slice(0, head), tail: lines.slice(-(limit - head)), missing: lines.length - limit};
-}
-type Block =
-  | {kind: 'hook'; index: number; name: string; text: string}
-  | {kind: 'text'; index: number; text: string; at?: number}
-  | {kind: 'reasoning'; index: number; text: string}
-  | {kind: 'tools'; index: number; callIds: string[]};
-interface ItemPresentation {
-  detailedBlocks: Block[];
-  normalBlocks: Block[];
-  calls: ReadonlyMap<string, ToolCall>;
-  results: ReadonlyMap<string, ToolResult>;
-  files: string[];
-  postHooks: number;
-}
-const recentPresentations = createPresentationCache<ItemPresentation>();
-function itemPresentation(item: Item): ItemPresentation {
-  return recentPresentations(item, () => {
-    const parts = item.role === 'assistant' ? transcriptParts(item) : [];
-    let textPrefix = '';
-    let renderedTextLength = 0;
-    let postHooks = 0;
-    const blocks: Block[] = [];
-    parts.forEach((part, index) => {
-      if (part.kind === 'text') {
-        textPrefix += part.text;
-        const clean = parseMemoryCitations(textPrefix, true).content;
-        const text = clean.slice(renderedTextLength);
-        renderedTextLength = clean.length;
-        if (text) blocks.push({kind: 'text', index, text, at: part.at});
-      } else if (part.kind === 'reasoning') blocks.push({kind: 'reasoning', index, text: part.text});
-      else if (part.kind === 'hook') {
-        if (part.event.event === 'PostToolUse') postHooks++;
-        blocks.push({kind: 'hook', index, name: part.event.name, text: part.event.summary});
-      } else {
-        const last = blocks.at(-1);
-        if (last?.kind === 'tools') last.callIds.push(...part.callIds);
-        else blocks.push({kind: 'tools', index, callIds: [...part.callIds]});
-      }
-    });
-    const normalBlocks: Block[] = [];
-    for (const block of blocks) {
-      if (block.kind === 'hook') continue;
-      const last = normalBlocks.at(-1);
-      if (block.kind === 'tools' && last?.kind === 'tools')
-        normalBlocks[normalBlocks.length - 1] = {...last, callIds: [...last.callIds, ...block.callIds]};
-      else normalBlocks.push(block);
-    }
-    // Citations can straddle text deltas or parts, so extract file names from the joined prefix.
-    return {
-      detailedBlocks: blocks,
-      normalBlocks,
-      files: parseMemoryCitations(textPrefix, !!item.streaming).files,
-      calls: new Map(item.toolCalls?.map(call => [call.id, call])),
-      results: new Map(item.toolResults?.map(result => [result.callId, result])),
-      postHooks,
-    };
-  });
 }
 export interface TranscriptItemProps {
   item: Item;

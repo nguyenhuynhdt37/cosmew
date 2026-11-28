@@ -9,9 +9,8 @@ export function useContextMeter(draft = '') {
   useStatus();
   return client.context(draft);
 }
-export function contextPercent(value: number | null) {
-  return value == null || !Number.isFinite(value) ? null : Math.max(0, Math.min(100, value));
-}
+import {contextPercent} from './logic';
+export {contextPercent} from './logic';
 export interface ContextMeterProps {
   context: ReturnType<FutrynClient['context']>;
   width?: number;

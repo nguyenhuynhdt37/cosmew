@@ -1,0 +1,29 @@
+/** @jsxImportSource @opentui/solid */
+import {createEffect, createSignal, onCleanup} from 'solid-js';
+import {Text} from './primitives';
+import {useTheme} from '../contexts/theme';
+import {
+  COSMEW_MASCOT_COLOR,
+  COSMEW_MASCOT_FRAME_MS,
+  COSMEW_MASCOT_FRAMES,
+  cosmewMascotWidth,
+  renderCosmewMascot,
+} from '../../theme/cosmew-mascot';
+
+/** Shared brand mark; reduced motion freezes both the frame and its timer. */
+export function CosmewMascot(props: {width?: number; animate?: boolean}) {
+  const theme = useTheme();
+  const [frame, setFrame] = createSignal(0);
+  const moving = () => props.animate !== false && theme.animate;
+  createEffect(() => {
+    if (!moving()) return;
+    const timer = setInterval(
+      () => setFrame(value => (value + 1) % COSMEW_MASCOT_FRAMES.length),
+      COSMEW_MASCOT_FRAME_MS,
+    );
+    onCleanup(() => clearInterval(timer));
+  });
+  const rows = () =>
+    renderCosmewMascot({frame: frame(), width: cosmewMascotWidth(props.width ?? 80), reducedMotion: !moving()});
+  return <Text color={theme.color(COSMEW_MASCOT_COLOR)}>{rows().join('\n')}</Text>;
+}

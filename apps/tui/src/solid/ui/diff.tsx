@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createEffect, createMemo, mergeProps} from 'solid-js';
 import {Box, Text} from './primitives';
+import {WindowedRows} from './windowed-rows';
 import {useTheme} from '../contexts/theme';
 import {useUiTheme} from './ui-theme';
 import {safeText, stringCells} from './text-line';
@@ -113,9 +114,11 @@ export function DiffView(input: DiffViewProps) {
       });
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
-      {props.windowRows
-        ? renderRows(0, physical().length)
-        : renderRows(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows)}
+      {props.windowRows ? (
+        <WindowedRows count={physical().length}>{renderRows}</WindowedRows>
+      ) : (
+        renderRows(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows)
+      )}
       {props.foldHint && !props.tailLines && all().length > limit() ? (
         <Text color={ui.color('dim')}>{`… +${all().length - limit()} lines`}</Text>
       ) : null}
