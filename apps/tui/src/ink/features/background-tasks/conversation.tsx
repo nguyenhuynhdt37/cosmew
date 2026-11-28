@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {Box, Text, type DOMElement} from 'ink';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {SubagentSummaryView, ToolCall, ToolResult} from '@cosmew/contracts';
 import {useFutrynClient, useKeybindings} from '../../hooks';
 import {useOverlay} from '../../core';
@@ -19,7 +19,7 @@ import {taskStatusLabel, type VisibleTask} from './tasks';
 
 /** Prefer actual stored/recovered child messages; reading never resumes or selects that session. */
 export function childConversation(
-  client: FutrynClient,
+  client: CosmewClient,
   child: SubagentSummaryView,
 ): {items: Item[]; snapshot: boolean} {
   const record = client.getSession(child.id);
@@ -86,7 +86,7 @@ interface AgentComposeState {
 }
 // Permission dialogs replace the task overlay. Keep only bounded, in-memory, owner-scoped drafts/results.
 const composeCaches = new WeakMap<
-  FutrynClient,
+  CosmewClient,
   Map<
     string,
     {
@@ -95,7 +95,7 @@ const composeCaches = new WeakMap<
     }
   >
 >();
-function useAgentCompose(client: FutrynClient, agentId: string) {
+function useAgentCompose(client: CosmewClient, agentId: string) {
   let cache = composeCaches.get(client);
   if (!cache) {
     composeCaches.set(client, (cache = new Map()));

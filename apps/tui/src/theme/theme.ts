@@ -16,7 +16,7 @@ import {
   type ThemeTokenKey,
   type ThemeTokens,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {
   ALL_BUILTIN_THEMES,
   BUILTIN_COLOR_THEMES,
@@ -256,7 +256,7 @@ export function getThemeMiniSwatches(manifest: ThemeManifest, mode: 'dark' | 'li
 }
 
 export interface ThemeEngineOptions {
-  client?: FutrynClient;
+  client?: CosmewClient;
   env?: Record<string, string | undefined>;
   systemDarkPreference?: boolean;
 }
@@ -264,7 +264,7 @@ export interface ThemeEngineOptions {
 export type ThemeChangeListener = (engine: ThemeEngine) => void;
 
 export class ThemeEngine {
-  private readonly client?: FutrynClient;
+  private readonly client?: CosmewClient;
   private readonly env: Record<string, string | undefined>;
   private systemDarkPreference: boolean;
   private readonly fixedSystemPreference: boolean;

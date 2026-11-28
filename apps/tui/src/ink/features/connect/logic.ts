@@ -1,5 +1,5 @@
 import {FutrynError, type Account, type Integration} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {ConnectProviderState} from './types';
 
 export function filterIntegrations(integrations: Integration[], query: string): Integration[] {
@@ -130,7 +130,7 @@ const PROVIDER_HINTS: Record<string, string> = {
 };
 
 /** Redacted, actionable text for a provider failure; never includes response bodies. */
-export function describeProviderError(client: FutrynClient, error: unknown, providerId: string | undefined): string {
+export function describeProviderError(client: CosmewClient, error: unknown, providerId: string | undefined): string {
   const code = error instanceof FutrynError ? error.code : 'INVALID_INPUT';
   const provider =
     client.listProviders().find(p => p.id === providerId) ??

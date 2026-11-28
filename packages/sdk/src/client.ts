@@ -4224,4 +4224,7 @@ function memoryPermissionSettings(): PermissionSettingsPort {
   };
 }
 
+/** Public client interface shared by in-process `FutrynClient` and out-of-process `RemoteCosmewClient`. */
+export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
+
 export {FutrynClient as HannesClient};

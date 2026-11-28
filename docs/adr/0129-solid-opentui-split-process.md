@@ -1,0 +1,50 @@
+# ADR 0129 — TUI Solid + OpenTUI, backend chạy ở tiến trình riêng
+
+- **Trạng thái**: Đã chấp nhận (2026-11-29). Thay thế phần "giữ React" của [ADR 0128](0128-native-renderer-opentui.md);
+  facade và các việc tăng tốc của ADR 0128 (giai đoạn 1) vẫn giữ làm bước chuyển tiếp.
+- **Hợp đồng chia sẻ**: thêm giao thức IPC giữa TUI và backend (phiên bản hóa riêng, xem §2.2); hợp đồng SDK không đổi.
+- **Dependency mới**: `@opentui/core`, `@opentui/react` (chỉ trong giai đoạn chuyển tiếp), `@opentui/solid` 0.9.9,
+  `solid-js` 1.9.12 (MIT).
+
+## 1. Bối cảnh
+Xem số đo ở ADR 0128 §1. Ước tính CPU khi stream (120×40): Ink+React ~35%; OpenTUI+React ~5–6%;
+OpenTUI+Solid+backend tách tiến trình ~2%. Người dùng yêu cầu cấu hình hiệu năng cao nhất trong TypeScript,
+giống OpenCode (Solid + OpenTUI core + OpenTUI Solid renderer, TUI là client của một server).
+
+## 2. Quyết định
+
+### 2.1 UI: Solid trên OpenTUI
+- UI mới ở `apps/tui/src/solid/` dùng `@opentui/solid` (JSX biên dịch bởi babel-preset-solid qua plugin Bun,
+  chỉ áp cho thư mục này trong giai đoạn chuyển tiếp để không ảnh hưởng file React).
+- Cấu trúc giữ nguyên quy ước hiện tại: `features/<name>/` (view + `logic.ts` thuần + test), `ui/` cho component
+  dùng chung, keymap trung tâm (contexts/action id kiểu Claude Code, `~/.cosmew/keybindings.json`), overlay router,
+  theme (ThemeEngine dùng lại nguyên vẹn, preview cục bộ trong dialog theo ADR 0127).
+- Logic thuần (`logic.ts`, keymap, theme engine, input parsers, presentation caches) được dùng lại, không viết lại.
+- Khi mọi feature đã chuyển và test tương đương pass, runtime chỉ còn Solid; mã React/Ink và `ink-testing-library`
+  bị xóa. Test component chạy bằng renderer thử nghiệm của OpenTUI (`@opentui/core/testing`).
+
+### 2.2 Backend ở tiến trình riêng
+- `cosmew` (TTY) khởi chạy backend (composition root hiện tại: models, security, persistence, core, tools,
+  workspace) trong một tiến trình con Bun với kênh IPC; TUI chỉ giữ một `RemoteCosmewClient` cùng giao diện
+  `CosmewClient` (`@cosmew/sdk`).
+- Lệnh/hàm async là RPC; getter đồng bộ đọc một **snapshot** trạng thái mà backend đẩy sang sau mỗi thay đổi
+  (status, appearance, session, permissions, preferences…); sự kiện SDK được chuyển tiếp nguyên thứ tự.
+- Quyền và bảo mật không đổi: mọi quyết định permission vẫn ở backend (`ToolDispatcher`, `@cosmew/security`);
+  TUI chỉ hiển thị dialog và gửi câu trả lời. Tiến trình con chết → TUI báo lỗi rõ và thoát sạch, không treo.
+- `cosmew exec`, `--headless` và test dùng client trong cùng tiến trình như cũ (`COSMEW_BACKEND_PROCESS=0`).
+
+### 2.3 Nhịp khung
+- Gom stream tối đa ~30 khung/giây; phím người dùng vẽ ngay. React production / Solid production build.
+
+## 3. Nghiệm thu
+Cùng kịch bản `.superpowers/profile/run.ts`: CPU tiến trình TUI khi stream ≤ 5% một nhân, gõ phím trung vị
+≤ 16 ms, cuộn ≤ 16 ms; toàn bộ test (đã chuyển) pass; test PTY pass; không mất tính năng trong
+`docs/delivery/tui-v4/parity.md`/spec hiện có.
+
+## 4. Phương án bị loại
+React + OpenTUI (ADR 0128, chậm hơn ~1 điểm % và giữ cây React); Rust/ratatui (phải viết lại toàn bộ agent);
+Worker cùng tiến trình (GC và crash vẫn chung tiến trình; OpenCode tách tiến trình).
+
+## 5. Hệ quả
+Thay đổi lớn nhất của `apps/tui` kể từ ADR 0059: một thời gian hai UI cùng tồn tại; mọi tính năng mới của TUI
+phải viết ở `apps/tui/src/solid/`. Hành vi native trên Windows/Linux, IME, clipboard: Needs verification.

@@ -2,7 +2,7 @@
 import {useTerminalSize} from './hooks/use-terminal-size';
 import {Box, Text, useApp} from 'ink';
 import type {ReactNode} from 'react';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {ThemeEngine} from '../theme/theme';
 import {OverlayProvider, useOverlay} from './core/overlay';
 import {FutrynClientProvider, InputScope, KeymapProvider, useKeymap} from './hooks';
@@ -18,7 +18,7 @@ export interface AppSlots {
   status?: ReactNode;
 }
 export interface InkAppProps extends IntegratedShellProps {
-  client: FutrynClient;
+  client: CosmewClient;
   themeEngine?: ThemeEngine;
   slots?: AppSlots;
   width?: number;

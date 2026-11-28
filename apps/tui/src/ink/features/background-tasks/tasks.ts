@@ -1,4 +1,4 @@
-import type {BackgroundTask, FutrynClient} from '@cosmew/sdk';
+import type {BackgroundTask, CosmewClient} from '@cosmew/sdk';
 
 export type VisibleTask = BackgroundTask & {
   foreground?: boolean;
@@ -13,7 +13,7 @@ export function taskStatusLabel(task: VisibleTask): string {
 }
 
 /** UI projection only. Foreground children stay foreground and retain their SDK stop path. */
-export function sessionTasks(client: FutrynClient): VisibleTask[] {
+export function sessionTasks(client: CosmewClient): VisibleTask[] {
   if (!client.toolsEnabled()) return [];
   const background = client.backgroundTasks();
   const foreground: VisibleTask[] = client

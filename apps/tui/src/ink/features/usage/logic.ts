@@ -1,12 +1,12 @@
 import {CONTEXT_COMPACTION_FRACTION, PERMISSION_MODE_LABELS} from '@cosmew/contracts';
-import type {AccountLimits, FutrynClient, LimitItem} from '@cosmew/sdk';
+import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import type {ReportKind} from './types';
 
 export const count = (value: number | null | undefined) =>
   value == null ? 'Unknown / not reported' : value.toLocaleString('en-US');
 export const money = (value: number | null | undefined) =>
   value == null ? 'Unknown / not reported' : `$${value.toFixed(6)}`;
-export function contextDisplay(context: ReturnType<FutrynClient['context']>) {
+export function contextDisplay(context: ReturnType<CosmewClient['context']>) {
   // Current local estimate and last runtime snapshot are different measurements.
   return {used: context.estimateTokens, total: context.limitTokens, measured: false, ratio: context.estimatedPercent};
 }
@@ -110,7 +110,7 @@ export function limitRows(limits: AccountLimits[]): string[] {
   return rows;
 }
 
-export function usageBreakdownRows(usage: ReturnType<FutrynClient['usage']>): string[] {
+export function usageBreakdownRows(usage: ReturnType<CosmewClient['usage']>): string[] {
   const totals = (row: {
     inputTokens: number | null;
     outputTokens: number | null;
@@ -155,7 +155,7 @@ const field = (label: string, value: string) => label.padEnd(16) + value;
 const tokens = (input: number | null | undefined, output: number | null | undefined) =>
   input == null && output == null ? 'Not reported' : `${short(input)} in · ${short(output)} out`;
 
-export function usageSummaryRows(usage: ReturnType<FutrynClient['usage']>): string[] {
+export function usageSummaryRows(usage: ReturnType<CosmewClient['usage']>): string[] {
   if (!usage.turns && !usage.historicalTurns) return ['No usage yet in this session.'];
   return [
     field('Session tokens', tokens(usage.inputTokens, usage.outputTokens)),
@@ -164,7 +164,7 @@ export function usageSummaryRows(usage: ReturnType<FutrynClient['usage']>): stri
   ];
 }
 
-function usageReportRows(usage: ReturnType<FutrynClient['usage']>, limits: string[], details: boolean): string[] {
+function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: string[], details: boolean): string[] {
   if (!details) {
     if (!usage.turns && !usage.historicalTurns)
       return ['No usage yet.', 'Send a message or resume a conversation.', '', ...limits];
@@ -224,7 +224,7 @@ function usageReportRows(usage: ReturnType<FutrynClient['usage']>, limits: strin
   ];
 }
 
-export function reportRows(client: FutrynClient, kind: ReportKind, draft = '', details = false): string[] {
+export function reportRows(client: CosmewClient, kind: ReportKind, draft = '', details = false): string[] {
   const usage = client.usage();
   if (kind === 'usage') return usageReportRows(usage, limitRows(client.limits()), details);
   const status = client.status();
@@ -419,7 +419,7 @@ export function contextTokens(value: number): string {
   return String(Math.round(value));
 }
 /** `/context` numbers from the SDK's real context estimate; categories the SDK cannot measure are not drawn. */
-export function contextBlock(client: FutrynClient, draft = ''): ContextBlock {
+export function contextBlock(client: CosmewClient, draft = ''): ContextBlock {
   const context = client.context(draft);
   const limit = context.limitTokens;
   const cellsTotal = CONTEXT_COLUMNS * CONTEXT_ROWS;
@@ -475,7 +475,7 @@ export function contextBlock(client: FutrynClient, draft = ''): ContextBlock {
         : 'Provider-added framing is outside the estimate. Drafts use context available before sending.',
   };
 }
-function mcpContextNote(client: FutrynClient): string {
+function mcpContextNote(client: CosmewClient): string {
   const report = client.mcpStatus();
   if (report.servers.length === 0) return '└ User mcp.json';
   const tools = report.servers.reduce((sum, server) => sum + server.tools, 0);

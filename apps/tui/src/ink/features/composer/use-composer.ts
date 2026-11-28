@@ -2,7 +2,7 @@ import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
 import {useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore} from 'react';
 import {usePaste, type Key} from 'ink';
 import {FutrynError} from '@cosmew/contracts';
-import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
+import {parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
 import {
   useClientEvents,
   useFutrynClient,
@@ -44,8 +44,8 @@ export interface ComposerOptions {
   onRemember?: (content: string) => SubmitAcceptance | Promise<SubmitAcceptance>;
   onShellStart?: (command: string) => string | void;
   onShellError?: (code: string) => void;
-  onShellResult?: (result: Awaited<ReturnType<FutrynClient['runShellCommand']>>) => void;
-  onShellOutput?: NonNullable<Parameters<FutrynClient['runShellCommand']>[1]>['onOutput'];
+  onShellResult?: (result: Awaited<ReturnType<CosmewClient['runShellCommand']>>) => void;
+  onShellOutput?: NonNullable<Parameters<CosmewClient['runShellCommand']>[1]>['onOutput'];
   onToggleTasks?: () => void;
   /** Esc Esc on an empty input: the host opens the rewind list. Without it the key reports "Not implemented". */
   onRewind?: () => void;
@@ -53,7 +53,7 @@ export interface ComposerOptions {
   onEditor?: () => void;
   onSuspend?: () => void;
   onPasteImage?: () => void;
-  onReadClipboardImage?: () => Promise<Parameters<FutrynClient['attachImage']>[0] | undefined>;
+  onReadClipboardImage?: () => Promise<Parameters<CosmewClient['attachImage']>[0] | undefined>;
   onBackgroundTask?: () => void;
   onOpenBackgroundTasks?: (taskId?: string) => void;
   /** Ctrl+X Ctrl+S: the host transfers/interrupts the turn through SDK sendQueuedNow and drains the inbox. */
@@ -85,7 +85,7 @@ interface SearchState {
   scope: PromptHistoryScope;
   entries: PromptHistoryEntry[];
 }
-function sessionHistory(client: FutrynClient): string[] {
+function sessionHistory(client: CosmewClient): string[] {
   return (
     client
       .activeSession()

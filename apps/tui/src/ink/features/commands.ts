@@ -8,10 +8,10 @@ import {
   parseScheduleCommand,
   type PermissionMode,
 } from '@cosmew/contracts';
-import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
+import {parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
 
 export interface CommandHost {
-  client: FutrynClient;
+  client: CosmewClient;
   signal?: AbortSignal;
   beforeWork?(): Promise<void>;
   busy(): boolean;

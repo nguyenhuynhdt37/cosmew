@@ -1,0 +1,31 @@
+# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 1`)
+
+Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Hợp đồng SDK (`CONTRACT_VERSION`) và mô hình quyền ([ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md)) không thay đổi.
+
+## Phiên bản
+
+- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 1` (`packages/sdk/src/remote/protocol.ts`).
+- Handshake bắt buộc ở gói đầu tiên:
+  - Client → Backend: `{type: 'hello', protocolVersion: 1}`
+  - Backend → Client: `{type: 'hello-ack', protocolVersion: 1, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
+- Nếu lệch phiên bản, `RemoteCosmewClient.connect()` từ chối kết nối với `RemoteBackendError` (`remoteCode: 'PROTOCOL_MISMATCH'`).
+
+## Các loại bản tin
+
+- **Client → Backend (`RemoteClientMessage`)**:
+  - `hello`, `call`, `stream-open`, `cancel`, `reverse-result`, `reverse-error`, `set-ui-handlers`, `shutdown`.
+- **Backend → Client (`RemoteBackendMessage`)**:
+  - `hello-ack`, `hello-error`, `result`, `error`, `stream-item`, `stream-end`, `stream-error`, `snapshot`, `event`, `reverse-call`, `shutdown-ack`.
+
+## Chuẩn hóa dữ liệu trên dây (`encodeWireValue` / `decodeWireValue`)
+
+Mọi đối số, kết quả và sự kiện đều structured-clone và JSON-safe. Các kiểu không phải JSON gốc được bọc tường minh bằng khóa `__cosmewWire`:
+
+- `undefined`, `date` (`ms`), `bigint` (`value`), `uint8array` (`base64`), `map` (`entries`), `set` (`values`), `signal` (`signalId`), `callback` (`callbackId`).
+- `error`: bảo toàn trung thực `CosmewError` (`code`, `message`, `retryable`, `retryAfterMs`), `ProviderBillingError` (`providerHint`), `McpManagementError` (`code`), `UnsupportedRemoteError` (`remoteCode: 'UNSUPPORTED_REMOTE'`, `method`, `alternative`), `RemoteBackendError` (`remoteCode`, `exitCode`, `signalCode`) và `Error` chuẩn.
+
+## Bất biến bảo mật
+
+- Toàn bộ quyết định quyền (`ToolDispatcher`, `@cosmew/security`, xác thực `scopeHash`, hết hạn, ghi rule) ở lại tiến trình backend.
+- UI chỉ nhận sự kiện / reverse-RPC hiển thị hộp thoại và gửi lại quyết định.
+- Đổi cấu trúc bản tin không tương thích ngược phải tăng `REMOTE_IPC_PROTOCOL_VERSION` và cập nhật cả `RemoteCosmewClient` lẫn `CosmewIpcHost`.
