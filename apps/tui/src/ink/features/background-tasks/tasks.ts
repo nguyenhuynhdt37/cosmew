@@ -13,7 +13,7 @@ export function taskStatusLabel(task: VisibleTask): string {
 }
 
 /** UI projection only. Foreground children stay foreground and retain their SDK stop path. */
-export function sessionTasks(client: FutrynClient): VisibleTask[] {
+export function sessionTasks(client: Pick<FutrynClient, keyof FutrynClient>): VisibleTask[] {
   if (!client.toolsEnabled()) return [];
   const background = client.backgroundTasks();
   const foreground: VisibleTask[] = client

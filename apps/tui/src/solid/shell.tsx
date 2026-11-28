@@ -10,6 +10,13 @@ import {useTheme} from './contexts/theme';
 import {Box, Text, TextLine, safeText, LiveDialog} from './ui';
 import {ThemesDialog} from './features/themes';
 import {HelpDialog} from './features/help';
+import {AgentsDialog} from './features/agents';
+import {BackgroundTasksDialog} from './features/background-tasks';
+import {MemoryDialog} from './features/memory';
+import {HooksDialog, McpDialog, PluginsDialog, RewindDialog} from './features/panels';
+import {SessionsDialog} from './features/sessions';
+import {SkillsDialog} from './features/skills';
+import {Usage, useUsage, type ReportKind} from './features/usage';
 import {keymapStore} from '../ink/hooks/keymap/store';
 import {footerShortcutColumns} from './features/help/logic';
 
@@ -28,6 +35,11 @@ export interface SolidShellProps {
   onEdit?: (draft: string) => Promise<string | undefined>;
   onSuspend?: () => void | Promise<void>;
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
+}
+
+function UsageOverlay(props: {kind: ReportKind; onClose: () => void}) {
+  const state = useUsage({kind: props.kind, onClose: props.onClose});
+  return <Usage state={state} />;
 }
 
 /** Migration shell: transcript placeholder, composer and the first fully ported feature dialogs. */
@@ -53,6 +65,17 @@ export function SolidShell(props: SolidShellProps) {
     setShortcuts(false);
     if (name === '/theme') overlay.open('theme', null);
     else if (name === '/help' || name === '?') overlay.open('help', null);
+    else if (name === '/mcp') overlay.open('mcp', null);
+    else if (name === '/tasks') overlay.open('tasks', null);
+    else if (name === '/usage') overlay.open('usage', null);
+    else if (name === '/context') overlay.open('context', null);
+    else if (name === '/hooks') overlay.open('hooks', null);
+    else if (name === '/plugins') overlay.open('plugins', null);
+    else if (name === '/rewind') overlay.open('rewind', null);
+    else if (name === '/agents') overlay.open('agents', null);
+    else if (name === '/resume' || name === '/sessions') overlay.open('sessions', null);
+    else if (name === '/memory') overlay.open('memory', null);
+    else if (name === '/skills') overlay.open('skills', null);
     else if (name) setNotice(`The Solid shell currently supports /theme and /help. Received ${safeText(name)}.`);
   };
   onMount(() => {
@@ -191,6 +214,26 @@ export function SolidShell(props: SolidShellProps) {
                   <ThemesDialog />
                 ) : entry.id === 'help' ? (
                   <HelpDialog onCommand={command} />
+                ) : entry.id === 'mcp' ? (
+                  <McpDialog />
+                ) : entry.id === 'tasks' ? (
+                  <BackgroundTasksDialog />
+                ) : entry.id === 'usage' || entry.id === 'context' ? (
+                  <UsageOverlay kind={entry.id} onClose={() => overlay.close()} />
+                ) : entry.id === 'hooks' ? (
+                  <HooksDialog />
+                ) : entry.id === 'plugins' ? (
+                  <PluginsDialog />
+                ) : entry.id === 'rewind' ? (
+                  <RewindDialog />
+                ) : entry.id === 'agents' ? (
+                  <AgentsDialog />
+                ) : entry.id === 'sessions' ? (
+                  <SessionsDialog />
+                ) : entry.id === 'memory' ? (
+                  <MemoryDialog />
+                ) : entry.id === 'skills' ? (
+                  <SkillsDialog onChange={() => {}} />
                 ) : typeof entry.content === 'function' ? (
                   entry.content()
                 ) : (

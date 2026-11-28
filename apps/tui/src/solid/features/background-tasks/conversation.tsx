@@ -1,0 +1,432 @@
+/** @jsxImportSource @opentui/solid */
+import {createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import type {CosmewClient} from '../../contexts/client';
+import {useClient} from '../../contexts/client';
+import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
+import {useOverlay} from '../../contexts/overlay';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTheme} from '../../contexts/theme';
+import {Box, Markdown, ResultLine, Rule, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {taskStatusLabel, type VisibleTask} from './tasks';
+import {
+  childConversation,
+  type AgentComposeState,
+  type AgentPresentation,
+} from '../../../ink/features/background-tasks/conversation-logic';
+import type {TranscriptItem as Item} from '../../../ink/features/transcript/logic';
+
+export {childConversation, type AgentPresentation};
+
+// Permission dialogs replace the task overlay. Keep only bounded, in-memory, owner-scoped drafts/results.
+const composeCaches = new WeakMap<
+  CosmewClient,
+  Map<
+    string,
+    {
+      value: AgentComposeState;
+      listeners: Set<() => void>;
+    }
+  >
+>();
+
+function useAgentCompose(client: CosmewClient, agentId: string) {
+  let cache = composeCaches.get(client);
+  if (!cache) {
+    composeCaches.set(client, (cache = new Map()));
+    const ownedCache = cache;
+    client.onReactiveEvent(() => {
+      const parent = client.activeSession()?.id ?? '';
+      for (const [id, item] of ownedCache) {
+        if (!client.toolsEnabled() || JSON.parse(id)[0] !== parent) {
+          item.value.pending?.abort();
+          item.value = {draft: '', composing: false, delivery: '', pending: null};
+          ownedCache.delete(id);
+          for (const listener of item.listeners) listener();
+        }
+      }
+    });
+  }
+  const key = JSON.stringify([client.activeSession()?.id ?? '', agentId]);
+  let entry = cache.get(key);
+  if (!entry) {
+    entry = {value: {draft: '', composing: false, delivery: '', pending: null}, listeners: new Set()};
+    cache.set(key, entry);
+    if (cache.size > 32) {
+      const stale =
+        [...cache].find(([id, item]) => id !== key && !item.value.pending) ?? [...cache].find(([id]) => id !== key);
+      if (stale) {
+        stale[1].value.pending?.abort();
+        stale[1].value = {draft: '', composing: false, delivery: '', pending: null};
+        cache.delete(stale[0]);
+      }
+    }
+  }
+  const current = entry;
+  const [value, setValue] = createSignal<AgentComposeState>(current.value);
+  const listener = () => setValue(current.value);
+  current.listeners.add(listener);
+  onCleanup(() => current.listeners.delete(listener));
+
+  const update = (patch: Partial<AgentComposeState>) => {
+    current.value = {...current.value, ...patch};
+    for (const l of current.listeners) l();
+  };
+  return {value, update};
+}
+
+function ChildTranscriptItem(props: {
+  item: Item;
+  width: number;
+  detailed: boolean;
+  focusedId?: string;
+  expandedIds: Set<string>;
+}) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const muted = () => theme.color('foregroundMuted');
+
+  const toolResultFor = (callId: string) => props.item.toolResults?.find(r => r.callId === callId);
+
+  return (
+    <Box flexDirection="column" minWidth={0}>
+      <Show when={props.item.role === 'user'}>
+        <TextLine width={props.width}>{`❯ ${props.item.content}`}</TextLine>
+      </Show>
+      <Show when={props.item.role !== 'user' && props.item.content}>
+        <Markdown text={props.item.content} width={props.width} />
+      </Show>
+      <For each={props.item.toolCalls ?? []}>
+        {call => {
+          const result = () => toolResultFor(call.id);
+          const isFocused = () => props.focusedId === call.id;
+          const isExpanded = () => props.detailed || props.expandedIds.has(call.id);
+          const target = () => {
+            const input = call.input as Record<string, unknown> | undefined;
+            const raw = input?.cmd ?? input?.url ?? input?.path ?? input?.description ?? '';
+            return typeof raw === 'string' ? raw : '';
+          };
+          return (
+            <Box flexDirection="column" minWidth={0}>
+              <TextLine
+                width={props.width}
+                color={
+                  isFocused()
+                    ? ui.color('selected')
+                    : result()?.status === 'error' || result()?.status === 'denied'
+                      ? theme.color('error')
+                      : theme.color('foreground')
+                }
+              >
+                {`${isFocused() ? '❯ ' : '⏺ '}${call.name}${target() ? `(${target()})` : ''}${result() ? ` · ${result()!.status}` : ''}`}
+              </TextLine>
+              <Show when={isExpanded() && result()?.content}>
+                <ResultLine width={props.width}>
+                  <Text color={muted()} wrap="wrap">
+                    {safeText(result()!.content.slice(0, 4096))}
+                  </Text>
+                </ResultLine>
+              </Show>
+            </Box>
+          );
+        }}
+      </For>
+    </Box>
+  );
+}
+
+/** Full-height child conversation, rendered with consistent transcript styling and keymap. */
+export function AgentConversation(props: {
+  task: VisibleTask;
+  width: number;
+  onBack(): void;
+  onStop(): void;
+  message?: string;
+  backLabel?: string;
+  onSwitch?(delta: number): void;
+  agentPosition?: string;
+  presentation?: AgentPresentation;
+  onPresentation?(value: AgentPresentation): void;
+}) {
+  const client = useClient();
+  const overlay = useOverlay();
+  const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
+  const ui = useUiTheme();
+
+  createEffect(() => {
+    const id = overlay.active?.id;
+    if (!id) return;
+    overlay.setFullScreen(id, true);
+    onCleanup(() => overlay.setFullScreen(id, false));
+  });
+
+  const height = () => Math.max(6, dialogRows() ?? (terminal().rows || 24) - 1);
+  const viewRows = () => Math.max(1, height() - 6);
+
+  const [detailed, setDetailed] = createSignal(props.presentation?.detailed ?? false);
+  const [expanded, setExpanded] = createSignal<Set<string>>(props.presentation?.expanded ?? new Set<string>());
+  const [focused, setFocused] = createSignal<string | undefined>(props.presentation?.focused);
+  const [scrollTop, setScrollTop] = createSignal(props.presentation?.top ?? 0);
+  const [following, setFollowing] = createSignal(props.presentation?.following ?? true);
+
+  const compose = useAgentCompose(client, props.task.id);
+  compose.update({composing: false});
+
+  const draft = () => compose.value().draft;
+  const composing = () => compose.value().composing;
+  const delivery = () => compose.value().delivery;
+  const pending = () => compose.value().pending;
+  const sending = () => !!pending();
+
+  const setDraft = (next: string | ((value: string) => string)) =>
+    compose.update({draft: typeof next === 'function' ? next(draft()) : next});
+  const setComposing = (value: boolean) => compose.update({composing: value});
+  const setDelivery = (value: string) => compose.update({delivery: value});
+
+  const sendMessage = async () => {
+    if (sending() || !draft().trim()) return;
+    const controller = new AbortController();
+    compose.update({pending: controller, delivery: 'Sending…'});
+    try {
+      const result = await client.sendSubagentMessage(props.task.id, draft(), controller.signal);
+      if (result.status === 'ok') compose.update({draft: '', composing: false, delivery: safeText(result.content)});
+      else compose.update({delivery: `${result.code ?? result.status}: ${safeText(result.content)}`});
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'SEND_FAILED';
+      const safeCode = /^[A-Z_]{1,64}$/.test(code) ? code : 'SEND_FAILED';
+      compose.update({
+        delivery: controller.signal.aborted ? 'Send cancelled; draft retained.' : `${safeCode}; draft retained.`,
+      });
+    } finally {
+      compose.update({pending: null});
+    }
+  };
+
+  onCleanup(() => {
+    props.onPresentation?.({
+      detailed: detailed(),
+      expanded: expanded(),
+      focused: focused(),
+      top: scrollTop(),
+      following: following(),
+    });
+  });
+
+  const data = createMemo(() => {
+    const owned = client.subagents().find(child => child.id === props.task.id);
+    return {
+      owned,
+      conversation: owned
+        ? childConversation(client, owned)
+        : {items: [{id: 'task-output', role: 'assistant' as const, content: props.task.outputTail}], snapshot: true},
+    };
+  });
+
+  const activityIds = createMemo(() =>
+    data().conversation.items.flatMap(item => item.toolCalls?.map(call => call.id) ?? []),
+  );
+
+  const toggleActivity = (id: string) => {
+    setFocused(id);
+    setExpanded(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else {
+        next.add(id);
+        if (next.size > 512) next.delete(next.values().next().value!);
+      }
+      return next;
+    });
+  };
+
+  const focusActivity = (delta: number) => {
+    const entries = activityIds();
+    if (!entries.length) return false;
+    const index = entries.indexOf(focused() ?? '');
+    const target = entries[index < 0 ? (delta > 0 ? 0 : entries.length - 1) : index + delta];
+    if (!target) return;
+    setFocused(target);
+  };
+
+  const itemCount = () => data().conversation.items.length;
+  const maxTop = () => Math.max(0, itemCount() - 1);
+  const scrollBy = (delta: number) => {
+    const current = following() ? maxTop() : scrollTop();
+    const next = Math.max(0, Math.min(maxTop(), current - delta));
+    setScrollTop(next);
+    setFollowing(next >= maxTop());
+  };
+  const pageUp = () => scrollBy(Math.max(1, Math.floor(viewRows() / 2)));
+  const pageDown = () => scrollBy(-Math.max(1, Math.floor(viewRows() / 2)));
+  const toTop = () => {
+    setScrollTop(0);
+    setFollowing(maxTop() === 0);
+  };
+  const toBottom = () => {
+    setScrollTop(maxTop());
+    setFollowing(true);
+  };
+
+  const backKey = useBindingLabel('Select', 'select:cancel');
+  const expandKey = useBindingLabel('Global', 'app:toggleTranscript');
+  const toggleKey = useBindingLabel('Transcript', 'transcript:toggleItem');
+  const nextToolKey = useBindingLabel('Transcript', 'transcript:focusNext');
+  const nextAgentKey = useBindingLabel('Footer', 'footer:next');
+  const previousAgentKey = useBindingLabel('Footer', 'footer:previous');
+  const followKey = useBindingLabel('Select', 'select:last');
+  const composeSendKey = useBindingLabel('AgentCompose', 'agentCompose:submit');
+  const composeCancelKey = useBindingLabel('AgentCompose', 'agentCompose:cancel');
+  const composeKey = useBindingLabel('Footer', 'footer:messageAgent');
+  const stopKey = useBindingLabel('Footer', 'footer:close');
+
+  createKeybindings(
+    () =>
+      composing()
+        ? {
+            AgentCompose: {
+              'agentCompose:cancel': () => {
+                pending()?.abort();
+                setComposing(false);
+              },
+              'agentCompose:submit': () => {
+                void sendMessage();
+              },
+              'agentCompose:delete': () => {
+                if (!sending()) setDraft(value => Array.from(value).slice(0, -1).join(''));
+              },
+              'agentCompose:navigation': () => {},
+            },
+          }
+        : {
+            Select: {
+              'select:cancel': () => props.onBack(),
+              'select:previous': () => scrollBy(1),
+              'select:next': () => scrollBy(-1),
+              'select:pageUp': pageUp,
+              'select:pageDown': pageDown,
+              'select:first': toTop,
+              'select:last': toBottom,
+            },
+            Scroll: {
+              'scroll:lineUp': () => scrollBy(1),
+              'scroll:lineDown': () => scrollBy(-1),
+              'scroll:pageUp': pageUp,
+              'scroll:pageDown': pageDown,
+              'scroll:top': toTop,
+              'scroll:bottom': toBottom,
+            },
+            Transcript: {
+              'transcript:focusPrevious': () => focusActivity(-1),
+              'transcript:focusNext': () => focusActivity(1),
+              'transcript:toggleItem': () => {
+                const current = focused();
+                if (!current || !activityIds().includes(current)) return false;
+                toggleActivity(current);
+              },
+            },
+            Global: {'app:toggleTranscript': () => setDetailed(value => !value)},
+            Footer: {
+              'footer:messageAgent': () => {
+                const owned = data().owned;
+                if (owned && owned.status !== 'closed') {
+                  setDelivery('');
+                  setComposing(true);
+                }
+              },
+              'footer:close': () => props.onStop(),
+              'footer:stop': () => props.onStop(),
+              'footer:next': () => props.onSwitch?.(1),
+              'footer:previous': () => props.onSwitch?.(-1),
+            },
+          },
+    {
+      rawFirst: true,
+      onKey: (input, key) => {
+        if (composing()) {
+          if (key.escape) {
+            pending()?.abort();
+            setComposing(false);
+          } else if (key.return) void sendMessage();
+          else if (!sending() && (key.backspace || key.delete))
+            setDraft(value => Array.from(value).slice(0, -1).join(''));
+          else if (
+            !sending() &&
+            !key.ctrl &&
+            !key.meta &&
+            !key.upArrow &&
+            !key.downArrow &&
+            !key.leftArrow &&
+            !key.rightArrow &&
+            !key.tab &&
+            input
+          )
+            setDraft(value => (value + safeText(input).replace(/\n/g, ' ')).slice(0, 100_000));
+          return true;
+        }
+        return false;
+      },
+    },
+  );
+
+  const visibleItems = createMemo(() => {
+    const items = data().conversation.items;
+    if (!items.length) return [];
+    const start = following()
+      ? Math.max(0, items.length - viewRows())
+      : Math.min(scrollTop(), Math.max(0, items.length - 1));
+    return items.slice(start);
+  });
+
+  return (
+    <Box width={props.width} height={height()} flexDirection="column" minWidth={0} overflow="hidden">
+      <Box height={3} flexShrink={0} flexDirection="column">
+        <TextLine width={props.width} wrap="truncate-end" bold>
+          {`← ${props.backLabel ?? 'Main chat'} / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · ${taskStatusLabel(props.task)}`}
+        </TextLine>
+        <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
+          {props.task.description}
+        </TextLine>
+        <Rule width={props.width} />
+      </Box>
+      <Box
+        height={viewRows()}
+        flexShrink={0}
+        minHeight={1}
+        flexDirection="column"
+        overflow="hidden"
+        onMouseScroll={event => {
+          if (event.scroll) scrollBy(event.scroll.direction === 'up' ? 1 : -1);
+        }}
+      >
+        <Show when={visibleItems().length > 0} fallback={<Text dimColor>Waiting for agent activity…</Text>}>
+          <For each={visibleItems()}>
+            {item => (
+              <Box flexDirection="column" flexShrink={0} marginBottom={1}>
+                <ChildTranscriptItem
+                  item={item}
+                  width={props.width}
+                  detailed={detailed()}
+                  focusedId={focused()}
+                  expandedIds={expanded()}
+                />
+              </Box>
+            )}
+          </For>
+        </Show>
+      </Box>
+      <Box height={3} flexShrink={0} flexDirection="column">
+        <Rule width={props.width} />
+        <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
+          {delivery() ||
+            props.message ||
+            `${data().owned?.toolCount ?? 0} tools · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
+        </TextLine>
+        <TextLine width={props.width} wrap="truncate-end">
+          {composing()
+            ? `${sending() ? 'Sending…' : `Message: ${draft()}`} · ${composeSendKey()} send · ${composeCancelKey()} cancel`
+            : `${backKey()} back · ${composeKey()} message · ${nextToolKey()} tool · ${toggleKey()} toggle · ${expandKey()} ${detailed() ? 'collapse' : 'expand tools'}${props.task.status === 'running' ? ` · ${stopKey()} stop` : ''}`}
+        </TextLine>
+      </Box>
+    </Box>
+  );
+}
