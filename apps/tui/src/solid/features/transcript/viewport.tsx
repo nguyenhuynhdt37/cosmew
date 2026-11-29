@@ -141,6 +141,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     node.height = props.inline ? 'auto' : (props.rows ?? 'auto');
     node.flexShrink = props.inline ? 0 : 1;
   });
+  const [layoutRevision, setLayoutRevision] = createSignal(0);
   const [top, setTop] = createSignal(0);
   const [viewRows, setViewRows] = createSignal(rows());
   const [back, setBack] = createSignal(0);
@@ -218,7 +219,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const configure = (node: ScrollBoxRenderable) => {
     setScroll(node);
     node.verticalScrollBar.onChange = sync;
-    node.content.onSizeChange = sync;
+    node.content.onSizeChange = () => {
+      setLayoutRevision(value => value + 1);
+      sync();
+    };
     node.viewport.onSizeChange = sync;
     node.afterLayout(sync);
   };
@@ -423,7 +427,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     sync();
   };
   const content = () => (
-    <ScrollCoordinates.Provider value={props.inline ? null : {topRow: top, viewRows, content: () => scroll()?.content}}>
+    <ScrollCoordinates.Provider
+      value={
+        props.inline
+          ? null
+          : {
+              topRow: top,
+              viewRows,
+              content: () => scroll()?.content,
+              layoutRevision,
+            }
+      }
+    >
       <PromptAnchors.Provider value={prompts}>
         <SearchAnchors.Provider value={anchors}>
           <ActivityNavigation.Provider

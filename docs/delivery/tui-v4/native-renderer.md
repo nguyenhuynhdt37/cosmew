@@ -458,3 +458,123 @@ stream publications: 20/s; semantic/key immediate
 scrolling append: 1171 bytes/frame; target <500 NOT MET
 host CPU <=5% / host tests / profile: coordinator pending
 ```
+
+## Phase P3 — Bỏ polling từng text node (2026-11-29)
+
+Baseline host sau P2 do coordinator cung cấp: PTY 120×40, khoảng 1.250 Markdown
+delta, 20–24 frame/s, UI CPU **18,0%**, **7,6 ms CPU/frame**, **3,3 KB/frame**;
+PgUp median **7 ms**, gõ phím bình thường. Đây là số **trước P3**. Chưa chạy host
+tests/profile trong pha này; không suy ra CPU host từ test renderer.
+
+### Nguyên nhân đã xác minh và thay đổi
+
+- `primitives.tsx` gắn `clip` vĩnh viễn vào `onLifecyclePass` và `renderBefore`.
+  Điều này vô hiệu hóa `_needsLifecyclePass` của `TextRenderable`: ngay cả text
+  không đổi vẫn vào JS, đọc `width` và gọi FFI lấy layout. P3 chỉ đăng ký một lần
+  composition khi source/style/wrap thay đổi, rồi gỡ hook. Không còn paint hook
+  cho mọi text. Cache source revision + width và so sánh chunks/style vẫn giữ;
+  content bằng nhau không gửi lại native text. `spanStyle` là memo so sánh giá trị,
+  tránh gán lại attributes/fg/bg giống nhau khi chỉ nội dung inline thay đổi.
+- `layout-changed` có tên trong declarations nhưng source 0.9.9 **từ chối listener
+  trên non-root** (`assertSupportedEvent`). Native text còn bỏ qua JS
+  `onSizeChange` ở resize path mặc định. `CosmewText.onResize` override đúng điểm
+  extension để nhận completed-size notification, gọi native text behavior cũ
+  và clip chỉ node vừa resize; layout đã được native quan sát, không polling.
+  Text khởi tạo với width ≤1 vẫn đưa raw source vào native, giữ border `│`, table
+  cells và code ngắn trước khi kích thước cuối được tính.
+- `windowed-rows.tsx` bỏ lifecycle hook đọc `y`. Mỗi window giữ origin logic đã
+  đo và số hàng prewrap; first/end tính từ scroll offset + origin + chiều cao
+  hàng cố định 1. Chỉ đo lại origin khi window/content reflow; viewport chuyển
+  revision kích thước qua context từ completed-size notification. PgUp thông thường
+  không đọc lại native `y` của window hoặc từng hàng.
+- `markdown.tsx` thay keyed recursive store và entry/key arrays tạo lại mỗi
+  delta bằng record/signal riêng cho block. Prefix đã chốt giữ nguyên entry,
+  native children và key array; chỉ signal block mở đổi. Chỉ copy danh sách khi
+  cấu trúc/key thực sự thay đổi. Source-key Map giữ lại prefix theo token identity
+  và chỉ tìm lại offset của suffix; thay source/sourceOffset vẫn invalidate.
+  Parser vẫn dùng Marked, giữ các trường hợp reference tới muộn, list, table,
+  setext và fence đóng; không đóng băng block cuối quá sớm.
+
+### Counter native và giới hạn suy luận profile
+
+`testing/measure-work.test.tsx` bọc **callback thật** truyền vào
+`resolveRenderLib().sceneSetMeasure`, không mock kết quả đo. Fixture mount đủ
+200 transcript item, không dùng item virtualization để che O(mounted). Chạy
+50 delta riêng từng frame ở item cuối, cả prose đơn giản và Markdown có 50 block
+đã chốt trong answer đang stream. Đồng thời đếm lifecycle visits và
+`sceneGetLayout`; idle frame phải có 0 measure callbacks. Regression giới hạn
+≤6 callbacks/frame, ≤2 lifecycle visits và ≤2 layout reads.
+
+| Phép đo test native | Trước P3 | Sau P3 |
+| --- | ---: | ---: |
+| Prose: JS measure callbacks/frame, 50 delta × 200 item mount | 3 | 3 (150 tổng) |
+| Prose: lifecycle visits/frame | 400 | 1 |
+| Prose: native layout reads/frame | 400 | 1 |
+| Markdown: JS measure callbacks/frame, cùng số item/delta | 2 | 2 (100 tổng) |
+| Markdown: lifecycle visits/layout reads mỗi frame | 613 / 613 | 1 / 1 |
+| Idle: JS measure callbacks/frame | 0 | 0 |
+| Window origin reads / 10 PgUp | 20 | 0; resize vẫn cập nhật |
+| Block-source publications / 20 tail delta | 20, chỉ tail (P2) | 20, chỉ tail; bỏ store/entry churn |
+| Answer remounts / 200 Markdown delta | 0 (P2) | 0 |
+| ANSI bytes / sửa tail cùng dòng | 69 (P2) | 69 |
+| ANSI bytes / append dòng đầu làm viewport cuộn | 1.171 (P2) | 1.197 |
+| ANSI bytes/frame / 50 append dòng làm viewport cuộn | 1.200 trung bình; 1.170–1.327 | 1.214 trung bình; 1.196–1.288 |
+
+Counter cho thấy measure cache native đã giữ được text không đổi trong fixture
+này **ngay trước P3**; site `sceneFrameStepWithMeasures → runMutation` bao cả
+native layout, không tự chứng minh có callback cho mọi node. Không tuyên bố
+đã tái hiện hoặc đã sửa O(mounted) measure callbacks của mọi host workload.
+Test mới khóa invariant theo delta; coordinator cần đối chiếu callback count
+và inclusive native time trong profile thực, nhất là khi width/height thay đổi.
+Baseline replay dùng source tại `1a248e9` trong bản sao `/tmp`, dependency cũ giữ
+nguyên, cùng test P3; không checkout/reset/stash hay thay source của workspace.
+
+### Output khi bottom-follow
+
+`scroll-output.test.tsx` nay đo **50** append bằng Writable nhận ANSI thật, cùng
+fixture 120×40, header 3 hàng + transcript 32 hàng + composer 5 hàng. Mỗi bước
+kiểm 30 hàng chồng dịch đúng một hàng, dòng mới xuất hiện và header/composer
+không được gửi lại. Layout ổn định chỉ sửa tail cùng hàng vẫn là 69 bytes.
+Khi append xuống hàng, các hàng có vị trí mới thực sự đổi nên native encoder
+vẫn diff chúng. **Chưa đạt <500 bytes/frame; P3 không giảm output cuộn**.
+
+Đã cân nhắc static/live split: đóng băng history tới khi block hoàn tất sẽ đổi
+hành vi bottom-follow; riêng fixture fence mở 60–110 dòng, live region cũng cao
+hơn viewport nên vẫn phải cuộn trong live region. Chưa đổi semantics đó hoặc
+chèn ANSI scroll ngoài native session/comparison buffer. Khả năng generic
+scroll-region diff vẫn như [evidence P2](phase-p2-scroll-output.md); đây là phần
+còn thiếu, không phải bằng chứng đã đạt target output hoặc CPU.
+
+Nguồn upstream đọc trực tiếp 2026-11-29: `@opentui/core@0.9.9`, revision npm pin
+trong `bun.lock` (integrity bắt đầu `sha512-Dq4pFkTvM6QkQw8lcplnRF1JFbW5vSSY`),
+<https://github.com/anomalyco/opentui>, `packages/core/src/{Renderable,NativeScene}.ts`
+và `renderables/{Text,TextNode,TextBufferRenderable}.ts` (sourcesContent của
+artifact cài tại `apps/tui/node_modules/@opentui/core/*.js.map`). Không xác minh
+Git tag/commit từ npm artifact. Không thêm dependency, đổi IPC/SDK contract hay
+permission boundary.
+
+### Quality checks P3 cuối trong sandbox
+
+`bun run typecheck`, `bun run format`, `bun run lint`, `git diff --check`: **pass**.
+Lượt `bun test apps` cuối: **1.297 pass, 0 fail; 407 snapshots; 50.249 expect()
+calls; 133 files; 175,52 s**. Không re-record snapshot. Các regression về search
+Unicode, code/table ngắn, border của side diff và golden frame giữ nguyên.
+Cảnh báo TerminalConsoleCache listener có sẵn vẫn xuất hiện. Baseline replay
+chạy cùng test mới: 3 pass/3 fail đúng các assertion lifecycle/origin; đây là
+red/green evidence của polling, không phải failure ở bản sửa cuối.
+
+Summary lines:
+
+```text
+typecheck / format / lint / diff-check: PASS
+apps: 1297 pass, 0 fail, 407 snapshots
+200 mounted items / 50 deltas:
+  prose measures: 3 -> 3/frame; lifecycle/layout reads: 400 -> 1/frame
+  Markdown measures: 2 -> 2/frame; lifecycle/layout reads: 613 -> 1/frame
+idle measures: 0/frame; regression bound: <=6/changed frame
+row-window origin: 20 -> 0 reads / 10 PgUp; resize refresh preserved
+same-line tail: 69 -> 69 ANSI bytes
+scroll append first: 1171 -> 1197 ANSI bytes
+scroll append mean / 50 frames: 1200 -> 1214 ANSI bytes; target <500 NOT MET
+host CPU <=5% / host tests / profile: coordinator pending
+```

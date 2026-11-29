@@ -6,7 +6,7 @@ import type {TranscriptItem} from '../features/transcript';
 import {TranscriptViewport} from '../features/transcript/viewport';
 import {renderSolid} from './render-solid';
 
-test('measure native output for one appended line after the transcript fills its viewport', async () => {
+test('measure native output for 50 appended lines after the transcript fills its viewport', async () => {
   const writes: Buffer[] = [];
   const stdout = Object.assign(
     new Writable({
@@ -35,23 +35,31 @@ test('measure native output for one appended line after the transcript fills its
   try {
     expect(view.frame()).toContain('SCROLL_ROW_59');
     expect(view.frame()).not.toContain('SCROLL_ROW_0');
-    const before = view.frame().split('\n');
-    writes.length = 0;
-    setItems([{id: 'answer', role: 'assistant', content: initial + '\n' + line(60), streaming: true}]);
-    await view.flush();
-    const update = Buffer.concat(writes);
-    const after = view.frame().split('\n');
-    console.log(`Phase P scrolling append: ${update.length} ANSI bytes at 120×40; target <500 bytes`);
-    expect(after[0]).toBe('FIXED_HEADER');
-    expect(after[35]).toBe('FIXED_COMPOSER');
-    expect(after.slice(3, 33)).toEqual(before.slice(4, 34));
-    expect(view.frame()).toContain('SCROLL_ROW_60');
-    expect(update.toString()).not.toContain('FIXED_HEADER');
-    expect(update.toString()).not.toContain('FIXED_COMPOSER');
-    expect(update.length).toBeGreaterThan(0);
-    // 0.9.9 currently diffs moved cells; this bounds a repaint, not the <500-byte
-    // scroll-region target. Record that unmet target in the Phase P evidence.
-    expect(update.length).toBeLessThan(120 * 40 * 2);
+    const bytes: number[] = [];
+    let content = initial;
+    for (let at = 60; at < 110; at++) {
+      const before = view.frame().split('\n');
+      writes.length = 0;
+      content += '\n' + line(at);
+      setItems([{id: 'answer', role: 'assistant', content, streaming: true}]);
+      await view.flush();
+      const update = Buffer.concat(writes);
+      const after = view.frame().split('\n');
+      bytes.push(update.length);
+      expect(after[0]).toBe('FIXED_HEADER');
+      expect(after[35]).toBe('FIXED_COMPOSER');
+      expect(after.slice(3, 33)).toEqual(before.slice(4, 34));
+      expect(view.frame()).toContain(`SCROLL_ROW_${at}`);
+      expect(update.toString()).not.toContain('FIXED_HEADER');
+      expect(update.toString()).not.toContain('FIXED_COMPOSER');
+      expect(update.length).toBeGreaterThan(0);
+      // 0.9.9 currently diffs moved cells; this bounds a repaint, not the <500-byte
+      // scroll-region target. Record that unmet target in the Phase P evidence.
+      expect(update.length).toBeLessThan(120 * 40 * 2);
+    }
+    console.log(
+      `Phase P3 scrolling append: first ${bytes[0]}; mean ${Math.round(bytes.reduce((sum, size) => sum + size, 0) / bytes.length)}; range ${Math.min(...bytes)}..${Math.max(...bytes)} ANSI bytes/frame / 50 appends at 120×40; target <500 NOT MET`,
+    );
   } finally {
     await view.unmount();
   }

@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createContext, createSignal, useContext, type Accessor} from 'solid-js';
+import {createContext, createEffect, createSignal, useContext, type Accessor} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import type {Renderable} from '@opentui/core';
 import {Box} from './primitives';
@@ -7,6 +7,7 @@ export interface ScrollCoordinatesValue {
   topRow: Accessor<number>;
   viewRows: Accessor<number>;
   content: () => {y: number} | undefined;
+  layoutRevision?: Accessor<number>;
 }
 export const ScrollCoordinates = createContext<ScrollCoordinatesValue | null>(null);
 export function rowWithin(element: {y: number}, root: {y: number}): number {
@@ -25,12 +26,14 @@ export function WindowedRows(props: {
       const root = scroll?.content();
       if (root) setTop(rowWithin(node, root));
     };
+    // Measure the window origin after size/content layout changes, then derive
+    // visible rows from that cache and the scroll offset. Never poll row y on
+    // lifecycle passes or ordinary scroll updates.
     node.onSizeChange = update;
-    const prior = node.onLifecyclePass;
-    node.onLifecyclePass = () => {
-      prior?.();
-      update();
-    };
+    createEffect(() => {
+      scroll?.layoutRevision?.();
+      if (!node.isDestroyed) update();
+    });
   };
   const first = () => (scroll ? Math.max(0, Math.min(props.count, scroll.topRow() - top() - 4)) : 0);
   const end = () =>

@@ -13,7 +13,6 @@ import {
   untrack,
   useContext,
 } from 'solid-js';
-import {createStore} from 'solid-js/store';
 import {Lexer, type Token, type Tokens} from 'marked';
 import {Box, Text} from './primitives';
 import {WindowedRows} from './windowed-rows';
@@ -105,44 +104,60 @@ function Blocks(props: {
   const countComputation = useContext(MarkdownComputations);
   const prose = () => color(props.tone === 'thinking' ? 'foregroundMuted' : 'foreground');
   const last = createMemo(() => props.tokens.findLastIndex(token => token !== null && token.type !== 'space'));
-  const entries = createMemo(() => {
-    let previous = 'start';
-    return props.tokens.map((token, at) => {
-      const key = token === null ? `gap:${previous}` : (props.sourceKeys?.get(token) ?? `position:${at}:${token.type}`);
-      previous = key;
-      return {key, token};
-    });
-  });
-  // Publish only changed token identities. A single map memo would invalidate
-  // every completed block source on each delta, even though parsing retained it.
-  // Function boxes keep Marked tokens opaque to Solid's recursive store proxy.
-  const [byKey, setByKey] = createStore<Record<string, {read: () => Token | null}>>({});
-  const [keys, setKeys] = createSignal<string[]>([], {
-    equals: (a, b) => a.length === b.length && a.every((key, at) => key === b[at]),
-  });
+  type BlockSource = {key: string; read: () => Token | null; write: (token: Token | null) => void};
+  const [entries, setEntries] = createSignal<BlockSource[]>([]);
+  // Completed blocks own their signals. A tail delta updates its signal without
+  // recreating entry objects, key arrays or recursive store proxies for history.
   createComputed(() => {
-    const next = entries();
+    const tokens = props.tokens;
+    const sourceKeys = props.sourceKeys;
     untrack(() =>
       batch(() => {
-        const present = new Set(next.map(entry => entry.key));
-        for (const entry of next) {
-          if (!byKey[entry.key] || byKey[entry.key]!.read() !== entry.token)
-            setByKey(entry.key, {read: () => entry.token});
+        const previous = entries();
+        let first = 0;
+        while (
+          first < tokens.length &&
+          first < previous.length &&
+          previous[first]!.read() === tokens[first] &&
+          (tokens[first] === null || !sourceKeys || sourceKeys.get(tokens[first]!) === previous[first]!.key)
+        )
+          first++;
+        if (first === tokens.length && first === previous.length) return;
+        let byKey: Map<string, BlockSource> | undefined;
+        let next: BlockSource[] | undefined;
+        let priorKey = previous[first - 1]?.key ?? 'start';
+        for (let at = first; at < tokens.length; at++) {
+          const token = tokens[at]!;
+          const key = token === null ? `gap:${priorKey}` : (sourceKeys?.get(token) ?? `position:${at}:${token.type}`);
+          priorKey = key;
+          let entry = previous[at];
+          if (entry?.key !== key) {
+            byKey ??= new Map(previous.slice(first).map(source => [source.key, source]));
+            entry = byKey.get(key);
+          }
+          if (entry) entry.write(token);
+          else {
+            const [read, write] = createSignal<Token | null>(token);
+            entry = {key, read, write};
+          }
+          if (!next && previous[at] !== entry) next = previous.slice(0, at);
+          next?.push(entry);
         }
-        for (const key of Object.keys(byKey)) if (!present.has(key)) setByKey(key, undefined!);
-        setKeys(next.map(entry => entry.key));
+        if (next) setEntries(next);
+        else if (previous.length !== tokens.length) setEntries(previous.slice(0, tokens.length));
       }),
     );
   });
   return (
     <Show when={(props.depth ?? 0) <= 24} fallback={<Text>…</Text>}>
       <Box flexDirection="column" minWidth={0}>
-        <For each={keys()}>
-          {(key, index) => {
-            const source = createMemo<Token | null>(previous => {
+        <For each={entries()}>
+          {(entry, index) => {
+            const key = entry.key;
+            const source = createMemo<Token | null>(() => {
               countComputation?.(key);
-              return byKey[key] ? byKey[key]!.read() : previous;
-            }, byKey[key]!.read());
+              return entry.read();
+            }, entry.read());
             const token = () => source()!;
             const inlineToken = () => token() as Tokens.Paragraph;
             const code = () => token() as Tokens.Code;
@@ -321,17 +336,41 @@ function TableRow(props: {cells: Tokens.TableCell[]; width: number; bold?: boole
 export function Markdown(props: MarkdownProps) {
   const parse = createMarkdownParser();
   const tokens = createMemo(() => parse(props.text, props.streaming));
-  const sourceKeys = createMemo(() => {
-    let cursor = 0;
-    const source = safeText(props.text.slice(0, 262144));
-    const keys = new Map<Token, string>();
-    for (const token of tokens()) {
-      const at = Math.max(cursor, source.indexOf(token.raw, cursor));
-      keys.set(token, `${cursor === 0 ? 'leading' : (props.sourceOffset ?? 0) + at}:${token.type}`);
-      cursor = at + token.raw.length;
-    }
-    return keys;
-  });
+  // Token identities from the incremental parser retain their source keys.
+  // Locate only the replaced suffix instead of rebuilding a full Map per delta.
+  let keyed: Token[] = [];
+  let ends: number[] = [];
+  let keyOffset: number | undefined;
+  let keys = new Map<Token, string>();
+  const sourceKeys = createMemo(
+    () => {
+      const current = tokens();
+      const offset = props.sourceOffset ?? 0;
+      const source = safeText(props.text.slice(0, 262144));
+      if (keyOffset !== offset) {
+        keyed = [];
+        ends = [];
+        keys = new Map();
+        keyOffset = offset;
+      }
+      let first = 0;
+      while (first < keyed.length && first < current.length && keyed[first] === current[first]) first++;
+      let cursor = ends[first - 1] ?? 0;
+      for (let at = first; at < keyed.length; at++) keys.delete(keyed[at]!);
+      ends.length = first;
+      for (let index = first; index < current.length; index++) {
+        const token = current[index]!;
+        const at = Math.max(cursor, source.indexOf(token.raw, cursor));
+        keys.set(token, `${cursor === 0 ? 'leading' : offset + at}:${token.type}`);
+        cursor = at + token.raw.length;
+        ends.push(cursor);
+      }
+      keyed = current;
+      return keys;
+    },
+    undefined,
+    {equals: false},
+  );
   const columns = () => Math.max(1, Math.floor(props.width ?? 80));
   const rows = createMemo(() => singleLineBlocks(tokens(), columns()));
   return (

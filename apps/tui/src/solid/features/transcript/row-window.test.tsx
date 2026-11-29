@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
+import {createSignal} from 'solid-js';
 import type {Renderable, ScrollBoxRenderable} from '@opentui/core';
 import {renderSolid} from '../../testing/render-solid';
 import {TranscriptViewport} from './viewport';
@@ -71,6 +72,46 @@ test('expanded edit diffs reserve the full physical rows with a bounded mounted 
     expect(view.frame()).toContain('const row0');
     expect(descendants(view.renderer.root).length).toBeLessThan(150);
   } finally {
+    await view.unmount();
+  }
+});
+
+test('row windows reuse their cached origin while scrolling', async () => {
+  const item: TranscriptItem = {
+    id: 'cached-rows',
+    role: 'assistant',
+    content: Array.from({length: 1500}, (_, at) => `row ${at}`).join('\n'),
+  };
+  const [width, setWidth] = createSignal(80);
+  const view = await renderSolid(
+    () => <TranscriptViewport items={[item]} width={width()} rows={24} detailed animate={false} />,
+    {width: 80, rows: 24},
+  );
+  const window = descendants(view.renderer.root).find(
+    node => node.height === 1500 && node.getChildren().length > 1 && !!node.onSizeChange,
+  )!;
+  expect(window).toBeDefined();
+  let reads = 0;
+  let prototype = Object.getPrototypeOf(window);
+  while (!Object.getOwnPropertyDescriptor(prototype, 'y')) prototype = Object.getPrototypeOf(prototype);
+  const getY = Object.getOwnPropertyDescriptor(prototype, 'y')!.get!;
+  Object.defineProperty(window, 'y', {
+    configurable: true,
+    get() {
+      reads++;
+      return getY.call(this);
+    },
+  });
+  try {
+    for (let key = 0; key < 10; key++) await view.press('\x1b[5~');
+    expect(reads).toBe(0);
+    expect(view.frame()).not.toContain('row 1499');
+    setWidth(70);
+    await view.flush();
+    expect(reads).toBeGreaterThan(0);
+    console.log(`Phase P3 row-window origin: 0 reads / 10 PgUp; ${reads} after resize`);
+  } finally {
+    Reflect.deleteProperty(window, 'y');
     await view.unmount();
   }
 });

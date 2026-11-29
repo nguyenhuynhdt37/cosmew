@@ -2,12 +2,15 @@
 import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable, Yoga} from '@opentui/core';
 import {stringCells, truncateRuns} from '../../core/ui/text-layout';
 import {wrapStyledText} from './wrap-styled-text';
-import {createContext, createEffect, splitProps, useContext} from 'solid-js';
+import {createContext, createEffect, createMemo, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';
 import type {BoxProps as NativeBoxProps, TextProps as NativeTextProps, JSX} from '@opentui/solid';
 
 class CosmewText extends TextRenderable {
-  static nativeIntegration = {...TextRenderable.nativeIntegration, beforeAfter: true};
+  protected override onResize(width: number, height: number) {
+    super.onResize(width, height);
+    this.onSizeChange?.call(this);
+  }
 }
 extend({cosmew_text: CosmewText});
 declare module '@opentui/solid' {
@@ -91,8 +94,8 @@ export function Text(props: TextProps) {
       dim: local.dimColor,
       inverse: local.inverse,
     });
-  const spanProps = (): {style: StyleAttrs} => ({
-    style: {
+  const spanStyle = createMemo<StyleAttrs>(
+    () => ({
       fg: local.color,
       bg: local.backgroundColor,
       bold: local.bold,
@@ -101,8 +104,13 @@ export function Text(props: TextProps) {
       strikethrough: local.strikethrough,
       dim: local.dimColor,
       reverse: local.inverse,
+    }),
+    {},
+    {
+      equals: (left, right) =>
+        Object.keys(right).every(key => left[key as keyof StyleAttrs] === right[key as keyof StyleAttrs]),
     },
-  });
+  );
   const configure = (node: TextRenderable) => {
     if (typeof local.ref === 'function') local.ref(node);
     // Measure the source, rather than the soft-broken paint buffer. Native word
@@ -115,6 +123,7 @@ export function Text(props: TextProps) {
     const requestText = node.textNode.requestRender.bind(node.textNode);
     node.textNode.requestRender = () => {
       sourceRevision++;
+      schedule();
       requestText();
     };
     let cachedRevision = -1;
@@ -160,17 +169,19 @@ export function Text(props: TextProps) {
           .join(''),
       );
     });
-    const compose = node.onLifecyclePass;
     let previous: TextChunk[] = [];
     let previousWidth = -1;
     let paintedRevision = -1;
     let previousWrap: TextProps['wrap'];
     let previousWhitespace: boolean | undefined;
+    // A source mutation schedules exactly one composition. Keeping a custom
+    // lifecycle hook installed permanently bypasses TextRenderable's dormant
+    // built-in optimization, even when the source and width have not changed.
+    const schedule = () => {
+      node.onLifecyclePass = clip;
+    };
     const clip = () => {
-      if (!local.wrap?.startsWith('truncate') && local.preserveWhitespace === false) {
-        compose?.();
-        return;
-      }
+      node.onLifecyclePass = null;
       const dirty = paintedRevision !== sourceRevision;
       const width = node.width;
       if (
@@ -180,12 +191,10 @@ export function Text(props: TextProps) {
         previousWhitespace === local.preserveWhitespace
       )
         return;
-      compose?.();
       paintedRevision = sourceRevision;
       previousWidth = width;
       previousWrap = local.wrap;
       previousWhitespace = local.preserveWhitespace;
-      if (width <= 1 && rest.width === undefined) return;
       const chunks = sourceChunks();
       const position = local.wrap === 'truncate-start' ? 'start' : local.wrap === 'truncate-middle' ? 'middle' : 'end';
       // Yoga and paint share the same source/width cache; unrelated frame work
@@ -195,7 +204,9 @@ export function Text(props: TextProps) {
       const cacheKey = `${width}:${wrapWidth}:${local.wrap}:${local.preserveWhitespace}`;
       let clipped = clippedByWidth.get(cacheKey);
       if (!clipped) {
-        if (local.preserveWhitespace !== false && !local.wrap?.startsWith('truncate')) clipped = wrapAt(wrapWidth);
+        if (width <= 1 && rest.width === undefined) clipped = chunks;
+        else if (!local.wrap?.startsWith('truncate'))
+          clipped = local.preserveWhitespace === false ? chunks : wrapAt(wrapWidth);
         else {
           const lines: {text: string; style: TextChunk}[][] = [[]];
           for (const chunk of chunks)
@@ -228,20 +239,24 @@ export function Text(props: TextProps) {
         node.content = new StyledText(clipped);
       }
     };
+    // Overriding onResize opts this text into completed-size notifications;
+    // ordinary native text bypasses the JS onSizeChange callback.
     node.onSizeChange = () => {
       clip();
       local.onSizeChange?.call(node);
     };
     createEffect(() => {
-      const truncated = local.wrap?.startsWith('truncate') || local.preserveWhitespace !== false;
-      node.onLifecyclePass = truncated ? clip : compose;
-      node.renderBefore = truncated ? clip : undefined;
+      local.wrap;
+      local.preserveWhitespace;
+      paintedRevision = -1;
+      schedule();
+      node.invalidateIntrinsicSize();
     });
   };
   return (
     <InlineText.Provider value={true}>
       {inline ? (
-        <span {...spanProps()}>{local.children}</span>
+        <span style={spanStyle()}>{local.children}</span>
       ) : (
         <cosmew_text
           {...rest}
