@@ -87,6 +87,10 @@ export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly
       if (!raw) continue;
       ignored.add(raw.endsWith('/') ? raw.slice(0, -1) : raw);
     }
+  } else if (git.exitCode !== 1) {
+    // Git aborts the whole batch on one bad path (e.g. beyond a symlink); never let that
+    // un-ignore the others: check each candidate on its own, exactly like the per-path helper.
+    for (const relative of candidates) if (ignoredDirectory(workspace, relative)) ignored.add(relative);
   }
   return ignored;
 }
