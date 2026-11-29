@@ -1,13 +1,13 @@
-# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 1`)
+# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 2`)
 
 Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Hợp đồng SDK (`CONTRACT_VERSION`) và mô hình quyền ([ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md)) không thay đổi.
 
 ## Phiên bản
 
-- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 1` (`packages/sdk/src/remote/protocol.ts`).
+- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).
 - Handshake bắt buộc ở gói đầu tiên:
-  - Client → Backend: `{type: 'hello', protocolVersion: 1}`
-  - Backend → Client: `{type: 'hello-ack', protocolVersion: 1, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
+  - Client → Backend: `{type: 'hello', protocolVersion: 2}`
+  - Backend → Client: `{type: 'hello-ack', protocolVersion: 2, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
 - Nếu lệch phiên bản, `RemoteCosmewClient.connect()` từ chối kết nối với `RemoteBackendError` (`remoteCode: 'PROTOCOL_MISMATCH'`).
 
 ## Các loại bản tin
@@ -16,6 +16,12 @@ Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến tr�
   - `hello`, `call`, `stream-open`, `cancel`, `reverse-result`, `reverse-error`, `set-ui-handlers`, `shutdown`.
 - **Backend → Client (`RemoteBackendMessage`)**:
   - `hello-ack`, `hello-error`, `result`, `error`, `stream-item`, `stream-end`, `stream-error`, `snapshot`, `event`, `reverse-call`, `shutdown-ack`.
+
+## Stream và snapshot v2
+
+- `stream-item` có thể chứa nhiều fragment `textDelta` hoặc `reasoningDelta` liền kề của cùng stream và cùng loại. Host gửi theo cửa sổ 50 ms và flush trước mọi ranh giới sự kiện, kể cả prompt, hủy và shutdown. Consumer nối `text` theo thứ tự nhận và dùng `seq` của bản tin. Thông báo activity lặp lại cùng phase và detail được gộp trong lúc stream.
+- Client chỉ áp dụng snapshot có revision mới hơn. `onSnapshotChanged` nhận tập field thay đổi, có thể rỗng. Getter của UI dùng chung giá trị bất biến của field giữ nguyên từ revision trước.
+- UI và backend từ cùng bản cài đặt nâng lên v2 cùng nhau. Hình dạng bản tin, event provider, journal và headless JSONL giữ nguyên. Xem [ADR 0131](../adr/0131-demand-driven-streaming-renderer.md).
 
 ## Chuẩn hóa dữ liệu trên dây (`encodeWireValue` / `decodeWireValue`)
 

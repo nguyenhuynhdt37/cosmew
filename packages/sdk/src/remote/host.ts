@@ -1,6 +1,7 @@
 import {
   CosmewError,
   type AppearanceConfig,
+  type ModelEvent,
   type ModelInfo,
   type PermissionResolutionScope,
   type PlanApprovalResolution,
@@ -131,7 +132,40 @@ interface PendingReverseCall {
 interface ActiveStream {
   controller: AbortController;
   cancelled: boolean;
-  iterator?: AsyncIterator<unknown>;
+  iterator?: AsyncIterator<ModelEvent>;
+  push(event: ModelEvent): void;
+  flush(): void;
+}
+
+type StreamDelta = Extract<ModelEvent, {type: 'textDelta' | 'reasoningDelta'}>;
+const STREAM_DELTA_INTERVAL_MS = 50;
+
+function batchStreamDeltas(send: (event: ModelEvent) => void) {
+  let pending: StreamDelta | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    const event = pending;
+    pending = undefined;
+    if (event) send(event);
+  };
+  return {
+    flush,
+    push(event: ModelEvent) {
+      if (event.type !== 'textDelta' && event.type !== 'reasoningDelta') {
+        flush();
+        send(event);
+        return;
+      }
+      if (pending && pending.type !== event.type) flush();
+      if (pending) pending.text += event.text;
+      else {
+        pending = {...event};
+        timer = setTimeout(flush, STREAM_DELTA_INTERVAL_MS);
+      }
+    },
+  };
 }
 
 /**
@@ -146,6 +180,7 @@ export class CosmewIpcHost {
   private reverseSeq = 0;
   private snapshotScheduled = false;
   private snapshotDirty = false;
+  private streamPhase?: {kind: 'streaming' | 'reasoning'; detail?: string};
   private uiHandlers = {permission: false, question: false, plan: false};
   private readonly unsubscribers: (() => void)[] = [];
   private readonly activeCalls = new Map<string, AbortController[]>();
@@ -194,8 +229,13 @@ export class CosmewIpcHost {
     });
   }
 
+  private flushStreams(): void {
+    for (const stream of this.activeStreams.values()) stream.flush();
+  }
+
   private emitEvent(channel: RemoteEventChannel, payload: unknown): void {
     if (!this.handshakeDone || this.closed) return;
+    this.flushStreams();
     this.send({
       type: 'event',
       seq: ++this.eventSeq,
@@ -207,11 +247,16 @@ export class CosmewIpcHost {
   private attachClientSubscriptions(): void {
     this.unsubscribers.push(
       this.client.onReactiveEvent(event => {
+        const {kind, detail} = event;
+        const deltaPhase = (kind === 'streaming' || kind === 'reasoning') && detail !== 'state-changed';
+        // The stream itself carries each fragment. A repeated activity label has
+        // no new state for the TUI and must not interrupt a pending text batch.
+        if (deltaPhase && this.activeStreams.size) {
+          if (this.streamPhase?.kind === kind && this.streamPhase.detail === detail) return;
+          this.streamPhase = {kind, detail};
+        } else this.streamPhase = undefined;
         this.emitEvent('reactive', event);
-        // Delta observers already receive every event. A snapshot per reasoning
-        // fragment would bypass the UI's stream cadence just as text would.
-        if ((event.kind !== 'streaming' && event.kind !== 'reasoning') || event.detail === 'state-changed')
-          this.scheduleSnapshot();
+        if (!deltaPhase) this.scheduleSnapshot();
       }),
       this.client.onInteractionEvent(event => {
         this.emitEvent('interaction', event);
@@ -255,6 +300,7 @@ export class CosmewIpcHost {
     if (this.closed || !this.handshakeDone) {
       return Promise.reject(new CosmewError('CANCELLED'));
     }
+    this.flushStreams();
     const id = `rev-${++this.reverseSeq}`;
     return new Promise((resolve, reject) => {
       this.pendingReverse.set(id, {resolve, reject});
@@ -368,6 +414,7 @@ export class CosmewIpcHost {
         }
         const stream = this.activeStreams.get(message.id);
         if (stream) {
+          stream.flush();
           stream.cancelled = true;
           stream.controller.abort();
           void stream.iterator?.return?.().catch(() => undefined);
@@ -475,7 +522,14 @@ export class CosmewIpcHost {
     }
 
     const controller = new AbortController();
-    const active: ActiveStream = {controller, cancelled: false};
+    let seq = 0;
+    const active: ActiveStream = {
+      controller,
+      cancelled: false,
+      ...batchStreamDeltas(value =>
+        this.send({type: 'stream-item', id: message.id, seq: ++seq, value: encodeWireValue(value)}),
+      ),
+    };
     this.activeStreams.set(message.id, active);
 
     const decodedArgs = message.args.map(arg =>
@@ -497,9 +551,8 @@ export class CosmewIpcHost {
       decodedArgs[1] = options;
     }
 
-    let seq = 0;
     try {
-      const fn = (this.client as unknown as Record<string, (...a: unknown[]) => AsyncIterable<unknown>>)[
+      const fn = (this.client as unknown as Record<string, (...a: unknown[]) => AsyncIterable<ModelEvent>>)[
         message.method
       ]!;
       const iterable = fn.apply(this.client, decodedArgs);
@@ -513,29 +566,31 @@ export class CosmewIpcHost {
           await iterator.return?.().catch(() => undefined);
           break;
         }
-        this.send({
-          type: 'stream-item',
-          id: message.id,
-          seq: ++seq,
-          value: encodeWireValue(next.value),
-        });
+        active.push(next.value);
       }
       if (!this.closed) {
+        active.flush();
         this.pushSnapshotNow();
         this.send({type: 'stream-end', id: message.id});
       }
     } catch (error) {
       if (!this.closed) {
+        active.flush();
         this.pushSnapshotNow();
         this.send({type: 'stream-error', id: message.id, error: serializeError(error)});
       }
     } finally {
       this.activeStreams.delete(message.id);
+      if (!this.activeStreams.size) this.streamPhase = undefined;
     }
   }
 
   async dispose(): Promise<void> {
     if (this.closed) return;
+    for (const [id, stream] of this.activeStreams) {
+      stream.flush();
+      this.send({type: 'stream-end', id});
+    }
     this.closed = true;
     this.unsubscribeTransport();
     this.unsubscribeDisconnect?.();

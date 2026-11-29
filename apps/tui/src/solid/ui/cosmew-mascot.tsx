@@ -11,12 +11,18 @@ import {
 } from '../../theme/cosmew-mascot';
 
 /** Shared brand mark; reduced motion freezes both the frame and its timer. */
-export function CosmewMascot(props: {width?: number; animate?: boolean}) {
+export function CosmewMascot(props: {width?: number; animate?: boolean; animationTime?: number}) {
   const theme = useTheme();
+  const startedAt = Date.now();
   const [frame, setFrame] = createSignal(0);
   const moving = () => props.animate !== false && theme.animate;
   createEffect(() => {
     if (!moving()) return;
+    const time = props.animationTime;
+    if (time !== undefined) {
+      setFrame(Math.floor(Math.max(0, time - startedAt) / COSMEW_MASCOT_FRAME_MS) % COSMEW_MASCOT_FRAMES.length);
+      return;
+    }
     const timer = setInterval(
       () => setFrame(value => (value + 1) % COSMEW_MASCOT_FRAMES.length),
       COSMEW_MASCOT_FRAME_MS,

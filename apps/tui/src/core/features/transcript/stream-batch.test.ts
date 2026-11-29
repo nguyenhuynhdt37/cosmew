@@ -12,20 +12,31 @@ function setup() {
   const delta = (text: string) => batch.apply({type: 'event', event: {type: 'textDelta', text}, now: 1});
   return {batch, commits, delta};
 }
-test('many deltas in 50 ms publish one streaming commit, without resetting the deadline', () => {
+test('many in-line deltas in 100 ms publish one streaming commit, without resetting the deadline', () => {
   const {batch, commits, delta} = setup();
   for (let i = 0; i < 40; i++) delta('a');
-  jest.advanceTimersByTime(49);
+  jest.advanceTimersByTime(99);
   delta('tail');
   expect(commits).toHaveLength(0);
   jest.advanceTimersByTime(1);
   expect(commits).toHaveLength(1);
   expect(commits[0]!.items.at(-1)!.content).toBe('a'.repeat(40) + 'tail');
   delta('next');
-  jest.advanceTimersByTime(49);
+  jest.advanceTimersByTime(99);
   expect(commits).toHaveLength(1);
   jest.advanceTimersByTime(1);
   expect(commits).toHaveLength(2);
+  batch.dispose();
+});
+test('forty evenly spaced in-line deltas publish ten times per second', () => {
+  const {batch, commits, delta} = setup();
+  for (let n = 0; n < 40; n++) {
+    delta('x');
+    jest.advanceTimersByTime(25);
+  }
+  console.info(`P5 transcript clock / 1 s: 40 in-line deltas, ${commits.length} publications`);
+  expect(commits).toHaveLength(10);
+  expect(commits.at(-1)?.items.at(-1)?.content).toBe('x'.repeat(40));
   batch.dispose();
 });
 test('completion flushes the tail immediately in the same commit', () => {
@@ -46,8 +57,9 @@ test('cancellation retains already received text and reasoning in arrival order'
   batch.apply({type: 'event', event: {type: 'reasoningDelta', text: 'think'}, now: 1});
   delta('partial');
   batch.apply({type: 'finish', cancelled: true, now: 2});
-  expect(commits).toHaveLength(1);
-  expect(commits[0]!.items.at(-1)).toMatchObject({
+  expect(commits).toHaveLength(2);
+  expect(commits[0]!.items.at(-1)?.streaming).toBe(true);
+  expect(commits[1]!.items.at(-1)).toMatchObject({
     content: 'partial',
     reasoning: 'think',
     streaming: false,
@@ -57,6 +69,25 @@ test('cancellation retains already received text and reasoning in arrival order'
       {kind: 'text', text: 'partial', at: 1},
     ],
   });
+});
+
+test('soft wrapping and explicit line breaks publish before the in-line deadline', () => {
+  const commits: TranscriptState[] = [];
+  const batch = createTranscriptBatcher(
+    {items: []},
+    state => commits.push(state),
+    () => 8,
+  );
+  batch.apply({type: 'begin', id: 'turn', prompt: 'Hello', now: 0});
+  const delta = (text: string) => batch.apply({type: 'event', event: {type: 'textDelta', text}, now: 1});
+  delta('abcd ef');
+  expect(commits).toHaveLength(1);
+  delta('gh');
+  expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh');
+  delta('\nsecond');
+  expect(commits).toHaveLength(3);
+  expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh\nsecond');
+  batch.dispose();
 });
 test('tool and steering transitions flush text to the correct item before advancing', () => {
   const {batch, commits, delta} = setup();

@@ -177,7 +177,7 @@ export class RemoteCosmewClient implements CosmewClient {
   private readonly hookListeners = new Set<(event: HookRanEvent) => void>();
   private readonly scheduledJobListeners = new Set<(event: ScheduledJobEvent) => void>();
   private readonly editorModeListeners = new Set<() => void>();
-  private readonly snapshotListeners = new Set<() => void>();
+  private readonly snapshotListeners = new Set<(fields: ReadonlySet<keyof RemoteStateSnapshot>) => void>();
   private readonly backendExitedListeners = new Set<(event: BackendExitedEvent) => void>();
 
   private readonly unsubscribeMessage: () => void;
@@ -285,8 +285,8 @@ export class RemoteCosmewClient implements CosmewClient {
     });
   }
 
-  /** UI adapters observe snapshot arrival independently from forwarded semantic events. */
-  onSnapshotChanged(listener: () => void): () => void {
+  /** Observe a new revision and the snapshot fields whose values changed. */
+  onSnapshotChanged(listener: (fields: ReadonlySet<keyof RemoteStateSnapshot>) => void): () => void {
     this.snapshotListeners.add(listener);
     return () => this.snapshotListeners.delete(listener);
   }
@@ -423,12 +423,19 @@ export class RemoteCosmewClient implements CosmewClient {
         return;
       }
       case 'snapshot': {
-        if (message.revision >= this.revision) {
+        if (message.revision > this.revision) {
           this.revision = message.revision;
-          this.snapshot = decodeWireValue(message.state) as RemoteStateSnapshot;
+          const next = decodeWireValue(message.state) as RemoteStateSnapshot;
+          const changed = new Set<keyof RemoteStateSnapshot>();
+          const update = <K extends keyof RemoteStateSnapshot>(key: K) => {
+            if (Bun.deepEquals(this.snapshot[key], next[key], true)) return;
+            this.snapshot[key] = next[key];
+            changed.add(key);
+          };
+          for (const key of Object.keys(next) as (keyof RemoteStateSnapshot)[]) update(key);
           for (const listener of this.snapshotListeners) {
             try {
-              listener();
+              listener(changed);
             } catch {
               /* UI observers cannot interrupt IPC delivery. */
             }
@@ -506,19 +513,13 @@ export class RemoteCosmewClient implements CosmewClient {
     switch (channel) {
       case 'reactive': {
         const event = payload as ReactiveAgentEvent;
-        if (this.snapshot)
-          this.snapshot = {
-            ...this.snapshot,
-            currentReactiveEvent: event,
-            statusDefault:
-              this.snapshot.statusDefault.phase === event.kind
-                ? this.snapshot.statusDefault
-                : {...this.snapshot.statusDefault, phase: event.kind},
-            statusProject:
-              this.snapshot.statusProject.phase === event.kind
-                ? this.snapshot.statusProject
-                : {...this.snapshot.statusProject, phase: event.kind},
-          };
+        if (this.snapshot) {
+          this.snapshot.currentReactiveEvent = event;
+          if (this.snapshot.statusDefault.phase !== event.kind)
+            this.snapshot.statusDefault = {...this.snapshot.statusDefault, phase: event.kind};
+          if (this.snapshot.statusProject.phase !== event.kind)
+            this.snapshot.statusProject = {...this.snapshot.statusProject, phase: event.kind};
+        }
         for (const listener of this.reactiveListeners) {
           try {
             listener(event);
@@ -596,7 +597,7 @@ export class RemoteCosmewClient implements CosmewClient {
       }
       case 'editor.mode': {
         const mode = payload as EditorMode;
-        if (this.snapshot) this.snapshot = {...this.snapshot, editorMode: mode};
+        if (this.snapshot) this.snapshot.editorMode = mode;
         for (const listener of this.editorModeListeners) {
           try {
             listener();

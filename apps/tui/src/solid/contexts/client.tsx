@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createContext, createMemo, createSignal, onCleanup, useContext, type Accessor} from 'solid-js';
+import {batch, createContext, createMemo, createSignal, onCleanup, untrack, useContext, type Accessor} from 'solid-js';
+import {createStore, reconcile} from 'solid-js/store';
 import type {JSX} from '@opentui/solid';
 import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 
@@ -16,8 +17,40 @@ export interface ClientState {
 /** Subscribe synchronously so a command issued during mount cannot lose its first event. */
 export function createClientState(client: CosmewClient): ClientState {
   const [revision, setRevision] = createSignal(client.currentReactiveEvent(), {equals: false});
-  const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged'>>;
-  const snapshotBacked = typeof remote.onSnapshotChanged === 'function';
+  const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged' | 'snapshotRevision'>>;
+  if (remote.onSnapshotChanged && remote.snapshotRevision) {
+    const [status, setStatus] = createStore(client.status(false));
+    const [projectStatus, setProjectStatus] = createStore(client.status(true));
+    let lastSnapshot = remote.snapshotRevision();
+    onCleanup(
+      remote.onSnapshotChanged(fields => {
+        const next = remote.snapshotRevision!();
+        if (next <= lastSnapshot) return;
+        lastSnapshot = next;
+        batch(() => {
+          // A phase notification can update the SDK's projection before the
+          // snapshot arrives. Reconcile the phase even if it matched on the wire.
+          const event = client.currentReactiveEvent();
+          if (fields.has('statusDefault')) setStatus(reconcile(client.status(false)));
+          else setStatus('phase', event.kind);
+          if (fields.has('statusProject')) setProjectStatus(reconcile(client.status(true)));
+          else setProjectStatus('phase', event.kind);
+          if (fields.size || event.seq !== untrack(revision).seq) setRevision(event);
+        });
+      }),
+    );
+    onCleanup(
+      client.onReactiveEvent(event => {
+        if ((event.kind !== 'streaming' && event.kind !== 'reasoning') || event.detail === 'state-changed') return;
+        if (untrack(() => status.phase === event.kind && projectStatus.phase === event.kind)) return;
+        batch(() => {
+          setStatus('phase', event.kind);
+          setProjectStatus('phase', event.kind);
+        });
+      }),
+    );
+    return {client, revision, status: () => status, projectStatus: () => projectStatus};
+  }
   let streaming: ReturnType<CosmewClient['currentReactiveEvent']> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const publish = (event: ReturnType<CosmewClient['currentReactiveEvent']>) => {
@@ -34,11 +67,9 @@ export function createClientState(client: CosmewClient): ClientState {
         timer ??= setTimeout(() => {
           if (streaming) publish(streaming);
         }, 50);
-      } else if (!snapshotBacked) publish(event);
+      } else publish(event);
     }),
   );
-  if (typeof remote.onSnapshotChanged === 'function')
-    onCleanup(remote.onSnapshotChanged(() => publish(client.currentReactiveEvent())));
   const readStatus = (projectScoped: boolean) =>
     createMemo(() => {
       revision();

@@ -223,13 +223,15 @@ describe('Split-process backend host & RemoteCosmewClient (real child process)',
 
       // 4. Cancel mid-stream: consumer breaks/aborts and backend aborts provider request
       const abortController = new AbortController();
-      const partial: string[] = [];
+      let partial = '';
+      let receivedFragments = 0;
       let cancelError: unknown;
       try {
         for await (const event of client.sendMessage('please STREAM_SLOW_CANCEL', {signal: abortController.signal})) {
           if (event.type === 'textDelta') {
-            partial.push(event.text);
-            if (partial.length >= 3) {
+            partial += event.text;
+            receivedFragments += event.text.match(/slow-\d+ /g)?.length ?? 0;
+            if (receivedFragments >= 3) {
               abortController.abort();
             }
           }
@@ -237,8 +239,9 @@ describe('Split-process backend host & RemoteCosmewClient (real child process)',
       } catch (error) {
         cancelError = error;
       }
-      expect(partial.length).toBeGreaterThanOrEqual(3);
-      expect(partial.length).toBeLessThan(100);
+      expect(receivedFragments).toBeGreaterThanOrEqual(3);
+      expect(receivedFragments).toBeLessThan(100);
+      expect(partial).toBe(Array.from({length: receivedFragments}, (_, index) => `slow-${index} `).join(''));
       if (cancelError) {
         expect(cancelError).toBeInstanceOf(CosmewError);
         expect((cancelError as CosmewError).code).toBe('CANCELLED');
@@ -461,24 +464,24 @@ describe('Split-process backend host & RemoteCosmewClient (real child process)',
       const rpcP95 = percentile(rpcSamplesMs, 95);
 
       const streamStart = Bun.nanoseconds();
-      let deltaCount = 0;
+      let messages = 0;
       let fullText = '';
       for await (const event of client.sendMessage('run STREAM_2000_DELTAS')) {
         if (event.type === 'textDelta') {
-          deltaCount++;
+          messages++;
           fullText += event.text;
         }
       }
       const streamTotalMs = (Bun.nanoseconds() - streamStart) / 1e6;
 
       console.info(
-        `[remote-ipc-latency] 1000 RPCs: p50=${rpcP50.toFixed(3)}ms p95=${rpcP95.toFixed(3)}ms | 2000-delta stream: deltas=${deltaCount} total=${streamTotalMs.toFixed(1)}ms (${(streamTotalMs / Math.max(1, deltaCount)).toFixed(3)}ms/delta)`,
+        `[remote-ipc-latency] 1000 RPCs: p50=${rpcP50.toFixed(3)}ms p95=${rpcP95.toFixed(3)}ms | 2000 provider deltas in ${messages} IPC messages, total=${streamTotalMs.toFixed(1)}ms`,
       );
 
       expect(rpcP95).toBeLessThan(20);
-      expect(deltaCount).toBe(2000);
-      expect(fullText.startsWith('d0|d1|d2|')).toBe(true);
-      expect(fullText.endsWith('d1998|d1999|')).toBe(true);
+      expect(messages).toBeGreaterThan(0);
+      expect(messages).toBeLessThan(2000);
+      expect(fullText).toBe(Array.from({length: 2000}, (_, index) => `d${index}|`).join(''));
     } finally {
       await handle.close();
       fake.close();

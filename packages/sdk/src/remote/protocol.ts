@@ -46,7 +46,7 @@ import {
 } from '../client';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
-export const REMOTE_IPC_PROTOCOL_VERSION = 1 as const;
+export const REMOTE_IPC_PROTOCOL_VERSION = 2 as const;
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 

@@ -1,4 +1,6 @@
 import {expect, spyOn, test} from 'bun:test';
+import {createComputed, createRoot} from 'solid-js';
+import {createClientState} from '../contexts/client';
 import {
   RemoteCosmewClient,
   REMOTE_IPC_PROTOCOL_VERSION,
@@ -13,8 +15,8 @@ async function connected(immutableSnapshotReads: boolean) {
     for (const listener of listeners) listener(message);
   };
   const state = {
-    statusDefault: {activeSessionId: 'session', terminalRuntime: {limitations: ['initial']}},
-    statusProject: {activeSessionId: 'session', terminalRuntime: {limitations: ['project']}},
+    statusDefault: {activeSessionId: 'session', phase: 'idle', terminalRuntime: {limitations: ['initial']}},
+    statusProject: {activeSessionId: 'session', phase: 'idle', terminalRuntime: {limitations: ['project']}},
     activeSession: {id: 'session', messages: [{role: 'assistant', content: 'History'}]},
     userPreferences: {verbose: false},
     context: {estimateTokens: 20, messages: 1},
@@ -22,7 +24,7 @@ async function connected(immutableSnapshotReads: boolean) {
     backgroundCurrentTask: undefined,
     subagents: [],
     plan: null,
-    currentReactiveEvent: {kind: 'idle'},
+    currentReactiveEvent: {kind: 'idle', seq: 0, timestamp: 0},
   };
   const transport: RemoteClientTransport = {
     send(message) {
@@ -88,6 +90,55 @@ test('UI immutable snapshot reads perform zero structuredClone calls across stre
     console.info('P2 immutable UI reads: 1801 getters / 200 frames, structuredClone calls', clone.mock.calls.length);
   } finally {
     clone.mockRestore();
+    remote.close();
+  }
+});
+
+test('snapshot signals ignore repeated revisions and publish only changed fields', async () => {
+  const remote = await connected(true);
+  const statusReads = spyOn(remote.client, 'status');
+  const counts = {phase: 0, title: 0, project: 0, revision: 0};
+  const {state, dispose} = createRoot(dispose => {
+    const state = createClientState(remote.client);
+    createComputed(() => {
+      state.status().phase;
+      counts.phase++;
+    });
+    createComputed(() => {
+      state.status().activeSessionId;
+      counts.title++;
+    });
+    createComputed(() => {
+      state.projectStatus().activeSessionId;
+      counts.project++;
+    });
+    createComputed(() => {
+      state.revision();
+      counts.revision++;
+    });
+    return {state, dispose};
+  });
+  const publish = (revision: number, snapshot = remote.state) =>
+    remote.emit({type: 'snapshot', revision, state: encodeWireValue(snapshot)});
+  try {
+    statusReads.mockClear();
+    const preferences = remote.client.userPreferences();
+    for (let revision = 2; revision <= 101; revision++) {
+      publish(revision);
+      publish(revision, {...remote.state, statusProject: {...remote.state.statusProject, activeSessionId: 'stale'}});
+    }
+    publish(102, {...remote.state, statusDefault: {...remote.state.statusDefault, activeSessionId: 'new-session'}});
+    console.info(
+      `P5 snapshots / 201 deliveries: ${statusReads.mock.calls.length} status getter reads, ${counts.revision - 1} revision publications, field updates phase/title/project ${counts.phase - 1}/${counts.title - 1}/${counts.project - 1}`,
+    );
+    expect(statusReads.mock.calls).toEqual([[false]]);
+    expect(counts).toEqual({phase: 1, title: 2, project: 1, revision: 2});
+    expect(state.status().activeSessionId).toBe('new-session');
+    expect(state.projectStatus().activeSessionId).toBe('session');
+    expect(remote.client.userPreferences()).toBe(preferences);
+  } finally {
+    dispose();
+    statusReads.mockRestore();
     remote.close();
   }
 });

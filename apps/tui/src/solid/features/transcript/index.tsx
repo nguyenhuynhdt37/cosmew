@@ -1,5 +1,15 @@
 /** @jsxImportSource @opentui/solid */
-import {createContext, createMemo, createSignal, createEffect, onCleanup, useContext, For, Show} from 'solid-js';
+import {
+  createContext,
+  createMemo,
+  createSignal,
+  createEffect,
+  onCleanup,
+  untrack,
+  useContext,
+  For,
+  Show,
+} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import type {Renderable} from '@opentui/core';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
@@ -29,7 +39,7 @@ import {TodoItems, ContextBlockView} from './embedded';
 import {ToolDiff} from '../diff';
 import {changeReceipt} from '../../../core/features/diff/logic';
 import {Notices} from '../notices';
-import {toolDisplay, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
+import {toolDisplay, transcriptParts, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
 import {
   activityIds,
   liveTail,
@@ -483,6 +493,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
   const anchors = useContext(PromptAnchors);
   const searchAnchors = useContext(SearchAnchors);
   const item = () => props.item;
+  const streamingPart = createMemo(() => (item().streaming ? transcriptParts(item()).length - 1 : -1));
   const width = () => props.width ?? 80;
   const expanded = () => props.expandedIds ?? EMPTY_EXPANSION;
   const countComputation = useContext(TranscriptComputations);
@@ -563,13 +574,23 @@ export function TranscriptItem(props: TranscriptItemProps) {
             {(key, at) => {
               const entry = createMemo<Entry>(previous => byKey().get(key) ?? previous, byKey().get(key)!);
               const block = () => entry().block!;
-              const text = () => ('text' in block() ? (block() as {text: string}).text : '');
-              const tail = createMemo(() =>
-                entry().block && 'text' in entry().block!
-                  ? item().streaming && (!scrollCoordinates || text().length > 262144)
-                    ? liveTail(text(), liveRows(), bodyWidth())
-                    : text()
-                  : '',
+              const partIndex = untrack(() => block()?.index);
+              const streaming = () => partIndex === streamingPart();
+              const text = () => {
+                const value = entry().block;
+                return value && 'text' in value ? value.text : '';
+              };
+              const tail = createMemo(
+                () => {
+                  const source = text();
+                  const shown =
+                    item().streaming && (!scrollCoordinates || source.length > 262144)
+                      ? liveTail(source, liveRows(), bodyWidth())
+                      : source;
+                  return {shown, offset: source.length - shown.length};
+                },
+                undefined,
+                {equals: (a, b) => a.shown === b.shown && a.offset === b.offset},
               );
               const activityId = () => `${item().id}:reasoning:${block().index}`;
               const open = () => !!props.detailed || expanded().has(activityId());
@@ -605,10 +626,10 @@ export function TranscriptItem(props: TranscriptItemProps) {
                     <Box minWidth={0}>
                       <Text color={color('markdownHeading')}>⏺ </Text>
                       <Markdown
-                        text={tail()}
-                        sourceOffset={text().length - tail().length}
+                        text={tail().shown}
+                        sourceOffset={tail().offset}
                         width={bodyWidth()}
-                        streaming={!!item().streaming}
+                        streaming={streaming()}
                       />
                     </Box>
                   </Show>
@@ -629,11 +650,11 @@ export function TranscriptItem(props: TranscriptItemProps) {
                       <Show when={open()}>
                         <Box paddingLeft={Math.max(0, Math.min(2, width() - 1))} minWidth={0}>
                           <Markdown
-                            text={tail()}
-                            sourceOffset={text().length - tail().length}
+                            text={tail().shown}
+                            sourceOffset={tail().offset}
                             width={bodyWidth()}
                             tone="thinking"
-                            streaming={!!item().streaming}
+                            streaming={streaming()}
                           />
                         </Box>
                       </Show>

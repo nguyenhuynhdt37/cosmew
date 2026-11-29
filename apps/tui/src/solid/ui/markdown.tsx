@@ -20,13 +20,8 @@ import {useTheme} from '../contexts/theme';
 import {DiffView} from './diff';
 import {CodeBlock} from './code-block';
 import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
-import {
-  decode,
-  inlineRuns,
-  createMarkdownParser,
-  markdownFenceOpen,
-  singleLineBlocks,
-} from '../../core/ui/markdown-logic';
+import {type MarkdownTailRenderable, markdownTailText, openMarkdownBlock} from './markdown-tail';
+import {decode, inlineRuns, createMarkdownParser, singleLineBlocks} from '../../core/ui/markdown-logic';
 export type {MarkdownProps} from '../../core/ui/markdown-types';
 import type {MarkdownProps} from '../../core/ui/markdown-types';
 
@@ -97,7 +92,6 @@ function Blocks(props: {
   depth?: number;
   explicitSpacing?: boolean;
   tone?: MarkdownProps['tone'];
-  streaming?: boolean;
   sourceKeys?: ReadonlyMap<Token, string>;
 }) {
   const {color} = useTheme();
@@ -202,7 +196,6 @@ function Blocks(props: {
                           fallback={
                             <CodeBlock
                               code={code().text}
-                              provisional={!!props.streaming && markdownFenceOpen(code().raw)}
                               language={code().lang}
                               width={props.width}
                               label={false}
@@ -228,7 +221,6 @@ function Blocks(props: {
                             width={Math.max(1, props.width - 2)}
                             depth={(props.depth ?? 0) + 1}
                             tone={props.tone}
-                            streaming={props.streaming}
                           />
                         </Box>
                       </Match>
@@ -253,7 +245,6 @@ function Blocks(props: {
                                       width={Math.max(1, props.width - stringCells(prefix()))}
                                       depth={(props.depth ?? 0) + 1}
                                       tone={props.tone}
-                                      streaming={props.streaming}
                                     />
                                   </Box>
                                 </Box>
@@ -334,8 +325,34 @@ function TableRow(props: {cells: Tokens.TableCell[]; width: number; bold?: boole
   );
 }
 export function Markdown(props: MarkdownProps) {
+  const {color} = useTheme();
+  const count = useContext(MarkdownComputations);
   const parse = createMarkdownParser();
-  const tokens = createMemo(() => parse(props.text, props.streaming));
+  const columns = () => Math.max(1, Math.floor(props.width ?? 80));
+  const [sourceOffset, setSourceOffset] = createSignal(0);
+  const [tokens, setTokens] = createSignal<Token[]>([], {
+    equals: (a, b) => a.length === b.length && a.every((token, index) => token === b[index]),
+  });
+  const [hasTail, setHasTail] = createSignal(false);
+  const [truncated, setTruncated] = createSignal(false);
+  let tail: MarkdownTailRenderable | undefined;
+  let text = '';
+  createComputed(() => {
+    count?.('projection');
+    const source = props.text;
+    const offset = props.sourceOffset ?? 0;
+    const streaming = !!props.streaming;
+    const parsed = parse(source, streaming);
+    const open = streaming ? openMarkdownBlock(parsed) : -1;
+    text = open < 0 ? '' : markdownTailText(parsed[open]!, columns());
+    if (tail && !tail.isDestroyed && open >= 0) tail.write(text);
+    batch(() => {
+      setTokens(open < 0 ? parsed : parsed.slice(0, open));
+      setSourceOffset(offset);
+      setHasTail(open >= 0);
+      setTruncated(source.length > 262144);
+    });
+  });
   // Token identities from the incremental parser retain their source keys.
   // Locate only the replaced suffix instead of rebuilding a full Map per delta.
   let keyed: Token[] = [];
@@ -345,8 +362,8 @@ export function Markdown(props: MarkdownProps) {
   const sourceKeys = createMemo(
     () => {
       const current = tokens();
-      const offset = props.sourceOffset ?? 0;
-      const source = safeText(props.text.slice(0, 262144));
+      const offset = sourceOffset();
+      const source = safeText(untrack(() => props.text).slice(0, 262144));
       if (keyOffset !== offset) {
         keyed = [];
         ends = [];
@@ -371,21 +388,16 @@ export function Markdown(props: MarkdownProps) {
     undefined,
     {equals: false},
   );
-  const columns = () => Math.max(1, Math.floor(props.width ?? 80));
   const rows = createMemo(() => singleLineBlocks(tokens(), columns()));
+  const tailGap = createMemo(() => {
+    const previous = tokens().findLast(token => token.type !== 'space');
+    return previous && previous.type !== 'text' ? 1 : 0;
+  });
   return (
     <Box width={columns()} flexDirection="column" minWidth={0}>
       <Show
         when={!!rows()}
-        fallback={
-          <Blocks
-            tokens={tokens()}
-            sourceKeys={sourceKeys()}
-            width={columns()}
-            tone={props.tone}
-            streaming={props.streaming}
-          />
-        }
+        fallback={<Blocks tokens={tokens()} sourceKeys={sourceKeys()} width={columns()} tone={props.tone} />}
       >
         <WindowedRows
           count={rows()!.length}
@@ -396,12 +408,25 @@ export function Markdown(props: MarkdownProps) {
               width={columns()}
               explicitSpacing
               tone={props.tone}
-              streaming={props.streaming}
             />
           )}
         />
       </Show>
-      {props.text.length > 262144 ? <Text>… Markdown truncated at 262144 characters</Text> : null}
+      <Show when={hasTail()}>
+        <cosmew_markdown_tail
+          ref={node => {
+            tail = node;
+            node.write(text);
+          }}
+          width={columns()}
+          minHeight={1}
+          flexShrink={0}
+          marginTop={tailGap()}
+          wrapMode="none"
+          fg={color(props.tone === 'thinking' ? 'foregroundMuted' : 'foreground')}
+        />
+      </Show>
+      {truncated() ? <Text>… Markdown truncated at 262144 characters</Text> : null}
     </Box>
   );
 }

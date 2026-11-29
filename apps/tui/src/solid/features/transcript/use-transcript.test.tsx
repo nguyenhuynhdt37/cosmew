@@ -30,7 +30,7 @@ test('the Solid transcript publishes one batch and preserves a cancelled tail im
     jest.useFakeTimers();
     for (let i = 0; i < 25; i++) transcript.applyEvent({type: 'textDelta', text: 'a'});
     expect(commits).toEqual([]);
-    jest.advanceTimersByTime(49);
+    jest.advanceTimersByTime(99);
     expect(commits).toEqual([]);
     transcript.applyEvent({type: 'textDelta', text: 'tail'});
     jest.advanceTimersByTime(1);
@@ -47,7 +47,7 @@ test('the Solid transcript publishes one batch and preserves a cancelled tail im
   }
 });
 
-test('completion flushes buffered text and reasoning in arrival order in one commit', async () => {
+test('reasoning-to-answer and completion publish immediately in arrival order', async () => {
   const {transcript, view, commits} = await setup();
   try {
     transcript.begin('Question', 'turn');
@@ -55,16 +55,17 @@ test('completion flushes buffered text and reasoning in arrival order in one com
     jest.useFakeTimers();
     transcript.applyEvent({type: 'reasoningDelta', text: 'think'});
     transcript.applyEvent({type: 'textDelta', text: 'answer'});
+    expect(commits).toEqual(['answer']);
     transcript.applyEvent({
       type: 'completed',
       finishReason: 'stop',
       usage: {inputTokens: null, outputTokens: null, costUSD: null},
     });
-    expect(commits).toEqual(['answer']);
+    expect(commits).toEqual(['answer', 'answer']);
     expect(transcript.items.at(-1)).toMatchObject({content: 'answer', reasoning: 'think', streaming: false});
     expect(transcript.items.at(-1)?.parts?.map(part => part.kind)).toEqual(['reasoning', 'text']);
     jest.advanceTimersByTime(100);
-    expect(commits).toHaveLength(1);
+    expect(commits).toHaveLength(2);
   } finally {
     jest.useRealTimers();
     await view.unmount();

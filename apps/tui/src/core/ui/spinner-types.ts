@@ -5,6 +5,8 @@ export interface SpinnerProps {
   seed?: string | number;
   startedAt?: number;
   elapsedMs?: number;
+  /** The shell's shared animation clock while the transcript is streaming. */
+  animationTime?: number;
   /** Real output tokens from the SDK; omitted when unknown. */
   tokens?: number;
   /** Reasoning effort label; shown as `thinking with <effort> effort` only while `thinking` is true. */

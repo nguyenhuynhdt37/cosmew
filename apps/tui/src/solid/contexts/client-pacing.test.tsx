@@ -94,7 +94,7 @@ test('native key handlers update their view while a streaming status batch is st
   }
 });
 
-test('remote reasoning deltas keep the UI cadence while semantic snapshots still publish immediately', async () => {
+test('remote reasoning updates only the activity phase while semantic snapshots publish immediately', async () => {
   const {client: backendClient} = createClientFixture();
   const backend = new Set<(message: RemoteClientMessage) => void>();
   const frontend = new Set<(message: RemoteBackendMessage) => void>();
@@ -142,7 +142,7 @@ test('remote reasoning deltas keep the UI cadence while semantic snapshots still
       if (state.revision() !== previous) publications++;
       previous = state.revision();
     }
-    expect(publications).toBe(20);
+    expect(publications).toBe(0);
     expect(forwarded).toBe(1000);
     expect(snapshots).toBe(0);
     expect(remote.status()).toBe(firstReasoningStatus!);

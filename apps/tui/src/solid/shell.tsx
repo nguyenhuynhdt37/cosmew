@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onMount, onCleanup, Show} from 'solid-js';
+import {batch, createComputed, createEffect, createMemo, createSignal, on, onMount, onCleanup, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
 import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
@@ -131,7 +131,12 @@ export function SolidShell(props: SolidShellProps) {
   const router = useKeyRouter();
   const state = useClientState();
   const client = state.client;
-  const transcript = useTranscript();
+  const transcript = useTranscript(() => Math.max(1, layout().mainWidth - 2));
+  // The router can stop propagation after consuming a key. Flush before it so
+  // the received tail and the key's visual change share the next frame.
+  renderer.keyInput.prependListener('keypress', transcript.flush);
+  onCleanup(() => renderer.keyInput.off('keypress', transcript.flush));
+  createComputed(on(terminal, transcript.flush, {defer: true}));
   const preferences = createMemo(() => {
     state.revision();
     return client.userPreferences();
@@ -693,6 +698,26 @@ export function SolidShell(props: SolidShellProps) {
   });
   const activity = () =>
     submission.busy() || composer.busy || shellCall() ? transcript.items.findLast(item => item.streaming) : undefined;
+  const animateTurn = createMemo(() => !!activity());
+  const [activityTick, setActivityTick] = createSignal(0);
+  const animationTime = createMemo(() =>
+    animateTurn() ? Math.max(activityTick(), transcript.committedAt()) : undefined,
+  );
+  createEffect(() => {
+    if (!animateTurn()) return;
+    transcript.committedAt();
+    // Give quiet streams an activity heartbeat. When text is pending, the
+    // heartbeat and transcript share a frame instead of racing two timers.
+    const timer = setInterval(
+      () =>
+        batch(() => {
+          transcript.flush();
+          setActivityTick(Date.now());
+        }),
+      theme.animate ? 100 : 1000,
+    );
+    onCleanup(() => clearInterval(timer));
+  });
   const selectionMessage = () =>
     `Text selection enabled: drag to select, ${process.platform === 'darwin' ? 'Cmd+C' : 'Ctrl+Shift+C'} to copy. ctrl+q resumes mouse scrolling.`;
   const warning = () =>
@@ -743,6 +768,7 @@ export function SolidShell(props: SolidShellProps) {
                   model={status().selection?.modelId}
                   onActivityFocus={setFocusedActivity}
                   onScrollBack={setScrollBack}
+                  onScrollInput={transcript.flush}
                   footerPrefix={
                     detail.detailed && textSelection() && !overlay.active ? (
                       <TextLine width={terminal().columns} wrap="truncate-end" color={theme.color('info')}>
@@ -788,7 +814,7 @@ export function SolidShell(props: SolidShellProps) {
                   trailing={<Notices notices={notices.notices()} width={layout().mainWidth} />}
                 >
                   <Box marginTop={1}>
-                    <Welcome status={status()} width={layout().mainWidth} />
+                    <Welcome status={status()} width={layout().mainWidth} animationTime={animationTime()} />
                   </Box>
                 </TranscriptViewport>
               </Show>
@@ -852,6 +878,7 @@ export function SolidShell(props: SolidShellProps) {
                           <Box flexDirection="column">
                             <Spinner
                               startedAt={item().startedAt}
+                              animationTime={animationTime()}
                               tokens={item().usage?.outputTokens ?? undefined}
                               effort={status().reasoningEffort ?? undefined}
                               thinking={isThinking(item())}

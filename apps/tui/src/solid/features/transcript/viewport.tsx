@@ -112,6 +112,7 @@ export interface TranscriptViewportProps extends TranscriptProps {
   inline?: boolean;
   onActivityFocus?: (id: string | undefined) => void;
   onScrollBack?: (rows: number) => void;
+  onScrollInput?: () => void;
   footerPrefix?: JSX.Element;
   viewerStatus?: string;
   working?: boolean;
@@ -491,6 +492,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               if (!event.scroll || props.isActive === false) return;
               const direction = event.scroll.direction;
               if (direction !== 'up' && direction !== 'down') return;
+              props.onScrollInput?.();
               // Native hit testing describes the last painted frame. Keep its
               // row nodes alive until this input burst has finished, otherwise
               // subsequent wheel reports can target an already disposed row.

@@ -726,3 +726,76 @@ Kết luận:
   (`frame-output.ts`), snapshot client. Ở ~24 khung/giây đây là chi phí cố hữu của OpenTUI 0.9.9 + Solid với
   cây transcript hiện tại. Muốn xuống ≤ 5% cần giảm nhịp khung khi stream (ví dụ ~10/s) hoặc thu nhỏ cây đang
   mount; chưa làm vì đổi trải nghiệm hiển thị. Needs verification: số đo trên Linux/Windows và terminal khác.
+
+## Phase P5 — Giảm CPU khi stream
+
+Baseline coordinator của `.superpowers/profile/bench.ts` tại PTY 120×40, 1.246
+delta cách 25 ms, khoảng 15 KB Markdown, trung vị ba lượt. Cosmew P4 dùng
+**20,1% CPU toàn cây**, **14,2% CPU UI**, khoảng **6% CPU backend**, 745 frame,
+211 KB output, gõ phím **8 ms** và idle 1,6%. OpenCode v2.3.0 dùng **16,8% CPU
+toàn cây**, **11,4% CPU UI**, 1.047 frame, 2,43 MB output và gõ phím **9 ms**.
+Mục tiêu P5 của Cosmew là toàn cây ≤8%, UI ≤5% và gõ phím trung vị ≤10 ms.
+
+Profile P4 cho thấy chi phí vòng vẽ OpenTUI khoảng 1,3 ms/frame, cập nhật Solid
+khoảng 1,2 ms/lần publish, cùng samples ở frame output và snapshot publish.
+Backend còn xử lý SSE, validation, journal và IPC cho từng delta. P5 giảm lượt
+encode và gửi IPC, giảm publish khi tăng chữ trong dòng, đưa block Markdown
+mở vào một text buffer native và chỉ truyền thay đổi snapshot tới đúng field.
+Chi tiết ranh giới, định dạng tạm và phiên bản IPC nằm trong [ADR 0131](../../adr/0131-demand-driven-streaming-renderer.md).
+
+| Phép đo socket-free | P4 (`b74034a`) | P5 |
+| --- | ---: | ---: |
+| IPC trong 25 giây với 1.000 delta | 1.000 (40/s) | 500 (20/s) |
+| Thông báo activity cùng phase trong 25 giây | 1.000 | 1 |
+| Publish chữ cùng dòng trong 1 giây, clock giả 40 delta | 20 | 10 |
+| Frame đổi cell trong shell native 120×40, 1 giây tăng chữ cùng dòng | 23 (12 đổi chữ) | 9–10 (9–10 đổi chữ) |
+| Frame echo phím | 1 | 1, có cả chữ đang chờ |
+| Phép tính Solid được đo trong nhánh Markdown trên 20 delta paragraph | 140 | 20 |
+| Append vào buffer native cùng fixture | 0 | 20 |
+| Getter status trong 201 lượt gửi snapshot | 402 | 1 |
+| Publish revision trong test snapshot | 201 | 1 |
+| Cập nhật phase/session/project trong test snapshot | 201/201/201 | 0/1/0 |
+
+Replay P4 dùng `git archive b74034a` trong thư mục tạm, dependency đã pin và
+cùng fixture P5. Counter P4 bọc các memo parse, source key, row window, reconcile
+block, token source, inline token và inline layout. P5 đo một projection và
+zero lần chạy cây block Markdown trong lúc paragraph mở, tức **7 → 1** phép
+tính Solid được đo mỗi delta. Kiểm tra cell buffer cho paragraph, heading, list
+và fence khớp frame Markdown khi chốt. Các bài IPC xác minh thứ tự trước tool,
+question và completion, text đầy đủ, cùng flush khi hủy, lỗi và shutdown.
+
+Harness shell đếm mọi frame đổi cell trong OpenTUI, kể cả animation. Trước P5,
+timer spinner và mascot có thể tạo frame riêng giữa hai lần publish chữ. Hai
+animation dùng cùng nhịp với transcript trong khi stream, có heartbeat khi
+provider tạm im lặng. Số frame theo đồng hồ thật phụ thuộc tải máy. Clock giả
+xác minh nhịp 10 publish/giây với delta cách đúng 25 ms. Test shell xác minh
+phím và tail đang chờ lên cùng frame, dòng mới, resize và cuộn không đợi timer.
+Replay P4 trộn nhiều loại Markdown dùng budget theo cả câu trả lời (≤256 KiB
+và ≤15% byte native) vì số frame của P5 giảm. Lượt P5 cuối đo **495 frame và
+221.515 byte**, so với **915 frame và khoảng 236 KB** ở P4. Trung bình byte
+mỗi frame tăng từ khoảng 257 lên 448 vì mỗi frame chứa nhiều chữ hơn.
+Oracle vẫn so từng cell có style của output gốc và output qua bộ tối ưu.
+
+CPU host, độ trễ gõ phím theo ms và nghiệm thu PTY P5 **Needs verification**.
+Coordinator chạy các phép đo đó. Test host IPC kiểm toàn bộ 2.000 fragment
+theo thứ tự sau khi ghép và mốc hủy theo số fragment nguồn của IPC v2.
+
+### Quality checks P5 trong sandbox
+
+`bun run typecheck`, `bun run format`, `bun run lint` và `git diff --check`
+đều pass. Contract socket-free gồm 602 test trong suite đã lọc, ba test
+provider-adapters và một test lifecycle proxy giả lập. Các ca cần loopback,
+home thật hoặc quan sát tiến trình bằng `ps` chạy riêng trên host. App suite
+giữ 407 snapshot và vẫn có cảnh báo `TerminalConsoleCache` đã ghi ở P4.
+
+```text
+typecheck / format / lint / diff-check: PASS
+apps: 1318 pass, 0 fail, 407 snapshots / 136 files (196.22 s)
+socket-free contracts: 606 pass, 0 fail / 83 files
+IPC: 1000 -> 500 delta messages / 25 s; activity notifications 1000 -> 1
+same-line: 23 -> 9 changed frames / 1 s in the final native replay; key echo frame 1
+Markdown: 7 -> 1 measured Solid computations/delta; 20 native appends / 20 deltas
+snapshots: 402 -> 1 status getter reads; 201 -> 1 revision publications / 201 deliveries
+mixed Markdown: 495 frames, 221515 ANSI bytes/replay; styled VT equivalence true
+host CPU / typing median / PTY acceptance: coordinator pending
+```

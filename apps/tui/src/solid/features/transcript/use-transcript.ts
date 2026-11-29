@@ -1,4 +1,4 @@
-import {createSignal, onCleanup, onMount} from 'solid-js';
+import {batch, createSignal, onCleanup, onMount} from 'solid-js';
 import type {Message, ModelEvent} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
@@ -7,7 +7,7 @@ import {messagesToTranscript} from '../../../core/features/transcript/logic';
 import {createTranscriptBatcher} from '../../../core/features/transcript/stream-batch';
 
 /** Session projection and buffered stream state owned by the mounted Solid scope. */
-export function useTranscript() {
+export function useTranscript(columns?: () => number) {
   const client = useClient();
   const build = (messages?: readonly Message[], sessionId?: string) => {
     const session = messages === undefined ? client.activeSession() : undefined;
@@ -22,15 +22,24 @@ export function useTranscript() {
   };
   const initial = {items: build()};
   const [state, setState] = createSignal(initial);
-  const batch = createTranscriptBatcher(initial, setState, 50);
-  onCleanup(() => batch.dispose());
+  const [committedAt, setCommittedAt] = createSignal(Date.now());
+  const batcher = createTranscriptBatcher(
+    initial,
+    next =>
+      batch(() => {
+        setState(next);
+        setCommittedAt(Date.now());
+      }),
+    columns,
+  );
+  onCleanup(() => batcher.dispose());
   let generation = 0;
   let disposed = false;
   onCleanup(() => {
     disposed = true;
     generation++;
   });
-  const dispatch = (action: Parameters<typeof batch.apply>[0]) => batch.apply(action);
+  const dispatch = (action: Parameters<typeof batcher.apply>[0]) => batcher.apply(action);
   onMount(() => {
     const id = client.activeSession()?.id;
     if (!id || !isRemoteClient(client)) return;
@@ -49,8 +58,9 @@ export function useTranscript() {
     get items() {
       return state().items;
     },
-    flush: batch.flush,
-    snapshot: () => batch.snapshot().items,
+    committedAt,
+    flush: batcher.flush,
+    snapshot: () => batcher.snapshot().items,
     begin(prompt: string, id: string = crypto.randomUUID(), model?: string) {
       generation++;
       dispatch({type: 'begin', prompt, id, now: Date.now(), ...(model ? {model} : {})});

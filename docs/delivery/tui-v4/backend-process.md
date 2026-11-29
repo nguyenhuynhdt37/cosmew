@@ -6,7 +6,7 @@ Theo [ADR 0129](../../adr/0129-solid-opentui-split-process.md) (§2.2), backend 
 
 Tiến trình UI chỉ giữ một `RemoteCosmewClient` (`@cosmew/sdk`) triển khai cùng giao diện TypeScript `CosmewClient` như client trong cùng tiến trình. Không có bất kỳ quyết định quyền hay ghi SQLite nào bị chuyển sang tiến trình UI.
 
-## 2. Giao thức IPC (`REMOTE_IPC_PROTOCOL_VERSION = 1`)
+## 2. Giao thức IPC (`REMOTE_IPC_PROTOCOL_VERSION = 2`)
 
 Định nghĩa tại [protocol.ts](../../../packages/sdk/src/remote/protocol.ts) và đặc tả phiên bản tại [remote-ipc.md](../../contracts/remote-ipc.md):
 
@@ -15,7 +15,7 @@ Tiến trình UI chỉ giữ một `RemoteCosmewClient` (`@cosmew/sdk`) triển 
 3. **Snapshot đẩy từ backend**: `snapshot{revision, state}` được đẩy sau mỗi thay đổi trạng thái (coalesce theo microtask, không đẩy lặp trong lúc stream `textDelta`).
 4. **Chuyển tiếp sự kiện**: `event{seq, channel, payload}` với `seq` tăng đơn điệu giữ nguyên thứ tự cho 8 kênh (`reactive`, `interaction`, `plan.proposed`, `subagent.notice`, `background.task`, `hook.ran`, `scheduled.job`, `editor.mode`).
 5. **Hủy xuyên tiến trình**: `cancel{id}` truyền `AbortSignal` qua ranh giới tiến trình cho cả RPC và stream; khi consumer gọi `return()` trên async iterator, client tự gửi `cancel{id}` để backend hủy turn và abort HTTP request tới provider.
-6. **Streaming (`sendMessage`)**: `stream-open` → `stream-item{seq, value}` → `stream-end` | `stream-error`.
+6. **Streaming (`sendMessage`)** đi từ `stream-open` qua `stream-item{seq, value}` tới `stream-end` hoặc `stream-error`. Host gom delta cùng loại trong cửa sổ 50 ms và flush ở các ranh giới theo [hợp đồng IPC v2](../../contracts/remote-ipc.md).
 7. **Reverse RPC (Backend → UI)**: `reverse-call{id, target, args}` → `reverse-result` | `reverse-error` dùng cho callback UI truyền lên (`setScheduledTurnExecutor`, `quickConnectProvider.chooseModel`, `runShellCommand.onOutput`, `runBatch.onProgress`) và UI prompt handler (`onPermissionPrompt`, `onQuestionPrompt`, `onPlanApproval`).
 8. **Vòng đời tiến trình**:
    - **Graceful shutdown**: `shutdown` → backend dừng streams/calls, gọi `app.shutdownCommands()` và `app.db.close()` để flush SQLite, trả `shutdown-ack` rồi thoát.

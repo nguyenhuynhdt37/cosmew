@@ -25,6 +25,7 @@ export interface SolidSessionOptions {
 export interface SolidSession {
   renderer: SolidRender['renderer'];
   captureSpans: SolidRender['captureSpans'];
+  flush(): Promise<void>;
   resize(width: number, rows?: number): Promise<void>;
   client: FutrynClient;
   /** Current native frame without ANSI. */
@@ -140,6 +141,7 @@ export async function openSolid(client: FutrynClient, options: SolidSessionOptio
     client,
     renderer: view.renderer,
     captureSpans: view.captureSpans,
+    flush: view.flush,
     frame,
     frames: () => {
       capture();

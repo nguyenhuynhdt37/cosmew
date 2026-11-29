@@ -124,6 +124,7 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     // The controlled same-line probe must not dilute the profile fixture's budget.
     const workload = frames.filter(f => !f.sameLine);
     const mean = (key: 'bytes' | 'nativeBytes') => workload.reduce((s, f) => s + f[key], 0) / workload.length;
+    const totalBytes = workload.reduce((sum, frame) => sum + frame.bytes, 0);
     const breakdown = REGIONS.map(region => ({
       region,
       changedCells: +(
@@ -154,7 +155,7 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     const stable = frames.filter(f => f.sameLine);
     const maxStableRows = Math.max(...stable.map(f => f.changed.filter(row => row.length).length));
     console.log(
-      `P4 120x40: ${workload.length} Markdown frames; native ${mean('nativeBytes').toFixed(2)} -> ${mean('bytes').toFixed(2)} bytes/frame; same-line ${stable.length} frames, max ${maxStableRows} changed rows; styled VT equivalence ${!mismatch}`,
+      `P4 120x40: ${workload.length} Markdown frames; native ${mean('nativeBytes').toFixed(2)} -> ${mean('bytes').toFixed(2)} bytes/frame; ${totalBytes} bytes/replay; same-line ${stable.length} frames, max ${maxStableRows} changed rows; styled VT equivalence ${!mismatch}`,
     );
     if (process.env.P4_FRAME_TRACE === '1')
       frames.forEach((f, at) =>
@@ -173,8 +174,10 @@ test('P4 real shell streaming frame output stays within budget', async () => {
         ),
       );
     expect(mismatch, 'every optimized frame must reconstruct the exact styled native terminal screen').toBe(false);
-    expect(workload.length).toBeGreaterThan(500);
-    expect(mean('bytes')).toBeLessThanOrEqual(400);
+    // P5 intentionally paints fewer frames. Compare the same complete Markdown
+    // replay (P4 measured ~236 KB) and the reduction from the native encoder.
+    expect(totalBytes).toBeLessThanOrEqual(256 * 1024);
+    expect(mean('bytes') / mean('nativeBytes')).toBeLessThanOrEqual(0.15);
     expect(stable.length).toBeGreaterThanOrEqual(30);
     expect(maxStableRows).toBeLessThanOrEqual(2);
     expect(stable.every(f => f.changed.slice(0, 29).every(cells => !cells.length))).toBe(true);
@@ -186,3 +189,108 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     await ui.close();
   }
 }, 60000);
+
+test('P5 same-line growth paints at most ten frames per second and keys echo on the next frame', async () => {
+  const ready = Promise.withResolvers<void>();
+  let push!: (text: string) => void;
+  const {client} = dialogFixture({
+    validateAccount: async () => ({models: 1, validation: 'synthetic'}),
+    startSession: () => ({id: 'pacing', selection, messages: []}),
+    async *sendTurn(_id, _text, signal) {
+      yield {type: 'textDelta', text: 'P5_TAIL'};
+      while (!signal?.aborted) {
+        const text = await new Promise<string>(resolve => {
+          const abort = () => resolve('');
+          signal?.addEventListener('abort', abort, {once: true});
+          push = text => {
+            signal?.removeEventListener('abort', abort);
+            resolve(text);
+          };
+          ready.resolve();
+        });
+        if (text) yield {type: 'textDelta', text};
+      }
+    },
+  });
+  client.trustWorkspace();
+  client.createSession();
+  const ui = await openSolid(client, {width: 120, rows: 40});
+  const drain = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  };
+  try {
+    await ui.submit('Pace this response.');
+    await ready.promise;
+    await ui.waitFor('P5_TAIL');
+    const tailRow = ui.captureSpans().lines.findIndex(line =>
+      line.spans
+        .map(span => span.text)
+        .join('')
+        .includes('P5_TAIL'),
+    );
+    expect(tailRow).toBeGreaterThanOrEqual(0);
+    let previous = ui.captureSpans();
+    let frames = 0;
+    let textFrames = 0;
+    let deltas = 0;
+    const deadline = performance.now() + 1000;
+    const countFrame = () => {
+      if (performance.now() > deadline) return;
+      const next = ui.captureSpans();
+      const changed = changedCells(previous, next);
+      if (changed.some(row => row.length)) frames++;
+      if (changed[tailRow]!.length) textFrames++;
+      previous = next;
+    };
+    ui.renderer.on('frame', countFrame);
+    try {
+      while (performance.now() < deadline) {
+        push('x');
+        deltas++;
+        await Bun.sleep(25);
+        await ui.flush();
+      }
+    } finally {
+      ui.renderer.off('frame', countFrame);
+    }
+    push('pending');
+    await drain();
+    expect(ui.frame()).not.toContain('pending');
+    const paints: string[] = [];
+    const capture = () =>
+      paints.push(
+        ui
+          .captureSpans()
+          .lines.map(line => line.spans.map(span => span.text).join(''))
+          .join('\n'),
+      );
+    ui.renderer.on('frame', capture);
+    try {
+      await ui.press('Q');
+    } finally {
+      ui.renderer.off('frame', capture);
+    }
+    console.info(
+      `P5 native frame diff: ${frames} changed frames (text in ${textFrames}) in 1 s; key echo frame ${paints.findIndex(frame => frame.includes('❯ Q')) + 1}`,
+    );
+    expect(frames).toBeLessThanOrEqual(10);
+    expect(textFrames).toBeGreaterThan(0);
+    expect(paints[0]).toContain('❯ Q');
+    expect(paints[0]).toContain('P5_TAIL' + 'x'.repeat(deltas) + 'pending');
+
+    push('\nNEXT_VISUAL_LINE');
+    await drain();
+    await ui.flush();
+    expect(ui.frame()).toContain('NEXT_VISUAL_LINE');
+    push(' before resize');
+    await drain();
+    await ui.resize(116, 40);
+    expect(ui.frame()).toContain('NEXT_VISUAL_LINE before resize');
+    push(' before scroll');
+    await drain();
+    await ui.press('\x1b[5~');
+    expect(ui.frame()).toContain('NEXT_VISUAL_LINE before resize before scroll');
+  } finally {
+    await ui.close();
+  }
+});
