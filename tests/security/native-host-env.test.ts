@@ -47,7 +47,8 @@ nativeTest('an unsandboxed command sees the real HOME and environment, a sandbox
     true,
   );
   expect(escalated.output).toContain(`H=${real}\n`);
-  expect(escalated.output).toContain('X=\n');
+  // The host's own value (the test preload isolates XDG_CACHE_HOME), never a sandbox scratch override.
+  expect(escalated.output).toContain(`X=${process.env.XDG_CACHE_HOME ?? ''}\n`);
   expect(escalated.output).toContain('V=visible');
   expect(escalated.output).not.toContain('must-not-pass');
   expect(escalated.output).not.toContain('COSMEW_SANDBOX');
