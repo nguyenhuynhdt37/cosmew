@@ -4,6 +4,9 @@ import {join, resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
+/** Highest schema this build can open: its own (13) plus newer additive-only schemas. */
+const MAX_COMPATIBLE_SCHEMA = 15;
+
 export const databasesWithSettingsRevision = new WeakSet<Database>();
 
 export function openPrivateDatabase(directory: string): Database {
@@ -26,7 +29,9 @@ export function openPrivateDatabase(directory: string): Database {
     const db = (opened = new Database(path, {strict: true}));
     db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;');
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
-    if (version > 13) throw new FutrynError('STORAGE');
+    // Schemas 14 (team_tasks) and 15 (three indexes) written by newer builds are additive: this build
+    // can use them unchanged. Anything newer is refused, and user_version is never lowered.
+    if (version > MAX_COMPATIBLE_SCHEMA) throw new FutrynError('STORAGE');
     // WAL needs no other connection in rollback-journal mode. An older Cosmew still running on this
     // state keeps one open: stay in the current mode (without waiting for its lock) instead of failing.
     db.exec('PRAGMA busy_timeout=0;');
@@ -164,7 +169,7 @@ export function openPrivateDatabase(directory: string): Database {
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);`);
       if (!conversationColumns.some(column => column.name === 'title'))
         db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
-      if (version !== 13) db.exec('PRAGMA user_version=13;');
+      if (version < 13) db.exec('PRAGMA user_version=13;');
     })();
     databasesWithSettingsRevision.add(db);
     return db;
