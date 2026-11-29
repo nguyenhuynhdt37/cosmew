@@ -10,25 +10,10 @@ import {useUiTheme} from '../../ui/ui-theme';
 import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from '../status';
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
-import {visualRows} from './logic';
+import {editorName, visualRows} from './logic';
 import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
 export {useComposer, type ComposerController, type ComposerOptions, type SubmitAcceptance} from './use-composer';
-export {visualRows, moveCursor, edit, insertText, verticalMove} from './logic';
-
-/** Editor named in the multi-line hint: `$VISUAL`/`$EDITOR` when set, else the literal variable. */
-export function editorName(env: Record<string, string | undefined> = process.env): string {
-  const raw = (env.VISUAL || env.EDITOR || '').trim().split(/\s+/)[0] ?? '';
-  const name = raw.split('/').pop() ?? '';
-  if (!name) return '$EDITOR';
-  return (
-    (
-      {code: 'VS Code', cursor: 'Cursor', vim: 'Vim', nvim: 'Neovim', nano: 'nano', emacs: 'Emacs'} as Record<
-        string,
-        string
-      >
-    )[name] ?? name
-  );
-}
+export {editorName, visualRows, moveCursor, edit, insertText, verticalMove} from './logic';
 /** Messages typed while a turn runs: `❯ text` on the user background, then the send-now hint (spec 2). */
 export function QueuedMessages({messages, width}: {messages: readonly string[]; width: number}) {
   const ui = useUiTheme();
