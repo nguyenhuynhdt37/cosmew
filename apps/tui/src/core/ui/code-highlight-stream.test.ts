@@ -51,3 +51,14 @@ test('closing a provisional multiline string uses the real full-source highlight
   const plain = {...theme, syntaxHighlighting: false};
   expect(highlight(source, 'ts', plain, false)).toBe(source);
 });
+
+test('fence aliases load through the same grammar and preserve escaped source and nested spans', () => {
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  const theme = {colors: true, syntaxHighlighting: true, engine, tokens: engine.getActiveTokens()};
+  const source = 'const x = <tag prop={"<&amp;"}>Hi</tag>;\n/* "comment" */\n';
+  const painted = highlightedCode(source, 'tsx', theme);
+  expect(painted).toBe(highlightedCode(source, 'typescript', theme));
+  expect(painted).toContain('\x1b[');
+  expect(painted.replace(/\x1b\[[0-9;]*m/g, '')).toBe(source);
+  expect(highlightedCode(source, '../../package', theme)).toBe(source);
+});

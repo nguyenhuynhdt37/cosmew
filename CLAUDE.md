@@ -10,10 +10,11 @@ Terminal execution ([ADR 0034](docs/adr/0034-unified-exec-terminal-parity.md), [
 
 ## Commands
 
-Requires Bun 1.4.4. No build step; Bun runs the TS workspace directly.
+Requires Bun 1.4.4. Bun runs the TS workspace directly. Precompile Solid views for normal TUI launches.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
+bun run build:tui         # after installation or TUI source changes
 bun run cosmew            # canonical CLI (apps/cli/src/index.ts); bare TTY opens TUI
 bun run hannes            # compatibility alias; `cosmew tui` opens the Solid TUI
 bun run typecheck         # tsc --noEmit

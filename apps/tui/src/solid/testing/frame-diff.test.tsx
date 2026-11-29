@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
 import {Writable} from 'node:stream';
+import {resolveRenderLib} from '@opentui/core';
 import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {ThemeEngine} from '../../theme/theme';
 import {FrameOutput} from '../output/frame-output';
@@ -294,3 +295,105 @@ test('P5 same-line growth paints at most ten frames per second and keys echo on 
     await ui.close();
   }
 });
+
+test('P6 native loop follows emitted frames through ten seconds of streaming and quiet activity', async () => {
+  const start = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const streamed = Promise.withResolvers<void>();
+  let emitted = 0;
+  const stdout = Object.assign(
+    new Writable({
+      write(chunk, _encoding, done) {
+        if (Buffer.from(chunk).includes('\x1b[?2026h')) emitted++;
+        done();
+      },
+    }),
+    {isTTY: true, columns: 120, rows: 40, getColorDepth: () => 24},
+  ) as NodeJS.WriteStream;
+  const {client} = dialogFixture({
+    validateAccount: async () => ({models: 1, validation: 'synthetic'}),
+    startSession: () => ({id: 'demand', selection, messages: []}),
+    async *sendTurn(_id, _text, signal) {
+      await start.promise;
+      for (let i = 0; i < 400 && !signal?.aborted; i++) {
+        yield {type: 'textDelta', text: i % 24 === 0 ? `\n\nReplay paragraph ${i}. ` : 'word '};
+        await Bun.sleep(25);
+      }
+      streamed.resolve();
+      await finish.promise;
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: null, outputTokens: null, costUSD: null}};
+    },
+  });
+  client.trustWorkspace();
+  client.createSession();
+  const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await theme.initialize();
+  const ui = await openSolid(client, {width: 120, rows: 40, themeEngine: theme, stdout, terminalSetup: true});
+  const lib = resolveRenderLib();
+  const step = lib.sceneFrameStep;
+  const paint = ui.renderer.nativeScene.paint;
+  let nativeSteps = 0,
+    scenePaints = 0;
+  lib.sceneFrameStep = function (...args) {
+    nativeSteps++;
+    return step.apply(this, args);
+  };
+  ui.renderer.nativeScene.paint = function (...args) {
+    scenePaints++;
+    return paint.apply(this, args);
+  };
+  const measure = async (work: () => Promise<unknown>) => {
+    await ui.renderer.idle();
+    const first = ui.renderer.getStats().frameCount;
+    const scenes = scenePaints,
+      native = nativeSteps,
+      writes = emitted;
+    await work();
+    await ui.renderer.idle();
+    return {
+      loops: ui.renderer.getStats().frameCount - first,
+      paints: scenePaints - scenes,
+      nativeSteps: nativeSteps - native,
+      emitted: emitted - writes,
+    };
+  };
+  try {
+    const idle = await measure(() => Bun.sleep(1000));
+    await ui.submit('Replay a paced answer.');
+    expect(ui.renderer.isRunning).toBe(false);
+    const streaming = await measure(async () => {
+      start.resolve();
+      await streamed.promise;
+    });
+    await Bun.sleep(550); // Let the last text and metadata checkpoint settle before counting spinner-only output.
+    let prior = ui.captureSpans();
+    const changedRows = new Set<number>();
+    const capture = () => {
+      const next = ui.captureSpans();
+      changedCells(prior, next).forEach((cells, row) => {
+        if (cells.length) changedRows.add(row);
+      });
+      prior = next;
+    };
+    ui.renderer.on('frame', capture);
+    const spinner = await measure(() => Bun.sleep(1000));
+    ui.renderer.off('frame', capture);
+    console.info('P6 demand replay', {streaming, spinner, idle});
+    expect(idle).toEqual({loops: 0, paints: 0, nativeSteps: 0, emitted: 0});
+    expect(streaming.emitted).toBeGreaterThan(70);
+    expect(streaming.loops).toBe(streaming.paints);
+    expect(streaming.nativeSteps).toBeGreaterThanOrEqual(streaming.paints);
+    expect(streaming.loops).toBeLessThanOrEqual(streaming.emitted + Math.ceil(streaming.emitted * 0.1));
+    expect(spinner.emitted).toBeGreaterThan(0);
+    expect(spinner.emitted).toBeLessThanOrEqual(8);
+    expect(spinner.loops).toBe(spinner.paints);
+    expect(spinner.loops).toBeLessThanOrEqual(spinner.emitted + 1);
+    expect(changedRows.size).toBe(1);
+  } finally {
+    lib.sceneFrameStep = step;
+    ui.renderer.nativeScene.paint = paint;
+    start.resolve();
+    finish.resolve();
+    await ui.close();
+  }
+}, 20000);

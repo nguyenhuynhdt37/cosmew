@@ -23,3 +23,26 @@ test('cancelling before the first backend snapshot terminates the child and reje
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('the backend opt-in starts Bun CPU profiling and writes a profile on graceful exit', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-backend-prof-'));
+  try {
+    const {readdir, readFile} = await import('node:fs/promises');
+    const backend = await spawnBackendProcess({
+      workspace: dir,
+      env: {...process.env, COSMEW_HOME: join(dir, 'state'), COSMEW_BACKEND_CPU_PROF: 'profiles'},
+    });
+    try {
+      await backend.close();
+      await backend.exited;
+      const profiles = join(dir, 'profiles');
+      const profile = (await readdir(profiles)).find(name => name.endsWith('.cpuprofile'));
+      expect(profile).toBeDefined();
+      expect(JSON.parse(await readFile(join(profiles, profile!), 'utf8')).nodes.length).toBeGreaterThan(0);
+    } finally {
+      backend.kill();
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 15_000);

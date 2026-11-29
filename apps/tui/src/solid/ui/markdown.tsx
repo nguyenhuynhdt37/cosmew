@@ -6,6 +6,7 @@ import {
   createComputed,
   createSignal,
   Index,
+  onCleanup,
   For,
   Show,
   Switch,
@@ -324,7 +325,11 @@ function TableRow(props: {cells: Tokens.TableCell[]; width: number; bold?: boole
     </Box>
   );
 }
-export function Markdown(props: MarkdownProps) {
+interface TailSource {
+  subscribe(update: (source: string, offset: number) => boolean): () => void;
+}
+
+export function Markdown(props: MarkdownProps & {tailSource?: TailSource}) {
   const {color} = useTheme();
   const count = useContext(MarkdownComputations);
   const parse = createMarkdownParser();
@@ -337,22 +342,57 @@ export function Markdown(props: MarkdownProps) {
   const [truncated, setTruncated] = createSignal(false);
   let tail: MarkdownTailRenderable | undefined;
   let text = '';
-  createComputed(() => {
-    count?.('projection');
-    const source = props.text;
-    const offset = props.sourceOffset ?? 0;
-    const streaming = !!props.streaming;
+  let source = '';
+  let lastOffset = -1;
+  let lastWidth = 0;
+  let lastStreaming = false;
+  let settled: Token[] = [];
+  let hadTail = false;
+  const project = (next: string, offset: number, streaming: boolean, width: number) => {
+    if (source === next && lastOffset === offset && lastWidth === width && lastStreaming === streaming) return true;
+    source = next;
+    lastOffset = offset;
+    lastWidth = width;
+    lastStreaming = streaming;
     const parsed = parse(source, streaming);
     const open = streaming ? openMarkdownBlock(parsed) : -1;
-    text = open < 0 ? '' : markdownTailText(parsed[open]!, columns());
+    const stable =
+      open >= 0 &&
+      hadTail &&
+      open === settled.length &&
+      settled.every((token, index) => parsed[index] === token) &&
+      source.length <= 262144;
+    text = open < 0 ? '' : markdownTailText(parsed[open]!, width);
     if (tail && !tail.isDestroyed && open >= 0) tail.write(text);
-    batch(() => {
-      setTokens(open < 0 ? parsed : parsed.slice(0, open));
-      setSourceOffset(offset);
-      setHasTail(open >= 0);
-      setTruncated(source.length > 262144);
-    });
+    if (!stable || untrack(sourceOffset) !== offset) {
+      settled = open < 0 ? parsed : parsed.slice(0, open);
+      hadTail = open >= 0;
+      batch(() => {
+        setTokens(settled);
+        setSourceOffset(offset);
+        setHasTail(hadTail);
+        setTruncated(source.length > 262144);
+      });
+      return false;
+    }
+    return true;
+  };
+  let live: {source: string; offset: number} | undefined;
+  createComputed(() => {
+    count?.('projection');
+    const text = props.text;
+    const offset = props.sourceOffset ?? 0;
+    const streaming = !!props.streaming;
+    const width = columns();
+    if (!streaming || (live && (live.source === text || live.offset !== offset || !live.source.startsWith(text))))
+      live = undefined;
+    untrack(() => project(live?.source ?? text, live?.offset ?? offset, streaming, width));
   });
+  const stop = props.tailSource?.subscribe((next, offset) => {
+    live = {source: next, offset};
+    return untrack(() => project(next, offset, true, columns()));
+  });
+  if (stop) onCleanup(stop);
   // Token identities from the incremental parser retain their source keys.
   // Locate only the replaced suffix instead of rebuilding a full Map per delta.
   let keyed: Token[] = [];
@@ -363,7 +403,7 @@ export function Markdown(props: MarkdownProps) {
     () => {
       const current = tokens();
       const offset = sourceOffset();
-      const source = safeText(untrack(() => props.text).slice(0, 262144));
+      const rawSource = safeText(source.slice(0, 262144));
       if (keyOffset !== offset) {
         keyed = [];
         ends = [];
@@ -377,7 +417,7 @@ export function Markdown(props: MarkdownProps) {
       ends.length = first;
       for (let index = first; index < current.length; index++) {
         const token = current[index]!;
-        const at = Math.max(cursor, source.indexOf(token.raw, cursor));
+        const at = Math.max(cursor, rawSource.indexOf(token.raw, cursor));
         keys.set(token, `${cursor === 0 ? 'leading' : offset + at}:${token.type}`);
         cursor = at + token.raw.length;
         ends.push(cursor);

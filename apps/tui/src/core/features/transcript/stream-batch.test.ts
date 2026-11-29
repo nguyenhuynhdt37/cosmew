@@ -1,6 +1,7 @@
-import {afterEach, expect, jest, test} from 'bun:test';
+import {afterEach, expect, jest, spyOn, test} from 'bun:test';
 import {createTranscriptBatcher} from './stream-batch';
 import type {TranscriptState} from './logic';
+import * as layout from '../../ui/text-layout';
 
 afterEach(() => jest.useRealTimers());
 function setup() {
@@ -114,4 +115,22 @@ test('snapshot flushes received text for export and disposal prevents late commi
   batch.dispose();
   jest.advanceTimersByTime(100);
   expect(commits).toHaveLength(1);
+});
+
+test('pacing wraps only the pending visual row plus the new suffix', () => {
+  const wrap = spyOn(layout, 'wrapText');
+  const {batch, delta} = setup();
+  try {
+    const history = 'old line\n'.repeat(2000);
+    delta(history);
+    wrap.mockClear();
+    for (let i = 0; i < 100; i++) delta('abc ');
+    batch.flush();
+    expect(wrap.mock.calls.length).toBeGreaterThan(0);
+    expect(Math.max(...wrap.mock.calls.map(([source]) => source.length))).toBeLessThanOrEqual(84);
+    expect(batch.snapshot().items.at(-1)?.content).toBe(history + 'abc '.repeat(100));
+  } finally {
+    wrap.mockRestore();
+    batch.dispose();
+  }
 });

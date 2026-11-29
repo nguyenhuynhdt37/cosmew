@@ -161,7 +161,7 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
       if (pending && pending.type !== event.type) flush();
       if (pending) pending.text += event.text;
       else {
-        pending = {...event};
+        pending = {type: event.type, text: event.text};
         timer = setTimeout(flush, STREAM_DELTA_INTERVAL_MS);
       }
     },
@@ -527,7 +527,12 @@ export class CosmewIpcHost {
       controller,
       cancelled: false,
       ...batchStreamDeltas(value =>
-        this.send({type: 'stream-item', id: message.id, seq: ++seq, value: encodeWireValue(value)}),
+        this.send({
+          type: 'stream-item',
+          id: message.id,
+          seq: ++seq,
+          value: value.type === 'textDelta' || value.type === 'reasoningDelta' ? value : encodeWireValue(value),
+        }),
       ),
     };
     this.activeStreams.set(message.id, active);

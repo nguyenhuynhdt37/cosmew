@@ -1,7 +1,8 @@
 import {expect, test} from 'bun:test';
-import {mkdir, mkdtemp, readdir, rm, writeFile} from 'node:fs/promises';
+import {chmod, mkdtemp, readdir, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {transformSolidJsx, solidSourceFilter} from './plugin';
 import {SolidCompiler, solidCacheDirectory} from './compiler';
 
@@ -36,19 +37,15 @@ test('Solid imports resolve to the client module, with shared reactive identity'
 const filename = '/fixture/apps/tui/src/view.tsx';
 const source = 'export const View = () => <text>Hello</text>';
 
-test('compiler cache follows the state override without interfering with legacy state adoption', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'cosmew-solid-home-'));
-  try {
-    await mkdir(join(home, '.hannes'));
-    expect(solidCacheDirectory({}, home)).toBeUndefined();
-    expect(await readdir(home)).toEqual(['.hannes']);
-    const state = join(home, 'explicit-state');
-    expect(solidCacheDirectory({COSMEW_HOME: state}, home)).toBe(join(state, 'cache', 'solid'));
-    await mkdir(join(home, '.cosmew'));
-    expect(solidCacheDirectory({}, home)).toBe(join(home, '.cosmew', 'cache', 'solid'));
-  } finally {
-    await rm(home, {recursive: true, force: true});
-  }
+test('compiler cache follows XDG and ignores Cosmew state directories', () => {
+  const home = '/fixture/home';
+  const fallback = join(home, '.cache', 'cosmew', 'solid', '.cosmew');
+  expect(solidCacheDirectory({}, home)).toBe(fallback);
+  expect(solidCacheDirectory({COSMEW_HOME: '/fixture/state'}, home)).toBe(fallback);
+  expect(solidCacheDirectory({XDG_CACHE_HOME: 'relative'}, home)).toBe(fallback);
+  expect(solidCacheDirectory({XDG_CACHE_HOME: '/fixture/cache', COSMEW_HOME: '/fixture/state'}, home)).toBe(
+    '/fixture/cache/cosmew/solid/.cosmew',
+  );
 });
 
 test('Solid transforms once per module and persists source, filename and compiler revision keys', async () => {
@@ -97,6 +94,26 @@ test('Solid rejects corrupt cache entries and retains compiled JS when the cache
   }
 });
 
+test.skipIf(process.platform === 'win32')('Solid falls back on a shared or symlinked executable cache', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cosmew-solid-owner-'));
+  try {
+    const compiler = new SolidCompiler(() => directory);
+    const compiled = await compiler.transform(source, filename);
+    const [entry] = await readdir(directory);
+    await chmod(join(directory, entry!), 0o644);
+    const shared = new SolidCompiler(() => directory);
+    expect(await shared.transform(source, filename)).toBe(compiled);
+    expect(shared.stats()).toMatchObject({transforms: 1, diskHits: 0});
+    const link = join(directory, 'link');
+    await symlink(directory, link, 'dir');
+    const linked = new SolidCompiler(() => link);
+    expect(await linked.transform(source, filename)).toBe(compiled);
+    expect(linked.stats()).toMatchObject({transforms: 1, diskHits: 0, writeFailures: 1});
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
 test('Solid compiler failures are never cached as executable source and repository Babel config never runs', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cosmew-solid-config-'));
   try {
@@ -113,25 +130,31 @@ test('Solid compiler failures are never cached as executable source and reposito
   }
 });
 
-test('startup warms lazy TUI modules and a second process does not load Babel', async () => {
-  const state = await mkdtemp(join(tmpdir(), 'cosmew-solid-startup-'));
+test('prebuilt views launch from a new COSMEW_HOME without Babel or the eager code highlighter', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cosmew-solid-startup-'));
   const plugin = import.meta.resolve('./plugin');
   const app = import.meta.resolve('./app');
   const compiler = import.meta.resolve('./compiler');
+  const build = fileURLToPath(new URL('./build-tui.ts', import.meta.url));
   const script = `
-    const {prepareSolidRuntime, solidCompilerStats} = await import(${JSON.stringify(plugin)});
+    const {solidCompilerStats} = await import(${JSON.stringify(plugin)});
     const {requireSolidDependency} = await import(${JSON.stringify(compiler)});
-    await prepareSolidRuntime();
-    const startup = solidCompilerStats();
+    const before = process.cpuUsage();
+    const start = performance.now();
     await import(${JSON.stringify(app)});
-    const runtime = solidCompilerStats();
+    const startup = solidCompilerStats();
     const babelLoaded = Boolean(requireSolidDependency.cache[requireSolidDependency.resolve('@babel/core')]);
-    console.log(JSON.stringify({startup, runtime, babelLoaded}));
+    const eagerHighlight = Object.keys(requireSolidDependency.cache).some(path => /(?:cli-highlight|parse5|highlight\\.js)/.test(path));
+    console.log(JSON.stringify({startup, babelLoaded, eagerHighlight, timing: {
+      cpuMs: (process.cpuUsage(before).user + process.cpuUsage(before).system) / 1000,
+      wallMs: performance.now() - start,
+      rssMiB: process.memoryUsage.rss() / (1024 * 1024),
+    }}));
   `;
-  const launch = async () => {
-    const child = Bun.spawn([process.execPath, '--config=/dev/null', '--no-env-file', '-e', script], {
+  const launch = async (args: string[], state: string) => {
+    const child = Bun.spawn([process.execPath, '--config=/dev/null', '--no-env-file', ...args], {
       cwd: tmpdir(),
-      env: {...process.env, COSMEW_HOME: state, NODE_ENV: 'production'},
+      env: {...process.env, XDG_CACHE_HOME: join(directory, 'cache'), COSMEW_HOME: join(directory, state)},
       stdout: 'pipe',
       stderr: 'pipe',
     });
@@ -141,19 +164,19 @@ test('startup warms lazy TUI modules and a second process does not load Babel', 
       child.exited,
     ]);
     expect({code, stderr}).toEqual({code: 0, stderr: ''});
-    return JSON.parse(stdout);
+    return stdout;
   };
   try {
-    const cold = await launch();
-    expect(cold.startup.transforms).toBeGreaterThan(50);
-    expect(cold.runtime.transforms).toBe(cold.startup.transforms);
-    expect(cold.babelLoaded).toBe(true);
-    const warm = await launch();
-    expect(warm.startup.transforms).toBe(0);
-    expect(warm.startup.diskHits).toBe(cold.startup.transforms);
-    expect(warm.runtime.transforms).toBe(0);
-    expect(warm.babelLoaded).toBe(false);
+    expect(await launch([build], 'build-state')).toMatch(/Solid TUI: [1-9]\d+ compiled, 0 cached/);
+    for (const state of ['one', 'two']) {
+      const result = JSON.parse(await launch(['-e', script], state));
+      expect(result.startup.diskHits).toBeGreaterThan(50);
+      expect(result.startup.transforms).toBe(0);
+      expect(result.babelLoaded).toBe(false);
+      expect(result.eagerHighlight).toBe(false);
+      console.info('Prebuilt UI module import (no terminal/backend)', result.timing);
+    }
   } finally {
-    await rm(state, {recursive: true, force: true});
+    await rm(directory, {recursive: true, force: true});
   }
 }, 20_000);

@@ -57,6 +57,7 @@ const STAGNATION_NOTICE =
  * and process shutdown). Mid-stream crashes lose at most the last <=100 ms of streamed text.
  */
 const TEXT_DELTA_FLUSH_INTERVAL_MS = 100;
+const TEXT_DELTA_FLUSH_CHARS = 32 * 1024;
 
 const artifactNotice = (task: NonNullable<TurnHost['state']['task']>) => {
   const missing = task.artifactTargets.filter(path => !artifactEvidence(task, path));
@@ -105,9 +106,7 @@ interface PreparedRequest {
 /** What one model response produced. */
 interface SampleResult {
   text: string;
-  textBytes: number;
   reasoned: boolean;
-  reasoningBytes: number;
   /** The streamed reasoning, kept so a provider that requires it can be sent it back (ADR 0048). */
   reasoningText: string;
   providerReplay?: ProviderReplay;
@@ -184,7 +183,7 @@ export class TurnRun {
    */
   private base?: {messages: Message[]; consumed: number};
   private pendingText = '';
-  private pendingTextSince = 0;
+  private textFlushDeadline = 0;
   private textFlushTimer?: ReturnType<typeof setTimeout>;
   private readonly onAbortFlush = () => {
     this.flushPendingTextSafe();
@@ -723,9 +722,7 @@ export class TurnRun {
     const {host} = this;
     const result: SampleResult = {
       text: '',
-      textBytes: 0,
       reasoned: false,
-      reasoningBytes: 0,
       reasoningText: '',
       calls: [],
       preempted: false,
@@ -922,14 +919,18 @@ export class TurnRun {
     const {host, tools, receipt} = this;
     if (result.terminal) throw new FutrynError('PROTOCOL');
     if (event.type === 'usage' || event.type === 'completed') {
-      result.usage = attributeUsage(event.usage, {sessionId: host.id});
-      this.modelUsage = combineUsage(usageBefore, result.usage);
-      receipt.usage = this.childUsage ? combineUsage(this.modelUsage, this.childUsage) : this.modelUsage;
-      this.lastInput = event.usage.inputTokens;
-      this.lastOutput = event.usage.outputTokens;
+      const usage = attributeUsage(event.usage, {sessionId: host.id});
+      // Providers usually repeat the final usage on completed. Persist changes
+      // immediately (including cancelled turns), and skip identical observations.
+      if (!Bun.deepEquals(usage, result.usage)) {
+        result.usage = usage;
+        this.modelUsage = combineUsage(usageBefore, usage);
+        receipt.usage = this.childUsage ? combineUsage(this.modelUsage, this.childUsage) : this.modelUsage;
+        this.lastInput = usage.inputTokens;
+        this.lastOutput = usage.outputTokens;
+        host.store.observeTurn?.(host.id, this.revision!, receipt);
+      }
     }
-    if (event.type === 'usage' || event.type === 'completed')
-      host.store.observeTurn?.(host.id, this.revision!, receipt);
     if (this.signal.aborted) throw new FutrynError('CANCELLED');
     // toolOutputDelta and subagent.* are Cosmew's own events: a provider stream cannot fabricate them.
     if (event.type === 'toolOutputDelta' || event.type.startsWith('subagent.')) throw new FutrynError('PROTOCOL');
@@ -941,12 +942,10 @@ export class TurnRun {
     }
     if (event.type === 'textDelta') {
       result.text += event.text;
-      result.textBytes += Buffer.byteLength(event.text);
-      this.record({type: 'assistant.text', text: event.text});
+      this.bufferTextDelta(event.text);
     }
     if (event.type === 'reasoningDelta') {
       result.reasoned = true;
-      result.reasoningBytes += Buffer.byteLength(event.text);
       result.reasoningText += event.text;
     }
     if (event.type === 'context') receipt.context = event.context;
@@ -1193,30 +1192,22 @@ export class TurnRun {
   }
 
   private record(event: ExecutionEventData): number {
-    if (event.type === 'assistant.text') {
-      if (!event.text) return 0;
-      this.bufferTextDelta(event.text);
-      return 0;
-    }
     this.flushPendingText();
     return this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, event) ?? 0;
   }
 
   private bufferTextDelta(text: string): void {
-    const now = Date.now();
-    if (!this.pendingText) this.pendingTextSince = now;
+    if (!text || !this.host.store.recordExecution) return;
+    const now = performance.now();
+    if (!this.pendingText) this.textFlushDeadline = now + TEXT_DELTA_FLUSH_INTERVAL_MS;
     this.pendingText += text;
-    const elapsed = now - this.pendingTextSince;
-    if (elapsed >= TEXT_DELTA_FLUSH_INTERVAL_MS) {
+    if (now >= this.textFlushDeadline || this.pendingText.length >= TEXT_DELTA_FLUSH_CHARS) {
       this.flushPendingText();
-      return;
-    }
-    if (this.textFlushTimer === undefined) {
-      const delay = Math.max(0, TEXT_DELTA_FLUSH_INTERVAL_MS - elapsed);
+    } else if (this.textFlushTimer === undefined) {
       this.textFlushTimer = setTimeout(() => {
         this.textFlushTimer = undefined;
         this.flushPendingTextSafe();
-      }, delay);
+      }, TEXT_DELTA_FLUSH_INTERVAL_MS);
       this.textFlushTimer.unref?.();
     }
   }
@@ -1233,12 +1224,10 @@ export class TurnRun {
     if (!this.pendingText) return;
     if (this.revision === undefined || this.completed || this.settled) {
       this.pendingText = '';
-      this.pendingTextSince = 0;
       return;
     }
     const text = this.pendingText;
     this.pendingText = '';
-    this.pendingTextSince = 0;
     this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, {type: 'assistant.text', text});
   }
 

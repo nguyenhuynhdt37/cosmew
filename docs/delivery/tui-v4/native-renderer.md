@@ -799,3 +799,131 @@ snapshots: 402 -> 1 status getter reads; 201 -> 1 revision publications / 201 de
 mixed Markdown: 495 frames, 221515 ANSI bytes/replay; styled VT equivalence true
 host CPU / typing median / PTY acceptance: coordinator pending
 ```
+
+## Phase P6
+
+Baseline host sau P5 do coordinator đo bằng `.superpowers/profile/bench.ts`.
+PTY 120×40 phát 1.246 delta Markdown cách nhau 25 ms. Các số dưới là trung vị
+hai lượt.
+
+| Chỉ số host | OpenCode | Cosmew P5 | Mục tiêu Cosmew P6 |
+| --- | ---: | ---: | ---: |
+| CPU toàn cây | 15,2% | 15,8% | ≤8% |
+| CPU UI | 10,4% | 10,0% | ≤5% |
+| CPU backend | — | khoảng 5,8% | ≤3% |
+| Frame | 1.051 | 405 | — |
+| Output terminal | 2,42 MB | 202 KB | — |
+| Gõ phím | 9 ms | 6 ms | ≤10 ms |
+| CPU idle | — | 1,9% | — |
+| RSS sau stream | 635 MB | 381 MB | ≤250 MB |
+| Màn hình đầu | — | — | ≤1,2 s |
+
+### Vòng vẽ và transcript
+
+Profile P5 có 779 samples trong vòng renderer, trong đó 483 ở
+`sceneFrameStepWithMeasures`. Replay tái hiện renderer ở chế độ theo yêu cầu
+nhưng vẫn chạy thêm lượt vẽ. `Text.content` và `onLayoutResize` gọi request
+mới trong khi native scene đang áp dụng cùng thay đổi. Viewport cũng xin layout
+lại mỗi khi snapshot transcript đổi identity. `solid/ui/primitives.tsx` gộp
+các invalidation đồng bộ của node trong lượt đang vẽ. Viewport chỉ xin layout
+khi phạm vi hiển thị đổi và đọc selection qua sự kiện/thao tác native.
+Spinner tối đa 8 tick mỗi giây, dùng chung lượt vẽ với text khi đang publish.
+Lượt spinner lúc provider im lặng chỉ đổi hàng trạng thái. Logo welcome của
+shell đứng yên để không tạo lượt vẽ lúc idle.
+
+Ở P5, mỗi publish tail đi qua store, presentation và Markdown của item. Trong
+P6, `stream-batch.ts` và `use-transcript.ts` giữ bản đầy đủ để giao trực tiếp
+cho Markdown theo item/part. `solid/ui/markdown.tsx` ghi vào native buffer khi
+các token đã chốt giữ nguyên. Store đồng bộ sau tối đa 500 ms, ngay khi chốt
+block Markdown hoặc chuyển part/lượt. Ctrl+O, search, cuộn và export có đường
+đồng bộ trước khi cần bản đầy đủ. Dữ liệu nhận trước cancellation hoặc
+completion được giữ theo thứ tự. Ước lượng nhịp theo chiều rộng cell đo phần
+dòng chưa chốt cộng phần mới đến và chỉ gọi word wrap khi vượt chiều rộng.
+
+| Phép đo socket-free | P5 | P6 |
+| --- | ---: | ---: |
+| Replay 400 delta trong khoảng 10 s, vòng vẽ / frame phát | 228 / 124 | 109 / 107 |
+| Replay 10 s, lần gọi native frame step | 427 | 175 |
+| Provider im lặng với spinner, vòng vẽ / frame phát trong 1 s | 20 / 10 | 8 / 8 |
+| Idle không spinner, vòng vẽ / frame phát trong 1 s | 2 / 1 | 0 / 0 |
+| Phép tính Solid được đo trên 20 publish cùng block | 80 | 0 |
+| Ghi native tail trên 20 publish cùng block | 20 | 20 |
+| Lần gọi word wrap trên 100 delta sau 2.000 dòng lịch sử | 100 | 4 |
+
+Replay dùng renderer native và Writable trong bộ nhớ. P5 lấy từ
+`3d065a2` với cùng fixture. Một lượt paint có thể qua nhiều lần
+`sceneFrameStep` để hoàn thành đo layout và callback host. Lượt P6 có 2
+paint ngoài số frame phát ra trong đoạn stream có chuyển block và layout.
+Khi chỉ chạy spinner, số lượt loop, native paint, native step và frame
+phát đều bằng 8. Test pacing phát 100 fragment sau 2.000 dòng đã nhận và giới
+hạn input cho word wrap ở 84 ký tự.
+
+### Biên dịch và bộ nhớ
+
+`bun run build:tui` sinh 84 module trong cache riêng với `COSMEW_HOME`.
+Chạy bước build sau cài đặt hoặc đổi nguồn TUI. Cache ưu tiên
+`XDG_CACHE_HOME/cosmew/solid/.cosmew`, mặc định `~/.cache/cosmew/solid/.cosmew`.
+Loader đọc module theo hash nguồn và fingerprint, chỉ nạp Babel khi cache
+miss. Thư mục lá `.cosmew` dùng bảo vệ ghi có sẵn của tool và sandbox,
+kể cả khi XDG đặt dưới workspace. Loader kiểm tra ownership và mode của
+cache trên POSIX, đồng thời bỏ qua symlink ở thư mục lá và file module.
+Test khởi động với hai state directory mới dùng 76 module cache và
+0 Babel transform trong mỗi tiến trình. Code fence và diff dùng cùng
+`highlight.js@10.7.3` đã có trong lock. Core và grammar được nạp khi có
+ngôn ngữ cần tô màu. Bỏ `cli-highlight` cùng `parse5` ở đường tô màu runtime.
+
+| Probe import app, trung vị 3 lượt | P5, state mới | P6, đã build |
+| --- | ---: | ---: |
+| CPU user + sys | 1.755 ms | 197 ms |
+| Thời gian import | 926 ms | 189 ms |
+| RSS khi import xong | 153,1 MiB | 50,1 MiB |
+| Babel transform | 84 | 0 |
+
+Probe chỉ import TUI trong tiến trình mới, gồm bước chuẩn bị module của P5.
+Thời gian first screen và RSS toàn cây sau stream cần benchmark PTY host.
+
+### Backend
+
+Đặt `COSMEW_BACKEND_CPU_PROF=/đường/dẫn/profiles` khi chạy TUI để truyền
+`--cpu-prof` và `--cpu-prof-dir` cho Bun chạy `__backend`. Đóng phiên theo
+luồng bình thường để Bun ghi `.cpuprofile`. Fixture tạo rồi đọc được profile
+của tiến trình con thật. Benchmark dùng SIGKILL khi dọn tiến trình nên cần
+một lượt thoát bình thường riêng để lấy profile đầy đủ.
+
+- `backend-host.ts` nối profiler. `bootstrap/provider-access.ts` kiểm revision
+  SQLite tại từng chunk, bỏ việc serialize provider/account và parse Zod lặp
+  khi quyền đã xác thực. Probe 40 lần kiểm cùng revision dùng 1 lần xác thực
+  đầy đủ. Test thay quyền qua connection thứ hai chặn ngay lần kiểm sau.
+- `models/src/adapter.ts` bỏ callback `onChunk` rỗng và chỉ cập nhật thời
+  điểm activity ở mỗi lần đọc; timer mới được lên lịch khi cần kiểm deadline.
+  Ajv chỉ khởi tạo cho dialect công cụ thực sự dùng. AI SDK vẫn phân tích
+  SSE và validate wire payload. Fixture chia giữa byte UTF-8, gửi stream dài
+  hơn idle deadline, ngừng gửi để kiểm timeout và kiểm schema công cụ sai.
+- `sdk/src/remote/host.ts` gửi delta sau gộp theo chính hai trường string có
+  sẵn, bỏ codec object tổng quát cho delta. IPC v2 giữ thứ tự, flush trước sự
+  kiện ngữ nghĩa và khi hủy. `core/src/agent/turn.ts` bỏ hai bộ đếm byte
+  không có consumer. Journal dùng một timer 100 ms cho mỗi buffer và flush
+  sớm ở 32.768 đơn vị UTF-16, khi chốt hoặc bị hủy. Test recovery giữ
+  nguyên text, thứ tự tool và text từ lúc stream gián đoạn.
+- Usage trùng giữa `usage` và `completed` chỉ ghi receipt một lần thay vì hai.
+  Usage thay đổi vẫn ghi cả hai quan sát và lưu số cuối cùng ở SQLite.
+
+### Nghiệm thu
+
+`bun run typecheck`, `bun run format`, `bun run lint` và `git diff --check`
+được chạy trong workspace. Kết quả CPU toàn cây/UI/backend, first screen,
+typing và RSS cuối trên host **Needs verification**. Coordinator chạy lại
+benchmark P5 với cache đã build và bật profiler ở lượt riêng. Phase này dùng
+schema hiện hành và IPC v2. [ADR 0131](../../adr/0131-demand-driven-streaming-renderer.md#p6--invalidation-theo-thay-đổi-thực-và-cache-biên-dịch-ngoài-state)
+
+```text
+typecheck / format / lint / diff-check: PASS
+apps: 1324 pass, 0 fail, 407 snapshots / 137 files (147,88 s)
+socket-free contracts: 586 pass, 0 fail / 76 files
+native replay: loop 228 -> 109, native steps 427 -> 175, emitted frames 124 -> 107
+spinner only: loop/frame 20/10 -> 8/8, one changed row; idle loop 2 -> 0 per second
+same Markdown block: 80 -> 0 tracked Solid computations / 20 publishes, 20 native writes
+fresh state with prebuild: 84 -> 0 Babel transforms, import RSS 153,1 -> 50,1 MiB
+provider policy: 40 -> 1 full checks / 40 chunk authorizations with stable settings
+host benchmark and backend CPU profile: coordinator pending
+```

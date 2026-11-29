@@ -1,4 +1,4 @@
-import {DEFAULT_THEME, highlight, supportsLanguage, type Theme} from 'cli-highlight';
+import type highlighter from 'highlight.js';
 import {fgHex, type ThemeEngine} from '../../theme/theme';
 import type {ThemeTokens} from '@cosmew/contracts';
 import {renderCache} from './render-cache';
@@ -7,6 +7,173 @@ const highlights = renderCache<string, string>(128, {
   weight: (key, rendered) => (key.length + rendered.length) * 2,
 });
 
+// Aliases from the pinned highlight.js language registry. Loading the full
+// registry to resolve an alias would load every grammar before the first fence.
+const aliases = new Map(
+  `actionscript as
+angelscript asc
+apache apacheconf
+applescript osascript
+arduino ino
+armasm arm
+xml html xhtml rss atom xjb xsd xsl plist wsf svg
+asciidoc adoc
+autohotkey ahk
+axapta x++
+bash sh zsh
+brainfuck bf
+c h
+cpp cc c++ h++ hpp hh hxx cxx
+capnproto capnp
+clean icl dcl
+clojure clj
+cmake cmake.in
+coffeescript coffee cson iced
+cos cls
+crmsh crm pcmk
+crystal cr
+csharp cs c#
+markdown md mkdown mkd
+delphi dpr dfm pas pascal freepascal lazarus lpr lfm
+diff patch
+django jinja
+dns bind zone
+dockerfile docker
+dos bat cmd
+dust dst
+ruby rb gemspec podspec thor irb
+erlang erl
+excel xlsx xls
+fortran f90 f95
+fsharp fs
+gams gms
+gauss gss
+gcode nc
+gherkin feature
+go golang
+htmlbars hbs html.hbs html.handlebars
+haskell hs
+haxe hx
+http https
+hy hylang
+inform7 i7
+ini toml
+java jsp
+javascript js jsx mjs cjs
+jboss-cli wildfly-cli
+kotlin kt kts
+livescript ls
+lasso lassoscript
+latex tex
+makefile mk mak make
+mathematica mma wl
+mercury m moo
+mipsasm mips
+perl pl pm
+moonscript moon
+nginx nginxconf
+nix nixos
+objectivec mm objc obj-c obj-c++ objective-c++
+sml ml
+openscad scad
+pf pf.conf
+pgsql postgres postgresql
+php php3 php4 php5 php6 php7 php8
+plaintext text txt
+powershell ps ps1
+puppet pp
+purebasic pb pbi
+python py gyp ipython
+python-repl pycon
+q k kdb
+qml qt
+reasonml re
+roboconf graph instances
+routeros mikrotik
+rust rs
+scilab sci
+shell console
+smalltalk st
+sql_more mysql oracle
+stan stanfuncs
+stata do ado
+step21 p21 step stp
+stylus styl
+yaml yml
+tcl tk
+twig craftcms
+typescript ts tsx
+vbnet vb
+vbscript vbs
+verilog v sv svh
+xl tao
+xquery xpath xq
+zephir zep`
+    .split('\n')
+    .flatMap(line => {
+      const [language, ...names] = line.split(' ');
+      return names.map(name => [name, language!] as const);
+    }),
+);
+
+let engine: typeof highlighter | undefined;
+const known = new Set<string>();
+const embedded = new Map<string, string[]>([
+  ['xml', ['javascript', 'css']],
+  ['javascript', ['xml', 'css']],
+  ['typescript', ['xml', 'css']],
+  ['markdown', ['xml']],
+  ['php', ['xml']],
+  ['shell', ['bash']],
+  ['handlebars', ['xml']],
+  ['htmlbars', ['xml']],
+  ['django', ['xml']],
+  ['twig', ['xml']],
+]);
+function loadLanguage(language: string): boolean {
+  if (known.has(language)) return !!engine?.getLanguage(language);
+  // Fence labels are model output. Resolve only package language modules.
+  if (!/^[a-z0-9_-]+$/.test(language)) return false;
+  try {
+    const grammar = require(`highlight.js/lib/languages/${language}.js`);
+    engine ??= require('highlight.js/lib/core');
+    engine!.registerLanguage(language, grammar);
+    known.add(language);
+    for (const child of embedded.get(language) ?? []) loadLanguage(child);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const entities = {'&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'"} as const;
+function paintTokens(html: string, colors: Readonly<Record<string, string>>): string {
+  const stack: (string | undefined)[] = [];
+  const reset = '\x1b[39m';
+  let result = '';
+  let last = 0;
+  const append = (end: number) => {
+    if (end === last) return;
+    const text = html
+      .slice(last, end)
+      .replace(/&(?:amp|lt|gt|quot|#x27);/g, match => entities[match as keyof typeof entities]);
+    const color = stack.at(-1);
+    result += color ? color + text.replaceAll('\n', `${reset}\n${color}`) + reset : text;
+  };
+  // The engine escapes source text and emits only nested span tags.
+  for (const match of html.matchAll(/<span class="([^"]*)">|<\/span>/g)) {
+    append(match.index);
+    if (match[1] === undefined) stack.pop();
+    else {
+      const token = /(?:^| )hljs-(\w+)/.exec(match[1])?.[1];
+      stack.push((token && Object.hasOwn(colors, token) ? colors[token] : undefined) ?? stack.at(-1));
+    }
+    last = match.index + match[0].length;
+  }
+  append(html.length);
+  return result;
+}
+
 export interface HighlightTheme {
   colors: boolean;
   syntaxHighlighting: boolean;
@@ -14,7 +181,10 @@ export interface HighlightTheme {
   tokens: ThemeTokens;
 }
 export function highlightedCode(source: string, lang: string, theme: HighlightTheme): string {
-  if (!theme.colors || !theme.syntaxHighlighting || !lang || !supportsLanguage(lang)) return source;
+  if (!theme.colors || !theme.syntaxHighlighting || !lang) return source;
+  const label = lang.toLowerCase();
+  const language = aliases.get(label) ?? label;
+  if (!loadLanguage(language)) return source;
   const key = JSON.stringify([
     lang,
     theme.engine.colorCapability,
@@ -26,27 +196,24 @@ export function highlightedCode(source: string, lang: string, theme: HighlightTh
     source,
   ]);
   return highlights(key, () => {
-    const style: Theme = Object.fromEntries(Object.keys(DEFAULT_THEME).map(key => [key, (text: string) => text]));
-    const reset = '\x1b[39m';
-    const paint = (color: string) => {
-      const start = fgHex(color, theme.engine.colorCapability);
-      // Resume the enclosing token after nested spans and after CodeBlock splits its rows.
-      return (text: string) =>
-        `${start}${text.replaceAll(reset, reset + start).replaceAll('\n', `${reset}\n${start}`)}${reset}`;
+    const paint = (color: string) => fgHex(color, theme.engine.colorCapability);
+    const keyword = paint(theme.tokens.syntaxKeyword);
+    const fn = paint(theme.tokens.syntaxFunction);
+    const colors = {
+      keyword,
+      literal: keyword,
+      variable: keyword,
+      string: paint(theme.tokens.syntaxString),
+      comment: paint(theme.tokens.syntaxComment),
+      built_in: fn,
+      attr: fn,
+      attribute: fn,
+      section: fn,
+      title: fn,
+      number: paint(theme.tokens.info),
     };
-    style.keyword = paint(theme.tokens.syntaxKeyword);
-    style.literal = paint(theme.tokens.syntaxKeyword);
-    style.variable = paint(theme.tokens.syntaxKeyword);
-    style.string = paint(theme.tokens.syntaxString);
-    style.comment = paint(theme.tokens.syntaxComment);
-    style.built_in = paint(theme.tokens.syntaxFunction);
-    style.attr = paint(theme.tokens.syntaxFunction);
-    style.attribute = paint(theme.tokens.syntaxFunction);
-    style.section = paint(theme.tokens.syntaxFunction);
-    style.title = paint(theme.tokens.syntaxFunction);
-    style.number = paint(theme.tokens.info);
     try {
-      return highlight(source, {language: lang, ignoreIllegals: true, theme: style});
+      return paintTokens(engine!.highlight(source, {language, ignoreIllegals: true}).value, colors);
     } catch {
       return source;
     }

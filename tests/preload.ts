@@ -31,6 +31,7 @@ process.on('exit', () => {
 });
 process.env.HOME = home;
 process.env.COSMEW_HOME = join(home, 'state');
+process.env.XDG_CACHE_HOME = join(home, 'cache');
 delete process.env.FUTRYN_HOME;
 delete process.env.HANNES_HOME;
 process.env.COSMEW_COMMAND_BACKEND ??= 'none';

@@ -195,7 +195,7 @@ Direct dependencies pinned in `apps/tui/package.json`:
 | `@opentui/solid` | **0.9.9** | MIT | Universal JSX compiler/renderer binding; same upstream |
 | `solid-js` | **1.9.12** | MIT | Signals, effects, contexts and lifecycle; <https://github.com/solidjs/solid> |
 | `marked` | **18.1.2** | MIT | GFM tokenization, no HTML execution; <https://github.com/markedjs/marked> |
-| `cli-highlight` | **2.1.11** | ISC | In-process code highlighting; <https://github.com/felixfbecker/cli-highlight> |
+| `highlight.js` | **10.7.3** | BSD-3-Clause | TUI code fence and diff highlighting. P6 uses the already locked engine with lazy grammar loading and removes `cli-highlight`. <https://github.com/highlightjs/highlight.js/tree/10.7.3> |
 
 E2 removes direct `ink` 8.0.0, `react` 19.3.1, `@opentui/react` 0.9.9,
 `@types/react` 19.3.0 and `ink-testing-library` 4.0.0. `react-reconciler` was

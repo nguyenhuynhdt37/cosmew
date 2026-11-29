@@ -23,20 +23,21 @@ export function Spinner(props: SpinnerProps) {
   const timedExternally = createMemo(() => props.elapsedMs !== undefined || props.animationTime !== undefined);
   createEffect(() => {
     if (timedExternally()) return;
-    const timer = setInterval(() => setNow(Date.now()), moving() ? 100 : 1000);
+    const timer = setInterval(() => setNow(Date.now()), moving() ? 125 : 1000);
     onCleanup(() => clearInterval(timer));
   });
   const elapsed = () => Math.max(0, props.elapsedMs ?? (props.animationTime ?? now()) - (props.startedAt ?? start));
+  const elapsedLabel = createMemo(() => formatElapsed(elapsed()));
   const label = () => `${safeText(props.verb ?? turnVerb(props.seed ?? props.startedAt ?? start).present)}…`;
   return (
     <Box flexDirection="column" width={props.width} minWidth={0}>
       <Text>
         <Text color={ui.color(props.thinking ? 'thinking' : 'rule')}>
-          {moving() ? SPINNER_FRAMES[Math.floor(elapsed() / 100) % SPINNER_FRAMES.length] : '✻'} {label()}
+          {moving() ? SPINNER_FRAMES[Math.floor(elapsed() / 125) % SPINNER_FRAMES.length] : '✻'} {label()}
         </Text>
         {Math.floor(elapsed() / 1000) >= SPINNER_DETAIL_AFTER_SECONDS ? (
           <Text color={ui.color('dim')}>
-            {` (${formatElapsed(elapsed())}${spinnerTokens(props.tokens)}`}
+            {` (${elapsedLabel()}${spinnerTokens(props.tokens)}`}
             {props.thinking && props.effort ? (
               <>
                 {' '}

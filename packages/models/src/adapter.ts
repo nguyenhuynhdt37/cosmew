@@ -543,13 +543,21 @@ const normalizeToolCall = (id: unknown, name: unknown, input: unknown): ToolCall
 function idleDeadline(ms: number): {signal: AbortSignal; touch: () => void; stop: () => void} {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastActivity = performance.now();
+  const check = () => {
+    const remaining = ms - (performance.now() - lastActivity);
+    if (remaining > 0) {
+      timer = setTimeout(check, Math.ceil(remaining));
+      return;
+    }
+    timer = undefined;
+    controller.abort(new DOMException('Model stream idle', 'TimeoutError'));
+  };
   const stop = () => clearTimeout(timer);
   const touch = () => {
-    stop();
-    if (controller.signal.aborted) return;
-    timer = setTimeout(() => controller.abort(new DOMException('Model stream idle', 'TimeoutError')), ms);
+    lastActivity = performance.now();
   };
-  touch();
+  timer = setTimeout(check, ms);
   return {signal: controller.signal, touch, stop};
 }
 
@@ -806,15 +814,16 @@ export class ProviderAdapter implements ModelPort {
     // Keep Ajv dialect/strictness aligned with `compileMcpSchema`: reject invalid schemas, unknown dialects,
     // unknown non-standard keywords and $async, while accepting standard JSON Schema `format` annotations
     // (without requiring ajv-formats) and standard union `type` arrays such as `["string", "number"]`.
-    const ajv = new Ajv({
+    const schemaOptions = {
       strict: true,
       allowUnionTypes: true,
       coerceTypes: false,
       removeAdditional: false,
       useDefaults: false,
       validateFormats: false,
-      logger: false,
-    });
+      logger: false as const,
+    };
+    let ajv: Ajv | undefined;
     let ajv2020: Ajv2020 | undefined;
     for (const descriptor of request.tools) {
       let validate: ValidateFunction;
@@ -823,16 +832,8 @@ export class ProviderAdapter implements ModelPort {
         const validator =
           dialect === 'https://json-schema.org/draft/2020-12/schema' ||
           dialect === 'https://json-schema.org/draft/2020-12/schema#'
-            ? (ajv2020 ??= new Ajv2020({
-                strict: true,
-                allowUnionTypes: true,
-                coerceTypes: false,
-                removeAdditional: false,
-                useDefaults: false,
-                validateFormats: false,
-                logger: false,
-              }))
-            : ajv;
+            ? (ajv2020 ??= new Ajv2020(schemaOptions))
+            : (ajv ??= new Ajv(schemaOptions));
         validate = validator.compile(descriptor.inputSchema);
         if (('$async' in validate && validate.$async) || names.has(descriptor.name)) throw new Error();
       } catch {
@@ -1021,7 +1022,7 @@ export class ProviderAdapter implements ModelPort {
     const held: ToolCall[] = [];
     try {
       if (!skipStarted) yield {type: 'started', requestId: request.requestId};
-      const result = streamText({...options, onError: () => {}, onChunk: () => {}});
+      const result = streamText({...options, onError: () => {}});
       for await (const part of result.fullStream) {
         options.abortSignal.throwIfAborted();
         if (part.type === 'error') throw part.error;

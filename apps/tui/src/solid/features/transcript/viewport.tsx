@@ -156,9 +156,26 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       ),
     );
   };
-  const beforeFrame = async () => selectionChanged();
-  renderer.setFrameCallback(beforeFrame);
-  onCleanup(() => renderer.removeFrameCallback(beforeFrame));
+  // OpenTUI emits selection only when a drag finishes. Observe its selection
+  // mutations as they happen so native and programmatic clears need no frame polling.
+  const {startSelection, updateSelection, clearSelection} = renderer;
+  renderer.startSelection = (...args) => {
+    startSelection.call(renderer, ...args);
+    selectionChanged();
+  };
+  renderer.updateSelection = (...args) => {
+    updateSelection.call(renderer, ...args);
+    selectionChanged();
+  };
+  renderer.clearSelection = () => {
+    clearSelection.call(renderer);
+    selectionChanged();
+  };
+  renderer.on('selection', selectionChanged);
+  onCleanup(() => {
+    Object.assign(renderer, {startSelection, updateSelection, clearSelection});
+    renderer.off('selection', selectionChanged);
+  });
   const [showAll, setShowAll] = createSignal(false);
   const [legend, setLegend] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
@@ -320,10 +337,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       }
     });
   });
+  const windowGeometry = createMemo(() => {
+    const {first, end, before, after} = window.range();
+    return `${first}:${end}:${before}:${after}`;
+  });
   createEffect(() => {
-    sourceItems();
     props.detailed;
-    window.range();
+    // A text checkpoint replaces item metadata without necessarily moving
+    // the window. Native size/scroll notifications handle real row changes.
+    windowGeometry();
     scroll()?.afterLayout(sync);
   });
   onCleanup(() => {
@@ -376,7 +398,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         'transcript:help': () => setLegend(value => !value),
         // Finish consuming this key before restoring the composer's listeners.
         'transcript:exit': () => queueMicrotask(() => props.onExitDetailed?.()),
-        'transcript:search': () => setSearching(true),
+        'transcript:search': () => {
+          props.onScrollInput?.();
+          setSearching(true);
+        },
         'transcript:nextMatch': () => cycle(1),
         'transcript:previousMatch': () => cycle(-1),
         'transcript:previousPrompt': () => prompt(-1),

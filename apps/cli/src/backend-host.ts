@@ -1,4 +1,5 @@
 import {resolve} from 'node:path';
+import {mkdir} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
 import {
@@ -198,8 +199,12 @@ export interface BackendProcessHandle {
 export async function spawnBackendProcess(options: SpawnBackendProcessOptions): Promise<BackendProcessHandle> {
   const workspace = resolve(options.workspace);
   const cliEntryPath = options.cliEntryPath ?? resolve(import.meta.dir, 'index.ts');
+  const env = options.env ?? process.env;
+  const profileDirectory = env.COSMEW_BACKEND_CPU_PROF && resolve(workspace, env.COSMEW_BACKEND_CPU_PROF);
+  if (profileDirectory) await mkdir(profileDirectory, {recursive: true, mode: 0o700});
   const args = [
     process.execPath,
+    ...(profileDirectory ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`] : []),
     cliEntryPath,
     '__backend',
     '--workspace',
@@ -240,7 +245,7 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
 
   const child = Bun.spawn(args, {
     cwd: workspace,
-    env: options.env ?? process.env,
+    env,
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'pipe',

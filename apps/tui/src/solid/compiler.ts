@@ -1,9 +1,9 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {existsSync, readFileSync} from 'node:fs';
-import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {readFileSync, type Stats} from 'node:fs';
+import {lstat, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
+import {isAbsolute, join} from 'node:path';
 
 export const requireSolidDependency = createRequire(import.meta.resolve('@opentui/solid'));
 const options = {generate: 'universal', moduleName: '@opentui/solid'};
@@ -22,20 +22,29 @@ function compilerFingerprint(): string {
     versions,
     options,
     bun: Bun.version,
-    env: process.env.BABEL_ENV || process.env.NODE_ENV || 'development',
+    env: 'production',
     configFile: false,
     babelrc: false,
   });
 }
 
-/** Do not create .cosmew before the CLI has had a chance to adopt legacy state. */
+/** Generated modules belong to the user cache, independently of workspace and state settings. */
 export function solidCacheDirectory(
   environment: Record<string, string | undefined> = process.env,
   home = homedir(),
-): string | undefined {
-  const state = environment.COSMEW_HOME ?? join(home, '.cosmew');
-  if (environment.COSMEW_HOME === undefined && !existsSync(state)) return undefined;
-  return join(state, 'cache', 'solid');
+): string {
+  const cache = environment.XDG_CACHE_HOME;
+  // Reuse the built-in .cosmew write protection even when XDG points into a workspace.
+  return join(cache && isAbsolute(cache) ? cache : join(home, '.cache'), 'cosmew', 'solid', '.cosmew');
+}
+
+function privateOwner(file: Stats): boolean {
+  return process.platform === 'win32' || ((file.mode & 0o077) === 0 && file.uid === process.getuid?.());
+}
+
+async function checkDirectory(path: string) {
+  const directory = await lstat(path);
+  if (!directory.isDirectory() || !privateOwner(directory)) throw new Error('Untrusted Solid cache directory');
 }
 
 export interface SolidCompilerStats {
@@ -61,6 +70,7 @@ export class SolidCompiler {
   constructor(
     private readonly directory: () => string | undefined = solidCacheDirectory,
     private readonly revision = '',
+    private readonly retain = true,
   ) {}
 
   stats(): SolidCompilerStats {
@@ -77,17 +87,26 @@ export class SolidCompiler {
     }
     const pending = this.load(source, filename, key);
     this.modules.set(key, pending);
-    // A failed transform must not poison a later retry or be persisted as source.
-    void pending.catch(() => this.modules.delete(key));
+    // Runtime modules already live in Bun's registry. Keep only in-flight loads
+    // there, while standalone compiler callers may also memoize the output.
+    void pending.then(
+      () => {
+        if (!this.retain) this.modules.delete(key);
+      },
+      () => this.modules.delete(key),
+    );
     return pending;
   }
 
   private async load(source: string, filename: string, key: string): Promise<string> {
     const directory = this.directory();
     const path = directory && join(directory, `${key}.json`);
-    if (path) {
+    if (path && directory) {
       try {
-        if ((await stat(path)).size > 16 * 1024 * 1024) throw new Error('Oversized Solid cache entry');
+        await checkDirectory(directory);
+        const file = await lstat(path);
+        if (!file.isFile() || file.nlink !== 1 || !privateOwner(file) || file.size > 16 * 1024 * 1024)
+          throw new Error('Untrusted Solid cache entry');
         const entry = JSON.parse(await readFile(path, 'utf8'));
         if (entry.key !== key || typeof entry.code !== 'string' || entry.hash !== digest(entry.code))
           throw new Error('Invalid Solid cache entry');
@@ -103,6 +122,7 @@ export class SolidCompiler {
     this.counters.transforms++;
     const result = await transformAsync(source, {
       filename,
+      envName: 'production',
       configFile: false,
       babelrc: false,
       presets: [[solid, options], [typescript]],
@@ -113,6 +133,7 @@ export class SolidCompiler {
       const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
       try {
         await mkdir(directory, {recursive: true, mode: 0o700});
+        await checkDirectory(directory);
         await writeFile(temporary, JSON.stringify({key, code, hash: digest(code)}), {mode: 0o600, flag: 'wx'});
         await rename(temporary, path);
       } catch {

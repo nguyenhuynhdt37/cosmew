@@ -70,3 +70,39 @@ macOS vẫn **Needs verification**.
 Các test socket-free xác minh thứ tự IPC, flush khi hủy, cell buffer, nhịp và
 số lần tính lại. CPU toàn cây ≤8%, CPU UI ≤5%, gõ phím median ≤10 ms và độ mượt
 trên host chờ benchmark PTY do coordinator chạy.
+
+## P6 — Invalidation theo thay đổi thực và cache biên dịch ngoài state
+
+- Text native đang compose hoặc nhận kích thước trong một lượt paint dùng chính
+  lượt đó để áp dụng nội dung mới. Adapter không yêu cầu thêm một lượt paint cho
+  cùng node. Viewport theo sự kiện selection và kích thước thật. Thay object
+  transcript có cùng phạm vi hiển thị không tự đặt lịch layout.
+- Markdown đang mở nhận dữ liệu qua callback theo item và part. Chừng nào tập
+  token đã chốt không đổi, callback chỉ ghi chữ hiển thị vào buffer native.
+  Cây transcript công bố snapshot theo nhịp 500 ms và công bố ngay khi bắt đầu
+  part, chốt block hoặc chuyển trạng thái. Search, export và Ctrl+O có thể đồng
+  bộ trước khi đọc. Spinner dùng tối đa 8 tick/giây, gộp với lượt publish khi
+  có chữ. Logo trong welcome của shell đứng yên để idle không đánh thức renderer.
+- `bun run build:tui` tạo cache JavaScript theo hash nguồn và fingerprint trình
+  biên dịch trong `XDG_CACHE_HOME/cosmew/solid/.cosmew` hoặc `~/.cache/cosmew/solid/.cosmew`.
+  CLI tải các module khi cần. Cache miss trong checkout phát triển dùng Babel
+  với cấu hình cố định. Highlighter dùng core highlight.js đã pin và nạp grammar
+  theo ngôn ngữ fence hoặc diff.
+- Backend kiểm revision SQLite ở mỗi chunk nhận được. Kết quả policy được dùng
+  lại cho đúng transport trong cùng revision. Thay credential, provider hoặc
+  trạng thái đăng xuất vẫn chặn chunk tiếp theo. SDK provider vẫn parse SSE và
+  xác thực payload tại biên. Receipt, journal và IPC giữ nguyên định dạng.
+
+Đã đối chiếu ngày 2026-11-29 với `renderer.ts`, `NativeScene.ts`,
+`Renderable.ts` và `renderables/{Text,TextBufferRenderable,ScrollBox}.ts` trong
+source map của npm `@opentui/core@0.9.9` theo integrity ở trên. Native scene có
+thể gọi `sceneFrameStep` nhiều lần trong một frame để hoàn thành layout và xử lý
+callback host. Kết quả socket-free và phần host **Needs verification** nằm trong
+[Phase P6](../delivery/tui-v4/native-renderer.md#phase-p6).
+
+Nguồn đọc ngày 2026-11-29 gồm `@ai-sdk/provider-utils@5.0.81` và
+`@ai-sdk/openai-compatible@3.0.92` (hàm `createEventSourceResponseHandler` và
+adapter Chat, `dist/index.js` trong artifact npm đã pin), cùng registry
+`highlight.js@10.7.3/lib/index.js` và renderer span trong `lib/core.js`.
+Git commit tương ứng của AI SDK **Needs verification**.
+[AI SDK](https://github.com/vercel/ai) · [highlight.js 10.7.3](https://github.com/highlightjs/highlight.js/tree/10.7.3)

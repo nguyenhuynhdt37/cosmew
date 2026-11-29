@@ -24,7 +24,7 @@ export function Welcome(props: WelcomeProps) {
   return (
     <Box width={width()} marginBottom={1}>
       <Box width={mascotWidth()} flexShrink={0} flexDirection="column" marginRight={2}>
-        <CosmewMascot width={width()} animationTime={props.animationTime} />
+        <CosmewMascot width={width()} animate={props.animate} animationTime={props.animationTime} />
       </Box>
       <Box width={textWidth()} flexDirection="column">
         <Text bold wrap="truncate-end">{`Cosmew v${version}`}</Text>

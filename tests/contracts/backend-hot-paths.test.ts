@@ -93,6 +93,40 @@ describe('Backend hot paths', () => {
       }
     });
 
+    test('a burst flushes the journal before accepting more than one 32 Ki code-unit batch', async () => {
+      const dir = makeTempDir('cosmew-hotpath-burst-');
+      const db = openPrivateDatabase(dir);
+      try {
+        const store = new SqliteConversations(db);
+        const record = spyOn(store, 'recordExecution');
+        const fragment = 'answer. '.repeat(512);
+        const model = streamingModel(async function* () {
+          for (let i = 0; i < 8; i++) yield {type: 'textDelta', text: fragment};
+          yield {
+            type: 'completed',
+            finishReason: 'stop',
+            usage: {inputTokens: 5, outputTokens: 3, costUSD: null},
+          };
+        });
+        const conv = new Conversation({accountId: crypto.randomUUID(), modelId: 'model-1'}, model, store);
+        let seen = 0;
+        for await (const event of conv.send('burst')) {
+          if (event.type === 'textDelta' && ++seen === 8) {
+            const journaled = record.mock.calls
+              .map(([, , item]) => item)
+              .filter(item => item.type === 'assistant.text')
+              .map(item => item.text)
+              .join('');
+            expect(journaled).toBe(fragment.repeat(8));
+          }
+        }
+        expect(seen).toBe(8);
+        expect(store.get(conv.id)?.messages.at(-1)?.content).toBe(fragment.repeat(8));
+      } finally {
+        db.close();
+      }
+    });
+
     test('crash mid-stream still reconstructs flushed text on recovery', async () => {
       const dir = makeTempDir('cosmew-hotpath-crash-');
       const db = openPrivateDatabase(dir);
@@ -655,4 +689,34 @@ describe('Backend hot paths', () => {
       }
     });
   });
+});
+
+test('repeated final usage is observed once and changed completion usage is retained', async () => {
+  const dir = makeTempDir('cosmew-hotpath-usage-');
+  const db = openPrivateDatabase(dir);
+  try {
+    const store = new SqliteConversations(db);
+    const observe = spyOn(store, 'observeTurn');
+    const selection = {accountId: crypto.randomUUID(), modelId: 'model-1'};
+    for (const finalTokens of [3, 4]) {
+      const usage = {inputTokens: 5, outputTokens: 3, costUSD: null};
+      const model = streamingModel(async function* () {
+        yield {type: 'textDelta', text: 'answer'};
+        yield {type: 'usage', usage};
+        yield {type: 'completed', finishReason: 'stop', usage: {...usage, outputTokens: finalTokens}};
+      });
+      const events: ModelEvent[] = [];
+      const conv = new Conversation(selection, model, store);
+      observe.mockClear();
+      for await (const event of conv.send('report usage')) events.push(event);
+      expect(observe).toHaveBeenCalledTimes(finalTokens === 3 ? 1 : 2);
+      expect(events.find(event => event.type === 'usage')).toMatchObject({
+        usage: {outputTokens: 3, breakdown: [{sessionId: conv.id}]},
+      });
+      expect(events.at(-1)).toMatchObject({type: 'completed', usage: {outputTokens: finalTokens}});
+      expect(store.get(conv.id)?.turns?.at(-1)?.usage?.outputTokens).toBe(finalTokens);
+    }
+  } finally {
+    db.close();
+  }
 });

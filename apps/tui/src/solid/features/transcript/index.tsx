@@ -55,6 +55,7 @@ import {segmentTools} from '../../../core/features/transcript/summary';
 import {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
 import {DETAILED_RECENT_LIMIT} from '../../../core/features/transcript/show-all';
 import {createTranscriptItems} from './item-store';
+import type {TranscriptTailSource} from './use-transcript';
 export const TranscriptComputations = createContext<((phase: string, id: string) => void) | undefined>(undefined);
 export const SearchAnchors = createContext<Map<string, Renderable> | null>(null);
 export const PromptAnchors = createContext<Map<string, Renderable> | null>(null);
@@ -343,6 +344,7 @@ export interface TranscriptItemProps {
   /** Overrides the streaming tail with the host's live-row budget. */
   liveRows?: number;
   showSpinner?: boolean;
+  tailStream?: TranscriptTailSource;
   /** Ctrl+O: every tool as `⏺ Bash(cmd)` with its full result, reasoning open and a `<time> <model>` header per answer. */
   detailed?: boolean;
   showTurnDuration?: boolean;
@@ -498,6 +500,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
   const expanded = () => props.expandedIds ?? EMPTY_EXPANSION;
   const countComputation = useContext(TranscriptComputations);
   const scrollCoordinates = useContext(ScrollCoordinates);
+  const tailStream = props.tailStream;
   const presentation = createMemo(() => {
     countComputation?.('presentation', item().id);
     return itemPresentation(item());
@@ -580,18 +583,34 @@ export function TranscriptItem(props: TranscriptItemProps) {
                 const value = entry().block;
                 return value && 'text' in value ? value.text : '';
               };
-              const tail = createMemo(
-                () => {
-                  const source = text();
-                  const shown =
-                    item().streaming && (!scrollCoordinates || source.length > 262144)
-                      ? liveTail(source, liveRows(), bodyWidth())
-                      : source;
-                  return {shown, offset: source.length - shown.length};
-                },
-                undefined,
-                {equals: (a, b) => a.shown === b.shown && a.offset === b.offset},
-              );
+              const tailSlice = (source: string, active: boolean) => {
+                const shown =
+                  active && (!scrollCoordinates || source.length > 262144)
+                    ? liveTail(source, liveRows(), bodyWidth())
+                    : source;
+                return {shown, offset: source.length - shown.length};
+              };
+              const tail = createMemo(() => tailSlice(text(), !!item().streaming), undefined, {
+                equals: (a, b) => a.shown === b.shown && a.offset === b.offset,
+              });
+              const source =
+                tailStream && partIndex !== undefined
+                  ? {
+                      subscribe: (update: (source: string, offset: number) => boolean) =>
+                        tailStream.subscribe(
+                          untrack(() => item().id),
+                          partIndex,
+                          next => {
+                            const projected = itemPresentation(next).detailedBlocks.find(
+                              block => block.index === partIndex,
+                            );
+                            if (!projected || !('text' in projected)) return false;
+                            const {shown, offset} = tailSlice(projected.text, true);
+                            return update(shown, offset);
+                          },
+                        ),
+                    }
+                  : undefined;
               const activityId = () => `${item().id}:reasoning:${block().index}`;
               const open = () => !!props.detailed || expanded().has(activityId());
               const title = () => (
@@ -630,6 +649,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                         sourceOffset={tail().offset}
                         width={bodyWidth()}
                         streaming={streaming()}
+                        tailSource={source}
                       />
                     </Box>
                   </Show>
@@ -655,6 +675,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                             width={bodyWidth()}
                             tone="thinking"
                             streaming={streaming()}
+                            tailSource={source}
                           />
                         </Box>
                       </Show>
@@ -747,6 +768,7 @@ export interface TranscriptProps {
   bounded?: boolean;
   liveRows?: number;
   showSpinner?: boolean;
+  tailStream?: TranscriptTailSource;
   /** Ctrl+O detailed transcript (see `useDetailedTranscript`). */
   detailed?: boolean;
   showTurnDuration?: boolean;
@@ -849,6 +871,7 @@ export function Transcript(props: TranscriptProps) {
               expandedIds={props.expandedByItem ? props.expandedByItem.get(id) : expandedIds()}
               liveRows={props.liveRows}
               showSpinner={props.showSpinner}
+              tailStream={props.tailStream}
               animate={props.animate}
               detailed={props.detailed}
               showTurnDuration={props.showTurnDuration}

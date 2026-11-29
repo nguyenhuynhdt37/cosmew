@@ -1,3 +1,4 @@
+import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
 import {FileAppearanceStore} from './user-settings';
 import {importLegacyAppearance} from '@cosmew/persistence';
@@ -422,23 +423,14 @@ export function startup(
   const policy = new ConfiguredNetworkPolicy();
   const googleAdc = new GoogleAdcTokenProvider();
 
-  const transport = (account: Account) =>
-    new ProviderTransport(
-      registry.get(account.providerId),
-      account,
+  const transport = (account: Account) => {
+    const provider = structuredClone(registry.get(account.providerId));
+    const owner = structuredClone(account);
+    return new ProviderTransport(
+      provider,
+      owner,
       vault,
-      {
-        authorize(provider, a) {
-          // Re-read durable grants before every network operation, so logout in another process fences new requests.
-          const fresh = accounts.get(a.id);
-          const changed =
-            (fresh.authGeneration ?? 1) !== (a.authGeneration ?? 1) ||
-            JSON.stringify(fresh.credential) !== JSON.stringify(a.credential) ||
-            JSON.stringify(registry.get(provider.id)) !== JSON.stringify(provider);
-          if (changed) throw new FutrynError('POLICY');
-          policy.authorize(provider, fresh);
-        },
-      },
+      providerAccessPolicy(settings, policy, provider, owner),
       services.fetch,
       (provider, account, signal) =>
         provider.auth === 'oauth' ? chatgpt.accessToken(account, vault, signal) : tokens.token(provider, signal),
@@ -448,6 +440,7 @@ export function startup(
         googleAdc,
       },
     );
+  };
 
   const metadataAbort = new AbortController();
   const metadataEnabled = !services.offline && (process.env.NODE_ENV !== 'test' || !!services.modelsDevFetch);

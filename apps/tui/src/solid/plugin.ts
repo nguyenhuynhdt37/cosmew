@@ -1,44 +1,33 @@
 import {plugin, type BunPlugin} from 'bun';
 import {readFile, readdir} from 'node:fs/promises';
-import {join, relative} from 'node:path';
+import {join} from 'node:path';
 import {SolidCompiler, requireSolidDependency} from './compiler';
 
 // Every TUI view now uses Solid; other applications retain their own JSX compiler.
 export const solidSourceFilter = /[/\\]apps[/\\]tui[/\\].*\.tsx$/;
-const compiler = new SolidCompiler();
-const prepared = new Map<string, string>();
+const compiler = new SolidCompiler(undefined, '', false);
 const sourceRoot = join(import.meta.dir, '..');
-let preparing: Promise<void> | undefined;
-let sealed = false;
 
-export async function transformSolidJsx(source: string, filename: string): Promise<string> {
+export function transformSolidJsx(source: string, filename: string): Promise<string> {
   return compiler.transform(source, filename);
 }
 
 export const solidCompilerStats = () => compiler.stats();
 
-/** Finish every production TSX transform before a renderer starts handling input. */
-export function prepareSolidRuntime(): Promise<void> {
-  return (preparing ??= (async () => {
-    const visit = async (directory: string): Promise<void> => {
-      for (const entry of await readdir(directory, {withFileTypes: true})) {
-        const path = join(directory, entry.name);
-        if (entry.isDirectory() && entry.name !== 'testing') await visit(path);
-        else if (entry.isFile() && entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx'))
-          prepared.set(path, await transformSolidJsx(await readFile(path, 'utf8'), path));
-      }
-    };
-    await visit(sourceRoot);
-    sealed = true;
-  })());
+/** Build step for both eager and lazy production views. */
+export async function precompileSolidSources(): Promise<void> {
+  const visit = async (directory: string): Promise<void> => {
+    for (const entry of await readdir(directory, {withFileTypes: true})) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory() && entry.name !== 'testing') await visit(path);
+      else if (entry.isFile() && entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx'))
+        await loadSolidModule(path);
+    }
+  };
+  await visit(sourceRoot);
 }
 
 async function loadSolidModule(path: string): Promise<string> {
-  const compiled = prepared.get(path);
-  if (compiled !== undefined) return compiled;
-  const local = relative(sourceRoot, path);
-  if (sealed && !local.startsWith('..') && !local.split(/[/\\]/).includes('testing') && !path.endsWith('.test.tsx'))
-    throw new Error('TUI module was not compiled before interactive startup');
   return transformSolidJsx(await readFile(path, 'utf8'), path);
 }
 

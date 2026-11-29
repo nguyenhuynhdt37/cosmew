@@ -1,13 +1,18 @@
-import {batch, createSignal, onCleanup, onMount} from 'solid-js';
+import {createSignal, onCleanup, onMount} from 'solid-js';
 import type {Message, ModelEvent} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
 import type {ContextBlock} from '../../../core/features/usage/logic';
-import {messagesToTranscript} from '../../../core/features/transcript/logic';
+import {messagesToTranscript, type TranscriptItem} from '../../../core/features/transcript/logic';
 import {createTranscriptBatcher} from '../../../core/features/transcript/stream-batch';
 
+type TailListener = (item: TranscriptItem) => boolean;
+export interface TranscriptTailSource {
+  subscribe(id: string, part: number, listener: TailListener): () => void;
+}
+
 /** Session projection and buffered stream state owned by the mounted Solid scope. */
-export function useTranscript(columns?: () => number) {
+export function useTranscript(columns?: () => number, onPublish?: () => void) {
   const client = useClient();
   const build = (messages?: readonly Message[], sessionId?: string) => {
     const session = messages === undefined ? client.activeSession() : undefined;
@@ -22,15 +27,13 @@ export function useTranscript(columns?: () => number) {
   };
   const initial = {items: build()};
   const [state, setState] = createSignal(initial);
-  const [committedAt, setCommittedAt] = createSignal(Date.now());
+  const tails = new Map<string, TailListener>();
   const batcher = createTranscriptBatcher(
     initial,
-    next =>
-      batch(() => {
-        setState(next);
-        setCommittedAt(Date.now());
-      }),
+    setState,
     columns,
+    (item, part) => tails.get(`${item.id}:${part}`)?.(item) ?? false,
+    onPublish,
   );
   onCleanup(() => batcher.dispose());
   let generation = 0;
@@ -58,7 +61,16 @@ export function useTranscript(columns?: () => number) {
     get items() {
       return state().items;
     },
-    committedAt,
+    tail: {
+      subscribe(id: string, part: number, listener: TailListener) {
+        const key = `${id}:${part}`;
+        tails.set(key, listener);
+        return () => {
+          if (tails.get(key) === listener) tails.delete(key);
+        };
+      },
+    },
+    sync: batcher.sync,
     flush: batcher.flush,
     snapshot: () => batcher.snapshot().items,
     begin(prompt: string, id: string = crypto.randomUUID(), model?: string) {
