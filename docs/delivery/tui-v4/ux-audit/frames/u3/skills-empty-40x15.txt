@@ -1,0 +1,15 @@
+  ⎿  Closed agents
+
+❯ /tasks
+  ⎿  Closed background-tasks
+
+❯ /memory
+  ⎿  Closed memory
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  Skills are reusable instructions.
+  Add .cosmew/skills/<name>/SKILL.md.
+  ⌕ Filter skills…
+    No skills available.
+  Esc close

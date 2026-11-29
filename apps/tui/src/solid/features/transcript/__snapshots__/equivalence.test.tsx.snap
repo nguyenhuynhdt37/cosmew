@@ -113,15 +113,17 @@ exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 40 columns
 
 exports[`denied shell output: detailed Ink/Solid frames at 40 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Bash denied
+  ⎿  Command: bun run test
+     Denied
+     Output:
      Permission was denied.
      No command ran."
 `;
 
 exports[`failed shell preview and metadata: detailed Ink/Solid frames at 40 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Exit code: 2
-     Wall time: 0.01 s
+  ⎿  Command: bun run test
+     Exit 2 · 0.01 s
      Output:
      assertion failed
      expected 1
@@ -279,15 +281,17 @@ exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 80 columns
 
 exports[`denied shell output: detailed Ink/Solid frames at 80 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Bash denied
+  ⎿  Command: bun run test
+     Denied
+     Output:
      Permission was denied.
      No command ran."
 `;
 
 exports[`failed shell preview and metadata: detailed Ink/Solid frames at 80 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Exit code: 2
-     Wall time: 0.01 s
+  ⎿  Command: bun run test
+     Exit 2 · 0.01 s
      Output:
      assertion failed
      expected 1
@@ -436,15 +440,17 @@ exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 120 column
 
 exports[`denied shell output: detailed Ink/Solid frames at 120 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Bash denied
+  ⎿  Command: bun run test
+     Denied
+     Output:
      Permission was denied.
      No command ran."
 `;
 
 exports[`failed shell preview and metadata: detailed Ink/Solid frames at 120 columns 1`] = `
 "⏺ Bash(bun run test)
-  ⎿  Exit code: 2
-     Wall time: 0.01 s
+  ⎿  Command: bun run test
+     Exit 2 · 0.01 s
      Output:
      assertion failed
      expected 1

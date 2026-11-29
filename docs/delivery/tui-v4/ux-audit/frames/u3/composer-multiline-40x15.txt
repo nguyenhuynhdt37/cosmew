@@ -1,0 +1,15 @@
+
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+
+
+
+  Multiline · line 2/2
+────────────────────────────────────────
+  Check the tests
+────────────────────────────────────────
+  enter send · ctrl+j new line
+  manual mode on · sample-model

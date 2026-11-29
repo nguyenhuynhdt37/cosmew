@@ -1,0 +1,15 @@
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+✕ The request was rejected as invalid.
+  Check /effort, /model or /doctor.
+  Tool access was not changed.
+  Request failed [INVALID_INPUT].
+
+────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · / commands
+  manual mode on · sample-model · ? help

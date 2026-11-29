@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Review parser validation
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Ready to code?
+ Review Cosmew's plan
+ Parser review
+
+  1. Inspect parser step 1.
+  2. Inspect parser step 2.
+  3. Inspect parser step 3.
+  4. Inspect parser step 4.
+  5. Inspect parser step 5.
+  6. Inspect parser step 6.
+  7. Inspect parser step 7.
+  8. Inspect parser step 8.
+  9. Inspect parser step 9.
+ 10. Inspect parser step 10.
+ 11. Inspect parser step 11.
+ 12. Inspect parser step 12.
+ 13. Inspect parser step 13.
+ 14. Inspect parser step 14.
+ 15. Inspect parser step 15.
+ +12 more lines · PgUp/PgDn
+ ❯ 1. Yes, and accept edits automatically
+   2. Yes, manually approve edits
+   3. Tell Cosmew what to change
+ Enter to select · Esc to cancel
+ ctrl+g to edit in vi · Plan artifact unavailable in this host

@@ -8,14 +8,22 @@ import {useUiTheme} from '../../ui/ui-theme';
 import {stringCells} from '../../ui/text-line';
 import {MouseRow, useMouseTarget} from './mouse';
 import {diffFileStatusStyles as statusStyles, clipDiffPath as clipPath} from './logic';
-export function DiffFileRow(props: {file: WorkspaceDiffFile; width: number; selected?: boolean}) {
+export function DiffFileRow(props: {
+  file: WorkspaceDiffFile;
+  width: number;
+  selected?: boolean;
+  addWidth?: number;
+  delWidth?: number;
+}) {
   const theme = useTheme();
   const ui = useUiTheme();
   const style = () => statusStyles[props.file.status];
-  const counts = () => `+${props.file.additions} -${props.file.deletions}`;
-  const path = () => clipPath(props.file.path, Math.max(1, props.width - 5 - stringCells(counts())));
+  const added = () => `+${props.file.additions}`.padStart(props.addWidth ?? 0);
+  const removed = () => `-${props.file.deletions}`.padStart(props.delWidth ?? 0);
+  const countsWidth = () => stringCells(added()) + 1 + stringCells(removed());
+  const path = () => clipPath(props.file.path, Math.max(1, props.width - 5 - countsWidth()));
   const slash = () => path().lastIndexOf('/') + 1;
-  const padding = () => ' '.repeat(Math.max(1, props.width - 4 - stringCells(path()) - stringCells(counts())));
+  const padding = () => ' '.repeat(Math.max(1, props.width - 4 - stringCells(path()) - countsWidth()));
   const inverseRow = () => props.selected && (!theme.colors || theme.engine.colorCapability === '16');
   return (
     <Text
@@ -38,8 +46,8 @@ export function DiffFileRow(props: {file: WorkspaceDiffFile; width: number; sele
         {path().slice(slash())}
       </Text>
       {padding()}
-      <Text color={theme.color('diffAdded')}>+{props.file.additions}</Text>{' '}
-      <Text color={theme.color('diffRemoved')}>-{props.file.deletions}</Text>
+      <Text color={theme.color('diffAdded')}>{added()}</Text>{' '}
+      <Text color={theme.color('diffRemoved')}>{removed()}</Text>
     </Text>
   );
 }
@@ -72,6 +80,15 @@ export function DiffFileList(input: {
     );
   }, 0);
   const below = () => Math.max(0, props.files.length - start() - props.rows);
+  const countWidths = createMemo(() => {
+    let add = 2;
+    let del = 2;
+    for (const file of props.files) {
+      add = Math.max(add, `+${file.additions}`.length);
+      del = Math.max(del, `-${file.deletions}`.length);
+    }
+    return {add, del};
+  });
   const ref = useMouseTarget(
     event => {
       if ('direction' in event) props.onMove(event.direction * 3);
@@ -88,7 +105,13 @@ export function DiffFileList(input: {
       ) : null}
       {props.files.slice(start(), start() + props.rows).map((file, at) => (
         <MouseRow isActive={props.isActive} onHighlight={() => props.onSelect(start() + at)}>
-          <DiffFileRow file={file} width={props.width} selected={start() + at === props.selected} />
+          <DiffFileRow
+            file={file}
+            width={props.width}
+            selected={start() + at === props.selected}
+            addWidth={countWidths().add}
+            delWidth={countWidths().del}
+          />
         </MouseRow>
       ))}
       {props.group?.count ? (

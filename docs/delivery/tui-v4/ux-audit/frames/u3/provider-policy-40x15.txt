@@ -1,0 +1,15 @@
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+✕ Policy blocked this request.
+  Use /model to choose an allowed model.
+  Request failed [POLICY].
+
+────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · / commands
+  manual mode on · sample-model · ? help

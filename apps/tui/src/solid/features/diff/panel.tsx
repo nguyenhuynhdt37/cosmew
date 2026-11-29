@@ -6,11 +6,12 @@ import {useKeybindings} from '../../contexts/keymap';
 import {useBindingLabel} from '../../contexts/keymap';
 import {useMouseTarget} from './mouse';
 import {MouseRow} from './mouse';
-import {DiffView, TextLine} from '../../ui';
+import {DiffView, KeyHint, SectionHeader, TextLine} from '../../ui';
 import {graphemes, safeText, stringCells} from '../../ui/text-line';
 import {DiffFileList, useDiffFiles} from './file-list';
-import {diffLanguage, workspaceViewRows} from './logic';
+import {diffFileStatusStyles, diffLanguage, workspaceViewRows} from './logic';
 import {useUiTheme} from '../../ui/ui-theme';
+import {useTheme} from '../../contexts/theme';
 
 export {
   DIFF_PANEL_MIN_COLUMNS,
@@ -18,9 +19,10 @@ export {
   DIFF_PANEL_RESIZE_MESSAGE,
   DIFF_BASE_UNSUPPORTED,
   DIFF_BASE_LABELS,
+  DIFF_FILE_STATUS_LABELS,
   diffPanelLayout,
 } from './logic';
-import {DIFF_PANEL_WIDTH, DIFF_BASE_UNSUPPORTED, DIFF_BASE_LABELS} from './logic';
+import {DIFF_PANEL_WIDTH, DIFF_BASE_UNSUPPORTED, DIFF_BASE_LABELS, DIFF_FILE_STATUS_LABELS} from './logic';
 
 export interface DiffSidePanelProps {
   report: WorkspaceDiffReport;
@@ -38,6 +40,7 @@ export interface DiffSidePanelProps {
 /** Read-only current workspace pane. It never presents staged/unstaged layers as comparison bases. */
 export function DiffSidePanel(input: DiffSidePanelProps) {
   const props = mergeProps({width: DIFF_PANEL_WIDTH, height: 30, isActive: true, focused: false}, input);
+  const {color} = useTheme();
   const ui = useUiTheme();
   const inner = () => Math.max(1, props.width - 2);
   const rows = () => Math.max(1, props.height);
@@ -154,6 +157,8 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     () => props.isActive,
   );
   const focusKey = useBindingLabel('DiffPanel', 'diff:focus');
+  const scrollUpKey = useBindingLabel('DiffPanel', 'diff:scrollUp');
+  const scrollDownKey = useBindingLabel('DiffPanel', 'diff:scrollDown');
   const fileKey = useBindingLabel('DiffDialog', 'diff:nextFile');
   const openKey = useBindingLabel('DiffDialog', 'diff:open');
   const backKey = useBindingLabel('DiffDialog', 'diff:back');
@@ -175,17 +180,28 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     if (available > 0) clipped += '…';
     return clipped + ' '.repeat(Math.max(1, inner() - stringCells(clipped) - stringCells(right))) + right;
   };
+  const fileStatus = () => (file() ? DIFF_FILE_STATUS_LABELS[file()!.status] : '');
+  const fileStatusToken = () => (file() ? diffFileStatusStyles[file()!.status].token : 'foregroundMuted');
+  const fileHeaderLeft = () => {
+    const label = `${files().length ? selected() + 1 : 0}/${files().length} ${file()?.path ?? 'Workspace diff'}`;
+    const right = fileStatus();
+    if (!right) return safeText(label).replace(/\n/g, ' ');
+    return pair(label, right).slice(0, -right.length);
+  };
   return (
     <Box width={props.width} height={rows()} flexShrink={0} backgroundColor={ui.color('panel')} overflow="hidden">
       <Box width={1} flexDirection="column" flexShrink={0}>
         <Text>{Array(rows()).fill('│').join('\n')}</Text>
       </Box>
       <Box width={inner()} flexDirection="column" flexShrink={0}>
-        <Box justifyContent="flex-end" width={inner()} flexShrink={0}>
-          <MouseRow isActive={props.isActive} onHighlight={props.onClose}>
-            <Text color={ui.color('dim')}>✕</Text>
-          </MouseRow>
-        </Box>
+        <SectionHeader
+          title={props.focused ? 'Diff · Focused' : 'Diff'}
+          extra={
+            <MouseRow isActive={props.isActive} onHighlight={props.onClose}>
+              <Text color={ui.color('dim')}>✕</Text>
+            </MouseRow>
+          }
+        />
         <MouseRow isActive={props.isActive} onHighlight={() => changeBase()}>
           <TextLine width={inner()} wrap="truncate-end">
             {pair(
@@ -216,12 +232,10 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
         ) : null}
         <Text> </Text>
         <Text color={ui.color('dim')}>{'─'.repeat(inner())}</Text>
-        <TextLine width={inner()} wrap="truncate-end">
-          {pair(
-            `${files().length ? selected() + 1 : 0}/${files().length} ${file()?.path ?? 'Workspace diff'}`,
-            '[ ask ]',
-          )}
-        </TextLine>
+        <Text wrap="truncate-end">
+          <Text bold>{fileHeaderLeft()}</Text>
+          {fileStatus() ? <Text color={color(fileStatusToken())}>{fileStatus()}</Text> : null}
+        </Text>
         <Text color={ui.color('dim')}>{'─'.repeat(inner())}</Text>
         <Box
           flexDirection="column"
@@ -264,16 +278,23 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
             {baseNotice()!}
           </TextLine>
         ) : null}
-        <TextLine width={inner()} color={ui.color('dim')} wrap="truncate-end">
-          {props.focused
-            ? `${fileKey()} ${expanded() ? 'scroll' : 'files'} · ${openKey()} ${expanded() ? 'list' : 'open'} · ${expanded() ? backKey() : blurKey()} ${expanded() ? 'back' : 'prompt'}`
-            : `${focusKey()} focus · ↓/j files · PgDn`}
-        </TextLine>
-        <TextLine
-          width={inner()}
-          color={ui.color('dim')}
-          wrap="truncate-end"
-        >{`${sourceKey()} source · ${pageKey()} scroll`}</TextLine>
+        <Box width={inner()} overflow="hidden" flexShrink={0}>
+          {props.focused ? (
+            <KeyHint
+              keys={fileKey()}
+              label={`${expanded() ? 'scroll' : 'files'} · ${openKey()} ${expanded() ? 'list' : 'open'} · ${expanded() ? backKey() : blurKey()} ${expanded() ? 'back' : 'prompt'}`}
+            />
+          ) : (
+            <KeyHint keys={focusKey()} label={`focus · ${sourceKey()} source`} />
+          )}
+        </Box>
+        <Box width={inner()} overflow="hidden" flexShrink={0}>
+          {props.focused ? (
+            <KeyHint keys={sourceKey()} label={`source · ${pageKey()} scroll`} />
+          ) : (
+            <KeyHint keys={`${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]}`} label="files" />
+          )}
+        </Box>
       </Box>
     </Box>
   );

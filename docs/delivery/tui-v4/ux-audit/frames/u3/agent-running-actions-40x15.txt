@@ -1,0 +1,15 @@
+
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agent · child-1
+    child-1 [explore] Inspect
+  rendering · running · bg · 1 tools ·
+   0 tokens · 5s
+  ❯ View transcript
+    Stop agent
+    Back to agents
+  ↑/↓ move · Enter select · Esc close

@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ NO SANDBOX · Full user permissions
+ git status
+ Cwd: /fixture
+ Reason: sandbox.excludedCommands
+ Matches sandbox.excludedCommands.
+   1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+ ❯ 3. No
+ Esc to cancel · Tab to amend

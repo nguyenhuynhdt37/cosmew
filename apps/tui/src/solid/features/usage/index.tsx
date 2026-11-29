@@ -6,6 +6,7 @@ import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {Box, SectionHeader, Text, useUiTheme} from '../../ui';
+import {textRoles} from '../../ui/design';
 import {SettingsDialog} from '../settings';
 import {
   CONTEXT_GLYPH,
@@ -114,13 +115,24 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
     kind === 'free' || kind === 'buffer' ? muted() : kind === 'instructions' ? theme.color('info') : ui.color('rule');
 
   const terminal = useTerminalSize();
-  const narrow = () => (props.width ?? terminal().columns) < 76;
-  const limit = () => (props.block.limitTokens ? `${contextTokens(props.block.limitTokens)} tokens` : 'Not reported');
+  const width = () => props.width ?? terminal().columns;
+  const narrow = () => width() < 76;
+  const compactLegend = () => width() < 92;
   const used = () =>
     props.block.categories
       .filter(item => item.kind === 'messages' || item.kind === 'instructions')
       .reduce((sum, item) => sum + item.tokens, 0);
-  const labels = {
+  const usedPercent = () =>
+    props.block.limitTokens ? Math.round((used() / props.block.limitTokens) * 1000) / 10 : null;
+  const summaryLine = () => {
+    const usedText = `Used ~${contextTokens(used())}`;
+    if (!props.block.limitTokens) {
+      return narrow() ? `${usedText} · Window: not reported` : `Context window: ${usedText} · Not reported`;
+    }
+    const ratio = `${usedText} / ${contextTokens(props.block.limitTokens)} tokens (${usedPercent()}%)`;
+    return narrow() ? ratio : `Context window: ${ratio}`;
+  };
+  const labels = () => ({
     instructions: 'Instructions',
     messages:
       props.block.categories.find(item => item.kind === 'messages')?.label === 'Messages'
@@ -128,21 +140,23 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
         : 'Messages / tools',
     free: 'Free space',
     buffer: 'Autocompact buffer',
-  };
+  });
   const sources = () =>
     `MCP: ${props.block.mcpNote.replace(/^└ (?:User )?/, '')} · ${props.block.agents} agents · ${props.block.skills} ${props.block.skills === 1 ? 'skill' : 'skills'}`;
   return (
-    <Box flexDirection="column" paddingLeft={narrow() ? 2 : 5} width={props.width}>
+    <Box flexDirection="column" paddingLeft={2} width={props.width}>
       <SectionHeader title="Context · estimated usage" />
-      <Text>{`Used ~${contextTokens(used())} · ${narrow() ? 'Window:' : 'Context window: '} ${limit()}`}</Text>
+      <Text bold={textRoles.subtitle.bold} color={theme.color(textRoles.body.token)} wrap="truncate-end">
+        {summaryLine()}
+      </Text>
       <Show
         when={!narrow()}
         fallback={
           <For each={props.block.categories}>
             {item => (
-              <Text
-                color={cellColor(item.kind)}
-              >{`${labels[item.kind]}: ${contextTokens(item.tokens)} (${item.percent}%)`}</Text>
+              <Text color={cellColor(item.kind)} wrap="truncate-end">
+                {`${CONTEXT_GLYPH[item.kind]} ${labels()[item.kind]}: ${contextTokens(item.tokens)} (${item.percent}%)`}
+              </Text>
             )}
           </For>
         }
@@ -158,16 +172,21 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
                 else acc.push({kind, text: glyph});
                 return acc;
               }, []);
+            const gap = () => (compactLegend() ? '  ' : '   ');
             return (
               <Text wrap="truncate-end">
                 <For each={runs()}>{run => <Text color={cellColor(run.kind)}>{run.text}</Text>}</For>
                 <Show when={side() === 'header'}>
-                  <Text>{'   Estimated usage by category'}</Text>
+                  <Text color={theme.color(textRoles.meta.token)}>{`${gap()}Estimated usage by category`}</Text>
                 </Show>
                 <Show when={side() && side() !== 'header' ? (side() as ContextBlock['categories'][number]) : undefined}>
-                  {item => (
-                    <Text>{`   ${CONTEXT_GLYPH[item().kind]} ${item().label}: ${contextTokens(item().tokens)} tokens (${item().percent}%)`}</Text>
-                  )}
+                  {item => {
+                    const name = compactLegend() ? labels()[item().kind] : item().label;
+                    const unit = compactLegend() ? '' : ' tokens';
+                    return (
+                      <Text>{`${gap()}${CONTEXT_GLYPH[item().kind]} ${name}: ${contextTokens(item().tokens)}${unit} (${item().percent}%)`}</Text>
+                    );
+                  }}
                 </Show>
               </Text>
             );

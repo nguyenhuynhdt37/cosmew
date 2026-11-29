@@ -1,0 +1,15 @@
+
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ /diff
+  ⎿  Diff needs 110 columns (resize).
+
+
+────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · / commands
+  manual mode on · sample-model · ? help

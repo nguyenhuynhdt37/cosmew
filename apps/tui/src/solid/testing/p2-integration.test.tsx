@@ -38,7 +38,7 @@ for (const width of [80, 109])
     const ui = await openSolid(client, {width});
     try {
       await ui.executeSlashCommand('/diff');
-      expect(ui.frame()).toContain('Resize your terminal to at least 110 columns');
+      expect(ui.frame()).toContain('Diff needs 110 columns');
       expect(ui.frame()).not.toContain('source: Current');
       await ui.type('draft after diff');
       expect(ui.frame()).toContain('draft after diff');

@@ -264,6 +264,130 @@ export interface ToolDisplay {
   status: 'running' | 'ok' | 'error' | 'denied' | 'stopped';
   lines: string[];
 }
+export interface ToolDetailSections {
+  /** Shown as a dedicated command block/line when expanded metadata or multiline command is present. */
+  command?: string;
+  cwd?: string;
+  exitLabel?: string;
+  exitError?: boolean;
+  duration?: string;
+  notes: string[];
+  outputHeading?: string;
+  outputLines: string[];
+}
+function formatToolDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+}
+function isShellEnvelopeLine(line: string): boolean {
+  return (
+    /^Exit code: -?\d+$/.test(line) ||
+    /^Running session: /.test(line) ||
+    /^Timed out /.test(line) ||
+    /^The original session hard deadline expired/.test(line) ||
+    /^Cancelled\b/.test(line) ||
+    /^Process (?:exited|ended|completion)/.test(line) ||
+    /^The sandbox likely denied /.test(line) ||
+    /^Wall time: /.test(line) ||
+    /^Leader exit: /.test(line) ||
+    /^Descendant termination: /.test(line) ||
+    /^Output capture: /.test(line)
+  );
+}
+/** Structured sections for expanded / Ctrl+O tool views without altering compact `toolDisplay` contracts. */
+export function toolDetailSections(
+  call: ToolCall,
+  result?: ToolResult,
+  live = false,
+  streamed = '',
+): ToolDetailSections {
+  const display = toolDisplay(call, result, live, true, streamed);
+  const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+  const shell = call.name === 'exec_command' || call.name === 'write_stdin';
+  if (!shell) {
+    const duration = typeof result?.durationMs === 'number' ? formatToolDuration(result.durationMs) : undefined;
+    return {
+      ...(duration ? {duration} : {}),
+      notes: [],
+      outputLines: display.lines,
+    };
+  }
+  const cmd = call.name === 'exec_command' && typeof input.cmd === 'string' ? input.cmd : undefined;
+  const rawCwd =
+    typeof input.workdir === 'string' && input.workdir.trim()
+      ? input.workdir.trim()
+      : typeof input.cwd === 'string' && input.cwd.trim()
+        ? input.cwd.trim()
+        : undefined;
+  const content = (result?.content ?? streamed).slice(0, 262144);
+  const raw = content ? content.replace(/\n$/, '').split('\n') : [];
+  const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
+  const head = marker > 0 ? raw.slice(0, marker) : [];
+  const envelope =
+    marker > 0 &&
+    head.every(isShellEnvelopeLine) &&
+    head.some(
+      line => line.startsWith('Wall time: ') || line.startsWith('Output capture: ') || line.startsWith('Exit code: '),
+    );
+  const outputLines = envelope ? raw.slice(marker + 1) : raw;
+  const exitMatch = head.find(line => /^Exit code: (-?\d+)$/.test(line));
+  const parsedExit = exitMatch ? Number(/^Exit code: (-?\d+)$/.exec(exitMatch)![1]) : undefined;
+  const exitCode = result?.exitCode !== undefined ? result.exitCode : parsedExit;
+  const wallLine = head.find(line => line.startsWith('Wall time: '));
+  const duration = wallLine
+    ? wallLine.slice('Wall time: '.length).trim()
+    : typeof result?.durationMs === 'number'
+      ? formatToolDuration(result.durationMs)
+      : undefined;
+  const notes = envelope
+    ? head.filter(
+        line =>
+          !line.startsWith('Exit code: ') &&
+          !line.startsWith('Wall time: ') &&
+          !line.startsWith('Leader exit: ') &&
+          !line.startsWith('Descendant termination: ') &&
+          !line.startsWith('Output capture: '),
+      )
+    : [];
+  let exitLabel: string | undefined;
+  let exitError = false;
+  if (result?.status === 'denied') {
+    exitLabel = result.code === 'APPROVAL_REVOKED' ? 'Needs a new approval' : 'Denied';
+    exitError = true;
+  } else if (exitCode === null) {
+    exitLabel = 'Exited by signal';
+    exitError = true;
+  } else if (typeof exitCode === 'number') {
+    exitLabel = `Exit ${exitCode}`;
+    exitError = exitCode !== 0;
+  } else if (result?.status === 'error') {
+    exitLabel = result.code ? `Error · ${result.code}` : 'Error';
+    exitError = true;
+  }
+  const hasMeta = Boolean(rawCwd || exitLabel || duration || notes.length || envelope);
+  const outputHeading =
+    envelope && raw[marker]
+      ? raw[marker]
+      : hasMeta && outputLines.length > 0
+        ? result?.truncated
+          ? 'Output (partial):'
+          : 'Output:'
+        : undefined;
+  return {
+    ...(cmd && (cmd.includes('\n') || hasMeta) ? {command: cmd} : {}),
+    ...(rawCwd ? {cwd: rawCwd} : {}),
+    ...(exitLabel ? {exitLabel, exitError} : {}),
+    ...(duration ? {duration} : {}),
+    notes,
+    ...(outputHeading ? {outputHeading} : {}),
+    outputLines:
+      result?.status === 'denied' && !outputLines.length
+        ? display.lines
+        : !outputLines.length && hasMeta
+          ? [display.status === 'running' ? 'Awaiting result…' : '(no output)']
+          : outputLines,
+  };
+}
 function firstLine(text: string): string {
   const [head = '', ...rest] = text.split('\n');
   return rest.length ? `${head}…` : head;

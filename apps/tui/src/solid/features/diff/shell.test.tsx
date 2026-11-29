@@ -38,7 +38,7 @@ test('/diff at 120 columns opens the side panel beside the default transcript an
     await view.press('/diff');
     await view.press('\r');
     expect(view.frame()).toContain('source: Uncommitted');
-    expect(view.frame()).toContain('[ ask ]');
+    expect(view.frame()).toContain('modified');
     expect(view.frame()).toContain('first.ts content');
     expect(view.frame()).toContain('Cosmew');
     expect(view.frame()).toContain('shift+tab permissions');

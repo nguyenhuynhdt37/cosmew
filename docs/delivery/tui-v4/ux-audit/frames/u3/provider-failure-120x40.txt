@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+✕ Provider rate limit reached.
+  Wait 3 s, then Up and Enter to retry.
+  Request failed [RATE_LIMIT].
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · ctrl+r history
+  ⏸ manual mode on · sample-model · ◐ default · Ctx [----------] ~0/100k (0%) · /effort · ? help

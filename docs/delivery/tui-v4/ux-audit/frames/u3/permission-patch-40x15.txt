@@ -1,0 +1,15 @@
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+────────────────────────────────────────
+ Edit file
+ src/parser.ts
+  1 -old limit
+  1 +new limit
+ Apply a verified patch
+ ❯ 1. Yes
+   2. Yes, auto-approve edits (session)
+   3. Yes, for this session
+   4. No
+ Esc to cancel · Tab to amend

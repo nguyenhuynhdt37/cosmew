@@ -1,0 +1,15 @@
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ Review the parser limit
+
+⏺ Checking parser limits…
+
+✻ Responding…
+────────────────────────────────────────
+❯ Type to queue
+────────────────────────────────────────
+  enter queue · ctrl+j new line
+Manual · sample-model · Esc to interrupt

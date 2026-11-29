@@ -1,0 +1,15 @@
+     … +6 lines (click for full output)
+     test-line-13
+     test-line-14
+     test-line-15
+     test-line-16
+     test-line-17
+     test-line-18
+
+                  10:00 AM sample-model
+⏺ Parser suite reported one failure.
+
+✻ Wove for 0s · done 10:00 AM
+
+────────────────────────────────────────
+  Detailed transcript · ctrl+o back

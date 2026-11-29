@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+ Step 4 of 4
+ /fixture
+ Trust enables workspace tools.
+ Tools can read, edit, and run files.
+ Trust grants no tool permissions.
+ Cosmew remembers workspace consent.
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel

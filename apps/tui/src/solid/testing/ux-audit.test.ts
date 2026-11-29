@@ -8,7 +8,7 @@ import {auditFixture, auditTheme, auditTime, editResult, jobFailed} from './ux-a
 import {ENTER, ESC, UP, openSolid, type SolidSession, type SolidSessionOptions} from './solid-session';
 import {waitForFrame} from './wait';
 
-const directory = join(import.meta.dir, '../../../../../docs/delivery/tui-v4/ux-audit/frames/u2');
+const directory = join(import.meta.dir, '../../../../../docs/delivery/tui-v4/ux-audit/frames/u3');
 const sizes = [
   [40, 15],
   [80, 24],
@@ -33,7 +33,12 @@ const panels = [
   ['memory', '/memory', 'parser-layout', ['Open memory folder', 'Esc']],
   ['skills', '/skills', '/review', ['Enabled', 'Filter skills…', 'Esc save and close']],
   ['usage', '/usage', 'Usage', ['No usage yet in this session.', 'Quota not reported', 'Esc to close']],
-  ['context', '/context', 'Context · estimated usage', ['Used ~0', '100k tokens', 'Free space', 'Autocompact buffer']],
+  [
+    'context',
+    '/context',
+    'Context · estimated usage',
+    ['Used ~0 / 100k tokens (0%)', 'Free space', '(85%)', 'Autocompact buffer', '(15%)'],
+  ],
   ['status', '/status', 'Workspace:', ['Permissions:', 'Sandbox:', 'OFF', 'Model:', 'sample-model', 'Esc to close']],
   ['diff', '/diff', 'source: Uncommitted', []],
 ] as const;
@@ -424,9 +429,71 @@ for (const [width, rows] of sizes) {
           live.resolve();
         }
         await ui.idle();
-        await capture(ui, 'turn-finished', 'Parser limit updated.');
+        const finished = await capture(ui, 'turn-finished', 'Parser limit updated.');
+        expect(finished).not.toContain('Update(src/parser.ts) (click or ctrl+o to expand)');
         await ui.handleKey('Ctrl+O');
-        await capture(ui, 'transcript-detailed', 'Showing detailed transcript');
+        const detailed = await capture(
+          ui,
+          'transcript-detailed',
+          width === 40 ? 'Detailed transcript · ctrl+o back' : 'Showing detailed transcript',
+        );
+        expect(detailed).toContain('ctrl+o');
+        expect(detailed).not.toContain('…verbose');
+      }, fixture);
+    } finally {
+      fixedClock.mockRestore();
+    }
+  });
+
+  test(`UX audit detailed shell tool sections at ${dimensions}`, async () => {
+    const shellOutput = Array.from({length: 18}, (_, i) => `test-line-${i + 1}`).join('\n');
+    const fixture = auditFixture({
+      async *sendTurn(): AsyncIterable<ModelEvent> {
+        yield {
+          type: 'toolCallComplete',
+          call: {id: 'run-tests', name: 'exec_command', input: {cmd: 'bun test apps/tui', workdir: 'apps/tui'}},
+        };
+        yield {
+          type: 'toolResult',
+          result: {
+            callId: 'run-tests',
+            name: 'exec_command',
+            status: 'ok',
+            exitCode: 2,
+            content: `Exit code: 2\nWall time: 0.14 s\nOutput:\n${shellOutput}`,
+          },
+        };
+        yield {type: 'textDelta', text: 'Parser suite reported one failure.'};
+        yield {type: 'completed', finishReason: 'stop', usage};
+      },
+    });
+    const fixedClock = spyOn(Date, 'now').mockReturnValue(Date.parse(auditTime));
+    try {
+      await withShell(async ui => {
+        await ui.submit('Run the parser test suite');
+        await ui.idle();
+        await ui.handleKey('Ctrl+O');
+        const detailed = await capture(
+          ui,
+          'transcript-detailed-bash',
+          width === 40 ? 'Detailed transcript · ctrl+o back' : 'Showing detailed transcript',
+        );
+        expect(detailed).toContain('… +6 lines');
+        expect(detailed).toContain('test-line-18');
+        if (width >= 80) {
+          expect(detailed).toContain('Cwd: apps/tui');
+          expect(detailed).toContain('Exit 2 · 0.14 s');
+          expect(detailed).toContain('Output:');
+        }
+        if (width === 120) {
+          expect(detailed).toContain('Command: bun test apps/tui');
+        } else {
+          await ui.press('\x1b[5~');
+          await ui.press('\x1b[5~');
+          expect(ui.frame()).toContain('Command: bun test apps/tui');
+          expect(ui.frame()).toContain('Cwd: apps/tui');
+          expect(ui.frame()).toContain('Exit 2 · 0.14 s');
+        }
       }, fixture);
     } finally {
       fixedClock.mockRestore();
@@ -634,8 +701,13 @@ for (const [width, rows] of sizes) {
       if (name === 'tasks' || name === 'agents') fixture.client.createSession();
       await withShell(async ui => {
         await ui.executeSlashCommand(command);
-        const view = await capture(ui, name, name === 'diff' && width < 110 ? 'Resize your terminal' : marker);
+        const view = await capture(ui, name, name === 'diff' && width < 110 ? 'Diff needs 110 columns' : marker);
         for (const required of markers) expect(view).toContain(required);
+        if (name === 'diff' && width >= 110) {
+          expect(view).toContain('modified');
+          expect(view).toContain('tab focus · ctrl+x b source');
+          expect(view).not.toContain('[ ask ]');
+        }
         if (name === 'tasks') {
           await ui.press(ENTER);
           await capture(ui, 'background-task', '3 parser tests passed.');

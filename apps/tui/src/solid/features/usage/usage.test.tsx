@@ -46,7 +46,21 @@ describe('ContextBlockView Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toMatchSnapshot();
+        const frame = normalize(solid.frame());
+        expect(frame).toMatchSnapshot();
+        const lines = frame.split('\n');
+        expect(lines[1]).toContain('Used ~0 / 100k tokens (0%)');
+        expect(frame).toContain('Free space: 85k');
+        expect(frame).toContain('(85%)');
+        expect(frame).toContain('Autocompact buffer: 15k');
+        expect(frame).toContain('(15%)');
+        if (width === 40) {
+          expect(lines.length).toBeLessThanOrEqual(10);
+          expect(frame).not.toContain('⛶ ⛶ ⛶');
+        } else {
+          expect(frame).toContain('⛶ ⛶ ⛶');
+          expect(frame).toContain('Estimated usage by category');
+        }
       } finally {
         await solid.unmount();
       }

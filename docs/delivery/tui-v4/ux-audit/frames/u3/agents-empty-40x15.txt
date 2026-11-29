@@ -1,0 +1,15 @@
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ /resume
+  ⎿  Resume cancelled
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agents
+  No child agents in this session.
+  Ask Cosmew to delegate a task.
+    Actions
+  ❯ Refresh
+    Types
+    explore
+  ↑/↓ move · Enter select · Esc close

@@ -64,7 +64,7 @@ test('pane renders reference structure, SDK rows, modified keys and truthful uns
   await settle();
   const frame = view.frame()!;
   expect(frame).toContain('source: Current');
-  expect(frame).toContain('[ ask ]');
+  expect(frame).toContain('modified');
   expect(frame).toContain('7 -hello');
   expect(frame).toContain('12 +HELLO');
   expect(frame).not.toContain('\x1b[');
@@ -318,3 +318,76 @@ test('identical capability failures appear once in the panel and never in transc
   expect(notices).toBe(0);
   expect(view.frame()).toContain('source: Uncommitted');
 });
+
+for (const width of [40, 80, 120]) {
+  test(`U3 diff dialog aligns status letters, +/- counts and bold hunk headers at ${width} columns`, async () => {
+    const {Diff} = await import('./index');
+    const {ThemeEngine} = await import('../../../theme/theme');
+    const {TextAttributes} = await import('@opentui/core');
+    const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+    await theme.setTheme('dark');
+    const aligned: WorkspaceDiffReport = {
+      workspace: '/w',
+      gitAvailable: true,
+      state: 'ready',
+      totalAdditions: 123,
+      totalDeletions: 20,
+      files: [
+        {
+          path: 'src/a.ts',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          lines: [
+            {type: 'hunk', oldLine: null, newLine: null, content: '@@ -1,2 +1,2 @@ function a()'},
+            {type: 'del', oldLine: 1, newLine: null, content: 'old'},
+            {type: 'add', oldLine: null, newLine: 1, content: 'new'},
+          ],
+        },
+        {
+          path: 'src/b.ts',
+          status: 'added',
+          additions: 120,
+          deletions: 4,
+          lines: [{type: 'add', oldLine: null, newLine: 1, content: 'added'}],
+        },
+        {
+          path: 'src/c.ts',
+          status: 'deleted',
+          additions: 2,
+          deletions: 15,
+          lines: [{type: 'del', oldLine: 1, newLine: null, content: 'removed'}],
+        },
+      ],
+    };
+    const {renderSolid} = await import('../../testing/render-solid');
+    const view = await renderSolid(() => <Diff report={aligned} width={width} maxLines={6} />, {
+      width,
+      rows: 20,
+      themeEngine: theme,
+    });
+    try {
+      const lines = view.frame().split('\n');
+      const rowA = lines.find(line => line.includes('src/a.ts'))!;
+      const rowB = lines.find(line => line.includes('src/b.ts'))!;
+      const rowC = lines.find(line => line.includes('src/c.ts'))!;
+      expect(rowA.indexOf('M')).toBe(2);
+      expect(rowB.indexOf('A')).toBe(2);
+      expect(rowC.indexOf('D')).toBe(2);
+      expect(rowA.lastIndexOf('-1') + 2).toBe(rowB.lastIndexOf('-4') + 2);
+      expect(rowA.lastIndexOf('-1') + 2).toBe(rowC.lastIndexOf('-15') + 3);
+      const minusColA = rowA.lastIndexOf('-1') - 1;
+      const minusColB = rowB.lastIndexOf('-4') - 1;
+      const minusColC = rowC.lastIndexOf('-15');
+      expect(minusColA).toBe(minusColB);
+      expect(minusColB).toBe(minusColC);
+      const hunkSpan = view
+        .captureSpans()
+        .lines.flatMap(line => line.spans)
+        .find(span => span.text.includes('@@ -1,2 +1,2 @@'));
+      expect(Boolean(hunkSpan && hunkSpan.attributes & TextAttributes.BOLD)).toBe(true);
+    } finally {
+      await view.unmount();
+    }
+  });
+}

@@ -28,18 +28,25 @@ import {
   Text,
   emphasizeDigits,
   formatElapsed,
+  graphemes,
   safeText,
   turnVerb,
   wrapRuns,
   stringCells,
 } from '../../ui';
+import {statusRoles, textRoles} from '../../ui/design';
 import {WindowedRows, rowWithin, ScrollCoordinates} from './windowed-rows';
 import {useUiTheme} from '../../ui/ui-theme';
 import {TodoItems, ContextBlockView} from './embedded';
-import {ToolDiff} from '../diff';
+import {NEW_FILE_PREVIEW_ROWS, ToolDiff, UPDATE_PREVIEW_ROWS} from '../diff';
 import {changeReceipt} from '../../../core/features/diff/logic';
 import {Notices} from '../notices';
-import {toolDisplay, transcriptParts, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
+import {
+  toolDetailSections,
+  toolDisplay,
+  transcriptParts,
+  type TranscriptItem as Item,
+} from '../../../core/features/transcript/logic';
 import {
   activityIds,
   liveTail,
@@ -155,16 +162,28 @@ function Emphasis({line, color}: {line: string; color?: string}) {
     </Text>
   );
 }
-/** A merged summary line: `  Ran 1 shell command · 1 failed`, dim, numbers bold. */
+/** A merged summary line: `  Ran 1 shell command · 1 failed`, dim, numbers bold, failures in error role. */
 function SummaryLine({text, width, focused, hint}: {text: string; width?: number; focused?: boolean; hint?: string}) {
+  const {color} = useTheme();
   const ui = useUiTheme();
+  const clean = safeText(text);
+  const split = /^(.*?)( · \d+ failed)$/.exec(clean);
+  const main = split ? split[1]! : clean;
+  const failed = split ? split[2]! : '';
   return (
     <Box width={width} minWidth={0}>
       <Text color={ui.color('dim')} wrap="wrap">
         {focused ? '› ' : '  '}
-        {emphasizeDigits(safeText(text)).map(part => (
+        {emphasizeDigits(main).map(part => (
           <Text bold={part.bold}>{part.text}</Text>
         ))}
+        {failed ? (
+          <Text color={color(statusRoles.error)}>
+            {emphasizeDigits(failed).map(part => (
+              <Text bold={part.bold}>{part.text}</Text>
+            ))}
+          </Text>
+        ) : null}
         {hint ? ` ${hint}` : ''}
       </Text>
     </Box>
@@ -182,6 +201,7 @@ interface ToolEntryProps {
   activityId: string;
   focusedId?: string;
   expandHint?: string;
+  interactive?: boolean;
   fullOutput?: boolean;
 }
 /** One tool, as `⏺ Name(argument)` with `  ⎿  ` result lines (Update/Write with their diff). */
@@ -202,14 +222,17 @@ function ToolEntry(props: ToolEntryProps) {
       activityId,
       focusedId,
       expandHint,
+      interactive,
       fullOutput,
     } = props;
 
     const display = toolDisplay(call, result, streaming, expanded, streamed);
+    const detail = expanded ? toolDetailSections(call, result, streaming, streamed) : undefined;
+    const bodyLines = detail ? detail.outputLines : display.lines;
     const outputId = `${activityId}:output`;
     const {head, tail, missing} = expanded
-      ? previewToolLines(display.lines, display.status === 'running')
-      : {head: display.lines, tail: [], missing: 0};
+      ? previewToolLines(bodyLines, display.status === 'running')
+      : {head: bodyLines, tail: [], missing: 0};
     const failed = display.status === 'error' || display.status === 'denied';
     const shell = call.name === 'exec_command' || call.name === 'write_stdin';
     const fileChange = isFileChangeTool(call.name);
@@ -227,7 +250,7 @@ function ToolEntry(props: ToolEntryProps) {
           {safeText(name)}
         </Text>
         {argument ? <Text color={shell ? ui.color('command') : ui.color('path')}>{safeText(argument)}</Text> : null}
-        {expandHint ? <Text dimColor> {expandHint}</Text> : null}
+        {expandHint ? <Text color={color(textRoles.hint.token)}> {expandHint}</Text> : null}
       </Text>
     );
     const paintLines = (lines: string[]) =>
@@ -236,14 +259,14 @@ function ToolEntry(props: ToolEntryProps) {
           line={safeText(line)}
           color={
             failed && (display.status === 'denied' || !shell || line.startsWith('Error:'))
-              ? color('error')
+              ? color(statusRoles.error)
               : plain
                 ? undefined
-                : color('foregroundMuted')
+                : color(textRoles.meta.token)
           }
         />
       ));
-    const command = call.name === 'exec_command' ? (call.input as {cmd?: unknown} | null)?.cmd : undefined;
+    const innerWidth = Math.max(1, width - 5);
     const diffLimit = 48;
     const longDiff =
       expanded &&
@@ -251,7 +274,7 @@ function ToolEntry(props: ToolEntryProps) {
       applied &&
       changeReceipt(result).changes.some(change => change.diff.split('\n', diffLimit + 1).length > diffLimit);
     const outputLabel = (
-      <Text dimColor>
+      <Text color={color(textRoles.hint.token)}>
         {focusedId === outputId ? '› ' : ''}
         {fullOutput
           ? '(click to hide full output)'
@@ -261,7 +284,7 @@ function ToolEntry(props: ToolEntryProps) {
       </Text>
     );
     const outputControl = navigation ? (
-      <ActivityRow id={outputId} itemId={itemId} width={Math.max(1, width - 5)}>
+      <ActivityRow id={outputId} itemId={itemId} width={innerWidth}>
         {outputLabel}
       </ActivityRow>
     ) : (
@@ -269,7 +292,7 @@ function ToolEntry(props: ToolEntryProps) {
     );
     return (
       <Box flexDirection="column" width={width} minWidth={0}>
-        {expandHint ? (
+        {expandHint || interactive ? (
           <ActivityRow id={activityId} itemId={itemId} width={width}>
             {title}
           </ActivityRow>
@@ -278,18 +301,55 @@ function ToolEntry(props: ToolEntryProps) {
         )}
         {pending ? null : (
           <ResultLine width={width}>
-            {expanded && typeof command === 'string' && command.includes('\n') ? (
-              <CodeBlock code={command} language="bash" label={false} width={Math.max(1, width - 5)} />
+            {detail?.command ? (
+              detail.command.includes('\n') ? (
+                <CodeBlock code={detail.command} language="bash" label={false} width={innerWidth} />
+              ) : (
+                <Text wrap="wrap">
+                  <Text color={color(textRoles.meta.token)}>Command: </Text>
+                  <Text color={ui.color('command')}>{safeText(detail.command)}</Text>
+                </Text>
+              )
+            ) : null}
+            {detail?.cwd ? (
+              <Text wrap="wrap">
+                <Text color={color(textRoles.meta.token)}>Cwd: </Text>
+                <Text color={ui.color('path')}>{safeText(detail.cwd)}</Text>
+              </Text>
+            ) : null}
+            {detail && (detail.exitLabel || detail.duration) ? (
+              <Text wrap="wrap">
+                {detail.exitLabel ? (
+                  <Text
+                    bold={detail.exitError}
+                    color={color(detail.exitError ? statusRoles.error : statusRoles.success)}
+                  >
+                    {safeText(detail.exitLabel)}
+                  </Text>
+                ) : null}
+                {detail.exitLabel && detail.duration ? <Text color={color(textRoles.meta.token)}> · </Text> : null}
+                {detail.duration ? <Text color={color(textRoles.meta.token)}>{safeText(detail.duration)}</Text> : null}
+              </Text>
+            ) : null}
+            {detail?.notes.map(note => (
+              <Text wrap="wrap" color={color(failed ? statusRoles.error : textRoles.meta.token)}>
+                {safeText(note)}
+              </Text>
+            ))}
+            {detail?.outputHeading ? (
+              <Text color={color(textRoles.meta.token)}>{safeText(detail.outputHeading)}</Text>
             ) : null}
             {call.name === 'update_plan' && result?.status === 'ok' ? (
-              <TodoItems items={todosFromInput(call.input)} width={Math.max(1, width - 5)} />
+              <TodoItems items={todosFromInput(call.input)} width={innerWidth} />
             ) : fullOutput ? (
               <>
                 {outputControl}
                 <WindowedOutput
-                  lines={display.lines}
-                  width={Math.max(1, width - 5)}
-                  color={color(failed ? 'error' : 'foregroundMuted')}
+                  lines={bodyLines}
+                  width={innerWidth}
+                  color={color(
+                    failed && (!shell || display.status === 'denied') ? statusRoles.error : textRoles.meta.token,
+                  )}
                 />
               </>
             ) : (
@@ -304,11 +364,11 @@ function ToolEntry(props: ToolEntryProps) {
                 result={result}
                 expanded={fullOutput}
                 maxLines={expanded ? diffLimit : undefined}
-                width={Math.max(1, width - 5)}
+                width={innerWidth}
               />
             ) : null}
             {result?.attachments?.map(attachment => (
-              <TextLine width={Math.max(1, width - 5)}>{`[${attachment.mime}] ${attachment.name}`}</TextLine>
+              <TextLine width={innerWidth}>{`[${attachment.mime}] ${attachment.name}`}</TextLine>
             ))}
           </ResultLine>
         )}
@@ -404,7 +464,9 @@ function TranscriptTools(props: {
     const {item, block} = source();
     const {width, detailed, expandedIds, focusedId, animate} = settings();
     const {calls, results} = itemPresentation(item);
-    const expansionHint = navigation?.expandHint;
+    const short = width < 60;
+    const expansionHint = short ? (navigation?.compactExpandHint ?? navigation?.expandHint) : navigation?.expandHint;
+    const collapseHint = short ? '(collapse)' : '(click to collapse)';
     const entries: {key: string; node: JSX.Element}[] = [];
     const toolId = (callId: string) => `${item.id}:tool:${callId}`;
     const segments = segmentTools(block.callIds, {
@@ -415,23 +477,30 @@ function TranscriptTools(props: {
     });
     const tool = (callId: string, expanded: boolean, standalone: boolean) => {
       const id = toolId(callId);
+      const call = calls.get(callId)!;
+      const result = results.get(callId);
+      const interactive = standalone && !!navigation && !detailed && !isUserShell(callId);
+      const fileChange = isFileChangeTool(call.name);
+      const applied = fileChange && (result?.status === 'ok' || result?.code === 'PARTIAL_APPLY');
+      const hasHiddenDiff =
+        applied &&
+        changeReceipt(result).changes.some(change => {
+          const previewLimit = change.action === 'add' ? NEW_FILE_PREVIEW_ROWS : UPDATE_PREVIEW_ROWS;
+          return change.diff.split('\n', previewLimit + 1).length > previewLimit;
+        });
+      const showHint = interactive && (expanded || focusedId === id || !applied || hasHiddenDiff);
       return (
         <ToolEntry
           itemId={item.id}
           activityId={id}
-          call={calls.get(callId)!}
-          result={results.get(callId)}
+          call={call}
+          result={result}
           streaming={!!item.streaming}
           streamed={item.toolOutput?.[callId]}
           expanded={expanded}
           fullOutput={expanded && expandedIds.has(`${id}:output`)}
-          expandHint={
-            standalone && navigation && !detailed && !isUserShell(callId)
-              ? expanded
-                ? '(click to collapse)'
-                : expansionHint
-              : undefined
-          }
+          interactive={interactive}
+          expandHint={showHint ? (expanded ? collapseHint : expansionHint) : undefined}
           focusedId={focusedId === id || focusedId === `${id}:output` ? focusedId : undefined}
           width={width}
           animate={animate}
@@ -447,7 +516,7 @@ function TranscriptTools(props: {
             text={segment.text}
             width={navigation ? undefined : width}
             focused={focusedId === id && !!navigation}
-            hint={open ? '(click to collapse)' : expansionHint}
+            hint={open ? collapseHint : expansionHint}
           />
         );
         entries.push({
@@ -511,8 +580,31 @@ export function TranscriptItem(props: TranscriptItemProps) {
   const liveRows = () => props.liveRows ?? Math.max(8, (terminal().rows || 24) - 12);
   const bodyWidth = () => Math.max(1, width() - 2);
   const formatTime = () => props.formatTime ?? formatClock;
-  const stamp = (block: {at?: number}) =>
-    [block.at !== undefined ? formatTime()(block.at) : '', item().model ?? props.model ?? ''].filter(Boolean).join(' ');
+  const stamp = (block: {at?: number}) => {
+    const time = block.at !== undefined ? safeText(formatTime()(block.at)) : '';
+    const model = safeText(item().model ?? props.model ?? '');
+    const full = [time, model].filter(Boolean).join(' ');
+    const maxWidth = Math.max(1, width() - 1);
+    if (!full || stringCells(full) <= maxWidth) return full;
+    if (time && model) {
+      const budget = maxWidth - stringCells(time) - 1;
+      if (budget >= 2) {
+        let clipped = '';
+        for (const {segment} of graphemes.segment(model)) {
+          if (stringCells(clipped + segment) > budget - 1) break;
+          clipped += segment;
+        }
+        return `${time} ${clipped}…`;
+      }
+      if (stringCells(time) <= maxWidth) return time;
+    }
+    let clipped = '';
+    for (const {segment} of graphemes.segment(full)) {
+      if (stringCells(clipped + segment) > maxWidth - 1) break;
+      clipped += segment;
+    }
+    return maxWidth > 1 ? `${clipped}…` : clipped;
+  };
   const entries = createMemo(() => {
     const current = item();
     countComputation?.('entries', current.id);
@@ -674,7 +766,9 @@ export function TranscriptItem(props: TranscriptItemProps) {
                   </Show>
                   <Show when={entry().kind === 'stamp'}>
                     <Box width={width()} justifyContent="flex-end" paddingRight={1}>
-                      <Text color={ui.color('dim')}>{safeText(stamp(block() as {at?: number}))}</Text>
+                      <Text color={color(textRoles.meta.token)} wrap="truncate-end">
+                        {stamp(block() as {at?: number})}
+                      </Text>
                     </Box>
                   </Show>
                   <Show when={entry().kind === 'text'}>
@@ -756,20 +850,38 @@ export function TranscriptItem(props: TranscriptItemProps) {
                     {error => {
                       const reported = createMemo(() => /^(.*)\n(Request failed \[[A-Z_]+\]\.)$/s.exec(error()));
                       const lines = () => reported()?.[1]?.split('\n') ?? [error()];
+                      const detailWidth = () => Math.max(1, width() - 2);
                       return (
-                        <>
-                          <TextLine width={width()} color={color('error')}>
-                            {lines()[0] ?? ''}
-                          </TextLine>
-                          <For each={lines().slice(1)}>{line => <TextLine width={width()}>{line}</TextLine>}</For>
+                        <Box flexDirection="column" width={width()} minWidth={0}>
+                          <Box width={width()} minWidth={0}>
+                            <Text bold color={color(statusRoles.error)}>
+                              {'✕ '}
+                            </Text>
+                            <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">
+                              <Text wrap="wrap" color={color(statusRoles.error)}>
+                                {safeText(lines()[0] ?? '')}
+                              </Text>
+                            </Box>
+                          </Box>
+                          <For each={lines().slice(1)}>
+                            {line => (
+                              <Box paddingLeft={Math.min(2, width())} minWidth={0}>
+                                <TextLine width={detailWidth()} color={color(textRoles.body.token)}>
+                                  {line}
+                                </TextLine>
+                              </Box>
+                            )}
+                          </For>
                           <Show when={reported()?.[2]}>
                             {code => (
-                              <TextLine width={width()} color={color('foregroundMuted')}>
-                                {code()}
-                              </TextLine>
+                              <Box paddingLeft={Math.min(2, width())} minWidth={0}>
+                                <TextLine width={detailWidth()} color={color(textRoles.meta.token)}>
+                                  {code()}
+                                </TextLine>
+                              </Box>
                             )}
                           </Show>
-                        </>
+                        </Box>
                       );
                     }}
                   </Show>

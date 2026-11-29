@@ -548,6 +548,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 get expandHint() {
                   return expandHint() === 'unbound' ? '(click to expand)' : `(click or ${expandHint()} to expand)`;
                 },
+                get compactExpandHint() {
+                  return expandHint() === 'unbound' ? '(click)' : `(${expandHint()})`;
+                },
               }}
             >
               {props.children ? (

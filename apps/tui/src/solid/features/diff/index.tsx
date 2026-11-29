@@ -10,9 +10,16 @@ import {MouseRow} from './mouse';
 import {useBindingLabel} from '../../contexts/keymap';
 import {useUiTheme} from '../../ui/ui-theme';
 import {useTheme} from '../../contexts/theme';
-import {DiffView, TextLine} from '../../ui';
+import {DiffView, KeyHint, Rule, SectionHeader, TextLine} from '../../ui';
 import {DiffFileList, useDiffFiles} from './file-list';
-import {changeReceipt, diffLanguage, workspaceUnifiedDiff, workspaceViewRows} from './logic';
+import {
+  DIFF_FILE_STATUS_LABELS,
+  changeReceipt,
+  diffFileStatusStyles,
+  diffLanguage,
+  workspaceUnifiedDiff,
+  workspaceViewRows,
+} from './logic';
 import {Truncate} from './truncate';
 export * from './logic';
 export * from './panel';
@@ -254,21 +261,32 @@ export function Diff(input: DiffProps) {
   const pageKeys = useBindingLabel('DiffDialog', 'diff:pageDown');
   const openKeys = useBindingLabel('DiffDialog', 'diff:open');
   const backKeys = useBindingLabel('DiffDialog', 'diff:back');
+  const dialogWidth = () => props.width ?? 80;
+  const additions = () => files().reduce((n, item) => n + item.additions, 0);
+  const deletions = () => files().reduce((n, item) => n + item.deletions, 0);
   return (
     <Box width={props.width} minWidth={0} flexDirection="column">
       <MouseRow isActive={props.isActive} onHighlight={() => goSource(1)}>
-        <Text color={color('foregroundMuted')}>
-          /diff · {layer()} · {files().length} files +{files().reduce((n, item) => n + item.additions, 0)} -
-          {files().reduce((n, item) => n + item.deletions, 0)}
-          {props.report.truncated ? ' · bounded' : ''}
-        </Text>
+        <Box width={dialogWidth()} flexDirection="column" minWidth={0}>
+          <SectionHeader
+            title={`/diff · ${layer()}`}
+            extra={
+              <Text color={color('foregroundMuted')} wrap="truncate-end">
+                {` ${files().length} files `}
+                <Text color={color('diffAdded')}>{`+${additions()}`}</Text>{' '}
+                <Text color={color('diffRemoved')}>{`-${deletions()}`}</Text>
+                {props.report.truncated ? ' · bounded' : ''}
+              </Text>
+            }
+          />
+        </Box>
       </MouseRow>
       {!expanded() ? (
         <DiffFileList
           group={{...group(), onToggle: toggleGroup}}
           files={files()}
           selected={selected()}
-          width={props.width ?? 80}
+          width={dialogWidth()}
           isActive={props.isActive}
           onMove={goFile}
           onSelect={at => {
@@ -279,13 +297,21 @@ export function Diff(input: DiffProps) {
       ) : null}
       {file() ? (
         <>
-          <TextLine
-            width={props.width}
-          >{`${selected() + 1}/${files().length} ${file()!.path}${file()!.oldPath ? ` ← ${file()!.oldPath}` : ''} · ${file()!.layer ?? file()!.status}${file()!.binary ? ' · binary' : ''}${file()!.truncated ? ' · bounded' : ''}`}</TextLine>
+          <Rule width={dialogWidth()} />
+          <Text wrap="truncate-end">
+            <Text bold>{`${selected() + 1}/${files().length} ${file()!.path}`}</Text>
+            {file()!.oldPath ? <Text color={color('foregroundMuted')}>{` ← ${file()!.oldPath}`}</Text> : null}
+            <Text color={color(diffFileStatusStyles[file()!.status].token)}>
+              {` · ${DIFF_FILE_STATUS_LABELS[file()!.status]}`}
+            </Text>
+            {file()!.layer ? <Text color={color('foregroundMuted')}>{` · ${file()!.layer}`}</Text> : null}
+            {file()!.binary ? <Text color={color('foregroundMuted')}> · binary</Text> : null}
+            {file()!.truncated ? <Text color={color('foregroundMuted')}> · bounded</Text> : null}
+          </Text>
           <Box ref={mouse} flexDirection="column">
             <DiffView
               lines={diffRows()}
-              width={props.width ?? 80}
+              width={dialogWidth()}
               offset={offset()}
               viewportRows={props.maxLines}
               onRowCount={setPhysicalRows}
@@ -303,9 +329,12 @@ export function Diff(input: DiffProps) {
               : `Workspace diff unavailable (${props.report.state ?? 'unknown'})`)}
         </TextLine>
       )}
-      <Text dimColor>
-        {`${fileKeys()} ${expanded() ? 'scroll' : 'files'} · ${sourceKeys()} source · ${openKeys()} open · ${backKeys()} back · ${pageKeys()} scroll`}
-      </Text>
+      <Box width={props.width} overflow="hidden" flexShrink={0}>
+        <KeyHint
+          keys={fileKeys()}
+          label={`${expanded() ? 'scroll' : 'files'} · ${sourceKeys()} source · ${openKeys()} open · ${backKeys()} back · ${pageKeys()} scroll`}
+        />
+      </Box>
     </Box>
   );
 }

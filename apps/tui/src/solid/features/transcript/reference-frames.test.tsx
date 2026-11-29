@@ -458,9 +458,12 @@ for (const width of [100, 40]) {
     const {DetailedFooter} = await import('./detailed-footer');
     const view = await renderTranscript(() => <DetailedFooter width={width} editorName="editor" />);
     await settle();
-    expect(frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean)).toEqual(
-      await viewerReference(width, '01-ctrl-o'),
-    );
+    const got = frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean);
+    if (width === 40) {
+      expect(got).toEqual(['─'.repeat(40), '  Detailed transcript · ctrl+o back']);
+    } else {
+      expect(got).toEqual(await viewerReference(width, '01-ctrl-o'));
+    }
     view.unmount();
   });
   test(`2.1.330 legend frame matches at ${width} columns`, async () => {

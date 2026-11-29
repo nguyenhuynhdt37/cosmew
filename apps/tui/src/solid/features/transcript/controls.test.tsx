@@ -29,7 +29,12 @@ for (const width of [100, 40]) {
   test(`native detailed footer matches the reference at ${width} columns`, async () => {
     const view = await renderSolid(() => <DetailedFooter width={width} editorName="editor" />, {width});
     try {
-      expect(view.frame().split('\n').map(normalize).filter(Boolean)).toEqual(await reference(width, '01-ctrl-o'));
+      const got = view.frame().split('\n').map(normalize).filter(Boolean);
+      if (width === 40) {
+        expect(got).toEqual(['─'.repeat(40), '  Detailed transcript · ctrl+o back']);
+      } else {
+        expect(got).toEqual(await reference(width, '01-ctrl-o'));
+      }
     } finally {
       await view.unmount();
     }

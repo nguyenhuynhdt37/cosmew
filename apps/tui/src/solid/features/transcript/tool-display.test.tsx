@@ -5,8 +5,11 @@ import {renderTranscript, settle} from './test-render';
 import {cleanupTranscript} from './test-render';
 afterEach(cleanupTranscript);
 import {Spinner, SPINNER_FRAMES, FUTRYN_VERBS, spinnerTokens} from '../../ui/spinner';
-import {toolDisplay, reduceTranscript} from '../../../core/features/transcript/logic';
-import {TranscriptItem} from './index';
+import {toolDetailSections, toolDisplay, reduceTranscript} from '../../../core/features/transcript/logic';
+import {Transcript, TranscriptItem} from './index';
+import {ThemeEngine} from '../../../theme/theme';
+import {renderSolid} from '../../testing/render-solid';
+import {RGBA} from '@opentui/core';
 
 const result = (name: string, content: string): ToolResult => ({callId: 'x', name, status: 'ok', content});
 const call = (name: string, input: unknown): ToolCall => ({id: 'x', name, input});
@@ -165,3 +168,166 @@ test('system-revoked approvals are distinguished from user denial in tool output
   expect(display.lines.join('\n')).toContain('No changes were made');
   expect(toolDisplay(c, {...r, code: 'DENIED'}).lines[0]).toBe('Write denied');
 });
+
+test('toolDetailSections extracts command, cwd, exit code, duration and output from shell envelopes', () => {
+  const cmdCall = call('exec_command', {cmd: 'bun test apps/tui', workdir: 'apps/tui'});
+  const ok = toolDetailSections(
+    cmdCall,
+    {
+      callId: 'x',
+      name: 'exec_command',
+      status: 'ok',
+      exitCode: 0,
+      content:
+        'Exit code: 0\nWall time: 0.14 s\nLeader exit: exited.\nOutput capture: confirmed.\nOutput:\npass 1\npass 2',
+    },
+    false,
+  );
+  expect(ok).toEqual({
+    command: 'bun test apps/tui',
+    cwd: 'apps/tui',
+    exitLabel: 'Exit 0',
+    exitError: false,
+    duration: '0.14 s',
+    notes: [],
+    outputHeading: 'Output:',
+    outputLines: ['pass 1', 'pass 2'],
+  });
+  const failed = toolDetailSections(
+    cmdCall,
+    {
+      callId: 'x',
+      name: 'exec_command',
+      status: 'ok',
+      exitCode: 2,
+      durationMs: 320,
+      content: 'assertion failed\nexpected 1',
+    },
+    false,
+  );
+  expect(failed).toMatchObject({
+    command: 'bun test apps/tui',
+    cwd: 'apps/tui',
+    exitLabel: 'Exit 2',
+    exitError: true,
+    duration: '320ms',
+    outputHeading: 'Output:',
+    outputLines: ['assertion failed', 'expected 1'],
+  });
+});
+
+for (const [width, rows] of [
+  [40, 15],
+  [80, 24],
+  [120, 40],
+] as const) {
+  test(`U3 Ctrl+O detailed view shows structured shell sections and aligned timestamps at ${width}x${rows}`, async () => {
+    const bash = call('exec_command', {cmd: 'bun test apps/tui', workdir: 'apps/tui'});
+    const output = Array.from({length: 18}, (_, i) => `row-${i + 1}`).join('\n');
+    const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+    await theme.setTheme('dark');
+    const view = await renderSolid(
+      () => (
+        <Transcript
+          bounded
+          detailed
+          width={width}
+          animate={false}
+          showSpinner={false}
+          formatTime={() => '10:00 AM'}
+          items={[
+            {
+              id: 'turn-1',
+              role: 'assistant',
+              content: 'Check failed.',
+              model: 'very-long-model-identifier-for-alignment-check',
+              toolCalls: [bash],
+              toolResults: [
+                {
+                  callId: bash.id,
+                  name: bash.name,
+                  status: 'ok',
+                  exitCode: 2,
+                  content: `Exit code: 2\nWall time: 0.14 s\nOutput:\n${output}`,
+                },
+              ],
+              parts: [
+                {kind: 'tools', callIds: [bash.id]},
+                {kind: 'text', text: 'Check failed.', at: 1},
+              ],
+            },
+          ]}
+        />
+      ),
+      {width, rows: Math.max(rows, 28), themeEngine: theme},
+    );
+    try {
+      const frame = view.frame();
+      expect(frame).toContain('Command: bun test apps/tui');
+      expect(frame).toContain('Cwd: apps/tui');
+      expect(frame).toContain('Exit 2 · 0.14 s');
+      expect(frame).toContain('Output:');
+      expect(frame).toContain('row-1');
+      expect(frame).toContain('… +6 lines');
+      expect(frame).toContain('row-18');
+      const stampLine = frame.split('\n').find(line => line.includes('10:00 AM'))!;
+      expect(stampLine).toBeDefined();
+      expect(Bun.stringWidth(stampLine.trimEnd())).toBe(width - 1);
+      const exitSpan = view
+        .captureSpans()
+        .lines.flatMap(line => line.spans)
+        .find(span => span.text.includes('Exit 2'));
+      expect(exitSpan?.fg.equals(RGBA.fromHex(theme.getActiveTokens().error))).toBe(true);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test(`U3 transcript hierarchy styles turn and summary errors with the error role at ${width}x${rows}`, async () => {
+    const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+    await theme.setTheme('dark');
+    const failedCall = call('exec_command', {cmd: 'false'});
+    const view = await renderSolid(
+      () => (
+        <Transcript
+          bounded
+          width={width}
+          animate={false}
+          showSpinner={false}
+          formatTime={() => '10:00 AM'}
+          items={[
+            {id: 'u', role: 'user', content: 'Run check'},
+            {
+              id: 'a',
+              role: 'assistant',
+              content: 'Partial note.',
+              toolCalls: [failedCall],
+              toolResults: [{callId: failedCall.id, name: failedCall.name, status: 'ok', exitCode: 1, content: ''}],
+              parts: [
+                {kind: 'tools', callIds: [failedCall.id]},
+                {kind: 'text', text: 'Partial note.'},
+              ],
+              errorText:
+                'Provider rate limit reached.\nWait 3 s, then Up and Enter to retry.\nRequest failed [RATE_LIMIT].',
+            },
+          ]}
+        />
+      ),
+      {width, rows: Math.max(rows, 20), themeEngine: theme},
+    );
+    try {
+      const frame = view.frame();
+      expect(frame).toContain('❯ Run check');
+      expect(frame).toContain('Ran 1 shell command · 1 failed');
+      expect(frame).toContain('✕ Provider rate limit reached.');
+      expect(frame).toContain('Request failed [RATE_LIMIT].');
+      const spans = view.captureSpans().lines.flatMap(line => line.spans);
+      const errColor = RGBA.fromHex(theme.getActiveTokens().error);
+      expect(spans.some(span => span.text.includes('failed') && span.fg.equals(errColor))).toBe(true);
+      expect(spans.some(span => span.text.includes('✕') && span.fg.equals(errColor))).toBe(true);
+      expect(spans.some(span => span.text.includes('Provider rate') && span.fg.equals(errColor))).toBe(true);
+    } finally {
+      await view.unmount();
+    }
+  });
+}

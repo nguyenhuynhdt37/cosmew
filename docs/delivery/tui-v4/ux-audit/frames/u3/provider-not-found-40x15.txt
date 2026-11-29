@@ -1,0 +1,15 @@
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+✕ Provider or model was not found.
+  Use /model to pick another model.
+  Request failed [NOT_FOUND].
+
+────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · / commands
+  manual mode on · sample-model · ? help

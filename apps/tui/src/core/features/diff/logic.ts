@@ -131,9 +131,16 @@ export function workspaceViewRows(file: WorkspaceDiffFile): DiffLine[] {
 
 export const DIFF_PANEL_MIN_COLUMNS = 110;
 export const DIFF_PANEL_WIDTH = 54;
-export const DIFF_PANEL_RESIZE_MESSAGE = 'Resize your terminal to at least 110 columns to show the diff panel';
+export const DIFF_PANEL_RESIZE_MESSAGE = 'Diff needs 110 columns (resize).';
 export const DIFF_BASE_UNSUPPORTED = 'Comparison bases unavailable: this host does not expose diff base capabilities.';
 export const DIFF_BASE_LABELS = {session: 'Current', uncommitted: 'Uncommitted', branch: 'Branch'} as const;
+export const DIFF_FILE_STATUS_LABELS = {
+  added: 'added',
+  deleted: 'deleted',
+  modified: 'modified',
+  renamed: 'renamed',
+  untracked: 'untracked',
+} as const;
 /** Includes the vertical separator and one trailing cell: the reference body is 52 cells at 120 columns. */
 export function diffPanelLayout(columns: number, open: boolean) {
   const visible = open && columns >= DIFF_PANEL_MIN_COLUMNS;

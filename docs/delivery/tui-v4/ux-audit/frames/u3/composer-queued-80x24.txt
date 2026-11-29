@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Review the parser limit
+
+⏺ Checking parser limits…
+
+ℹ Steering accepted.
+
+
+
+
+
+  Queued · 1                                              ctrl+x ctrl+s send now
+  ❯ Also check the boundary condition
+✻ Working…                                       · Tip: Type @ to mention a file
+────────────────────────────────────────────────────────────────────────────────
+❯ ↑ edit queued messages
+────────────────────────────────────────────────────────────────────────────────
+  enter queue · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on · sample-model · ◐ default · Ctx ~0/100k · Esc to interrupt

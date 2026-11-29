@@ -1,0 +1,24 @@
+     Cwd: apps/tui
+     Exit 2 · 0.14 s
+     Output:
+     test-line-1
+     test-line-2
+     test-line-3
+     test-line-4
+     test-line-5
+     test-line-6
+     … +6 lines (click for full output)
+     test-line-13
+     test-line-14
+     test-line-15
+     test-line-16
+     test-line-17
+     test-line-18
+
+                                                          10:00 AM sample-model
+⏺ Parser suite reported one failure.
+
+✻ Wove for 0s · done 10:00 AM
+
+────────────────────────────────────────────────────────────────────────────────
+  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts      verbose

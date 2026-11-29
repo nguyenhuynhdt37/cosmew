@@ -137,7 +137,7 @@ export function DiffView(input: DiffViewProps) {
           <Text
             wrap="truncate-end"
             color={kind() === 'hunk' ? hunkColor() : kind() === 'gap' ? ui.color('dim') : undefined}
-            dimColor={kind() === 'hunk'}
+            bold={kind() === 'hunk'}
             backgroundColor={bg()}
           >
             <Show when={!isMeta()} fallback={entry().text}>

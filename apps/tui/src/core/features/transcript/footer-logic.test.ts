@@ -50,10 +50,18 @@ test('B2 non-virtual variants and remapped labels', () => {
   );
 });
 
-test('footer truncates the left end with an ellipsis after reserving indent and badge', () => {
+test('narrow footer keeps the toggle key visible and separates badges cleanly', () => {
   expect(composeDetailedFooter({...base, width: 40})).toEqual({
-    left: 'Showing detailed transcript · …',
-    right: 'verbose',
+    left: 'Detailed transcript · ctrl+o back',
+    right: '',
+  });
+  expect(composeDetailedFooter({...base, width: 66})).toEqual({
+    left: 'Showing detailed transcript · ctrl+o to toggle',
+    right: 'verbose ',
+  });
+  expect(composeDetailedFooter({...base, width: 40, searchActive: true, badge: '2 of 7'})).toEqual({
+    left: 'ctrl+o back · n/N nav',
+    right: '2 of 7',
   });
 });
 
@@ -73,7 +81,8 @@ test('cell budget property for every width 24–200, wide and long labels, all s
               toggleKey: '界'.repeat(width % 17),
               editorName: '編輯器'.repeat(width % 13),
             });
-            expect(2 + stringCells(footer.left) + stringCells(footer.right)).toBeLessThanOrEqual(width);
+            const gap = footer.left && footer.right ? 1 : 0;
+            expect(2 + stringCells(footer.left) + gap + stringCells(footer.right)).toBeLessThanOrEqual(width);
             expect(footer.left + footer.right).not.toContain('\n');
           }
 });

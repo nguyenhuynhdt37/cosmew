@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+✕ Provider credits or quota ran out.
+  Check billing or use /switch.
+  Request failed [PROVIDER_BILLING].
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files
+  ⏸ manual mode on · sample-model · ◐ default · Ctx ~0/100k · /effort · ? help
