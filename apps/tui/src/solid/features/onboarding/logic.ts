@@ -1,1 +1,1 @@
-export * from '../../../ink/features/onboarding/logic';
+export * from '../../../core/features/onboarding/logic';

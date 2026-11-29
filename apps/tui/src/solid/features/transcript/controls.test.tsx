@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {buildKeymap} from '../../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
+import {buildKeymap} from '../../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../../core/hooks/keymap/store';
 import {renderSolid} from '../../testing/render-solid';
 import {DetailedFooter} from './detailed-footer';
 import {TranscriptLegend} from './legend';

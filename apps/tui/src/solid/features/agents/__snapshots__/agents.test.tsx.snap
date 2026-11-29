@@ -1,0 +1,29 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agents · types & children
+  ❯ Refresh
+    explore (built-in) [read] Read fi…
+
+  ↑/↓ to navigate · Enter to select ·
+  Esc to close"
+`;
+
+exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agents · types & children
+  ❯ Refresh
+    explore (built-in) [read] Read files
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agents · types & children
+  ❯ Refresh
+    explore (built-in) [read] Read files
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;

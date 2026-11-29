@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {type Message, type SessionRecord} from '@cosmew/contracts';
-import {dialogFixture, selection, session} from '../../apps/tui/src/ink/features/picker/test-fixture';
+import {dialogFixture, selection, session} from '../../apps/tui/src/core/features/picker/test-fixture';
 
 test('SDK session views omit private provider continuation while backend history keeps it', () => {
   const message: Message = {

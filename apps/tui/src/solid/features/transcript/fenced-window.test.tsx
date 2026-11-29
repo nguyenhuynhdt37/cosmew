@@ -1,23 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import {ScrollBoxRenderable, type Renderable} from '@opentui/core';
 import {renderSolid} from '../../testing/render-solid';
-import {renderInk, settle} from '../../../ink/testing';
-import {Box as InkBox} from '../../../ink/render';
-import {CodeBlock as InkCodeBlock} from '../../../ink/ui/code-block';
-import {Markdown as InkMarkdown} from '../../../ink/ui/markdown';
+import {settle} from '../../../solid/testing/wait';
+
 import {CodeBlock, Markdown} from '../../ui';
 import {ScrollCoordinates} from '../../ui/windowed-rows';
 import {ThemeEngine} from '../../../theme/theme';
 import {TranscriptViewport} from './viewport';
 const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)];
-const normalize = (frame: string) =>
-  frame
-    .split('\n')
-    .map(row => row.trimEnd())
-    .join('\n')
-    .trimEnd();
 
 for (const language of ['ts', 'diff'])
   test(`finished 1500-line ${language} fence keeps its full height with bounded native rows`, async () => {
@@ -60,15 +52,7 @@ for (const width of [40, 80, 120])
       const code = 'const first = 1;\n// ' + 'long source text with words '.repeat(6) + '\nconst last = "end";';
       const markdown =
         '```diff\n@@ -1,2 +1,2 @@\n-' + 'old source '.repeat(12) + '\n+' + 'new source '.repeat(12) + '\n```';
-      const ink = renderInk(
-        createElement(
-          InkBox,
-          {width, flexDirection: 'column'},
-          kind === 'code'
-            ? createElement(InkCodeBlock, {code, language: 'ts', width, lineNumbers: true})
-            : createElement(InkMarkdown, {text: markdown, width}),
-        ),
-      );
+
       const native = await renderSolid(
         () =>
           kind === 'code' ? (
@@ -80,9 +64,8 @@ for (const width of [40, 80, 120])
       );
       try {
         await settle();
-        expect(native.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(native.frame()).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await native.unmount();
       }
     });
@@ -122,13 +105,7 @@ for (const language of ['ts', 'diff'])
 for (const width of [40, 80, 120])
   test(`windowed code preserves Ink's wrapping and hanging numbered gutter at ${width} columns`, async () => {
     const code = 'const first = 1;\n// ' + 'long source text with words '.repeat(6) + '\nconst last = "end";';
-    const ink = renderInk(
-      createElement(
-        InkBox,
-        {width, flexDirection: 'column'},
-        createElement(InkCodeBlock, {code, language: 'ts', width, lineNumbers: true}),
-      ),
-    );
+
     const native = await renderSolid(
       () => (
         <ScrollCoordinates.Provider value={{topRow: () => 0, viewRows: () => 100, content: () => ({y: 0})}}>
@@ -139,9 +116,8 @@ for (const width of [40, 80, 120])
     );
     try {
       await settle();
-      expect(native.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+      expect(native.frame()).toMatchSnapshot();
     } finally {
-      ink.unmount();
       await native.unmount();
     }
   });

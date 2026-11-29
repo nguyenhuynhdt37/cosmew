@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import type {ModelEvent, SubagentSummaryView} from '@cosmew/contracts';
-import {child, dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {child, dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 test('short narrow task area keeps the selected child visible and opens that child', async () => {

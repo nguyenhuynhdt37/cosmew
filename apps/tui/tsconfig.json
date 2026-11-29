@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
-  "compilerOptions": {"jsx": "react-jsx", "jsxImportSource": "react"},
-  "include": ["src/ink/**/*.ts", "src/ink/**/*.tsx"]
+  "compilerOptions": {"jsx": "preserve", "jsxImportSource": "@opentui/solid"},
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

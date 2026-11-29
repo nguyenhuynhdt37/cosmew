@@ -1,0 +1,90 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`picker matches Ink at 40 columns, including pointer, current marker and description 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+  ❯ ✔ Alpha  Fast
+      Beta
+
+  ↑/↓ to navigate · Enter to select ·
+  Esc to close"
+`;
+
+exports[`picker matches Ink at 40 columns, including pointer, current marker and description 2`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+    ✔ Alpha  Fast
+  ❯   Beta
+
+  ↑/↓ to navigate · Enter to select ·
+  Esc to close"
+`;
+
+exports[`entry matches Ink at 40 columns 1`] = `
+"API key: ••••••••▏
+Enter Esc save · close"
+`;
+
+exports[`detail matches Ink at 40 columns 1`] = `
+"one
+two
+1–2/3"
+`;
+
+exports[`picker matches Ink at 80 columns, including pointer, current marker and description 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+  ❯ ✔ Alpha  Fast
+      Beta
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`picker matches Ink at 80 columns, including pointer, current marker and description 2`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+    ✔ Alpha  Fast
+  ❯   Beta
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`entry matches Ink at 80 columns 1`] = `
+"API key: ••••••••▏
+Enter Esc save · close"
+`;
+
+exports[`detail matches Ink at 80 columns 1`] = `
+"one
+two
+1–2/3"
+`;
+
+exports[`picker matches Ink at 120 columns, including pointer, current marker and description 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+  ❯ ✔ Alpha  Fast
+      Beta
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`picker matches Ink at 120 columns, including pointer, current marker and description 2`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Choose model
+    ✔ Alpha  Fast
+  ❯   Beta
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`entry matches Ink at 120 columns 1`] = `
+"API key: ••••••••▏
+Enter Esc save · close"
+`;
+
+exports[`detail matches Ink at 120 columns 1`] = `
+"one
+two
+1–2/3"
+`;

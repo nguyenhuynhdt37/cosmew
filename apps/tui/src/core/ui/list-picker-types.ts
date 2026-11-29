@@ -1,0 +1,37 @@
+import type {UiThemeToken} from './theme-types';
+export interface PickerItem {
+  id: string;
+  label: string;
+  labelTone?: UiThemeToken;
+  description?: string;
+  descriptionTone?: UiThemeToken;
+  keywords?: string;
+  group?: string;
+  disabled?: boolean;
+  current?: boolean;
+}
+export interface ListPickerProps<T extends PickerItem = PickerItem> {
+  items: readonly T[];
+  onSelect(item: T): void;
+  onCancel?: () => void;
+  visibleRows?: number;
+  isActive?: boolean;
+  placeholder?: string;
+  filterable?: boolean;
+  onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
+  /** Draw the bordered search box even before typing (default: lists longer than eight rows). */
+  showSearch?: boolean;
+  initialQuery?: string;
+  cursor?: number;
+  initialCursor?: number;
+  onCursorChange?: (index: number) => void;
+  onHighlight?: (item: T) => void;
+  numbered?: boolean;
+  hint?: string | false;
+  /** Group heading drawn under the search box (`demo2` in `/resume`). */
+  heading?: string;
+  /** Text shown instead of `No matches` when there are no items at all. */
+  empty?: string;
+  /** Settings: `/` starts a search; Space changes the highlighted value outside search. */
+  settingsKeys?: boolean;
+}

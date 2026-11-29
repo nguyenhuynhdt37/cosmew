@@ -5,8 +5,8 @@ import type {Renderable} from '@opentui/core';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useKeymap} from '../../contexts/keymap';
-import {keyLabels} from '../../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
+import {keyLabels} from '../../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../../core/hooks/keymap/store';
 import {useTheme} from '../../contexts/theme';
 import {
   Markdown,
@@ -27,9 +27,9 @@ import {WindowedRows, rowWithin} from './windowed-rows';
 import {useUiTheme} from '../../ui/ui-theme';
 import {TodoItems, ContextBlockView} from './embedded';
 import {ToolDiff} from '../diff';
-import {changeReceipt} from '../../../ink/features/diff/logic';
+import {changeReceipt} from '../../../core/features/diff/logic';
 import {Notices} from '../notices';
-import {toolDisplay, transcriptWindow, type TranscriptItem as Item} from '../../../ink/features/transcript/logic';
+import {toolDisplay, transcriptWindow, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
 import {
   activityIds,
   liveTail,
@@ -38,18 +38,18 @@ import {
   isUserShell,
   previewToolLines,
   itemPresentation,
-} from '../../../ink/features/transcript/presentation';
-import {todosFromInput} from '../../../ink/features/plan';
+} from '../../../core/features/transcript/presentation';
+import {todosFromInput} from '../../../core/features/plan/logic';
 import {ActivityNavigation, ActivityRow} from './activity';
-import {segmentTools} from '../../../ink/features/transcript/summary';
-import {TRANSCRIPT_ITEM_GAP} from '../../../ink/features/transcript/viewport-logic';
-import {DETAILED_RECENT_LIMIT, visibleWindow} from '../../../ink/features/transcript/show-all';
+import {segmentTools} from '../../../core/features/transcript/summary';
+import {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
+import {DETAILED_RECENT_LIMIT, visibleWindow} from '../../../core/features/transcript/show-all';
 export const SearchAnchors = createContext<Map<string, Renderable> | null>(null);
 export const PromptAnchors = createContext<Map<string, Renderable> | null>(null);
 export {rowWithin};
 export {activityIds, liveTail, formatClock};
-export * from '../../../ink/features/transcript/logic';
-export * from '../../../ink/features/transcript/summary';
+export * from '../../../core/features/transcript/logic';
+export * from '../../../core/features/transcript/summary';
 export type TranscriptItem = Item;
 export * from './use-transcript';
 export function useDetailedTranscript(initial = false) {

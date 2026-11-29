@@ -53,4 +53,4 @@ export function useUiTheme() {
     diffSelection: () => (theme.colors ? mixHex(theme.tokens.selection, theme.tokens.info, 0.18) : undefined),
   };
 }
-export type UiThemeToken = keyof ReturnType<typeof useUiTheme>['uiTokens'];
+export type {UiThemeToken} from '../../core/ui/theme-types';

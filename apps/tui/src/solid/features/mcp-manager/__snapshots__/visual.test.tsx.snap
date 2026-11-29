@@ -1,0 +1,60 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
+"6 servers
+1 connected · 1 needs sign-in · 1 failed
+· 1 disabled · 1 connecting · 1 not
+connected
+User MCP servers
+✔ docs        HTTP · 5 tools
+⚠ login       HTTP · needs sign-in
+✘ failed      HTTP · Connection failed
+◯ disabled    HTTP · Disabled
+◌ pending     HTTP · Connecting…
+◯ unchecked   HTTP · Not connected
+Status: ✔ Connected · HTTP · User scope
+Endpoint: https://example.test/mcp
+Authentication: Not required
+Ready — ask Cosmew to use this server’s
+tools.
+Source: manual · Installation:
+not-applicable
+Config: /fixture/mcp.json"
+`;
+
+exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
+"6 servers
+1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not
+connected
+User MCP servers
+✔ docs        HTTP · 5 tools
+⚠ login       HTTP · needs sign-in
+✘ failed      HTTP · Connection failed
+◯ disabled    HTTP · Disabled
+◌ pending     HTTP · Connecting…
+◯ unchecked   HTTP · Not connected
+Status: ✔ Connected · HTTP · User scope
+Endpoint: https://example.test/mcp
+Authentication: Not required
+Ready — ask Cosmew to use this server’s tools.
+Source: manual · Installation: not-applicable
+Config: /fixture/mcp.json"
+`;
+
+exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
+"6 servers
+1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
+User MCP servers
+✔ docs        HTTP · 5 tools
+⚠ login       HTTP · needs sign-in
+✘ failed      HTTP · Connection failed
+◯ disabled    HTTP · Disabled
+◌ pending     HTTP · Connecting…
+◯ unchecked   HTTP · Not connected
+Status: ✔ Connected · HTTP · User scope
+Endpoint: https://example.test/mcp
+Authentication: Not required
+Ready — ask Cosmew to use this server’s tools.
+Source: manual · Installation: not-applicable
+Config: /fixture/mcp.json"
+`;

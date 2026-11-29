@@ -63,3 +63,19 @@ Text primitive mặc định giữ wrap-ansi trim:false bằng source-based meas
 không thay đổi text hay style sau NFC normalization. Stream publish34ms, native
 renderer target/max60fps để phím không bị trì hoãn. Test renderer không thay
 nghiệm thu PTY/perf; các giới hạn host còn Needs verification trong delivery notes.
+
+## E2 — Kết thúc chuyển tiếp (2026-11-29)
+
+UI chỉ còn Solid + OpenTUI, JSX plugin áp dụng toàn bộ `apps/tui`; facade,
+React/Ink runtime/view/dependency và selector chuyển tiếp bị gỡ. Logic thuần và
+keymap ở `src/core/`; test native giữ baseline chữ đã đối chiếu trước khi xóa
+renderer cũ. Non-TTY dùng renderer headless native và vẫn chỉ in một frame,
+không chạy lệnh ban đầu hay xin quyền workspace. `COSMEW_BACKEND_PROCESS=0` giữ
+backend tại chỗ. Xem [bảng test](../delivery/tui-v4/e2-test-map.md) và
+[ghi nhận E2](../delivery/tui-v4/native-renderer.md#e2--chỉ-còn-solid--opentui-2026-11-29).
+
+Entry TTY khởi động backend song song với renderer; minimal loading frame không
+có client/permission authority, shell đầy đủ chỉ mount sau snapshot. Child vào
+backend host trực tiếp, không nạp compiler/UI hay CLI administration. IPC v1 và
+public SDK/agent-events contract không đổi; không có migration persistence.
+Phép đo startup tại fixture và giới hạn host được ghi trong delivery notes.

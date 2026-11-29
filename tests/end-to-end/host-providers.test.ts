@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import type {ModelEvent} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {fixtureServer, memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 setDefaultTimeout(30_000);
@@ -313,7 +313,7 @@ test('cosmew providers add writes the same config.toml a user edits by hand, and
 test('/login custom provider form writes config.toml, validates it, and rejects a token typed as a header', async () => {
   const {dir, server} = home(() => '');
   const app = open(dir);
-  const tui = await openInk(app.createFutrynClient(dir), {width: 110, consent: false});
+  const tui = await openSolid(app.createFutrynClient(dir), {width: 110, consent: false});
   cleanup.push(() => tui.shutdown());
   const type = async (text: string) => {
     for (const key of text) await tui.handleKey(key);

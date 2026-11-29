@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import type {FutrynBackendPorts} from '@cosmew/sdk';
-import {child, dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {child, dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 test('out-of-turn lifecycle updates a child screen while the parent is idle and retracts discarded text', async () => {

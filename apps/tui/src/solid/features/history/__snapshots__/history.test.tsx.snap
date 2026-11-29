@@ -1,0 +1,49 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`History panel matches Ink plain-text frame at 40 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Search prompts · project
+   newest prompt    ╭────────────────╮
+ ❯ older line one … │ older line one │
+   oldest           │ older line two │
+                    │                │
+                    │                │
+                    │                │
+                    ╰────────────────╯
+ ╭────────────────────────────────────╮
+ │ ⌕ old                              │
+ ╰────────────────────────────────────╯
+  ↑/↓ to navigate · ctrl+s to change sc…"
+`;
+
+exports[`History panel matches Ink plain-text frame at 80 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Search prompts · project
+   newest prompt                        ╭────────────────────────────────────╮
+ ❯ older line one older line two        │ older line one                     │
+   oldest                               │ older line two                     │
+                                        │                                    │
+                                        │                                    │
+                                        │                                    │
+                                        ╰────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ old                                                                      │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
+`;
+
+exports[`History panel matches Ink plain-text frame at 120 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Search prompts · project
+   newest prompt                                            ╭────────────────────────────────────────────────────────╮
+ ❯ older line one older line two                            │ older line one                                         │
+   oldest                                                   │ older line two                                         │
+                                                            │                                                        │
+                                                            │                                                        │
+                                                            │                                                        │
+                                                            ╰────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ old                                                                                                              │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
+`;

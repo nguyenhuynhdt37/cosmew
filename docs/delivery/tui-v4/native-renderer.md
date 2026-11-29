@@ -1,4 +1,8 @@
-# Native renderer — phase 1
+# Native renderer — Solid + OpenTUI
+
+Trạng thái hiện tại ở phần E2 bên dưới; các phần trước giữ lịch sử chuyển đổi.
+
+## Phase 1 — Facade chuyển tiếp
 
 Triển khai phần chuẩn bị của [ADR 0128](../../adr/0128-native-renderer-opentui.md).
 Phase 1 giữ renderer Ink cho mọi đường chạy; chưa bật OpenTUI và không thêm dependency.
@@ -134,3 +138,77 @@ native về `TerminalConsoleCache`/remove renderable trong các test panel; chư
 bằng chứng từ cảnh báo đó để kết luận leak trong một phiên TTY thực tế.
 `bun test tests` và nghiệm thu PTY/CPU/keypress/scroll do coordinator chạy trên host;
 kết quả test renderer ở đây không thay thế các phép đo đó.
+
+## E2 — Chỉ còn Solid + OpenTUI (2026-11-29)
+
+Xóa toàn bộ view, hook và facade renderer React/Ink, gồm runtime, app và
+integrated shell cũ. Không còn selector backend Ink hay escape hatch
+`COSMEW_UI=ink`; `COSMEW_BACKEND_PROCESS=0` vẫn giữ backend tại chỗ. Logic thuần,
+keymap, presentation caches, parser và test thuần chuyển sang `src/core/`, giữ
+ThemeEngine, input parsers và clipboard ở vị trí cũ. Các kiểu props trước đây
+nằm trong view được tách khỏi implementation. Plugin Solid nhận toàn bộ TSX
+trong `apps/tui`, không cần loader production JSX cũ.
+
+Non-TTY và `renderToString` dùng renderer native headless/cell-buffer của
+OpenTUI: một frame xác định, không bật tool, không chạy initial command, không
+xin quyền workspace hay chiếm alternate screen. Các test SDK dùng `openSolid`,
+component dùng `renderSolid`/`renderSessionView`; golden ở
+`solid/testing/golden-solid/`. Bảng đối chiếu từng suite và các ca phải port bổ
+sung nằm trong [e2-test-map.md](e2-test-map.md). Các snapshot parity được ghi từ
+frame Ink đã xác nhận bằng Solid trước khi xóa implementation cũ; sau đó test
+chỉ dựng Solid và so cùng nội dung. Không bỏ ca chưa có tương đương.
+
+Đã gỡ `ink`, `ink-testing-library`, `react`, `@types/react`, `@opentui/react`
+khỏi manifest và lockfile bằng `bun remove --ignore-scripts` với cache tạm;
+`react-reconciler` chỉ là dependency gián tiếp và được gỡ cùng cây cũ. Không thêm
+dependency mới. Lần đầu bị chặn cache HOME, lần chạy lại dùng
+`BUN_INSTALL_CACHE_DIR` dưới `/tmp` thành công; coordinator không cần sửa lock.
+
+### Độ trễ khởi động
+
+Root cause trong đường khởi động cũ: parent nạp cả composition root rồi child
+nạp lại; chờ snapshot đầu trước khi import UI; runtime chờ RPC đồng bộ nối tiếp,
+ThemeEngine và probe nền terminal trước frame đầu. Entry TTY nhẹ nay khởi chạy
+child song song với import/compiler/renderer; child vào trực tiếp backend host,
+không nạp CLI administration hoặc compiler JSX. Renderer vẽ frame tối thiểu khi
+đang chờ snapshot và chỉ mount shell có quyền thao tác khi client thật sẵn sàng.
+Không tăng timeout của test project-context.
+
+Script đo: `bun scripts/measure-tui-startup.ts 5` (HOME/COSMEW_HOME tạm riêng cho
+mỗi run, PTY 100×30, onboarding xong, chưa cấp consent). Đo từ spawn đến frame
+chữ đầu và đến `Accessing workspace:`; thứ tự mode được đảo giữa các run.
+
+| Bản đo sandbox | Backend tại chỗ: frame / consent (ms) | Backend riêng: frame / consent (ms) |
+| --- | --- | --- |
+| Trước tối ưu, trung vị 2 run | 2499,5 / 2499,5 | 2412 / 2412 |
+| Sau tối ưu, trung vị 5 run | 2210 / 2210 | 1744 / 1769 |
+| Kiểm tra lại E2 cuối, trung vị 3 run | 2233 / 2233 | 1645 / 1664 |
+
+Overhead consent backend riêng **−441 ms** (lần kiểm tra cuối **−569 ms**), đạt mục tiêu ≤+100 ms trong fixture
+đo này. Năm mẫu consent backend riêng: 1769, 1747, 1855, 1975, 1745 ms. Sandbox
+không tái hiện được tail >5s của host đang chạy suite; coordinator cần chạy lại
+project-context PTY nhiều lần và perf trên host. Đây là phép đo PTY fixture,
+không phải nghiệm thu đầy đủ CPU/scroll/keypress/live provider hay OS khác.
+
+### Kiểm tra E2 trong sandbox
+
+`bun run typecheck`, `bun run format`, `bun run lint` và `git diff --check`
+thành công. `bun test apps`: **1258 pass, 0 fail; 407 snapshots; 30474 assertions;
+1258 test / 121 file (145,12 giây)**. HOME/COSMEW_HOME tạm được đặt trước khi
+khởi động Bun. Scan các import React/Ink, pragma JSX React, testing library cũ
+và binding OpenTUI React trong `apps/tui` không có kết quả; toàn bộ cây `src/ink`
+đã vắng mặt. Bảng đối chiếu đủ **79/79 file test**, không có test chưa ánh xạ.
+Tám golden native được kiểm tra lại từng byte với revision E1.
+
+Lần chạy toàn bộ đầu tiên phát hiện test CLI gộp hai subprocess vào cùng ngân
+sách 5s; đã tách thành sáu tổ hợp env/cwd, giữ timeout từng test. Fixture export
+transcript cũng có race teardown: renderer bị hủy khi native terminal action
+chưa xong, khiến resume lỗi lan sang test sau. Fixture nay join action trước khi
+hủy, có regression test thất bại khi bỏ join; wait editor 3s được assert với
+frame diagnostics, không tăng timeout. Độ trễ editor ban đầu không tái hiện
+trong các lần chạy riêng/lặp; lần chạy toàn bộ cuối thành công.
+
+Cảnh báo `TerminalConsoleCache` listener của native renderer từ E1 vẫn xuất hiện
+trong test panel/model; chưa có bằng chứng leak ở phiên TTY thực tế. Coordinator
+chạy `bun test tests`, PTY và perf trên host; riêng project-context PTY cần lặp
+để xác minh tail trên host có tải. Agent không chạy suite `tests` trong sandbox.

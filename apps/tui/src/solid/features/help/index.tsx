@@ -6,7 +6,7 @@ import {useTheme} from '../../contexts/theme';
 import {useOverlay} from '../../contexts/overlay';
 import {Box, ListPicker, Panel, Text, TextLine} from '../../ui';
 import {useDialogSize, type DialogProps} from '../picker';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
+import {keymapStore} from '../../../core/hooks/keymap/store';
 import {commandRows, HELP_INTRO, HELP_MORE, shortcutRows} from './logic';
 export {commandRows, shortcutRows, HELP_SHORTCUT_COLUMNS} from './logic';
 export const helpItems = commandRows;

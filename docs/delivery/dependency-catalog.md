@@ -185,35 +185,31 @@ Resolved and tested 2026-11-16: `oven/bun@sha256:1d22548f177f4ff38e0c15baa3c2c46
   fixtures under Bun 1.4.4 on Darwin arm64. Other OS runtimes and live provider
   endpoints remain **Needs verification**; passing fixtures are not live evidence.
 
-## TUI v3 / Ink foundation (ADR 0059, 2026-11-18)
+## TUI Solid + OpenTUI (ADR 0129 E2, 2026-11-29)
 
-Direct dependencies are pinned exactly in `apps/tui/package.json`:
+Direct dependencies pinned in `apps/tui/package.json`:
 
-| Package               | Selected version | License | Role / source                                                                                |
-| --------------------- | ---------------- | ------- | -------------------------------------------------------------------------------------------- |
-| `ink`                 | **8.0.0**        | MIT     | React terminal renderer; <https://github.com/vadimdemedes/ink>                               |
-| `react`               | **19.3.1**       | MIT     | Component/hooks runtime; <https://github.com/facebook/react>                                 |
-| `marked`              | **18.1.2**       | MIT     | GFM tokenization, no HTML execution; <https://github.com/markedjs/marked>                    |
-| `cli-highlight`       | **2.1.11**       | ISC     | Code syntax highlighting; <https://github.com/felixfbecker/cli-highlight>                    |
-| `@types/react`        | **19.3.0**       | MIT     | Dev-only types; <https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react> |
-| `ink-testing-library` | **4.0.0**        | MIT     | Dev-only terminal fixtures; <https://github.com/vadimdemedes/ink-testing-library>            |
+| Package | Selected version | License | Role / source |
+| --- | --- | --- | --- |
+| `@opentui/core` | **0.9.9** | MIT | Native cell renderer and headless test renderer; <https://github.com/anomalyco/opentui> |
+| `@opentui/solid` | **0.9.9** | MIT | Universal JSX compiler/renderer binding; same upstream |
+| `solid-js` | **1.9.12** | MIT | Signals, effects, contexts and lifecycle; <https://github.com/solidjs/solid> |
+| `marked` | **18.1.2** | MIT | GFM tokenization, no HTML execution; <https://github.com/markedjs/marked> |
+| `cli-highlight` | **2.1.11** | ISC | In-process code highlighting; <https://github.com/felixfbecker/cli-highlight> |
 
-Version/license fields verified from installed package manifests on 2026-11-18;
-exact tarball integrity and transitive resolution are in `bun.lock`. Install and
-frozen reinstall both use `--ignore-scripts`. No additional direct dependencies.
-Ink's string-width/wrap-ansi handle Unicode cell measurement/wrapping internally;
-React reconciler and Yoga WASM are upstream renderer dependencies (not workspace
-executables). cli-highlight includes highlight.js and its own CLI dependencies;
-Cosmew calls only its in-process highlight API, never invokes the CLI or loads
-workspace themes. Transitives retain their own manifest licenses.
+E2 removes direct `ink` 8.0.0, `react` 19.3.1, `@opentui/react` 0.9.9,
+`@types/react` 19.3.0 and `ink-testing-library` 4.0.0. `react-reconciler` was
+transitive, never a direct dependency. The Solid compiler uses Babel/preset
+versions already locked by `@opentui/solid`; its filter covers all TUI TSX.
+Version/license source: installed manifests and workspace manifest, read
+2026-11-29; exact transitive integrity is in `bun.lock`.
 
-Threat surface: untrusted Markdown/code/diff text is parsed in-process. Terminal
-control sequences are removed before rendering, code/Markdown/diff are bounded,
-links remain visible text and HTML is not executed. Color uses existing Cosmew
-semantic tokens and is disabled for no-color capability. Ink owns raw input and
-terminal repaint while mounted; it never receives tool/security authority.
-Bun 1.4.4 on Darwin arm64 verified by real renderer fixtures and non-TTY child
-processes; live TTY/other OS/provider parity remains **Needs verification**.
+Threat surface: bounded untrusted Markdown/code/diff text is parsed in-process;
+terminal control sequences are removed, links remain text, HTML is not executed.
+OpenTUI owns terminal input/repaint, with no tool/security authority. The native
+renderer distributes platform binaries through optional dependencies. Tests use
+the native headless cell buffer; host PTY/performance and other OS behavior remain
+**Needs verification** until the coordinator's host acceptance run.
 
 ADR 0084 (2026-11-21) adds `@cosmew/tools` as a direct consumer of the already selected
 `ajv` **8.20.0**, MIT (same upstream/revision provenance above). Remote MCP schema
@@ -238,8 +234,8 @@ Direct dependency pinned in `packages/models/package.json`:
 
 | Dependency | Phiên bản khóa | License | Vai trò |
 | --- | --- | --- | --- |
-| `@opentui/solid` | `0.9.9` | MIT | Renderer Solid cho OpenTUI; compiler universal JSX dùng các Babel/preset phụ thuộc đã khóa của package, giới hạn thư mục Solid. |
-| `solid-js` | `1.9.12` | MIT | Signals, effects, contexts và lifecycle của TUI Solid chuyển tiếp. |
+| `@opentui/solid` | `0.9.9` | MIT | Renderer Solid cho OpenTUI; compiler universal JSX dùng các Babel/preset phụ thuộc đã khóa của package, áp dụng toàn bộ TSX của apps/tui. |
+| `solid-js` | `1.9.12` | MIT | Signals, effects, contexts và lifecycle của TUI Solid. |
 
 Nguồn: `apps/tui/package.json`, package.json/README của các package đã cài trong
 `node_modules/.bun/` (đọc ngày 2026-11-29). Không thêm dependency ngoài danh sách

@@ -1,1 +1,1 @@
-export * from '../../../ink/features/startup-gate/logic';
+export * from '../../../core/features/startup-gate/logic';

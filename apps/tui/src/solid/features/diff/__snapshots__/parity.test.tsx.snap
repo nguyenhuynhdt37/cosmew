@@ -1,0 +1,137 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`dialog frame matches Ink at 40 columns 1`] = `
+"/diff · all · 2 files +2 -1
+❯ M src/example.ts                 +1 -1
+  A tests/generated/other.ts       +1 -0
+▾ 1 tests/generated (hide) · t
+1/2 src/example.ts · unstaged
+@@ -7,1 +7,1 @@
+ 7 -const old = "old";
+ 7 +const next = "new";
+↓/j files · → source · enter open · esc
+back · PgDn scroll"
+`;
+
+exports[`tool frame matches Ink at 40 columns 1`] = `
+" 7 -old
+ 7 +new
+a.ts:7 TS2322: incompatible type"
+`;
+
+exports[`panel frame matches Ink at 40 columns 1`] = `
+"│                                     ✕
+│2 files changed… source: Uncommitted ▾
+│
+│❯ M src/example.ts               +1 -1
+│  A tests/generated/other.ts     +1 -0
+│▾ 1 tests/generated (hide) · t
+│
+│──────────────────────────────────────
+│1/2 src/example.ts             [ ask ]
+│──────────────────────────────────────
+│@@ -7,1 +7,1 @@
+│ 7 -const old = "old";
+│ 7 +const next = "new";
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│tab focus · ↓/j files · PgDn
+│ctrl+x b source · PgDn scroll"
+`;
+
+exports[`dialog frame matches Ink at 80 columns 1`] = `
+"/diff · all · 2 files +2 -1
+❯ M src/example.ts                                                         +1 -1
+  A tests/generated/other.ts                                               +1 -0
+▾ 1 tests/generated (hide) · t
+1/2 src/example.ts · unstaged
+@@ -7,1 +7,1 @@
+ 7 -const old = "old";
+ 7 +const next = "new";
+↓/j files · → source · enter open · esc back · PgDn scroll"
+`;
+
+exports[`tool frame matches Ink at 80 columns 1`] = `
+" 7 -old
+ 7 +new
+a.ts:7 TS2322: incompatible type"
+`;
+
+exports[`panel frame matches Ink at 80 columns 1`] = `
+"│                                                                             ✕
+│2 files changed +2 -1                                    source: Uncommitted ▾
+│
+│❯ M src/example.ts                                                       +1 -1
+│  A tests/generated/other.ts                                             +1 -0
+│▾ 1 tests/generated (hide) · t
+│
+│──────────────────────────────────────────────────────────────────────────────
+│1/2 src/example.ts                                                     [ ask ]
+│──────────────────────────────────────────────────────────────────────────────
+│@@ -7,1 +7,1 @@
+│ 7 -const old = "old";
+│ 7 +const next = "new";
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│tab focus · ↓/j files · PgDn
+│ctrl+x b source · PgDn scroll"
+`;
+
+exports[`dialog frame matches Ink at 120 columns 1`] = `
+"/diff · all · 2 files +2 -1
+❯ M src/example.ts                                                                                                 +1 -1
+  A tests/generated/other.ts                                                                                       +1 -0
+▾ 1 tests/generated (hide) · t
+1/2 src/example.ts · unstaged
+@@ -7,1 +7,1 @@
+ 7 -const old = "old";
+ 7 +const next = "new";
+↓/j files · → source · enter open · esc back · PgDn scroll"
+`;
+
+exports[`tool frame matches Ink at 120 columns 1`] = `
+" 7 -old
+ 7 +new
+a.ts:7 TS2322: incompatible type"
+`;
+
+exports[`panel frame matches Ink at 120 columns 1`] = `
+"│                                                                                                                     ✕
+│2 files changed +2 -1                                                                            source: Uncommitted ▾
+│
+│❯ M src/example.ts                                                                                               +1 -1
+│  A tests/generated/other.ts                                                                                     +1 -0
+│▾ 1 tests/generated (hide) · t
+│
+│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+│1/2 src/example.ts                                                                                             [ ask ]
+│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+│@@ -7,1 +7,1 @@
+│ 7 -const old = "old";
+│ 7 +const next = "new";
+│
+│
+│
+│
+│
+│
+│
+│
+│
+│tab focus · ↓/j files · PgDn
+│ctrl+x b source · PgDn scroll"
+`;

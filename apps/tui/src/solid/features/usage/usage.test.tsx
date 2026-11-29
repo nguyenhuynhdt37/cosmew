@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {ContextBlockView as InkContextBlockView} from '../../../ink/features/usage';
+
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {ContextBlockView, Usage, contextBlock, useUsage} from '.';
 
@@ -38,9 +38,7 @@ describe('ContextBlockView Ink/Solid frame equivalence', () => {
     test(`matches Ink frame at ${width} columns`, async () => {
       const fixture = dialogFixture();
       const block = contextBlock(fixture.client);
-      const ink = renderInk(createElement(InkContextBlockView, {block, width}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <ContextBlockView block={block} width={width} />, {
         client: fixture.client,
@@ -48,9 +46,8 @@ describe('ContextBlockView Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

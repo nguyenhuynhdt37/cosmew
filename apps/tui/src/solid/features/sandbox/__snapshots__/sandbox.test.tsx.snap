@@ -1,0 +1,31 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`sandbox frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Sandbox  Mode   Dependencies
+   Overrides   Config
+   Sandbox commands, with auto-allow
+   Sandbox commands, with regular
+ permissions
+ ❯ No sandbox (active)
+ Tab to switch · ↑/↓ to choose · Enter
+ to apply · Esc to close"
+`;
+
+exports[`sandbox frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Sandbox  Mode   Dependencies   Overrides   Config
+   Sandbox commands, with auto-allow
+   Sandbox commands, with regular permissions
+ ❯ No sandbox (active)
+ Tab to switch · ↑/↓ to choose · Enter to apply · Esc to close"
+`;
+
+exports[`sandbox frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Sandbox  Mode   Dependencies   Overrides   Config
+   Sandbox commands, with auto-allow
+   Sandbox commands, with regular permissions
+ ❯ No sandbox (active)
+ Tab to switch · ↑/↓ to choose · Enter to apply · Esc to close"
+`;

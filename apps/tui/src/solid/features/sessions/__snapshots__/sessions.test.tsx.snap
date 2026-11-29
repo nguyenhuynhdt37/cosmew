@@ -1,0 +1,40 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭──────────────────────────────────╮
+  │ ⌕ Search…                        │
+  ╰──────────────────────────────────╯
+    fixture
+  ❯ Rendering fixes  sample-model · I…
+
+  Ctrl+N to start a new session · ↑/↓
+  to navigate · Enter to resume · Esc
+  to close"
+`;
+
+exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    fixture
+  ❯ Rendering fixes  sample-model · Inspect rendering and layout
+
+  Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to
+  close"
+`;
+
+exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                                                                        │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+    fixture
+  ❯ Rendering fixes  sample-model · Inspect rendering and layout
+
+  Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close"
+`;

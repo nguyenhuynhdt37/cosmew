@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {KeyEvent, parseKeypress} from '@opentui/core';
-import {fromInk, formatKeystroke} from '../../ink/hooks/keymap/keystroke';
+import {fromInk, formatKeystroke} from '../../core/hooks/keymap/keystroke';
 import {keyInput} from './key';
 
 function decode(raw: string) {

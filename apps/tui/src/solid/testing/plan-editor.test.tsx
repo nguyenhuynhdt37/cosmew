@@ -4,7 +4,7 @@ import {mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {ModelEvent, PlanApprovalOutcome} from '@cosmew/contracts';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 test.skipIf(process.platform === 'win32')(

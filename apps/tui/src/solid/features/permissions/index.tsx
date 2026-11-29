@@ -29,8 +29,8 @@ import {
   permissionQuestion,
   permissionTitle,
   type PermissionChoiceId,
-} from '../../../ink/features/permissions/logic';
-export {permissionChoices, isEscalation, permissionTitle} from '../../../ink/features/permissions/logic';
+} from '../../../core/features/permissions/logic';
+export {permissionChoices, isEscalation, permissionTitle} from '../../../core/features/permissions/logic';
 export function usePermissions() {
   const client = useFutrynClient();
   const state = useClientState();

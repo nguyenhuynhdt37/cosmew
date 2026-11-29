@@ -10,7 +10,7 @@ import {ThemeEngine} from '../../theme/theme';
 import {Header} from '../features/header';
 import {Welcome} from '../features/welcome';
 import {ThemeProvider} from '../contexts/theme';
-import {createClientFixture} from '../../ink/testing/client-fixture';
+import {createClientFixture} from '../../core/testing/client-fixture';
 
 const status = {
   ...createClientFixture().client.status(),
@@ -33,8 +33,8 @@ for (const width of [24, 80]) {
       );
       const actual = (await renderToString(tree, {columns: width})) + '\n';
       const name = `${screen}-${width}.txt`;
-      const path = join(import.meta.dir, '../../ink/testing/golden-ink', name);
-      writeFileSync(join('/tmp', `cosmew-solid-candidate-${name}`), actual);
+      const path = join(import.meta.dir, 'golden-solid', name);
+      if (process.env.UPDATE_GOLDEN === '1') writeFileSync(path, actual);
       const rows = actual.trimEnd().split('\n');
       expect(rows).toHaveLength(width === 80 ? 4 : 3);
       expect(rows.every(row => Bun.stringWidth(row) <= width)).toBe(true);

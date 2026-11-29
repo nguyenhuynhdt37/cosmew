@@ -18,14 +18,14 @@ import {Text} from '../ui';
 import type {ModelEvent} from '@cosmew/contracts';
 import {ThemeEngine} from '../../theme/theme';
 
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {Welcome} from '../features/welcome';
 import {runSolidTui} from '../runtime';
 import {LiveDialog} from '../ui';
 import {PermissionRequestDialog} from '../features/permissions';
 import {ThemeProvider} from '../contexts/theme';
 
-import {buildKeymap, keymapStore} from '../../ink/hooks/keymap';
+import {buildKeymap, keymapStore} from '../../core/hooks/keymap/index';
 import {queryTerminalBackground} from '../../theme/terminal-background';
 
 afterEach(cleanup);
@@ -215,8 +215,11 @@ async function openSized(
   const stderr = new SizedStream(columns, rows);
   const themeEngine = new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true});
   const suspended: boolean[] = [];
-  const suspend = (work: () => void | Promise<void>) =>
-    trackInput(
+  const terminalActions = new Set<Promise<void>>();
+  let closing = false;
+  const suspend = (work: () => void | Promise<void>) => {
+    if (closing) return Promise.resolve();
+    const action = trackInput(
       (async () => {
         // A terminal transition cannot run while native stdin is being dispatched.
         await new Promise<void>(resolve => setImmediate(resolve));
@@ -237,6 +240,13 @@ async function openSized(
         }
       })(),
     );
+    terminalActions.add(action);
+    void action.then(
+      () => terminalActions.delete(action),
+      () => terminalActions.delete(action),
+    );
+    return action;
+  };
   const view = await renderSized(
     () => (
       <SessionApp
@@ -266,6 +276,7 @@ async function openSized(
   return {
     fixture,
     suspended,
+    suspend,
     prompts,
     finishStreaming: () => finishStreaming(),
     interrupted: () => interrupted,
@@ -277,6 +288,10 @@ async function openSized(
     fullFrame: () => frameLines(stdout.lastFrame()).join('\n'),
     frame: () => lines().join('\n'),
     unmount: async () => {
+      closing = true;
+      // Native suspension/editor work owns the renderer until its matching resume completes.
+      // Do not leave a rejected action in global tracked input for the next test to consume.
+      await Promise.allSettled([...terminalActions]);
       return view.unmount();
     },
     resize(nextColumns: number, nextRows: number) {
@@ -986,7 +1001,13 @@ test.skipIf(process.platform === 'win32')(
       const start = view.stdout.frames.length;
       view.stdin.write('v');
       await waitFor(() => view.stdout.frames.slice(start).join(''), 'Showing detailed transcript');
-      await waitForCondition(() => (view.suspended.length >= 2 && existsSync(copy) ? true : undefined), 3000);
+      const copiedAndResumed = await waitForCondition(
+        () => (view.suspended.length >= 2 && existsSync(copy) ? true : undefined),
+        3000,
+      );
+      expect(copiedAndResumed, `Editor handoff ${JSON.stringify(view.suspended)}; frame:\n${view.fullFrame()}`).toBe(
+        true,
+      );
       const exported = await readFile(copy, 'utf8');
       expect(exported).toContain('> history 0 needle');
       expect(exported).toContain('history 999 needle');
@@ -1004,6 +1025,33 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+test('fullscreen teardown waits for an in-flight native terminal action before destroying its renderer', async () => {
+  const view = await openReady(80, 24);
+  let release!: () => void;
+  const work = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let disposed = false;
+  const action = view.suspend(() => work);
+  try {
+    expect(await waitForCondition(() => (view.suspended[0] === true ? true : undefined), 3000)).toBe(true);
+    const close = view.unmount().then(() => {
+      disposed = true;
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(disposed).toBe(false);
+    release();
+    await action;
+    await close;
+    expect(view.suspended).toEqual([true, false]);
+    expect(disposed).toBe(true);
+  } finally {
+    release();
+    await action.catch(() => {});
+    if (!disposed) await view.unmount();
+  }
+});
 
 test('raw terminal replies never emit Escape or cancel workspace consent', async () => {
   const stdin = new SizedStream(100, 30);

@@ -8,8 +8,8 @@ import {Transcript} from '../features/transcript';
 import {LiveDialog} from '../ui';
 import {PermissionRequestDialog} from '../features/permissions';
 import {Plan} from '../features/plan';
-import {messagesToTranscript} from '../../ink/features/transcript/logic';
-import {createClientFixture} from '../../ink/testing/client-fixture';
+import {messagesToTranscript} from '../../core/features/transcript/logic';
+import {createClientFixture} from '../../core/testing/client-fixture';
 import {ThemeEngine} from '../../theme/theme';
 
 for (const width of [80, 36])
@@ -59,9 +59,9 @@ for (const width of [80, 36])
       />
     );
     const actual = (await renderToString(tree, {columns: width})) + '\n';
-    const dir = join(import.meta.dir, '../../ink/testing/golden-ink');
+    const dir = join(import.meta.dir, 'golden-solid');
     const path = join(dir, `integrated-${width}.txt`);
-    writeFileSync(join('/tmp', `cosmew-solid-candidate-${width}.txt`), actual);
+    if (process.env.UPDATE_GOLDEN === '1') writeFileSync(path, actual);
 
     let expected = '';
     try {
@@ -120,7 +120,7 @@ for (const width of [80, 36])
         ),
         {columns: width},
       )) + '\n';
-    const path = join(import.meta.dir, '../../ink/testing/golden-ink', `permission-${width}.txt`);
-    writeFileSync(join('/tmp', `cosmew-solid-permission-candidate-${width}.txt`), actual);
+    const path = join(import.meta.dir, 'golden-solid', `permission-${width}.txt`);
+    if (process.env.UPDATE_GOLDEN === '1') writeFileSync(path, actual);
     expect(actual).toBe(readFileSync(path, 'utf8'));
   });

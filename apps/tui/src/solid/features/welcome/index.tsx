@@ -5,8 +5,8 @@ import {version} from '../../../../package.json';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {welcomePath} from './logic';
-import type {WelcomeProps} from '../../../ink/features/welcome';
-export type {WelcomeProps} from '../../../ink/features/welcome';
+import type {WelcomeProps} from '../../../core/features/welcome/types';
+export type {WelcomeProps} from '../../../core/features/welcome/types';
 export {welcomePath} from './logic';
 export const useWelcome = () => useStatus();
 export function Welcome(props: WelcomeProps) {

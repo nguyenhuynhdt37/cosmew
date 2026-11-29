@@ -1,0 +1,408 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns idle with startup suggestion and effort 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts
+  ⏸ manual mode on         Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns bash mode prompt and footer 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+! git status
+────────────────────────────────────────
+  enter run shell · ctrl+j new line
+  ! for shell mode"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns multiline prompt with editor hint 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+ ctrl+g to edit in VS
+ Code
+────────────────────────────────────────
+❯ line one
+  line two
+────────────────────────────────────────
+  enter send · ctrl+j new line
+  ⏸ manual mode on         Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns slash autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ /help           Show all COSMEW
+                    keyboard shortcuts,…
+    /theme          Choose Auto, Dark,
+                    or Light
+────────────────────────────────────────
+❯ /he
+────────────────────────────────────────
+  tab complete · enter run · ↑/↓ select
+  ⏸ manual mode on         Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns file @ autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ + src/main.ts
+    + src/test.ts
+────────────────────────────────────────
+❯ @src
+────────────────────────────────────────
+  tab complete · enter insert
+  ⏸ manual mode on         Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns busy with queued input and shells 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────
+  enter queue · ctrl+j new line
+  ⏸ manual mode on · esc to i… ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns acceptEdits permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ edit file
+────────────────────────────────────────
+  enter send · ctrl+j new line
+  ⏵⏵ accept edits on (shift+t… ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns plan permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ inspect code
+────────────────────────────────────────
+  enter send · ctrl+j new line
+  ⏸ plan mode on (shift+tab t… ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns bypassPermissions mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ Custom placeholder
+────────────────────────────────────────
+  enter send · ctrl+j new line
+  ⏵⏵ bypass permissions on (s… ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 40 columns vim INSERT mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                       ◐ low · /effort
+────────────────────────────────────────
+❯ vim draft
+────────────────────────────────────────
+  -- INSERT -- · enter send
+  ⏸ manual mode on         Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns idle with startup suggestion and effort 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns bash mode prompt and footer 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+! git status
+────────────────────────────────────────────────────────────────────────────────
+  enter run shell · ctrl+j new line · shift+tab permissions
+  ! for shell mode"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns multiline prompt with editor hint 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                     ctrl+g to edit in VS Code
+────────────────────────────────────────────────────────────────────────────────
+❯ line one
+  line two
+────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns slash autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ /help                             Show all COSMEW keyboard shortcuts, slash
+                                      commands, and navigation rules
+    /theme                            Choose Auto, Dark, or Light
+    /doctor                           Validate active provider connectivity and
+                                      runtime configuration
+────────────────────────────────────────────────────────────────────────────────
+❯ /he
+────────────────────────────────────────────────────────────────────────────────
+  tab complete · enter run · ↑/↓ select · esc dismiss
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns file @ autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ + src/main.ts
+    + src/test.ts
+────────────────────────────────────────────────────────────────────────────────
+❯ @src
+────────────────────────────────────────────────────────────────────────────────
+  tab complete · enter insert · ↑/↓ select · esc dismiss
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns busy with queued input and shells 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────
+  enter queue · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on · esc to interrupt · 2 shells · ↓ to manage     Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns acceptEdits permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ edit file
+────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏵⏵ accept edits on (shift+tab to cycle)    Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns plan permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ inspect code
+────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏸ plan mode on (shift+tab to cycle)        Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns bypassPermissions mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Custom placeholder
+────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions · / commands
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                    Ctx ~0/100k"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 80 columns vim INSERT mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                               ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ vim draft
+────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- · enter send · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns idle with startup suggestion and effort 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands · ctrl+r history
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns bash mode prompt and footer 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+! git status
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter run shell · ctrl+j new line · shift+tab permissions
+  ! for shell mode"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns multiline prompt with editor hint 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                             ctrl+g to edit in VS Code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ line one
+  line two
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns slash autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ /help                                   Show all COSMEW keyboard shortcuts, slash commands, and navigation rules
+    /theme                                  Choose Auto, Dark, or Light
+    /doctor                                 Validate active provider connectivity and runtime configuration
+    /rewind                                 Restore conversation and/or tracked text edits from a checkpoint
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /he
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab complete · enter run · ↑/↓ select · esc dismiss
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns file @ autocomplete menu 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+  ❯ + src/main.ts
+    + src/test.ts
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @src
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab complete · enter insert · ↑/↓ select · esc dismiss
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns busy with queued input and shells 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter queue · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on · esc to interrupt · 2 shells · ↓ to manage                       Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns acceptEdits permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ edit file
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏵⏵ accept edits on (shift+tab to cycle)                                            Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns plan permission mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ inspect code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions
+  ⏸ plan mode on (shift+tab to cycle)                                                Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns bypassPermissions mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Custom placeholder
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter send · ctrl+j new line · shift+tab permissions · / commands · ctrl+r history
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                                      Context [----------] ~0/100k · 0%"
+`;
+
+exports[`Composer Ink/Solid frame equivalence at 120 columns vim INSERT mode 1`] = `
+"
+❯ queued follow-up
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+                                                                                                       ◐ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ vim draft
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- · enter send · ctrl+j new line · shift+tab permissions
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%"
+`;

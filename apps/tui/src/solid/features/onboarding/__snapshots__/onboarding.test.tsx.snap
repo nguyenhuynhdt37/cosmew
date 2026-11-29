@@ -153,3 +153,41 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 
  Enter to confirm · Esc to cancel"
 `;
+
+exports[`security notes match Ink at 40 columns 1`] = `
+"────────────────────────────────────────
+ Security notes:
+
+ Cosmew can make mistakes.
+ Review Cosmew’s actions, especially
+ when it runs code.
+
+ Due to prompt injection risks, use
+ Cosmew only with code you trust.
+
+ Enter to continue"
+`;
+
+exports[`security notes match Ink at 80 columns 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Security notes:
+
+ Cosmew can make mistakes.
+ Review Cosmew’s actions, especially when it runs code.
+
+ Due to prompt injection risks, use Cosmew only with code you trust.
+
+ Enter to continue"
+`;
+
+exports[`security notes match Ink at 120 columns 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Security notes:
+
+ Cosmew can make mistakes.
+ Review Cosmew’s actions, especially when it runs code.
+
+ Due to prompt injection risks, use Cosmew only with code you trust.
+
+ Enter to continue"
+`;

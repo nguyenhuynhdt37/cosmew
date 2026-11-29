@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
 import {FileMemories} from '@cosmew/persistence';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {runExec} from '../../apps/cli/src/exec';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, probeResponse} from '../fixtures';
@@ -188,7 +188,7 @@ test('/memory Modal lists, reads and deletes through SDK dispatcher', async () =
   const h = await setup();
   h.put();
   h.client.setToolsEnabled(true);
-  const tui = await openInk(h.client, {width: 110});
+  const tui = await openSolid(h.client, {width: 110});
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/memory');
 
@@ -254,7 +254,7 @@ test('model memory read tracks usage; final citation renders compactly after tra
   const resumed = h.app.createFutrynClient(h.project);
   resumed.setToolsEnabled(true);
   resumed.resumeSession(session.id);
-  const tui = await openInk(resumed, {width: 120});
+  const tui = await openSolid(resumed, {width: 120});
   cleanup.push(() => tui.shutdown());
   const frame = tui.frames();
   expect(frame).toContain('Ký ức đã dùng: prior-choice.md');
@@ -272,7 +272,7 @@ test('user max_unused_days marks stale memories with a deletion suggestion and e
   writeFileSync(path, JSON.stringify(state));
   expect(h.client.memories()[0]!.unused).toBe(true);
   expect(h.store.list()).toHaveLength(1);
-  const tui = await openInk(h.client, {width: 160});
+  const tui = await openSolid(h.client, {width: 160});
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/memory');
   const frame = tui.computeFrameSnapshot().plainText;

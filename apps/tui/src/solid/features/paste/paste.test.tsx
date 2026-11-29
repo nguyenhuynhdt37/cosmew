@@ -1,9 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {Box as InkBox} from '../../../ink/render';
-import {renderInk, settle} from '../../../ink/testing';
-import {Paste as InkPaste} from '../../../ink/features/paste';
+
+import {settle} from '../../../solid/testing/wait';
+
 import {renderSolid} from '../../testing/render-solid';
 import {Paste, createPasteState, expandPastes, insertPaste, replaceRange} from './index';
 
@@ -49,13 +48,11 @@ test('Paste component renders the compact label with no terminal controls', asyn
 
 for (const width of [40, 80, 120]) {
   test(`Paste matches Ink plain-text frame at ${width} columns`, async () => {
-    const ink = renderInk(createElement(InkBox, {width}, createElement(InkPaste, {id: 2, content: long, width})));
     const solid = await renderSolid(() => <Paste id={2} content={long} width={width} />, {width});
     try {
       await settle();
-      expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+      expect(normalize(solid.frame())).toMatchSnapshot();
     } finally {
-      ink.unmount();
       await solid.unmount();
     }
   });

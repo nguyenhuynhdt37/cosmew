@@ -2,8 +2,8 @@
 import {createSignal} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {renderSolid, type SolidRenderOptions, type SolidRender} from '../../testing/render-solid';
-import type {ClientFixture} from '../../../ink/testing';
-export {createClientFixture} from '../../../ink/testing';
+import type {ClientFixture} from '../../../core/testing/client-fixture';
+export {createClientFixture} from '../../../core/testing/client-fixture';
 const views = new Set<SolidRender>();
 export async function renderFeature(
   tree: () => JSX.Element,

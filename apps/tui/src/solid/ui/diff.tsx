@@ -7,11 +7,11 @@ import {useKeymap} from '../contexts/keymap';
 import {KeyHint} from './key-hint';
 import {useUiTheme} from './ui-theme';
 import {safeText, stringCells} from './text-line';
-import {parseUnifiedDiff, wrapSource} from '../../ink/ui/diff-logic';
+import {parseUnifiedDiff, wrapSource} from '../../core/ui/diff-logic';
 import {HighlightedText, useHighlightedCode} from './highlight';
-import type {DiffProps, DiffViewProps} from '../../ink/ui/diff';
-export type {DiffProps, DiffViewProps} from '../../ink/ui/diff';
-export * from '../../ink/ui/diff-logic';
+import type {DiffProps, DiffViewProps} from '../../core/ui/diff-types';
+export type {DiffProps, DiffViewProps} from '../../core/ui/diff-types';
+export * from '../../core/ui/diff-logic';
 /** Folded diff disclosure; the shared keymap owns the expand shortcut. */
 export function Diff(props: DiffProps) {
   const [local, setLocal] = createSignal(false);

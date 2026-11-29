@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {renderSolid} from '../../testing/render-solid';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {Notices, useNotices, compactionNotice, subagentNotice, backgroundCommandNotice, hookNotice} from '.';
 
 test('notices describe fallback and actual background delivery', () => {

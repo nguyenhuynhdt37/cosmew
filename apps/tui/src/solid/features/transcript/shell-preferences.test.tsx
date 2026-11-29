@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
 

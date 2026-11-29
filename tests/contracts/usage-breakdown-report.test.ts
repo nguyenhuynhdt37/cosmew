@@ -8,8 +8,8 @@ import {
   limitSnapshotText,
   usageBreakdownRows,
   reportRows,
-} from '../../apps/tui/src/ink/features/usage/logic';
-import {usageMeters} from '../../apps/tui/src/ink/features/settings/logic';
+} from '../../apps/tui/src/core/features/usage/logic';
+import {usageMeters} from '../../apps/tui/src/core/features/settings/logic';
 
 const accountA = crypto.randomUUID();
 const accountB = crypto.randomUUID();

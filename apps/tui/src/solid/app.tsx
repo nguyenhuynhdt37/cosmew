@@ -14,7 +14,7 @@ import {useOverlay} from './contexts/overlay';
 import {useTerminalSize} from './contexts/terminal-size';
 import {Box, LiveDialog} from './ui';
 
-/** Public slot composition seam, matching InkApp: natural height and no SDK task lifecycle. */
+/** Public slot composition seam: natural height and no SDK task lifecycle. */
 export function SolidSlotShell(props: SolidShellProps & {width?: number}) {
   const overlay = useOverlay();
   const terminal = useTerminalSize();

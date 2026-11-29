@@ -1,13 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {
-  HooksDialog as InkHooksDialog,
-  PluginsDialog as InkPluginsDialog,
-  RewindDialog as InkRewindDialog,
-} from '../../../ink/features/panels';
+
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+
 import {SearchBox, LiveDialog} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {Usage, useUsage} from '../usage';
@@ -279,30 +275,24 @@ describe('Panels Ink/Solid frame equivalence', () => {
   for (const width of [40, 80, 120]) {
     test(`HooksDialog matches Ink at ${width} columns`, async () => {
       const fixture = hooksFixture();
-      const ink = renderInk(createElement(InkHooksDialog, {width}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <HooksDialog width={width} />, {client: fixture.client, width, rows: 40});
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });
 
     test(`PluginsDialog matches Ink at ${width} columns`, async () => {
       const fixture = dialogFixture();
-      const ink = renderInk(createElement(InkPluginsDialog, {width}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <PluginsDialog width={width} />, {client: fixture.client, width, rows: 40});
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });
@@ -313,15 +303,12 @@ describe('Panels Ink/Solid frame equivalence', () => {
         checkpoints: () => [checkpoint],
       });
       fixture.client.createSession();
-      const ink = renderInk(createElement(InkRewindDialog, {width}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <RewindDialog width={width} />, {client: fixture.client, width, rows: 40});
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

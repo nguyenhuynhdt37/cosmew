@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {safeText} from '../../apps/tui/src/ink/ui';
+import {safeText} from '../../apps/tui/src/core/ui/index';
 import {computeWorkspaceGitDiff} from '../../apps/cli/src/bootstrap/startup';
 
 const cleanup: (() => void)[] = [];

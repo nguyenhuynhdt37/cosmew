@@ -2,7 +2,7 @@
 import {afterEach, expect, test} from 'bun:test';
 import type {JSX} from '@opentui/solid';
 import {LiveDialog} from '../../ui/dialog-layout';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {PlanApprovalDialog} from './index';
 import {renderSolid} from '../../testing/render-solid';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
@@ -206,28 +206,20 @@ test('plan diff fences use the shared signed gutter and hanging indent', async (
 
 for (const width of [40, 80, 120])
   test(`plan approval frame matches Ink at ${width} columns`, async () => {
-    const {createElement} = await import('react');
-    const {spyOn} = await import('bun:test');
-    const terminal = await import('../../../ink/hooks/use-terminal-size');
-    const size = spyOn(terminal, 'useTerminalSize').mockReturnValue({columns: width, rows: 40});
-    const {PlanApprovalDialog: InkDialog} = await import('../../../ink/features/plan-approval');
-    const {renderInk: renderReact, settle} = await import('../../../ink/testing');
+    const {settle} = await import('../../testing/wait');
     const {fixture, abort, pending} = setup();
     const cancelled = pending.catch(error => error.code);
-    const ink = renderReact(createElement(InkDialog, {width, visibleRows: 2, onCancel: () => abort.abort()}), {
-      fixture,
-    });
+
     const solid = await renderSolid(
       () => <PlanApprovalDialog width={width} visibleRows={2} onCancel={() => abort.abort()} />,
       {client: fixture.client, width, rows: 40},
     );
     try {
       await settle();
-      expect(solid.frame()).toBe(ink.lastFrame() ?? '');
+      expect(solid.frame()).toMatchSnapshot();
     } finally {
-      ink.unmount();
       await solid.unmount();
-      size.mockRestore();
+
       abort.abort();
       await cancelled;
     }

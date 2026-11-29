@@ -3,7 +3,7 @@ import {afterEach, expect, test} from 'bun:test';
 import type {JSX} from '@opentui/solid';
 import {FutrynError, ProviderBillingError} from '@cosmew/contracts';
 import {SolidShell} from '../../shell';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
@@ -27,7 +27,7 @@ async function waitForFrame(view: Awaited<ReturnType<typeof render>>, predicate:
   }
   throw Error('Timed out: ' + view.frame());
 }
-import {account, dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
+import {account, dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 
 const ready = (view: Awaited<ReturnType<typeof render>>) =>
   waitForFrame(view, frame => frame.includes('manual mode on'));

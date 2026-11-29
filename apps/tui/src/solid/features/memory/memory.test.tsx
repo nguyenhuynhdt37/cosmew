@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {MemoryInfo} from '@cosmew/contracts';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {MemoryDialog as InkMemoryDialog} from '../../../ink/features/memory';
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {MemoryDialog} from '.';
 
@@ -73,9 +73,7 @@ describe('MemoryDialog Ink/Solid frame equivalence', () => {
         memories: () => [memory],
         memoryDirectory: () => '/fixture-memory',
       });
-      const ink = renderInk(createElement(InkMemoryDialog, {width, visibleRows: 8}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <MemoryDialog width={width} visibleRows={8} />, {
         client: fixture.client,
@@ -83,9 +81,8 @@ describe('MemoryDialog Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

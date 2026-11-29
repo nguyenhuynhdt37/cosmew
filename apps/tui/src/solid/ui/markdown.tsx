@@ -8,9 +8,9 @@ import {useTheme} from '../contexts/theme';
 import {DiffView} from './diff';
 import {CodeBlock} from './code-block';
 import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
-import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from '../../ink/ui/markdown-logic';
-export type {MarkdownProps} from '../../ink/ui/markdown';
-import type {MarkdownProps} from '../../ink/ui/markdown';
+import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from '../../core/ui/markdown-logic';
+export type {MarkdownProps} from '../../core/ui/markdown-types';
+import type {MarkdownProps} from '../../core/ui/markdown-types';
 function Inline(props: {tokens: Token[]; width?: number}) {
   const {color} = useTheme();
   const lines = createMemo(() => {

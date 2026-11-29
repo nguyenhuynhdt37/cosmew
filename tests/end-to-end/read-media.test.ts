@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
@@ -55,7 +55,7 @@ async function open(
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
-  const tui = await openInk(client, {width: 120});
+  const tui = await openSolid(client, {width: 120});
   cleanup.push(() => tui.shutdown());
   return {app, client, tui, server, close};
 }

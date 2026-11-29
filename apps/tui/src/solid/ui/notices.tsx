@@ -5,8 +5,8 @@ import {useEvents} from '../contexts/client';
 import {useTheme} from '../contexts/theme';
 import {ResultLine, safeText} from './text-line';
 import {useUiTheme} from './ui-theme';
-import {subagentNotice, type TranscriptNotice} from '../../ink/ui/notices-logic';
-export * from '../../ink/ui/notices-logic';
+import {subagentNotice, type TranscriptNotice} from '../../core/ui/notices-logic';
+export * from '../../core/ui/notices-logic';
 export interface NoticesProps {
   notices: readonly TranscriptNotice[];
   width?: number;

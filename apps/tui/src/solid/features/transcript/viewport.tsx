@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createEffect, createMemo, createSignal, onCleanup, Show, type Accessor} from 'solid-js';
 import type {Renderable, ScrollBoxRenderable} from '@opentui/core';
-import type {JSX} from '@opentui/solid';
+import {useRenderer, type JSX} from '@opentui/solid';
 import {Box, Text, useUiTheme, wrapTextPreservingSpaces} from '../../ui';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
@@ -19,15 +19,15 @@ import {
   searchExcerpt,
   type SearchIndex,
   type SearchMatch,
-} from '../../../ink/features/transcript/search';
+} from '../../../core/features/transcript/search';
 import {
   TRANSCRIPT_ITEM_GAP,
   OVERSCAN_ROWS,
   MIN_VIRTUAL_ITEMS,
   estimatedHeight,
   itemAt,
-} from '../../../ink/features/transcript/viewport-logic';
-export {TRANSCRIPT_ITEM_GAP} from '../../../ink/features/transcript/viewport-logic';
+} from '../../../core/features/transcript/viewport-logic';
+export {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
 
 /** Logical row offsets share Ink's estimates; native measured heights replace them after layout. */
 export function useTranscriptViewport(input: {
@@ -143,6 +143,19 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [top, setTop] = createSignal(0);
   const [viewRows, setViewRows] = createSignal(rows());
   const [back, setBack] = createSignal(0);
+  const renderer = useRenderer();
+  const [draggingSelection, setDraggingSelection] = createSignal(false);
+  const selectionChanged = () => {
+    const selection = renderer.getSelection();
+    setDraggingSelection(
+      Boolean(
+        selection?.isDragging && (selection.anchor.x !== selection.focus.x || selection.anchor.y !== selection.focus.y),
+      ),
+    );
+  };
+  const beforeFrame = async () => selectionChanged();
+  renderer.setFrameCallback(beforeFrame);
+  onCleanup(() => renderer.removeFrameCallback(beforeFrame));
   const [showAll, setShowAll] = createSignal(false);
   const [legend, setLegend] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
@@ -477,7 +490,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             {content()}
           </scrollbox>
         </Show>
-        {!props.inline && back() > 0 ? (
+        {!props.inline && back() > 0 && !draggingSelection() ? (
           <Box position="absolute" bottom={0} left={0} width="100%" justifyContent="center" onMouseUp={bottom}>
             <Text inverse color={ui.color('dim')}>
               {' Jump to bottom · fn+↓ to scroll '}

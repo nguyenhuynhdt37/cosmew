@@ -2,8 +2,8 @@
 import {expect, test} from 'bun:test';
 import {FutrynError} from '@cosmew/contracts';
 import {render, routed, key} from '../models/testing';
-import {settle, waitForFrame} from '../../../ink/testing';
-import {dialogFixture, provider, account, model, selection} from '../../../ink/features/picker/test-fixture';
+import {settle, waitForFrame} from '../../../solid/testing';
+import {dialogFixture, provider, account, model, selection} from '../../../core/features/picker/test-fixture';
 import {ModelsDialog, EffortDialog} from '.';
 const down = '\x1b[B',
   enter = '\r',

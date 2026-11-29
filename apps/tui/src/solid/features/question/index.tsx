@@ -11,8 +11,8 @@ import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {Panel, Rule, TextLine, safeText} from '../../ui';
 import {Dialog, useDialogSize, useDialogTask, type DialogProps} from '../picker';
-import {stateFor, choose, collect, answersFor} from '../../../ink/features/question/logic';
-export {stateFor, choose, collect, answersFor} from '../../../ink/features/question/logic';
+import {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
+export {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
 export interface QuestionDialogProps extends DialogProps {
   questionId?: string;
 }

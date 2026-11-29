@@ -7,8 +7,8 @@ import {useTheme} from '../../contexts/theme';
 import {Box, Panel, TextLine} from '../../ui';
 import {ConnectDialog} from '../connect';
 import {ThemesDialog} from '../themes';
-import {isOnboardingStep, nextStep, type OnboardingStep} from '../../../ink/features/onboarding/logic';
-export {isOnboardingStep, nextStep, type OnboardingStep} from '../../../ink/features/onboarding/logic';
+import {isOnboardingStep, nextStep, type OnboardingStep} from '../../../core/features/onboarding/logic';
+export {isOnboardingStep, nextStep, type OnboardingStep} from '../../../core/features/onboarding/logic';
 export function useOnboarding() {
   const client = useClient();
   const saved = client.onboardingState();

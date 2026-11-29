@@ -3,8 +3,8 @@ import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {routeCommand} from '../../apps/tui/src/ink/features/commands';
-import {account, model, provider, selection} from '../../apps/tui/src/ink/features/picker/test-fixture';
+import {routeCommand} from '../../apps/tui/src/core/features/commands';
+import {account, model, provider, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
 import {memoryVault} from '../fixtures';
 const close: (() => void)[] = [];
 afterEach(() => {

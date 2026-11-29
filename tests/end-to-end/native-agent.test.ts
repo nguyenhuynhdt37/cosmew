@@ -4,7 +4,7 @@ import {mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync, readFileSy
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {NativeCommandRuntime} from '@cosmew/tools';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 import {writeSandboxSettings} from '../sandbox-config';
@@ -141,7 +141,7 @@ nativeTest(
     expect(stored.turns.at(-1)!.state).toBe('completed');
     expect(stored.messages.filter(m => m.toolName === 'exec_command')).toHaveLength(4);
     // /diff opens the side panel only from 110 columns (spec section 8); below that it prints a resize hint.
-    const tui = await openInk(c.client, {width: 120});
+    const tui = await openSolid(c.client, {width: 120});
     try {
       const report = await c.client.refreshWorkspaceDiff();
       expect(

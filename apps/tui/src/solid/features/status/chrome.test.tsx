@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test, spyOn} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {ThemeEngine} from '../../../theme/theme';
 import {COSMEW_MASCOT_FRAMES, COSMEW_MASCOT_FRAME_MS} from '../../../theme/cosmew-mascot';
 import {renderSolid} from '../../testing/render-solid';

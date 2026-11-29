@@ -1,10 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {Box as InkBox} from '../../../ink/render';
-import {renderInk, settle} from '../../../ink/testing';
-import {Composer as InkComposer} from '../../../ink/features/composer';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
+
+import {settle} from '../../../solid/testing/wait';
+
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {Composer} from './index';
 
@@ -56,18 +55,12 @@ for (const width of [40, 80, 120]) {
 
     for (const entry of cases) {
       test(entry.name, async () => {
-        const inkFixture = makeFixture(entry.mode);
         const solidFixture = makeFixture(entry.mode);
         if (entry.vim) {
-          inkFixture.client.setEditorMode('vim');
           solidFixture.client.setEditorMode('vim');
         }
         const sharedProps = {...entry.props, width, onSubmit: () => {}};
-        const ink = renderInk(createElement(InkBox, {width}, createElement(InkComposer, sharedProps)), {
-          fixture: inkFixture,
-        });
-        Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-        ink.rerender(createElement(InkBox, {width}, createElement(InkComposer, sharedProps)));
+
         const solid = await renderSolid(() => <Composer {...sharedProps} />, {
           client: solidFixture.client,
           width,
@@ -75,9 +68,8 @@ for (const width of [40, 80, 120]) {
         });
         try {
           await settle();
-          expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+          expect(normalize(solid.frame())).toMatchSnapshot();
         } finally {
-          ink.unmount();
           await solid.unmount();
         }
       });

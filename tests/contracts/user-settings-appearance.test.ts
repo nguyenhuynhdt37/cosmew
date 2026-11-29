@@ -6,7 +6,7 @@ import {openPrivateDatabase, SqliteSettings, importLegacyAppearance} from '@cosm
 import {parseSettings} from '@cosmew/security';
 import {defaultAppearance} from '@cosmew/contracts';
 import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
-import {createClientFixture} from '../../apps/tui/src/ink/testing/client-fixture';
+import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 const roots: string[] = [];
 const originalHome = process.env.HOME;
 afterEach(() => {

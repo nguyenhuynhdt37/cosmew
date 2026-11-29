@@ -1,16 +1,14 @@
 /** @jsxImportSource @opentui/solid */
-import {expect, test, spyOn} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {createEffect, createSignal, Show} from 'solid-js';
-import {createElement} from 'react';
+
 import {FutrynError} from '@cosmew/contracts';
 import {PickerDialog, TextEntry, Detail, useDialogTask, useDialogRefresh, describeDialogError} from '.';
 import {renderSolid} from '../../testing/render-solid';
 import {useOverlay} from '../../contexts/overlay';
 import {TextLine} from '../../ui';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {renderInk, settle} from '../../../ink/testing';
-import * as inkSize from '../../../ink/hooks/use-terminal-size';
-import {PickerDialog as InkPicker, TextEntry as InkEntry, Detail as InkDetail} from '../../../ink/features/picker';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {settle} from '../../../solid/testing/wait';
 
 const enter = '\r';
 const down = '\x1b[B';
@@ -179,12 +177,11 @@ test('dialog refresh ignores streaming deltas, responds to permission changes an
 
 for (const width of [40, 80, 120]) {
   test(`picker matches Ink at ${width} columns, including pointer, current marker and description`, async () => {
-    const size = spyOn(inkSize, 'useTerminalSize').mockReturnValue({columns: width, rows: 40});
     const items = [
       {id: 'a', label: 'Alpha', description: 'Fast', current: true},
       {id: 'b', label: 'Beta'},
     ];
-    const ink = renderInk(createElement(InkPicker, {title: 'Choose model', width, items, onSelect: () => {}}));
+
     const selected: string[] = [];
     const solid = await renderSolid(
       () => <PickerDialog title="Choose model" width={width} items={items} onSelect={item => selected.push(item.id)} />,
@@ -192,31 +189,24 @@ for (const width of [40, 80, 120]) {
     );
     try {
       await settle();
-      expect(solid.frame()).toBe((ink.lastFrame() ?? '').trimEnd());
+      expect(solid.frame()).toMatchSnapshot();
       expect(solid.frame()).toContain('▔'.repeat(width));
       expect(solid.frame()).toContain('❯ ✔ Alpha  Fast');
       expect(solid.frame().replace(/\s+/g, ' ')).toContain('↑/↓ to navigate · Enter to select · Esc to close');
-      ink.stdin.write(down);
+
       await solid.press(down);
       await settle();
-      expect(solid.frame()).toBe((ink.lastFrame() ?? '').trimEnd());
+      expect(solid.frame()).toMatchSnapshot();
       expect(solid.frame()).toMatch(/❯ +Beta/);
       expect(selected).toEqual([]);
       await solid.press(enter);
       expect(selected).toEqual(['b']);
     } finally {
-      size.mockRestore();
-      ink.unmount();
       await solid.unmount();
     }
   });
   for (const kind of ['entry', 'detail'] as const)
     test(`${kind} matches Ink at ${width} columns`, async () => {
-      const ink = renderInk(
-        kind === 'entry'
-          ? createElement(InkEntry, {label: 'API key', hidden: true, initialValue: 'private🔐', onSubmit: () => {}})
-          : createElement(InkDetail, {text: 'one\ntwo\nthree', visibleRows: 2}),
-      );
       const solid = await renderSolid(
         () =>
           kind === 'entry' ? (
@@ -228,9 +218,8 @@ for (const width of [40, 80, 120]) {
       );
       try {
         await settle();
-        expect(solid.frame()).toBe((ink.lastFrame() ?? '').trimEnd());
+        expect(solid.frame()).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

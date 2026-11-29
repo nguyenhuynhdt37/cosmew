@@ -1,0 +1,20 @@
+/** Presentation aliases shared by picker data and native theme views. */
+export type UiThemeToken =
+  | 'accent'
+  | 'bashMode'
+  | 'command'
+  | 'thinking'
+  | 'planMode'
+  | 'selected'
+  | 'path'
+  | 'rule'
+  | 'acceptEdits'
+  | 'bypass'
+  | 'dim'
+  | 'success'
+  | 'warning'
+  | 'toolSuccess'
+  | 'error'
+  | 'panel'
+  | 'planDivider'
+  | 'userMessage';

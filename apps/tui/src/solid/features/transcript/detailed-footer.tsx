@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, onCleanup} from 'solid-js';
 import {Box, Text, Rule, useUiTheme} from '../../ui';
-import {keyLabels} from '../../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
-import {stringCells} from '../../../ink/ui/text-layout';
-import {composeDetailedFooter, type DetailedFooterInput} from '../../../ink/features/transcript/footer-logic';
+import {keyLabels} from '../../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../../core/hooks/keymap/store';
+import {stringCells} from '../../../core/ui/text-layout';
+import {composeDetailedFooter, type DetailedFooterInput} from '../../../core/features/transcript/footer-logic';
 
 type DetailedFooterProps = Omit<DetailedFooterInput, 'toggleKey'> & {toggleKey?: string};
 

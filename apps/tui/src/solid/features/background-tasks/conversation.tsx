@@ -2,7 +2,7 @@
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import {TranscriptItem} from '../transcript';
 import {ActivityNavigation, type ActivityAnchor} from '../transcript/activity';
-import {activityIds as itemActivityIds} from '../../../ink/features/transcript/presentation';
+import {activityIds as itemActivityIds} from '../../../core/features/transcript/presentation';
 import {ScrollCoordinates, rowWithin} from '../../ui/windowed-rows';
 import type {ScrollBoxRenderable} from '@opentui/core';
 import {createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show} from 'solid-js';
@@ -18,7 +18,7 @@ import {
   childConversation,
   type AgentComposeState,
   type AgentPresentation,
-} from '../../../ink/features/background-tasks/conversation-logic';
+} from '../../../core/features/background-tasks/conversation-logic';
 
 export {childConversation, type AgentPresentation};
 

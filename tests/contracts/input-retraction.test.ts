@@ -207,7 +207,7 @@ test('a stale live snapshot cannot retract the same text twice', () =>
   }));
 
 test('SDK delivery reservation wins selective and legacy retraction while unclaimed tail stays retractable', async () => {
-  const {dialogFixture, selection} = await import('../../apps/tui/src/ink/features/picker/test-fixture');
+  const {dialogFixture, selection} = await import('../../apps/tui/src/core/features/picker/test-fixture');
   const root = mkdtempSync(join(tmpdir(), 'retract-sdk-reserved-'));
   const db = openPrivateDatabase(root);
   try {
@@ -290,7 +290,7 @@ test('claimed exclusion does not change shell-only eligibility and legacy backen
     ).toEqual([]);
     expect(store.listNextTurn(id)).toEqual([head, shell]);
   });
-  const {dialogFixture, selection} = await import('../../apps/tui/src/ink/features/picker/test-fixture');
+  const {dialogFixture, selection} = await import('../../apps/tui/src/core/features/picker/test-fixture');
   let legacyCalled = false;
   const f = dialogFixture({
     startSession: () => ({id: 'reserved', selection, messages: []}),

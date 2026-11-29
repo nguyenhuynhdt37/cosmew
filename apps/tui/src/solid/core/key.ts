@@ -1,5 +1,5 @@
 import type {KeyEvent} from '@opentui/core';
-import type {KeyRouter} from '../../ink/hooks/keymap/router';
+import type {KeyRouter} from '../../core/hooks/keymap/router';
 
 export type Key = Parameters<KeyRouter['dispatch']>[1];
 const NAMED_KEYS = new Set([

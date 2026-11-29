@@ -5,10 +5,10 @@ import {Text} from '../ui';
 import {createSignal} from 'solid-js';
 import type {ModelEvent, WorkspaceDiffReport} from '@cosmew/contracts';
 
-import {keymapStore} from '../../ink/hooks/keymap/store';
-import {buildKeymap, defaultKeymap, IMPLEMENTED_ACTIONS, keyLabels} from '../../ink/hooks/keymap';
+import {keymapStore} from '../../core/hooks/keymap/store';
+import {buildKeymap, defaultKeymap, IMPLEMENTED_ACTIONS, keyLabels} from '../../core/hooks/keymap/index';
 import {ListPicker} from '../ui';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {EffortDialog} from '../features/models';
 import {RewindDialog} from '../features/panels';
 import {PermissionsDialog} from '../features/permissions';
@@ -261,7 +261,7 @@ test('transcript viewer: footer lists its keys; q, Esc and Ctrl+C leave; ? lists
   }
 });
 test('/keybindings is a real command: it appears in the slash menu and routes to the editor flow', async () => {
-  const {routeCommand} = await import('../../ink/features/commands');
+  const {routeCommand} = await import('../../core/features/commands');
   const opened: string[] = [];
   const notices: string[] = [];
   const f = dialogFixture();

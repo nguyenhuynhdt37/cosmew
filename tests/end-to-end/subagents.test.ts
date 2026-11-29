@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {providerSchema, type CommandRuntime, type CommandSandbox, type ModelEvent} from '@cosmew/contracts';
 import {FileMemories} from '@cosmew/persistence';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {runExec} from '../../apps/cli/src/exec';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
@@ -556,7 +556,7 @@ test('child inherits fs.read session grants, does NOT inherit other session gran
   // Add a project deny rule on the parent: must apply to the child too.
   h.client.addPermissionRule('deny', 'Read(locked/**)');
 
-  const tui = await openInk(h.client, {width: 110});
+  const tui = await openSolid(h.client, {width: 110});
   cleanup.push(() => tui.shutdown());
 
   // Turn 1: approve parent's .env read and web_fetch for 'session'.
@@ -783,7 +783,7 @@ test('subagent events emit in order (started -> progress -> finished), render in
     },
   });
 
-  const tui = await openInk(h.client, {width: 110});
+  const tui = await openSolid(h.client, {width: 110});
   cleanup.push(() => tui.shutdown());
 
   const observedSubagentEvents: string[] = [];
@@ -817,7 +817,7 @@ test('subagent events emit in order (started -> progress -> finished), render in
   expect(resumedClient.subagents(sessionId)).toHaveLength(1);
   expect(resumedClient.subagents(sessionId)[0]!.status).toBe('completed');
 
-  const resumedTui = await openInk(resumedClient, {width: 110});
+  const resumedTui = await openSolid(resumedClient, {width: 110});
   cleanup.push(() => resumedTui.shutdown());
   await resumedTui.handleKey('Ctrl+O');
   const resumedFrame = resumedTui.computeFrameSnapshot().plainText;

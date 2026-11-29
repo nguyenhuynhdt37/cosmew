@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 
@@ -30,7 +30,7 @@ async function make(toolCall: {name: string; args: string}, consent = true) {
   const client = app.createFutrynClient(ws);
   await client.discoverModels();
   client.selectModel('fixture-model');
-  const tui = await openInk(client, {width: 100, consent});
+  const tui = await openSolid(client, {width: 100, consent});
   cleanup.push(() => tui.shutdown());
   return {app, client, tui, server, ws};
 }
@@ -82,7 +82,7 @@ test('model reads a workspace file through the tool loop; result returns to the 
   // Resume: the stored turn keeps the tool call and result, and the transcript folds them into one card.
   const resumed = c.app.createFutrynClient(c.ws);
   resumed.resumeSession(c.client.activeSession()!.id);
-  const tui = await openInk(resumed, {width: 100});
+  const tui = await openSolid(resumed, {width: 100});
   cleanup.push(() => tui.shutdown());
   expect(tui.getTranscript().map(item => item.role)).toEqual(['user', 'assistant']);
   expect(tui.getTranscript()[1]!.toolResults?.[0]?.callId).toBe(answer.toolCalls![0]!.id);

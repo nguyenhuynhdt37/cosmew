@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
-import {dialogFixture, model, selection} from '../../apps/tui/src/ink/features/picker/test-fixture';
+import {dialogFixture, model, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
 
 test('history is bounded, newest first, redacted, persistent and isolated by canonical workspace', () => {
   const root = mkdtempSync(join(tmpdir(), 'p3-history-'));
@@ -178,7 +178,7 @@ test('failed session model fork leaves selection, settings and permission state 
 });
 
 test('session-only account choice drives default catalog and manual model without changing saved preferences', async () => {
-  const {account} = await import('../../apps/tui/src/ink/features/picker/test-fixture');
+  const {account} = await import('../../apps/tui/src/core/features/picker/test-fixture');
   const other = {...account, id: crypto.randomUUID(), alias: 'Other'};
   const otherModel = {...model, id: 'other-account-model'};
   let manualAccount: string | undefined;

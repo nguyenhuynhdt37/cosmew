@@ -2,7 +2,7 @@
 import {createSignal} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {renderSolid, type SolidRenderOptions} from '../../testing/render-solid';
-import {createClientFixture} from '../../../ink/testing/client-fixture';
+import {createClientFixture} from '../../../core/testing/client-fixture';
 const mounted: (() => Promise<void>)[] = [];
 export async function cleanupTranscript() {
   for (const dispose of mounted.splice(0)) await dispose();

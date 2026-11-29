@@ -2,15 +2,7 @@
 import {For, Match, Show, Switch} from 'solid-js';
 import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
 import {textWidth} from '../../../input/text';
-import {
-  contextCells,
-  contextLeft,
-  footerSuffix,
-  formatTokens,
-  modeLine,
-  modeParts,
-  shortcutWidths,
-} from '../../../ink/features/status';
+import {contextCells, contextLeft, footerSuffix, formatTokens, modeLine, modeParts, shortcutWidths} from '../status';
 import {useTheme} from '../../contexts/theme';
 import {Box, Text, TextLine, useUiTheme} from '../../ui';
 

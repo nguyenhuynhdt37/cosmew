@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 for (const width of [40, 80])

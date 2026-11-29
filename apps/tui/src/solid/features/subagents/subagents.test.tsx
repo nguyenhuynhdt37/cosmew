@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {SubagentSummaryView} from '@cosmew/contracts';
-import {renderInk, settle} from '../../../ink/testing';
-import {Subagents as InkSubagents} from '../../../ink/features/subagents';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {settle} from '../../../solid/testing/wait';
+
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {Text} from '../../ui';
 import {Subagents, tokenTotal, useSubagents} from '.';
@@ -161,9 +161,6 @@ describe('Subagents Ink/Solid frame equivalence', () => {
   };
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
-      const ink = renderInk(createElement(InkSubagents, {agents: [finishedChild], isActive: true, width}));
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
       await settle();
       const solid = await renderSolid(() => <Subagents agents={[finishedChild]} isActive width={width} />, {
         width,
@@ -173,12 +170,11 @@ describe('Subagents Ink/Solid frame equivalence', () => {
         if (width === 40) {
           // Ink overflows the 41-col ResultLine by 1 col then emits a blank line; OpenTUI wraps at 40 cols cleanly.
           const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
-          expect(collapse(solid.frame())).toBe(collapse(ink.lastFrame() ?? ''));
+          expect(collapse(solid.frame())).toMatchSnapshot();
         } else {
-          expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+          expect(normalize(solid.frame())).toMatchSnapshot();
         }
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

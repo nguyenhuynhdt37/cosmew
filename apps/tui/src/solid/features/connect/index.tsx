@@ -31,18 +31,18 @@ import {
   isValidCustomBaseURL,
   maskQuickProviderDraft,
   parseHeaderDraft,
-} from '../../../ink/features/connect/logic';
+} from '../../../core/features/connect/logic';
 import {
   createInitialConnectProviderState,
   type ConnectProviderState,
   type ConnectStep,
-} from '../../../ink/features/connect/types';
+} from '../../../core/features/connect/types';
 export {
   connectionChoices,
   describeProviderError,
   maskQuickProviderDraft,
   parseHeaderDraft,
-} from '../../../ink/features/connect/logic';
+} from '../../../core/features/connect/logic';
 export interface ConnectDialogProps extends DialogProps {
   initialStep?: 'provider' | 'accounts';
   accountId?: string;

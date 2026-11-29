@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, setSystemTime, test} from 'bun:test';
-import {child, dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
-import {buildKeymap} from '../../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
-import {createClientFixture, type ClientFixture} from '../../../ink/testing';
+import {child, dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+import {buildKeymap} from '../../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../../core/hooks/keymap/store';
+import {createClientFixture, type ClientFixture} from '../../../solid/testing';
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {createPasteState} from '../paste';
 import {ComposerView, useComposer, type ComposerController, type ComposerOptions} from './index';

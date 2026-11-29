@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo} from 'solid-js';
-import {highlightedCode} from '../../ink/ui/code-highlight';
+import {highlightedCode} from '../../core/ui/code-highlight';
 import {useTheme} from '../contexts/theme';
 import {Text} from './primitives';
 

@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, For, onCleanup} from 'solid-js';
 import {Box, Text, Rule} from '../../ui';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
-import {transcriptLegend} from '../../../ink/hooks/keymap/help';
-import {stringCells} from '../../../ink/ui/text-layout';
+import {keymapStore} from '../../../core/hooks/keymap/store';
+import {transcriptLegend} from '../../../core/hooks/keymap/help';
+import {stringCells} from '../../../core/ui/text-layout';
 
 export function TranscriptLegend(props: {width: number; editorName?: string}) {
   const [keymap, setKeymap] = createSignal(keymapStore.get());

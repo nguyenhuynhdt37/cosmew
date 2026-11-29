@@ -2,7 +2,7 @@
 import {afterEach, expect, test} from 'bun:test';
 import type {JSX} from '@opentui/solid';
 import {defaultAppearance} from '@cosmew/contracts';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
@@ -116,12 +116,10 @@ test('an existing account and stored theme see the security notes once', async (
 
 for (const width of [40, 80, 120])
   test(`security notes match Ink at ${width} columns`, async () => {
-    const {createElement} = await import('react');
-    const {Onboarding: InkOnboarding} = await import('../../../ink/features/onboarding');
-    const {renderInk: renderReact, settle} = await import('../../../ink/testing');
+    const {settle} = await import('../../testing/wait');
     const {Onboarding} = await import('.');
     const fixture = createClientFixture();
-    const ink = renderReact(createElement(InkOnboarding, {step: 'security', finish() {}, width}), {fixture});
+
     const solid = await renderSolid(() => <Onboarding step="security" finish={() => {}} width={width} />, {
       client: fixture.client,
       width,
@@ -129,9 +127,8 @@ for (const width of [40, 80, 120])
     });
     try {
       await settle();
-      expect(solid.frame()).toBe(ink.lastFrame() ?? '');
+      expect(solid.frame()).toMatchSnapshot();
     } finally {
-      ink.unmount();
       await solid.unmount();
     }
   });

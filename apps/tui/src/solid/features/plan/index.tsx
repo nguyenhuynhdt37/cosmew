@@ -4,8 +4,8 @@ import type {PlanState, PlanItem} from '@cosmew/contracts';
 import {useClientState} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {Box, Text, ResultLine, safeText} from '../../ui';
-import {PLAN_GLYPHS, activePlanLabel, planWindow} from '../../../ink/features/plan/logic';
-export {PLAN_GLYPHS, activePlanLabel, planWindow, todosFromInput} from '../../../ink/features/plan/logic';
+import {PLAN_GLYPHS, activePlanLabel, planWindow} from '../../../core/features/plan/logic';
+export {PLAN_GLYPHS, activePlanLabel, planWindow, todosFromInput} from '../../../core/features/plan/logic';
 export function usePlan() {
   const state = useClientState();
   const plan = createMemo(() => {

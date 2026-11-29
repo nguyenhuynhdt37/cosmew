@@ -37,8 +37,8 @@ function useEffortMetadata(accountId: Accessor<string | undefined>, modelId: Acc
   });
   return loading;
 }
-import {levelsFor, modelLimitsLabel, effortNotice, hasBudgetHint} from '../../../ink/features/models/logic';
-export {modelLimitsLabel} from '../../../ink/features/models/logic';
+import {levelsFor, modelLimitsLabel, effortNotice, hasBudgetHint} from '../../../core/features/models/logic';
+export {modelLimitsLabel} from '../../../core/features/models/logic';
 const budgetHint = (model?: ModelInfo | null, provider?: Provider | null) =>
   hasBudgetHint(model, provider) ? (
     <TextLine wrap="truncate-end">Budget-based thinking: level sets the token budget</TextLine>

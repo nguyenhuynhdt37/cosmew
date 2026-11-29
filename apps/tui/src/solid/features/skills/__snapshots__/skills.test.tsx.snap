@@ -1,0 +1,47 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  INVALID_SKILL
+  ╭──────────────────────────────────╮
+  │ ⌕…
+  ╰──────────────────────────────────╯
+    Project
+  ❯ /audit [on]                   Aud…
+    Personal
+    /review [user-only · locked]  Rev…
+
+  ↑/↓ navigate · Space/Enter change
+  visibility · t sort · Esc save"
+`;
+
+exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  INVALID_SKILL
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Filter by name, description or source…                                 │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    Project
+  ❯ /audit [on]                   Audit state
+    Personal
+    /review [user-only · locked]  Review changes
+
+  ↑/↓ navigate · Space/Enter change visibility · t sort · Esc save"
+`;
+
+exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  INVALID_SKILL
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Filter by name, description or source…                                                                         │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+    Project
+  ❯ /audit [on]                   Audit state
+    Personal
+    /review [user-only · locked]  Review changes
+
+  ↑/↓ navigate · Space/Enter change visibility · t sort · Esc save"
+`;

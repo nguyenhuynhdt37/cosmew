@@ -7,7 +7,7 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer} from '../fixtures';
 
 // Provider sign-in dialogs (provider list, API key/env/no-auth, OAuth, custom endpoint, logout) are covered by the
-// Ink dialog tests in apps/tui/src/ink/features/picker/dialogs.test.tsx and the host tests; this file keeps the
+// Solid dialog tests in apps/tui/src/solid/features/picker/dialogs.test.tsx and the host tests; this file keeps the
 // SDK-level connection and permission-binding invariants.
 const cleanups: (() => void)[] = [];
 afterEach(() => {

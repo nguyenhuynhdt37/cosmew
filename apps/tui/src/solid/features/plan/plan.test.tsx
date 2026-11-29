@@ -3,7 +3,7 @@ import {expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
 import type {PlanState} from '@cosmew/contracts';
 import {renderSolid} from '../../testing/render-solid';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {Text} from '../../ui';
 import {Plan, planWindow, activePlanLabel, usePlan, useTodoVisibility, todosFromInput} from '.';
 const plan: PlanState = {
@@ -97,21 +97,17 @@ test('checklist uses hanging connector and checkbox glyphs', async () => {
 });
 for (const width of [40, 80, 120])
   test(`plan text matches Ink at ${width} columns`, async () => {
-    const {createElement} = await import('react');
-    const {Plan: InkPlan} = await import('../../../ink/features/plan');
-    const {renderInk, settle} = await import('../../../ink/testing');
+    const {settle} = await import('../../testing/wait');
     for (const value of [
       plan,
       wrapped,
       {...plan, items: plan.items.map(item => ({...item, status: 'completed' as const}))},
     ]) {
-      const ink = renderInk(createElement(InkPlan, {plan: value, width}));
       const solid = await renderSolid(() => <Plan plan={value} width={width} />, {width});
       try {
         await settle();
-        expect(solid.frame()).toBe(ink.lastFrame() ?? '');
+        expect(solid.frame()).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     }

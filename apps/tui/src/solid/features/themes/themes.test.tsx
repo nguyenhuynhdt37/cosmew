@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {ThemeEngine} from '../../../theme/theme';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
 import {ThemesDialog} from '.';
@@ -264,20 +264,14 @@ for (const [width, sync] of [
   [40, true],
 ] as const)
   test(`theme frame matches the React view at ${width} columns`, async () => {
-    const {createElement} = await import('react');
-    const {spyOn} = await import('bun:test');
-    const terminal = await import('../../../ink/hooks/use-terminal-size');
-    const {ThemesDialog: InkThemesDialog} = await import('../../../ink/features/themes');
-    const {renderInk, settle} = await import('../../../ink/testing');
-    const size = spyOn(terminal, 'useTerminalSize').mockReturnValue({columns: width, rows: 40});
-    const reactTheme = new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true});
+    const {settle} = await import('../../testing/wait');
+
     const solidTheme = new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true});
     if (sync) {
-      await reactTheme.setSync({enabled: true});
       await solidTheme.setSync({enabled: true});
     }
     const {client} = dialogFixture();
-    const ink = renderInk(createElement(InkThemesDialog, {width, visibleRows: 8}), {themeEngine: reactTheme});
+
     const solid = await renderSolid(() => <ThemesDialog width={width} visibleRows={8} />, {
       client,
       themeEngine: solidTheme,
@@ -292,10 +286,8 @@ for (const [width, sync] of [
           .map(line => line.trimEnd())
           .join('\n')
           .trimEnd();
-      expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+      expect(normalize(solid.frame())).toMatchSnapshot();
     } finally {
-      size.mockRestore();
-      ink.unmount();
       await solid.unmount();
     }
   });

@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import {createSignal} from 'solid-js';
-import {Box as InkBox} from '../../../ink/render';
-import {renderInk, settle} from '../../../ink/testing';
-import {History as InkHistory} from '../../../ink/features/history';
+
+import {settle} from '../../../solid/testing/wait';
+
 import {renderSolid} from '../../testing/render-solid';
 import {History, filterHistory, recordHistory, searchHistory} from './index';
 
@@ -84,15 +84,12 @@ for (const width of [40, 80, 120]) {
       selected: 1,
       width,
     };
-    const ink = renderInk(createElement(InkBox, {width}, createElement(InkHistory, props)));
-    Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-    ink.rerender(createElement(InkBox, {width}, createElement(InkHistory, props)));
+
     const solid = await renderSolid(() => <History {...props} />, {width});
     try {
       await settle();
-      expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+      expect(normalize(solid.frame())).toMatchSnapshot();
     } finally {
-      ink.unmount();
       await solid.unmount();
     }
   });

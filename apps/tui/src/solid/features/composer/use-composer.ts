@@ -4,10 +4,10 @@ import {createEffect, createMemo, createResource, createSignal, on, onCleanup} f
 import {usePaste} from '@opentui/solid';
 import {FutrynError} from '@cosmew/contracts';
 import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
-import {VIM_COMMANDS} from '../../../ink/hooks/keymap/defaults';
-import {isPrintable, type Keystroke} from '../../../ink/hooks/keymap/keystroke';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
-import {sessionTasks} from '../../../ink/features/background-tasks/tasks';
+import {VIM_COMMANDS} from '../../../core/hooks/keymap/defaults';
+import {isPrintable, type Keystroke} from '../../../core/hooks/keymap/keystroke';
+import {keymapStore} from '../../../core/hooks/keymap/store';
+import {sessionTasks} from '../../../core/features/background-tasks/tasks';
 import {useClientEvents, useClientState, type CosmewClient} from '../../contexts/client';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';

@@ -8,8 +8,8 @@ import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {Box, Panel, TextLine, KeyHint, ListPicker, safeText, type PickerItem} from '../../ui';
 import {PanelTabs, type PanelTabsProps} from '../../ui/panel-tabs';
-import {describeDialogError} from '../../../ink/features/picker/errors';
-export {describeDialogError} from '../../../ink/features/picker/errors';
+import {describeDialogError} from '../../../core/features/picker/errors';
+export {describeDialogError} from '../../../core/features/picker/errors';
 
 export type DialogProps = {width?: number; visibleRows?: number};
 export function usePicker() {

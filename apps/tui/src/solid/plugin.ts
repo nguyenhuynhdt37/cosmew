@@ -2,9 +2,8 @@ import {plugin, type BunPlugin} from 'bun';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 
-// The official 0.9.9 plugin transforms every JSX file. During coexistence only
-// this directory belongs to Solid; Ink's JSX must keep its React compiler.
-export const solidSourceFilter = /[/\\]apps[/\\]tui[/\\]src[/\\]solid[/\\].*\.tsx$/;
+// Every TUI view now uses Solid; other applications retain their own JSX compiler.
+export const solidSourceFilter = /[/\\]apps[/\\]tui[/\\].*\.tsx$/;
 const requireSolidDependency = createRequire(import.meta.resolve('@opentui/solid'));
 
 export async function transformSolidJsx(source: string, filename: string): Promise<string> {
@@ -23,7 +22,7 @@ export async function transformSolidJsx(source: string, filename: string): Promi
 }
 
 export const solidPlugin: BunPlugin = {
-  name: 'cosmew-scoped-solid',
+  name: 'cosmew-solid',
   setup(build) {
     // Bun resolves Solid's server condition by default. Match the official
     // plugin's client-runtime substitution so signals/effects actually update.

@@ -7,8 +7,8 @@ import {Redactor, SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {completionContext, getCompletions} from '../../apps/tui/src/ink/features/autocomplete';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/ink/features/commands';
+import {completionContext, getCompletions} from '../../apps/tui/src/core/features/autocomplete/logic';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
 import {fixtureServer, memoryVault} from '../fixtures';
 
 /** Minimal valid 1x1 PNG with non-zero IHDR dimensions (width=1, height=1). */

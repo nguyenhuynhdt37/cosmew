@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SLASH_COMMANDS, parseSlashCommand} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/ink/features/commands';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
 import {fixtureServer, memoryVault} from '../fixtures';
 
 const cleanups: (() => void)[] = [];

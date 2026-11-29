@@ -320,8 +320,8 @@ test('inactive viewport does not consume scrolling or detailed search/exit keys'
 });
 
 test('detailed search and match navigation honor live central key remaps', async () => {
-  const {buildKeymap} = await import('../../../ink/hooks/keymap/keymap');
-  const {keymapStore} = await import('../../../ink/hooks/keymap/store');
+  const {buildKeymap} = await import('../../../core/hooks/keymap/keymap');
+  const {keymapStore} = await import('../../../core/hooks/keymap/store');
   keymapStore.set(
     buildKeymap(
       JSON.stringify({

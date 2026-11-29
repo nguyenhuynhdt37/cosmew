@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import type {Message} from '@cosmew/contracts';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 import {settle} from './wait';
 

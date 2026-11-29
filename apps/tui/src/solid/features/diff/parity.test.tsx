@@ -1,11 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {WorkspaceDiffReport, ToolResult} from '@cosmew/sdk';
-import {renderToString} from '../../../ink/render';
-import {ThemeProvider} from '../../../ink/theme';
-import {ThemeEngine} from '../../../theme/theme';
-import {Diff as InkDiff, ToolDiff as InkToolDiff, DiffSidePanel as InkPanel} from '../../../ink/features/diff';
+
 import {renderSolid} from '../../testing/render-solid';
 import {Diff, ToolDiff, DiffSidePanel} from '.';
 export const report: WorkspaceDiffReport = {
@@ -55,19 +52,6 @@ const normalize = (s: string) =>
 for (const width of [40, 80, 120])
   for (const kind of ['dialog', 'tool', 'panel'] as const)
     test(`${kind} frame matches Ink at ${width} columns`, async () => {
-      const reactTree =
-        kind === 'dialog'
-          ? createElement(InkDiff, {report, width, maxLines: 5})
-          : kind === 'tool'
-            ? createElement(InkToolDiff, {result, width})
-            : createElement(InkPanel, {report, width, height: 24});
-      const ink = renderToString(
-        createElement(ThemeProvider, {
-          engine: new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true}),
-          children: reactTree,
-        }),
-        {columns: width},
-      );
       const solid = await renderSolid(
         () =>
           kind === 'dialog' ? (
@@ -80,7 +64,7 @@ for (const width of [40, 80, 120])
         {width, rows: 50},
       );
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
         await solid.unmount();
       }

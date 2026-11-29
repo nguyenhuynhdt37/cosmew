@@ -1,11 +1,16 @@
 /** @jsxImportSource @opentui/solid */
 import {createContext, createMemo, createSignal, onCleanup, useContext, type Accessor} from 'solid-js';
 import {useKeyboard, type JSX} from '@opentui/solid';
-import {KeyRouter, type ContextHandlers, type Registration, type KeyRouterOptions} from '../../ink/hooks/keymap/router';
-import {keymapStore} from '../../ink/hooks/keymap/store';
-import {keyLabels} from '../../ink/hooks/keymap/keymap';
-import type {KeyContext} from '../../ink/hooks/keymap/defaults';
-import type {Keystroke} from '../../ink/hooks/keymap/keystroke';
+import {
+  KeyRouter,
+  type ContextHandlers,
+  type Registration,
+  type KeyRouterOptions,
+} from '../../core/hooks/keymap/router';
+import {keymapStore} from '../../core/hooks/keymap/store';
+import {keyLabels} from '../../core/hooks/keymap/keymap';
+import type {KeyContext} from '../../core/hooks/keymap/defaults';
+import type {Keystroke} from '../../core/hooks/keymap/keystroke';
 import {keyInput} from '../core/key';
 import {useInputEnabled} from './input-scope';
 

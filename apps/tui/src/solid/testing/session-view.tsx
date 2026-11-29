@@ -6,7 +6,7 @@ import {ClientProvider} from '../contexts/client';
 import {SolidShell, type SolidShellProps} from '../shell';
 import {SolidSlotShell} from '../app';
 import {renderSolid, type SolidRenderOptions} from './render-solid';
-import {createClientFixture, type ClientFixture} from '../../ink/testing/client-fixture';
+import {createClientFixture, type ClientFixture} from '../../core/testing/client-fixture';
 import {Box} from '../ui';
 import {trackInput} from './wait';
 import {ThemeProvider, useTheme} from '../contexts/theme';

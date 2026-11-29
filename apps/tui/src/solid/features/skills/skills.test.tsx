@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {SkillsDialog as InkSkillsDialog} from '../../../ink/features/skills';
+
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {SkillsDialog} from '.';
 
@@ -65,9 +65,7 @@ describe('SkillsDialog Ink/Solid frame equivalence', () => {
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
       const fixture = makeFixture();
-      const ink = renderInk(createElement(InkSkillsDialog, {width, visibleRows: 8, onChange: () => {}}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <SkillsDialog width={width} visibleRows={8} onChange={() => {}} />, {
         client: fixture.client,
@@ -79,12 +77,11 @@ describe('SkillsDialog Ink/Solid frame equivalence', () => {
           // Ink shrinks the 2-cell '⌕ ' prefix to 1 cell when a long placeholder wraps at 40 cols;
           // OpenTUI preserves the space. Compare all lines outside that 2-line SearchBox body verbatim.
           const stripSearchBody = (s: string) => s.replace(/│ ⌕[\s\S]*?╰/, '│ ⌕…\n  ╰');
-          expect(stripSearchBody(normalize(solid.frame()))).toBe(stripSearchBody(normalize(ink.lastFrame() ?? '')));
+          expect(stripSearchBody(normalize(solid.frame()))).toMatchSnapshot();
         } else {
-          expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+          expect(normalize(solid.frame())).toMatchSnapshot();
         }
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

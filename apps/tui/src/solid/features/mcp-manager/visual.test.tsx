@@ -1,15 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {McpManagedServer} from '@cosmew/sdk';
 import {ThemeEngine} from '../../../theme/theme';
-import {Box as InkBox} from '../../../ink/render';
-import {renderInk, settle} from '../../../ink/testing';
-import {
-  Overview as InkOverview,
-  ServerDetails as InkServerDetails,
-  ServerLabel as InkServerLabel,
-} from '../../../ink/features/mcp-manager/components';
+
+import {settle} from '../../../solid/testing/wait';
+
 import {renderSolid} from '../../testing/render-solid';
 import {Box} from '../../ui';
 import {Overview, ServerDetails, ServerLabel} from './components';
@@ -163,17 +159,6 @@ for (const columns of [40, 60]) {
 describe('MCP manager components Ink/Solid frame equivalence', () => {
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
-      const ink = renderInk(
-        createElement(
-          InkBox,
-          {flexDirection: 'column', width},
-          createElement(InkOverview, {servers: states}),
-          ...states.map(item => createElement(InkServerLabel, {key: item.name, server: item, nameWidth: 10})),
-          createElement(InkServerDetails, {server: states[0]!, advanced: true, configPath: '/fixture/mcp.json'}),
-        ),
-      );
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
       await settle();
       const solid = await renderSolid(
         () => (
@@ -194,14 +179,92 @@ describe('MCP manager components Ink/Solid frame equivalence', () => {
               .split('\n')
               .map(line => line.trim())
               .join('\n');
-          expect(trimWrap(normalize(solid.frame()))).toBe(trimWrap(normalize(ink.lastFrame() ?? '')));
+          expect(trimWrap(normalize(solid.frame()))).toMatchSnapshot();
         } else {
-          expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+          expect(normalize(solid.frame())).toMatchSnapshot();
         }
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });
   }
+});
+
+const rgbHex = (color: {toInts(): number[]}) =>
+  '#' +
+  color
+    .toInts()
+    .slice(0, 3)
+    .map(value => value.toString(16).padStart(2, '0'))
+    .join('');
+
+for (const mode of ['dark', 'light'] as const) {
+  test(`${mode} paints actual native rows and overview counts with semantic theme colors`, async () => {
+    const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+    await themeEngine.setTheme(mode);
+    const tokens = themeEngine.getActiveTokens();
+    const view = await renderSolid(
+      () => (
+        <Box flexDirection="column">
+          <Overview servers={states} />
+          {states.map(item => (
+            <ServerLabel server={item} />
+          ))}
+        </Box>
+      ),
+      {themeEngine, width: 100, rows: 30},
+    );
+    const cells = view
+      .captureSpans()
+      .lines.flatMap(line => [
+        ...line.spans.flatMap(span => Array.from(span.text, char => ({char, color: rgbHex(span.fg)}))),
+        {char: '\n', color: ''},
+      ]);
+    const text = cells.map(cell => cell.char).join('');
+    const painted = (needle: string, color: string) => {
+      const at = text.indexOf(needle);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const start = Array.from(text.slice(0, at)).length;
+      const foregrounds = cells
+        .slice(start, start + Array.from(needle).length)
+        .filter(cell => cell.char.trim())
+        .map(cell => cell.color);
+      expect(new Set(foregrounds)).toEqual(new Set([color]));
+    };
+    for (const [tone, marker, summary] of [
+      ['success', '✔', '1 connected'],
+      ['warning', '⚠', '1 needs sign-in'],
+      ['error', '✘', '1 failed'],
+      ['foregroundMuted', '◯', '1 disabled'],
+      ['info', '◌', '1 connecting'],
+    ] as const) {
+      painted(marker, tokens[tone]);
+      painted(summary, tokens[tone]);
+    }
+    painted(' docs', tokens.accent);
+    await view.unmount();
+  });
+}
+
+test('NO_COLOR suppresses semantic foreground colors even in a color-capable native renderer', async () => {
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3', NO_COLOR: '1'}});
+  const view = await renderSolid(
+    () => (
+      <Box flexDirection="column">
+        <Overview servers={states} />
+        {states.map(item => (
+          <ServerLabel server={item} />
+        ))}
+      </Box>
+    ),
+    {themeEngine, width: 100, rows: 30},
+  );
+  expect(view.frame()).toContain('✔ docs');
+  expect(view.frame()).toContain('⚠ login');
+  expect(view.frame()).toContain('1 disabled');
+  const colors = view
+    .captureSpans()
+    .lines.flatMap(line => line.spans.filter(span => span.text.trim()).map(span => rgbHex(span.fg)));
+  expect(new Set(colors).size).toBe(1);
+  await view.unmount();
 });

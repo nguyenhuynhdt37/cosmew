@@ -1,0 +1,272 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`read permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Read file
+ a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`bash permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Bash command
+
+   npm test
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend
+ sandbox off · /sandbox to turn it on"
+`;
+
+exports[`edit permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Edit file
+ a.ts
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -old
+ 1 +new
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to a.ts?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits
+      (auto-approve file edits and
+      common file commands) for this
+      session (shift+tab)
+   3. Yes, and don’t ask again for this
+       scope during this session
+   4. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`web permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Web Search
+
+   Solid docs
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`mcp permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ MCP tool
+
+   lookup
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`outside permission frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ Read file
+ /tmp/external/a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`read permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Read file
+ a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`bash permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   npm test
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend
+ sandbox off · /sandbox to turn it on"
+`;
+
+exports[`edit permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ a.ts
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -old
+ 1 +new
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to a.ts?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. Yes, and don’t ask again for this scope during this session
+   4. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`web permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Web Search
+
+   Solid docs
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`mcp permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ MCP tool
+
+   lookup
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`outside permission frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ Read file
+ /tmp/external/a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`read permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Read file
+ a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`bash permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   npm test
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend
+ sandbox off · /sandbox to turn it on"
+`;
+
+exports[`edit permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ a.ts
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -old
+ 1 +new
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to a.ts?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. Yes, and don’t ask again for this scope during this session
+   4. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`web permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Web Search
+
+   Solid docs
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`mcp permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ MCP tool
+
+   lookup
+   Review
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;
+
+exports[`outside permission frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Read file
+ /tmp/external/a.ts
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend"
+`;

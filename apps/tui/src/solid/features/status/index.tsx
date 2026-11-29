@@ -7,8 +7,8 @@ import {useClientState, useClientEvents} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {textWidth} from '../../../input/text';
 import {contextCells, formatTokens, modeParts, footerSuffix, shortcutWidths} from './logic';
-import type {StatusLineProps} from '../../../ink/features/status';
-export type {StatusLineProps} from '../../../ink/features/status';
+import type {StatusLineProps} from '../../../core/features/status/types';
+export type {StatusLineProps} from '../../../core/features/status/types';
 export * from './logic';
 export function useStatusLine(
   draft: string | Accessor<string> = '',

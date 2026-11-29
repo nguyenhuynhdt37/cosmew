@@ -1,7 +1,7 @@
 /** Shell notification integration over SDK observer ports; no provider/OS claims. */
 import {expect, test} from 'bun:test';
 import type {BackgroundTaskEvent, ModelEvent, SubagentNotice} from '@cosmew/contracts';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 test('shell owns one scoped child notice across both SDK sources and preserves permission overlay', async () => {

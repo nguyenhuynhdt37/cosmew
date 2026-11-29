@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {McpManagementAction, McpManagerSnapshot, McpCatalogItem} from '@cosmew/sdk';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {McpManagerDialog as InkMcpManagerDialog} from '../../../ink/features/mcp-manager';
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {Text} from '../../ui';
 import {McpManagerDialog} from '.';
@@ -907,9 +907,7 @@ describe('McpManagerDialog Ink/Solid frame equivalence', () => {
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
       const fixture = dialogFixture({mcpManagerSnapshot: async () => snapshot});
-      const ink = renderInk(createElement(InkMcpManagerDialog, {width, visibleRows: 8}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <McpManagerDialog width={width} visibleRows={8} />, {
         client: fixture.client,
@@ -918,9 +916,8 @@ describe('McpManagerDialog Ink/Solid frame equivalence', () => {
       });
       await waitLoaded(solid);
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

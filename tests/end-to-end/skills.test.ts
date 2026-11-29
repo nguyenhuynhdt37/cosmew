@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {runExec} from '../../apps/cli/src/exec';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, probeResponse} from '../fixtures';
@@ -156,7 +156,7 @@ test('TUI slash skill reaches a model turn and /skills lists source and errors w
   mkdirSync(bad, {recursive: true});
   writeFileSync(join(bad, 'SKILL.md'), 'missing frontmatter');
   h.client.setToolsEnabled(true);
-  const tui = await openInk(h.client, {width: 120});
+  const tui = await openSolid(h.client, {width: 120});
   cleanup.push(() => tui.shutdown());
   await tui.submitPrompt('/s3-hidden selected-file.ts');
   const body = h.server.requests.filter(r => r.body?.stream).at(-1)!.body;
@@ -173,7 +173,7 @@ test('TUI slash skill reaches a model turn and /skills lists source and errors w
 test('/skill saves workspace visibility on Esc and hides disabled commands from invocation', async () => {
   const h = await setup();
   h.client.setToolsEnabled(true);
-  const tui = await openInk(h.client, {width: 120});
+  const tui = await openSolid(h.client, {width: 120});
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/skill');
   await tui.waitFor('/s3-demo [on]');

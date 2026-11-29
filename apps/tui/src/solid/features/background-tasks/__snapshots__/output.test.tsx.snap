@@ -1,0 +1,25 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`TaskOutput Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
+"line-6
+line-7
+line-8
+line-9
+7–10/10 · following"
+`;
+
+exports[`TaskOutput Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
+"line-6
+line-7
+line-8
+line-9
+7–10/10 · following"
+`;
+
+exports[`TaskOutput Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
+"line-6
+line-7
+line-8
+line-9
+7–10/10 · following"
+`;

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {Box, Text} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
 import {

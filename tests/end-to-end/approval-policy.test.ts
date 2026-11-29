@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {CommandRuntime, PermissionMode} from '@cosmew/contracts';
 import {SeatbeltRuntime} from '@cosmew/tools';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
@@ -54,7 +54,7 @@ async function make(
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
-  const tui = await openInk(client, {width: 120});
+  const tui = await openSolid(client, {width: 120});
   cleanup.push(() => tui.shutdown());
   return {client, tui, root};
 }

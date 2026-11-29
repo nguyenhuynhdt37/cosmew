@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {SessionSummary} from '@cosmew/contracts';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
-import {SessionsDialog as InkSessionsDialog} from '../../../ink/features/sessions';
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {SessionsDialog} from '.';
 
@@ -80,9 +80,7 @@ describe('SessionsDialog Ink/Solid frame equivalence', () => {
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
       const fixture = dialogFixture({listSessions: () => [session]});
-      const ink = renderInk(createElement(InkSessionsDialog, {width, visibleRows: 8}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <SessionsDialog width={width} visibleRows={8} />, {
         client: fixture.client,
@@ -90,9 +88,8 @@ describe('SessionsDialog Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

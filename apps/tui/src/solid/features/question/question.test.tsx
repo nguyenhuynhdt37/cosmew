@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
-import {expect, spyOn, test} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {renderSolid} from '../../testing/render-solid';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {QuestionDialog} from '.';
 const DOWN = '\x1b[B',
   ENTER = '\r';
@@ -126,15 +126,12 @@ test('review Cancel dismisses all questions', async () => {
 
 for (const width of [40, 80, 120])
   test(`question frame matches Ink at ${width}`, async () => {
-    const {createElement} = await import('react');
-    const {QuestionDialog: InkDialog} = await import('../../../ink/features/question');
-    const {renderInk, settle} = await import('../../../ink/testing');
-    const term = await import('../../../ink/hooks/use-terminal-size');
-    const size = spyOn(term, 'useTerminalSize').mockReturnValue({columns: width, rows: 40});
+    const {settle} = await import('../../testing/wait');
+
     const fixture = dialogFixture();
     fixture.client.setUserInputAvailable(true);
     const outcome = fixture.client.askUser([{...questions[0]!, multiple: true}]);
-    const ink = renderInk(createElement(InkDialog, {width}), {fixture});
+
     const solid = await renderSolid(() => <QuestionDialog width={width} />, {client: fixture.client, width});
     try {
       await settle();
@@ -144,10 +141,8 @@ for (const width of [40, 80, 120])
           .map(l => l.trimEnd())
           .join('\n')
           .trimEnd();
-      expect(norm(solid.frame())).toBe(norm(ink.lastFrame() ?? ''));
+      expect(norm(solid.frame())).toMatchSnapshot();
     } finally {
-      size.mockRestore();
-      ink.unmount();
       await solid.unmount();
       await outcome;
     }

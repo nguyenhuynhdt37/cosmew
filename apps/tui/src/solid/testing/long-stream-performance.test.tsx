@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {dialogFixture, selection} from '../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 import {wrapText} from '../ui/text-line';
 

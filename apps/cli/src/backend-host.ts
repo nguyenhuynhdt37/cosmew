@@ -10,7 +10,6 @@ import {
   type RemoteClientTransport,
   type RemoteHostTransport,
 } from '@cosmew/sdk';
-import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup} from './bootstrap/startup';
 
 const PARENT_POLL_INTERVAL_MS = 500;
 const STDERR_TAIL_LIMIT = 4096;
@@ -37,6 +36,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
     return;
   }
 
+  const {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup} = await import('./bootstrap/startup');
   let parsed;
   try {
     parsed = parseArgs({
@@ -180,6 +180,7 @@ export interface SpawnBackendProcessOptions {
   permissionArgs?: readonly string[];
   connectMcp?: boolean;
   handshakeTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface BackendProcessHandle {
@@ -254,6 +255,17 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
       notifyExit(exitCode ?? null, signalCode == null ? null : String(signalCode), error?.message);
     },
   });
+
+  const abortStartup = () => {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      /* Child already exited. */
+    }
+  };
+  options.signal?.addEventListener('abort', abortStartup, {once: true});
+  if (options.signal?.aborted) abortStartup();
+  void child.exited.then(() => options.signal?.removeEventListener('abort', abortStartup));
 
   // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
   if (child.stderr && typeof child.stderr !== 'number') {

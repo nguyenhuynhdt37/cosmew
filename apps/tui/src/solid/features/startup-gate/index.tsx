@@ -8,7 +8,7 @@ import {useTheme} from '../../contexts/theme';
 import {Box, Panel, TextLine, useUiTheme} from '../../ui';
 import {wrapWords} from '../../../input/text';
 import {Onboarding, useOnboarding} from '../onboarding';
-export {verificationMessage} from '../../../ink/features/startup-gate/logic';
+export {verificationMessage} from '../../../core/features/startup-gate/logic';
 export interface StartupGateOptions {
   onReady(): void;
   onExit(): void;

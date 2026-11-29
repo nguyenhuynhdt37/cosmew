@@ -1,5 +1,5 @@
 import type {TextChunk} from '@opentui/core';
-import {graphemes, stringCells, wrapTextPreservingSpaces} from '../../ink/ui/text-layout';
+import {graphemes, stringCells, wrapTextPreservingSpaces} from '../../core/ui/text-layout';
 
 /** Keep inline colours/attributes when inserting Ink-compatible soft line breaks. */
 export function wrapStyledText(chunks: readonly TextChunk[], width: number): TextChunk[] {

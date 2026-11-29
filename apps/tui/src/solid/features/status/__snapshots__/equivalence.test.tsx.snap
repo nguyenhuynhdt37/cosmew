@@ -1,0 +1,470 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`header matches Ink at 24 columns 1`] = `
+"frame
+▀█▀ ✻ COSMEW 0.1.0
+    ready · preview
+    No model selected"
+`;
+
+exports[`welcome matches Ink at 24 columns 1`] = `
+"frame
+▀█▀  Cosmew v0.2.0
+     No model selected
+     /…/日本語"
+`;
+
+exports[`context compaction matches Ink at 24 columns 1`] = `
+"frame
+Context ~850 / 1000
+tokens · [=========-]
+~85% · Near automatic
+compaction (85%);
+/compact"
+`;
+
+exports[`context unknown matches Ink at 24 columns 1`] = `
+"frame
+Context ~850 / not
+reported tokens · local
+estimate; window unknown"
+`;
+
+exports[`context manual compaction matches Ink at 24 columns 1`] = `
+"frame
+Context ~850 / 1000
+tokens · [=========-]
+~85% · /compact
+available"
+`;
+
+exports[`notices matches Ink at 24 columns 1`] = `
+"frame
+⏺ Background command
+  completed with enough
+  words to wrap in a
+  small terminal
+  ⎿  Warning: workspace
+     changed
+⏺ Failed task"
+`;
+
+exports[`sandbox count matches Ink at 24 columns 1`] = `
+"frame
+⧈ Sandbox blocked 2
+operations"
+`;
+
+exports[`session chat matches Ink at 24 columns 1`] = `"frame"`;
+
+exports[`session plan matches Ink at 24 columns 1`] = `
+"frame
+Plan · read-only · /cha…"
+`;
+
+exports[`session review matches Ink at 24 columns 1`] = `
+"frame
+Review · read-only · /c…"
+`;
+
+exports[`footer 0 matches Ink at 24 columns 1`] = `
+"frame
+  ⏸ manual mode on"
+`;
+
+exports[`footer 1 matches Ink at 24 columns 1`] = `
+"frame
+  ⏵⏵ accept edits on (s…"
+`;
+
+exports[`footer 2 matches Ink at 24 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift…"
+`;
+
+exports[`footer 3 matches Ink at 24 columns 1`] = `
+"frame
+  ⏵⏵ bypass permissions…"
+`;
+
+exports[`footer 4 matches Ink at 24 columns 1`] = `
+"frame
+  Esc again to clear"
+`;
+
+exports[`footer 5 matches Ink at 24 columns 1`] = `
+"frame
+     Context left until
+     auto-compact: 10%"
+`;
+
+exports[`footer 6 matches Ink at 24 columns 1`] = `
+"frame
+  ! for shell mode"
+`;
+
+exports[`footer 7 matches Ink at 24 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift…"
+`;
+
+exports[`footer 8 matches Ink at 24 columns 1`] = `
+"frame
+  ⏸ manual mode on
+             ~42k/500k"
+`;
+
+exports[`footer 9 matches Ink at 24 columns 1`] = `
+"frame
+  ⏸ manual mode on
+                ~42k/?"
+`;
+
+exports[`footer 10 matches Ink at 24 columns 1`] = `
+"frame
+  ctrl+c ctrl+g shift+ta
+  cancel editor b cycle
+  ctrl+d
+  exit"
+`;
+
+exports[`header matches Ink at 40 columns 1`] = `
+"frame
+ █▄   ▄█  ✻ COSMEW 0.1.0 · ready · prev…
+▄███████▄ /Users/test/a-long-workspace/…
+██▄███▄██
+ ▀██▄██▀"
+`;
+
+exports[`welcome matches Ink at 40 columns 1`] = `
+"frame
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No model selected · no accou…
+██▄███▄██  /…/日本語
+ ▀██▄██▀"
+`;
+
+exports[`context compaction matches Ink at 40 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens ·
+[=========-] ~85% · Near automatic
+compaction (85%); /compact"
+`;
+
+exports[`context unknown matches Ink at 40 columns 1`] = `
+"frame
+Context ~850 / not reported tokens ·
+local estimate; window unknown"
+`;
+
+exports[`context manual compaction matches Ink at 40 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens ·
+[=========-] ~85% · /compact available"
+`;
+
+exports[`notices matches Ink at 40 columns 1`] = `
+"frame
+⏺ Background command completed with
+  enough words to wrap in a small
+  terminal
+  ⎿  Warning: workspace changed
+⏺ Failed task"
+`;
+
+exports[`sandbox count matches Ink at 40 columns 1`] = `
+"frame
+⧈ Sandbox blocked 2 operations"
+`;
+
+exports[`session chat matches Ink at 40 columns 1`] = `"frame"`;
+
+exports[`session plan matches Ink at 40 columns 1`] = `
+"frame
+Plan · read-only · /chat to implement"
+`;
+
+exports[`session review matches Ink at 40 columns 1`] = `
+"frame
+Review · read-only · /chat to implement"
+`;
+
+exports[`footer 0 matches Ink at 40 columns 1`] = `
+"frame
+  ⏸ manual mode on"
+`;
+
+exports[`footer 1 matches Ink at 40 columns 1`] = `
+"frame
+  ⏵⏵ accept edits on (shift+tab to cycl…"
+`;
+
+exports[`footer 2 matches Ink at 40 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle)"
+`;
+
+exports[`footer 3 matches Ink at 40 columns 1`] = `
+"frame
+  ⏵⏵ bypass permissions on (shift+tab t…"
+`;
+
+exports[`footer 4 matches Ink at 40 columns 1`] = `
+"frame
+  Esc again to clear"
+`;
+
+exports[`footer 5 matches Ink at 40 columns 1`] = `
+"frame
+    Context left until auto-compact: 10%"
+`;
+
+exports[`footer 6 matches Ink at 40 columns 1`] = `
+"frame
+  ! for shell mode"
+`;
+
+exports[`footer 7 matches Ink at 40 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle) ·…"
+`;
+
+exports[`footer 8 matches Ink at 40 columns 1`] = `
+"frame
+  ⏸ manual mode on       Ctx ~42k/500k"
+`;
+
+exports[`footer 9 matches Ink at 40 columns 1`] = `
+"frame
+  ⏸ manual mode on      Context ~42k/?"
+`;
+
+exports[`footer 10 matches Ink at 40 columns 1`] = `
+"frame
+  ctrl+c      ctrl+g      shift+tab
+  cancel      editor      cycle
+  ctrl+d exit"
+`;
+
+exports[`header matches Ink at 80 columns 1`] = `
+"frame
+ █▄   ▄█  ✻ COSMEW 0.1.0 · ready · preview
+▄███████▄ /Users/test/a-long-workspace/日本語 · No model selected
+██▄███▄██
+ ▀██▄██▀"
+`;
+
+exports[`welcome matches Ink at 80 columns 1`] = `
+"frame
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No model selected · no account
+██▄███▄██  /Users/test/a-long-workspace/日本語
+ ▀██▄██▀"
+`;
+
+exports[`context compaction matches Ink at 80 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens · [=========-] ~85% · Near automatic compaction
+(85%); /compact"
+`;
+
+exports[`context unknown matches Ink at 80 columns 1`] = `
+"frame
+Context ~850 / not reported tokens · local estimate; window unknown"
+`;
+
+exports[`context manual compaction matches Ink at 80 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens · [=========-] ~85% · /compact available"
+`;
+
+exports[`notices matches Ink at 80 columns 1`] = `
+"frame
+⏺ Background command completed with enough words to wrap in a small terminal
+  ⎿  Warning: workspace changed
+⏺ Failed task"
+`;
+
+exports[`sandbox count matches Ink at 80 columns 1`] = `
+"frame
+⧈ Sandbox blocked 2 operations"
+`;
+
+exports[`session chat matches Ink at 80 columns 1`] = `"frame"`;
+
+exports[`session plan matches Ink at 80 columns 1`] = `
+"frame
+Plan · read-only · /chat to implement"
+`;
+
+exports[`session review matches Ink at 80 columns 1`] = `
+"frame
+Review · read-only · /chat to implement"
+`;
+
+exports[`footer 0 matches Ink at 80 columns 1`] = `
+"frame
+  ⏸ manual mode on"
+`;
+
+exports[`footer 1 matches Ink at 80 columns 1`] = `
+"frame
+  ⏵⏵ accept edits on (shift+tab to cycle)"
+`;
+
+exports[`footer 2 matches Ink at 80 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle)"
+`;
+
+exports[`footer 3 matches Ink at 80 columns 1`] = `
+"frame
+  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+`;
+
+exports[`footer 4 matches Ink at 80 columns 1`] = `
+"frame
+  Esc again to clear"
+`;
+
+exports[`footer 5 matches Ink at 80 columns 1`] = `
+"frame
+                                            Context left until auto-compact: 10%"
+`;
+
+exports[`footer 6 matches Ink at 80 columns 1`] = `
+"frame
+  ! for shell mode"
+`;
+
+exports[`footer 7 matches Ink at 80 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt · 2 shells · ← 1 agent…"
+`;
+
+exports[`footer 8 matches Ink at 80 columns 1`] = `
+"frame
+  ⏸ manual mode on                         Context [=---------] ~42k/500k · 8%"
+`;
+
+exports[`footer 9 matches Ink at 80 columns 1`] = `
+"frame
+  ⏸ manual mode on                                              Context ~42k/?"
+`;
+
+exports[`footer 10 matches Ink at 80 columns 1`] = `
+"frame
+  ctrl+c cancel             ctrl+g editor             shift+tab cycle
+  ctrl+d exit"
+`;
+
+exports[`header matches Ink at 120 columns 1`] = `
+"frame
+ █▄   ▄█  ✻ COSMEW 0.1.0 · ready · preview
+▄███████▄ /Users/test/a-long-workspace/日本語 · No model selected
+██▄███▄██
+ ▀██▄██▀"
+`;
+
+exports[`welcome matches Ink at 120 columns 1`] = `
+"frame
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No model selected · no account
+██▄███▄██  /Users/test/a-long-workspace/日本語
+ ▀██▄██▀"
+`;
+
+exports[`context compaction matches Ink at 120 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens · [=========-] ~85% · Near automatic compaction (85%); /compact"
+`;
+
+exports[`context unknown matches Ink at 120 columns 1`] = `
+"frame
+Context ~850 / not reported tokens · local estimate; window unknown"
+`;
+
+exports[`context manual compaction matches Ink at 120 columns 1`] = `
+"frame
+Context ~850 / 1000 tokens · [=========-] ~85% · /compact available"
+`;
+
+exports[`notices matches Ink at 120 columns 1`] = `
+"frame
+⏺ Background command completed with enough words to wrap in a small terminal
+  ⎿  Warning: workspace changed
+⏺ Failed task"
+`;
+
+exports[`sandbox count matches Ink at 120 columns 1`] = `
+"frame
+⧈ Sandbox blocked 2 operations"
+`;
+
+exports[`session chat matches Ink at 120 columns 1`] = `"frame"`;
+
+exports[`session plan matches Ink at 120 columns 1`] = `
+"frame
+Plan · read-only · /chat to implement"
+`;
+
+exports[`session review matches Ink at 120 columns 1`] = `
+"frame
+Review · read-only · /chat to implement"
+`;
+
+exports[`footer 0 matches Ink at 120 columns 1`] = `
+"frame
+  ⏸ manual mode on"
+`;
+
+exports[`footer 1 matches Ink at 120 columns 1`] = `
+"frame
+  ⏵⏵ accept edits on (shift+tab to cycle)"
+`;
+
+exports[`footer 2 matches Ink at 120 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle)"
+`;
+
+exports[`footer 3 matches Ink at 120 columns 1`] = `
+"frame
+  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+`;
+
+exports[`footer 4 matches Ink at 120 columns 1`] = `
+"frame
+  Esc again to clear"
+`;
+
+exports[`footer 5 matches Ink at 120 columns 1`] = `
+"frame
+                                                                                    Context left until auto-compact: 10%"
+`;
+
+exports[`footer 6 matches Ink at 120 columns 1`] = `
+"frame
+  ! for shell mode"
+`;
+
+exports[`footer 7 matches Ink at 120 columns 1`] = `
+"frame
+  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt · 2 shells · ← 1 agent · ↓ to manage · ctrl+o for transcript"
+`;
+
+exports[`footer 8 matches Ink at 120 columns 1`] = `
+"frame
+  ⏸ manual mode on                                                                 Context [=---------] ~42k/500k · 8%"
+`;
+
+exports[`footer 9 matches Ink at 120 columns 1`] = `
+"frame
+  ⏸ manual mode on                                                                                      Context ~42k/?"
+`;
+
+exports[`footer 10 matches Ink at 120 columns 1`] = `
+"frame
+  ctrl+c cancel           ctrl+g editor                      shift+tab cycle
+  ctrl+d exit"
+`;

@@ -5,7 +5,7 @@ import type {JSX} from '@opentui/solid';
 import {useOverlay} from '../../contexts/overlay';
 import {createKeybindings} from '../../contexts/keymap';
 import {renderSolid, type SolidRenderOptions} from '../../testing/render-solid';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
 const mounted = new Set<() => Promise<void>>();
 afterEach(async () => {

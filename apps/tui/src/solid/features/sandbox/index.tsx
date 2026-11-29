@@ -8,7 +8,7 @@ import {createKeybindings as useKeybindings} from '../../contexts/keymap';
 import {Panel, TextLine} from '../../ui';
 import {useTheme} from '../../contexts/theme';
 import {useDialogSize, type DialogProps} from '../picker';
-import {SANDBOX_TABS, SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../ink/features/sandbox/logic';
+import {SANDBOX_TABS, SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../core/features/sandbox/logic';
 export function SandboxDialog(props: DialogProps) {
   const client = useFutrynClient();
   const {color} = useTheme();

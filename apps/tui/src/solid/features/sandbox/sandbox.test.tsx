@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, spyOn, test} from 'bun:test';
 import {renderSolid} from '../../testing/render-solid';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../ink/features/sandbox/logic';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../core/features/sandbox/logic';
 import {SandboxDialog} from '.';
 
 test('mode choices persist exact pairs and display active state', async () => {
@@ -146,13 +146,10 @@ test('applying sandbox policy revokes grants and denies pending waiter', async (
 
 for (const width of [40, 80, 120])
   test(`sandbox frame matches Ink at ${width}`, async () => {
-    const {createElement} = await import('react');
-    const {SandboxDialog: InkDialog} = await import('../../../ink/features/sandbox');
-    const {renderInk, settle} = await import('../../../ink/testing');
-    const term = await import('../../../ink/hooks/use-terminal-size');
-    const size = spyOn(term, 'useTerminalSize').mockReturnValue({columns: width, rows: 40});
+    const {settle} = await import('../../testing/wait');
+
     const fixture = dialogFixture();
-    const ink = renderInk(createElement(InkDialog, {width}), {fixture});
+
     const solid = await renderSolid(() => <SandboxDialog width={width} />, {client: fixture.client, width});
     try {
       await settle();
@@ -162,10 +159,8 @@ for (const width of [40, 80, 120])
           .map(l => l.trimEnd())
           .join('\n')
           .trimEnd();
-      expect(norm(solid.frame())).toBe(norm(ink.lastFrame() ?? ''));
+      expect(norm(solid.frame())).toMatchSnapshot();
     } finally {
-      size.mockRestore();
-      ink.unmount();
       await solid.unmount();
     }
   });

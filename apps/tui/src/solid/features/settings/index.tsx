@@ -20,7 +20,7 @@ import {useTerminalSize} from '../../contexts/terminal-size';
 import {ListPicker, Panel, safeText, TextLine, useUiTheme} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
-import {reportRows, usageSummaryRows} from '../../../ink/features/usage/logic';
+import {reportRows, usageSummaryRows} from '../../../core/features/usage/logic';
 import {
   configurationRows,
   SETTINGS_SECTIONS,
@@ -32,8 +32,8 @@ import {
   type SettingsSection,
   type SettingsTab,
   type ConfigurationAction,
-} from '../../../ink/features/settings/logic';
-export {configurationRows, SETTINGS_SECTIONS, settingsRows, clampStep} from '../../../ink/features/settings/logic';
+} from '../../../core/features/settings/logic';
+export {configurationRows, SETTINGS_SECTIONS, settingsRows, clampStep} from '../../../core/features/settings/logic';
 export interface SettingsDialogProps extends DialogProps {
   onNavigate?: (action: ConfigurationAction) => void;
   isStreaming?: boolean;

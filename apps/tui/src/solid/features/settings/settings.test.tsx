@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {render, routed, key} from '../models/testing';
-import {settle} from '../../../ink/testing';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {settle} from '../../../solid/testing';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {SettingsDialog} from '.';
 const down = '\x1b[B',
   enter = '\r',
@@ -153,7 +153,7 @@ test('Usage retains historical quota and unknown accounts without rereading quot
 
 test('Config preferences switch the live transcript and persist when the Solid shell reopens', async () => {
   const {openSolid, DOWN, ENTER, ESC} = await import('../../testing/solid-session');
-  const {selection} = await import('../../../ink/features/picker/test-fixture');
+  const {selection} = await import('../../../core/features/picker/test-fixture');
   const fixture = dialogFixture({
     validateAccount: async () => ({models: 1, validation: 'fixture'}),
     startSession: () => ({id: 'settings-session', selection, messages: []}),

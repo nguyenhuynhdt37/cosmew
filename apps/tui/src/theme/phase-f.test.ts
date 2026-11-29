@@ -1,6 +1,6 @@
 import {expect, spyOn, test} from 'bun:test';
 import {ThemeEngine} from './theme';
-import {createClientFixture} from '../ink/testing/client-fixture';
+import {createClientFixture} from '../core/testing/client-fixture';
 
 test('default theme is auto and a saved light/dark choice still wins over the terminal background', async () => {
   const {client} = createClientFixture();

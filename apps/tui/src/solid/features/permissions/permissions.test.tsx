@@ -3,7 +3,7 @@ import {expect, spyOn, test} from 'bun:test';
 import {createSignal} from 'solid-js';
 import {Text, LiveDialog} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {PermissionsDialog, PermissionRulesDialog, usePermissions} from '.';
 const DOWN = '\x1b[B',
   UP = '\x1b[A',
@@ -268,11 +268,8 @@ test('compact short dialog keeps all choices and sandbox hint visible', async ()
 for (const width of [40, 80, 120])
   for (const kind of ['read', 'bash', 'edit', 'web', 'mcp', 'outside'] as const)
     test(`${kind} permission frame matches Ink at ${width}`, async () => {
-      const {createElement} = await import('react');
-      const {PermissionsDialog: InkDialog} = await import('../../../ink/features/permissions');
-      const {renderInk, settle} = await import('../../../ink/testing');
-      const term = await import('../../../ink/hooks/use-terminal-size');
-      const size = spyOn(term, 'useTerminalSize').mockReturnValue({columns: width, rows: 60});
+      const {settle} = await import('../../testing/wait');
+
       const fixture = dialogFixture();
       const base = {
         action: 'read',
@@ -302,7 +299,7 @@ for (const width of [40, 80, 120])
                 ? {...base, capability: 'mcp.call' as const, action: 'mcp__server__tool', target: 'lookup'}
                 : {...base, capability: 'fs.read' as const, target: kind === 'outside' ? '/tmp/external/a.ts' : 'a.ts'};
       fixture.client.enqueuePermissionRequest(request);
-      const ink = renderInk(createElement(InkDialog, {width, visibleRows: 8}), {fixture});
+
       const solid = await renderSolid(() => <PermissionsDialog width={width} visibleRows={8} />, {
         client: fixture.client,
         width,
@@ -316,10 +313,8 @@ for (const width of [40, 80, 120])
             .map(l => l.trimEnd())
             .join('\n')
             .trimEnd();
-        expect(norm(solid.frame())).toBe(norm(ink.lastFrame() ?? ''));
+        expect(norm(solid.frame())).toMatchSnapshot();
       } finally {
-        size.mockRestore();
-        ink.unmount();
         await solid.unmount();
       }
     });
@@ -553,7 +548,7 @@ test('diff wheel pages independently of permission focus and requires explicit a
 });
 
 test('permission rules still refresh while the SDK is streaming an actual turn', async () => {
-  const {selection} = await import('../../../ink/features/picker/test-fixture');
+  const {selection} = await import('../../../core/features/picker/test-fixture');
   const fixture = dialogFixture({
     startSession: () => ({id: 'rules-stream', selection, messages: []}),
     async *sendTurn() {

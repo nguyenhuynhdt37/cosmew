@@ -2,9 +2,9 @@ import {createSignal, onCleanup, onMount} from 'solid-js';
 import type {Message, ModelEvent} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
-import type {ContextBlock} from '../../../ink/features/usage/logic';
-import {messagesToTranscript} from '../../../ink/features/transcript/logic';
-import {createTranscriptBatcher} from '../../../ink/features/transcript/stream-batch';
+import type {ContextBlock} from '../../../core/features/usage/logic';
+import {messagesToTranscript} from '../../../core/features/transcript/logic';
+import {createTranscriptBatcher} from '../../../core/features/transcript/stream-batch';
 
 /** Session projection and buffered stream state owned by the mounted Solid scope. */
 export function useTranscript() {

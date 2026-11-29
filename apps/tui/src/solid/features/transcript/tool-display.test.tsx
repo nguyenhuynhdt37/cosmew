@@ -5,7 +5,7 @@ import {renderTranscript, settle} from './test-render';
 import {cleanupTranscript} from './test-render';
 afterEach(cleanupTranscript);
 import {Spinner, SPINNER_FRAMES, FUTRYN_VERBS, spinnerTokens} from '../../ui/spinner';
-import {toolDisplay, reduceTranscript} from '../../../ink/features/transcript/logic';
+import {toolDisplay, reduceTranscript} from '../../../core/features/transcript/logic';
 import {TranscriptItem} from './index';
 
 const result = (name: string, content: string): ToolResult => ({callId: 'x', name, status: 'ok', content});

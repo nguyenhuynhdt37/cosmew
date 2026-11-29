@@ -3,8 +3,8 @@ import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'nod
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {CommandRuntime, CommandOutcome} from '@cosmew/contracts';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
-import {messagesToTranscript, toolState} from '../../apps/tui/src/ink/features/transcript/logic';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
+import {messagesToTranscript, toolState} from '../../apps/tui/src/core/features/transcript/logic';
 import {SeatbeltRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
@@ -90,7 +90,7 @@ async function make(enabled = true, real = false) {
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
-  const tui = await openInk(client, {width: 100});
+  const tui = await openSolid(client, {width: 100});
   cleanup.push(() => tui.shutdown());
   return {
     app,

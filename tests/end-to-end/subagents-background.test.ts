@@ -9,7 +9,7 @@ import {
   type ModelEvent,
   type SubagentNotice,
 } from '@cosmew/contracts';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
 
@@ -517,7 +517,7 @@ test('/agents lists types and children, shows a transcript and stops a running b
       return {text: 'parent done'};
     },
   });
-  const tui = await openInk(h.client, {width: 120});
+  const tui = await openSolid(h.client, {width: 120});
   cleanup.push(() => tui.shutdown());
   await tui.submitPrompt('Start a slow child');
   const [child] = h.client.subagents();

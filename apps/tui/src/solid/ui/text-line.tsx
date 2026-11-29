@@ -2,8 +2,8 @@
 import type {JSX} from '@opentui/solid';
 import {Box, Text, type TextProps} from './primitives';
 import {useTheme} from '../contexts/theme';
-import {safeText, RESULT_PREFIX} from '../../ink/ui/text-layout';
-export * from '../../ink/ui/text-layout';
+import {safeText, RESULT_PREFIX} from '../../core/ui/text-layout';
+export * from '../../core/ui/text-layout';
 export interface TextLineProps extends Omit<TextProps, 'children'> {
   children: string;
   width?: number;

@@ -1,1 +1,1 @@
-export * from '../../../ink/features/mcp-manager/presentation';
+export * from '../../../core/features/mcp-manager/presentation';

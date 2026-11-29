@@ -10,10 +10,10 @@ import {
   SPINNER_DETAIL_AFTER_SECONDS,
   formatElapsed,
   spinnerTokens,
-} from '../../ink/ui/spinner-logic';
-export * from '../../ink/ui/spinner-logic';
-export type {SpinnerProps} from '../../ink/ui/spinner';
-import type {SpinnerProps} from '../../ink/ui/spinner';
+} from '../../core/ui/spinner-logic';
+export * from '../../core/ui/spinner-logic';
+export type {SpinnerProps} from '../../core/ui/spinner-types';
+import type {SpinnerProps} from '../../core/ui/spinner-types';
 export function Spinner(props: SpinnerProps) {
   const theme = useTheme();
   const ui = useUiTheme();

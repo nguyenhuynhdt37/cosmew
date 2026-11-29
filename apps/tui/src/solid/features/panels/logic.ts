@@ -1,1 +1,1 @@
-export * from '../../../ink/features/panels/logic';
+export * from '../../../core/features/panels/logic';

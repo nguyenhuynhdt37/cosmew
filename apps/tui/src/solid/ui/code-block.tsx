@@ -5,10 +5,10 @@ import {useTheme} from '../contexts/theme';
 import {safeText} from './text-line';
 import {HighlightedText, highlightedRuns, useHighlightedCode} from './highlight';
 import {ScrollCoordinates, WindowedRows} from './windowed-rows';
-import {wrapSource} from '../../ink/ui/diff-logic';
+import {wrapSource} from '../../core/ui/diff-logic';
 export {useHighlightedCode} from './highlight';
-export type {CodeBlockProps} from '../../ink/ui/code-block';
-import type {CodeBlockProps} from '../../ink/ui/code-block';
+export type {CodeBlockProps} from '../../core/ui/code-block-types';
+import type {CodeBlockProps} from '../../core/ui/code-block-types';
 export function CodeBlock(props: CodeBlockProps) {
   const theme = useTheme();
   const scroll = useContext(ScrollCoordinates);

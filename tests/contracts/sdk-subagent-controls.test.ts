@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
-import {dialogFixture, child, selection} from '../../apps/tui/src/ink/features/picker/test-fixture';
+import {dialogFixture, child, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
 
 async function until(check: () => boolean) {
   for (let i = 0; i < 100; i++) {

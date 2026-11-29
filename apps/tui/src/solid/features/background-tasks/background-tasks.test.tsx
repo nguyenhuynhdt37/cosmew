@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {BackgroundTask, BackgroundTaskEvent} from '@cosmew/sdk';
 import {FutrynError} from '@cosmew/contracts';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
-import {BackgroundTasksDialog as InkBackgroundTasksDialog} from '../../../ink/features/background-tasks';
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {BackgroundTasksDialog} from '.';
 
@@ -233,9 +233,7 @@ describe('BackgroundTasksDialog Ink/Solid frame equivalence', () => {
         backgroundTasks: () => tasks,
       });
       fixture.client.createSession();
-      const ink = renderInk(createElement(InkBackgroundTasksDialog, {width, visibleRows: 8}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <BackgroundTasksDialog width={width} visibleRows={8} />, {
         client: fixture.client,
@@ -243,9 +241,8 @@ describe('BackgroundTasksDialog Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

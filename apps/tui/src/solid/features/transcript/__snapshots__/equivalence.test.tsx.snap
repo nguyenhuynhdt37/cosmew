@@ -1,0 +1,491 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`user wrapping and markdown: compact Ink/Solid frames at 40 columns 1`] = `
+"❯ /review src/example.ts with inline
+  code, Unicode 界 é and enough ordinary
+  words to wrap across narrow terminal
+  rows
+
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: compact Ink/Solid frames at 40 columns 1`] = `
+"  Read 2 files
+
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: compact Ink/Solid frames at 40 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: compact Ink/Solid frames at 40 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: compact Ink/Solid frames at 40 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Error: Exit code 2
+     Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     … +2 lines (ctrl+o to expand)"
+`;
+
+exports[`hooks and memory citations: compact Ink/Solid frames at 40 columns 1`] = `
+"⏺ Before hook.
+
+⏺  After hook.
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: compact Ink/Solid frames at 40 columns 1`] = `
+"⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do
+     instead?
+
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: compact Ink/Solid frames at 40 columns 1`] = `
+"✻ Thinking… ▸
+
+⏺ … 9 earlier lines (shown in full when
+  the answer completes)
+  Answer row 10: enough text to exercise
+  the controlled live tail.
+  Answer row 11: enough text to exercise
+  the controlled live tail.
+  Answer row 12: enough text to exercise
+  the controlled live tail."
+`;
+
+exports[`user wrapping and markdown: detailed Ink/Solid frames at 40 columns 1`] = `
+"❯ /review src/example.ts with inline
+  code, Unicode 界 é and enough ordinary
+  words to wrap across narrow terminal
+  rows
+
+                           sample-model
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: detailed Ink/Solid frames at 40 columns 1`] = `
+"⏺ Read(src/first.ts)
+  ⎿  1    first
+     2    second
+
+⏺ Read(src/second.ts)
+  ⎿  1    other
+
+                         fallback-model
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 40 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: detailed Ink/Solid frames at 40 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: detailed Ink/Solid frames at 40 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     expected 1
+     received 2"
+`;
+
+exports[`hooks and memory citations: detailed Ink/Solid frames at 40 columns 1`] = `
+"                                model-a
+⏺ Before hook.
+  ⎿  Check says: Validation complete
+
+                                model-a
+⏺  After hook.
+  ⎿  1 PostToolUse hooks ran
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: detailed Ink/Solid frames at 40 columns 1`] = `
+"                         fallback-model
+⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do
+     instead?
+
+                         fallback-model
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: detailed Ink/Solid frames at 40 columns 1`] = `
+"✻ Thinking… ▾
+  Thinking through the problem.
+
+                           stream-model
+⏺ … 9 earlier lines (shown in full when
+  the answer completes)
+  Answer row 10: enough text to exercise
+  the controlled live tail.
+  Answer row 11: enough text to exercise
+  the controlled live tail.
+  Answer row 12: enough text to exercise
+  the controlled live tail."
+`;
+
+exports[`queued user wrapping has equivalent Ink/Solid text at 40 columns 1`] = `
+"❯ Queued prompt with Unicode 界 and
+  inline code plus enough ordinary words
+  to wrap. Queued prompt with Unicode 界
+  and inline code plus enough ordinary
+  words to wrap."
+`;
+
+exports[`user wrapping and markdown: compact Ink/Solid frames at 80 columns 1`] = `
+"❯ /review src/example.ts with inline code, Unicode 界 é and enough ordinary
+  words to wrap across narrow terminal rows
+
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: compact Ink/Solid frames at 80 columns 1`] = `
+"  Read 2 files
+
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: compact Ink/Solid frames at 80 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: compact Ink/Solid frames at 80 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: compact Ink/Solid frames at 80 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Error: Exit code 2
+     Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     … +2 lines (ctrl+o to expand)"
+`;
+
+exports[`hooks and memory citations: compact Ink/Solid frames at 80 columns 1`] = `
+"⏺ Before hook.
+
+⏺  After hook.
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: compact Ink/Solid frames at 80 columns 1`] = `
+"⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do instead?
+
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: compact Ink/Solid frames at 80 columns 1`] = `
+"✻ Thinking… ▸
+
+⏺ … 9 earlier lines (shown in full when the answer completes)
+  Answer row 10: enough text to exercise the controlled live tail.
+  Answer row 11: enough text to exercise the controlled live tail.
+  Answer row 12: enough text to exercise the controlled live tail."
+`;
+
+exports[`user wrapping and markdown: detailed Ink/Solid frames at 80 columns 1`] = `
+"❯ /review src/example.ts with inline code, Unicode 界 é and enough ordinary
+  words to wrap across narrow terminal rows
+
+                                                                   sample-model
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: detailed Ink/Solid frames at 80 columns 1`] = `
+"⏺ Read(src/first.ts)
+  ⎿  1    first
+     2    second
+
+⏺ Read(src/second.ts)
+  ⎿  1    other
+
+                                                                 fallback-model
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 80 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: detailed Ink/Solid frames at 80 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: detailed Ink/Solid frames at 80 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     expected 1
+     received 2"
+`;
+
+exports[`hooks and memory citations: detailed Ink/Solid frames at 80 columns 1`] = `
+"                                                                        model-a
+⏺ Before hook.
+  ⎿  Check says: Validation complete
+
+                                                                        model-a
+⏺  After hook.
+  ⎿  1 PostToolUse hooks ran
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: detailed Ink/Solid frames at 80 columns 1`] = `
+"                                                                 fallback-model
+⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do instead?
+
+                                                                 fallback-model
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: detailed Ink/Solid frames at 80 columns 1`] = `
+"✻ Thinking… ▾
+  Thinking through the problem.
+
+                                                                   stream-model
+⏺ … 9 earlier lines (shown in full when the answer completes)
+  Answer row 10: enough text to exercise the controlled live tail.
+  Answer row 11: enough text to exercise the controlled live tail.
+  Answer row 12: enough text to exercise the controlled live tail."
+`;
+
+exports[`queued user wrapping has equivalent Ink/Solid text at 80 columns 1`] = `
+"❯ Queued prompt with Unicode 界 and inline code plus enough ordinary words to
+  wrap. Queued prompt with Unicode 界 and inline code plus enough ordinary words
+  to wrap."
+`;
+
+exports[`user wrapping and markdown: compact Ink/Solid frames at 120 columns 1`] = `
+"❯ /review src/example.ts with inline code, Unicode 界 é and enough ordinary words to wrap across narrow terminal rows
+
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: compact Ink/Solid frames at 120 columns 1`] = `
+"  Read 2 files
+
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: compact Ink/Solid frames at 120 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: compact Ink/Solid frames at 120 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: compact Ink/Solid frames at 120 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Error: Exit code 2
+     Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     … +2 lines (ctrl+o to expand)"
+`;
+
+exports[`hooks and memory citations: compact Ink/Solid frames at 120 columns 1`] = `
+"⏺ Before hook.
+
+⏺  After hook.
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: compact Ink/Solid frames at 120 columns 1`] = `
+"⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do instead?
+
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: compact Ink/Solid frames at 120 columns 1`] = `
+"✻ Thinking… ▸
+
+⏺ … 9 earlier lines (shown in full when the answer completes)
+  Answer row 10: enough text to exercise the controlled live tail.
+  Answer row 11: enough text to exercise the controlled live tail.
+  Answer row 12: enough text to exercise the controlled live tail."
+`;
+
+exports[`user wrapping and markdown: detailed Ink/Solid frames at 120 columns 1`] = `
+"❯ /review src/example.ts with inline code, Unicode 界 é and enough ordinary words to wrap across narrow terminal rows
+
+                                                                                                           sample-model
+⏺ A strong answer with inline code.
+
+  - first finding
+  - second finding
+
+  const answer = 42;"
+`;
+
+exports[`merged successful reads: detailed Ink/Solid frames at 120 columns 1`] = `
+"⏺ Read(src/first.ts)
+  ⎿  1    first
+     2    second
+
+⏺ Read(src/second.ts)
+  ⎿  1    other
+
+                                                                                                         fallback-model
+⏺ Checked both files."
+`;
+
+exports[`edit receipt and numbered diff: detailed Ink/Solid frames at 120 columns 1`] = `
+"⏺ Update(src/example.ts)
+  ⎿  Added 1 line, removed 1 line
+      1 -const previous = 1;
+      1 +const next = 2;
+      2  unchanged"
+`;
+
+exports[`denied shell output: detailed Ink/Solid frames at 120 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Bash denied
+     Permission was denied.
+     No command ran."
+`;
+
+exports[`failed shell preview and metadata: detailed Ink/Solid frames at 120 columns 1`] = `
+"⏺ Bash(bun run test)
+  ⎿  Exit code: 2
+     Wall time: 0.01 s
+     Output:
+     assertion failed
+     expected 1
+     received 2"
+`;
+
+exports[`hooks and memory citations: detailed Ink/Solid frames at 120 columns 1`] = `
+"                                                                                                                model-a
+⏺ Before hook.
+  ⎿  Check says: Validation complete
+
+                                                                                                                model-a
+⏺  After hook.
+  ⎿  1 PostToolUse hooks ran
+
+Ký ức đã dùng: notes.md"
+`;
+
+exports[`interruption and finished duration: detailed Ink/Solid frames at 120 columns 1`] = `
+"                                                                                                         fallback-model
+⏺ Partial answer retained.
+  ⎿  Interrupted · What should Cosmew do instead?
+
+                                                                                                         fallback-model
+⏺ Completed answer.
+
+✻ Assembled for 12s · done 11:00 PM"
+`;
+
+exports[`live reasoning and viewport tail: detailed Ink/Solid frames at 120 columns 1`] = `
+"✻ Thinking… ▾
+  Thinking through the problem.
+
+                                                                                                           stream-model
+⏺ … 9 earlier lines (shown in full when the answer completes)
+  Answer row 10: enough text to exercise the controlled live tail.
+  Answer row 11: enough text to exercise the controlled live tail.
+  Answer row 12: enough text to exercise the controlled live tail."
+`;
+
+exports[`queued user wrapping has equivalent Ink/Solid text at 120 columns 1`] = `
+"❯ Queued prompt with Unicode 界 and inline code plus enough ordinary words to wrap. Queued prompt with Unicode 界 and
+  inline code plus enough ordinary words to wrap."
+`;

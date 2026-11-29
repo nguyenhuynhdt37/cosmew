@@ -1,10 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
-import {Box as InkBox, renderToString} from '../../../ink/render';
-import {ThemeProvider as InkThemeProvider} from '../../../ink/theme';
-import {Transcript as InkTranscript, UserMessage as InkUserMessage} from '../../../ink/features/transcript';
+
 import {ThemeEngine} from '../../../theme/theme';
 import {renderSolid} from '../../testing/render-solid';
 import {Transcript, UserMessage, type TranscriptItem as Item} from '.';
@@ -199,16 +197,10 @@ for (const width of [40, 80, 120]) {
           model: 'fallback-model',
           formatTime: () => '11:00 PM',
         };
-        const ink = renderToString(
-          createElement(InkThemeProvider, {
-            engine: themeEngine,
-            children: createElement(InkBox, {width, flexDirection: 'column'}, createElement(InkTranscript, props)),
-          }),
-          {columns: width},
-        );
+
         const solid = await renderSolid(() => <Transcript {...props} />, {width, rows: 200, themeEngine});
         try {
-          expect(normalize(solid.frame())).toBe(normalize(ink));
+          expect(normalize(solid.frame())).toMatchSnapshot();
         } finally {
           await solid.unmount();
         }
@@ -222,16 +214,10 @@ for (const width of [40, 80, 120]) {
       queued: true,
       width,
     };
-    const ink = renderToString(
-      createElement(InkThemeProvider, {
-        engine: themeEngine,
-        children: createElement(InkBox, {width}, createElement(InkUserMessage, props)),
-      }),
-      {columns: width},
-    );
+
     const solid = await renderSolid(() => <UserMessage {...props} />, {width, themeEngine});
     try {
-      expect(normalize(solid.frame())).toBe(normalize(ink));
+      expect(normalize(solid.frame())).toMatchSnapshot();
     } finally {
       await solid.unmount();
     }

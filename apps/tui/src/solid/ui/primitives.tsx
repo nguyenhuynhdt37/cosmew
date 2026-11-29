@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable, Yoga} from '@opentui/core';
-import {stringCells, truncateRuns} from '../../ink/ui/text-layout';
+import {stringCells, truncateRuns} from '../../core/ui/text-layout';
 import {wrapStyledText} from './wrap-styled-text';
 import {createContext, createEffect, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';

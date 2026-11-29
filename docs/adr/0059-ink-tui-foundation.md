@@ -1,5 +1,8 @@
 # ADR 0059 — Khung Ink cho TUI v3, chuyển đổi song song
 
+> **Đã thay thế bởi [ADR 0129](0129-solid-opentui-split-process.md), E2 (2026-11-29).** UI chỉ còn Solid + OpenTUI; facade và dependency chuyển tiếp đã bị xóa. Nội dung dưới giữ làm lịch sử.
+
+
 Accepted 2026-11-18 theo [kế hoạch TUI v3](../delivery/tui-v3/plan.md).
 Phạm vi: Pha 0, `apps/tui`; không thay public SDK/agent-events contract,
 quyền, provider, persistence hoặc feature của renderer cũ.

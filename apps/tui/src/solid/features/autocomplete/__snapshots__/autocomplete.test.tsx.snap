@@ -1,0 +1,41 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`Autocomplete matches Ink plain-text frame at 40 columns 1`] = `
+"    /sandbox        Configure sandbox
+                    Mode, Dependencies,…
+  ❯ /usage          Per-turn and session
+                    usage with coverage…"
+`;
+
+exports[`Autocomplete matches Ink plain-text frame at 40 columns 2`] = `
+"    + src/main.ts
+  ❯ + src/test.ts
+    + README.md"
+`;
+
+exports[`Autocomplete matches Ink plain-text frame at 80 columns 1`] = `
+"    /sandbox                          Configure sandbox Mode, Dependencies,
+                                      Overrides and Config; /sandbox exclude…
+  ❯ /usage                            Per-turn and session usage with coverage
+                                      and pricing provenance"
+`;
+
+exports[`Autocomplete matches Ink plain-text frame at 80 columns 2`] = `
+"    + src/main.ts
+  ❯ + src/test.ts
+    + README.md"
+`;
+
+exports[`Autocomplete matches Ink plain-text frame at 120 columns 1`] = `
+"    /sandbox                                Configure sandbox Mode, Dependencies, Overrides and Config; /sandbox exclude
+                                            "<pattern>" adds an exclusion
+  ❯ /usage                                  Per-turn and session usage with coverage and pricing provenance
+    /context                                Model limits, output reserve, measured or estimated context
+    /effort                                 Set an effort advertised by the active provider/model"
+`;
+
+exports[`Autocomplete matches Ink plain-text frame at 120 columns 2`] = `
+"    + src/main.ts
+  ❯ + src/test.ts
+    + README.md"
+`;

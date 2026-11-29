@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {For} from 'solid-js';
 import {Box, Text} from './primitives';
+import {useInputEnabled} from '../contexts/input-scope';
 import {useUiTheme} from './ui-theme';
 import {safeText} from './text-line';
 export interface PanelTabsProps {
@@ -12,6 +13,7 @@ export interface PanelTabsProps {
 }
 export function PanelTabs(props: PanelTabsProps) {
   const ui = useUiTheme();
+  const enabled = useInputEnabled(() => props.isActive !== false);
   return (
     <Box flexWrap="wrap">
       {props.title ? (
@@ -23,11 +25,8 @@ export function PanelTabs(props: PanelTabsProps) {
         {(tab, at) => (
           <Box
             marginLeft={props.title || at() ? 1 : 0}
-            onMouseOver={() => {
-              if (props.isActive !== false) props.onSelect?.(tab);
-            }}
             onMouseDown={() => {
-              if (props.isActive !== false) props.onSelect?.(tab);
+              if (enabled()) props.onSelect?.(tab);
             }}
           >
             <Text

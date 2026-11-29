@@ -4,8 +4,8 @@ import {useStatus} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
-import type {HeaderProps} from '../../../ink/features/header';
-export type {HeaderProps} from '../../../ink/features/header';
+import type {HeaderProps} from '../../../core/features/header/types';
+export type {HeaderProps} from '../../../core/features/header/types';
 export const useHeader = () => useStatus();
 export function Header(props: HeaderProps) {
   const theme = useTheme();

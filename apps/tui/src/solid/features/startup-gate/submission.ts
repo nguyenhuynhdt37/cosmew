@@ -2,7 +2,7 @@ import {createSignal, onCleanup, onMount, type Accessor} from 'solid-js';
 import {FutrynError, type ModelEvent} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {callClient} from '../../hooks/client-call';
-import {verificationMessage} from '../../../ink/features/startup-gate/logic';
+import {verificationMessage} from '../../../core/features/startup-gate/logic';
 import type {useTranscript} from '../transcript';
 
 /** Shell-owned turn lifecycle. Acceptance releases the editor; completion drains the durable inbox. */

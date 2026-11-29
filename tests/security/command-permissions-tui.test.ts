@@ -7,9 +7,9 @@ import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
-import {dialogFixture} from '../../apps/tui/src/ink/features/picker/test-fixture';
-import {openInk, type InkSession} from '../../apps/tui/src/ink/testing/ink-session';
-import {waitForFrame} from '../../apps/tui/src/ink/testing/wait';
+import {dialogFixture} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {openSolid, type SolidSession} from '../../apps/tui/src/solid/testing/solid-session';
+import {waitForFrame} from '../../apps/tui/src/solid/testing/wait';
 
 const cases = [
   {
@@ -81,10 +81,10 @@ for (const width of [80, 36]) {
         approve: (request, signal) => client.requestPermission(toolPermissionRequest(request), signal),
       });
       const abort = new AbortController();
-      let ink: InkSession | undefined;
+      let ink: SolidSession | undefined;
       let pending: ReturnType<ToolDispatcher['invoke']> | undefined;
       try {
-        ink = await openInk(client, {width});
+        ink = await openSolid(client, {width});
         pending = dispatcher.invoke({id: 'fixture-bash', name: 'exec_command', input: scenario.input}, abort.signal);
         const current = {lastFrame: ink.frame};
         await ink.nextPermission();

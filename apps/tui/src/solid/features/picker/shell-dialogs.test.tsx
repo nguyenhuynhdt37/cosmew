@@ -4,7 +4,7 @@ import {SolidShell} from '../../shell';
 import {renderSolid} from '../../testing/render-solid';
 import {PickerDialog} from '.';
 import {useOverlay} from '../../contexts/overlay';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
 const request = {
   capability: 'fs.read' as const,

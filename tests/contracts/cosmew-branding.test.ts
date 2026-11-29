@@ -11,7 +11,7 @@ test('active project documentation and CLI help use Cosmew as the product name',
   expect(read('AGENTS.md')).toContain('Cosmew');
   expect(read('docs/README.md')).toContain('Cosmew');
   expect(read('apps/cli/src/main.ts')).toContain('Cosmew (cosmew)');
-  expect(read('apps/tui/src/ink/features/header/index.tsx')).toContain('COSMEW');
+  expect(read('apps/tui/src/solid/features/header/index.tsx')).toContain('COSMEW');
 });
 
 test('rename ADR documents the canonical name and compatibility boundary', () => {

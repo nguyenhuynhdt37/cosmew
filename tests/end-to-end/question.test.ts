@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {openInk, type InkSession} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid, type SolidSession} from '../../apps/tui/src/solid/testing/solid-session';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
@@ -75,9 +75,9 @@ async function open(
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
-  let tui: InkSession | undefined;
+  let tui: SolidSession | undefined;
   if (options.tui !== false) {
-    tui = await openInk(client, {width: 110});
+    tui = await openSolid(client, {width: 110});
     cleanup.push(() => tui!.shutdown());
   }
   return {app, client, tui, server, close};
@@ -89,7 +89,7 @@ const askThenEcho = (view: ScriptedView): ScriptedReply => {
 };
 
 /** Moves the list cursor down `n` rows, then presses a key. */
-async function rows(tui: InkSession, n: number, key: string) {
+async function rows(tui: SolidSession, n: number, key: string) {
   for (let i = 0; i < n; i++) await tui.handleKey('Down');
   await tui.handleKey(key);
 }

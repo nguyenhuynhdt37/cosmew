@@ -25,7 +25,7 @@ import {
 } from '@cosmew/core';
 import {SLASH_COMMANDS} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {compactionNotice} from '../../apps/tui/src/ink/features/commands';
+import {compactionNotice} from '../../apps/tui/src/core/features/commands';
 import {memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];

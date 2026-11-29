@@ -2,8 +2,13 @@
 import {Box, Text, safeText, useUiTheme} from '../../ui';
 import {useTheme} from '../../contexts/theme';
 import type {PlanItem} from '@cosmew/contracts';
-import {CONTEXT_GLYPH, contextTokens, type ContextBlock, type ContextCellKind} from '../../../ink/features/usage/logic';
-import {PLAN_GLYPHS} from '../../../ink/features/plan';
+import {
+  CONTEXT_GLYPH,
+  contextTokens,
+  type ContextBlock,
+  type ContextCellKind,
+} from '../../../core/features/usage/logic';
+import {PLAN_GLYPHS} from '../../../core/features/plan/logic';
 export function TodoItems(props: {items: readonly PlanItem[]; width?: number}) {
   return (
     <Box width={props.width} flexDirection="column" minWidth={0}>

@@ -2,7 +2,7 @@
 import {afterEach, expect, jest, test} from 'bun:test';
 import {createEffect} from 'solid-js';
 import type {Message} from '@cosmew/contracts';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {Text} from '../../ui';
 import {useTranscript} from './use-transcript';

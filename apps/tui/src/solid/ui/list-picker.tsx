@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {createEffect, createMemo, createSignal, mergeProps} from 'solid-js';
-import {isPrintable} from '../../ink/hooks/keymap/keystroke';
-import type {Keystroke} from '../../ink/hooks/keymap/keystroke';
+import {isPrintable} from '../../core/hooks/keymap/keystroke';
+import type {Keystroke} from '../../core/hooks/keymap/keystroke';
+import {useInputEnabled} from '../contexts/input-scope';
 import {useKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
 import {Box, Text} from './primitives';
@@ -11,8 +12,8 @@ import {SearchBox} from './search-box';
 import {useDialogRows} from './dialog-layout';
 import {safeText} from './text-line';
 import {markPanelControl} from './panel-controls';
-export type {PickerItem, ListPickerProps} from '../../ink/ui/list-picker';
-import type {PickerItem, ListPickerProps} from '../../ink/ui/list-picker';
+export type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
+import type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
 export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   const props = mergeProps(
     {
@@ -27,6 +28,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     },
     input,
   );
+  const enabled = useInputEnabled(() => props.isActive);
   const theme = useTheme();
   const ui = useUiTheme();
   const dialogRows = useDialogRows();
@@ -145,7 +147,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
       flexDirection="column"
       minWidth={0}
       onMouseScroll={event => {
-        if (props.isActive && event.scroll) move(index() + (event.scroll.direction === 'up' ? -1 : 1));
+        if (enabled() && event.scroll) move(index() + (event.scroll.direction === 'up' ? -1 : 1));
       }}
     >
       {props.filterable && (query() || searching() || (!compact() && (props.showSearch ?? props.items.length > 8))) ? (
@@ -165,8 +167,8 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           ) : null}
           <Box
             minWidth={0}
-            onMouseOver={() => {
-              if (props.isActive) move(top() + offset);
+            onMouseDown={() => {
+              if (enabled()) move(top() + offset);
             }}
           >
             <Text wrap="truncate-end">

@@ -1,5 +1,8 @@
 # ADR 0128 — Renderer native (OpenTUI) sau một facade kiểu Ink
 
+> **Đã thay thế bởi [ADR 0129](0129-solid-opentui-split-process.md), E2 (2026-11-29).** UI chỉ còn Solid + OpenTUI; facade và dependency chuyển tiếp đã bị xóa. Nội dung dưới giữ làm lịch sử.
+
+
 - **Trạng thái**: Đã chấp nhận (2026-11-29)
 - **Hợp đồng chia sẻ**: không đổi (chỉ thay renderer của `apps/tui`)
 - **Dependency mới**: `@opentui/core` 0.9.9, `@opentui/react` 0.9.9 (MIT; binary dựng sẵn qua optionalDependencies cho darwin/linux/linux-musl/win32 × x64/arm64)

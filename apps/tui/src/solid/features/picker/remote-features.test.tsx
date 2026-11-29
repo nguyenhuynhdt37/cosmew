@@ -8,7 +8,7 @@ import {
   type RemoteBackendMessage,
   type BackendExitedEvent,
 } from '@cosmew/sdk';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {settle, waitForFrame} from '../../testing/wait';
 import {SolidShell} from '../../shell';
@@ -21,7 +21,7 @@ import {SettingsDialog} from '../settings';
 import {Composer} from '../composer';
 import {useSubagents} from '../subagents';
 import {TextLine} from '../../ui';
-import {child} from '../../../ink/features/picker/test-fixture';
+import {child} from '../../../core/features/picker/test-fixture';
 
 async function connected(fixture = dialogFixture()) {
   const backend = new Set<(message: RemoteClientMessage) => void>();

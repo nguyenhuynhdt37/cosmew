@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {dialogFixture} from '../../ink/features/picker/test-fixture';
+import {dialogFixture} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
 test('openSolid mirrors feature-test navigation with a real SDK client', async () => {

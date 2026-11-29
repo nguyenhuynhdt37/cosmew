@@ -7,13 +7,13 @@ import {FutrynError, type Message, type SessionRecord} from '@cosmew/contracts';
 import {COMPACTION_PROMPT, SUMMARY_PREFIX} from '@cosmew/core';
 import {SqliteConversations, openPrivateDatabase} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {messagesToTranscript} from '../../apps/tui/src/ink/features/transcript/logic';
+import {messagesToTranscript} from '../../apps/tui/src/core/features/transcript/logic';
 import {
   account as fixtureAccount,
   dialogFixture,
   model as fixtureModel,
   selection as fixtureSelection,
-} from '../../apps/tui/src/ink/features/picker/test-fixture';
+} from '../../apps/tui/src/core/features/picker/test-fixture';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];

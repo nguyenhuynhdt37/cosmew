@@ -2,6 +2,7 @@
 import {For, mergeProps} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {Box, Text} from './primitives';
+import {useInputEnabled} from '../contexts/input-scope';
 import {useTheme} from '../contexts/theme';
 import {useUiTheme} from './ui-theme';
 import {safeText} from './text-line';
@@ -28,6 +29,7 @@ export interface OptionListProps {
 /** Pointer input only highlights; keyboard confirmation remains explicit. */
 export function OptionList(input: OptionListProps) {
   const props = mergeProps({indent: 0, start: 1, isActive: true}, input);
+  const enabled = useInputEnabled(() => props.isActive);
   const theme = useTheme(),
     ui = useUiTheme();
   const shown = (at: number) =>
@@ -41,7 +43,7 @@ export function OptionList(input: OptionListProps) {
       width={props.width}
       minWidth={0}
       onMouseScroll={event => {
-        if (!props.isActive || !event.scroll || !props.items.length) return;
+        if (!enabled() || !event.scroll || !props.items.length) return;
         const direction = event.scroll.direction === 'up' ? -1 : 1;
         if (props.onWheel) props.onWheel(direction);
         else props.onCursorChange?.(Math.max(0, Math.min(props.items.length - 1, props.cursor + direction)));
@@ -53,11 +55,8 @@ export function OptionList(input: OptionListProps) {
             flexDirection="column"
             minWidth={0}
             paddingLeft={props.indent}
-            onMouseOver={() => {
-              if (props.isActive) props.onCursorChange?.(index());
-            }}
             onMouseDown={() => {
-              if (props.isActive) props.onCursorChange?.(index());
+              if (enabled()) props.onCursorChange?.(index());
             }}
           >
             <Box minWidth={0}>

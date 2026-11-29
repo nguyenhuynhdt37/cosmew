@@ -20,7 +20,7 @@ import {MemoryDialog} from '../memory';
 import {SkillsDialog} from '../skills';
 import {McpDialog, HooksDialog, PluginsDialog, RewindDialog} from '../panels';
 import {Usage, useUsage} from '../usage';
-import type {SettingsSection} from '../../../ink/features/settings/logic';
+import type {SettingsSection} from '../../../core/features/settings/logic';
 
 function ContextDialog(props: {width: number}) {
   const overlay = useOverlay();

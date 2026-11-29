@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import type {SubagentSummaryView} from '@cosmew/contracts';
-import {renderInk, settle} from '../../../ink/testing';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
-import {AgentsDialog as InkAgentsDialog} from '../../../ink/features/agents';
+import {settle} from '../../../solid/testing/wait';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+
 import {renderSolid} from '../../testing/render-solid';
 import {AgentsDialog} from '.';
 
@@ -87,9 +87,7 @@ describe('AgentsDialog Ink/Solid frame equivalence', () => {
         }),
         subagents: () => [child],
       });
-      const ink = renderInk(createElement(InkAgentsDialog, {width, visibleRows: 8}), {fixture});
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
+
       await settle();
       const solid = await renderSolid(() => <AgentsDialog width={width} visibleRows={8} />, {
         client: fixture.client,
@@ -97,9 +95,8 @@ describe('AgentsDialog Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

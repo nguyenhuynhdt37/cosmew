@@ -2,7 +2,7 @@
 import {expect, test} from 'bun:test';
 import {SolidShell} from '../../shell';
 import {renderSolid} from '../../testing/render-solid';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 
 test('production-owned shell never mistakes enabled tools for persisted folder consent', async () => {
   const {client} = dialogFixture();

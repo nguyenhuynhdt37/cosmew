@@ -25,7 +25,8 @@ import {ChatInput, ask, readSecretStdin, secretInput} from './input';
 import {execCli, redactJsonValue} from './exec';
 import {mcpCli, MCP_HELP} from './mcp-cli';
 import {pluginCli, PLUGIN_HELP} from './plugin-cli';
-import {runBackendHost, spawnBackendProcess} from './backend-host';
+import {runBackendHost} from './backend-host';
+import {runTuiWithBackendProcess as runRemoteTui} from './interactive-entry';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
@@ -260,32 +261,7 @@ async function runTuiWithBackendProcess(
     continueLatest?: boolean;
   } = {},
 ): Promise<void> {
-  const handle = await spawnBackendProcess({
-    workspace: resolve('.'),
-    permissionArgs: permissionCliArgs(options),
-    connectMcp: true,
-  });
-  const onSignal = () => {
-    void handle.close();
-  };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
-  try {
-    const {client} = handle;
-    if (tuiOptions.account) await client.call('useAccount', tuiOptions.account);
-    if (tuiOptions.model) await client.call('selectModel', tuiOptions.model);
-    let initialCommand = tuiOptions.initialCommand;
-    if (!initialCommand && tuiOptions.continueLatest) {
-      const latest = client.listSessions()[0];
-      if (latest) initialCommand = `/resume ${latest.id}`;
-    }
-    const {runInteractiveTui} = await import('@cosmew/tui');
-    await runInteractiveTui({client, initialCommand});
-  } finally {
-    process.removeListener('SIGINT', onSignal);
-    process.removeListener('SIGTERM', onSignal);
-    await handle.close();
-  }
+  return runRemoteTui({...tuiOptions, permissionArgs: permissionCliArgs(options)});
 }
 
 async function progress<T>(label: string, work: () => Promise<T>): Promise<T> {
@@ -956,9 +932,6 @@ async function main() {
   const useBackendProcess =
     process.stdin.isTTY &&
     process.stdout.isTTY &&
-    (process.env.COSMEW_UI !== 'ink' ||
-      options['backend-process'] === true ||
-      process.env.COSMEW_BACKEND_PROCESS === '1') &&
     (options['backend-process'] === true || process.env.COSMEW_BACKEND_PROCESS !== '0');
   const isTuiCommandGroup =
     ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear', 'switch'].includes(group ?? '') &&

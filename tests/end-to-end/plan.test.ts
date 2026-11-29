@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {openInk} from '../../apps/tui/src/ink/testing/ink-session';
+import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import type {PlanState} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -62,7 +62,7 @@ async function open(
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
-  const tui = await openInk(client, {width: 100});
+  const tui = await openSolid(client, {width: 100});
   cleanup.push(() => tui.shutdown());
   return {app, client, tui, server, close};
 }

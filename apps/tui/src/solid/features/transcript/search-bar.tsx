@@ -2,7 +2,7 @@
 import {Box, Text, Rule} from '../../ui';
 import type {Key} from '../../core/key';
 import {createKeybindings} from '../../contexts/keymap';
-import {safeText} from '../../../ink/ui/text-layout';
+import {safeText} from '../../../core/ui/text-layout';
 
 export function SearchBar(props: {
   query: string;

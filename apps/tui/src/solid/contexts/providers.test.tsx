@@ -2,10 +2,10 @@
 import {afterEach, expect, test} from 'bun:test';
 import {Show, createEffect, createRoot, createSignal} from 'solid-js';
 import {renderSolid} from '../testing/render-solid';
-import {createClientFixture} from '../../ink/testing/client-fixture';
-import {ThemeEngine} from '../../theme/theme';
-import {buildKeymap} from '../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../ink/hooks/keymap/store';
+import {createClientFixture} from '../../core/testing/client-fixture';
+import {ThemeEngine, ansiCacheSize, fgHex} from '../../theme/theme';
+import {buildKeymap} from '../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../core/hooks/keymap/store';
 import {ClientProvider, useClient, useClientEvents, useStatus} from './client';
 import {ThemePreviewScope, themeView, useTheme} from './theme';
 import {createOverlayRouter, useOverlay} from './overlay';
@@ -95,7 +95,10 @@ test('preview updates only its subtree and preserves the committed theme until s
     expect(outsideUpdates).toBe(before + 1);
     expect(view.frame()).toContain('github-light:#ffffff');
     const manifest = engine.getTheme('github-dark')!;
-    expect(themeView(engine, manifest, 'dark')).toBe(themeView(engine, manifest, 'dark'));
+    const cached = themeView(engine, manifest, 'dark');
+    expect(cached).toBe(themeView(engine, manifest, 'dark'));
+    expect(themeView(engine, manifest, 'light')).not.toBe(cached);
+    expect(cached.tokens.background).toBe(manifest.dark.background);
   } finally {
     stop();
     await view.unmount();
@@ -223,4 +226,12 @@ test('closing a lazily mounted overlay disposes its keybindings', async () => {
   } finally {
     await view.unmount();
   }
+});
+
+test('ANSI escape codes are cached per capability and colour', () => {
+  const before = ansiCacheSize();
+  const first = fgHex('#0a0b0c', '256');
+  expect(ansiCacheSize()).toBe(before + 1);
+  expect(fgHex('#0a0b0c', '256')).toBe(first);
+  expect(ansiCacheSize()).toBe(before + 1);
 });

@@ -1,0 +1,17 @@
+export interface SpinnerProps {
+  /** Overrides the seeded verb (for example the active plan step). */
+  verb?: string;
+  /** Picks the verb and tip; defaults to `startedAt`. */
+  seed?: string | number;
+  startedAt?: number;
+  elapsedMs?: number;
+  /** Real output tokens from the SDK; omitted when unknown. */
+  tokens?: number;
+  /** Reasoning effort label; shown as `thinking with <effort> effort` only while `thinking` is true. */
+  effort?: string;
+  thinking?: boolean;
+  /** Renders the `  ⎿  Tip: …` line under the spinner. */
+  tip?: string;
+  width?: number;
+  animate?: boolean;
+}

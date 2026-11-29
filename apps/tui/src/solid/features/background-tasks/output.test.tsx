@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, describe, expect, test} from 'bun:test';
-import {createElement} from 'react';
-import {buildKeymap, keymapStore} from '../../../ink/hooks/keymap';
-import {renderInk, settle} from '../../../ink/testing';
-import {TaskOutput as InkTaskOutput} from '../../../ink/features/background-tasks/output';
+
+import {buildKeymap, keymapStore} from '../../../core/hooks/keymap/index';
+import {settle} from '../../../solid/testing/wait';
+
 import {renderSolid} from '../../testing/render-solid';
 import {TaskOutput} from './output';
 
@@ -69,9 +69,6 @@ describe('TaskOutput Ink/Solid frame equivalence', () => {
   const text = Array.from({length: 10}, (_, i) => `line-${i}`).join('\n');
   for (const width of [40, 80, 120]) {
     test(`matches Ink frame at ${width} columns`, async () => {
-      const ink = renderInk(createElement(InkTaskOutput, {text, width, visibleRows: 4, onBack: () => {}}));
-      Object.defineProperty(ink.stdout, 'columns', {value: width, configurable: true});
-      ink.stdout.emit('resize');
       await settle();
       const solid = await renderSolid(
         () => <TaskOutput text={text} width={width} visibleRows={4} onBack={() => {}} />,
@@ -81,9 +78,8 @@ describe('TaskOutput Ink/Solid frame equivalence', () => {
         },
       );
       try {
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     });

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
 import type {JSX} from '@opentui/solid';
-import {createClientFixture} from '../../../ink/testing';
+import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
@@ -113,18 +113,10 @@ test('trust copy wraps without leading whitespace and separates choices and foot
 
 for (const width of [40, 80, 120])
   test(`trust frame matches Ink at ${width} columns`, async () => {
-    const {createElement} = await import('react');
-    const {spyOn} = await import('bun:test');
-    const terminal = await import('../../../ink/hooks/use-terminal-size');
-    const size = spyOn(terminal, 'useTerminalSize').mockReturnValue({columns: width, rows: 60});
-    const {StartupGate: InkGate, useStartupGate: useInkGate} = await import('../../../ink/features/startup-gate');
-    const {renderInk: renderReact, settle} = await import('../../../ink/testing');
-    function ReactGate() {
-      const state = useInkGate({onReady() {}, onExit() {}});
-      return createElement(InkGate, {state, width});
-    }
+    const {settle} = await import('../../testing/wait');
+
     const fixture = createClientFixture();
-    const ink = renderReact(createElement(ReactGate), {fixture});
+
     const solid = await renderSolid(
       () => {
         const state = useStartupGate({onReady() {}, onExit() {}});
@@ -134,10 +126,8 @@ for (const width of [40, 80, 120])
     );
     try {
       await settle();
-      expect(solid.frame()).toBe(ink.lastFrame() ?? '');
+      expect(solid.frame()).toMatchSnapshot();
     } finally {
-      size.mockRestore();
-      ink.unmount();
       await solid.unmount();
     }
   });

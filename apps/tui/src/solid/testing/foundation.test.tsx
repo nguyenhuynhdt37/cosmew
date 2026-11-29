@@ -7,7 +7,7 @@ import {createSignal, onMount} from 'solid-js';
 import {useOverlay} from '../contexts/overlay';
 import {useClientEvents, useStatus} from '../contexts/client';
 import {Panel, KeyHint, Spinner, TextLine, Markdown, CodeBlock, Diff, ListPicker} from '../ui';
-import {createClientFixture} from '../../ink/testing/client-fixture';
+import {createClientFixture} from '../../core/testing/client-fixture';
 import {settle} from './wait';
 import {runSolidTui} from '../runtime';
 import {Truncate} from '../ui/truncate';
@@ -348,8 +348,8 @@ test('hooks deliver interaction and subagent events, then remove both observers'
 
 test('public runtime entry selects Solid with its opt-in and writes one frame without a TTY', async () => {
   const runtime = new URL('../../runtime.tsx', import.meta.url).pathname;
-  const fixture = new URL('../../ink/testing/client-fixture.ts', import.meta.url).pathname;
-  const code = `import {runInteractiveTui} from ${JSON.stringify(runtime)}; import {createClientFixture} from ${JSON.stringify(fixture)}; await runInteractiveTui({client: createClientFixture().client, env: {COSMEW_UI: 'solid', NO_COLOR: '1', COSMEW_THEME_MODE: 'dark'}, cols: 80, rows: 24});`;
+  const fixture = new URL('../../core/testing/client-fixture.ts', import.meta.url).pathname;
+  const code = `import {runInteractiveTui} from ${JSON.stringify(runtime)}; import {createClientFixture} from ${JSON.stringify(fixture)}; await runInteractiveTui({client: createClientFixture().client, env: {NO_COLOR: '1', COSMEW_THEME_MODE: 'dark'}, cols: 80, rows: 24});`;
   const child = Bun.spawn([process.execPath, '--eval', code], {stdin: 'ignore', stdout: 'pipe', stderr: 'pipe'});
   const [stdout, stderr, exit] = await Promise.all([
     new Response(child.stdout).text(),
@@ -364,8 +364,8 @@ test('public runtime entry selects Solid with its opt-in and writes one frame wi
 });
 
 test('keymap ignores releases and modified navigation', async () => {
-  const {fromInk, defaultKeymap, lookup} = await import('../../ink/hooks');
-  const key: import('../../ink/render').Key = {
+  const {fromInk, defaultKeymap, lookup} = await import('../../core/hooks/keymap');
+  const key: import('../../core/hooks/keymap/key').Key = {
     upArrow: false,
     downArrow: false,
     leftArrow: false,
@@ -388,7 +388,7 @@ test('keymap ignores releases and modified navigation', async () => {
     numLock: false,
   };
   const keymap = defaultKeymap();
-  const action = (context: 'Global' | 'Chat', input: string, k: import('../../ink/render').Key) => {
+  const action = (context: 'Global' | 'Chat', input: string, k: import('../../core/hooks/keymap/key').Key) => {
     const stroke = fromInk(input, k);
     return stroke ? lookup(keymap, context, [stroke]) : undefined;
   };

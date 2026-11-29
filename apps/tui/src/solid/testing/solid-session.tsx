@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type {FutrynClient} from '@cosmew/sdk';
-import type {InkSession, InkSessionOptions} from '../../ink/testing/ink-session';
-import {messagesToTranscript} from '../../ink/features/transcript/logic';
+import {messagesToTranscript, type TranscriptItem} from '../../core/features/transcript/logic';
 import {waitForCondition, settle} from './wait';
 import {SolidShell} from '../shell';
 import {renderSolid, type SolidRender} from './render-solid';
@@ -12,12 +11,48 @@ export const ENTER = '\r';
 export const UP = '\x1b[A';
 export const DOWN = '\x1b[B';
 export const SHIFT_TAB = '\x1b[Z';
-export type SolidSessionOptions = InkSessionOptions;
-export type SolidSession = InkSession & {
-  resize(width: number, rows?: number): Promise<void>;
+export interface SolidSessionOptions {
+  width?: number;
+  rows?: number;
+  initialCommand?: string;
+  /** Skip the consent dialog: false leaves the startup gate in front of the test. */
+  consent?: boolean;
+  /** Theme engine for the app; defaults to the Solid app. */
+  themeEngine?: ThemeEngine;
+}
+export interface SolidSession {
   renderer: SolidRender['renderer'];
   captureSpans: SolidRender['captureSpans'];
-};
+  resize(width: number, rows?: number): Promise<void>;
+  client: FutrynClient;
+  /** Current native frame without ANSI. */
+  frame(): string;
+  /** Every frame rendered so far, joined (transcript rows scrolled into Static stay visible). */
+  frames(): string;
+  discardCapturedFrames(): void;
+  pressToFrame(keys: string, predicate: (frame: string) => boolean): Promise<number>;
+  press(keys: string): Promise<void>;
+  type(text: string): Promise<void>;
+  /** Types text, presses Enter, and resolves once no turn or slash command is running. */
+  submit(text: string): Promise<void>;
+  /** Resolves when the first predicate-matching frame appears. */
+  waitFor(text: string | RegExp, ms?: number): Promise<string>;
+  /** Waits for the next pending permission on the SDK client and returns it. */
+  nextPermission(ms?: number): Promise<ReturnType<FutrynClient['listPendingPermissions']>[number]>;
+  /** Waits until no `sendMessage` stream is open. */
+  idle(ms?: number): Promise<void>;
+  close(): Promise<void>;
+  /** Stored conversation as transcript items (messages the model saw; failed requests are only in the frame). */
+  getTranscript(): TranscriptItem[];
+  /** Named key such as Escape, Enter, Ctrl+X, Shift+Tab or a literal character. */
+  handleKey(name: string): Promise<void>;
+  /** Types a prompt and Enter; resolves when the turn has finished (pending prompts must be answered meanwhile). */
+  submitPrompt(text: string): Promise<void>;
+  executeSlashCommand(text: string): Promise<void>;
+  computeFrameSnapshot(): {plainText: string};
+  advanceStartupGate(): void;
+  shutdown(): Promise<void>;
+}
 
 const KEYS: Record<string, string> = {
   Escape: '\x1b',

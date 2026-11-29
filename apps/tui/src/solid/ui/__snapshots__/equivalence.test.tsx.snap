@@ -1,0 +1,413 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`Ink/Solid native frames at 40 columns TextLine sanitation and wrap 1`] = `
+"hello world    combining é 👩‍💻 text wraps
+ with ordinary words hello world
+combining é 👩‍💻 text wraps with ordinary
+words hello world    combining é 👩‍💻 text
+ wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine inherited width and whitespace 1`] = `
+"hello world    combining é 👩‍💻 text wraps
+ with ordinary words hello world
+combining é 👩‍💻 text wraps with ordinary
+words hello world    combining é 👩‍💻 text
+ wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklm…"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate 你 1`] = `"你好世界天地你好世界天地你好世界天地你…"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-start a 1`] = `"…nopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-start 你 1`] = `"…地你好世界天地你好世界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-middle a 1`] = `"abcdefghijklmnopqrst…hijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-middle 你 1`] = `"你好世界天地你好世界…界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-end a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklm…"`;
+
+exports[`Ink/Solid native frames at 40 columns TextLine truncate-end 你 1`] = `"你好世界天地你好世界天地你好世界天地你…"`;
+
+exports[`Ink/Solid native frames at 40 columns ListPicker groups/current/disabled 1`] = `
+"  Models
+❯ ✔ Alpha  First option
+    Beta   Second option
+    Gamma (unavailable)  Unavailable"
+`;
+
+exports[`Ink/Solid native frames at 40 columns Markdown heading/list/fence/inline/link 1`] = `
+"A heading
+
+A strong paragraph with inline code and
+a link (https://example.test/path).
+
+- first item
+- second item with enough words to wrap
+  in a narrow terminal display
+
+1. ordered
+2. next
+
+const answer = 42;
+console.log(answer);"
+`;
+
+exports[`Ink/Solid native frames at 40 columns DiffView with hunks 1`] = `
+"--- a/example.ts
++++ b/example.ts
+@@ -1,2 +1,2 @@
+ 1 -const oldValue = 1;
+ 1 +const nextValue = 2;
+ 2  shared context text with enough
+    words to wrap when the terminal is
+    narrower"
+`;
+
+exports[`Ink/Solid native frames at 40 columns CodeBlock line numbers/wrapping 1`] = `
+"ts
+1 │ const answer = 42;
+2 │ // This code line contains enough
+    words to wrap in a narrow terminal
+    display"
+`;
+
+exports[`Ink/Solid native frames at 40 columns Spinner elapsed/thinking/tip 1`] = `
+"✻ Crafting… (7s · ↓ 1.3k tokens ·
+thinking with high effort)
+  ⎿  Tip: Send another message"
+`;
+
+exports[`Ink/Solid native frames at 40 columns Notices event and warning 1`] = `
+"⏺ Finished task
+  ⎿  Warning: workspace change"
+`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine sanitation and wrap 1`] = `
+"hello world    combining é 👩‍💻 text wraps with ordinary words hello world
+combining é 👩‍💻 text wraps with ordinary words hello world    combining é 👩‍💻 text
+ wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine inherited width and whitespace 1`] = `
+"hello world    combining é 👩‍💻 text wraps with ordinary words hello world
+combining é 👩‍💻 text wraps with ordinary words hello world    combining é 👩‍💻 text
+ wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyza…"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate 你 1`] = `"你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世…"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-start a 1`] = `"…zabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-start 你 1`] = `"…界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-middle a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmn…nopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-middle 你 1`] = `"你好世界天地你好世界天地你好世界天地你好…地你好世界天地你好世界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-end a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyza…"`;
+
+exports[`Ink/Solid native frames at 80 columns TextLine truncate-end 你 1`] = `"你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世…"`;
+
+exports[`Ink/Solid native frames at 80 columns ListPicker groups/current/disabled 1`] = `
+"  Models
+❯ ✔ Alpha  First option
+    Beta   Second option
+    Gamma (unavailable)  Unavailable"
+`;
+
+exports[`Ink/Solid native frames at 80 columns Markdown heading/list/fence/inline/link 1`] = `
+"A heading
+
+A strong paragraph with inline code and a link (https://example.test/path).
+
+- first item
+- second item with enough words to wrap in a narrow terminal display
+
+1. ordered
+2. next
+
+const answer = 42;
+console.log(answer);"
+`;
+
+exports[`Ink/Solid native frames at 80 columns DiffView with hunks 1`] = `
+"--- a/example.ts
++++ b/example.ts
+@@ -1,2 +1,2 @@
+ 1 -const oldValue = 1;
+ 1 +const nextValue = 2;
+ 2  shared context text with enough words to wrap when the terminal is narrower"
+`;
+
+exports[`Ink/Solid native frames at 80 columns CodeBlock line numbers/wrapping 1`] = `
+"ts
+1 │ const answer = 42;
+2 │ // This code line contains enough words to wrap in a narrow terminal display"
+`;
+
+exports[`Ink/Solid native frames at 80 columns Spinner elapsed/thinking/tip 1`] = `
+"✻ Crafting… (7s · ↓ 1.3k tokens · thinking with high effort)
+  ⎿  Tip: Send another message"
+`;
+
+exports[`Ink/Solid native frames at 80 columns Notices event and warning 1`] = `
+"⏺ Finished task
+  ⎿  Warning: workspace change"
+`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine sanitation and wrap 1`] = `
+"hello world    combining é 👩‍💻 text wraps with ordinary words hello world    combining é 👩‍💻 text wraps with ordinary
+words hello world    combining é 👩‍💻 text wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine inherited width and whitespace 1`] = `
+"hello world    combining é 👩‍💻 text wraps with ordinary words hello world    combining é 👩‍💻 text wraps with ordinary
+words hello world    combining é 👩‍💻 text wraps with ordinary words"
+`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmno…"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate 你 1`] = `"你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天…"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-start a 1`] = `"…lmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-start 你 1`] = `"…好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-middle a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh…tuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-middle 你 1`] = `"你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地…好世界天地你好世界天地你好世界天地你好世界天地你好世界天地"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-end a 1`] = `"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmno…"`;
+
+exports[`Ink/Solid native frames at 120 columns TextLine truncate-end 你 1`] = `"你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天地你好世界天…"`;
+
+exports[`Ink/Solid native frames at 120 columns ListPicker groups/current/disabled 1`] = `
+"  Models
+❯ ✔ Alpha  First option
+    Beta   Second option
+    Gamma (unavailable)  Unavailable"
+`;
+
+exports[`Ink/Solid native frames at 120 columns Markdown heading/list/fence/inline/link 1`] = `
+"A heading
+
+A strong paragraph with inline code and a link (https://example.test/path).
+
+- first item
+- second item with enough words to wrap in a narrow terminal display
+
+1. ordered
+2. next
+
+const answer = 42;
+console.log(answer);"
+`;
+
+exports[`Ink/Solid native frames at 120 columns DiffView with hunks 1`] = `
+"--- a/example.ts
++++ b/example.ts
+@@ -1,2 +1,2 @@
+ 1 -const oldValue = 1;
+ 1 +const nextValue = 2;
+ 2  shared context text with enough words to wrap when the terminal is narrower"
+`;
+
+exports[`Ink/Solid native frames at 120 columns CodeBlock line numbers/wrapping 1`] = `
+"ts
+1 │ const answer = 42;
+2 │ // This code line contains enough words to wrap in a narrow terminal display"
+`;
+
+exports[`Ink/Solid native frames at 120 columns Spinner elapsed/thinking/tip 1`] = `
+"✻ Crafting… (7s · ↓ 1.3k tokens · thinking with high effort)
+  ⎿  Tip: Send another message"
+`;
+
+exports[`Ink/Solid native frames at 120 columns Notices event and warning 1`] = `
+"⏺ Finished task
+  ⎿  Warning: workspace change"
+`;
+
+exports[`Text preserves a leading continuation space in a 40-column task dialog hint 1`] = `
+"↑/↓ navigate · Enter output · x stop
+ · esc close"
+`;
+
+exports[`Text task conversation footer matches Ink at 40 columns 1`] = `
+"esc back · m message · ] tool · t
+toggle · e expand tools · x stop"
+`;
+
+exports[`Text settings footer matches Ink at 40 columns 1`] = `
+"↓ to navigate · ↑ to switch tabs · Esc
+ to go back · Ctrl+G appearance scope:
+ user"
+`;
+
+exports[`Text usage footer matches Ink at 40 columns 1`] = `
+"←/→ to switch · d for details · Esc to
+ close · ↑/↓ scroll · r refresh quota"
+`;
+
+exports[`Text permissions footer matches Ink at 40 columns 1`] = `
+"↓ to navigate · ←/→ to switch · type
+to search · Enter to remove a rule ·
+Esc to close"
+`;
+
+exports[`Text help footer matches Ink at 40 columns 1`] = `"←/→ to switch · Esc to close"`;
+
+exports[`wrapped styled Text keeps continuation styles and recomputes after resize and updates 1`] = `
+"↑/↓ navigate · Enter output · x stop
+ · esc close"
+`;
+
+exports[`wrapped styled Text keeps continuation styles and recomputes after resize and updates 2`] = `
+"↑/↓ navigate · Enter output · x stop ·
+esc close"
+`;
+
+exports[`wrapped styled Text keeps continuation styles and recomputes after resize and updates 3`] = `"↑/↓ navigate · Enter output · x stop · esc close"`;
+
+exports[`wrapped styled Text keeps continuation styles and recomputes after resize and updates 4`] = `
+"↑/↓ navigate · Enter output · x stop
+ · esc close"
+`;
+
+exports[`default Text keeps source width in flex rows and preserves already wrapped Unicode 1`] = `"é Unicode already fits        fixed hint"`;
+
+exports[`default Text matches Ink hanging continuation at fractional flex widths 1`] = `
+"  ⎿  Interrupted · What should Cosmew do
+     instead?"
+`;
+
+exports[`Diff disclosure matches Ink folded and expanded frames and honors controlled toggles 1`] = `
+"--- a/example.ts
++++ b/example.ts
+@@ -1,2 +1,2 @@
+ 1 -const oldValue = 1;
+Ctrl+O expand diff · +2 lines"
+`;
+
+exports[`Diff disclosure matches Ink folded and expanded frames and honors controlled toggles 2`] = `
+"--- a/example.ts
++++ b/example.ts
+@@ -1,2 +1,2 @@
+ 1 -const oldValue = 1;
+ 1 +const nextValue = 2;
+ 2  shared context text with enough
+    words to wrap when the terminal is
+    narrower
+Ctrl+O collapse diff"
+`;
+
+exports[`styled truncation expands on resize and follows reactive text/colors 1`] = `"Alpha Alpha Alpha Alpha Alpha Alpha Alp…"`;
+
+exports[`styled truncation expands on resize and follows reactive text/colors 2`] = `"Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha A…"`;
+
+exports[`styled truncation expands on resize and follows reactive text/colors 3`] = `"Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha Alpha tail"`;
+
+exports[`styled truncation expands on resize and follows reactive text/colors 4`] = `"Alpha Alpha Alpha Alpha Alpha Alpha Alp…"`;
+
+exports[`compact Panel keeps picker controls visible at 40 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body row 1
+  ❯ Accept
+    Cancel
+
+  ↑/↓ to navigate · Enter to select ·
+  Esc to close"
+`;
+
+exports[`compact Panel keeps picker controls visible at 80 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body row 1
+  Body row 2
+  ❯ Accept
+    Cancel
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`compact Panel keeps picker controls visible at 120 columns 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body row 1
+  Body row 2
+  ❯ Accept
+    Cancel
+
+  ↑/↓ to navigate · Enter to select · Esc to close"
+`;
+
+exports[`compact Panel remeasures controls after filtering and resizing 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body 1
+  ❯ Alpha
+    Beta
+    Gamma
+      ↓ 1 more
+  Footer controls"
+`;
+
+exports[`compact Panel remeasures controls after filtering and resizing 2`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body 1
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Alpha▏                                                                 │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  ❯ Alpha
+  Footer controls"
+`;
+
+exports[`compact Panel remeasures controls after filtering and resizing 3`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body 1
+  Body 2
+  Body 3
+  Body 4
+  Body 5
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Alpha▏                                                                 │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  ❯ Alpha
+  Footer controls"
+`;
+
+exports[`compact Panel remeasures controls after filtering and resizing 4`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Compact panel
+  Body 1
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Alpha▏                                                                 │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  ❯ Alpha
+  Footer controls"
+`;
+
+exports[`compact Panel reserves the last child when no control is tagged 1`] = `
+"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Read only
+  one
+  two
+  Esc to close"
+`;
+
+exports[`DiffView windowRows preserves the standalone full view independently of explicit offsets 1`] = `
+" 1 -const oldValue = 1;
+ 1 +const nextValue = 2;
+ 2  shared context text with enough
+    words to wrap when the terminal is
+    narrower"
+`;

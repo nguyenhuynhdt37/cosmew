@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {createElement} from 'react';
+
 import {createSignal} from 'solid-js';
 import {SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
-import {Box as InkBox} from '../../../ink/render';
-import {renderInk, settle} from '../../../ink/testing';
-import {Autocomplete as InkAutocomplete} from '../../../ink/features/autocomplete';
+
+import {settle} from '../../../solid/testing/wait';
+
 import {renderSolid} from '../../testing/render-solid';
 import {Autocomplete, completionContext, descriptionLines, getCompletions, menuWindow, type Completion} from './index';
 
@@ -139,15 +139,11 @@ for (const width of [40, 80, 120]) {
     const commandItems = getCompletions(completionContext('/', 1), skills).slice(0, 6);
     const fileItems = getCompletions(completionContext('@', 1), [], ['src/main.ts', 'src/test.ts', 'README.md']);
     for (const items of [commandItems, fileItems]) {
-      const ink = renderInk(
-        createElement(InkBox, {width}, createElement(InkAutocomplete, {items, selected: 1, width})),
-      );
       const solid = await renderSolid(() => <Autocomplete items={items} selected={1} width={width} />, {width});
       try {
         await settle();
-        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
+        expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
-        ink.unmount();
         await solid.unmount();
       }
     }

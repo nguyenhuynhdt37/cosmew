@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {SLASH_COMMANDS} from '@cosmew/sdk';
-import {dialogFixture} from '../../../ink/features/picker/test-fixture';
-import {buildKeymap} from '../../../ink/hooks/keymap/keymap';
-import {keymapStore} from '../../../ink/hooks/keymap/store';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {buildKeymap} from '../../../core/hooks/keymap/keymap';
+import {keymapStore} from '../../../core/hooks/keymap/store';
 import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
 import {HelpDialog} from '.';

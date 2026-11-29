@@ -1,1 +1,1 @@
-export * from '../../../ink/features/background-tasks/notifications';
+export * from '../../../core/features/background-tasks/notifications';

@@ -5,8 +5,8 @@ import {useClientState} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {CONTEXT_COMPACTION_FRACTION} from '@cosmew/contracts';
 import {contextPercent} from './logic';
-import type {ContextMeterProps} from '../../../ink/features/context-meter';
-export type {ContextMeterProps} from '../../../ink/features/context-meter';
+import type {ContextMeterProps} from '../../../core/features/context-meter/types';
+export type {ContextMeterProps} from '../../../core/features/context-meter/types';
 export {contextPercent} from './logic';
 export function useContextMeter(draft: string | Accessor<string> = '') {
   const state = useClientState();

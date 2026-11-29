@@ -5,8 +5,8 @@ import {FutrynError, type ModelEvent} from '@cosmew/contracts';
 import {SLASH_COMMANDS} from '@cosmew/sdk';
 
 import {openSolid} from './solid-session';
-import {dialogFixture, selection, account} from '../../ink/features/picker/test-fixture';
-import {routeCommand, type CommandHost} from '../../ink/features/commands';
+import {dialogFixture, selection, account} from '../../core/features/picker/test-fixture';
+import {routeCommand, type CommandHost} from '../../core/features/commands';
 import {ListPicker} from '../ui';
 import {settle, waitForFrame} from './wait';
 afterEach(cleanup);
@@ -751,7 +751,7 @@ test('Ctrl+O shows the detailed transcript footer and Esc leaves it; the compose
 });
 
 test('a model without project tools keeps a persistent chat-only warning after a text reply', async () => {
-  const {model} = await import('../../ink/features/picker/test-fixture');
+  const {model} = await import('../../core/features/picker/test-fixture');
   const f = dialogFixture({
     validateAccount: async () => ({models: 1, validation: 'fixture'}),
     cachedModels: () => [{...model, capabilities: {...model.capabilities, tools: 'unsupported'}}],

@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {dialogFixture, selection} from '../../../ink/features/picker/test-fixture';
-import {createClientFixture} from '../../../ink/testing';
+import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 import {ComposerView, useComposer, type ComposerController, type ComposerOptions} from './index';
 

@@ -1,0 +1,59 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`question frame matches Ink at 40 1`] = `
+"────────────────────────────────────────
+ ☐ Mode
+
+Which mode?
+Select all that apply.
+
+❯ 1. [ ] Fast
+     Less latency
+  2. [ ] Thorough
+     More work
+  3. Type something.
+  Next
+────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc
+to cancel"
+`;
+
+exports[`question frame matches Ink at 80 1`] = `
+"────────────────────────────────────────────────────────────────────────────────
+ ☐ Mode
+
+Which mode?
+Select all that apply.
+
+❯ 1. [ ] Fast
+     Less latency
+  2. [ ] Thorough
+     More work
+  3. Type something.
+  Next
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel"
+`;
+
+exports[`question frame matches Ink at 120 1`] = `
+"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Mode
+
+Which mode?
+Select all that apply.
+
+❯ 1. [ ] Fast
+     Less latency
+  2. [ ] Thorough
+     More work
+  3. Type something.
+  Next
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel"
+`;
