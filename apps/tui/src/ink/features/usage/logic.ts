@@ -224,7 +224,9 @@ function usageReportRows(usage: ReturnType<FutrynClient['usage']>, limits: strin
   ];
 }
 
-export function reportRows(client: FutrynClient, kind: ReportKind, draft = '', details = false): string[] {
+type UsageClient = Pick<FutrynClient, keyof FutrynClient>;
+
+export function reportRows(client: UsageClient, kind: ReportKind, draft = '', details = false): string[] {
   const usage = client.usage();
   if (kind === 'usage') return usageReportRows(usage, limitRows(client.limits()), details);
   const status = client.status();
@@ -419,7 +421,7 @@ export function contextTokens(value: number): string {
   return String(Math.round(value));
 }
 /** `/context` numbers from the SDK's real context estimate; categories the SDK cannot measure are not drawn. */
-export function contextBlock(client: FutrynClient, draft = ''): ContextBlock {
+export function contextBlock(client: UsageClient, draft = ''): ContextBlock {
   const context = client.context(draft);
   const limit = context.limitTokens;
   const cellsTotal = CONTEXT_COLUMNS * CONTEXT_ROWS;
@@ -475,7 +477,7 @@ export function contextBlock(client: FutrynClient, draft = ''): ContextBlock {
         : 'Provider-added framing is outside the estimate. Drafts use context available before sending.',
   };
 }
-function mcpContextNote(client: FutrynClient): string {
+function mcpContextNote(client: UsageClient): string {
   const report = client.mcpStatus();
   if (report.servers.length === 0) return '└ User mcp.json';
   const tools = report.servers.reduce((sum, server) => sum + server.tools, 0);
