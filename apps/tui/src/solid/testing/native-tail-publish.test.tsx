@@ -57,6 +57,7 @@ test('same-block publishes go directly to native text with no transcript store p
     expect(view.frame()).toContain('First block.' + ' x'.repeat(20));
 
     transcript.applyEvent({type: 'textDelta', text: '\n\nSecond block.'});
+    transcript.flush();
     expect(transcript.items.at(-1)?.content).toEndWith('Second block.');
     transcript.applyEvent({type: 'textDelta', text: ' final_suffix'});
     transcript.applyEvent({

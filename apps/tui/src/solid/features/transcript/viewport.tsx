@@ -1,17 +1,25 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onCleanup, Show, type Accessor} from 'solid-js';
+import {batch, createEffect, createMemo, createSignal, onCleanup, Show, type Accessor} from 'solid-js';
 import type {Renderable, ScrollBoxRenderable} from '@opentui/core';
 import {useRenderer, type JSX} from '@opentui/solid';
 import {Box, Text, useUiTheme, wrapTextPreservingSpaces} from '../../ui';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {Transcript, PromptAnchors, SearchAnchors, type TranscriptProps, type TranscriptItem} from '.';
+import {
+  Transcript,
+  PromptAnchors,
+  SearchAnchors,
+  TranscriptMeasurements,
+  type TranscriptProps,
+  type TranscriptItem,
+} from '.';
 import {ActivityNavigation, type ActivityAnchor} from './activity';
 import {ScrollCoordinates, rowWithin} from './windowed-rows';
 import {DetailedFooter} from './detailed-footer';
 import {SearchBar} from './search-bar';
 import {TranscriptLegend} from './legend';
 import {useBindingLabel} from '../../contexts/keymap';
+import {notifyViewportShift} from '../../output/frame-output';
 import {
   buildSearchIndexAsync,
   findMatchesAsync,
@@ -49,7 +57,7 @@ export function useTranscriptViewport(input: {
       estimates: new WeakMap<TranscriptItem, number>(),
     }));
   });
-  const enabled = () => input.rows() !== undefined && input.items().length > MIN_VIRTUAL_ITEMS;
+  const enabled = createMemo(() => input.rows() !== undefined && input.items().length > MIN_VIRTUAL_ITEMS);
   const offsets = createMemo(() => {
     revision();
     if (!enabled()) return [];
@@ -83,13 +91,17 @@ export function useTranscriptViewport(input: {
   const shown = createMemo(() => input.items().slice(range().first, range().end), undefined, {
     equals: (left, right) => left.length === right.length && left.every((item, at) => item === right[at]),
   });
-  const measure = () => {
+  const shownById = createMemo(() => new Map(shown().map(item => [item.id, item])));
+  const measure = (ids: ReadonlySet<string>) => {
     if (!enabled()) return;
     const {heights, estimates} = caches()[input.detailed() ? 1 : 0]!;
     let changed = false;
-    for (const item of shown()) {
-      if (item.id === input.highlightedId?.()) continue;
-      const node = input.anchors.get(item.id);
+    const highlighted = input.highlightedId?.();
+    const mounted = shownById();
+    for (const id of ids) {
+      const item = mounted.get(id);
+      if (!item || id === highlighted) continue;
+      const node = input.anchors.get(id);
       if (!node || node.isDestroyed) continue;
       const height = node.height + TRANSCRIPT_ITEM_GAP;
       if (height <= TRANSCRIPT_ITEM_GAP) continue;
@@ -98,7 +110,7 @@ export function useTranscriptViewport(input: {
     }
     if (changed) setRevision(value => value + 1);
   };
-  return {enabled, offsets, range: () => ({...range(), shown: shown()}), measure};
+  return {enabled, offsets, shown, range: () => ({...range(), shown: shown()}), measure};
 }
 export interface TranscriptViewportProps extends TranscriptProps {
   rows?: number;
@@ -223,18 +235,56 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     showTurnDuration: () => props.showTurnDuration !== false,
   });
   let wheelBatch = false;
+  let lastTop: number | undefined;
+  let lastRows: number | undefined;
+  let lastBehind: number | undefined;
+  let dirtyItems = new Set<string>();
+  let measurementQueued = false;
+  let disposed = false;
+  onCleanup(() => (disposed = true));
+  const measureItem = (id: string) => {
+    dirtyItems.add(id);
+    if (measurementQueued) return;
+    measurementQueued = true;
+    queueMicrotask(() => {
+      measurementQueued = false;
+      const dirty = dirtyItems;
+      dirtyItems = new Set();
+      if (!disposed) window.measure(dirty);
+    });
+  };
+  const measurements = {enabled: window.enabled, measure: measureItem};
+  // A new width, mode or visible range may mount rows with cached native
+  // heights. Actual size changes also submit just the affected item's id.
+  createEffect(() => {
+    if (!window.enabled()) return;
+    width();
+    props.detailed;
+    props.showTurnDuration;
+    highlight();
+    for (const item of window.shown()) measureItem(item.id);
+  });
   const sync = () => {
     if (wheelBatch) return;
     const node = scroll();
     if (!node || node.isDestroyed) return;
-    setTop(node.scrollTop);
-    setViewRows(node.viewport.height || rows());
-    const behind = Math.max(0, node.scrollHeight - node.viewport.height - node.scrollTop);
-    setBack(behind);
-    props.onScrollBack?.(behind);
-    window.measure();
+    const nextTop = node.scrollTop;
+    const height = node.viewport.height;
+    const nextRows = height || rows();
+    const behind = Math.max(0, node.scrollHeight - height - nextTop);
+    if (nextTop === lastTop && nextRows === lastRows && behind === lastBehind) return;
+    if (lastTop !== undefined && nextTop !== lastTop) notifyViewportShift(renderer, nextTop - lastTop);
+    batch(() => {
+      if (lastTop !== nextTop) setTop((lastTop = nextTop));
+      if (lastRows !== nextRows) setViewRows((lastRows = nextRows));
+      if (lastBehind !== behind) {
+        setBack((lastBehind = behind));
+        props.onScrollBack?.(behind);
+      }
+    });
   };
   const configure = (node: ScrollBoxRenderable) => {
+    lastTop = lastRows = lastBehind = undefined;
     setScroll(node);
     node.verticalScrollBar.onChange = sync;
     node.content.onSizeChange = () => {
@@ -250,7 +300,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   };
   const bottom = () => {
     scroll()?.scrollTo(Infinity);
-    setBack(0);
     sync();
   };
   const jump = (itemIndex: number) => {
@@ -467,36 +516,38 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     >
       <PromptAnchors.Provider value={prompts}>
         <SearchAnchors.Provider value={anchors}>
-          <ActivityNavigation.Provider
-            value={{
-              anchors: activities,
-              toggle,
-              get expandHint() {
-                return expandHint() === 'unbound' ? '(click to expand)' : `(click or ${expandHint()} to expand)`;
-              },
-            }}
-          >
-            {props.children ? (
-              <Box ref={setLeading} flexDirection="column" flexShrink={0}>
-                {props.children}
-              </Box>
-            ) : null}
-            {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
-            <Transcript
-              {...props}
-              items={window.range().shown}
-              width={width()}
-              bounded
-              virtualScroll={!props.inline}
-              isActive={false}
-              showAll={showAll()}
-              focusedId={focused()}
-              expandedByItem={expanded()}
-              searchMatch={highlight()}
-            />
-            {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
-            {props.trailing}
-          </ActivityNavigation.Provider>
+          <TranscriptMeasurements.Provider value={measurements}>
+            <ActivityNavigation.Provider
+              value={{
+                anchors: activities,
+                toggle,
+                get expandHint() {
+                  return expandHint() === 'unbound' ? '(click to expand)' : `(click or ${expandHint()} to expand)`;
+                },
+              }}
+            >
+              {props.children ? (
+                <Box ref={setLeading} flexDirection="column" flexShrink={0}>
+                  {props.children}
+                </Box>
+              ) : null}
+              {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
+              <Transcript
+                {...props}
+                items={window.range().shown}
+                width={width()}
+                bounded
+                virtualScroll={!props.inline}
+                isActive={false}
+                showAll={showAll()}
+                focusedId={focused()}
+                expandedByItem={expanded()}
+                searchMatch={highlight()}
+              />
+              {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
+              {props.trailing}
+            </ActivityNavigation.Provider>
+          </TranscriptMeasurements.Provider>
         </SearchAnchors.Provider>
       </PromptAnchors.Provider>
     </ScrollCoordinates.Provider>

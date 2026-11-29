@@ -3,7 +3,7 @@ import {createCliRenderer, type CliRenderer} from '@opentui/core';
 import {render, type JSX} from '@opentui/solid';
 import {createSignal, Show} from 'solid-js';
 import {createTestRenderer} from '@opentui/core/testing';
-import {frameOutputStream, routeExternalOutput} from './output/frame-output';
+import {frameOutputStream, observeViewportShifts, routeExternalOutput} from './output/frame-output';
 import {callClient, isRemoteClient} from '../client-call';
 import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {createExternalEditor} from './editor';
@@ -49,8 +49,9 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let stopBackend = () => {};
   let stopSelection = () => {};
   let stopResize = () => {};
+  let stopViewport = () => {};
   let restoreStdout = () => {};
-  let output: NodeJS.WriteStream | undefined;
+  let output: ReturnType<typeof frameOutputStream> | undefined;
   let backendFailure: string | undefined;
   const shutdown = () => {
     finishing ??= Promise.resolve().then(async () => {
@@ -173,7 +174,10 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       await renderer.closed;
       return;
     }
-    if (output) restoreStdout = routeExternalOutput(stdout as NodeJS.WriteStream, output);
+    if (output) {
+      restoreStdout = routeExternalOutput(stdout as NodeJS.WriteStream, output);
+      stopViewport = observeViewportShifts(renderer, output.viewportShifted);
+    }
     const owner = renderer;
     if (output || prepared?.wrappedOutput) stopResize = watchOutputResize(owner, stdout);
     const selected = (selection: Selection) => {
@@ -193,6 +197,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   } finally {
     stopSelection();
     stopResize();
+    stopViewport();
     stopBackend();
     stopKeybindings();
     process.off('SIGTERM', stop);
@@ -233,8 +238,9 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
   let renderer: CliRenderer | undefined;
-  let output: NodeJS.WriteStream | undefined;
+  let output: ReturnType<typeof frameOutputStream> | undefined;
   let stopResize = () => {};
+  let stopViewport = () => {};
   let restoreStdout = () => {};
   const pendingKey = (key: {ctrl: boolean; name: string}) => {
     if (key.ctrl && (key.name === 'c' || key.name === 'd')) cancel();
@@ -262,6 +268,7 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
     if (output) {
       restoreStdout = routeExternalOutput(process.stdout, output);
       stopResize = watchOutputResize(renderer, process.stdout);
+      stopViewport = observeViewportShifts(renderer, output.viewportShifted);
     }
     renderer.keyInput.on('keypress', pendingKey);
     const [tree, setTree] = createSignal<(() => JSX.Element) | undefined>();
@@ -299,6 +306,7 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
   } finally {
     stopPending();
     stopResize();
+    stopViewport();
     renderer?.destroy();
     try {
       await renderer?.closed;

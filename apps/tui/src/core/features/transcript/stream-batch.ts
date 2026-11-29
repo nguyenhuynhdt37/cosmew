@@ -8,10 +8,10 @@ import {
 import {safeText, stringCells, wrapText} from '../../ui/text-layout';
 
 type DeltaAction = Extract<TranscriptAction, {type: 'event'}>;
-const INLINE_INTERVAL_MS = 100;
+const STREAM_PAINT_INTERVAL_MS = 100;
 const METADATA_INTERVAL_MS = 500;
 
-/** Buffer in-line growth. Line breaks and semantic transitions bypass the timer. */
+/** Pace delta paints while semantic transitions and user input can flush immediately. */
 export function createTranscriptBatcher(
   initial: TranscriptState,
   commit: (state: TranscriptState) => void,
@@ -22,6 +22,10 @@ export function createTranscriptBatcher(
   let state = initial;
   let pending: DeltaAction[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let scheduledAt = 0;
+  let firstPendingAt = 0;
+  let lastDeltaPaintAt = -Infinity;
+  let lineBreakPending = false;
   let disposed = false;
   let kind: 'textDelta' | 'reasoningDelta' | undefined;
   let line = '';
@@ -45,8 +49,10 @@ export function createTranscriptBatcher(
       if (forceMetadata) commitMetadata();
       return;
     }
+    if (pending.length) lastDeltaPaintAt = Date.now();
     for (const delta of pending) state = reduceTranscript(state, delta);
     pending = [];
+    lineBreakPending = false;
     if (action) state = reduceTranscript(state, action);
     // Only an existing part can bypass the store. New parts mount their own
     // view and semantic transitions settle previous parts in the same batch.
@@ -94,6 +100,9 @@ export function createTranscriptBatcher(
       // unfinished visual row and the newly received suffix.
       const rows = stringCells(nextLine) > width ? wrapText(nextLine, width) : undefined;
       line = rows?.at(-1) ?? nextLine;
+      const now = Date.now();
+      if (!pending.length) firstPendingAt = now;
+      lineBreakPending ||= newline >= 0 || (rows?.length ?? 0) > 1;
       const last = pending.at(-1);
       // Merge adjacent fragments without crossing reasoning/text boundaries or changing arrival timestamps.
       if (
@@ -104,8 +113,16 @@ export function createTranscriptBatcher(
       ) {
         last.event = {...last.event, text: last.event.text + action.event.text};
       } else pending.push({...action});
-      if (boundary || newline >= 0 || (rows?.length ?? 0) > 1) publish();
-      else timer ??= setTimeout(publish, INLINE_INTERVAL_MS);
+      const deadline = Math.max(
+        lastDeltaPaintAt + STREAM_PAINT_INTERVAL_MS,
+        firstPendingAt + (lineBreakPending ? 0 : STREAM_PAINT_INTERVAL_MS),
+      );
+      if (boundary || deadline <= now) publish();
+      else if (timer === undefined || deadline < scheduledAt) {
+        cancelTimer();
+        scheduledAt = deadline;
+        timer = setTimeout(publish, deadline - now);
+      }
     },
     flush: () => publish(),
     sync: () => publish(undefined, true),

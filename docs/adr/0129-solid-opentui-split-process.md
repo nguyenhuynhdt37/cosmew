@@ -36,6 +36,26 @@ giống OpenCode (Solid + OpenTUI core + OpenTUI Solid renderer, TUI là client 
 ### 2.3 Nhịp khung
 - Gom stream tối đa ~30 khung/giây; phím người dùng vẽ ngay. React production / Solid production build.
 
+### 2.4 Journal stream (P7, 2026-11-29)
+
+Backend mở cơ sở dữ liệu riêng tư ở chế độ SQLite WAL với `synchronous=FULL`.
+Commit đã hoàn tất vẫn phục hồi sau khi tiến trình chết. Giữ FULL cho cả
+receipt, intent quyền và audit công cụ. Khi mở cơ sở dữ liệu cũ, SQLite đổi
+journal mode trên cùng file. Schema sự kiện và định dạng IPC v2 giữ nguyên.
+
+Một câu lệnh SQLite kiểm tra chủ sở hữu và trạng thái turn, cấp số thứ tự rồi
+ghi batch `assistant.text`. Batch chỉ chứa phần text mới đã redact, được giữ
+tối đa 250 ms hoặc đến ngưỡng 32.768 đơn vị UTF-16. Ranh giới journal và công
+cụ, kết thúc, lỗi, hủy và shutdown vẫn flush. Tiến trình chết đột ngột có
+thể làm mất phần text cuối đang chờ ghi. Intent và kết quả công cụ được commit
+ngay theo [ADR 0030](0030-durable-conversation-recovery.md). Context checkpoint
+tiếp tục theo [ADR 0054](0054-model-compaction.md).
+
+Revision của settings thay đổi trong cùng transaction sửa settings, kể cả
+khi connection khác ghi. Provider kiểm revision lúc đọc từng chunk. Commit
+journal không kích hoạt parse lại settings. Xem số đo và giới hạn nghiệm thu
+ở [Phase P7](../delivery/tui-v4/native-renderer.md#phase-p7).
+
 ## 3. Nghiệm thu
 Cùng kịch bản `.superpowers/profile/run.ts`: CPU tiến trình TUI khi stream ≤ 5% một nhân, gõ phím trung vị
 ≤ 16 ms, cuộn ≤ 16 ms; toàn bộ test (đã chuyển) pass; test PTY pass; không mất tính năng trong

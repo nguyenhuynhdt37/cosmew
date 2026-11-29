@@ -1,4 +1,4 @@
-import type {Database} from 'bun:sqlite';
+import type {Database, Statement} from 'bun:sqlite';
 import {
   chmodSync,
   closeSync,
@@ -26,6 +26,7 @@ import {
   type SettingsStore,
   type ThemeManifest,
 } from '@cosmew/contracts';
+import {databasesWithSettingsRevision} from './database';
 export {openPrivateDatabase} from './database';
 export {
   MigrationOutbox,
@@ -40,9 +41,19 @@ export {ToolAuditStore, type ToolAuditEntry} from './tool-audit';
 
 export class SqliteSettings implements SettingsStore {
   private cached?: {version: string; value: Settings};
-  constructor(private readonly db: Database) {}
-  /** Cheap O(1) SQLite change token invalidated by same-connection writes and cross-process commits. */
+  private readonly revision?: Statement<{revision: number}, []>;
+  constructor(private readonly db: Database) {
+    if (databasesWithSettingsRevision.has(db))
+      this.revision = db.query('SELECT revision FROM settings_revision WHERE id=1');
+  }
+  /** Changes on settings writes, including commits from another connection. */
   cacheKey(): string {
+    if (this.revision && !this.db.inTransaction) {
+      const row = this.revision.get();
+      if (!row) throw new FutrynError('STORAGE');
+      return String(row.revision);
+    }
+    // Support application-supplied databases with the legacy settings table.
     const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
     const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
     return `${dataVersion}:${totalChanges}`;
@@ -69,7 +80,10 @@ export class SqliteSettings implements SettingsStore {
           change(settings);
           validated = settingsSchema.parse(settings);
           this.db
-            .query('INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+            .query(
+              `INSERT INTO settings(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data
+              WHERE settings.data IS NOT excluded.data`,
+            )
             .run(JSON.stringify(validated));
         })
         .immediate();

@@ -39,10 +39,20 @@ test('logical virtualization starts above 12 items, bounds a 1500 item range, an
     expect(state.range().before).toBeGreaterThan(2800);
     expect(state.range().after).toBe(0);
     const shown = state.range().shown.at(-1)!;
+    const unchanged = state.range().shown.at(-2)!;
     const at = list().indexOf(shown);
     const before = state.offsets()[at + 1]! - state.offsets()[at]!;
     anchors.set(shown.id, {height: 9, isDestroyed: false} as Renderable);
-    state.measure();
+    let unchangedReads = 0;
+    anchors.set(unchanged.id, {
+      get height() {
+        unchangedReads++;
+        return 2;
+      },
+      isDestroyed: false,
+    } as Renderable);
+    state.measure(new Set([shown.id]));
+    expect(unchangedReads).toBe(0);
     expect(state.offsets()[at + 1]! - state.offsets()[at]!).toBe(10);
     expect(before).toBe(2);
     setBack(1500);

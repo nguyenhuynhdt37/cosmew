@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {
   FutrynError,
   emptySettings,
+  executionEventDataSchema,
   type CommandRuntime,
   type ModelEvent,
   type ModelPort,
@@ -49,20 +50,53 @@ function streamingModel(stream: ModelPort['stream']): ModelPort {
 
 describe('Backend hot paths', () => {
   describe('1. TurnRun coalesces consecutive assistant.text journal appends', () => {
-    test('1,000 deltas produce at most ~1 journal append per 100 ms of wall time and preserve full text', async () => {
+    test('1,000 deltas write each fragment once, with one SQLite statement per batch', async () => {
       const dir = makeTempDir('cosmew-hotpath-coalesce-');
       const db = openPrivateDatabase(dir);
+      let recordingText = false;
+      let statements = 0;
+      const query = db.query.bind(db);
+      const instrumented = new WeakSet<object>();
+      const querySpy = spyOn(db, 'query').mockImplementation(((sql: string) => {
+        const statement = query(sql);
+        if (/conversation_events|execution_turns/i.test(sql) && !instrumented.has(statement)) {
+          instrumented.add(statement);
+          for (const method of ['get', 'run'] as const) {
+            const execute = statement[method].bind(statement);
+            spyOn(statement, method).mockImplementation((...params) => {
+              if (recordingText) statements++;
+              return execute(...params);
+            });
+          }
+        }
+        return statement;
+      }) as typeof db.query);
+      void executionEventDataSchema.parse; // Zod initializes the method on first access.
+      const parseEvent = executionEventDataSchema.parse.bind(executionEventDataSchema);
+      let textParses = 0;
+      const parse = spyOn(executionEventDataSchema, 'parse').mockImplementation((...args) => {
+        if (recordingText) textParses++;
+        return parseEvent(...args);
+      });
       try {
         const store = new SqliteConversations(db);
-        const recordSpy = spyOn(store, 'recordExecution');
-        const selection = {accountId: crypto.randomUUID(), modelId: 'model-1'};
+        const record = store.recordExecution.bind(store);
+        const appends: string[] = [];
+        spyOn(store, 'recordExecution').mockImplementation((id, turn, event) => {
+          if (event.type !== 'assistant.text') return record(id, turn, event);
+          recordingText = true;
+          appends.push(event.text);
+          try {
+            return record(id, turn, event);
+          } finally {
+            recordingText = false;
+          }
+        });
 
-        const model = streamingModel(async function* (): AsyncIterable<ModelEvent> {
+        const model = streamingModel(async function* () {
           for (let i = 0; i < 1000; i++) {
             yield {type: 'textDelta', text: `c${i};`};
-            if (i === 333 || i === 666) {
-              await new Promise(resolve => setTimeout(resolve, 115));
-            }
+            if (i % 100 === 99 && i < 999) await Bun.sleep(115);
           }
           yield {
             type: 'completed',
@@ -71,24 +105,28 @@ describe('Backend hot paths', () => {
           };
         });
 
-        const startedAt = Date.now();
-        const conv = new Conversation(selection, model, store);
+        const conv = new Conversation({accountId: crypto.randomUUID(), modelId: 'model-1'}, model, store);
         for await (const _event of conv.send('stream 1000 deltas')) {
           /* drain */
         }
-        const elapsedMs = Math.max(1, Date.now() - startedAt);
-
-        const textAppends = recordSpy.mock.calls.filter(call => call[2].type === 'assistant.text');
-        const maxAllowed = Math.ceil(elapsedMs / 100) + 2;
-        expect(textAppends.length).toBeGreaterThanOrEqual(1);
-        expect(textAppends.length).toBeLessThanOrEqual(maxAllowed);
-        expect(textAppends.length).toBeLessThan(20);
-
         const expected = Array.from({length: 1000}, (_, i) => `c${i};`).join('');
-        const recovered = store.recover(conv.id);
-        const assistant = recovered.messages.find(m => m.role === 'assistant');
-        expect(assistant?.content).toBe(expected);
+        const {bytes} = db
+          .query(
+            `SELECT sum(length(CAST(data AS BLOB))) AS bytes FROM conversation_events
+          WHERE json_extract(data,'$.type')='assistant.text'`,
+          )
+          .get() as {bytes: number};
+        expect(appends.length).toBeGreaterThan(1);
+        expect(appends.length).toBeLessThanOrEqual(5);
+        expect(appends.join('')).toBe(expected);
+        expect(bytes).toBe(Buffer.byteLength(expected) + appends.length * 35);
+        expect(statements).toBe(appends.length);
+        expect(textParses).toBe(0);
+        expect(parse.mock.calls.some(([event]) => (event as {type: string}).type === 'model.completed')).toBe(true);
+        expect(store.recover(conv.id).messages.find(m => m.role === 'assistant')?.content).toBe(expected);
       } finally {
+        parse.mockRestore();
+        querySpy.mockRestore();
         db.close();
       }
     });
@@ -142,8 +180,8 @@ describe('Backend hot paths', () => {
             flushedChunks += chunk;
             yield {type: 'textDelta', text: chunk};
           }
-          // Wait past the 100 ms coalescing window so the batch is durably flushed to SQLite.
-          await new Promise(resolve => setTimeout(resolve, 130));
+          // Wait past the 250 ms coalescing window so the batch is durably flushed to SQLite.
+          await new Promise(resolve => setTimeout(resolve, 280));
           yield {type: 'textDelta', text: 'tail-after-flush'};
           // Simulate abrupt crash by pausing until aborted while leaving a dead-owner turn in SQLite.
           await new Promise<void>((_, reject) => {
@@ -153,7 +191,7 @@ describe('Backend hot paths', () => {
 
         const conv = new Conversation(selection, model, store);
         const iter = conv.send('crash mid stream', abort.signal)[Symbol.asyncIterator]();
-        // Read until we pass the 130 ms sleep and receive 'tail-after-flush'.
+        // Read until we pass the 280 ms sleep and receive 'tail-after-flush'.
         for (;;) {
           const next = await iter.next();
           if (next.done) break;
@@ -193,7 +231,7 @@ describe('Backend hot paths', () => {
           for (let i = 0; i < 30; i++) {
             yield {type: 'textDelta', text: `k${i}-`};
           }
-          // Abort immediately within the 100 ms window while deltas are still buffered.
+          // Abort immediately within the 250 ms window while deltas are still buffered.
           abort.abort();
           if (signal?.aborted) throw new FutrynError('CANCELLED');
         });

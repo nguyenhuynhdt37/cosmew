@@ -927,3 +927,108 @@ fresh state with prebuild: 84 -> 0 Babel transforms, import RSS 153,1 -> 50,1 Mi
 provider policy: 40 -> 1 full checks / 40 chunk authorizations with stable settings
 host benchmark and backend CPU profile: coordinator pending
 ```
+
+## Phase P7
+
+Benchmark host sau P6 dùng `.superpowers/profile/bench.ts`, PTY 120×40,
+1.246 delta Markdown cách nhau 25 ms, ba lượt mỗi ứng dụng, với cache Solid đã
+biên dịch. Cosmew và OpenCode đều dùng 14,3% CPU toàn cây. Cosmew dùng 9,1%
+ở UI và 5,2% ở backend, so với 9,8% và 4,5% của OpenCode. Cosmew phát 414
+frame và khoảng 190 KB ANSI. Mục tiêu P7 là ≤8% toàn cây, ≤5,5% UI và ≤2,5%
+backend. Coordinator đo lại trên host.
+
+### Journal và xác thực provider
+
+- DELETE + FULL ghi các trang cũ vào rollback journal, đồng bộ file, ghi lại
+  các trang DB và đồng bộ lần nữa. Mỗi batch tạo hai wrapper transaction lồng
+  nhau và chạy ba câu lệnh để kiểm chủ sở hữu, lấy sequence và insert. Cache
+  câu lệnh của Bun đã hoạt động. Payload vốn chỉ chứa text tăng thêm. P7 dùng
+  WAL + FULL, một câu lệnh chuẩn bị sẵn gộp kiểm quyền ghi với cấp sequence
+  và insert, cùng nhịp gom 250 ms. Ranh giới công cụ, kết thúc, lỗi và hủy vẫn
+  flush, với ngưỡng sớm 32.768 đơn vị UTF-16. Test mở lại sau khi tiến trình
+  ghi text kết thúc và xác minh bằng chứng công cụ còn phục hồi được.
+- Kết quả policy của transport từng mất hiệu lực sau mỗi commit journal vì
+  token phiên bản dùng số thay đổi của cả DB. Ba trigger SQLite tăng revision
+  trong cùng transaction khi settings thay đổi. Provider đọc một revision
+  bằng câu lệnh chuẩn bị sẵn cho từng chunk. Fixture xác minh commit journal
+  và các lần ghi khác giữ grant đã xác thực, trong khi update settings từ
+  connection khác được kiểm ở lần đọc tiếp theo.
+- Adapter Chat và Azure Chat kiểm cấu trúc nhanh cho frame text/reasoning
+  đơn giản, sau khi JSON đi qua parser SSE của AI SDK. Tool calls, usage,
+  finish, lỗi, nội dung nhiều phần và các shape khác đi qua schema đầy đủ
+  của SDK. Hook phụ thuộc vào instance slot `chunkSchema` ở
+  `@ai-sdk/openai-compatible@3.0.92`; adapter dùng schema gốc nếu version hoặc
+  slot đổi. Các adapter provider khác tiếp tục dùng schema của từng SDK.
+  Ajv kiểm JSON Schema công cụ ở lúc xây request. Journal parse đầy đủ các
+  sự kiện ngữ nghĩa và vẫn kiểm bản ghi khi phục hồi.
+- Wrapper HTTP dùng lại callback đọc, chuyển nguyên byte view theo demand
+  và bỏ một chunk đọc trước. AI SDK giữ một decoder cho mỗi response. Các
+  test chia giữa byte UTF-8, kiểm timeout, byte view, cancellation và thứ tự
+  text. Snapshot provider/account vẫn được kiểm trước mỗi chunk.
+
+### Output và nhịp stream
+
+Viewport báo số hàng dịch cho adapter output. Frame đứng yên hoặc quá nhỏ
+được chuyển nguyên byte, đồng thời cập nhật shadow đúng các cell được ghi.
+Frame cuộn chỉ so các hàng ở độ dịch thực, với xác nhận toàn bộ cell và
+style trước khi dùng DECSTBM/SU. Lệnh ghi phần sai khác dùng lại SGR và
+cell đã biết. Oracle VT so từng cell đã định dạng qua mọi frame. Viewport
+chỉ công bố tọa độ khi thay đổi và chỉ đọc kích thước các item đã thay đổi
+trong layout thông thường. Resize, đổi chế độ hiển thị và thay đổi tập item
+đang mount có thể yêu cầu đo lại phạm vi đang hiển thị.
+
+Dòng mới và wrap cùng dùng cooldown 100 ms, tương ứng khoảng 10 lượt paint
+do delta mỗi giây. Phím, cuộn, resize và ranh giới ngữ nghĩa vẫn flush ngay.
+Test xác nhận phím hiện ở frame đầu tiên, spinner tĩnh giữ 8 frame/giây khi
+stream im lặng và idle giữ 0 frame/giây.
+
+### Số đo socket-free
+
+Baseline mã nguồn `02eaf7c`, Bun 1.4.4 trên macOS arm64. Số CPU từng adapter
+lấy từ replay cùng byte đầu vào. Số frame và byte đầu ra trong dòng Markdown
+lấy từ các lượt chạy shell native riêng với cùng kịch bản.
+
+| Phép đo | P6 | P7 |
+| --- | ---: | ---: |
+| Batch journal cho 1.000 delta, 10 cụm cách 115 ms | 10 | 4 |
+| Câu lệnh append, chưa tính lệnh điều khiển transaction | 30 | 4 |
+| Wrapper transaction khi append | 20 | 0 |
+| Byte payload JSON UTF-8 trong journal | 5.240 | 5.030 |
+| Byte SQLite VFS ghi trong các append | 259.432 | 45.320 |
+| Lần SQLite VFS đồng bộ trong các append | 30 | 4 |
+| Parse schema ghi journal / parse lại settings trong stream trên | 10 / 10 | 0 / 0 |
+| Parse đầy đủ Chat schema cho 1.000 delta + 2 frame khác | 1.002 | 2 |
+| CPU wrapper HTTP riêng, trung vị 30 lượt, ms/1.000 chunk | 2,68 | 2,24 |
+| CPU HTTP → SSE → AI SDK → adapter Chat, trung vị 30 lượt, ms/1.000 delta | 31,29 | 25,33 |
+| CPU encoder output, trung vị 13 lượt replay, ms/native write | 0,499 | 0,369 |
+| Markdown replay 120×40, frame / byte ANSI | 474 / 210.686 | 318 / 177.652 |
+| Delta xuống dòng liên tục, lượt publish/giây | 40 | khoảng 10 |
+
+Probe byte vật lý đếm `xWrite` và `xSync` trong từng append bằng VFS của SQLite
+3.54.1 có sẵn cục bộ. Phép đo loại IO khi tạo DB và checkpoint sau khi đóng
+connection. Test tự động kiểm số câu lệnh, byte payload, redaction, thứ tự
+và phục hồi. Các số CPU và byte trên chưa dùng PTY host.
+
+Nguồn đối chiếu ngày 2026-11-29 gồm `dist/index.js` của
+`@ai-sdk/openai-compatible@3.0.92` và `@ai-sdk/provider-utils@5.0.81` trong
+artifact npm đã pin ở `bun.lock`, cùng `ScrollBox.d.ts` và
+`chunk-bun-qkerj9a2.js` của `@opentui/core@0.9.9`. Git revision khớp artifact
+npm **Needs verification**. [AI SDK](https://github.com/vercel/ai) ·
+[OpenTUI](https://github.com/anomalyco/opentui) · [ADR 0129](../../adr/0129-solid-opentui-split-process.md#24-journal-stream-p7-2026-11-29)
+
+CPU toàn cây, UI và backend theo benchmark PTY, cùng first screen, idle,
+RSS và typing trên host **Needs verification**. Coordinator chạy host tests
+và benchmark.
+
+### Nghiệm thu trong sandbox
+
+```text
+bun run typecheck / bun run format / bun run lint / git diff --check: PASS
+bun test apps: 1.326 pass, 0 fail, 407 snapshots / 137 file
+Contract và fixture adapter socket-free: 623 pass, 0 fail / 85 file
+Markdown replay cuối: 318 frame (9,64/s), 177.652 byte ANSI, oracle VT khớp từng cell
+Replay xuống dòng: 312 lượt publish / 1.246 delta / 31,15 s; phím hiện ở frame đầu tiên
+Benchmark PTY và suite host: coordinator pending
+```
+
+Cảnh báo listener `TerminalConsoleCache` đã ghi ở các pha trước vẫn xuất hiện.

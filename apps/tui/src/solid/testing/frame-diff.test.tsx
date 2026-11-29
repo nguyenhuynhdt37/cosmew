@@ -3,7 +3,7 @@ import {Writable} from 'node:stream';
 import {resolveRenderLib} from '@opentui/core';
 import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {ThemeEngine} from '../../theme/theme';
-import {FrameOutput} from '../output/frame-output';
+import {FrameOutput, observeViewportShifts} from '../output/frame-output';
 import {changedCells, FrameScreen, frameRegion, REGIONS} from './frame-diff';
 import {openSolid} from './solid-session';
 
@@ -32,11 +32,17 @@ test('P4 real shell streaming frame output stays within budget', async () => {
   type Paint = ReturnType<FrameScreen['write']>;
   const writes: {before: Paint; after: Paint; nativeBytes: number; bytes: number}[] = [];
   let mismatch = false;
+  let shifted = 0;
+  let adapterMs = 0;
+  let shiftSignals = 0;
   const stdout = Object.assign(
     new Writable({
       write(chunk, _encoding, done) {
-        const raw = Buffer.from(chunk),
-          encoded = output.write(raw, 120, 40);
+        const raw = Buffer.from(chunk);
+        const start = performance.now();
+        const encoded = output.write(raw, 120, 40, shifted);
+        adapterMs += performance.now() - start;
+        shifted = 0;
         if (raw.toString().startsWith('\x1b[?2026h')) {
           const before = original.write(raw.toString()),
             after = terminal.write(encoded.toString());
@@ -83,6 +89,10 @@ test('P4 real shell streaming frame output stays within budget', async () => {
   const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
   await theme.initialize();
   const ui = await openSolid(client, {width: 120, rows: 40, themeEngine: theme, stdout, terminalSetup: true});
+  const stopShifts = observeViewportShifts(ui.renderer, rows => {
+    shifted += rows;
+    shiftSignals++;
+  });
   const frames: {
     bytes: number;
     nativeBytes: number;
@@ -113,8 +123,13 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     writes.length = 0;
     previous = ui.captureSpans();
     ui.renderer.on('frame', capture);
+    const started = performance.now();
+    adapterMs = shiftSignals = 0;
     begin();
     await ui.waitFor('P4_TAIL', 50000);
+    const elapsed = performance.now() - started;
+    const replayAdapterMs = adapterMs;
+    const replayShiftSignals = shiftSignals;
     expect(ui.frame()).toContain('Section 39');
     sameLine = true;
     for (let i = 1; i <= 30; i++) {
@@ -156,7 +171,7 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     const stable = frames.filter(f => f.sameLine);
     const maxStableRows = Math.max(...stable.map(f => f.changed.filter(row => row.length).length));
     console.log(
-      `P4 120x40: ${workload.length} Markdown frames; native ${mean('nativeBytes').toFixed(2)} -> ${mean('bytes').toFixed(2)} bytes/frame; ${totalBytes} bytes/replay; same-line ${stable.length} frames, max ${maxStableRows} changed rows; styled VT equivalence ${!mismatch}`,
+      `120x40: ${workload.length} Markdown frames (${((workload.length * 1000) / elapsed).toFixed(2)}/s); native ${mean('nativeBytes').toFixed(2)} -> ${mean('bytes').toFixed(2)} bytes/frame; ${totalBytes} bytes/replay; adapter ${(replayAdapterMs / workload.length).toFixed(3)} ms/frame; ${replayShiftSignals} viewport shifts; same-line ${stable.length} frames, max ${maxStableRows} changed rows; styled VT equivalence ${!mismatch}`,
     );
     if (process.env.P4_FRAME_TRACE === '1')
       frames.forEach((f, at) =>
@@ -175,9 +190,10 @@ test('P4 real shell streaming frame output stays within budget', async () => {
         ),
       );
     expect(mismatch, 'every optimized frame must reconstruct the exact styled native terminal screen').toBe(false);
-    // P5 intentionally paints fewer frames. Compare the same complete Markdown
-    // replay (P4 measured ~236 KB) and the reduction from the native encoder.
-    expect(totalBytes).toBeLessThanOrEqual(256 * 1024);
+    expect(totalBytes).toBeLessThanOrEqual(190_000);
+    expect((workload.length * 1_000) / elapsed).toBeLessThanOrEqual(15);
+    expect(replayShiftSignals).toBeGreaterThan(0);
+    expect(replayShiftSignals).toBeLessThan(workload.length);
     expect(mean('bytes') / mean('nativeBytes')).toBeLessThanOrEqual(0.15);
     expect(stable.length).toBeGreaterThanOrEqual(30);
     expect(maxStableRows).toBeLessThanOrEqual(2);
@@ -185,6 +201,7 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     expect(stable.flatMap(f => f.after).every(p => p.scrolling === 0)).toBe(true);
     expect(frames.flatMap(f => f.after).some(p => p.scrolling > 0)).toBe(true);
   } finally {
+    stopShifts();
     ui.renderer.off('frame', capture);
     begin();
     await ui.close();
@@ -280,8 +297,7 @@ test('P5 same-line growth paints at most ten frames per second and keys echo on 
     expect(paints[0]).toContain('P5_TAIL' + 'x'.repeat(deltas) + 'pending');
 
     push('\nNEXT_VISUAL_LINE');
-    await drain();
-    await ui.flush();
+    await ui.waitFor('NEXT_VISUAL_LINE');
     expect(ui.frame()).toContain('NEXT_VISUAL_LINE');
     push(' before resize');
     await drain();
@@ -366,6 +382,7 @@ test('P6 native loop follows emitted frames through ten seconds of streaming and
       await streamed.promise;
     });
     await Bun.sleep(550); // Let the last text and metadata checkpoint settle before counting spinner-only output.
+    await ui.renderer.idle();
     let prior = ui.captureSpans();
     const changedRows = new Set<number>();
     const capture = () => {

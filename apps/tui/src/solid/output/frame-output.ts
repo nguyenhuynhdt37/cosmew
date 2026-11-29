@@ -1,5 +1,6 @@
 import {Writable} from 'node:stream';
 import {isUtf8} from 'node:buffer';
+import type {CliRenderer} from '@opentui/core';
 
 const CSI = '\x1b[';
 const BEGIN = `${CSI}?2026h`;
@@ -7,8 +8,19 @@ const END = `${CSI}?2026l`;
 type Cell = {text: string; style: string};
 type Row = (Cell | undefined)[];
 const blank: Cell = {text: ' ', style: '0'};
-const same = (a: Cell | undefined, b: Cell | undefined) => !!a && !!b && a.text === b.text && a.style === b.style;
+const same = (a: Cell | undefined, b: Cell | undefined) =>
+  !!a && (a === b || (!!b && a.text === b.text && a.style === b.style));
 const sameRow = (a: Row, b: Row) => a.length === b.length && a.every((cell, x) => same(cell, b[x]));
+const viewportObservers = new WeakMap<CliRenderer, (rows: number) => void>();
+
+export function observeViewportShifts(renderer: CliRenderer, listener: (rows: number) => void): () => void {
+  viewportObservers.set(renderer, listener);
+  return () => viewportObservers.delete(renderer);
+}
+
+export function notifyViewportShift(renderer: CliRenderer, rows: number): void {
+  viewportObservers.get(renderer)?.(rows);
+}
 
 /** Narrow VT output adapter. Native frames remain the authority: unsupported
  * controls pass through verbatim and invalidate the shadow. Never edits native
@@ -18,6 +30,10 @@ export class FrameOutput {
   private columns = 0;
   private rows = 0;
   private style = new Map<number, string>();
+  private styleKey: string | undefined;
+  private readonly glyphs = new Map<string, Map<number, Cell>>();
+  private readonly csi = /\x1b\[([0-9;?]*)([A-Za-z])/y;
+  private readonly pointer = /\x1b\]22;[a-z-]+\x1b\\/y;
   private unsupported = false;
   private started = false;
   private cursorHidden: boolean | undefined;
@@ -27,11 +43,13 @@ export class FrameOutput {
     this.screen = [];
     this.cursorHidden = undefined;
     this.style.clear();
+    this.styleKey = undefined;
+    this.glyphs.clear();
     this.x = this.y = 0;
   }
   /** Feed one complete synchronized UTF-8 frame. Non-frame output resets
    * all screen assumptions; unknown frame protocols disable optimization. */
-  frame(input: string, columns: number, rows: number): string {
+  frame(input: string, columns: number, rows: number, viewportShift?: number): string {
     if (this.unsupported) return input;
     if (columns !== this.columns || rows !== this.rows) {
       this.columns = columns;
@@ -52,10 +70,16 @@ export class FrameOutput {
     }
     const hiddenBefore = this.cursorHidden;
     const before = this.screen;
-    const next: Row[] = Array.from(
-      {length: rows},
-      (_, y) => before[y]?.slice() ?? Array<Cell | undefined>(columns).fill(undefined),
-    );
+    const firstShift = viewportShift ?? 1;
+    const lastShift = Math.min(viewportShift ?? 8, rows - 3);
+    const detectShift =
+      firstShift > 0 && firstShift <= lastShift && input.length >= columns * 3 && before.length === rows;
+    const next =
+      before.length !== rows
+        ? Array.from({length: rows}, () => Array<Cell | undefined>(columns).fill(undefined))
+        : detectShift
+          ? before.slice()
+          : before;
     const controls: string[] = [];
     let painted = 0;
     const fail = () => {
@@ -63,60 +87,90 @@ export class FrameOutput {
       this.reset();
       return input;
     };
-    for (let at = 0; at < input.length;) {
+    const firstEnd = input.length - END.length;
+    for (let at = BEGIN.length; at < firstEnd;) {
       if (input[at] === '\x1b') {
-        const pointer = /^\x1b\]22;[a-z-]+\x1b\\/.exec(input.slice(at));
-        if (pointer) {
-          controls.push(pointer[0]);
+        if (input[at + 1] === ']') {
+          this.pointer.lastIndex = at;
+          const pointer = this.pointer.exec(input);
+          if (!pointer) return fail();
+          if (detectShift) controls.push(pointer[0]);
           at += pointer[0].length;
-          continue;
+        } else {
+          this.csi.lastIndex = at;
+          const match = this.csi.exec(input);
+          if (!match) return fail();
+          const [raw, args, command] = match;
+          at += raw.length;
+          if ((command === 'h' || command === 'l') && args === '?25') {
+            if (detectShift) controls.push(raw);
+            this.cursorHidden = command === 'l';
+          } else if (command === 'H') {
+            const separator = args!.indexOf(';');
+            if (args!.includes('?') || (separator >= 0 && args!.indexOf(';', separator + 1) >= 0)) return fail();
+            this.x = separator < 0 ? 0 : Math.max(0, Number(args!.slice(separator + 1)) - 1);
+            this.y = Math.max(0, Number(separator < 0 ? args : args!.slice(0, separator)) - 1);
+          } else if (command === 'm') {
+            this.styleKey = undefined;
+            const codes = (args || '0').split(';').map(Number);
+            for (let c = 0; c < codes.length; c++) {
+              const code = codes[c]!;
+              if (code === 0) this.style.clear();
+              else if (code === 38 || code === 48) {
+                const count = codes[c + 1] === 2 ? 4 : codes[c + 1] === 5 ? 2 : 0;
+                if (!count || c + count >= codes.length) return fail();
+                this.style.set(code, codes.slice(c, c + count + 1).join(';'));
+                c += count;
+              } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39)
+                this.style.set(38, String(code));
+              else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107) || code === 49)
+                this.style.set(48, String(code));
+              else if ([1, 2, 3, 4, 5, 7, 8, 9, 53].includes(code)) this.style.set(code, String(code));
+              else if (code === 22) {
+                this.style.delete(1);
+                this.style.delete(2);
+              } else if (code === 55) this.style.delete(53);
+              else if ([23, 24, 25, 27, 28, 29].includes(code)) this.style.delete(code - 20);
+              else return fail();
+            }
+          } else return fail();
         }
-        const match = /^\x1b\[([0-9;?]*)([A-Za-z])/.exec(input.slice(at));
-        if (!match) return fail();
-        const [raw, args, command] = match;
-        at += raw.length;
-        if ((command === 'h' || command === 'l') && ['?2026', '?25'].includes(args!)) {
-          if (args === '?25') controls.push(raw);
-        } else if (command === 'H') {
-          const [y = 1, x = 1] = args!.split(';').map(Number);
-          this.x = Math.max(0, x - 1);
-          this.y = Math.max(0, y - 1);
-        } else if (command === 'm') {
-          const codes = (args || '0').split(';').map(Number);
-          for (let c = 0; c < codes.length; c++) {
-            const code = codes[c]!;
-            if (code === 0) this.style.clear();
-            else if (code === 38 || code === 48) {
-              const count = codes[c + 1] === 2 ? 4 : codes[c + 1] === 5 ? 2 : 0;
-              if (!count || c + count >= codes.length) return fail();
-              this.style.set(code, codes.slice(c, c + count + 1).join(';'));
-              c += count;
-            } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39)
-              this.style.set(38, String(code));
-            else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107) || code === 49)
-              this.style.set(48, String(code));
-            else if ([1, 2, 3, 4, 5, 7, 8, 9, 53].includes(code)) this.style.set(code, String(code));
-            else if ([22, 23, 24, 25, 27, 28, 29, 55].includes(code)) {
-              for (const key of code === 22 ? [1, 2] : [code === 55 ? 53 : code - 20]) this.style.delete(key);
-            } else return fail();
-          }
-        } else return fail();
       } else {
         const end = input.indexOf('\x1b', at);
-        const text = input.slice(at, end < 0 ? input.length : end);
-        // Complex graphemes, combining marks and wide cells are deliberately
-        // passed through. A fallback must never split an emoji/ZWJ or half cell.
-        if (/[^\x20-\x7e\u00a0-\uffff]/u.test(text)) return fail();
-        const style = ['0', ...[...this.style].sort(([a], [b]) => a - b).map(([, value]) => value)].join(';');
-        for (const char of text) {
-          if (Bun.stringWidth(char) !== 1 || this.x >= columns || this.y >= rows) return fail();
-          next[this.y]![this.x++] = {text: char, style};
-          painted++;
+        if (this.x + end - at > columns || this.y >= rows) return fail();
+        let row = next[this.y]!;
+        if (detectShift && row === before[this.y]) row = next[this.y] = row.slice();
+        const style = this.currentStyle();
+        let glyphs = this.glyphs.get(style);
+        if (!glyphs) {
+          if (this.glyphs.size >= 256) this.glyphs.clear();
+          glyphs = new Map();
+          this.glyphs.set(style, glyphs);
         }
-        at += text.length;
+        painted += end - at;
+        for (; at < end; at++) {
+          const text = input[at]!;
+          const code = input.charCodeAt(at);
+          // ASCII occupies one cell. Keep the conservative fallback for
+          // unsupported controls, wide glyphs, or complex graphemes.
+          if (
+            code < 32 ||
+            (code >= 127 && code < 160) ||
+            (code >= 0xd800 && code <= 0xdfff) ||
+            (code > 126 && Bun.stringWidth(text) !== 1)
+          )
+            return fail();
+          let cell = glyphs.get(code);
+          if (!cell) {
+            cell = {text, style};
+            if (glyphs.size < 256) glyphs.set(code, cell);
+          }
+          row[this.x++] = cell;
+        }
       }
     }
     this.screen = next;
+    if (!detectShift && viewportShift !== undefined) return input;
     const compactCursor = (text: string) => {
       let hidden = hiddenBefore;
       return text.replace(/\x1b\[\?25[hl]/g, control => {
@@ -126,17 +180,13 @@ export class FrameOutput {
         return repeated ? '' : control;
       });
     };
-    for (const control of controls) {
-      if (control === `${CSI}?25l`) this.cursorHidden = true;
-      else if (control === `${CSI}?25h`) this.cursorHidden = false;
-    }
     const original = compactCursor(input);
-    if (painted < columns * 3 || before.length !== rows) return original;
+    if (!detectShift || painted < columns * 3) return original;
     // Find a large, full-width region shifted upwards. Require exact styled
     // cells, including blank backgrounds. The residual diff below also repairs
     // changing words/tokens on rows that moved in the same frame.
     let best: {top: number; bottom: number; shift: number; saved: number} | undefined;
-    for (let shift = 1; shift <= Math.min(8, rows - 3); shift++) {
+    for (let shift = firstShift; shift <= lastShift; shift++) {
       let top = -1;
       for (let y = 0; y <= rows - shift; y++) {
         const matches = y < rows - shift && sameRow(next[y]!, before[y + shift]!);
@@ -154,6 +204,7 @@ export class FrameOutput {
     for (let y = top; y <= bottom; y++)
       shifted[y] = y + shift <= bottom ? before[y + shift]! : Array<Cell>(columns).fill(blank);
     let output = BEGIN + `${CSI}?25l${CSI}0m${CSI}${top + 1};${bottom + 1}r${CSI}${shift}S${CSI}r`;
+    let outputStyle = '0';
     for (let y = 0; y < rows; y++) {
       const row = next[y]!;
       for (let x = 0; x < columns;) {
@@ -168,16 +219,16 @@ export class FrameOutput {
         // Trim unchanged suffix but bridge small unchanged gaps with the same
         // style instead of re-emitting CUP + truecolor SGR for every word.
         while (end > x + 1 && same(row[end - 1], shifted[y]?.[end - 1])) end--;
-        output +=
-          `${CSI}${y + 1};${x + 1}H${CSI}${cell.style}m` +
-          row
-            .slice(x, end)
-            .map(c => c!.text)
-            .join('');
+        output += `${CSI}${y + 1};${x + 1}H`;
+        if (cell.style !== outputStyle) {
+          output += `${CSI}${cell.style}m`;
+          outputStyle = cell.style;
+        }
+        for (let cell = x; cell < end; cell++) output += row[cell]!.text;
         x = end;
       }
     }
-    const finalStyle = ['0', ...[...this.style].sort(([a], [b]) => a - b).map(([, value]) => value)].join(';');
+    const finalStyle = this.currentStyle();
     if (this.x === columns) {
       // CUP clears VT's pending-wrap flag. Repaint the final single-width cell
       // to restore it, so a later passthrough write without CUP still wraps at
@@ -190,9 +241,19 @@ export class FrameOutput {
     output = compactCursor(output);
     return Buffer.byteLength(output) < Buffer.byteLength(original) ? output : original;
   }
+  private currentStyle(): string {
+    return (this.styleKey ??=
+      this.style.size === 0
+        ? '0'
+        : '0;' +
+          [...this.style]
+            .sort(([a], [b]) => a - b)
+            .map(([, value]) => value)
+            .join(';'));
+  }
   /** Only transform a complete, single native copy. Fragmented/multiple frames
    * pass through unchanged; no buffering can delay native presentation. */
-  write(chunk: Buffer, columns: number, rows: number): Buffer {
+  write(chunk: Buffer, columns: number, rows: number, viewportShift?: number): Buffer {
     if (this.unsupported) return chunk;
     if (!isUtf8(chunk)) {
       this.unsupported = true;
@@ -213,20 +274,23 @@ export class FrameOutput {
       return chunk;
     }
     this.started = true;
-    const encoded = this.frame(input, columns, rows);
+    const encoded = this.frame(input, columns, rows, viewportShift);
     return encoded === input ? chunk : Buffer.from(encoded);
   }
 }
 
 /** NativeSession owns ordering and waits for this write's real sink callback,
  * so backpressure/errors cannot advance the presentation ahead of the terminal. */
-export function frameOutputStream(sink: NodeJS.WriteStream): NodeJS.WriteStream {
+export function frameOutputStream(sink: NodeJS.WriteStream) {
   const encoder = new FrameOutput();
   const write = sink.write.bind(sink);
+  let shifted = 0;
   const stream = new Writable({
     write(chunk: Buffer, _encoding, done) {
       try {
-        write(encoder.write(chunk, sink.columns, sink.rows), done);
+        const encoded = encoder.write(chunk, sink.columns, sink.rows, shifted);
+        shifted = 0;
+        write(encoded, done);
       } catch (error) {
         done(error instanceof Error ? error : new Error(String(error)));
       }
@@ -247,7 +311,11 @@ export function frameOutputStream(sink: NodeJS.WriteStream): NodeJS.WriteStream 
     columns: {get: () => sink.columns},
     rows: {get: () => sink.rows},
   });
-  return stream as NodeJS.WriteStream;
+  return Object.assign(stream as NodeJS.WriteStream, {
+    viewportShifted(rows: number) {
+      shifted += rows;
+    },
+  });
 }
 
 /** Preserve OpenTUI's external-output interception even though its Session is

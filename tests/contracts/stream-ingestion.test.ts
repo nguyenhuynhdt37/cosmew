@@ -2,7 +2,7 @@ import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {accountSchema, providerSchema, type ModelEvent, type ModelRequest} from '@cosmew/contracts';
+import {accountSchema, providerSchema, settingsSchema, type ModelEvent, type ModelRequest} from '@cosmew/contracts';
 import {ProviderAdapter, ProviderTransport} from '@cosmew/models';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
 import {openPrivateDatabase, SqliteSettings} from '@cosmew/persistence';
@@ -161,4 +161,76 @@ test('transport policy reuses a validated grant and immediately sees cross-conne
     db.close();
     rmSync(directory, {recursive: true, force: true});
   }
+});
+
+test('journal and other unrelated writes leave the provider grant revision stable', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cosmew-settings-revision-'));
+  const db = openPrivateDatabase(directory);
+  const other = openPrivateDatabase(directory);
+  try {
+    const settings = new SqliteSettings(db);
+    const writer = new SqliteSettings(other);
+    settings.update(state => {
+      state.accounts.push(account);
+      state.providers.push(provider);
+    });
+    const guard = providerAccessPolicy(settings, new ConfiguredNetworkPolicy(), provider, account);
+    guard.authorize(provider, account);
+    const read = spyOn(settings, 'read');
+    void settingsSchema.parse;
+    const parse = spyOn(settingsSchema, 'parse');
+    try {
+      for (const connection of [db, other]) {
+        connection.query('INSERT INTO conversations(id,selection) VALUES(?,?)').run(crypto.randomUUID(), '{}');
+        for (let i = 0; i < 50; i++) guard.authorize(provider, account);
+      }
+      expect(read).toHaveBeenCalledTimes(0);
+      expect(parse).toHaveBeenCalledTimes(0);
+    } finally {
+      parse.mockRestore();
+      read.mockRestore();
+    }
+    // Even a writer outside SqliteSettings invalidates the grant.
+    other
+      .query('UPDATE settings SET data=? WHERE id=1')
+      .run(JSON.stringify({...writer.read(), accounts: [{...account, status: 'logged-out'}]}));
+    expect(() => guard.authorize(provider, account)).toThrow(expect.objectContaining({code: 'POLICY'}));
+  } finally {
+    other.close();
+    db.close();
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+test('transport passes original byte views through on demand and cancels the source', async () => {
+  const chunks = [encode('first'), encode('second')];
+  const pull = spyOn(
+    {
+      read(controller: ReadableStreamDefaultController<Uint8Array>) {
+        controller.enqueue(chunks.shift()!);
+      },
+    },
+    'read',
+  );
+  const cancel = spyOn({cancel(_reason: unknown) {}}, 'cancel');
+  const transport = new ProviderTransport(
+    provider,
+    account,
+    memoryVault(),
+    new ConfiguredNetworkPolicy(),
+    (async () =>
+      new Response(new ReadableStream<Uint8Array>({pull, cancel}, {highWaterMark: 0}), {
+        headers: {'content-type': 'text/event-stream'},
+      })) as unknown as typeof fetch,
+  );
+  const response = await transport.request('https://provider.example/v1/chat/completions');
+  const reader = response.body!.getReader();
+  await Bun.sleep(0);
+  expect(pull).toHaveBeenCalledTimes(0);
+  const first = chunks[0];
+  expect((await reader.read()).value).toBe(first);
+  await Bun.sleep(0);
+  expect(pull).toHaveBeenCalledTimes(1);
+  await reader.cancel('finished');
+  expect(cancel).toHaveBeenCalledWith('finished');
 });

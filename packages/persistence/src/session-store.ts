@@ -306,10 +306,11 @@ export class SqliteConversations implements ConversationStore {
   }
   recordExecution(id: string, turnId: string, event: import('@cosmew/contracts').ExecutionEventData): number {
     try {
+      if (event.type !== 'user.steered') return this.journal.record(id, turnId, event);
       return this.db
         .transaction(() => {
           const seq = this.journal.record(id, turnId, event);
-          if (event.type === 'user.steered') this.recordPrompt(id, event.steerId, event.message.content);
+          this.recordPrompt(id, event.steerId, event.message.content);
           return seq;
         })
         .immediate();

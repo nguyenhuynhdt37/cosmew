@@ -1,4 +1,4 @@
-import type {Database} from 'bun:sqlite';
+import type {Database, Statement} from 'bun:sqlite';
 import {
   FutrynError,
   activeTaskCheckpointSchema,
@@ -58,10 +58,18 @@ function cloneRecovered(recovered: RecoveredConversation): RecoveredConversation
 /** SQLite owns ordered execution evidence. Reading it never invokes a tool or restores a grant. */
 export class ExecutionJournal {
   private readonly cache = new Map<string, JournalCacheEntry>();
+  private readonly insertText: Statement<{seq: number}, [string, string, string, string, string]>;
   constructor(
     private readonly db: Database,
     private readonly redact: (value: string) => string,
-  ) {}
+  ) {
+    // One SQLite statement owns the lock, owner check, sequence and insert.
+    this.insertText = db.query(`INSERT INTO conversation_events (conversation,seq,turn_id,at,data)
+      SELECT ?1, (SELECT COALESCE(MAX(seq),0)+1 FROM conversation_events WHERE conversation=?1), ?2, ?3, ?4
+      WHERE EXISTS (SELECT 1 FROM execution_turns
+        WHERE conversation=?1 AND id=?2 AND owner=?5 AND state IN ('pending','running'))
+      RETURNING seq`);
+  }
   invalidate(id: string): void {
     this.cache.delete(id);
   }
@@ -118,6 +126,13 @@ export class ExecutionJournal {
   }
   record(id: string, turnId: string, event: ExecutionEventData): number {
     try {
+      if (event.type === 'assistant.text') {
+        if (typeof event.text !== 'string') throw new FutrynError('STORAGE');
+        const data = JSON.stringify({type: event.type, text: this.redact(event.text)});
+        const row = this.insertText.get(id, turnId, new Date().toISOString(), data, owner);
+        if (!row) throw new FutrynError('STORAGE');
+        return row.seq;
+      }
       return this.db
         .transaction(() => {
           if (event.type === 'user.accepted' || event.type === 'turn.finished') throw new FutrynError('STORAGE');

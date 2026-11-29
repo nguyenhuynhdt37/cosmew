@@ -450,39 +450,52 @@ export class ProviderTransport {
     if (!response.body) throw new FutrynError('PROTOCOL');
     const reader = response.body.getReader();
     let size = 0;
-    const authorize = () => this.policy.authorize(this.provider, this.account);
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        try {
-          const chunk = await reader.read();
-          authorize();
-          onActivity?.();
-          if (chunk.done) {
-            controller.close();
-            return;
-          }
-          size += chunk.value.byteLength;
-          if (size > limit) {
-            await reader.cancel();
-            controller.error(new FutrynError('PROTOCOL'));
-            return;
-          }
-          controller.enqueue(chunk.value);
-        } catch (e) {
-          await reader.cancel().catch(() => {});
-          controller.error(
-            e instanceof FutrynError
-              ? e
-              : init.signal?.aborted
-                ? normalizeError(null, init.signal)
-                : new FutrynError('TRANSPORT', true),
-          );
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    let cancelled = false;
+    const fail = async (error: unknown) => {
+      await reader.cancel().catch(() => {});
+      if (cancelled) return;
+      controller.error(
+        error instanceof FutrynError
+          ? error
+          : init.signal?.aborted
+            ? normalizeError(null, init.signal)
+            : new FutrynError('TRANSPORT', true),
+      );
+    };
+    // Reuse both handlers for every read. Preserve the original byte view,
+    // letting the provider's one streaming decoder own UTF-8 and SSE framing.
+    const forward = (chunk: Awaited<ReturnType<typeof reader.read>>) => {
+      if (cancelled) return;
+      try {
+        this.policy.authorize(this.provider, this.account);
+        onActivity?.();
+        if (chunk.done) {
+          controller.close();
+          return;
         }
+        size += chunk.value.byteLength;
+        if (size > limit) return fail(new FutrynError('PROTOCOL'));
+        controller.enqueue(chunk.value);
+      } catch (error) {
+        return fail(error);
+      }
+    };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(value) {
+          controller = value;
+        },
+        pull() {
+          return reader.read().then(forward, fail);
+        },
+        cancel(reason) {
+          cancelled = true;
+          return reader.cancel(reason);
+        },
       },
-      cancel(reason) {
-        return reader.cancel(reason);
-      },
-    });
+      {highWaterMark: 0},
+    );
     return new Response(body, {status: response.status, headers: response.headers});
   }
   async json(path: string, signal?: AbortSignal): Promise<unknown> {

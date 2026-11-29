@@ -15,6 +15,7 @@ import {createOpenAICompatible} from '@ai-sdk/openai-compatible';
 import Ajv, {type ValidateFunction} from 'ajv';
 import Ajv2020 from 'ajv/dist/2020.js';
 import {parseRateLimitHeaders} from './limits';
+import {enableChatDeltaValidation} from './chat-delta';
 import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
 import {
   FutrynError,
@@ -805,6 +806,7 @@ export class ProviderAdapter implements ModelPort {
         convertUsage: chatUsage,
       }).chatModel(this.modelId);
     }
+    model = enableChatDeltaValidation(model);
     // Adapters convert, never decide (ADR 0029): a call with wrong arguments or an unknown name is
     // passed to the Cosmew ToolRouter, which answers the model with INVALID_INPUT / UNKNOWN_TOOL, as
     // Codex responds-to-model. Only genuine wire faults (duplicate ids, >32 calls, oversize) fail here.

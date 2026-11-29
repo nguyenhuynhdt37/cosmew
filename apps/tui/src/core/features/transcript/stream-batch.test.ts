@@ -72,7 +72,8 @@ test('cancellation retains already received text and reasoning in arrival order'
   });
 });
 
-test('soft wrapping and explicit line breaks publish before the in-line deadline', () => {
+test('soft wrapping starts a paint and a subsequent newline waits for the next paced paint', () => {
+  jest.useFakeTimers();
   const commits: TranscriptState[] = [];
   const batch = createTranscriptBatcher(
     {items: []},
@@ -86,8 +87,25 @@ test('soft wrapping and explicit line breaks publish before the in-line deadline
   delta('gh');
   expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh');
   delta('\nsecond');
+  expect(commits).toHaveLength(2);
+  jest.advanceTimersByTime(100);
   expect(commits).toHaveLength(3);
   expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh\nsecond');
+  batch.dispose();
+});
+test('a 25 ms line-driven replay publishes at most 15 times per second, and input flushes immediately', () => {
+  const {batch, commits, delta} = setup();
+  for (let i = 0; i < 1_246; i++) {
+    delta(`line ${i}\n`);
+    jest.advanceTimersByTime(25);
+  }
+  console.info(`P7 line replay: ${commits.length} publications for 1,246 deltas in 31.15 s`);
+  expect(commits.length / (1_246 * 0.025)).toBeLessThanOrEqual(15);
+  delta('pending keystroke');
+  batch.flush();
+  expect(commits.at(-1)?.items.at(-1)?.content).toBe(
+    Array.from({length: 1_246}, (_, i) => `line ${i}\n`).join('') + 'pending keystroke',
+  );
   batch.dispose();
 });
 test('tool and steering transitions flush text to the correct item before advancing', () => {

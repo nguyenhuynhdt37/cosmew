@@ -64,6 +64,31 @@ test('unsupported graphemes, links, images, fragmented/multiple frames and resiz
   expect(encoder.frame(frame(Array(24).fill('resized')), 80, 25)).toContain('resized');
 });
 
+test('stationary frames are forwarded byte-for-byte and become the base of the next shifted frame', () => {
+  const encoder = new FrameOutput();
+  const native = new FrameScreen(80, 24);
+  const emitted = new FrameScreen(80, 24);
+  const lines = Array.from({length: 24}, (_, y) => `row ${y}`);
+  const initial = frame(lines);
+  native.write(initial);
+  emitted.write(encoder.frame(initial, 80, 24, 0));
+  lines[15] += '!';
+  const stationary = Buffer.from(
+    '\x1b[?2026h\x1b[?25l\x1b[16;7H\x1b[0;38;2;100;200;120;48;2;30;40;50;1;4m!\x1b[?2026l',
+  );
+  const unchanged = encoder.write(stationary, 80, 24, 0);
+  expect(unchanged).toBe(stationary);
+  native.write(stationary.toString());
+  emitted.write(unchanged.toString());
+  expect(emitted.cells).toEqual(native.cells);
+  const shifted = frame([...lines.slice(1), 'last row']);
+  const optimized = encoder.frame(shifted, 80, 24, 1);
+  expect(optimized).toContain('S\x1b[r');
+  native.write(shifted);
+  emitted.write(optimized);
+  expect(emitted.cells).toEqual(native.cells);
+});
+
 test('output stream waits for the borrowed sink and propagates write failure', async () => {
   let complete!: (error?: Error | null) => void;
   const sink = Object.assign(

@@ -1,10 +1,13 @@
 import {Database} from 'bun:sqlite';
-import {chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync} from 'node:fs';
+import {chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
+export const databasesWithSettingsRevision = new WeakSet<Database>();
+
 export function openPrivateDatabase(directory: string): Database {
+  let opened: Database | undefined;
   try {
     const root = resolve(directory);
     mkdirSync(root, {recursive: true, mode: 0o700});
@@ -14,19 +17,27 @@ export function openPrivateDatabase(directory: string): Database {
     if (process.platform !== 'win32' && stat.mode & 0o077) throw new FutrynError('STORAGE');
     const path = join(root, 'provider-auth.sqlite');
     for (const file of [path, path + '-journal', path + '-wal', path + '-shm']) {
-      if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile()))
-        throw new FutrynError('STORAGE');
+      const entry = lstatSync(file, {throwIfNoEntry: false});
+      if (entry && !entry.isFile()) throw new FutrynError('STORAGE');
     }
     const fd = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
     closeSync(fd);
     chmodSync(path, 0o600);
-    const db = new Database(path, {strict: true});
-    db.exec('PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE;');
+    const db = (opened = new Database(path, {strict: true}));
+    db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;');
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
-    if (version > 13) {
-      db.close();
-      throw new FutrynError('STORAGE');
+    if (version > 13) throw new FutrynError('STORAGE');
+    // WAL needs no other connection in rollback-journal mode. An older Cosmew still running on this
+    // state keeps one open: stay in the current mode (without waiting for its lock) instead of failing.
+    db.exec('PRAGMA busy_timeout=0;');
+    try {
+      db.query('PRAGMA journal_mode=WAL').get();
+    } catch {
+      // Locked by another connection; the current journal mode remains valid.
     }
+    db.exec('PRAGMA busy_timeout=3000;');
+    // Preserve the power-loss durability of permission and tool evidence as well as the journal.
+    db.exec('PRAGMA synchronous=FULL;');
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, selection TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
@@ -34,6 +45,19 @@ export function openPrivateDatabase(directory: string): Database {
           role TEXT NOT NULL, content TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(conversation,revision));
         CREATE TABLE IF NOT EXISTS turn_receipts (conversation TEXT NOT NULL REFERENCES conversations(id), revision INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY(conversation,revision));`);
+      db.exec(`CREATE TABLE IF NOT EXISTS settings_revision (
+          id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+        INSERT OR IGNORE INTO settings_revision VALUES(1, 0);
+        CREATE TRIGGER IF NOT EXISTS settings_revision_insert AFTER INSERT ON settings BEGIN
+          UPDATE settings_revision SET revision=revision+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS settings_revision_update AFTER UPDATE ON settings
+          WHEN OLD.data IS NOT NEW.data BEGIN
+          UPDATE settings_revision SET revision=revision+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS settings_revision_delete AFTER DELETE ON settings BEGIN
+          UPDATE settings_revision SET revision=revision+1 WHERE id=1;
+        END;`);
       // v3 (ADR 0017): tool calls and tool results are stored as JSON next to the message text.
       const columns = db.query('PRAGMA table_info(messages)').all() as {name: string}[];
       if (!columns.some(column => column.name === 'parts')) db.exec('ALTER TABLE messages ADD COLUMN parts TEXT');
@@ -140,10 +164,12 @@ export function openPrivateDatabase(directory: string): Database {
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);`);
       if (!conversationColumns.some(column => column.name === 'title'))
         db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
-      db.exec('PRAGMA user_version=13;');
+      if (version !== 13) db.exec('PRAGMA user_version=13;');
     })();
+    databasesWithSettingsRevision.add(db);
     return db;
   } catch {
+    opened?.close();
     throw new FutrynError('STORAGE');
   }
 }

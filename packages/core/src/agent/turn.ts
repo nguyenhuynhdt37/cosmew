@@ -52,11 +52,11 @@ const RECOVERY_INSTRUCTION =
 const STAGNATION_NOTICE =
   'Progress correction: recent calls produced only identical reads, refusals or failures. Use existing evidence; choose a different justified step or report the blocker. Never retry a denied mutation.';
 /**
- * Coalesce consecutive `assistant.text` stream deltas into at most one journal append per 100 ms
+ * Coalesce consecutive `assistant.text` stream deltas into one journal append per 250 ms
  * (flushed immediately before non-delta events, tool dispatch, completion/failure, cancellation
- * and process shutdown). Mid-stream crashes lose at most the last <=100 ms of streamed text.
+ * and process shutdown). An abrupt exit can lose the one uncommitted text batch.
  */
-const TEXT_DELTA_FLUSH_INTERVAL_MS = 100;
+const TEXT_DELTA_FLUSH_INTERVAL_MS = 250;
 const TEXT_DELTA_FLUSH_CHARS = 32 * 1024;
 
 const artifactNotice = (task: NonNullable<TurnHost['state']['task']>) => {

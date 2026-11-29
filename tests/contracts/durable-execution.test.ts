@@ -58,11 +58,13 @@ test('accepted turns, ordered events and tool intents persist before completion;
   expect((db.query('select count(*) as n from conversation_events').get() as {n: number}).n).toBe(5);
 });
 
-test('process exit preserves intermediate read evidence; restart marks abandoned work interrupted without invoking tools', () => {
+test('process exit preserves WAL text and read evidence; restart marks abandoned work interrupted without invoking tools', () => {
   const home = mkdtempSync(join(tmpdir(), 'hannes-crash-'));
   cleanup.push(() => rmSync(home, {recursive: true, force: true}));
   const script = `import {openPrivateDatabase,SqliteConversations} from ${JSON.stringify(resolve('packages/persistence/src/index.ts'))};
  const db=openPrivateDatabase(${JSON.stringify(home)});const store=new SqliteConversations(db);const id=store.create(${JSON.stringify(selection)});const r=${JSON.stringify(receipt())};store.beginExecution(id,{role:'user',content:'Create helo.html'},r);
+ store.recordExecution(id,r.requestId,{type:'model.requested',stepId:crypto.randomUUID()});
+ store.recordExecution(id,r.requestId,{type:'assistant.text',text:'flushed before exit'});
  store.recordExecution(id,r.requestId,{type:'tool.call',call:{id:'read-crash',name:'read',input:{path:'README.md'}}});
  store.recordExecution(id,r.requestId,{type:'tool.intent',callId:'read-crash',executionId:crypto.randomUUID(),capability:'fs.read'});
  store.recordExecution(id,r.requestId,{type:'tool.result',result:{callId:'read-crash',name:'read',status:'ok',content:'helo.html does not exist'}});await Bun.write(Bun.stdout,id);process.exit(0);`;
@@ -74,6 +76,7 @@ test('process exit preserves intermediate read evidence; restart marks abandoned
     const store = new SqliteConversations(db);
     const restored = store.get(id)!;
     expect(restored.recovery!.turns[0]!.state).toBe('interrupted');
+    expect(restored.recovery!.messages.some(m => m.content.includes('flushed before exit'))).toBe(true);
     expect(restored.recovery!.messages.some(m => m.toolCallId === 'read-crash')).toBe(true);
     expect(restored.turns![0]!.outcome).toBe('interrupted');
   } finally {

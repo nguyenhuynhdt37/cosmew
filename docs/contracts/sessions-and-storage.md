@@ -45,6 +45,10 @@ Acceptance: power-loss giữa intent/effect/result; concurrent resume; migration
 
 Schema 0–3 upgrades transactionally to 4, adding execution_turns, conversation_events, conversation_checkpoints and tool_audit.scope_hash without rewriting historical messages. Versions above 4 are rejected; no downgrade. DELETE journal / FULL sync are used, not the historical proposed WAL/lease system. Live PID ownership fences concurrent turns; PID reuse fails closed. throughRevision in context snapshots is a hashed canonical-message prefix count. Optional store methods preserve custom-port compatibility; crash recovery requires the SQLite implementation. Filesystem effects are not atomic with SQLite receipts.
 
+P7 switches the private database to WAL with FULL synchronization. The journal commits
+coalesced assistant text within 250 ms or at the existing boundaries. Each commit
+records the new text and checks the turn owner atomically. See [ADR 0129 §2.4](../adr/0129-solid-opentui-split-process.md#24-journal-stream-p7-2026-11-29).
+
 ## Command sessions (contract 1.13, SQLite unchanged at 4)
 
 Retained command sessions are ephemeral runtime objects, not durable conversation turns. A stored sessionId is evidence only; restart cannot reconstruct a live process or approval. Running results retain task pending work; actual final outputs/status are paired and journaled. No execution is replayed from history. Older strict contract readers may reject new fields; downgrade after new events is unsupported. See ADR0032.

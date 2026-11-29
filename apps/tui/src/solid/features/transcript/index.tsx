@@ -58,6 +58,7 @@ import {createTranscriptItems} from './item-store';
 import type {TranscriptTailSource} from './use-transcript';
 export const TranscriptComputations = createContext<((phase: string, id: string) => void) | undefined>(undefined);
 export const SearchAnchors = createContext<Map<string, Renderable> | null>(null);
+export const TranscriptMeasurements = createContext<{enabled: () => boolean; measure: (id: string) => void}>();
 export const PromptAnchors = createContext<Map<string, Renderable> | null>(null);
 export {rowWithin};
 export {activityIds, liveTail, formatClock};
@@ -494,6 +495,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
   const navigation = useContext(ActivityNavigation);
   const anchors = useContext(PromptAnchors);
   const searchAnchors = useContext(SearchAnchors);
+  const measurements = useContext(TranscriptMeasurements);
   const item = () => props.item;
   const streamingPart = createMemo(() => (item().streaming ? transcriptParts(item()).length - 1 : -1));
   const width = () => props.width ?? 80;
@@ -564,6 +566,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
         const id = item().id;
         if (item().role === 'user') anchors?.set(id, el);
         searchAnchors?.set(id, el);
+        if (measurements)
+          createEffect(() => {
+            const enabled = measurements.enabled();
+            el.onSizeChange = enabled ? () => measurements.measure(id) : undefined;
+            if (enabled) measurements.measure(id);
+          });
         onCleanup(() => {
           if (anchors?.get(id) === el) anchors.delete(id);
           if (searchAnchors?.get(id) === el) searchAnchors.delete(id);
