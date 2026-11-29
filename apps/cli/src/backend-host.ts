@@ -307,6 +307,7 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
   try {
     client = await RemoteCosmewClient.connect(transport, {
       handshakeTimeoutMs: options.handshakeTimeoutMs,
+      immutableSnapshotReads: true,
     });
   } catch (error) {
     try {

@@ -14,8 +14,10 @@ export function CodeBlock(props: CodeBlockProps) {
   const scroll = useContext(ScrollCoordinates);
   const source = createMemo(() => safeText(props.code.slice(0, 262144)));
   const lang = () => safeText(props.language ?? '').split(/\s/)[0] ?? '';
-  const rendered = useHighlightedCode(source, () =>
-    ['sh', 'zsh', 'shell'].includes(lang().toLowerCase()) ? 'bash' : lang().toLowerCase(),
+  const rendered = useHighlightedCode(
+    source,
+    () => (['sh', 'zsh', 'shell'].includes(lang().toLowerCase()) ? 'bash' : lang().toLowerCase()),
+    () => !!props.provisional,
   );
   const lines = createMemo(() => rendered().split('\n'));
   const digits = () => String(lines().length).length;

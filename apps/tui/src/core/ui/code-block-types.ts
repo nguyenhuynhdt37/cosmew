@@ -1,5 +1,7 @@
 export interface CodeBlockProps {
   code: string;
+  /** An open Markdown fence; use bounded provisional highlighting until it closes. */
+  provisional?: boolean;
   language?: string;
   lineNumbers?: boolean;
   width?: number;

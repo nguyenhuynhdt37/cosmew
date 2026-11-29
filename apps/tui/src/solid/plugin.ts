@@ -1,24 +1,45 @@
 import {plugin, type BunPlugin} from 'bun';
-import {readFile} from 'node:fs/promises';
-import {createRequire} from 'node:module';
+import {readFile, readdir} from 'node:fs/promises';
+import {join, relative} from 'node:path';
+import {SolidCompiler, requireSolidDependency} from './compiler';
 
 // Every TUI view now uses Solid; other applications retain their own JSX compiler.
 export const solidSourceFilter = /[/\\]apps[/\\]tui[/\\].*\.tsx$/;
-const requireSolidDependency = createRequire(import.meta.resolve('@opentui/solid'));
+const compiler = new SolidCompiler();
+const prepared = new Map<string, string>();
+const sourceRoot = join(import.meta.dir, '..');
+let preparing: Promise<void> | undefined;
+let sealed = false;
 
 export async function transformSolidJsx(source: string, filename: string): Promise<string> {
-  // Use the compiler dependencies pinned by @opentui/solid, without adding a
-  // second Babel/preset dependency to Cosmew or reading repository Babel config.
-  const {transformAsync} = requireSolidDependency('@babel/core');
-  const solid = requireSolidDependency('babel-preset-solid');
-  const typescript = requireSolidDependency('@babel/preset-typescript');
-  const result = await transformAsync(source, {
-    filename,
-    configFile: false,
-    babelrc: false,
-    presets: [[solid, {generate: 'universal', moduleName: '@opentui/solid'}], [typescript]],
-  });
-  return result?.code ?? source;
+  return compiler.transform(source, filename);
+}
+
+export const solidCompilerStats = () => compiler.stats();
+
+/** Finish every production TSX transform before a renderer starts handling input. */
+export function prepareSolidRuntime(): Promise<void> {
+  return (preparing ??= (async () => {
+    const visit = async (directory: string): Promise<void> => {
+      for (const entry of await readdir(directory, {withFileTypes: true})) {
+        const path = join(directory, entry.name);
+        if (entry.isDirectory() && entry.name !== 'testing') await visit(path);
+        else if (entry.isFile() && entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx'))
+          prepared.set(path, await transformSolidJsx(await readFile(path, 'utf8'), path));
+      }
+    };
+    await visit(sourceRoot);
+    sealed = true;
+  })());
+}
+
+async function loadSolidModule(path: string): Promise<string> {
+  const compiled = prepared.get(path);
+  if (compiled !== undefined) return compiled;
+  const local = relative(sourceRoot, path);
+  if (sealed && !local.startsWith('..') && !local.split(/[/\\]/).includes('testing') && !path.endsWith('.test.tsx'))
+    throw new Error('TUI module was not compiled before interactive startup');
+  return transformSolidJsx(await readFile(path, 'utf8'), path);
 }
 
 const clientModules = {
@@ -50,7 +71,7 @@ export const solidPlugin: BunPlugin = {
       loader: 'js',
     }));
     build.onLoad({filter: solidSourceFilter}, async ({path}) => ({
-      contents: await transformSolidJsx(await readFile(path, 'utf8'), path),
+      contents: await loadSolidModule(path),
       loader: 'js',
     }));
   },

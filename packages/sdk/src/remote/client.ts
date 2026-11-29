@@ -123,6 +123,9 @@ export interface RemoteUiHandlers {
 
 export interface RemoteCosmewClientOptions {
   handshakeTimeoutMs?: number;
+  /** UI-only immutable reads reuse a decoded snapshot until the backend replaces it.
+   * Default getters retain defensive-copy semantics for other SDK consumers. */
+  immutableSnapshotReads?: boolean;
 }
 
 interface PendingRpc {
@@ -180,7 +183,23 @@ export class RemoteCosmewClient implements CosmewClient {
   private readonly unsubscribeMessage: () => void;
   private readonly unsubscribeExit: () => void;
 
-  private constructor(private readonly transport: RemoteClientTransport) {
+  private readonly frozenSnapshots = new WeakSet<object>();
+  private snapshotValue<T>(value: T): T {
+    if (!this.immutableSnapshotReads) return structuredClone(value);
+    const freeze = (part: unknown): void => {
+      if (!part || typeof part !== 'object' || this.frozenSnapshots.has(part)) return;
+      this.frozenSnapshots.add(part);
+      for (const child of Object.values(part)) freeze(child);
+      Object.freeze(part);
+    };
+    freeze(value);
+    return value;
+  }
+
+  private constructor(
+    private readonly transport: RemoteClientTransport,
+    private readonly immutableSnapshotReads = false,
+  ) {
     this.unsubscribeMessage = this.transport.onMessage(message => {
       this.handleBackendMessage(message);
     });
@@ -194,7 +213,7 @@ export class RemoteCosmewClient implements CosmewClient {
     transport: RemoteClientTransport,
     options: RemoteCosmewClientOptions = {},
   ): Promise<RemoteCosmewClient> {
-    const client = new RemoteCosmewClient(transport);
+    const client = new RemoteCosmewClient(transport, options.immutableSnapshotReads);
     const timeoutMs = options.handshakeTimeoutMs ?? 15_000;
     return new Promise<RemoteCosmewClient>((resolve, reject) => {
       let settled = false;
@@ -487,7 +506,19 @@ export class RemoteCosmewClient implements CosmewClient {
     switch (channel) {
       case 'reactive': {
         const event = payload as ReactiveAgentEvent;
-        if (this.snapshot) this.snapshot = {...this.snapshot, currentReactiveEvent: event};
+        if (this.snapshot)
+          this.snapshot = {
+            ...this.snapshot,
+            currentReactiveEvent: event,
+            statusDefault:
+              this.snapshot.statusDefault.phase === event.kind
+                ? this.snapshot.statusDefault
+                : {...this.snapshot.statusDefault, phase: event.kind},
+            statusProject:
+              this.snapshot.statusProject.phase === event.kind
+                ? this.snapshot.statusProject
+                : {...this.snapshot.statusProject, phase: event.kind},
+          };
         for (const listener of this.reactiveListeners) {
           try {
             listener(event);
@@ -692,13 +723,13 @@ export class RemoteCosmewClient implements CosmewClient {
     return [...this.snapshot.toolGrants];
   }
   memories(): MemoryInfo[] {
-    return structuredClone(this.snapshot.memories);
+    return this.snapshotValue(this.snapshot.memories);
   }
   memoryDirectory(): string | null {
     return this.snapshot.memoryDirectory;
   }
   skills(): SkillsReport {
-    return structuredClone(this.snapshot.skills);
+    return this.snapshotValue(this.snapshot.skills);
   }
   skillForCommand(input: string) {
     const name = /^\/([a-zA-Z0-9][a-zA-Z0-9_:-]{0,63})(?:\s|$)/.exec(input.trim())?.[1];
@@ -710,7 +741,7 @@ export class RemoteCosmewClient implements CosmewClient {
     return !!skill && skill.visibility !== 'off';
   }
   projectContext(): ProjectContextReport | null {
-    return structuredClone(this.snapshot.projectContext);
+    return this.snapshotValue(this.snapshot.projectContext);
   }
   workspace(): string {
     return this.snapshot.workspace;
@@ -728,28 +759,28 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.snapshot.additionalInstructions;
   }
   permissionSettings(): PermissionSettingsSnapshot {
-    return structuredClone(this.snapshot.permissionSettings);
+    return this.snapshotValue(this.snapshot.permissionSettings);
   }
   isSending(): boolean {
     return this.snapshot.isSending;
   }
   plugins(): PluginSnapshot {
-    return structuredClone(this.snapshot.plugins);
+    return this.snapshotValue(this.snapshot.plugins);
   }
   scheduledJobs(sessionId?: string): ScheduledJobView[] {
     if (sessionId && sessionId !== this.snapshot.activeSession?.id) {
       return this.snapshot.scheduledJobs.filter(job => job.sessionId === sessionId);
     }
-    return structuredClone(this.snapshot.scheduledJobs);
+    return this.snapshotValue(this.snapshot.scheduledJobs);
   }
   permissionRules(): PermissionRuleSet {
-    return structuredClone(this.snapshot.permissionRules);
+    return this.snapshotValue(this.snapshot.permissionRules);
   }
   mcpStatus(): McpStatusReport {
-    return structuredClone(this.snapshot.mcpStatus);
+    return this.snapshotValue(this.snapshot.mcpStatus);
   }
   mcpPrompts(): McpPromptView[] {
-    return structuredClone(this.snapshot.mcpPrompts);
+    return this.snapshotValue(this.snapshot.mcpPrompts);
   }
   isMcpPromptCommand(raw: string): boolean {
     const match = /^\/(mcp__[A-Za-z0-9_-]{1,32}__[A-Za-z0-9_-]{1,64})(?:\s+([\s\S]*))?$/.exec(raw.trim());
@@ -757,10 +788,10 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.snapshot.mcpPrompts.some(prompt => prompt.qualifiedName === match[1]);
   }
   hooks(): HooksSnapshot {
-    return structuredClone(this.snapshot.hooks);
+    return this.snapshotValue(this.snapshot.hooks);
   }
   mcpServers(): McpServersSnapshot {
-    return structuredClone(this.snapshot.mcpServers);
+    return this.snapshotValue(this.snapshot.mcpServers);
   }
   availableTools(): string[] {
     return [...this.snapshot.availableTools];
@@ -769,35 +800,35 @@ export class RemoteCosmewClient implements CosmewClient {
     return {...this.snapshot.capabilities};
   }
   plan(): PlanState | null {
-    return structuredClone(this.snapshot.plan);
+    return this.snapshotValue(this.snapshot.plan);
   }
   subagents(sessionId?: string): SubagentSummaryView[] {
     if (sessionId && sessionId !== this.snapshot.activeSession?.id) {
       return [];
     }
-    return structuredClone(this.snapshot.subagents);
+    return this.snapshotValue(this.snapshot.subagents);
   }
   backgroundTasks(sessionId?: string): BackgroundTask[] {
     if (sessionId && sessionId !== this.snapshot.activeSession?.id) {
       return [];
     }
-    return structuredClone(this.snapshot.backgroundTasks);
+    return this.snapshotValue(this.snapshot.backgroundTasks);
   }
   backgroundCurrentTask(): BackgroundTask | undefined {
-    return structuredClone(this.snapshot.backgroundCurrentTask);
+    return this.snapshotValue(this.snapshot.backgroundCurrentTask);
   }
   inspectSubagent(agentId: string): SubagentSummaryView | undefined {
     const found = this.snapshot.subagents.find(item => item.id === agentId);
-    return found ? structuredClone(found) : undefined;
+    return found ? this.snapshotValue(found) : undefined;
   }
   agentTypes(): AgentTypesReport {
-    return structuredClone(this.snapshot.agentTypes);
+    return this.snapshotValue(this.snapshot.agentTypes);
   }
   pendingPlanApproval(): PlanProposal | null {
-    return structuredClone(this.snapshot.pendingPlanApproval);
+    return this.snapshotValue(this.snapshot.pendingPlanApproval);
   }
   planProposal(): PlanProposal | null {
-    return structuredClone(this.snapshot.planProposal);
+    return this.snapshotValue(this.snapshot.planProposal);
   }
   canProposePlan(): boolean {
     return this.snapshot.canProposePlan;
@@ -806,38 +837,38 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.snapshot.userInputReady;
   }
   listPendingQuestions(): PendingQuestion[] {
-    return structuredClone(this.snapshot.pendingQuestions);
+    return this.snapshotValue(this.snapshot.pendingQuestions);
   }
   currentReactiveEvent(): ReactiveAgentEvent {
     return {...this.snapshot.currentReactiveEvent};
   }
   status(projectScoped = false): ReturnType<FutrynClient['status']> {
-    return structuredClone(projectScoped ? this.snapshot.statusProject : this.snapshot.statusDefault);
+    return this.snapshotValue(projectScoped ? this.snapshot.statusProject : this.snapshot.statusDefault);
   }
   listIntegrations(): Integration[] {
-    return structuredClone(this.snapshot.integrations);
+    return this.snapshotValue(this.snapshot.integrations);
   }
   listProviders(): Provider[] {
-    return structuredClone(this.snapshot.providers);
+    return this.snapshotValue(this.snapshot.providers);
   }
   listProviderPresets(): Provider[] {
-    return structuredClone(this.snapshot.providerPresets);
+    return this.snapshotValue(this.snapshot.providerPresets);
   }
   listAccounts(): Account[] {
-    return structuredClone(this.snapshot.accounts);
+    return this.snapshotValue(this.snapshot.accounts);
   }
   cachedModels(accountId?: string): ModelInfo[] {
     const list = accountId ? (this.snapshot.cachedModelsByAccount[accountId] ?? []) : this.snapshot.defaultCachedModels;
-    return structuredClone(list);
+    return this.snapshotValue(list);
   }
   listSessions(): SessionSummary[] {
-    return structuredClone(this.snapshot.sessions);
+    return this.snapshotValue(this.snapshot.sessions);
   }
   activeSession(): {id: string; selection: Selection; messages: Message[]} | null {
-    return structuredClone(this.snapshot.activeSession);
+    return this.snapshotValue(this.snapshot.activeSession);
   }
   checkpoints(): CheckpointView[] {
-    return structuredClone(this.snapshot.checkpoints);
+    return this.snapshotValue(this.snapshot.checkpoints);
   }
   queuedMessages(): readonly string[] {
     return [...this.snapshot.queuedMessages];
@@ -846,13 +877,13 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.snapshot.queuedInput.map(item => ({...item}));
   }
   usage(): ReturnType<FutrynClient['usage']> {
-    return structuredClone(this.snapshot.usage);
+    return this.snapshotValue(this.snapshot.usage);
   }
   limits(): AccountLimits[] {
-    return structuredClone(this.snapshot.limits);
+    return this.snapshotValue(this.snapshot.limits);
   }
   context(draft = ''): ReturnType<FutrynClient['context']> {
-    const base = structuredClone(this.snapshot.context);
+    const base = this.snapshotValue(this.snapshot.context);
     const trimmed = draft.trim();
     if (!trimmed || /^[\/!]/.test(trimmed)) return base;
     const extraTokens = Math.ceil(Buffer.byteLength(trimmed, 'utf8') / 4) + 16;
@@ -866,10 +897,10 @@ export class RemoteCosmewClient implements CosmewClient {
     };
   }
   userPreferences(): UserPreferences {
-    return {...this.snapshot.userPreferences};
+    return this.snapshotValue(this.snapshot.userPreferences);
   }
   onboardingState(): ReturnType<FutrynClient['onboardingState']> {
-    return structuredClone(this.snapshot.onboardingState);
+    return this.snapshotValue(this.snapshot.onboardingState);
   }
   editorMode(): EditorMode {
     return this.snapshot.editorMode;
@@ -878,16 +909,16 @@ export class RemoteCosmewClient implements CosmewClient {
     return [...this.snapshot.appearanceNotices];
   }
   getAppearance(projectScoped = true): AppearanceConfig {
-    return structuredClone(projectScoped ? this.snapshot.appearanceProject : this.snapshot.appearanceGlobal);
+    return this.snapshotValue(projectScoped ? this.snapshot.appearanceProject : this.snapshot.appearanceGlobal);
   }
   loadCustomThemes(): {themes: ThemeManifest[]; errors: {file: string; message: string}[]} {
-    return structuredClone(this.snapshot.customThemes);
+    return this.snapshotValue(this.snapshot.customThemes);
   }
   listPermissions(): PermissionPromptRequest[] {
-    return structuredClone(this.snapshot.permissions);
+    return this.snapshotValue(this.snapshot.permissions);
   }
   listPendingPermissions(): PermissionPromptRequest[] {
-    return structuredClone(this.snapshot.pendingPermissions);
+    return this.snapshotValue(this.snapshot.pendingPermissions);
   }
 
   // ============================================================================

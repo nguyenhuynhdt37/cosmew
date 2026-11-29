@@ -29,11 +29,11 @@ export function createClientState(client: CosmewClient): ClientState {
   onCleanup(() => clearTimeout(timer));
   onCleanup(
     client.onReactiveEvent(event => {
-      if (event.kind === 'streaming' && event.detail !== 'state-changed') {
+      if ((event.kind === 'streaming' || event.kind === 'reasoning') && event.detail !== 'state-changed') {
         streaming = event;
         timer ??= setTimeout(() => {
           if (streaming) publish(streaming);
-        }, 34);
+        }, 50);
       } else if (!snapshotBacked) publish(event);
     }),
   );

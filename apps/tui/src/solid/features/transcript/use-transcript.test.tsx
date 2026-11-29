@@ -30,7 +30,7 @@ test('the Solid transcript publishes one batch and preserves a cancelled tail im
     jest.useFakeTimers();
     for (let i = 0; i < 25; i++) transcript.applyEvent({type: 'textDelta', text: 'a'});
     expect(commits).toEqual([]);
-    jest.advanceTimersByTime(33);
+    jest.advanceTimersByTime(49);
     expect(commits).toEqual([]);
     transcript.applyEvent({type: 'textDelta', text: 'tail'});
     jest.advanceTimersByTime(1);

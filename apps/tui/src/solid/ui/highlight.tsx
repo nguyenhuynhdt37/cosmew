@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, Index} from 'solid-js';
-import {highlightedCode} from '../../core/ui/code-highlight';
+import {createCodeHighlighter} from '../../core/ui/code-highlight';
 import {useTheme} from '../contexts/theme';
 import {Text} from './primitives';
 
@@ -55,9 +55,14 @@ export function highlightedRuns(source: string): {text: string; color?: string}[
   if (at < source.length) runs.push({text: source.slice(at), color});
   return runs;
 }
-export function useHighlightedCode(source: () => string, language: () => string) {
+export function useHighlightedCode(
+  source: () => string,
+  language: () => string,
+  provisional: () => boolean = () => false,
+) {
   const theme = useTheme();
-  return createMemo(() => highlightedCode(source(), language(), theme));
+  const highlight = createCodeHighlighter();
+  return createMemo(() => highlight(source(), language(), theme, provisional()));
 }
 export function HighlightedText(props: {text: string}) {
   const runs = createMemo(() => highlightedRuns(props.text));

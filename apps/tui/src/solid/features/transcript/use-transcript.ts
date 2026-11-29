@@ -22,7 +22,7 @@ export function useTranscript() {
   };
   const initial = {items: build()};
   const [state, setState] = createSignal(initial);
-  const batch = createTranscriptBatcher(initial, setState, 34);
+  const batch = createTranscriptBatcher(initial, setState, 50);
   onCleanup(() => batch.dispose());
   let generation = 0;
   let disposed = false;

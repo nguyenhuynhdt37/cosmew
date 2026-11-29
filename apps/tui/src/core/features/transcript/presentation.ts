@@ -1,5 +1,5 @@
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
-import {parseMemoryCitations} from '@cosmew/sdk';
+import {createMemoryCitationCache} from './memory-citation-stream';
 import {leadingSlashCommand, type WrapRun} from '../../ui/text-layout';
 import {transcriptParts, type TranscriptItem as Item} from './logic';
 import {createPresentationCache} from './presentation-cache';
@@ -80,17 +80,22 @@ interface ItemPresentation {
   postHooks: number;
 }
 const recentPresentations = createPresentationCache<ItemPresentation>();
+const citationPresentation = createMemoryCitationCache();
 export function itemPresentation(item: Item): ItemPresentation {
   return recentPresentations(item, () => {
     const parts = item.role === 'assistant' ? transcriptParts(item) : [];
-    let textPrefix = '';
+    const citations = citationPresentation(
+      item.id,
+      parts.flatMap(part => (part.kind === 'text' ? [part.text] : [])),
+      !!item.streaming,
+    );
+    let textPart = 0;
     let renderedTextLength = 0;
     let postHooks = 0;
     const blocks: Block[] = [];
     parts.forEach((part, index) => {
       if (part.kind === 'text') {
-        textPrefix += part.text;
-        const clean = parseMemoryCitations(textPrefix, true).content;
+        const clean = citations.prefixes[textPart++]!.content;
         const text = clean.slice(renderedTextLength);
         renderedTextLength = clean.length;
         if (text) blocks.push({kind: 'text', index, text, at: part.at});
@@ -116,7 +121,7 @@ export function itemPresentation(item: Item): ItemPresentation {
     return {
       detailedBlocks: blocks,
       normalBlocks,
-      files: parseMemoryCitations(textPrefix, !!item.streaming).files,
+      files: citations.files,
       calls: new Map(item.toolCalls?.map(call => [call.id, call])),
       results: new Map(item.toolResults?.map(result => [result.callId, result])),
       postHooks,

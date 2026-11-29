@@ -46,23 +46,26 @@ async function connected(fixture = dialogFixture()) {
       },
     },
   );
-  const client = await RemoteCosmewClient.connect({
-    send(message) {
-      sent.push(message);
-      queueMicrotask(() => backend.forEach(listener => listener(message)));
+  const client = await RemoteCosmewClient.connect(
+    {
+      send(message) {
+        sent.push(message);
+        queueMicrotask(() => backend.forEach(listener => listener(message)));
+      },
+      onMessage(listener) {
+        frontend.add(listener);
+        return () => frontend.delete(listener);
+      },
+      onExit(listener) {
+        exits.add(listener);
+        return () => exits.delete(listener);
+      },
+      close() {
+        frontend.clear();
+      },
     },
-    onMessage(listener) {
-      frontend.add(listener);
-      return () => frontend.delete(listener);
-    },
-    onExit(listener) {
-      exits.add(listener);
-      return () => exits.delete(listener);
-    },
-    close() {
-      frontend.clear();
-    },
-  });
+    {immutableSnapshotReads: true},
+  );
   return {
     client,
     sent,

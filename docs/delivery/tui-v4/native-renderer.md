@@ -333,7 +333,7 @@ xóa. Những case cần server trong hai file PTY/login dừng ở `Bun.serve` 
 Line CLI `/tasks`/`/bashes`: 1 pass, 5 assertions. Suite apps vẫn phát cảnh báo
 `TerminalConsoleCache` đã ghi nhận ở E2; không coi đó là bằng chứng TTY leak.
 
-### Bảng host chờ coordinator
+### Bảng host Phase P (coordinator đo lại)
 
 Chạy `.superpowers/profile/run.ts <outDir>` và
 `.superpowers/profile/analyze.ts <profile.json>` với đúng fixture/PTY 120×40.
@@ -341,12 +341,12 @@ Không điền số ước tính từ allocation test.
 
 | Chỉ số host | Baseline Solid `852374b` | Phase P | Target |
 | --- | ---: | --- | ---: |
-| UI CPU khi stream (% một nhân) | 34% | Chờ đo | ≤5% |
-| Frame | 861 | Chờ đo | — |
-| Terminal bytes | 2,48 MB | Chờ đo | Theo dòng đổi |
-| PgUp | 40–49 ms | Chờ đo | ≤16 ms |
-| Typing median | 7 ms | Chờ đo | ≤16 ms |
-| Backend CPU | 3,8% | Chờ đo | — |
+| UI CPU khi stream (% một nhân) | 34% | 17,6% | ≤5% |
+| Frame | 861 | 849 | — |
+| Terminal bytes | 2,48 MB | 2,51 MB | Theo dòng đổi |
+| PgUp | 40–49 ms | 15 ms | ≤16 ms |
+| Typing median | 7 ms | 8 ms | ≤16 ms |
+| Backend CPU | 3,8% | 4,4% | — |
 
 Coordinator cần `bun test tests`, suite PTY (gồm synthetic và project-context lặp
 nhiều lần trên host có tải), cùng profile trên. Sandbox agent không bind listener
@@ -361,3 +361,100 @@ không coi Phase P đã đạt target CPU/latency khi chưa có số host.
 project/cosmew branding, theme engine, sandbox dependencies, backend permission
 forwarding): **32 pass, 0 fail; 466 expect() calls**. Cảnh báo
 TerminalConsoleCache listener đã có từ E1 vẫn xuất hiện; không suy ra leak TTY.
+
+## Phase P2 — Giảm công việc theo delta (2026-11-29)
+
+Coordinator đã đo lại Phase P trên host, PTY 120×40, khoảng 1.250 Markdown deltas
+cách nhau 25 ms (`.superpowers/profile/run.ts` + `analyze.ts`): UI CPU **17,6%**
+(từ 34%, target ≤5%), backend **4,4%**, **849 frame / 2,51 MB**, PgUp median
+**15 ms**, typing median **8 ms**. Solid client build đã được xác nhận. Đây là
+baseline **trước P2**, không phải kết quả nghiệm thu P2.
+
+### Nguyên nhân và sửa
+
+- Giữ native node chưa đủ: `Transcript.byId` là memo chung, mỗi delta làm source
+  memo của cả 200 item chạy lại. `item-store.ts` dùng `createStore` theo id,
+  reconcile danh sách id, signal content riêng từng item và snapshot metadata
+  bất biến. Width, focus và cửa sổ danh sách không phụ thuộc content của mọi
+  item. Counter qua context chỉ quan sát, không thay cách scheduler Solid chạy.
+- Markdown cache theo toàn source bỏ lỡ mọi chuỗi đang lớn dần; map token chung
+  tiếp tục fan-out dù token identity đã giữ. Parser giữ block đã chốt, chỉ lex
+  suffix từ block chưa ổn định; block publication dùng keyed store riêng.
+  Fence mở không indent bỏ qua lexer cho append không có marker (closure vẫn
+  vào Marked). Giữ block cuối để list/table/setext/fence có thể tiếp tục; reference definition
+  tới muộn chỉ refresh block có thể chứa reference. Trong scroll viewport,
+  answer ≤262.144 ký tự giữ prefix ổn định; view đứng riêng giữ live-tail cũ,
+  chuỗi lớn hơn vẫn dùng tail có giới hạn.
+- Highlight fence mở trước đây tô lại toàn source. Checkpoint tăng gấp đôi giữ
+  tổng input highlight tuyến tính; suffix mới tạm dùng màu prose, đóng fence
+  hoặc đổi theme/language thì tô lại chính xác toàn source.
+- `itemPresentation` gọi `parseMemoryCitations` trên từng cumulative prefix và
+  toàn answer mỗi delta. Scanner giữ fence/citation state, đọc các line mới,
+  chỉ gọi SDK parser cho citation block hoàn tất. Cache giới hạn 8 item / 2 MiB.
+- Remote getter `status`, `activeSession`, `context`, background tasks, plan…
+  gọi `structuredClone` mỗi lần đọc. TUI bật immutable snapshot reads; freeze
+  đệ quy và reuse identity. SDK consumer mặc định vẫn nhận defensive copy.
+  Reactive phase thay đổi cập nhật status một lần, cùng phase giữ identity.
+- JSX plugin chỉ có cache module trong process; lazy import khi mở panel có thể
+  gọi Babel giữa stream. `compiler.ts` + `prepareSolidRuntime` biên dịch trước
+  production TSX và cache JS theo hash ở state dir. Cache hỏng được kiểm integrity,
+  cache không ghi được dùng memory; key đổi theo source/options/compiler/lock/Bun.
+  Warm process không nạp Babel. Nếu canonical state chưa tồn tại và không đặt
+  `COSMEW_HOME`, chưa tạo disk cache để giữ bước migrate legacy state của CLI.
+- Text `clip` và Yoga measure gom source chunks và wrap/truncate lại khi reflow.
+  Cache theo source revision + width/style, dùng chung measurement/paint, giữ
+  tối đa bốn width. Source/style đổi vẫn invalidate, resize vẫn kiểm native width.
+- Text/reasoning publish mỗi 50 ms; semantic event/cancel flush ngay, phím qua
+  renderer 60 fps. Backend không đẩy snapshot cho từng reasoning delta để tránh
+  đi vòng bộ pacing; toàn bộ events vẫn tới observers theo đúng thứ tự.
+
+### Regression và số đo trong sandbox
+
+| Phép kiểm | Trước | Sau P2 |
+| --- | ---: | ---: |
+| Item-source computations, 200 item × 10 deltas | 2.000 | 10 |
+| Item + presentation + entries, cùng fixture | — | 30, chỉ item stream |
+| Markdown 15.000 ký tự / 1.000 delta | Lex toàn prefix mỗi delta | 29.985 ký tự tổng input lexer |
+| Fence mở ~15 KB / 1.000 delta, tổng lexer chars | 7.528.516 | 15.016 |
+| Block-source computations, 20 tail deltas | Mọi block | 20, chỉ tail |
+| Citation parser, 1.000 plain deltas | Prefix + toàn answer mỗi delta | 0; citation hoàn tất 1 lần |
+| Highlight fence mở / 1.000 delta | Toàn fence mỗi delta | <2× source cuối; <3× kể cả đóng fence |
+| `structuredClone`, 200 frame đọc 9 getter | Clone mỗi getter đọc | 0 |
+| Text source gathers / 20 reflow không đổi source | 60 | 0 |
+| Babel transforms khi lazy import sau prepare | Có thể biên dịch module mới | 0 (cold và warm process) |
+| Stream publications / giây (1.000 delta) | Deadline 34 ms | 20; semantic/key không đợi |
+| Native ANSI bytes / một dòng append cuộn, 120×40 | — | **1.171; chưa đạt <500** |
+
+Fixture bytes dùng Writable nhận ANSI thật, header/composer giữ nguyên, các hàng
+chồng dịch đúng một hàng. OpenTUI đã dùng sticky bottom + viewport culling;
+0.9.9 chưa có API generic ANSI scroll-region diff cho scrollbox. Không chèn ANSI
+ngoài native session gây lệch comparison buffer. Test ghi số thực và giới hạn
+repaint, không giả vờ assert đã đạt target 500. Nguồn upstream đã đọc, revision
+package/integrity và phần còn thiếu nằm ở [ghi nhận output](phase-p2-scroll-output.md).
+
+P2 **chưa nghiệm thu CPU/output**: coordinator cần chạy host tests và profile
+cùng fixture để đo CPU ≤5%, frame, bytes, typing/PgUp và xác nhận không có Babel
+samples sau startup. Không suy ra CPU host từ counter hoặc native test renderer.
+
+### Quality checks P2 cuối trong sandbox
+
+`bun run typecheck`, `bun run format`, `bun run lint`, `git diff --check`: **pass**.
+Lượt `bun test apps` cuối: **1.294 pass, 0 fail; 407 snapshots; 49.843 expect()
+calls; 132 files; 169,37 s** (Phase P ghi nhận 1.267 test). Lượt đầu phát hiện
+6 snapshot live-tail của view đứng riêng và 1 assertion reasoning-immediate;
+đã giữ live-tail ngoài scroll viewport và kiểm deadline reasoning bằng fake
+clock. Không re-record snapshot. Cảnh báo TerminalConsoleCache listener có sẵn
+vẫn xuất hiện. Không chạy host tests hay profile thay coordinator.
+
+Summary lines:
+
+```text
+typecheck / format / lint / diff-check: PASS
+apps: 1294 pass, 0 fail, 407 snapshots
+item-source computations: 2000 -> 10 / 10 deltas / 200 items
+unchanged text gathers: 60 -> 0 / 20 reflows
+UI snapshot structuredClone: 0 / 200 frames / 1801 reads
+stream publications: 20/s; semantic/key immediate
+scrolling append: 1171 bytes/frame; target <500 NOT MET
+host CPU <=5% / host tests / profile: coordinator pending
+```

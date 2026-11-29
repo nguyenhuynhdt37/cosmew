@@ -117,20 +117,45 @@ export function Text(props: TextProps) {
       sourceRevision++;
       requestText();
     };
+    let cachedRevision = -1;
+    let cachedChunks: TextChunk[] = [];
+    let cachedText = '';
+    let natural = {width: 0, height: 0};
+    const dimensions = (source: string) => {
+      const lines = source.split('\n');
+      return {width: lines.reduce((max, line) => Math.max(max, stringCells(line)), 0), height: lines.length};
+    };
+    const wrapped = new Map<number, TextChunk[]>();
+    const clippedByWidth = new Map<string, TextChunk[]>();
+    const sourceChunks = () => {
+      if (cachedRevision !== sourceRevision) {
+        cachedRevision = sourceRevision;
+        cachedChunks = node.textNode.toChunks();
+        cachedText = cachedChunks.map(chunk => chunk.text).join('');
+        natural = cachedText ? dimensions(cachedText) : {width: 0, height: 0};
+        wrapped.clear();
+        clippedByWidth.clear();
+      }
+      return cachedChunks;
+    };
+    const wrapAt = (width: number) => {
+      sourceChunks();
+      let result = wrapped.get(width);
+      if (!result) {
+        result = wrapStyledText(cachedChunks, width);
+        if (wrapped.size >= 4) wrapped.delete(wrapped.keys().next().value!);
+        wrapped.set(width, result);
+      }
+      return result;
+    };
     node.setMeasureProvider((width, widthMode) => {
       if (widthMode === Yoga.MeasureMode.Exactly) measuredWidth = Math.ceil(width);
-      const chunks = node.textNode.toChunks();
-      const text = chunks.map(chunk => chunk.text).join('');
-      if (!text) return {width: 0, height: 0};
-      const dimensions = (source: string) => {
-        const lines = source.split('\n');
-        return {width: lines.reduce((max, line) => Math.max(max, stringCells(line)), 0), height: lines.length};
-      };
-      const natural = dimensions(text);
+      sourceChunks();
+      if (!cachedText) return {width: 0, height: 0};
       if (widthMode === Yoga.MeasureMode.Undefined || natural.width <= width || width <= 0) return natural;
       if (local.wrap?.startsWith('truncate')) return {width, height: natural.height};
       return dimensions(
-        wrapStyledText(chunks, width)
+        wrapAt(width)
           .map(chunk => chunk.text)
           .join(''),
       );
@@ -147,44 +172,45 @@ export function Text(props: TextProps) {
         return;
       }
       const dirty = paintedRevision !== sourceRevision;
-      compose?.();
+      const width = node.width;
       if (
         !dirty &&
-        previousWidth === node.width &&
+        previousWidth === width &&
         previousWrap === local.wrap &&
         previousWhitespace === local.preserveWhitespace
       )
         return;
+      compose?.();
       paintedRevision = sourceRevision;
-      previousWidth = node.width;
+      previousWidth = width;
       previousWrap = local.wrap;
       previousWhitespace = local.preserveWhitespace;
-      if (node.width <= 1 && rest.width === undefined) return;
-      const chunks = node.textNode.toChunks();
+      if (width <= 1 && rest.width === undefined) return;
+      const chunks = sourceChunks();
       const position = local.wrap === 'truncate-start' ? 'start' : local.wrap === 'truncate-middle' ? 'middle' : 'end';
-      const source = chunks.map(chunk => ({text: chunk.text, style: chunk}));
-      // Preserve separate logical lines and every native style when clipping.
-      const lines: (typeof source)[] = [[]];
-      for (const run of source) {
-        const segments = run.text.split('\n');
-        segments.forEach((text, index) => {
-          if (index) lines.push([]);
-          lines.at(-1)!.push({text, style: run.style});
-        });
-      }
-      // Yoga rounds Ink's fractional text widths upward, while native boxes
-      // round them to the nearest cell. Preserve the measured text extent.
+      // Yoga and paint share the same source/width cache; unrelated frame work
+      // never gathers or clips this string again. Keep only four recent widths.
       const wrapWidth =
-        measuredWidth !== undefined && measuredWidth >= node.width && measuredWidth <= node.width + 1
-          ? measuredWidth
-          : node.width;
-      const clipped: TextChunk[] =
-        local.preserveWhitespace !== false && !local.wrap?.startsWith('truncate')
-          ? wrapStyledText(chunks, wrapWidth)
-          : lines.flatMap((line, index) => [
-              ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
-              ...truncateRuns(line, node.width, position).map(run => ({...run.style!, text: run.text})),
-            ]);
+        measuredWidth !== undefined && measuredWidth >= width && measuredWidth <= width + 1 ? measuredWidth : width;
+      const cacheKey = `${width}:${wrapWidth}:${local.wrap}:${local.preserveWhitespace}`;
+      let clipped = clippedByWidth.get(cacheKey);
+      if (!clipped) {
+        if (local.preserveWhitespace !== false && !local.wrap?.startsWith('truncate')) clipped = wrapAt(wrapWidth);
+        else {
+          const lines: {text: string; style: TextChunk}[][] = [[]];
+          for (const chunk of chunks)
+            chunk.text.split('\n').forEach((text, index) => {
+              if (index) lines.push([]);
+              lines.at(-1)!.push({text, style: chunk});
+            });
+          clipped = lines.flatMap((line, index) => [
+            ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
+            ...truncateRuns(line, width, position).map(run => ({...run.style!, text: run.text})),
+          ]);
+        }
+        if (clippedByWidth.size >= 4) clippedByWidth.delete(clippedByWidth.keys().next().value!);
+        clippedByWidth.set(cacheKey, clipped);
+      }
       const same =
         clipped.length === previous.length &&
         clipped.every((chunk, at) => {

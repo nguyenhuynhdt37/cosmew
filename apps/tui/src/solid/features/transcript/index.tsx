@@ -23,13 +23,13 @@ import {
   wrapRuns,
   stringCells,
 } from '../../ui';
-import {WindowedRows, rowWithin} from './windowed-rows';
+import {WindowedRows, rowWithin, ScrollCoordinates} from './windowed-rows';
 import {useUiTheme} from '../../ui/ui-theme';
 import {TodoItems, ContextBlockView} from './embedded';
 import {ToolDiff} from '../diff';
 import {changeReceipt} from '../../../core/features/diff/logic';
 import {Notices} from '../notices';
-import {toolDisplay, transcriptWindow, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
+import {toolDisplay, type TranscriptItem as Item} from '../../../core/features/transcript/logic';
 import {
   activityIds,
   liveTail,
@@ -43,7 +43,9 @@ import {todosFromInput} from '../../../core/features/plan/logic';
 import {ActivityNavigation, ActivityRow} from './activity';
 import {segmentTools} from '../../../core/features/transcript/summary';
 import {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
-import {DETAILED_RECENT_LIMIT, visibleWindow} from '../../../core/features/transcript/show-all';
+import {DETAILED_RECENT_LIMIT} from '../../../core/features/transcript/show-all';
+import {createTranscriptItems} from './item-store';
+export const TranscriptComputations = createContext<((phase: string, id: string) => void) | undefined>(undefined);
 export const SearchAnchors = createContext<Map<string, Renderable> | null>(null);
 export const PromptAnchors = createContext<Map<string, Renderable> | null>(null);
 export {rowWithin};
@@ -483,7 +485,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
   const item = () => props.item;
   const width = () => props.width ?? 80;
   const expanded = () => props.expandedIds ?? EMPTY_EXPANSION;
-  const presentation = createMemo(() => itemPresentation(item()));
+  const countComputation = useContext(TranscriptComputations);
+  const scrollCoordinates = useContext(ScrollCoordinates);
+  const presentation = createMemo(() => {
+    countComputation?.('presentation', item().id);
+    return itemPresentation(item());
+  });
   const liveRows = () => props.liveRows ?? Math.max(8, (terminal().rows || 24) - 12);
   const bodyWidth = () => Math.max(1, width() - 2);
   const formatTime = () => props.formatTime ?? formatClock;
@@ -491,6 +498,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
     [block.at !== undefined ? formatTime()(block.at) : '', item().model ?? props.model ?? ''].filter(Boolean).join(' ');
   const entries = createMemo(() => {
     const current = item();
+    countComputation?.('entries', current.id);
     const list: Entry[] = [];
     const add = (kind: string, attached = false) => list.push({key: kind, kind, attached});
     if (current.role === 'user') {
@@ -558,7 +566,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
               const text = () => ('text' in block() ? (block() as {text: string}).text : '');
               const tail = createMemo(() =>
                 entry().block && 'text' in entry().block!
-                  ? item().streaming
+                  ? item().streaming && (!scrollCoordinates || text().length > 262144)
                     ? liveTail(text(), liveRows(), bodyWidth())
                     : text()
                   : '',
@@ -596,7 +604,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
                   <Show when={entry().kind === 'text'}>
                     <Box minWidth={0}>
                       <Text color={color('markdownHeading')}>⏺ </Text>
-                      <Markdown text={tail()} sourceOffset={text().length - tail().length} width={bodyWidth()} />
+                      <Markdown
+                        text={tail()}
+                        sourceOffset={text().length - tail().length}
+                        width={bodyWidth()}
+                        streaming={!!item().streaming}
+                      />
                     </Box>
                   </Show>
                   <Show when={entry().kind === 'hook'}>
@@ -620,6 +633,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                             sourceOffset={text().length - tail().length}
                             width={bodyWidth()}
                             tone="thinking"
+                            streaming={!!item().streaming}
                           />
                         </Box>
                       </Show>
@@ -729,14 +743,26 @@ export function Transcript(props: TranscriptProps) {
   const [expandedIds, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [keymap, setKeymap] = createSignal(keymapStore.get());
   onCleanup(keymapStore.subscribe(() => setKeymap(keymapStore.get())));
-  const live = () => {
-    if (props.historyOffset === undefined) return transcriptWindow(props.items, props.liveItems ?? 8).live;
-    const end = Math.max(0, props.items.length - Math.max(0, props.historyOffset));
-    return props.items.slice(Math.max(0, end - Math.max(1, props.liveItems ?? 8)), end);
-  };
-  const ids = () => (props.isActive ? live().flatMap(activityIds) : []);
-  const selected = () =>
-    props.focusedId ?? (localFocus() && ids().includes(localFocus()!) ? localFocus() : ids().at(-1));
+  const store = createTranscriptItems(() => props.items);
+  const live = createMemo(() => {
+    const all = store.ids();
+    if (props.historyOffset === undefined) {
+      const running = all.findIndex(id => store.active(id));
+      const split = Math.min(
+        Math.max(0, all.length - Math.max(1, props.liveItems ?? 8)),
+        running < 0 ? all.length : running,
+      );
+      return all.slice(split);
+    }
+    const end = Math.max(0, all.length - Math.max(0, props.historyOffset));
+    return all.slice(Math.max(0, end - Math.max(1, props.liveItems ?? 8)), end);
+  });
+  const ids = createMemo(() => (props.isActive ? live().flatMap(id => store.activities(id)) : []), undefined, {
+    equals: (a, b) => a.length === b.length && a.every((id, at) => id === b[at]),
+  });
+  const selected = createMemo(
+    () => props.focusedId ?? (localFocus() && ids().includes(localFocus()!) ? localFocus() : ids().at(-1)),
+  );
   const focus = (delta: number) => {
     const all = ids();
     if (!all.length) return;
@@ -761,37 +787,43 @@ export function Transcript(props: TranscriptProps) {
     },
     {isActive: () => !!props.isActive},
   );
-  const data = createMemo(() => {
-    const width = Math.max(1, props.width ?? terminal().columns);
-    const recent = visibleWindow(props.items, props.showAll || props.virtualScroll || false);
-    const shown = props.detailed ? recent.items : props.historyOffset !== undefined ? live() : props.items;
-    const previousCount =
-      props.detailed && !props.virtualScroll ? Math.max(0, props.items.length - DETAILED_RECENT_LIMIT) : 0;
-    const key = keyLabels(keymap(), 'Transcript', 'transcript:toggleShowAll')[0] ?? 'unbound';
-    return {width, shown, previousCount, key};
+  const width = () => Math.max(1, props.width ?? terminal().columns);
+  const previousCount = () =>
+    props.detailed && !props.virtualScroll ? Math.max(0, store.ids().length - DETAILED_RECENT_LIMIT) : 0;
+  const toggleKey = () => keyLabels(keymap(), 'Transcript', 'transcript:toggleShowAll')[0] ?? 'unbound';
+  const idsShown = createMemo(() => {
+    const ids = store.ids();
+    if (props.detailed) return props.showAll || props.virtualScroll ? ids : ids.slice(-DETAILED_RECENT_LIMIT);
+    if (props.historyOffset !== undefined) {
+      const end = Math.max(0, ids.length - Math.max(0, props.historyOffset));
+      return ids.slice(Math.max(0, end - Math.max(1, props.liveItems ?? 8)), end);
+    }
+    return ids;
   });
-  const idsShown = createMemo(() => data().shown.map(item => item.id));
-  const byId = createMemo(() => new Map(data().shown.map(item => [item.id, item])));
+  const countComputation = useContext(TranscriptComputations);
   return (
-    <Box width={data().width} minWidth={0} flexDirection="column">
-      {data().previousCount > 0 ? (
+    <Box width={width()} minWidth={0} flexDirection="column">
+      {previousCount() > 0 ? (
         <Text dimColor wrap="truncate-end">
-          {data().key === 'ctrl+e' ? 'Ctrl+E' : data().key} to {props.showAll ? 'hide' : 'show'}{' '}
-          <Text bold>{data().previousCount}</Text> previous messages
+          {toggleKey() === 'ctrl+e' ? 'Ctrl+E' : toggleKey()} to {props.showAll ? 'hide' : 'show'}{' '}
+          <Text bold>{previousCount()}</Text> previous messages
         </Text>
       ) : null}
       {props.historyOffset !== undefined ? (
         <Text dimColor>
-          History · {live().length} of {props.items.length} messages
+          History · {live().length} of {store.ids().length} messages
         </Text>
       ) : null}
       <For each={idsShown()}>
         {id => {
-          const item = createMemo<Item>(previous => byId().get(id) ?? previous, byId().get(id)!);
+          const item = createMemo<Item>(previous => {
+            countComputation?.('item', id);
+            return store.item(id) ?? previous;
+          }, store.item(id)!);
           return (
             <TranscriptItem
               item={item()}
-              width={data().width}
+              width={width()}
               focusedId={selected()?.startsWith(`${id}:`) ? selected() : undefined}
               expandedIds={props.expandedByItem ? props.expandedByItem.get(id) : expandedIds()}
               liveRows={props.liveRows}

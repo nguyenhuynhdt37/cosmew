@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {expect, spyOn, test} from 'bun:test';
+import {expect, spyOn, test, jest} from 'bun:test';
 import {createSignal} from 'solid-js';
 import {Text, LiveDialog} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
@@ -28,10 +28,19 @@ test('rules are cached through local rerenders and refreshed on streaming and pe
       await view.flush();
     }
     expect(reads.mock.calls.length).toBe(initial);
-    fixture.client.emitReactiveEvent('streaming');
-    fixture.client.emitReactiveEvent('reasoning');
+    jest.useFakeTimers();
+    try {
+      fixture.client.emitReactiveEvent('streaming');
+      fixture.client.emitReactiveEvent('reasoning');
+      expect(reads.mock.calls.length).toBe(initial);
+      jest.advanceTimersByTime(49);
+      expect(reads.mock.calls.length).toBe(initial);
+      jest.advanceTimersByTime(1);
+      expect(reads.mock.calls.length).toBeGreaterThan(initial);
+    } finally {
+      jest.useRealTimers();
+    }
     await view.flush();
-    expect(reads.mock.calls.length).toBeGreaterThan(initial);
     fixture.client.addPermissionRule('allow', 'Bash(npm test:*)');
     await view.flush();
     expect(view.frame()).toContain('Bash(npm test:*)');

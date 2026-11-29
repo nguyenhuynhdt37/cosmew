@@ -52,3 +52,39 @@ export function highlightedCode(source: string, lang: string, theme: HighlightTh
     }
   });
 }
+
+/**
+ * An open fence is provisional: highlight at geometric checkpoints and append
+ * the new suffix as plain text between them. This bounds total highlighting
+ * work by the final source length, including long multiline strings/comments.
+ * Closing the fence always highlights the exact full source.
+ */
+export function createCodeHighlighter(render = highlightedCode) {
+  let prefix = '';
+  let painted = '';
+  let appearance = '';
+  return (source: string, lang: string, theme: HighlightTheme, provisional = false): string => {
+    const key = [
+      lang,
+      theme.colors,
+      theme.syntaxHighlighting,
+      theme.engine.colorCapability,
+      theme.tokens.syntaxKeyword,
+      theme.tokens.syntaxString,
+      theme.tokens.syntaxComment,
+      theme.tokens.syntaxFunction,
+      theme.tokens.info,
+    ].join('|');
+    if (key !== appearance || !source.startsWith(prefix)) {
+      prefix = '';
+      painted = '';
+      appearance = key;
+    }
+    if (provisional && source.length < Math.max(128, prefix.length * 2)) return painted + source.slice(prefix.length);
+    if (source !== prefix || !provisional) {
+      prefix = source;
+      painted = render(source, lang, theme);
+    }
+    return painted;
+  };
+}

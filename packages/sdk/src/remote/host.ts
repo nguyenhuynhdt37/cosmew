@@ -208,7 +208,10 @@ export class CosmewIpcHost {
     this.unsubscribers.push(
       this.client.onReactiveEvent(event => {
         this.emitEvent('reactive', event);
-        if (event.kind !== 'streaming' || event.detail === 'state-changed') this.scheduleSnapshot();
+        // Delta observers already receive every event. A snapshot per reasoning
+        // fragment would bypass the UI's stream cadence just as text would.
+        if ((event.kind !== 'streaming' && event.kind !== 'reasoning') || event.detail === 'state-changed')
+          this.scheduleSnapshot();
       }),
       this.client.onInteractionEvent(event => {
         this.emitEvent('interaction', event);

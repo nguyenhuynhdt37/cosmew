@@ -1,5 +1,19 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, Index, For, Show, Switch, Match} from 'solid-js';
+import {
+  batch,
+  createContext,
+  createMemo,
+  createComputed,
+  createSignal,
+  Index,
+  For,
+  Show,
+  Switch,
+  Match,
+  untrack,
+  useContext,
+} from 'solid-js';
+import {createStore} from 'solid-js/store';
 import {Lexer, type Token, type Tokens} from 'marked';
 import {Box, Text} from './primitives';
 import {WindowedRows} from './windowed-rows';
@@ -7,9 +21,17 @@ import {useTheme} from '../contexts/theme';
 import {DiffView} from './diff';
 import {CodeBlock} from './code-block';
 import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
-import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from '../../core/ui/markdown-logic';
+import {
+  decode,
+  inlineRuns,
+  createMarkdownParser,
+  markdownFenceOpen,
+  singleLineBlocks,
+} from '../../core/ui/markdown-logic';
 export type {MarkdownProps} from '../../core/ui/markdown-types';
 import type {MarkdownProps} from '../../core/ui/markdown-types';
+
+export const MarkdownComputations = createContext<((key: string) => void) | undefined>(undefined);
 
 function Inline(props: {tokens: Token[]; width?: number}) {
   const {color} = useTheme();
@@ -76,9 +98,11 @@ function Blocks(props: {
   depth?: number;
   explicitSpacing?: boolean;
   tone?: MarkdownProps['tone'];
+  streaming?: boolean;
   sourceKeys?: ReadonlyMap<Token, string>;
 }) {
   const {color} = useTheme();
+  const countComputation = useContext(MarkdownComputations);
   const prose = () => color(props.tone === 'thinking' ? 'foregroundMuted' : 'foreground');
   const last = createMemo(() => props.tokens.findLastIndex(token => token !== null && token.type !== 'space'));
   const entries = createMemo(() => {
@@ -89,17 +113,36 @@ function Blocks(props: {
       return {key, token};
     });
   });
-  const keys = createMemo(() => entries().map(entry => entry.key));
-  const byKey = createMemo(() => new Map(entries().map(entry => [entry.key, entry.token])));
+  // Publish only changed token identities. A single map memo would invalidate
+  // every completed block source on each delta, even though parsing retained it.
+  // Function boxes keep Marked tokens opaque to Solid's recursive store proxy.
+  const [byKey, setByKey] = createStore<Record<string, {read: () => Token | null}>>({});
+  const [keys, setKeys] = createSignal<string[]>([], {
+    equals: (a, b) => a.length === b.length && a.every((key, at) => key === b[at]),
+  });
+  createComputed(() => {
+    const next = entries();
+    untrack(() =>
+      batch(() => {
+        const present = new Set(next.map(entry => entry.key));
+        for (const entry of next) {
+          if (!byKey[entry.key] || byKey[entry.key]!.read() !== entry.token)
+            setByKey(entry.key, {read: () => entry.token});
+        }
+        for (const key of Object.keys(byKey)) if (!present.has(key)) setByKey(key, undefined!);
+        setKeys(next.map(entry => entry.key));
+      }),
+    );
+  });
   return (
     <Show when={(props.depth ?? 0) <= 24} fallback={<Text>…</Text>}>
       <Box flexDirection="column" minWidth={0}>
         <For each={keys()}>
           {(key, index) => {
-            const source = createMemo<Token | null>(
-              previous => (byKey().has(key) ? byKey().get(key)! : previous),
-              byKey().get(key)!,
-            );
+            const source = createMemo<Token | null>(previous => {
+              countComputation?.(key);
+              return byKey[key] ? byKey[key]!.read() : previous;
+            }, byKey[key]!.read());
             const token = () => source()!;
             const inlineToken = () => token() as Tokens.Paragraph;
             const code = () => token() as Tokens.Code;
@@ -144,6 +187,7 @@ function Blocks(props: {
                           fallback={
                             <CodeBlock
                               code={code().text}
+                              provisional={!!props.streaming && markdownFenceOpen(code().raw)}
                               language={code().lang}
                               width={props.width}
                               label={false}
@@ -169,6 +213,7 @@ function Blocks(props: {
                             width={Math.max(1, props.width - 2)}
                             depth={(props.depth ?? 0) + 1}
                             tone={props.tone}
+                            streaming={props.streaming}
                           />
                         </Box>
                       </Match>
@@ -193,6 +238,7 @@ function Blocks(props: {
                                       width={Math.max(1, props.width - stringCells(prefix()))}
                                       depth={(props.depth ?? 0) + 1}
                                       tone={props.tone}
+                                      streaming={props.streaming}
                                     />
                                   </Box>
                                 </Box>
@@ -273,7 +319,8 @@ function TableRow(props: {cells: Tokens.TableCell[]; width: number; bold?: boole
   );
 }
 export function Markdown(props: MarkdownProps) {
-  const tokens = createMemo(() => parseMarkdown(props.text));
+  const parse = createMarkdownParser();
+  const tokens = createMemo(() => parse(props.text, props.streaming));
   const sourceKeys = createMemo(() => {
     let cursor = 0;
     const source = safeText(props.text.slice(0, 262144));
@@ -291,7 +338,15 @@ export function Markdown(props: MarkdownProps) {
     <Box width={columns()} flexDirection="column" minWidth={0}>
       <Show
         when={!!rows()}
-        fallback={<Blocks tokens={tokens()} sourceKeys={sourceKeys()} width={columns()} tone={props.tone} />}
+        fallback={
+          <Blocks
+            tokens={tokens()}
+            sourceKeys={sourceKeys()}
+            width={columns()}
+            tone={props.tone}
+            streaming={props.streaming}
+          />
+        }
       >
         <WindowedRows
           count={rows()!.length}
@@ -302,6 +357,7 @@ export function Markdown(props: MarkdownProps) {
               width={columns()}
               explicitSpacing
               tone={props.tone}
+              streaming={props.streaming}
             />
           )}
         />

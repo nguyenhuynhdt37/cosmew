@@ -94,3 +94,32 @@ node theo vị trí. Derivation của danh sách/item trả dữ liệu, không 
 khi delta/viewport đổi. Native Text theo revision của source + width/style, không
 serialize styled chunks ở mỗi lifecycle pass. Chi tiết test và số đo host còn chờ
 ở phần Phase P của delivery notes. Không suy ra mức CPU/độ trễ host từ test cell buffer.
+
+## Phase P2 — Giới hạn invalidation và công việc theo delta (2026-11-29)
+
+Không đổi IPC v1, shared agent-events contract hay dependency. Remote transport
+thêm tùy chọn cục bộ `immutableSnapshotReads`; composition root TUI bật nó.
+Getter khi đó trả DTO được freeze đệ quy và giữ identity tới snapshot/phase mới;
+SDK mặc định vẫn sao chép phòng vệ. Quyền, RPC và nội dung wire không đổi.
+Status phase được cập nhật từ reactive event; các delta cùng phase giữ identity.
+
+Transcript dùng Solid store theo id, signal text riêng từng item, danh sách id
+chỉ đổi khi thêm/xóa/sắp xếp. Markdown giữ token block đã chốt và publication
+riêng theo key; chỉ suffix chưa ổn định được lex lại. Citation scanner xử lý các
+line/block hoàn tất, highlighter fence mở dùng checkpoint tăng gấp đôi và tô lại
+đúng toàn bộ khi đóng. Text native dùng chung cache source/revision/width cho
+measure và clip (tối đa bốn width mỗi source).
+
+Compiler biên dịch trước toàn bộ TSX production trước khi renderer nhận input,
+cache nội dung ở `<Cosmew state>/cache/solid`; cache key gồm source, compiler,
+options, lockfile, Bun và environment. Babel config của repository không được
+nạp. Cache hỏng/không ghi được vẫn biên dịch trong startup; sau startup không
+biên dịch module production bị thiếu. Không tạo state canonical trước bước
+adopt legacy state. Nhịp stream text/reasoning 50 ms (≤20 publication/s), semantic
+transitions và phím vẫn tức thời.
+
+Đo test native append cuộn xuống: 1.171 ANSI bytes/frame; target <500 chưa đạt.
+OpenTUI 0.9.9 có sticky scene scroll nhưng không có API generic scroll-region diff
+đồng bộ với comparison buffer. Xem [evidence/giới hạn upstream](../delivery/tui-v4/phase-p2-scroll-output.md).
+Không coi cell-buffer tests là bằng chứng đạt CPU ≤5%; coordinator chạy lại host
+profile và host tests. Các số đo trước/sau ở [Phase P2](../delivery/tui-v4/native-renderer.md#phase-p2--giảm-công-việc-theo-delta-2026-11-29).
