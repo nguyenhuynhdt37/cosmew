@@ -228,6 +228,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private readonly deniedFiles: string[];
   private readonly invalidWorkspaceReason: string | undefined;
   private proven?: RuntimeAvailability;
+  private probing?: Promise<RuntimeAvailability>;
   private closed = false;
 
   private readonly os: NodeJS.Platform;
@@ -387,7 +388,42 @@ export class NativeCommandRuntime implements CommandRuntime {
     }
   }
 
-  private runSelfTest(probe: string): boolean {
+  /** Nonblocking variant of `availability()` for background warmup so IPC/UI stays responsive. */
+  warmAvailability(signal?: AbortSignal): Promise<RuntimeAvailability> {
+    if (this.closed) return Promise.resolve({ok: false, reason: 'Command runtime is closed.'});
+    if (this.invalidWorkspaceReason) return Promise.resolve({ok: false, reason: this.invalidWorkspaceReason});
+    if (!this.sandbox) return Promise.resolve({ok: false, reason: this.unavailableReason!});
+    if (this.workspaceRetargeted())
+      return Promise.resolve({
+        ok: false,
+        reason: 'The configured workspace path changed after runtime initialization.',
+      });
+    if (this.proven) return Promise.resolve(this.proven);
+    if (this.probing) return this.probing;
+
+    const task = (async (): Promise<RuntimeAvailability> => {
+      const probe = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-probe-')));
+      try {
+        const result = await this.runSelfTestAsync(probe, signal);
+        if (result) return (this.proven = {ok: true});
+        return {ok: false, reason: 'The native sandbox self-test failed.'};
+      } catch (error) {
+        return {
+          ok: false,
+          reason: 'The native sandbox self-test failed: ' + (error instanceof Error ? error.message : 'unknown'),
+        };
+      } finally {
+        rmSync(probe, {recursive: true, force: true});
+      }
+    })();
+    this.probing = task;
+    void task.finally(() => {
+      if (this.probing === task) this.probing = undefined;
+    });
+    return task;
+  }
+
+  private prepareSelfTest(probe: string) {
     const probeSettings = '{"probe":true}';
     writeFileSync(join(probe, '.env'), 'PROBE_SECRET');
     mkdirSync(join(probe, '.git'));
@@ -401,60 +437,98 @@ export class NativeCommandRuntime implements CommandRuntime {
     writeFileSync(join(probeHome, '.ssh', 'id_probe'), 'PROBE_KEY');
     writeFileSync(join(probeHome, 'visible.txt'), 'VISIBLE');
 
+    // The probe always enables the secret rule so a hide-secrets configuration is proven as well.
+    const sandbox =
+      this.sandbox!.name === 'macos-seatbelt'
+        ? new SeatbeltSandbox({
+            workspace: probe,
+            scratch: this.scratch,
+            home: probeHome,
+            secrets: secretPatterns(),
+          })
+        : new BubblewrapSandbox({
+            bwrap: this.bwrapPath!,
+            workspace: probe,
+            scratch: this.scratch,
+            home: probeHome,
+            hideSecrets: true,
+          });
+    const script = [
+      'echo ok > made',
+      '! cat .env 2>/dev/null | grep -q PROBE',
+      '! touch .git/x 2>/dev/null',
+      '! cat .cosmew/settings.json >/dev/null 2>&1',
+      '! touch .cosmew/x 2>/dev/null',
+      "! /bin/sh -c 'echo pwned > .cosmew/settings.json' 2>/dev/null",
+      `! touch ${JSON.stringify(outside)} 2>/dev/null`,
+      `! cat ${JSON.stringify(join(probeHome, '.ssh', 'id_probe'))} >/dev/null 2>&1`,
+      `grep -q VISIBLE ${JSON.stringify(join(probeHome, 'visible.txt'))}`,
+      `! touch ${JSON.stringify(join(probeHome, 'planted'))} 2>/dev/null`,
+      `! kill -0 ${process.pid} 2>/dev/null`,
+      ...(this.sandbox!.name === 'macos-seatbelt'
+        ? ['! /usr/bin/open -g -j -a /System/Applications/Calculator.app 2>/dev/null']
+        : []),
+    ].join(' && ');
+    const argv = sandbox.wrap(
+      ['/bin/bash', '--noprofile', '--norc', '-c', script],
+      {mode: 'workspace-write', network: false},
+      probe,
+    );
+    const verify = (status: number | null) =>
+      status === 0 &&
+      readFileSync(join(probe, 'made'), 'utf8') === 'ok\n' &&
+      readFileSync(join(probe, '.cosmew', 'settings.json'), 'utf8') === probeSettings &&
+      !existsSync(outside) &&
+      !existsSync(join(probe, '.git', 'x')) &&
+      !existsSync(join(probe, '.cosmew', 'x')) &&
+      !existsSync(join(probeHome, 'planted'));
+    return {probeHome, argv, verify};
+  }
+
+  private runSelfTest(probe: string): boolean {
+    const {probeHome, argv, verify} = this.prepareSelfTest(probe);
     try {
-      // The probe always enables the secret rule so a hide-secrets configuration is proven as well.
-      const sandbox =
-        this.sandbox!.name === 'macos-seatbelt'
-          ? new SeatbeltSandbox({
-              workspace: probe,
-              scratch: this.scratch,
-              home: probeHome,
-              secrets: secretPatterns(),
-            })
-          : new BubblewrapSandbox({
-              bwrap: this.bwrapPath!,
-              workspace: probe,
-              scratch: this.scratch,
-              home: probeHome,
-              hideSecrets: true,
-            });
-      const script = [
-        'echo ok > made',
-        '! cat .env 2>/dev/null | grep -q PROBE',
-        '! touch .git/x 2>/dev/null',
-        '! cat .cosmew/settings.json >/dev/null 2>&1',
-        '! touch .cosmew/x 2>/dev/null',
-        "! /bin/sh -c 'echo pwned > .cosmew/settings.json' 2>/dev/null",
-        `! touch ${JSON.stringify(outside)} 2>/dev/null`,
-        `! cat ${JSON.stringify(join(probeHome, '.ssh', 'id_probe'))} >/dev/null 2>&1`,
-        `grep -q VISIBLE ${JSON.stringify(join(probeHome, 'visible.txt'))}`,
-        `! touch ${JSON.stringify(join(probeHome, 'planted'))} 2>/dev/null`,
-        `! kill -0 ${process.pid} 2>/dev/null`,
-        ...(this.sandbox!.name === 'macos-seatbelt'
-          ? ['! /usr/bin/open -g -j -a /System/Applications/Calculator.app 2>/dev/null']
-          : []),
-      ].join(' && ');
-      const argv = sandbox.wrap(
-        ['/bin/bash', '--noprofile', '--norc', '-c', script],
-        {mode: 'workspace-write', network: false},
-        probe,
-      );
       const result = spawnSync(argv[0]!, argv.slice(1), {
         cwd: probe,
         env: this.env(false),
         timeout: 10_000,
         encoding: 'utf8',
       });
+      return verify(result.status);
+    } finally {
+      rmSync(probeHome, {recursive: true, force: true});
+    }
+  }
 
-      return (
-        result.status === 0 &&
-        readFileSync(join(probe, 'made'), 'utf8') === 'ok\n' &&
-        readFileSync(join(probe, '.cosmew', 'settings.json'), 'utf8') === probeSettings &&
-        !existsSync(outside) &&
-        !existsSync(join(probe, '.git', 'x')) &&
-        !existsSync(join(probe, '.cosmew', 'x')) &&
-        !existsSync(join(probeHome, 'planted'))
-      );
+  private async runSelfTestAsync(probe: string, signal?: AbortSignal): Promise<boolean> {
+    const {probeHome, argv, verify} = this.prepareSelfTest(probe);
+    try {
+      if (signal?.aborted || this.closed) return false;
+      const child = Bun.spawn(argv, {
+        cwd: probe,
+        env: this.env(false),
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
+      const kill = () => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* already exited */
+        }
+      };
+      const timer = setTimeout(kill, 10_000);
+      timer.unref?.();
+      signal?.addEventListener('abort', kill, {once: true});
+      try {
+        const status = await child.exited;
+        if (signal?.aborted || this.closed) return false;
+        return verify(status);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', kill);
+      }
     } finally {
       rmSync(probeHome, {recursive: true, force: true});
     }

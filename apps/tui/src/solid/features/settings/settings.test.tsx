@@ -183,10 +183,11 @@ test('Config preferences switch the live transcript and persist when the Solid s
     await view.press(ENTER);
     await view.waitFor(/❯ Show turn duration +OFF/);
     await view.press(ESC);
-    await view.waitFor(/Showing detailed transcript/);
+    await view.waitFor(/DETAIL_SENTINEL/);
+    expect(view.frame()).not.toContain('Showing detailed transcript');
     expect(view.frame()).toContain('DETAIL_SENTINEL');
     expect(view.frame()).not.toContain('· done ');
-    expect(view.frame()).not.toContain('manual mode');
+    expect(view.frame()).toContain('manual mode');
     expect(fixture.client.userPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
   } finally {
     await view.close();
@@ -194,6 +195,11 @@ test('Config preferences switch the live transcript and persist when the Solid s
   fixture.client.setToolsEnabled(true);
   const reopened = await openSolid(fixture.client, {width: 100, rows: 30});
   try {
+    await reopened.waitFor('manual mode');
+    expect(reopened.frame()).not.toContain('Showing detailed transcript');
+    await reopened.press('typed with verbose');
+    await reopened.waitFor('typed with verbose');
+    await reopened.handleKey('Ctrl+O');
     await reopened.waitFor('Showing detailed transcript');
     await reopened.handleKey('Ctrl+O');
     await reopened.waitFor('manual mode');

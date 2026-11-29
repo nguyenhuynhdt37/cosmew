@@ -2,7 +2,7 @@ import {resolve} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
 import {spawnBackendProcess, type BackendProcessHandle} from './backend-host';
 
-const FAILED_STARTUP_SHUTDOWN_MS = 500;
+const BACKEND_SHUTDOWN_MS = 500;
 
 export interface BackendTuiOptions {
   permissionArgs?: readonly string[];
@@ -16,7 +16,6 @@ export interface BackendTuiOptions {
 export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}): Promise<void> {
   const controller = new AbortController();
   let connected: BackendProcessHandle | undefined;
-  let failed = true;
   const onSignal = () => controller.abort();
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
@@ -38,12 +37,11 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     const {runPendingSolidTui} = await import('@cosmew/tui');
     await runPendingSolidTui(Promise.resolve({client, initialCommand, signal: controller.signal}));
-    failed = false;
   } catch (error) {
     throw controller.signal.aborted ? new CosmewError('CANCELLED') : error;
   } finally {
     try {
-      await connected?.close(failed ? FAILED_STARTUP_SHUTDOWN_MS : undefined);
+      await connected?.close(BACKEND_SHUTDOWN_MS);
     } finally {
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);

@@ -804,9 +804,15 @@ export function startup(
   const createFutrynClient = (
     workspaceRoot = resolve('.'),
     contextOptions: ProjectContextOptions = {},
+    clientOptions: {
+      deferWorkspaceDiscovery?: boolean;
+      waitForMcp?: (signal?: AbortSignal) => Promise<void>;
+    } = {},
   ): FutrynClient => {
     const contextBudget = projectContextOptions(contextOptions);
     const stateDirectory = realpathSync.native(resolve(directory));
+    let discoveryReady = !clientOptions.deferWorkspaceDiscovery;
+    let discoveryTask: Promise<void> | undefined;
     // Settings files (ADR 0061): user + project + local, repository files untrusted until approved.
     const canonicalWorkspace = canonicalWorkspacePath(workspaceRoot);
     const withSession = <T>(id: string, action: () => T): T => {
@@ -1208,7 +1214,8 @@ export function startup(
         },
         customAgents: {
           report: () => {
-            if (!toolsEnabled()) return {definitions: [], errors: [], warnings: []};
+            if (!toolsEnabled() || (!discoveryReady && !agentCatalog))
+              return {definitions: [], errors: [], warnings: []};
             try {
               return agentDefinitions().report();
             } catch {
@@ -1822,9 +1829,11 @@ export function startup(
         }
       },
       // Workspace and tools
-      memories: () => (toolsEnabled() && memoriesEnabled ? memories().list() : []),
+      memories: () => (toolsEnabled() && memoriesEnabled && (discoveryReady || memoryStore) ? memories().list() : []),
       memoryDirectory: () =>
-        toolsEnabled() && memoriesEnabled ? terminalText(redactor.text(memories().directory)) : null,
+        toolsEnabled() && memoriesEnabled && (discoveryReady || memoryStore)
+          ? terminalText(redactor.text(memories().directory))
+          : null,
       openMemoryDirectory: async () => {
         if (!toolsEnabled() || !memoriesEnabled) throw new FutrynError('UNSUPPORTED');
         memories().prepareDirectory(); // Explicit user action: ensure/validate the fixed private folder.
@@ -1832,7 +1841,8 @@ export function startup(
       },
       memoryAction: async (action, name, entry) =>
         toolPort.invoke({id: crypto.randomUUID(), name: 'memory', input: {...entry, action, name}}),
-      skills: () => (toolsEnabled() ? skillReport() : {skills: [], errors: [], warnings: []}),
+      skills: () =>
+        toolsEnabled() && (discoveryReady || skillCatalog) ? skillReport() : {skills: [], errors: [], warnings: []},
       reloadSkills: () => {
         if (!toolsEnabled()) return {skills: [], errors: [], warnings: []};
         skills().reload();
@@ -2001,11 +2011,79 @@ export function startup(
           if (!Object.keys(overrides).length) delete byWorkspace[canonicalWorkspace];
         }),
       availableTools: () =>
-        toolsEnabled()
+        toolsEnabled() && discoveryReady
           ? tools()
               .descriptors()
               .map(d => d.name)
           : [],
+      ...(clientOptions.deferWorkspaceDiscovery || clientOptions.waitForMcp
+        ? {
+            prepareWorkspace: (signal?: AbortSignal, onUpdate?: () => void) => {
+              const yieldTick = (ms = 0) =>
+                new Promise<void>(resolveTick => {
+                  const timer = setTimeout(resolveTick, ms);
+                  timer.unref?.();
+                });
+              const warmDiscovery = () => {
+                if (discoveryReady) return Promise.resolve();
+                discoveryTask ??= (async () => {
+                  // Let the consent/setToolsEnabled IPC response flush to the UI first.
+                  await yieldTick(20);
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  try {
+                    skills();
+                  } catch {
+                    /* surface discovery errors through skills() when queried */
+                  }
+                  await yieldTick();
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  try {
+                    agentDefinitions();
+                  } catch {
+                    /* surface discovery errors through agentTypes() when queried */
+                  }
+                  await yieldTick();
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  if (memoriesEnabled) {
+                    try {
+                      memories().list();
+                    } catch {
+                      /* surface memory errors when queried */
+                    }
+                  }
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  onUpdate?.();
+                  await yieldTick();
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  try {
+                    const runtime = commands() as CommandRuntime & {
+                      warmAvailability?: (abort?: AbortSignal) => Promise<unknown>;
+                    };
+                    if (typeof runtime.warmAvailability === 'function') await runtime.warmAvailability(signal);
+                  } catch {
+                    /* unavailable command runtimes fail closed on execution */
+                  }
+                  if (signal?.aborted || !toolsEnabled()) return;
+                  try {
+                    tools();
+                  } catch {
+                    /* surface tool initialization errors when used */
+                  }
+                  discoveryReady = true;
+                  onUpdate?.();
+                })().finally(() => {
+                  if (!discoveryReady) discoveryTask = undefined;
+                });
+                return discoveryTask;
+              };
+              return (async () => {
+                await warmDiscovery();
+                if (signal?.aborted || !toolsEnabled()) return;
+                if (clientOptions.waitForMcp) await clientOptions.waitForMcp(signal);
+              })();
+            },
+          }
+        : {}),
       mcpStatus: () => mcpHub.snapshot(),
       mcpManagerSnapshot: () => mcpManager.snapshot(),
       manageMcp: (action, signal) => mcpManager.perform(action, signal),
@@ -2061,7 +2139,7 @@ export function startup(
         if (sessionId) return openStoredConversation(sessionId).conv.previewContext(draft, projectBytes);
         return estimateInitialContext(
           draft ? [draft] : [],
-          modelTools(account, selection.modelId, wiring),
+          discoveryReady ? modelTools(account, selection.modelId, wiring) : undefined,
           {
             budget: wiring.budget,
             analysisOnly: wiring.analysisOnly,
@@ -2120,6 +2198,26 @@ export function startup(
       },
       workspace: resolve(workspaceRoot),
       terminalRuntime: () => {
+        if (!discoveryReady) {
+          const config = sandboxConfigNow();
+          const disabled = process.env.COSMEW_COMMAND_BACKEND === 'none';
+          return {
+            label: disabled
+              ? 'no sandbox'
+              : process.platform === 'darwin'
+                ? 'macOS Seatbelt'
+                : process.platform === 'linux'
+                  ? 'Linux bubblewrap'
+                  : 'no sandbox',
+            available: false,
+            reason: disabled ? 'Commands are disabled (COSMEW_COMMAND_BACKEND).' : 'Checking command runtime…',
+            sandbox: disabled ? 'unavailable' : config.enabled ? 'enabled' : 'disabled',
+            unsandboxedAllowed: config.allowUnsandboxed,
+            limitations: !config.enabled
+              ? ['sandbox.enabled is false: commands run WITHOUT the OS sandbox and with network.']
+              : [],
+          };
+        }
         const runtime = commands();
         const availability = runtime.availability();
         const config = sandboxConfigNow();
@@ -2389,6 +2487,7 @@ export function startup(
         queuedInputId,
         attachments,
       ) {
+        discoveryReady = true;
         const conv = activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv;
         const previousTurnConversation = currentTurnConversation;
         if (toolsEnabled() && !sessionDiffSnapshots.has(sessionId) && !conversations.get(sessionId)?.messages.length)

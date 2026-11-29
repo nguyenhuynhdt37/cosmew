@@ -33,10 +33,11 @@ test('user preferences toggle from Config and switch the live transcript view', 
     await view.press(ENTER);
     await wait(/❯ Show turn duration +OFF/);
     await view.press(ESC);
-    await wait(/Showing detailed transcript/);
+    await wait(/DETAIL_SENTINEL/);
+    expect(view.frame()).not.toContain('Showing detailed transcript');
     expect(view.frame()).toContain('DETAIL_SENTINEL');
     expect(view.frame()).not.toContain('· done ');
-    expect(view.frame()).not.toContain('manual mode');
+    expect(view.frame()).toContain('manual mode');
     expect(fixture.client.userPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
   } finally {
     await view.close();
@@ -44,6 +45,11 @@ test('user preferences toggle from Config and switch the live transcript view', 
 
   const reopened = await openSolid(fixture.client, {width: 100, rows: 30});
   try {
+    await waitForFrame({lastFrame: () => reopened.frame()}, frame => frame.includes('manual mode'));
+    expect(reopened.frame()).not.toContain('Showing detailed transcript');
+    await reopened.press('still typing');
+    await waitForFrame({lastFrame: () => reopened.frame()}, frame => frame.includes('still typing'));
+    await reopened.handleKey('Ctrl+O');
     await waitForFrame({lastFrame: () => reopened.frame()}, frame => frame.includes('Showing detailed transcript'));
     await reopened.handleKey('Ctrl+O');
     await waitForFrame({lastFrame: () => reopened.frame()}, frame => frame.includes('manual mode'));

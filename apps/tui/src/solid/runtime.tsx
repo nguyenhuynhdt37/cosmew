@@ -34,6 +34,21 @@ interface PreparedRuntime {
   mount(tree: () => JSX.Element): void;
 }
 
+const RUNTIME_SHUTDOWN_TIMEOUT_MS = 300;
+const RENDERER_CLOSE_TIMEOUT_MS = 250;
+
+function settleWithin(work: Promise<unknown> | undefined, ms: number): Promise<void> {
+  if (!work) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 /** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 export async function runSolidTui(options: SolidRuntimeOptions, prepared?: PreparedRuntime): Promise<void> {
   const stdin = options.stdin ?? process.stdin;
@@ -53,19 +68,29 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let restoreStdout = () => {};
   let output: ReturnType<typeof frameOutputStream> | undefined;
   let backendFailure: {exitCode: number | null; signalCode: string | null; sessionId?: string} | undefined;
+  let resolveClosed!: () => void;
+  const closedSignal = new Promise<void>(resolve => {
+    resolveClosed = resolve;
+  });
   const shutdown = () => {
     finishing ??= Promise.resolve().then(async () => {
       try {
-        await shellShutdown?.();
+        await settleWithin(shellShutdown?.(), RUNTIME_SHUTDOWN_TIMEOUT_MS);
       } finally {
         try {
-          await Promise.allSettled([
-            callClient(options.client, 'setUserInputAvailable', false),
-            callClient(options.client, 'setToolsEnabled', false),
-          ]);
+          if (!shellShutdown || options.client.toolsEnabled()) {
+            await settleWithin(
+              Promise.allSettled([
+                callClient(options.client, 'setUserInputAvailable', false),
+                callClient(options.client, 'setToolsEnabled', false),
+              ]),
+              200,
+            );
+          }
         } finally {
           renderer?.destroy();
-          await renderer?.closed;
+          await settleWithin(renderer?.closed, RENDERER_CLOSE_TIMEOUT_MS);
+          resolveClosed();
         }
       }
     });
@@ -208,7 +233,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     stopSelection = () => owner.off('selection', selected);
     if (prepared) prepared.mount(tree);
     else await render(tree, renderer);
-    await renderer.closed;
+    await Promise.race([renderer.closed, closedSignal]);
   } catch (error) {
     if (!backendFailure) throw error;
   } finally {

@@ -178,9 +178,21 @@ export function useSubmission(options: {
   const shutdown = async () => {
     closing = true;
     cancel();
-    await callClient(client, 'stopScheduledJob', 'all', undefined, 'TUI shutdown').catch(() => {});
-    await pending;
-    client.setScheduledTurnExecutor(undefined);
+    try {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 250);
+        timer.unref?.();
+        void Promise.allSettled([
+          callClient(client, 'stopScheduledJob', 'all', undefined, 'TUI shutdown'),
+          pending,
+        ]).finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    } finally {
+      client.setScheduledTurnExecutor(undefined);
+    }
   };
   return {submit, cancel, busy, checking, drain, sendQueuedNow, shutdown, completion: () => pending};
 }

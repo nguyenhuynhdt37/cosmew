@@ -49,8 +49,9 @@ settings and the appearance scope toggle do not control these preferences.
 
 Auto-compact off skips the model and excerpt checkpoints at the automatic
 pressure threshold. Manual compaction and context size limits still apply.
-Verbose starts in the detailed transcript view with expanded tool rows.
-Ctrl+O remains a session view toggle. Show turn duration controls the completed
+Verbose expands tool output and thinking rows in the normal view while keeping
+the composer visible (amended 2026-11-29). Ctrl+O enters and leaves the
+detailed transcript view independently. Show turn duration controls the completed
 turn timing line. Reduce motion retains the existing appearance key.
 
 ## File behavior

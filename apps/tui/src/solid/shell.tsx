@@ -59,6 +59,19 @@ export interface SolidShellProps {
   registerShutdown?: (shutdown: () => Promise<void>) => void;
 }
 
+const SHELL_SHUTDOWN_TIMEOUT_MS = 300;
+
+function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 function dismissalResult(route: string, raw: string) {
   switch (route) {
     case 'sessions':
@@ -155,8 +168,7 @@ export function SolidShell(props: SolidShellProps) {
     return client.userPreferences();
   });
   const verbose = createMemo(() => preferences().verbose);
-  const detail = useDetailedTranscript(verbose());
-  createEffect(() => detail.setDetailed(verbose()));
+  const detail = useDetailedTranscript(false);
   const notices = useNotices(16, {subscribeSubagents: false});
   const notifications = new TaskNotifications();
   const plan = usePlan();
@@ -490,10 +502,16 @@ export function SolidShell(props: SolidShellProps) {
         operations.push(callClient(client, 'dismissPermissionDialog', request.approvalId));
       for (const request of client.listPendingQuestions())
         operations.push(callClient(client, 'dismissQuestion', request.questionId));
-      operations.push(callClient(client, 'setUserInputAvailable', false), callClient(client, 'revokeToolGrants'));
-      await Promise.allSettled(operations);
-      await callClient(client, 'setToolsEnabled', false).catch(() => {});
-      if (theme.engine.isPreviewing()) theme.engine.cancelPreview();
+      operations.push(
+        callClient(client, 'setUserInputAvailable', false),
+        callClient(client, 'revokeToolGrants'),
+        callClient(client, 'setToolsEnabled', false),
+      );
+      try {
+        await settleWithin(Promise.allSettled(operations), SHELL_SHUTDOWN_TIMEOUT_MS);
+      } finally {
+        if (theme.engine.isPreviewing()) theme.engine.cancelPreview();
+      }
     })();
     return shutdownTask;
   };
@@ -767,6 +785,7 @@ export function SolidShell(props: SolidShellProps) {
                   tailStream={transcript.tail}
                   width={layout().mainWidth}
                   detailed={detail.detailed}
+                  verbose={verbose()}
                   inline={!fullscreen()}
                   isActive={!overlay.active && !diffHasFocus()}
                   activityKeys={detail.detailed || (!composer.draft.value && !composer.shortcuts)}

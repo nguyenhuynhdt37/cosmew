@@ -223,7 +223,35 @@ async function runTuiWithBackgroundMcp(
     continueLatest?: boolean;
   } = {},
 ): Promise<void> {
-  const client = app.createFutrynClient(resolve('.'));
+  const mcpAbort = new AbortController();
+  const abortMcp = () => mcpAbort.abort();
+  signal.addEventListener('abort', abortMcp, {once: true});
+  const mcpConnect = app.connectMcp(mcpAbort.signal).catch(() => undefined);
+  const client = app.createFutrynClient(
+    resolve('.'),
+    {},
+    {
+      deferWorkspaceDiscovery: true,
+      waitForMcp: waitSignal => {
+        if (!waitSignal) return mcpConnect.then(() => undefined);
+        if (waitSignal.aborted) return Promise.reject(new FutrynError('CANCELLED'));
+        return new Promise<void>((resolveWait, rejectWait) => {
+          const onAbort = () => rejectWait(new FutrynError('CANCELLED'));
+          waitSignal.addEventListener('abort', onAbort, {once: true});
+          mcpConnect.then(
+            () => {
+              waitSignal.removeEventListener('abort', onAbort);
+              resolveWait();
+            },
+            error => {
+              waitSignal.removeEventListener('abort', onAbort);
+              rejectWait(error);
+            },
+          );
+        });
+      },
+    },
+  );
   if (options.account) client.useAccount(options.account);
   if (options.model) client.selectModel(options.model);
   let initialCommand = options.initialCommand;
@@ -231,10 +259,6 @@ async function runTuiWithBackgroundMcp(
     const latest = client.listSessions()[0];
     if (latest) initialCommand = `/resume ${latest.id}`;
   }
-  const mcpAbort = new AbortController();
-  const abortMcp = () => mcpAbort.abort();
-  signal.addEventListener('abort', abortMcp, {once: true});
-  const mcpConnect = app.connectMcp(mcpAbort.signal).catch(() => undefined);
   try {
     const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({client, initialCommand});

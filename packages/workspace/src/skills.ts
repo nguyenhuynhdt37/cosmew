@@ -3,7 +3,7 @@ import {dirname, join, relative, resolve} from 'node:path';
 import {homedir} from 'node:os';
 import type {SkillDiagnostic, SkillMetadata, SkillsReport, SkillVisibility} from '@cosmew/contracts';
 import {WorkspaceDenied, WorkspaceRoot, type ResolvedPath} from './paths';
-import {ignoredDirectory, VENDORED_DIRECTORIES} from './files';
+import {ignoredDirectories, VENDORED_DIRECTORIES} from './files';
 import {parseCommandDocument, parseSkillDocument, SKILL_FILE_BYTES, SKILL_NAME} from './skill-parser';
 
 const systemRoot = resolve(import.meta.dir, '../skills');
@@ -66,12 +66,25 @@ export class SkillCatalog {
       if (dirname(cursor) === cursor) break;
     }
     const repository = new WorkspaceRoot(repo);
-    const roots: {path: string; source: SkillMetadata['source']; pluginId?: string}[] = [];
+    const scopes: string[] = [];
     for (let scope = options.workspace.root; ; scope = dirname(scope)) {
-      if (!ignoredDirectory(repository, relative(repo, scope) || '.'))
+      scopes.push(scope);
+      if (scope === repo) break;
+    }
+    const projectScopesAndRoots: string[] = [];
+    for (const scope of scopes) {
+      projectScopesAndRoots.push(relative(repo, scope) || '.');
+      for (const dir of ['.cosmew', '.agents', '.claude']) {
+        projectScopesAndRoots.push(relative(repo, join(scope, dir, 'skills')));
+        projectScopesAndRoots.push(relative(repo, join(scope, dir, 'commands')));
+      }
+    }
+    const ignoredRoots = ignoredDirectories(repository, projectScopesAndRoots);
+    const roots: {path: string; source: SkillMetadata['source']; pluginId?: string}[] = [];
+    for (const scope of scopes) {
+      if (!ignoredRoots.has(relative(repo, scope) || '.'))
         for (const dir of ['.cosmew', '.agents', '.claude'])
           roots.push({path: join(scope, dir, 'skills'), source: 'project'});
-      if (scope === repo) break;
     }
     for (const dir of ['.cosmew', '.agents', '.claude']) roots.push({path: join(home, dir, 'skills'), source: 'user'});
     for (const extra of options.extraSkillRoots?.() ?? []) {
@@ -131,38 +144,44 @@ export class SkillCatalog {
               });
             return;
           }
-          for (const item of readdirSync(directory, {withFileTypes: true}).sort((a, b) =>
-            a.name.localeCompare(b.name),
-          )) {
-            if (
-              !item.isDirectory() ||
-              item.name.startsWith('.') ||
-              VENDORED_DIRECTORIES.includes(item.name.toLowerCase())
+          const children = readdirSync(directory, {withFileTypes: true})
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .filter(
+              item =>
+                item.isDirectory() &&
+                !item.name.startsWith('.') &&
+                !VENDORED_DIRECTORIES.includes(item.name.toLowerCase()),
             )
-              continue;
-            const child = join(directory, item.name);
-            if (scan.source === 'project' && ignoredDirectory(repository, relative(repo, child))) continue;
-            walk(child, depth + 1);
+            .map(item => {
+              const child = join(directory, item.name);
+              return {child, rel: relative(repo, child)};
+            });
+          const ignoredChildren =
+            scan.source === 'project' && children.length
+              ? ignoredDirectories(
+                  repository,
+                  children.map(entry => entry.rel),
+                )
+              : undefined;
+          for (const entry of children) {
+            if (ignoredChildren?.has(entry.rel)) continue;
+            walk(entry.child, depth + 1);
           }
         } catch {
           this.errors.push({path: directory, code: 'INVALID_OR_UNREADABLE_SKILL'});
         }
       };
       // Missing roots are normal, permission errors are diagnostics.
-      if (
-        existsSync(scan.path) &&
-        (scan.source !== 'project' || !ignoredDirectory(repository, relative(repo, scan.path)))
-      )
+      if (existsSync(scan.path) && (scan.source !== 'project' || !ignoredRoots.has(relative(repo, scan.path))))
         walk(scan.path, 0);
     }
 
     // Custom prompt commands: `.cosmew/commands/**/*.md`, `.agents/commands/**/*.md`, `.claude/commands/**/*.md` (ADR 0124).
     const commandRoots: {path: string; source: 'project' | 'user'; pluginId?: string}[] = [];
-    for (let scope = options.workspace.root; ; scope = dirname(scope)) {
-      if (!ignoredDirectory(repository, relative(repo, scope) || '.'))
+    for (const scope of scopes) {
+      if (!ignoredRoots.has(relative(repo, scope) || '.'))
         for (const dir of ['.cosmew', '.agents', '.claude'])
           commandRoots.push({path: join(scope, dir, 'commands'), source: 'project'});
-      if (scope === repo) break;
     }
     for (const dir of ['.cosmew', '.agents', '.claude'])
       commandRoots.push({path: join(home, dir, 'commands'), source: 'user'});
@@ -178,12 +197,19 @@ export class SkillCatalog {
         }
         try {
           if (!lstatSync(directory).isDirectory() || realpathSync(directory) !== directory) return;
-          for (const item of readdirSync(directory, {withFileTypes: true}).sort((a, b) =>
-            a.name.localeCompare(b.name),
-          )) {
-            if (item.name.startsWith('.') || VENDORED_DIRECTORIES.includes(item.name.toLowerCase())) continue;
+          const entries = readdirSync(directory, {withFileTypes: true})
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .filter(item => !item.name.startsWith('.') && !VENDORED_DIRECTORIES.includes(item.name.toLowerCase()));
+          const ignoredChildren =
+            scan.source === 'project' && entries.length
+              ? ignoredDirectories(
+                  repository,
+                  entries.map(item => relative(repo, join(directory, item.name))),
+                )
+              : undefined;
+          for (const item of entries) {
             const child = join(directory, item.name);
-            if (scan.source === 'project' && ignoredDirectory(repository, relative(repo, child))) continue;
+            if (ignoredChildren?.has(relative(repo, child))) continue;
             if (item.isDirectory()) {
               walkCommands(child, depth + 1, [...prefixParts, item.name]);
               continue;
@@ -239,10 +265,7 @@ export class SkillCatalog {
           this.errors.push({path: directory, code: 'INVALID_OR_UNREADABLE_SKILL'});
         }
       };
-      if (
-        existsSync(scan.path) &&
-        (scan.source !== 'project' || !ignoredDirectory(repository, relative(repo, scan.path)))
-      )
+      if (existsSync(scan.path) && (scan.source !== 'project' || !ignoredRoots.has(relative(repo, scan.path))))
         walkCommands(scan.path, 0, []);
     }
   }

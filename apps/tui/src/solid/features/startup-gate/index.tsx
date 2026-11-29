@@ -22,9 +22,11 @@ export function useStartupGate(options: StartupGateOptions) {
   const [index, setIndex] = createSignal(0);
   const [exiting, setExiting] = createSignal(false);
   let opened = false;
+  let trusting = false;
   let mounted = true;
   const [error, setError] = createSignal('');
-  void callClient(client, 'setToolsEnabled', false).catch(() => setError('Could not disable workspace tools.'));
+  if (!trusted() || onboarding.step)
+    void callClient(client, 'setToolsEnabled', false).catch(() => setError('Could not disable workspace tools.'));
   onCleanup(() => {
     opened = false;
     mounted = false;
@@ -54,11 +56,22 @@ export function useStartupGate(options: StartupGateOptions) {
       next: () => setIndex(i => 1 - i),
       submit: () => {
         if (index() === 0) return exit();
+        if (trusting) return;
+        trusting = true;
         void callClient(client, 'trustWorkspace')
           .then(() => {
-            if (mounted && !exiting()) setTrusted(true);
+            trusting = false;
+            if (!mounted || exiting()) return;
+            if (client.toolsEnabled()) {
+              opened = true;
+              setTrusted(true);
+              options.onReady();
+            } else {
+              setTrusted(true);
+            }
           })
           .catch(() => {
+            trusting = false;
             if (mounted) setError('Could not save workspace trust. Press Enter to retry.');
           });
       },

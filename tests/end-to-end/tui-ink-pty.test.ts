@@ -986,3 +986,235 @@ globalThis.fetch = async (input, init) => {
   },
   30000,
 );
+
+test.skipIf(process.platform === 'win32')(
+  'PTY split-process: verbose keeps composer usable, single Ctrl+C never auto-exits, double Ctrl+C exits <1.5s even with hung MCP',
+  async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-ctrlc-pty-')));
+    const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-ctrlc-runtime-')));
+    const stateDir = join(dir, 'state');
+    const app = startup(stateDir, {vault: memoryVault()});
+    let terminal: Bun.Terminal | undefined;
+    let child: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      const client = app.createFutrynClient(dir);
+      finishFixtureOnboarding(client);
+      client.trustWorkspace();
+      client.updateUserPreferences({verbose: true});
+      client.updateAppearance({animations: {...client.getAppearance().animations, enabled: false}});
+      await app.shutdownCommands();
+      app.db.close();
+
+      // Deliberately stubborn MCP stdio server that ignores SIGTERM so shutdown must stay bounded.
+      const hungServer = join(runtimeDir, 'hung-mcp.js');
+      writeFileSync(
+        hungServer,
+        "process.on('SIGTERM', () => {});\nprocess.on('SIGINT', () => {});\nsetInterval(() => {}, 1000);\n",
+      );
+      writeFileSync(
+        join(stateDir, 'mcp.json'),
+        JSON.stringify({mcpServers: {hung: {command: process.execPath, args: [hungServer]}}}),
+      );
+
+      let output = '';
+      const screen = new TerminalScreen(120, 36);
+      terminal = new Bun.Terminal({
+        cols: 120,
+        rows: 36,
+        data(_t, bytes) {
+          screen.write(bytes);
+          output += Buffer.from(bytes).toString('utf8');
+        },
+      });
+      child = Bun.spawn([process.execPath, resolve('apps/cli/src/index.ts'), 'tui'], {
+        cwd: dir,
+        terminal,
+        env: {
+          PATH: process.env.PATH,
+          HOME: runtimeDir,
+          TMPDIR: runtimeDir,
+          BUN_INSTALL_CACHE_DIR: join(runtimeDir, 'bun-cache'),
+          XDG_CACHE_HOME: join(runtimeDir, 'cache'),
+          COSMEW_HOME: stateDir,
+          COSMEW_COMMAND_BACKEND: 'none',
+          TERM: 'xterm-256color',
+          LANG: 'en_US.UTF-8',
+          NO_COLOR: '1',
+        },
+      });
+      const wait = async (text: string, timeoutMs = 10000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!screen.text().includes(text) && Date.now() < deadline && child!.exitCode === null) await Bun.sleep(5);
+        expect(screen.text().includes(text), `waiting for ${text}; screen:\n${screen.text()}`).toBe(true);
+        expect(child!.exitCode).toBeNull();
+      };
+
+      // Bug 1 on real PTY: verbose=true opens normal view with composer usable, not Ctrl+O detailed view.
+      await wait('manual mode on');
+      expect(screen.text()).not.toContain('Showing detailed transcript');
+      terminal.write('hello');
+      await wait('hello');
+      // Clear draft with Ctrl+C (must not arm exit), then wait past the confirmation window.
+      terminal.write('\x03');
+      await Bun.sleep(100);
+      expect(screen.text()).not.toContain('Ctrl+C again to exit');
+
+      // First Ctrl+C on empty prompt shows hint; letting the window expire must NEVER trigger a stray exit.
+      terminal.write('\x03');
+      await wait('Ctrl+C again to exit', 3000);
+      await Bun.sleep(1000);
+      expect(child.exitCode).toBeNull();
+      terminal.write('alive');
+      await wait('alive');
+      terminal.write('\x03');
+      await Bun.sleep(100);
+
+      // Double Ctrl+C exits with code 0 within 1.5s and restores terminal modes even with the hung MCP child.
+      const beforeExitOutput = output.length;
+      terminal.write('\x03');
+      await wait('Ctrl+C again to exit', 3000);
+      const tExit = performance.now();
+      terminal.write('\x03');
+      const exitCode = await Promise.race([child.exited, Bun.sleep(4000).then(() => 'TIMEOUT' as const)]);
+      const exitMs = performance.now() - tExit;
+      expect(exitCode).toBe(0);
+      expect(exitMs).toBeLessThan(1500);
+      const tail = output.slice(beforeExitOutput);
+      expect(tail).toContain('\x1b[?25h');
+      expect(tail).toContain('\x1b[?1000l');
+    } finally {
+      child?.kill('SIGKILL');
+      if (child) await child.exited;
+      terminal?.close();
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(runtimeDir, {recursive: true, force: true});
+    }
+  },
+  25000,
+);
+
+test.skipIf(process.platform === 'win32')(
+  'PTY split-process: folder consent opens composer within 200ms while slow MCP and workspace discovery run in background',
+  async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-consent-pty-')));
+    const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-consent-runtime-')));
+    const stateDir = join(dir, 'state');
+    const wsDir = join(dir, 'repo');
+    mkdirSync(wsDir, {recursive: true});
+    let terminal: Bun.Terminal | undefined;
+    let child: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      // Realistic git repo with AGENTS.md, project skills, and source files.
+      const git = (...args: string[]) =>
+        Bun.spawnSync(
+          [
+            'git',
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'commit.gpgsign=false',
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@t',
+            ...args,
+          ],
+          {
+            cwd: wsDir,
+            env: {...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'},
+            stdout: 'ignore',
+            stderr: 'ignore',
+          },
+        );
+      git('init', '-q', '-b', 'main');
+      writeFileSync(join(wsDir, 'AGENTS.md'), '# Repo instructions\n');
+      for (let i = 0; i < 15; i++) {
+        mkdirSync(join(wsDir, '.agents', 'skills', `proj-skill-${i}`), {recursive: true});
+        writeFileSync(
+          join(wsDir, '.agents', 'skills', `proj-skill-${i}`, 'SKILL.md'),
+          `---\nname: proj-skill-${i}\ndescription: Skill ${i}\n---\nBody ${i}\n`,
+        );
+      }
+      for (let i = 0; i < 80; i++) {
+        const sub = join(wsDir, 'src', `m${i % 8}`);
+        mkdirSync(sub, {recursive: true});
+        writeFileSync(join(sub, `f${i}.ts`), `export const n${i} = ${i};\n`);
+      }
+      git('add', '.');
+      git('commit', '-qm', 'baseline');
+
+      const app = startup(stateDir, {vault: memoryVault()});
+      const client = app.createFutrynClient(wsDir);
+      finishFixtureOnboarding(client);
+      client.updateAppearance({animations: {...client.getAppearance().animations, enabled: false}});
+      await app.shutdownCommands();
+      app.db.close();
+
+      // Deliberately slow MCP server that stays pending during folder consent.
+      const slowServer = join(runtimeDir, 'slow-mcp.js');
+      writeFileSync(slowServer, 'setTimeout(() => process.exit(0), 8000);\n');
+      writeFileSync(
+        join(stateDir, 'mcp.json'),
+        JSON.stringify({mcpServers: {slow: {command: process.execPath, args: [slowServer]}}}),
+      );
+
+      const screen = new TerminalScreen(120, 36);
+      terminal = new Bun.Terminal({
+        cols: 120,
+        rows: 36,
+        data(_t, bytes) {
+          screen.write(bytes);
+        },
+      });
+      child = Bun.spawn([process.execPath, resolve('apps/cli/src/index.ts'), 'tui'], {
+        cwd: wsDir,
+        terminal,
+        env: {
+          PATH: process.env.PATH,
+          HOME: runtimeDir,
+          TMPDIR: runtimeDir,
+          BUN_INSTALL_CACHE_DIR: join(runtimeDir, 'bun-cache'),
+          XDG_CACHE_HOME: join(runtimeDir, 'cache'),
+          COSMEW_HOME: stateDir,
+          TERM: 'xterm-256color',
+          LANG: 'en_US.UTF-8',
+          NO_COLOR: '1',
+        },
+      });
+      const wait = async (text: string, timeoutMs = 10000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!screen.text().includes(text) && Date.now() < deadline && child!.exitCode === null) await Bun.sleep(2);
+        expect(screen.text().includes(text), `waiting for ${text}; screen:\n${screen.text()}`).toBe(true);
+        expect(child!.exitCode).toBeNull();
+      };
+
+      await wait('Yes, I trust this folder');
+      terminal.write('\x1b[B');
+      await wait('❯ Yes, I trust this folder');
+      const tEnter = performance.now();
+      terminal.write('\r');
+      await wait('manual mode on', 3000);
+      const consentMs = performance.now() - tEnter;
+      expect(consentMs).toBeLessThan(200);
+
+      // Composer accepts typing right away while background discovery / slow MCP runs.
+      terminal.write('fast consent');
+      await wait('fast consent', 2000);
+
+      // Clean double Ctrl+C exit.
+      terminal.write('\x03');
+      await Bun.sleep(60);
+      terminal.write('\x03');
+      await wait('Ctrl+C again to exit', 3000);
+      terminal.write('\x03');
+      expect(await Promise.race([child.exited, Bun.sleep(4000).then(() => 'TIMEOUT')])).toBe(0);
+    } finally {
+      child?.kill('SIGKILL');
+      if (child) await child.exited;
+      terminal?.close();
+      rmSync(dir, {recursive: true, force: true});
+      rmSync(runtimeDir, {recursive: true, force: true});
+    }
+  },
+  25000,
+);

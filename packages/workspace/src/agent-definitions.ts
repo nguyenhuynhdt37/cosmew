@@ -3,7 +3,7 @@ import {dirname, join, relative, resolve} from 'node:path';
 import {homedir} from 'node:os';
 import type {AgentDefinitionDiagnostic, AgentDefinitionsReport, CustomAgentDefinition} from '@cosmew/contracts';
 import {WorkspaceRoot} from './paths';
-import {ignoredDirectory} from './files';
+import {ignoredDirectories} from './files';
 import {SKILL_NAME, scalar} from './skill-parser';
 
 /** Custom agent files are bounded smaller than skills: the whole body reaches one child's context. */
@@ -160,12 +160,22 @@ export class AgentDefinitionCatalog {
       if (dirname(cursor) === cursor) break;
     }
     const repository = new WorkspaceRoot(repo);
-    const roots: {path: string; source: 'project' | 'user'; pluginId?: string}[] = [];
+    const scopes: string[] = [];
     for (let scope = options.workspace.root; ; scope = dirname(scope)) {
-      if (!ignoredDirectory(repository, relative(repo, scope) || '.'))
+      scopes.push(scope);
+      if (scope === repo) break;
+    }
+    const projectDirs: string[] = [];
+    for (const scope of scopes) {
+      projectDirs.push(relative(repo, scope) || '.');
+      for (const dir of ['.cosmew', '.claude', '.agents']) projectDirs.push(relative(repo, join(scope, dir, 'agents')));
+    }
+    const ignoredDirs = ignoredDirectories(repository, projectDirs);
+    const roots: {path: string; source: 'project' | 'user'; pluginId?: string}[] = [];
+    for (const scope of scopes) {
+      if (!ignoredDirs.has(relative(repo, scope) || '.'))
         for (const dir of ['.cosmew', '.claude', '.agents'])
           roots.push({path: join(scope, dir, 'agents'), source: 'project'});
-      if (scope === repo) break;
     }
     for (const dir of ['.cosmew', '.claude']) roots.push({path: join(home, dir, 'agents'), source: 'user'});
     for (const extra of options.extraRoots?.() ?? []) {
@@ -175,7 +185,7 @@ export class AgentDefinitionCatalog {
     for (const scan of roots) {
       try {
         if (!existsSync(scan.path)) continue;
-        if (scan.source === 'project' && ignoredDirectory(repository, relative(repo, scan.path))) continue;
+        if (scan.source === 'project' && ignoredDirs.has(relative(repo, scan.path))) continue;
         if (!lstatSync(scan.path).isDirectory() || realpathSync(scan.path) !== scan.path) {
           this.errors.push({path: this.short(scan, scan.path, repo, home), code: 'UNSAFE_AGENT_PATH'});
           continue;

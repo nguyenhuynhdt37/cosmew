@@ -42,6 +42,7 @@ export function useTranscriptViewport(input: {
   items: Accessor<readonly TranscriptItem[]>;
   width: Accessor<number>;
   detailed: Accessor<boolean>;
+  verbose?: Accessor<boolean>;
   rows: Accessor<number | undefined>;
   back: Accessor<number>;
   anchors: ReadonlyMap<string, Renderable>;
@@ -49,10 +50,11 @@ export function useTranscriptViewport(input: {
   showTurnDuration?: Accessor<boolean>;
 }) {
   const [revision, setRevision] = createSignal(0);
+  const cacheIndex = () => (input.detailed() ? 2 : 0) + (input.verbose?.() ? 1 : 0);
   const caches = createMemo(() => {
     input.width();
     input.showTurnDuration?.();
-    return [false, true].map(() => ({
+    return [0, 1, 2, 3].map(() => ({
       heights: new WeakMap<TranscriptItem, number>(),
       estimates: new WeakMap<TranscriptItem, number>(),
     }));
@@ -61,12 +63,12 @@ export function useTranscriptViewport(input: {
   const offsets = createMemo(() => {
     revision();
     if (!enabled()) return [];
-    const {heights, estimates} = caches()[input.detailed() ? 1 : 0]!;
+    const {heights, estimates} = caches()[cacheIndex()]!;
     const values = [0];
     for (const item of input.items()) {
       let estimate = estimates.get(item);
       if (estimate === undefined) {
-        estimate = estimatedHeight(item, input.width(), input.detailed());
+        estimate = estimatedHeight(item, input.width(), input.detailed(), !!input.verbose?.());
         estimates.set(item, estimate);
       }
       values.push(values.at(-1)! + (heights.get(item) ?? estimate));
@@ -94,7 +96,7 @@ export function useTranscriptViewport(input: {
   const shownById = createMemo(() => new Map(shown().map(item => [item.id, item])));
   const measure = (ids: ReadonlySet<string>) => {
     if (!enabled()) return;
-    const {heights, estimates} = caches()[input.detailed() ? 1 : 0]!;
+    const {heights, estimates} = caches()[cacheIndex()]!;
     let changed = false;
     const highlighted = input.highlightedId?.();
     const mounted = shownById();
@@ -228,6 +230,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     items: () => sourceItems(),
     width,
     detailed: () => !!props.detailed,
+    verbose: () => !!props.verbose,
     rows: () => (props.inline ? undefined : rows()),
     back,
     anchors,
@@ -261,6 +264,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!window.enabled()) return;
     width();
     props.detailed;
+    props.verbose;
     props.showTurnDuration;
     highlight();
     for (const item of window.shown()) measureItem(item.id);

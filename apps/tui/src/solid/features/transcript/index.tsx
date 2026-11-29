@@ -408,6 +408,7 @@ export interface TranscriptItemProps {
   tailStream?: TranscriptTailSource;
   /** Ctrl+O: every tool as `⏺ Bash(cmd)` with its full result, reasoning open and a `<time> <model>` header per answer. */
   detailed?: boolean;
+  verbose?: boolean;
   showTurnDuration?: boolean;
   /** Model name for the detailed header when the item does not carry one. */
   searchMatch?: {id: string; start: number; end: number; text: string};
@@ -420,6 +421,7 @@ function TranscriptTools(props: {
   block: {callIds: string[]};
   width: number;
   detailed: boolean;
+  verbose: boolean;
   expandedIds: ReadonlySet<string>;
   focusedId?: string;
   animate: boolean;
@@ -446,6 +448,7 @@ function TranscriptTools(props: {
     () => ({
       width: props.width,
       detailed: props.detailed,
+      verbose: props.verbose,
       expandedIds: props.expandedIds,
       focusedId: props.focusedId,
       animate: props.animate,
@@ -455,6 +458,7 @@ function TranscriptTools(props: {
       equals: (a, b) =>
         a.width === b.width &&
         a.detailed === b.detailed &&
+        a.verbose === b.verbose &&
         a.expandedIds === b.expandedIds &&
         a.focusedId === b.focusedId &&
         a.animate === b.animate,
@@ -462,7 +466,8 @@ function TranscriptTools(props: {
   );
   const view = createMemo(() => {
     const {item, block} = source();
-    const {width, detailed, expandedIds, focusedId, animate} = settings();
+    const {width, detailed, verbose, expandedIds, focusedId, animate} = settings();
+    const expandTools = detailed || verbose;
     const {calls, results} = itemPresentation(item);
     const short = width < 60;
     const expansionHint = short ? (navigation?.compactExpandHint ?? navigation?.expandHint) : navigation?.expandHint;
@@ -473,13 +478,13 @@ function TranscriptTools(props: {
       calls,
       results,
       live: !!item.streaming,
-      isolated: callId => detailed || isUserShell(callId) || (!navigation && expandedIds.has(toolId(callId))),
+      isolated: callId => expandTools || isUserShell(callId) || (!navigation && expandedIds.has(toolId(callId))),
     });
     const tool = (callId: string, expanded: boolean, standalone: boolean) => {
       const id = toolId(callId);
       const call = calls.get(callId)!;
       const result = results.get(callId);
-      const interactive = standalone && !!navigation && !detailed && !isUserShell(callId);
+      const interactive = standalone && !!navigation && !expandTools && !isUserShell(callId);
       const fileChange = isFileChangeTool(call.name);
       const applied = fileChange && (result?.status === 'ok' || result?.code === 'PARTIAL_APPLY');
       const hasHiddenDiff =
@@ -537,7 +542,7 @@ function TranscriptTools(props: {
           key: toolId(segment.callId),
           node: tool(
             segment.callId,
-            detailed || isUserShell(segment.callId) || expandedIds.has(toolId(segment.callId)),
+            expandTools || isUserShell(segment.callId) || expandedIds.has(toolId(segment.callId)),
             true,
           ),
         });
@@ -740,11 +745,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
                     }
                   : undefined;
               const activityId = () => `${item().id}:reasoning:${block().index}`;
-              const open = () => !!props.detailed || expanded().has(activityId());
+              const expandAll = () => !!props.detailed || !!props.verbose;
+              const open = () => expandAll() || expanded().has(activityId());
               const title = () => (
                 <Text italic color={ui.color('thinking')}>
                   {props.focusedId === activityId() ? '› ' : ''}✻ Thinking… {open() ? '▾' : '▸'}
-                  {!props.detailed && navigation?.expandHint
+                  {!expandAll() && navigation?.expandHint
                     ? open()
                       ? ' (click to collapse)'
                       : ` ${navigation.expandHint}`
@@ -792,7 +798,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                   </Show>
                   <Show when={entry().kind === 'reasoning'}>
                     <Box flexDirection="column" minWidth={0}>
-                      <Show when={navigation && !props.detailed} fallback={title()}>
+                      <Show when={navigation && !expandAll()} fallback={title()}>
                         <ActivityRow id={activityId()} itemId={item().id} width={width()}>
                           {title()}
                         </ActivityRow>
@@ -817,6 +823,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                       block={block() as {callIds: string[]}}
                       width={width()}
                       detailed={!!props.detailed}
+                      verbose={!!props.verbose}
                       expandedIds={expanded()}
                       focusedId={props.focusedId}
                       animate={props.animate !== false}
@@ -950,6 +957,8 @@ export interface TranscriptProps {
   tailStream?: TranscriptTailSource;
   /** Ctrl+O detailed transcript (see `useDetailedTranscript`). */
   detailed?: boolean;
+  /** User `verbose` preference: expands tool output in normal view while keeping the composer visible. */
+  verbose?: boolean;
   showTurnDuration?: boolean;
   showAll?: boolean;
   /** Virtual history owns its window and disables the legacy show-all window (B4/B7). */
@@ -1053,6 +1062,7 @@ export function Transcript(props: TranscriptProps) {
               tailStream={props.tailStream}
               animate={props.animate}
               detailed={props.detailed}
+              verbose={props.verbose}
               showTurnDuration={props.showTurnDuration}
               searchMatch={props.searchMatch?.id === id ? props.searchMatch : undefined}
               model={props.model}

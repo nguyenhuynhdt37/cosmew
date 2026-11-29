@@ -6,7 +6,13 @@ export {
   type ResolvedPath,
   type WriteTarget,
 } from './paths';
-export {ignoredDirectory, listWorkspaceFiles, VENDORED_DIRECTORIES, type FileListing} from './files';
+export {
+  ignoredDirectories,
+  ignoredDirectory,
+  listWorkspaceFiles,
+  VENDORED_DIRECTORIES,
+  type FileListing,
+} from './files';
 export {
   ProjectContextLoader,
   nestedLabel,

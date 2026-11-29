@@ -4,7 +4,8 @@ export const TRANSCRIPT_ITEM_GAP = 1;
 export const OVERSCAN_ROWS = 6;
 export const MIN_VIRTUAL_ITEMS = 12;
 
-export function estimatedHeight(item: TranscriptItem, width: number, detailed: boolean) {
+export function estimatedHeight(item: TranscriptItem, width: number, detailed: boolean, verbose = false) {
+  const expandTools = detailed || verbose;
   const textRows = (text: string) => {
     let rows = 0;
     for (const line of text.slice(0, 262144).split('\n')) rows += Math.max(1, Math.ceil(line.length / width));
@@ -15,10 +16,10 @@ export function estimatedHeight(item: TranscriptItem, width: number, detailed: b
   if (item.context) rows += 20;
   rows += item.notices?.length ?? 0;
   for (const part of item.parts ?? []) {
-    if (part.kind === 'reasoning') rows += detailed ? 2 + textRows(part.text) : 2;
+    if (part.kind === 'reasoning') rows += expandTools ? 2 + textRows(part.text) : 2;
     if (part.kind === 'hook' && detailed) rows += 2;
   }
-  if (item.toolCalls?.length) rows += detailed ? item.toolCalls.length * 16 : 2;
+  if (item.toolCalls?.length) rows += expandTools ? item.toolCalls.length * 16 : 2;
   return Math.max(2, rows + 1);
 }
 

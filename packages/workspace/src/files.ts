@@ -60,6 +60,38 @@ export function ignoredDirectory(workspace: WorkspaceRoot, relative: string): bo
 }
 
 /**
+ * Batch version of `ignoredDirectory`: checks many workspace-relative directories with at most one
+ * hardened `git check-ignore --stdin -z` invocation instead of spawning Git per directory.
+ */
+export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly string[]): Set<string> {
+  const ignored = new Set<string>();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (const relative of relatives) {
+    if (!relative || relative === '.' || seen.has(relative)) continue;
+    seen.add(relative);
+    const segments = relative.split('/');
+    if (segments.some(segment => VENDORED_DIRECTORIES.includes(segment.toLowerCase()))) ignored.add(relative);
+    else candidates.push(relative);
+  }
+  if (!candidates.length) return ignored;
+  const git = Bun.spawnSync(['git', ...SAFE_GIT_OPTIONS, 'check-ignore', '--stdin', '-z'], {
+    cwd: workspace.root,
+    env: safeGitEnvironment(),
+    stdin: Buffer.from(candidates.map(item => `${item}/\0`).join(''), 'utf8'),
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
+  if (git.exitCode === 0) {
+    for (const raw of Buffer.from(git.stdout).toString('utf8').split('\0')) {
+      if (!raw) continue;
+      ignored.add(raw.endsWith('/') ? raw.slice(0, -1) : raw);
+    }
+  }
+  return ignored;
+}
+
+/**
  * Files a tool may search: tracked and untracked-but-not-ignored files from Git when the root is
  * a repository, otherwise a walk that skips `.git` and never follows symlinked directories.
  */

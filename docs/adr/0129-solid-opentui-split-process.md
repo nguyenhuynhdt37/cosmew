@@ -158,3 +158,12 @@ its alternate-screen and kitty keyboard stacks. Cosmew resets shared terminal
 modes and drains stdin for 125 ms in raw mode before handing cooked input back
 to the shell. This also covers normal exit, handled signals and a backend crash.
 The startup diagnostic starts on a fresh line after terminal restoration.
+
+Every await on the interactive exit path is bounded: shell/runtime cleanup
+settles within 300 ms, renderer close within 250 ms, backend child flush/close
+within 350 ms before closing SQLite, and the parent closes the child within
+500 ms before escalating to `SIGTERM` and then `SIGKILL`. In interactive TUI
+sessions, folder consent returns immediately while workspace discovery (skills
+with batched `git check-ignore`, custom agents, memories, async sandbox probe)
+and MCP startup warm in the background; `sendMessage` awaits any pending
+preparation before starting a turn.

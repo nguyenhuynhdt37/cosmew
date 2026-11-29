@@ -328,6 +328,12 @@ export interface FutrynBackendPorts {
   /** Names of the Cosmew tools actually offered now (folder consent + runtime availability). */
   availableTools?(): string[];
   /**
+   * Optional background preparation kicked off when workspace tools are enabled (e.g. MCP connect,
+   * skill/agent discovery, sandbox self-test). Must not block `setToolsEnabled(true)` or
+   * `trustWorkspace()`; `sendMessage` awaits it before starting a turn.
+   */
+  prepareWorkspace?(signal?: AbortSignal, onUpdate?: () => void): Promise<void>;
+  /**
    * User MCP servers (ADR 0068). Present when this process can connect `mcp.json`.
    * Absent means the integration is not wired, which status reports as `not-implemented`.
    */
@@ -699,10 +705,30 @@ export class FutrynClient {
     }
   }
 
+  private workspacePrep: Promise<void> | null = null;
+  private workspacePrepAbort: AbortController | null = null;
+
   /** Allow or withhold workspace tools for this client (the TUI enables them after folder consent). */
   setToolsEnabled(enabled: boolean): void {
-    if (!enabled) this.cancelPlanApproval();
+    if (!enabled) {
+      this.cancelPlanApproval();
+      this.workspacePrepAbort?.abort();
+      this.workspacePrepAbort = null;
+      this.workspacePrep = null;
+    }
     this.toolsAllowed = enabled;
+    if (enabled && this.ports.prepareWorkspace && !this.workspacePrep) {
+      const controller = new AbortController();
+      this.workspacePrepAbort = controller;
+      const prep = Promise.resolve()
+        .then(() =>
+          this.ports.prepareWorkspace!(controller.signal, () => {
+            if (!controller.signal.aborted && this.toolsAllowed) this.notifyStateChange();
+          }),
+        )
+        .catch(() => undefined);
+      this.workspacePrep = prep;
+    }
     this.notifyStateChange();
     if (enabled) this.reviewSettingsTrust();
   }
@@ -2729,6 +2755,24 @@ export class FutrynClient {
     let assistantText = '';
     let responseStart = 0;
     try {
+      if (this.toolsAllowed && this.workspacePrep) {
+        const prep = this.workspacePrep;
+        if (turnSignal.aborted) throw new FutrynError('CANCELLED');
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => reject(new FutrynError('CANCELLED'));
+          turnSignal.addEventListener('abort', onAbort, {once: true});
+          prep.then(
+            () => {
+              turnSignal.removeEventListener('abort', onAbort);
+              resolve();
+            },
+            error => {
+              turnSignal.removeEventListener('abort', onAbort);
+              reject(error);
+            },
+          );
+        });
+      }
       for await (const event of this.ports.sendTurn(
         session.id,
         trimmed,

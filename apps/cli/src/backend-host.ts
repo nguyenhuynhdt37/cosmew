@@ -16,6 +16,22 @@ import {
 
 const PARENT_POLL_INTERVAL_MS = 500;
 const STDERR_TAIL_LIMIT = 4096;
+const CHILD_SHUTDOWN_TIMEOUT_MS = 350;
+const DEFAULT_CLOSE_TIMEOUT_MS = 500;
+const POST_ACK_EXIT_WAIT_MS = 100;
+const SIGTERM_WAIT_MS = 200;
+const SIGKILL_WAIT_MS = 150;
+
+function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
 
 function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
@@ -25,6 +41,25 @@ function isProcessAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code === 'EPERM';
   }
+}
+
+function awaitWithAbort(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return work.then(() => undefined);
+  if (signal.aborted) return Promise.reject(new FutrynError('CANCELLED'));
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(new FutrynError('CANCELLED'));
+    signal.addEventListener('abort', onAbort, {once: true});
+    work.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 async function initializeBackend(argv: string[]) {
@@ -54,7 +89,17 @@ async function initializeBackend(argv: string[]) {
   const app = startup(undefined, {permissions: launchPermissions});
   try {
     await app.migrationCleanup;
-    return {app, client: app.createFutrynClient(workspace), connectMcp};
+    const mcpAbort = new AbortController();
+    const mcpConnect = connectMcp ? app.connectMcp(mcpAbort.signal).catch(() => undefined) : Promise.resolve(undefined);
+    const client = app.createFutrynClient(
+      workspace,
+      {},
+      {
+        deferWorkspaceDiscovery: true,
+        ...(connectMcp ? {waitForMcp: signal => awaitWithAbort(mcpConnect, signal)} : {}),
+      },
+    );
+    return {app, client, mcpAbort, mcpConnect};
   } catch (error) {
     try {
       try {
@@ -107,9 +152,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
     return undefined;
   });
   if (!initialized) return;
-  const {app, client, connectMcp} = initialized;
-  const mcpAbort = new AbortController();
-  const mcpConnect = connectMcp ? app.connectMcp(mcpAbort.signal).catch(() => undefined) : Promise.resolve(undefined);
+  const {app, client, mcpAbort, mcpConnect} = initialized;
 
   const messageListeners = new Set<(message: RemoteClientMessage) => void>();
   const disconnectListeners = new Set<() => void>();
@@ -133,11 +176,17 @@ export async function runBackendHost(argv: string[]): Promise<void> {
 
   const flushAndClose = async () => {
     mcpAbort.abort();
-    await mcpConnect;
     try {
-      await app.shutdownCommands();
+      await settleWithin(
+        Promise.allSettled([mcpConnect, Promise.resolve().then(() => app.shutdownCommands())]),
+        CHILD_SHUTDOWN_TIMEOUT_MS,
+      );
     } finally {
-      app.db.close();
+      try {
+        app.db.close();
+      } catch {
+        /* Ignore double-close on forced shutdown. */
+      }
     }
   };
 
@@ -305,14 +354,15 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     },
   });
 
-  const killBackend = () => {
+  const sendSignal = (signal: NodeJS.Signals) => {
     if (exitedEvent) return;
     try {
-      child.kill('SIGKILL');
+      child.kill(signal);
     } catch {
       /* Child already exited. */
     }
   };
+  const killBackend = () => sendSignal('SIGKILL');
   options.signal?.addEventListener('abort', killBackend, {once: true});
   if (options.signal?.aborted) killBackend();
 
@@ -379,16 +429,21 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
 
   let closing: Promise<void> | undefined;
   const close = async (timeoutMs: number) => {
-    const timer = setTimeout(killBackend, timeoutMs);
     try {
-      await client.shutdown(timeoutMs);
+      await settleWithin(client.shutdown(timeoutMs), timeoutMs);
     } finally {
-      try {
-        transport.close();
-        await waitForExit();
-      } finally {
-        clearTimeout(timer);
+      transport.close();
+      if (!exitedEvent) await settleWithin(exited, POST_ACK_EXIT_WAIT_MS);
+      if (!exitedEvent) {
+        sendSignal('SIGTERM');
+        await settleWithin(exited, SIGTERM_WAIT_MS);
       }
+      if (!exitedEvent) {
+        sendSignal('SIGKILL');
+        await settleWithin(exited, SIGKILL_WAIT_MS);
+      }
+      await reader.cancel().catch(() => {});
+      await settleWithin(drainedStderr, 50);
     }
   };
   return {
@@ -398,7 +453,7 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     kill(signal) {
       child.kill(signal);
     },
-    close(timeoutMs = 5_000) {
+    close(timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) {
       return (closing ??= close(timeoutMs));
     },
   };

@@ -89,3 +89,72 @@ test('Escape during verification aborts it and retains the draft without sending
     await view.unmount();
   }
 });
+
+test('composer opens and accepts typing immediately after folder consent while slow MCP/catalog prep is pending, and send awaits it', async () => {
+  let prepStarted = 0;
+  let prepFinished = false;
+  let finishPrep!: () => void;
+  const turns: string[] = [];
+  const {client} = dialogFixture({
+    validateAccount: async () => ({models: 1, validation: 'fixture'}),
+    startSession: () => ({id: 'slow-prep-session', selection, messages: []}),
+    prepareWorkspace: async signal => {
+      prepStarted++;
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(new Error('aborted'));
+        signal?.addEventListener('abort', onAbort, {once: true});
+        finishPrep = () => {
+          signal?.removeEventListener('abort', onAbort);
+          prepFinished = true;
+          resolve();
+        };
+      });
+    },
+    async *sendTurn(_id, content) {
+      turns.push(content);
+      yield {type: 'textDelta', text: 'Reply after slow prep'};
+    },
+  });
+  const view = await renderSolid(() => <SolidShell client={client} />, {client, width: 100, rows: 30});
+  try {
+    expect(view.frame()).toContain('Yes, I trust this folder');
+    prepStarted = 0;
+    prepFinished = false;
+    await view.press('\x1b[B');
+    const tEnter = performance.now();
+    await view.press('\r');
+    const deadline = performance.now() + 200;
+    while (!view.frame().includes('manual mode on') && performance.now() < deadline) {
+      await Bun.sleep(5);
+      await view.flush();
+    }
+    const elapsedMs = performance.now() - tEnter;
+    expect(view.frame()).toContain('manual mode on');
+    expect(elapsedMs).toBeLessThan(200);
+    expect(prepStarted).toBe(1);
+    expect(prepFinished).toBe(false);
+
+    // Typing works immediately while slow MCP/catalog work is still pending.
+    await view.press('hello while pending');
+    expect(view.frame()).toContain('hello while pending');
+
+    // Submitting awaits the pending workspace prep before starting the model turn.
+    await view.press('\r');
+    await Bun.sleep(30);
+    await view.flush();
+    expect(turns).toEqual([]);
+    expect(prepFinished).toBe(false);
+
+    finishPrep();
+    const replyDeadline = performance.now() + 2000;
+    while (!view.frame().includes('Reply after slow prep') && performance.now() < replyDeadline) {
+      await Bun.sleep(5);
+      await view.flush();
+    }
+    expect(turns).toEqual(['hello while pending']);
+    expect(view.frame()).toContain('Reply after slow prep');
+  } finally {
+    finishPrep?.();
+    await view.unmount();
+  }
+});
