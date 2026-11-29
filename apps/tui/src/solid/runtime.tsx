@@ -3,6 +3,7 @@ import {createCliRenderer, type CliRenderer} from '@opentui/core';
 import {render, type JSX} from '@opentui/solid';
 import {createSignal, Show} from 'solid-js';
 import {createTestRenderer} from '@opentui/core/testing';
+import {frameOutputStream, routeExternalOutput} from './output/frame-output';
 import {callClient, isRemoteClient} from '../client-call';
 import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {createExternalEditor} from './editor';
@@ -30,6 +31,7 @@ export interface SolidRuntimeOptions extends FutrynTuiOptions {
 /** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 interface PreparedRuntime {
   renderer: CliRenderer;
+  wrappedOutput?: boolean;
   mount(tree: () => JSX.Element): void;
 }
 export async function runSolidTui(options: SolidRuntimeOptions, prepared?: PreparedRuntime): Promise<void> {
@@ -46,6 +48,9 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let shellShutdown: (() => Promise<void>) | undefined;
   let stopBackend = () => {};
   let stopSelection = () => {};
+  let stopResize = () => {};
+  let restoreStdout = () => {};
+  let output: NodeJS.WriteStream | undefined;
   let backendFailure: string | undefined;
   const shutdown = () => {
     finishing ??= Promise.resolve().then(async () => {
@@ -148,9 +153,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     }
     if (!prepared?.renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
     stopKeybindings = watchKeybindings({path: keybindingsPath(), store: keymapStore, logPath: keybindingsLogPath()});
+    if (!renderer && !hostMultiplexer()) output = frameOutputStream(stdout as NodeJS.WriteStream);
     renderer ??= await createCliRenderer({
       stdin: stdin as NodeJS.ReadStream,
-      stdout: stdout as NodeJS.WriteStream,
+      stdout: output ?? (stdout as NodeJS.WriteStream),
+      remote: output ? false : undefined,
       width: options.cols,
       height: options.rows,
       screenMode: 'alternate-screen',
@@ -166,7 +173,9 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       await renderer.closed;
       return;
     }
+    if (output) restoreStdout = routeExternalOutput(stdout as NodeJS.WriteStream, output);
     const owner = renderer;
+    if (output || prepared?.wrappedOutput) stopResize = watchOutputResize(owner, stdout);
     const selected = (selection: Selection) => {
       const text = selection.getSelectedText();
       if (!text) return;
@@ -183,11 +192,17 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     await renderer.closed;
   } finally {
     stopSelection();
+    stopResize();
     stopBackend();
     stopKeybindings();
     process.off('SIGTERM', stop);
     process.off('SIGINT', stop);
-    await shutdown();
+    try {
+      await shutdown();
+    } finally {
+      restoreStdout();
+      output?.destroy();
+    }
     if (backendFailure) (options.stderr ?? process.stderr).write(`${backendFailure}\n`);
     if (interactive && !backendFailure) {
       const sessionId = options.client.activeSession()?.id;
@@ -218,6 +233,9 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
   let renderer: CliRenderer | undefined;
+  let output: NodeJS.WriteStream | undefined;
+  let stopResize = () => {};
+  let restoreStdout = () => {};
   const pendingKey = (key: {ctrl: boolean; name: string}) => {
     if (key.ctrl && (key.name === 'c' || key.name === 'd')) cancel();
   };
@@ -228,9 +246,11 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
   };
   try {
     await Promise.race([background, cancelled]);
+    if (!hostMultiplexer()) output = frameOutputStream(process.stdout);
     renderer = await createCliRenderer({
       stdin: process.stdin,
-      stdout: process.stdout,
+      stdout: output ?? process.stdout,
+      remote: output ? false : undefined,
       screenMode: 'alternate-screen',
       exitOnCtrlC: false,
       exitSignals: [],
@@ -239,6 +259,10 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
       consoleMode: 'disabled',
       openConsoleOnError: false,
     });
+    if (output) {
+      restoreStdout = routeExternalOutput(process.stdout, output);
+      stopResize = watchOutputResize(renderer, process.stdout);
+    }
     renderer.keyInput.on('keypress', pendingKey);
     const [tree, setTree] = createSignal<(() => JSX.Element) | undefined>();
     await render(
@@ -264,15 +288,40 @@ export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): P
     result.options.themeEngine ??= new ThemeEngine({client: result.options.client, env: result.options.env});
     result.options.themeEngine.applyTerminalBackground(await background);
     stopPending();
+    stopResize();
     await runSolidTui(result.options, {
       renderer,
+      wrappedOutput: Boolean(output),
       mount: tree => {
         setTree(() => tree);
       },
     });
   } finally {
     stopPending();
+    stopResize();
     renderer?.destroy();
-    await renderer?.closed;
+    try {
+      await renderer?.closed;
+    } finally {
+      restoreStdout();
+      output?.destroy();
+    }
   }
+}
+
+/** Wrapping stdout removes OpenTUI's process.stdout identity check. Keep its
+ * normal queued resize path, including while output is backpressured. */
+function watchOutputResize(renderer: CliRenderer, stdout: SolidRuntimeOptions['stdout']) {
+  if (stdout !== process.stdout) return () => {};
+  const resize = () => renderer.requestResize(process.stdout.columns, process.stdout.rows);
+  process.on('SIGWINCH', resize);
+  return () => {
+    process.off('SIGWINCH', resize);
+  };
+}
+
+/** OpenTUI derives host-multiplexer capabilities from process.stdout identity.
+ * Keep its native sink until a public override can preserve those hints. */
+function hostMultiplexer() {
+  return Boolean(process.env.TMUX || process.env.STY || process.env.ZELLIJ);
 }

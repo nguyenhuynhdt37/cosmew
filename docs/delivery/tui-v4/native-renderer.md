@@ -578,3 +578,151 @@ scroll append first: 1171 -> 1197 ANSI bytes
 scroll append mean / 50 frames: 1200 -> 1214 ANSI bytes; target <500 NOT MET
 host CPU <=5% / host tests / profile: coordinator pending
 ```
+
+## Phase P4 — Giảm lượng output khi stream (2026-11-29)
+
+Baseline host sau P3 do coordinator cung cấp: PTY 120×40, khoảng 1.250 delta
+Markdown/25 ms, UI **16% CPU**, **733 frame**, **3.265 bytes/frame**; khoảng **2,39 MB**
+cho 15 KB text. JS sampled khoảng 2,75 s trong 4,9 s CPU process. Các số dưới
+đây là test renderer, không thay profile host hoặc chứng minh CPU ≤5%.
+
+### Harness trên shell thật và nguyên nhân
+
+`solid/testing/frame-diff.test.tsx` dùng `openSolid`, SDK fixture thật và OpenTUI
+native renderer 120×40, truecolor, animation bật. Nội dung lấy đúng cấu trúc
+`.superpowers/profile/run.ts`: 40 section, heading, paragraph có bold/inline
+code/link, list và fence TypeScript; mỗi delta 12 ký tự, cách 25 ms, giữ pacing
+50 ms của shell. Spinner/timer, tip, effort và footer đều hiện. Sau replay có
+30 append một ký tự không xuống dòng; probe này **không nằm trong mẫu tính
+byte budget** của Markdown. Không dùng component viewport đứng riêng thay shell.
+
+Mỗi frame giữ danh sách hàng/cột thực sự đổi trong cell buffer, kể cả fg/bg và
+attributes; đếm ANSI thật trước/sau adapter, số hàng/cell được in và lệnh scroll.
+`P4_FRAME_TRACE=1` in JSON từng frame; mặc định in breakdown từng vùng và summary.
+VT oracle độc lập áp dụng output gốc và output tối ưu, so **mọi styled cell ở
+mọi frame**. Không chỉ so plain text hoặc kích thước cây native.
+
+Baseline đỏ đầu tiên: **911 frame, 2.906,78 bytes/frame**, assertion ≤400 fail.
+Sau khi thêm probe và tách mẫu Markdown, lượt regression cuối đo **915 Markdown
+frame, 2.904,09 → 257,41 bytes/frame** (giảm khoảng **91%**).
+
+- Nguyên nhân lớn là **hàng đổi vị trí thật khi bottom-follow**. Native encoder
+  không dùng terminal scroll-region: paragraph được gửi bằng nhiều CUP + SGR
+  truecolor, thường một run cho mỗi từ vì khoảng trắng trùng buffer cũ bị bỏ
+  qua. Plain scroll fixture 1,2 KB trước đây không đại diện cho mixed Markdown.
+- Không tìm thấy repaint rộng do spinner: tick bình thường chỉ đổi một cell.
+  Effort, footer, border và nền composer không phát lại trong replay. Không sửa
+  timer, parser hoặc box bằng một giả thuyết chưa tái hiện. Native sticky bottom
+  hiện có giữ đúng vị trí; probe cùng dòng không phát scroll hay đổi hàng phía
+  trên tail. Không thêm `scrollTo(Infinity)` theo delta.
+- Hide cursor bị lặp mỗi frame; adapter bỏ hide đã có hiệu lực. Giữ synchronized
+  output vì scroll + residual paint cần nguyên tử; không bỏ delimiter để làm đẹp
+  số byte. Overhead control sau sửa còn khoảng 20 bytes/frame.
+
+### Thay đổi và bottom-follow
+
+[ADR 0130](../../adr/0130-streaming-terminal-frame-output.md) ghi quyết định.
+`solid/output/frame-output.ts` bọc sink của NativeSession, chỉ tối ưu native copy
+chứa đúng một synchronized frame hoàn chỉnh. Shadow VT giữ text + style; chỉ
+nhận vùng dịch lên 1–8 hàng khi từng cell, cả khoảng trắng/nền, khớp chính xác.
+Phát DECSTBM + SU, trả margins về toàn màn hình, rồi in các cell còn khác; nối
+run cùng style qua khoảng trống đã biết. Cursor, style và pending-wrap ở cột cuối giữ nguyên.
+Native scene và comparison buffer **không bị sửa**; không chèn ANSI song song
+bên ngoài output queue, không gom copy để đợi delimiter.
+
+Nhờ scroll là một phần của output transaction tương đương, không cần trì hoãn
+history hoặc dựng thêm một cây static/live Markdown. Tail vẫn ở cuối viewport;
+dòng mới cuộn ngay một lần. Probe cùng dòng có **52 frame, tối đa 2 hàng đổi**
+(tail và spinner), không có cell đổi phía trên tail, **0 lệnh scroll**. Các hàng
+dịch khi xuống dòng vẫn thay đổi trên màn hình, nhưng không phải in lại chúng.
+Oracle khóa nội dung/styles trước/sau, không thay semantics bottom-follow để
+đạt byte budget.
+
+| Vùng | ANSI bytes/frame trước → sau | Hàng được in/frame trước → sau | Cell thực sự đổi/frame (hai bên bằng nhau) |
+| --- | ---: | ---: | ---: |
+| Transcript, hàng 0–28 | 2.624,54 → 71,74 | 7,81 → 0,29 | 347,99 |
+| Streaming tail, hàng 29–31 | 241,23 → 148,72 | 0,92 → 0,94 | 31,82 |
+| Spinner/tip, hàng 32–33 | 16,32 → 16,98 | 0,36 → 0,36 | 0,40 |
+| Footer, hàng 38–39 | 0 → 0 | 0 → 0 | 0 |
+| Effort, hàng 34 | 0 → 0 | 0 → 0 | 0 |
+| Borders/backgrounds composer, hàng 35–37 | 0 → 0 | 0 → 0 | 0 |
+| Control/cursor/scroll | 22 → 19,96 | 0 → 0 | 0 |
+| Tổng | **2.904,09 → 257,41** | **9,09 → 1,59** | **380,21** |
+
+Hàng/cột trong trace đánh số từ 0. Byte CUP gán cho vùng đích, SGR gán cho hàng
+cursor hiện tại; control không vẽ cell có nhóm riêng. Vì SGR biên vùng và residual
+repair, số byte spinner/tail có thể tăng nhẹ dù nội dung giống nhau. Số được
+làm tròn; không nhầm số hàng được **in** với hàng được terminal **dịch**.
+
+Runtime dùng adapter ở cả startup pending và shell tương tác. Giữ SIGWINCH qua
+`requestResize`, `remote: false`, chuyển external stdout qua interception động
+của renderer và khôi phục write/đóng wrapper kể cả khi shutdown lỗi. Callback
+chỉ trả sau sink thật; test kiểm sink failure, backpressure, suspend/resume routing,
+cursor transition, styled scroll/residual edits, unknown geometry và resize.
+`tests/fixtures/terminal-screen.ts` hiểu DECSTBM/SU để host PTY tests và profile
+không đọc sai các hàng đã scroll; regression kiểm header/footer được giữ nguyên.
+
+### Giới hạn và quality checks
+
+Adapter chỉ tối ưu tập CSI/SGR đã kiểm và ký tự ASCII/BMP rộng một cell. Combining
+mark, wide cell, emoji/ZWJ, OSC hyperlink, image hoặc control lạ đi qua nguyên byte
+và tắt tối ưu cho vòng đời adapter. Frame bị chia/nhiều frame cùng copy cũng
+fallback, không tạo queue chờ riêng. Resize invalidate shadow; suspend/external
+output không nhận diện được chọn fallback bảo thủ. Chỉ tối ưu copy ≤1 MiB, shadow ≤100.000
+cell. Không tuyên bố budget cho đường fallback. Host tmux/screen/zellij giữ sink
+native vì OpenTUI suy host-multiplexer capabilities từ identity `process.stdout`.
+
+**Native paint/diff vẫn chạy**; thay đổi này giảm output và các run SGR ở terminal.
+Bọc stdout chuyển native writer sang custom Writable, nên CPU JS/output driver,
+terminal capabilities và restoration trên host cần đo lại. **CPU UI ≤5%, host
+tests và profile: coordinator pending / Needs verification**. Không suy ra CPU
+từ byte budget hoặc VT oracle. Nguồn upstream, ngày và npm revision pin được ghi
+trong ADR 0130; không thêm dependency hoặc đổi public SDK/IPC contract.
+
+Lệnh tái hiện trace đầy đủ:
+
+```sh
+P4_FRAME_TRACE=1 bun test apps/tui/src/solid/testing/frame-diff.test.tsx
+```
+
+`bun run typecheck`, `bun run format`, `bun run lint`, `git diff --check`: **pass**.
+Quality suite và targeted regression cuối được ghi ở summary dưới; không re-record
+snapshot. Cảnh báo `TerminalConsoleCache` listener có sẵn vẫn xuất hiện.
+
+Summary lines:
+
+```text
+typecheck / format / lint / diff-check: PASS
+Markdown replay: 915 frames, 2904.09 -> 257.41 ANSI bytes/frame (budget <=400)
+painted rows/frame: 9.09 -> 1.59; every styled terminal cell equivalent
+same-line: 52 frames, <=2 changed rows; 0 transcript changes above tail; 0 scrolls
+footer / effort / composer borders-backgrounds: 0 bytes and 0 changed rows
+apps: 1304 pass, 0 fail, 407 snapshots / 135 files (210.43 s)
+targeted final frame trace/output/runtime + PTY oracle: 12 pass, 0 fail
+host CPU <=5% / host tests / profile: coordinator pending
+```
+
+## Kết quả host cuối (coordinator, 2026-11-29)
+
+Đo bằng `.superpowers/profile/run.ts` (PTY 120×40, provider giả stream ~1.250 delta Markdown cách nhau 25 ms,
+khoảng 15 KB chữ), macOS arm64, Bun 1.4.4, máy có tải (load 5–10). CPU lấy bằng `ps` cho tiến trình UI và các
+tiến trình con (backend). Số "không profiler" chạy với `PROF_OFF=1`.
+
+| Chỉ số | Ink + React dev (trước) | Giai đoạn 1 (Ink, React prod, gom khung) | Solid E1 | P | P2 | P3 | P4 (cuối) | Mục tiêu |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CPU tiến trình UI khi stream | 35–38% | 33% | 34% | 17,6% | 18,0% | 16,0% | **16,1–16,2%** (không profiler) | ≤ 5% |
+| CPU tiến trình backend | (cùng tiến trình) | (cùng tiến trình) | 3,8% | 4,4% | 5,5% | 5,9% | 6,5% | — |
+| Khung khi stream | ~1.250 | 487 | 861 | 849 | 735 | 733 | 729–744 | — |
+| Byte ghi ra terminal | ~1,05 MB | 654 KB | 2,48 MB | 2,51 MB | 2,47 MB | 2,39 MB | **~210 KB** (~288 B/khung) | — |
+| Gõ phím (trung vị) | 26 ms | 36 ms | 7 ms | 8 ms | 4 ms | 7 ms | **7–15 ms** | ≤ 16 ms |
+| Cuộn PgUp (trung vị) | 11–14 ms | 14 ms | 40–49 ms | 15 ms | 7 ms | 8 ms | **7–8 ms** | ≤ 16 ms |
+| CPU khi rảnh | ~4% | ~4% | ~4% | — | — | — | 1,9% | — |
+
+Kết luận:
+- Đạt: gõ phím và cuộn ≤ 16 ms; output giảm ~5 lần so với Ink; backend không còn chạy chung tiến trình UI;
+  CPU UI khi stream giảm khoảng một nửa so với Ink.
+- **Chưa đạt: CPU UI ≤ 5% khi stream.** Profile P4 (luồng JS): vòng vẽ OpenTUI ~1,3 ms/khung
+  (`renderer.ts` loop), cập nhật Solid cho mỗi lượt publish ~1,2 ms (`stream-batch.ts`), adapter output
+  (`frame-output.ts`), snapshot client. Ở ~24 khung/giây đây là chi phí cố hữu của OpenTUI 0.9.9 + Solid với
+  cây transcript hiện tại. Muốn xuống ≤ 5% cần giảm nhịp khung khi stream (ví dụ ~10/s) hoặc thu nhỏ cây đang
+  mount; chưa làm vì đổi trải nghiệm hiển thị. Needs verification: số đo trên Linux/Windows và terminal khác.

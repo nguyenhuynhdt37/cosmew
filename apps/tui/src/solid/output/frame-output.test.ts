@@ -1,0 +1,176 @@
+import {expect, test} from 'bun:test';
+import {Writable} from 'node:stream';
+import {FrameOutput, frameOutputStream, routeExternalOutput} from './frame-output';
+import {TerminalScreen} from '../../../../../tests/fixtures/terminal-screen';
+import {FrameScreen} from '../testing/frame-diff';
+
+const frame = (lines: string[], foreground = '38;2;100;200;120', background = '48;2;30;40;50') =>
+  '\x1b[?2026h\x1b[?25l' +
+  lines.map((line, y) => `\x1b[${y + 1};1H\x1b[0;${foreground};${background};1;4m${line.padEnd(80)}\x1b[0m`).join('') +
+  '\x1b[?2026l';
+
+test('scroll output is styled-cell equivalent for shifts, residual edits and pinned rows', () => {
+  const encoder = new FrameOutput();
+  const source = new FrameScreen(80, 24),
+    terminal = new FrameScreen(80, 24);
+  let lines = Array.from({length: 24}, (_, y) => `row ${y} content`);
+  const paint = () => {
+    const original = frame(lines),
+      optimized = encoder.frame(original, 80, 24);
+    source.write(original);
+    terminal.write(optimized);
+    expect(terminal.cells).toEqual(source.cells);
+    return optimized;
+  };
+  paint();
+  for (let i = 0; i < 20; i++) {
+    const shift = 1 + (i % 3);
+    lines = [
+      ...lines.slice(0, 2),
+      ...lines.slice(2 + shift, 20),
+      ...Array.from({length: shift}, (_, y) => `new ${i}:${y}`),
+      ...lines.slice(20),
+    ];
+    lines[18] += ' edit';
+    const optimized = paint();
+    expect(optimized).toContain('S\x1b[r');
+    expect(Buffer.byteLength(optimized)).toBeLessThan(1100);
+  }
+});
+
+test('unsupported graphemes, links, images, fragmented/multiple frames and resize pass through safely', () => {
+  for (const unsupported of [
+    '👩‍💻',
+    'e\u0301',
+    '界',
+    '\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\',
+    '\x1b_Gimage\x1b\\',
+  ]) {
+    const encoder = new FrameOutput();
+    const input = frame([unsupported]);
+    expect(encoder.write(Buffer.from(input), 80, 24).toString()).toBe(input);
+    // Unknown terminal state disables optimization for the remaining lifetime.
+    const plain = frame(Array.from({length: 24}, (_, y) => `row ${y}`));
+    expect(encoder.frame(plain, 80, 24)).toBe(plain);
+  }
+  const opaque = Buffer.concat([Buffer.from('\x1b[?2026h'), Buffer.from([255]), Buffer.from('\x1b[?2026l')]);
+  expect(new FrameOutput().write(opaque, 80, 24)).toEqual(opaque);
+  const encoder = new FrameOutput();
+  const input = frame(['fixture']);
+  const bytes = Buffer.from(input);
+  for (const chunk of [bytes.subarray(0, 20), bytes.subarray(20), Buffer.concat([bytes, bytes])])
+    expect(encoder.write(chunk, 80, 24)).toEqual(chunk);
+  expect(encoder.frame(frame(Array(24).fill('resized')), 80, 24)).toContain('resized');
+  expect(encoder.frame(frame(Array(24).fill('resized')), 80, 25)).toContain('resized');
+});
+
+test('output stream waits for the borrowed sink and propagates write failure', async () => {
+  let complete!: (error?: Error | null) => void;
+  const sink = Object.assign(
+    new Writable({
+      write(_chunk, _encoding, done) {
+        complete = done;
+      },
+    }),
+    {columns: 80, rows: 24, isTTY: true},
+  ) as NodeJS.WriteStream;
+  const stream = frameOutputStream(sink);
+  const received: Error[] = [];
+  stream.on('error', error => received.push(error));
+  let callback = false;
+  const result = new Promise<Error | null | undefined>(resolve =>
+    stream.write(frame(['hello']), error => {
+      callback = true;
+      resolve(error);
+    }),
+  );
+  expect(callback).toBe(false);
+  const failure = new Error('sink failed');
+  complete(failure);
+  expect(await result).toBe(failure);
+  await Bun.sleep(0);
+  expect(received).toContain(failure);
+  expect(sink.listenerCount('close')).toBe(0);
+});
+
+test('external stdout follows renderer interception and suspend/resume without recursion', async () => {
+  const delivered: string[] = [];
+  const sink = Object.assign(
+    new Writable({
+      write(chunk, _encoding, done) {
+        delivered.push(chunk.toString());
+        done();
+      },
+    }),
+    {columns: 80, rows: 24, isTTY: true},
+  ) as NodeJS.WriteStream;
+  const original = sink.write;
+  const stream = frameOutputStream(sink);
+  const nativeWrite = stream.write;
+  const captured: string[] = [];
+  stream.write = ((chunk: string) => {
+    captured.push(chunk);
+    return true;
+  }) as typeof stream.write;
+  const restore = routeExternalOutput(sink, stream);
+  sink.write('external log');
+  expect(captured).toEqual(['external log']);
+  stream.write = nativeWrite;
+  await new Promise<void>(resolve => sink.write('suspended output', () => resolve()));
+  expect(delivered).toEqual(['suspended output']);
+  restore();
+  expect(sink.write).toBe(original);
+  stream.destroy();
+});
+
+test('repeated cursor hiding is omitted while visible cursor transitions are retained', () => {
+  const encoder = new FrameOutput();
+  const input = frame(['hello']);
+  expect(encoder.frame(input, 80, 24)).toContain('\x1b[?25l');
+  expect(encoder.frame(input, 80, 24)).not.toContain('\x1b[?25l');
+  expect(encoder.frame(input.replace('\x1b[?2026l', '\x1b[?25h\x1b[?2026l'), 80, 24)).toContain('\x1b[?25h');
+  expect(encoder.frame(input, 80, 24)).toContain('\x1b[?25l');
+});
+
+test('unknown geometry bypasses without allocating a shadow or changing bytes', () => {
+  const encoder = new FrameOutput();
+  const input = frame(['geometry']);
+  for (const [width, height] of [
+    [0, 24],
+    [80, NaN],
+    [80, -1],
+    [100001, 1],
+  ])
+    expect(encoder.frame(input, width!, height!)).toBe(input);
+});
+
+test('host PTY screen oracle applies scroll regions while preserving pinned rows', () => {
+  const terminal = new TerminalScreen(8, 5);
+  terminal.write(Buffer.from('\x1b[1;1HHEADER\x1b[2;1Hbody0\x1b[3;1Hbody1\x1b[4;1Hbody2\x1b[5;1HFOOTER'));
+  terminal.write(Buffer.from('\x1b[2;4r\x1b[2S\x1b[r\x1b[3;1Hnew0\x1b[4;1Hnew1'));
+  expect(terminal.text()).toBe('HEADER\nbody2\nnew0\nnew1\nFOOTER');
+  terminal.write(Buffer.from('\x1b[S'));
+  expect(terminal.text()).toBe('body2\nnew0\nnew1\nFOOTER\n');
+});
+
+test('scroll compaction preserves pending wrap before a later passthrough text write', () => {
+  const encoder = new FrameOutput();
+  const source = new FrameScreen(80, 24),
+    terminal = new FrameScreen(80, 24);
+  let lines = Array.from({length: 24}, (_, y) => `row ${y}`);
+  const paint = () => {
+    const input = frame(lines).replace('\x1b[?2026l', '\x1b[20;1H\x1b[0m' + 'x'.repeat(80) + '\x1b[?2026l');
+    const encoded = encoder.write(Buffer.from(input), 80, 24).toString();
+    source.write(input);
+    terminal.write(encoded);
+    expect(terminal.cells).toEqual(source.cells);
+    return encoded;
+  };
+  paint();
+  lines = [...lines.slice(1, 19), 'new', ...lines.slice(19)];
+  expect(paint()).toContain('S\x1b[r');
+  const next = '\x1b[?2026hZ\x1b[?2026l';
+  source.write(next);
+  terminal.write(encoder.write(Buffer.from(next), 80, 24).toString());
+  expect(terminal.cells).toEqual(source.cells);
+});

@@ -15,6 +15,8 @@ export interface SolidSessionOptions {
   width?: number;
   rows?: number;
   initialCommand?: string;
+  stdout?: NodeJS.WriteStream;
+  terminalSetup?: boolean;
   /** Skip the consent dialog: false leaves the startup gate in front of the test. */
   consent?: boolean;
   /** Theme engine for the app; defaults to the Solid app. */
@@ -112,6 +114,8 @@ export async function openSolid(client: FutrynClient, options: SolidSessionOptio
     ),
     {
       client,
+      stdout: options.stdout,
+      terminalSetup: options.terminalSetup,
       themeEngine,
       width: options.width ?? 110,
       rows: options.rows,

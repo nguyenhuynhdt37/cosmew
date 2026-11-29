@@ -1,20 +1,26 @@
-/** Bounded VT text screen for PTY assertions. Applies Ink's cursor/erase deltas, not stream substrings. */
+/** Bounded VT text screen for PTY assertions: cursor, erase and scroll-region deltas. */
 export class TerminalScreen {
   private lines: string[][] = [];
   private row = 0;
   private column = 0;
   private pending = '';
   private decoder = new TextDecoder();
+  private scrollTop = 0;
+  private scrollBottom: number;
   constructor(
     private columns: number,
     private rows: number,
-  ) {}
+  ) {
+    this.scrollBottom = rows - 1;
+  }
 
   resize(columns: number, rows: number) {
     this.columns = columns;
     this.rows = rows;
     this.lines = [];
     this.row = this.column = 0;
+    this.scrollTop = 0;
+    this.scrollBottom = rows - 1;
   }
 
   text() {
@@ -97,9 +103,23 @@ export class TerminalScreen {
         this.lines.splice(this.row + 1);
         this.lines[this.row]?.splice(this.column);
       }
+    } else if (command === 'r' && !parameters.startsWith('?')) {
+      const top = n - 1,
+        bottom = (values[1] || this.rows) - 1;
+      if (top >= 0 && bottom < this.rows && top < bottom) {
+        this.scrollTop = top;
+        this.scrollBottom = bottom;
+        this.row = this.column = 0;
+      }
+    } else if (command === 'S') {
+      const count = Math.min(n, this.scrollBottom - this.scrollTop + 1);
+      for (let row = this.scrollTop; row <= this.scrollBottom; row++)
+        this.lines[row] = row + count <= this.scrollBottom ? (this.lines[row + count] ?? []) : [];
     } else if (command === 'h' && parameters === '?1049') {
       this.lines = [];
       this.row = this.column = 0;
+      this.scrollTop = 0;
+      this.scrollBottom = this.rows - 1;
     }
   }
 }
