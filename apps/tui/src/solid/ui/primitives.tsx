@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable} from '@opentui/core';
-import {truncateRuns} from '../../ink/ui/text-layout';
+import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable, Yoga} from '@opentui/core';
+import {stringCells, truncateRuns} from '../../ink/ui/text-layout';
 import {wrapStyledText} from './wrap-styled-text';
 import {createContext, createEffect, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';
@@ -60,7 +60,7 @@ export interface TextProps extends Omit<NativeTextProps, 'children'> {
   strikethrough?: boolean;
   dimColor?: boolean;
   inverse?: boolean;
-  /** Keep Ink's trim:false whitespace behavior for plain TextLine content. */
+  /** Keep Ink's trim:false whitespace behavior for all content (enabled by default). */
   preserveWhitespace?: boolean;
   wrap?: 'wrap' | 'truncate' | 'truncate-end' | 'truncate-middle' | 'truncate-start';
 }
@@ -105,10 +105,32 @@ export function Text(props: TextProps) {
   });
   const configure = (node: TextRenderable) => {
     if (typeof local.ref === 'function') local.ref(node);
+    // Measure the source, rather than the soft-broken paint buffer. Native word
+    // wrapping omits boundary spaces from its intrinsic width; retaining them
+    // here keeps flex layout and later reflows consistent with Ink.
+    let measuredWidth: number | undefined;
+    node.setMeasureProvider((width, widthMode) => {
+      if (widthMode === Yoga.MeasureMode.Exactly) measuredWidth = Math.ceil(width);
+      const chunks = node.textNode.toChunks();
+      const text = chunks.map(chunk => chunk.text).join('');
+      if (!text) return {width: 0, height: 0};
+      const dimensions = (source: string) => {
+        const lines = source.split('\n');
+        return {width: lines.reduce((max, line) => Math.max(max, stringCells(line)), 0), height: lines.length};
+      };
+      const natural = dimensions(text);
+      if (widthMode === Yoga.MeasureMode.Undefined || natural.width <= width || width <= 0) return natural;
+      if (local.wrap?.startsWith('truncate')) return {width, height: natural.height};
+      return dimensions(
+        wrapStyledText(chunks, width)
+          .map(chunk => chunk.text)
+          .join(''),
+      );
+    });
     const compose = node.onLifecyclePass;
     let previous: string | undefined;
     const clip = () => {
-      if (!local.wrap?.startsWith('truncate') && !local.preserveWhitespace) {
+      if (!local.wrap?.startsWith('truncate') && local.preserveWhitespace === false) {
         compose?.();
         return;
       }
@@ -126,9 +148,15 @@ export function Text(props: TextProps) {
           lines.at(-1)!.push({text, style: run.style});
         });
       }
+      // Yoga rounds Ink's fractional text widths upward, while native boxes
+      // round them to the nearest cell. Preserve the measured text extent.
+      const wrapWidth =
+        measuredWidth !== undefined && measuredWidth >= node.width && measuredWidth <= node.width + 1
+          ? measuredWidth
+          : node.width;
       const clipped: TextChunk[] =
-        local.preserveWhitespace && !local.wrap?.startsWith('truncate')
-          ? wrapStyledText(chunks, node.width)
+        local.preserveWhitespace !== false && !local.wrap?.startsWith('truncate')
+          ? wrapStyledText(chunks, wrapWidth)
           : lines.flatMap((line, index) => [
               ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
               ...truncateRuns(line, node.width, position).map(run => ({...run.style!, text: run.text})),
@@ -144,7 +172,7 @@ export function Text(props: TextProps) {
       local.onSizeChange?.call(node);
     };
     createEffect(() => {
-      const truncated = local.wrap?.startsWith('truncate') || local.preserveWhitespace;
+      const truncated = local.wrap?.startsWith('truncate') || local.preserveWhitespace !== false;
       node.onLifecyclePass = truncated ? clip : compose;
       node.renderBefore = truncated ? clip : undefined;
     });

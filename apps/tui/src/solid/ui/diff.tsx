@@ -1,15 +1,51 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, mergeProps} from 'solid-js';
+import {createEffect, createMemo, createSignal, mergeProps, Show} from 'solid-js';
 import {Box, Text} from './primitives';
 import {WindowedRows} from './windowed-rows';
 import {useTheme} from '../contexts/theme';
+import {useKeymap} from '../contexts/keymap';
+import {KeyHint} from './key-hint';
 import {useUiTheme} from './ui-theme';
 import {safeText, stringCells} from './text-line';
 import {parseUnifiedDiff, wrapSource} from '../../ink/ui/diff-logic';
 import {HighlightedText, useHighlightedCode} from './highlight';
-import type {DiffViewProps} from '../../ink/ui/diff';
-export type {DiffViewProps} from '../../ink/ui/diff';
+import type {DiffProps, DiffViewProps} from '../../ink/ui/diff';
+export type {DiffProps, DiffViewProps} from '../../ink/ui/diff';
 export * from '../../ink/ui/diff-logic';
+/** Folded diff disclosure; the shared keymap owns the expand shortcut. */
+export function Diff(props: DiffProps) {
+  const [local, setLocal] = createSignal(false);
+  const open = () => props.expanded ?? local();
+  const rows = createMemo(() => parseUnifiedDiff(props.diff));
+  const limit = () => Math.max(1, Math.floor(props.maxLines ?? 20));
+  useKeymap(
+    {
+      expand: () => {
+        if (props.expanded === undefined) setLocal(value => !value);
+        props.onToggle?.();
+      },
+    },
+    {isActive: () => props.isActive ?? false},
+  );
+  return (
+    <Box width={props.width} flexDirection="column" minWidth={0}>
+      <DiffView
+        lines={rows()}
+        width={props.width ?? 80}
+        maxLines={open() ? undefined : limit()}
+        showHunks
+        foldHint={false}
+      />
+      <Show when={rows().length > limit()}>
+        <KeyHint keys="Ctrl+O" label={open() ? 'collapse diff' : `expand diff · +${rows().length - limit()} lines`} />
+      </Show>
+      <Show when={props.diff.length > 262144}>
+        <Text>… diff truncated at 262144 characters</Text>
+      </Show>
+    </Box>
+  );
+}
+
 interface ViewRow {
   kind: 'added' | 'removed' | 'context' | 'gap' | 'hunk';
   number?: number;

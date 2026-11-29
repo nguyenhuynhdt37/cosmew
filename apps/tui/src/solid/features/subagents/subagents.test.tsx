@@ -91,7 +91,7 @@ test('subagent hook reads SDK and unsupported inspect stays undefined', async ()
   try {
     expect(view.frame()).toContain('0 children');
     expect(state!.inspect('missing')).toBeUndefined();
-    expect(() => state!.stop('missing')).toThrow();
+    await expect(state!.stop('missing')).rejects.toThrow();
   } finally {
     await view.unmount();
   }

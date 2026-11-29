@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {isRemoteClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, mergeProps, onCleanup, onMount, untrack, type Accessor} from 'solid-js';
 import {Box, Text} from '../../ui/primitives';
 import type {ToolResult, WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
@@ -83,9 +84,12 @@ export function useDiff(open: boolean | Accessor<boolean> = false) {
   let generation = 0;
   let pending = false;
   let session = client.activeSession()?.id;
+  let remoteReport: WorkspaceDiffReport | undefined;
   const read = (): WorkspaceDiffReport => {
     try {
-      return client.getWorkspaceDiff({base: base});
+      if (!isRemoteClient(client)) return client.getWorkspaceDiff({base: base});
+      if (remoteReport) return remoteReport;
+      throw new Error('Loading diff…');
     } catch {
       return {
         workspace: '',
@@ -110,6 +114,7 @@ export function useDiff(open: boolean | Accessor<boolean> = false) {
     try {
       const next = await client.refreshWorkspaceDiff({base: nextBase});
       if (request !== generation || client.activeSession()?.id !== sessionId) return;
+      remoteReport = next;
       setReport(next);
       setError(undefined);
     } catch (cause) {
@@ -131,6 +136,7 @@ export function useDiff(open: boolean | Accessor<boolean> = false) {
     toolsEnabled = enabled;
     // A consent transition invalidates even a refresh that already captured a denied SDK report.
     if (changed) {
+      remoteReport = undefined;
       generation++;
       pending = false;
     }

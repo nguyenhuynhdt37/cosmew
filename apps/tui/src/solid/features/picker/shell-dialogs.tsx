@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createEffect, createSignal, onCleanup, type Accessor} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useClientEvents, useClientState} from '../../contexts/client';
@@ -12,6 +13,20 @@ import {SettingsDialog} from '../settings';
 import {SandboxDialog} from '../sandbox';
 import {ThemesDialog} from '../themes';
 import {HelpDialog} from '../help';
+import {SessionsDialog} from '../sessions';
+import {BackgroundTasksDialog} from '../background-tasks';
+import {AgentsDialog} from '../agents';
+import {MemoryDialog} from '../memory';
+import {SkillsDialog} from '../skills';
+import {McpDialog, HooksDialog, PluginsDialog, RewindDialog} from '../panels';
+import {Usage, useUsage} from '../usage';
+import type {SettingsSection} from '../../../ink/features/settings/logic';
+
+function ContextDialog(props: {width: number}) {
+  const overlay = useOverlay();
+  const state = useUsage({kind: 'context', onClose: overlay.close});
+  return <Usage state={state} width={props.width} />;
+}
 
 /** Composition adapter only: every mutation remains on the SDK client. */
 export function useFeatureDialogs(options: {
@@ -22,14 +37,18 @@ export function useFeatureDialogs(options: {
   command(text: string): void;
   changed(): void;
   cancelTurn(): void;
+  closePanel?(): void;
   edit?: (text: string) => Promise<string | undefined>;
   editorLabel?: string;
+  opened?(id: string, route: string): void;
 }) {
   const state = useClientState();
   const client = state.client;
   const overlay = useOverlay();
   const [interaction, refresh] = createSignal(0);
   useClientEvents({interaction: () => refresh(value => value + 1), plan: () => refresh(value => value + 1)});
+  const [section, setSection] = createSignal<SettingsSection>('General');
+  let skillOverrides: Parameters<typeof client.saveSkillOverrides>[0] = {};
   const open = (route: string, args?: string): boolean => {
     const accountId = args
       ? (client
@@ -37,6 +56,7 @@ export function useFeatureDialogs(options: {
           .find(account => account.id === args || account.alias.toLowerCase() === args.toLowerCase())?.id ?? args)
       : undefined;
     const show = (id: string, content: () => JSX.Element) => {
+      options.opened?.(id, route);
       overlay.open(id, content);
       return true;
     };
@@ -69,6 +89,40 @@ export function useFeatureDialogs(options: {
         return show(route, () => <PermissionRulesDialog width={options.width()} />);
       case 'sandbox':
         return show(route, () => <SandboxDialog width={options.width()} />);
+      case 'sessions':
+        return show(route, () => <SessionsDialog width={options.width()} onChanged={options.changed} />);
+      case 'background-tasks':
+        return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
+      case 'agents':
+        return show(route, () => <AgentsDialog width={options.width()} />);
+      case 'memory':
+        return show(route, () => <MemoryDialog width={options.width()} />);
+      case 'skills':
+        skillOverrides = {};
+        return show(route, () => (
+          <SkillsDialog
+            width={options.width()}
+            onChange={changes => {
+              skillOverrides = changes;
+            }}
+          />
+        ));
+      case 'context':
+        return show(route, () => <ContextDialog width={options.width()} />);
+      case 'rewind':
+        return show(route, () => (
+          <RewindDialog
+            width={options.width()}
+            onCancel={() => (options.closePanel ? options.closePanel() : overlay.close())}
+          />
+        ));
+      case 'mcp':
+        return show(route, () => <McpDialog width={options.width()} />);
+      case 'hooks':
+        return show(route, () => <HooksDialog width={options.width()} />);
+      case 'plugins':
+        return show(route, () => <PluginsDialog width={options.width()} />);
+      case 'cost':
       case 'settings':
       case 'status':
       case 'usage':
@@ -77,12 +131,23 @@ export function useFeatureDialogs(options: {
           <SettingsDialog
             width={options.width()}
             initialTab={
-              route === 'settings' ? 'Config' : route === 'status' ? 'Status' : route === 'stats' ? 'Stats' : 'Usage'
+              route === 'settings'
+                ? 'Config'
+                : route === 'status'
+                  ? 'Status'
+                  : route === 'stats' || route === 'cost'
+                    ? 'Stats'
+                    : 'Usage'
             }
+            initialSection={section()}
+            onSectionChange={setSection}
             isStreaming={options.busy()}
             onNavigate={action => {
-              if (action === 'editor-mode') client.setEditorMode(client.editorMode() === 'vim' ? 'normal' : 'vim');
-              else if (!open(action)) options.notice(`The Solid shell does not yet support /${action}.`);
+              if (action === 'editor-mode')
+                void callClient(client, 'setEditorMode', client.editorMode() === 'vim' ? 'normal' : 'vim').catch(
+                  error => options.notice(String(error)),
+                );
+              else if (!open(action)) options.notice(`Not implemented: ${action}`);
             }}
           />
         ));
@@ -109,9 +174,9 @@ export function useFeatureDialogs(options: {
         <PermissionRequestDialog
           width={options.width()}
           request={permission}
-          onDenied={reason => {
+          onDenied={async reason => {
             if (!reason.trim()) return;
-            const result = client.submitWhileBusy(`Permission denied. User feedback: ${reason}`);
+            const result = await callClient(client, 'submitWhileBusy', `Permission denied. User feedback: ${reason}`);
             options.notice(
               result.disposition === 'rejected'
                 ? 'Denial feedback was not accepted; resend after the turn.'
@@ -154,5 +219,18 @@ export function useFeatureDialogs(options: {
       if (mounted) reconcile();
     });
   });
-  return {open};
+  const close = async () => {
+    if (overlay.active?.id === 'skills' && Object.keys(skillOverrides).length) {
+      try {
+        await callClient(client, 'saveSkillOverrides', skillOverrides);
+        skillOverrides = {};
+      } catch {
+        options.notice('Could not save skill visibility.');
+        return;
+      }
+    }
+    if (overlay.active?.id.startsWith('plan:')) options.cancelTurn();
+    overlay.close();
+  };
+  return {open, close};
 }

@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onCleanup, type Accessor} from 'solid-js';
+import {createEffect, createMemo, createSignal, onCleanup, Show, type Accessor} from 'solid-js';
 import type {Renderable, ScrollBoxRenderable} from '@opentui/core';
 import type {JSX} from '@opentui/solid';
-import {Box, Text, useUiTheme} from '../../ui';
+import {Box, Text, useUiTheme, wrapTextPreservingSpaces} from '../../ui';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {Transcript, PromptAnchors, SearchAnchors, type TranscriptProps, type TranscriptItem} from '.';
@@ -16,6 +16,7 @@ import {
   buildSearchIndexAsync,
   findMatchesAsync,
   searchStatus,
+  searchExcerpt,
   type SearchIndex,
   type SearchMatch,
 } from '../../../ink/features/transcript/search';
@@ -73,16 +74,20 @@ export function useTranscriptViewport(input: {
     return {
       first,
       end,
-      shown: input.items().slice(first, end),
       before: values[first] ?? 0,
       after: total - (values[end] ?? 0),
     };
+  });
+  // Scrolling within the same logical item range must not remount its native
+  // anchors. Match reveals and prompt jumps read those nodes after layout.
+  const shown = createMemo(() => input.items().slice(range().first, range().end), undefined, {
+    equals: (left, right) => left.length === right.length && left.every((item, at) => item === right[at]),
   });
   const measure = () => {
     if (!enabled()) return;
     const {heights, estimates} = caches()[input.detailed() ? 1 : 0]!;
     let changed = false;
-    for (const item of range().shown) {
+    for (const item of shown()) {
       if (item.id === input.highlightedId?.()) continue;
       const node = input.anchors.get(item.id);
       if (!node || node.isDestroyed) continue;
@@ -93,7 +98,7 @@ export function useTranscriptViewport(input: {
     }
     if (changed) setRevision(value => value + 1);
   };
-  return {enabled, offsets, range, measure};
+  return {enabled, offsets, range: () => ({...range(), shown: shown()}), measure};
 }
 export interface TranscriptViewportProps extends TranscriptProps {
   rows?: number;
@@ -103,6 +108,13 @@ export interface TranscriptViewportProps extends TranscriptProps {
   onOpenEditor?: () => void;
   onDumpScrollback?: () => void;
   editorName?: string;
+  inline?: boolean;
+  onActivityFocus?: (id: string | undefined) => void;
+  onScrollBack?: (rows: number) => void;
+  footerPrefix?: JSX.Element;
+  viewerStatus?: string;
+  working?: boolean;
+  dialogWaiting?: boolean;
 }
 /** Native sticky scroll, logical placeholders and the detailed viewer share one central keymap. */
 export function TranscriptViewport(props: TranscriptViewportProps) {
@@ -117,6 +129,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     return node && !node.isDestroyed ? node.height : 0;
   };
   const [scroll, setScroll] = createSignal<ScrollBoxRenderable>();
+  const [container, setContainer] = createSignal<Renderable>();
+  createEffect(() => {
+    const node = container();
+    if (!node || node.isDestroyed) return;
+    // OpenTUI's numeric dimension setter disables shrinking. Reapply it after
+    // a width change so opening a side panel cannot expand this flex child to
+    // the transcript's full content height and paint over the composer.
+    node.width = width();
+    node.height = props.inline ? 'auto' : (props.rows ?? 'auto');
+    node.flexShrink = props.inline ? 0 : 1;
+  });
   const [top, setTop] = createSignal(0);
   const [viewRows, setViewRows] = createSignal(rows());
   const [back, setBack] = createSignal(0);
@@ -136,7 +159,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const anchors = new Map<string, Renderable>();
   const prompts = new Map<string, Renderable>();
   const activities = new Map<string, ActivityAnchor>();
-  const expandHint = useBindingLabel('Transcript', 'transcript:toggleItem');
+  createEffect(() => props.onActivityFocus?.(focused()));
+  const expandHint = useBindingLabel('Global', 'app:toggleTranscript');
   const toggle = (itemId: string, id: string) =>
     setExpanded(previous => {
       const next = new Map(previous),
@@ -150,18 +174,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const validMatches = () =>
     indexedItems() === sourceItems() && matchedIndex() === index() && matchedQuery() === query() ? matches() : [];
   const match = () => validMatches()[current()];
-  const highlight = () => {
+  const highlight = createMemo(() => {
     const found = match();
     const item = found && sourceItems()[found.itemIndex];
-    return found && item
-      ? {id: item.id, start: found.start, end: found.end, text: index()[found.itemIndex] ?? ''}
-      : undefined;
-  };
+    return found && item ? {id: item.id, ...searchExcerpt(index()[found.itemIndex] ?? '', found, width())} : undefined;
+  });
   const window = useTranscriptViewport({
     items: () => sourceItems(),
     width,
     detailed: () => !!props.detailed,
-    rows,
+    rows: () => (props.inline ? undefined : rows()),
     back,
     anchors,
     highlightedId: () => highlight()?.id,
@@ -172,7 +194,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!node || node.isDestroyed) return;
     setTop(node.scrollTop);
     setViewRows(node.viewport.height || rows());
-    setBack(Math.max(0, node.scrollHeight - node.viewport.height - node.scrollTop));
+    const behind = Math.max(0, node.scrollHeight - node.viewport.height - node.scrollTop);
+    setBack(behind);
+    props.onScrollBack?.(behind);
     window.measure();
   };
   const configure = (node: ScrollBoxRenderable) => {
@@ -204,6 +228,29 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       sync();
     });
   };
+  const revealMatch = (found: SearchMatch) => {
+    jump(found.itemIndex);
+    const reveal = () => {
+      if (match() !== found) return;
+      const item = sourceItems()[found.itemIndex];
+      const node = item && anchors.get(item.id);
+      const root = scroll();
+      if (!node || node.isDestroyed || !root) return;
+      if (!node.height) {
+        root.afterLayout(reveal);
+        return;
+      }
+      const excerpt = searchExcerpt(index()[found.itemIndex] ?? '', found, width());
+      const row =
+        rowWithin(node, root.content) +
+        wrapTextPreservingSpaces(excerpt.text.slice(0, excerpt.end), width()).split('\n').length -
+        1;
+      if (row < root.scrollTop) root.scrollTo(row);
+      else if (row >= root.scrollTop + root.viewport.height) root.scrollTo(Math.max(0, row - root.viewport.height + 2));
+      sync();
+    };
+    scroll()?.afterLayout(reveal);
+  };
   const prompt = (delta: number) => {
     const positions = sourceItems().flatMap((item, at) => (item.role === 'user' ? [at] : []));
     const y = (at: number) => {
@@ -218,7 +265,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!validMatches().length) return;
     const next = (current() + delta + validMatches().length) % validMatches().length;
     setCurrent(next);
-    jump(validMatches()[next]!.itemIndex);
+    revealMatch(validMatches()[next]!);
   };
   let buildGeneration = 0;
   createEffect(() => {
@@ -248,7 +295,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         setMatchedQuery(needle);
         setMatches(found);
         setCurrent(0);
-        if (found[0]) jump(found[0].itemIndex);
+        if (found[0]) revealMatch(found[0]);
       }
     });
   });
@@ -263,6 +310,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     anchors.clear();
     prompts.clear();
     activities.clear();
+  });
+  createEffect(() => {
+    props.detailed;
+    setShowAll(false);
+    setLegend(false);
+    setSearching(false);
+    setQuery('');
   });
   const active = () => props.isActive !== false && !searching();
   createKeybindings(
@@ -279,7 +333,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         'scroll:bottom': bottom,
       },
     },
-    {isActive: active},
+    {isActive: () => active() && !props.inline},
   );
   createKeybindings(
     {
@@ -295,12 +349,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           sync();
         },
         'scroll:bottom': bottom,
-        'transcript:toggleShowAll': () => setShowAll(value => !value),
-        'transcript:help': () => setLegend(value => !value),
-        'transcript:exit': () => {
-          if (legend()) setLegend(false);
-          else props.onExitDetailed?.();
+        'transcript:toggleShowAll': () => {
+          if (props.inline) setShowAll(value => !value);
         },
+        'transcript:help': () => setLegend(value => !value),
+        // Finish consuming this key before restoring the composer's listeners.
+        'transcript:exit': () => queueMicrotask(() => props.onExitDetailed?.()),
         'transcript:search': () => setSearching(true),
         'transcript:nextMatch': () => cycle(1),
         'transcript:previousMatch': () => cycle(-1),
@@ -352,59 +406,78 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
     sync();
   };
+  const content = () => (
+    <ScrollCoordinates.Provider value={props.inline ? null : {topRow: top, viewRows, content: () => scroll()?.content}}>
+      <PromptAnchors.Provider value={prompts}>
+        <SearchAnchors.Provider value={anchors}>
+          <ActivityNavigation.Provider
+            value={{
+              anchors: activities,
+              toggle,
+              get expandHint() {
+                return expandHint() === 'unbound' ? '(click to expand)' : `(click or ${expandHint()} to expand)`;
+              },
+            }}
+          >
+            {props.children ? (
+              <Box ref={setLeading} flexDirection="column" flexShrink={0}>
+                {props.children}
+              </Box>
+            ) : null}
+            {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
+            <Transcript
+              {...props}
+              items={window.range().shown}
+              width={width()}
+              bounded
+              virtualScroll={!props.inline}
+              isActive={false}
+              showAll={showAll()}
+              focusedId={focused()}
+              expandedByItem={expanded()}
+              searchMatch={highlight()}
+            />
+            {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
+          </ActivityNavigation.Provider>
+        </SearchAnchors.Provider>
+      </PromptAnchors.Provider>
+    </ScrollCoordinates.Provider>
+  );
   return (
-    <Box flexDirection="column" width={width()} height={props.rows} flexGrow={1} minHeight={1}>
-      <Box flexDirection="column" flexGrow={1} minHeight={1}>
-        <scrollbox
-          ref={configure}
-          flexGrow={1}
-          minHeight={1}
-          scrollX={false}
-          scrollY
-          stickyScroll
-          stickyStart="bottom"
-          focused={false}
-          verticalScrollbarOptions={{visible: false}}
-          horizontalScrollbarOptions={{visible: false}}
-          contentOptions={{flexDirection: 'column', flexShrink: 0}}
-        >
-          <ScrollCoordinates.Provider value={{topRow: top, viewRows, content: () => scroll()?.content}}>
-            <PromptAnchors.Provider value={prompts}>
-              <SearchAnchors.Provider value={anchors}>
-                <ActivityNavigation.Provider
-                  value={{
-                    anchors: activities,
-                    toggle,
-                    get expandHint() {
-                      return `(${expandHint()} to expand)`;
-                    },
-                  }}
-                >
-                  {props.children ? (
-                    <Box ref={setLeading} flexDirection="column" flexShrink={0}>
-                      {props.children}
-                    </Box>
-                  ) : null}
-                  {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
-                  <Transcript
-                    {...props}
-                    items={window.range().shown}
-                    width={width()}
-                    bounded
-                    virtualScroll
-                    isActive={false}
-                    showAll={showAll()}
-                    focusedId={focused()}
-                    expandedByItem={expanded()}
-                    searchMatch={highlight()}
-                  />
-                  {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
-                </ActivityNavigation.Provider>
-              </SearchAnchors.Provider>
-            </PromptAnchors.Provider>
-          </ScrollCoordinates.Provider>
-        </scrollbox>
-        {back() > 0 ? (
+    <Box
+      ref={setContainer}
+      flexDirection="column"
+      flexGrow={props.inline ? 0 : 1}
+      minHeight={1}
+      overflow={props.inline ? 'visible' : 'hidden'}
+    >
+      <Box flexDirection="column" flexGrow={props.inline ? 0 : 1} minHeight={1} flexShrink={props.inline ? 0 : 1}>
+        <Show when={!props.inline} fallback={content()}>
+          <scrollbox
+            ref={configure}
+            onMouseScroll={event => {
+              if (!event.scroll || props.isActive === false) return;
+              const direction = event.scroll.direction;
+              if (direction !== 'up' && direction !== 'down') return;
+              move((direction === 'up' ? -1 : 1) * Math.max(1, event.scroll.delta) * 3);
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            flexGrow={1}
+            minHeight={1}
+            scrollX={false}
+            scrollY
+            stickyScroll
+            stickyStart="bottom"
+            focused={false}
+            verticalScrollbarOptions={{visible: false}}
+            horizontalScrollbarOptions={{visible: false}}
+            contentOptions={{flexDirection: 'column', flexShrink: 0}}
+          >
+            {content()}
+          </scrollbox>
+        </Show>
+        {!props.inline && back() > 0 ? (
           <Box position="absolute" bottom={0} left={0} width="100%" justifyContent="center" onMouseUp={bottom}>
             <Text inverse color={ui.color('dim')}>
               {' Jump to bottom · fn+↓ to scroll '}
@@ -412,8 +485,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           </Box>
         ) : null}
       </Box>
+      {props.detailed ? props.footerPrefix : null}
       {props.detailed ? (
-        searching() ? (
+        props.isActive !== false && searching() ? (
           <SearchBar
             width={width()}
             query={query()}
@@ -430,12 +504,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               if (!keep) setQuery('');
             }}
           />
-        ) : legend() ? (
+        ) : props.isActive !== false && legend() ? (
           <TranscriptLegend width={width()} editorName={props.editorName} />
         ) : (
           <DetailedFooter
             width={width()}
             editorName={props.editorName}
+            rightStatus={props.viewerStatus}
+            status={props.dialogWaiting ? 'dialog waiting' : props.working ? 'working' : undefined}
+            virtualScroll={!props.inline}
+            suppressShowAll={sourceItems().length <= 30}
             showingAll={showAll()}
             searchActive={!!query()}
             badge={

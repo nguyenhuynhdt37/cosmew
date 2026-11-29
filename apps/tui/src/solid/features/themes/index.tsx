@@ -75,7 +75,11 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
           ...values,
         ];
   });
-  const visibleRows = () => Math.min(size.visibleRows, onboarding ? items().length : compact() ? 2 : side() ? 10 : 5);
+  const visibleRows = () =>
+    Math.min(
+      size.visibleRows,
+      onboarding ? items().length : compact() ? (dialogRows() <= 10 ? 1 : 2) : side() ? 10 : 5,
+    );
   const previewLines = () =>
     tight()
       ? dialogRows() -
@@ -175,7 +179,9 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
             <Show when={!tight()}>
               <Box height={1} />
             </Show>
-            <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />
+            <Show when={!tight() || dialogRows() > 10}>
+              <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />
+            </Show>
             {preview()}
             <Show when={onboarding}>
               <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />

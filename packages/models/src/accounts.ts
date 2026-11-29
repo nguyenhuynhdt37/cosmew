@@ -10,17 +10,41 @@ import {
 /** API-key and OAuth providers keep a credential; `none` and `command` providers have none to store. */
 const holdsCredential = (provider: {auth: string}) => provider.auth === 'api-key' || provider.auth === 'oauth';
 
+type VersionedSettingsStore = SettingsStore & {cacheKey?: () => string};
+
 export class AccountManager {
+  private cached?: {
+    key: string | undefined;
+    list: Account[];
+    byId: Map<string, Account>;
+    byAlias: Map<string, Account>;
+  };
   constructor(
     private readonly store: SettingsStore,
     private readonly vault: CredentialVault,
   ) {}
+  private storeKey(): string | undefined {
+    return (this.store as VersionedSettingsStore).cacheKey?.();
+  }
+  private invalidate(): void {
+    this.cached = undefined;
+  }
   list() {
-    return this.store.read().accounts;
+    const key = this.storeKey();
+    if (this.cached && (key === undefined || this.cached.key === key)) return this.cached.list;
+    const list = this.store.read().accounts;
+    const byId = new Map<string, Account>();
+    const byAlias = new Map<string, Account>();
+    for (const account of list) {
+      byId.set(account.id, account);
+      byAlias.set(account.alias, account);
+    }
+    this.cached = {key, list, byId, byAlias};
+    return list;
   }
   get(id: string): Account {
-    const accounts = this.list();
-    const a = accounts.find(a => a.id === id) ?? accounts.find(a => a.alias === id);
+    this.list();
+    const a = this.cached!.byId.get(id) ?? this.cached!.byAlias.get(id);
     if (!a) throw new FutrynError('NOT_FOUND');
     return a;
   }
@@ -57,6 +81,7 @@ export class AccountManager {
         s.accounts.push(account);
         if (!s.activeAccountId) s.activeAccountId = account.id;
       });
+      this.invalidate();
     } catch (e) {
       if (credential.kind === 'keyring') await this.vault.delete(credential);
       throw e;
@@ -71,6 +96,7 @@ export class AccountManager {
       s.activeAccountId = a.id;
       s.selection = a.defaultModel ? {accountId: a.id, modelId: a.defaultModel} : null;
     });
+    this.invalidate();
     return a;
   }
   async reauthenticate(id: string, credential: CredentialRef, secret?: string): Promise<Account> {
@@ -109,6 +135,7 @@ export class AccountManager {
         a.validatedAt = null;
         if (!s.activeAccountId) s.activeAccountId = a.id;
       });
+      this.invalidate();
     } catch (e) {
       if (credential.kind === 'keyring') await this.vault.delete(credential);
       throw e;
@@ -140,6 +167,7 @@ export class AccountManager {
       if (s.accounts.some(x => x.alias === alias && x.id !== a.id)) throw new FutrynError('INVALID_INPUT');
       s.accounts.find(x => x.id === a.id)!.alias = alias;
     });
+    this.invalidate();
   }
   validation(id: string, valid: boolean, expected?: Account): void {
     const a = this.get(id);
@@ -155,6 +183,7 @@ export class AccountManager {
       row.status = valid ? 'valid' : 'invalid';
       row.validatedAt = new Date().toISOString();
     });
+    this.invalidate();
   }
   async logout(id: string, remove = false): Promise<void> {
     const a = this.get(id);
@@ -168,12 +197,15 @@ export class AccountManager {
       for (const [path, selected] of Object.entries(s.projects))
         if (selected.accountId === a.id) delete s.projects[path];
     });
+    this.invalidate();
     await this.vault.delete(a.credential);
-    if (remove)
+    if (remove) {
       this.store.update(s => {
         s.accounts = s.accounts.filter(x => x.id !== a.id);
         for (const key of Object.keys(s.reasoningPreferences ?? {}))
           if (key.startsWith(a.id + ':')) delete s.reasoningPreferences![key];
       });
+      this.invalidate();
+    }
   }
 }

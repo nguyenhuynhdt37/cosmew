@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
@@ -86,7 +87,9 @@ function SessionTasks(props: TaskDialogProps) {
     const target = current() ?? highlighted();
     if (!target || target.status !== 'running') return;
     void task.run(async () => {
-      const stopped = target.foreground ? client.stopSubagent(target.id) : await client.stopBackgroundTask(target.id);
+      const stopped = target.foreground
+        ? await callClient(client, 'stopSubagent', target.id)
+        : await client.stopBackgroundTask(target.id);
       task.setMessage(stopped ? 'Stopping task…' : 'Task is no longer running.');
       refresh();
     });

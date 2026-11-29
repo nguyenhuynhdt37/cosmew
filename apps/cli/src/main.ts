@@ -20,10 +20,12 @@ import {loginOAuth} from './subscriptions/login';
 import {chooseGatewayModel, loginWizard} from './auth-wizard';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup, type Application} from './bootstrap/startup';
+import {permissionFlagsToCliArgs} from './bootstrap/commands';
 import {ChatInput, ask, readSecretStdin, secretInput} from './input';
 import {execCli, redactJsonValue} from './exec';
 import {mcpCli, MCP_HELP} from './mcp-cli';
 import {pluginCli, PLUGIN_HELP} from './plugin-cli';
+import {runBackendHost, spawnBackendProcess} from './backend-host';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
@@ -142,6 +144,7 @@ const booleanOptions = [
   'no-auth',
   'replay-reasoning',
   'azure-deployment-urls',
+  'backend-process',
 ];
 type Options = Record<string, string | string[] | boolean | undefined>;
 const list = (options: Options, key: string): string[] =>
@@ -236,6 +239,50 @@ async function runTuiWithBackgroundMcp(
     mcpAbort.abort();
     signal.removeEventListener('abort', abortMcp);
     await mcpConnect;
+  }
+}
+
+function permissionCliArgs(options: Options): string[] {
+  return permissionFlagsToCliArgs(resolvePermissionFlags(options));
+}
+
+/**
+ * Default split-process interactive TUI (`COSMEW_BACKEND_PROCESS=0` opts out; ADR 0129 §2.2).
+ * Spawns `cosmew __backend` in a separate Bun child process and hands a `RemoteCosmewClient` to the UI.
+ */
+async function runTuiWithBackendProcess(
+  options: Options,
+  tuiOptions: {
+    initialCommand?: string;
+    account?: string;
+    model?: string;
+    continueLatest?: boolean;
+  } = {},
+): Promise<void> {
+  const handle = await spawnBackendProcess({
+    workspace: resolve('.'),
+    permissionArgs: permissionCliArgs(options),
+    connectMcp: true,
+  });
+  const onSignal = () => {
+    void handle.close();
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    const {client} = handle;
+    if (tuiOptions.account) await client.call('useAccount', tuiOptions.account);
+    if (tuiOptions.model) await client.call('selectModel', tuiOptions.model);
+    let initialCommand = tuiOptions.initialCommand;
+    if (!initialCommand && tuiOptions.continueLatest) {
+      const latest = client.listSessions()[0];
+      if (latest) initialCommand = `/resume ${latest.id}`;
+    }
+    await runInteractiveTui({client, initialCommand});
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    await handle.close();
   }
 }
 
@@ -841,6 +888,10 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
 }
 
 async function main() {
+  if (process.argv[2] === '__backend') {
+    await runBackendHost(process.argv.slice(3));
+    return;
+  }
   if (process.argv[2] === 'mcp') {
     await mcpCli(process.argv.slice(3));
     return;
@@ -895,6 +946,35 @@ async function main() {
   }
   const launchPermissions = resolvePermissionFlags(options);
   if (launchPermissions.mode === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
+  const useBackendProcess =
+    process.stdin.isTTY &&
+    process.stdout.isTTY &&
+    (process.env.COSMEW_UI !== 'ink' ||
+      options['backend-process'] === true ||
+      process.env.COSMEW_BACKEND_PROCESS === '1') &&
+    (options['backend-process'] === true || process.env.COSMEW_BACKEND_PROCESS !== '0');
+  const isTuiCommandGroup =
+    ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear', 'switch'].includes(group ?? '') &&
+    !(group === 'model' && action === 'doctor') &&
+    !(group === 'login' && (str(options, 'provider') || (action && /^https?:\/\//i.test(action.trim()))));
+  const isBareTui = !group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY));
+  const isExplicitTui = group === 'tui' || options.tui === true;
+  if (useBackendProcess && (isTuiCommandGroup || isBareTui || isExplicitTui)) {
+    const initialCommand = isExplicitTui
+      ? action
+        ? `/${action}`
+        : undefined
+      : isTuiCommandGroup && group
+        ? `/${group}${action ? ' ' + action : ''}`
+        : undefined;
+    await runTuiWithBackendProcess(options, {
+      initialCommand,
+      account: str(options, 'account'),
+      model: str(options, 'model'),
+      continueLatest: options.continue === true && !str(options, 'resume'),
+    });
+    return;
+  }
   const app = startup(undefined, {permissions: launchPermissions});
   // One-time migration notices (ADR 0045) go to stderr so --json output stays clean.
   for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);

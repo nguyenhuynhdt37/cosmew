@@ -1,12 +1,12 @@
 /** @jsxImportSource react */
 import {createContext, useContext, type ReactNode} from 'react';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 
-const ClientContext = createContext<FutrynClient | null>(null);
-export function FutrynClientProvider({client, children}: {client: FutrynClient; children: ReactNode}) {
+const ClientContext = createContext<CosmewClient | null>(null);
+export function FutrynClientProvider({client, children}: {client: CosmewClient; children: ReactNode}) {
   return <ClientContext.Provider value={client}>{children}</ClientContext.Provider>;
 }
-export function useFutrynClient(): FutrynClient {
+export function useFutrynClient(): CosmewClient {
   const client = useContext(ClientContext);
   if (!client) throw new Error('useFutrynClient requires FutrynClientProvider');
   return client;

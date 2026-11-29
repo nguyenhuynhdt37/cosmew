@@ -1,12 +1,12 @@
 import {CONTEXT_COMPACTION_FRACTION, PERMISSION_MODE_LABELS} from '@cosmew/contracts';
-import type {AccountLimits, FutrynClient, LimitItem} from '@cosmew/sdk';
+import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import type {ReportKind} from './types';
 
 export const count = (value: number | null | undefined) =>
   value == null ? 'Unknown / not reported' : value.toLocaleString('en-US');
 export const money = (value: number | null | undefined) =>
   value == null ? 'Unknown / not reported' : `$${value.toFixed(6)}`;
-export function contextDisplay(context: ReturnType<FutrynClient['context']>) {
+export function contextDisplay(context: ReturnType<CosmewClient['context']>) {
   // Current local estimate and last runtime snapshot are different measurements.
   return {used: context.estimateTokens, total: context.limitTokens, measured: false, ratio: context.estimatedPercent};
 }
@@ -110,7 +110,7 @@ export function limitRows(limits: AccountLimits[]): string[] {
   return rows;
 }
 
-export function usageBreakdownRows(usage: ReturnType<FutrynClient['usage']>): string[] {
+export function usageBreakdownRows(usage: ReturnType<CosmewClient['usage']>): string[] {
   const totals = (row: {
     inputTokens: number | null;
     outputTokens: number | null;
@@ -155,7 +155,7 @@ const field = (label: string, value: string) => label.padEnd(16) + value;
 const tokens = (input: number | null | undefined, output: number | null | undefined) =>
   input == null && output == null ? 'Not reported' : `${short(input)} in · ${short(output)} out`;
 
-export function usageSummaryRows(usage: ReturnType<FutrynClient['usage']>): string[] {
+export function usageSummaryRows(usage: ReturnType<CosmewClient['usage']>): string[] {
   if (!usage.turns && !usage.historicalTurns) return ['No usage yet in this session.'];
   return [
     field('Session tokens', tokens(usage.inputTokens, usage.outputTokens)),
@@ -164,7 +164,7 @@ export function usageSummaryRows(usage: ReturnType<FutrynClient['usage']>): stri
   ];
 }
 
-function usageReportRows(usage: ReturnType<FutrynClient['usage']>, limits: string[], details: boolean): string[] {
+function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: string[], details: boolean): string[] {
   if (!details) {
     if (!usage.turns && !usage.historicalTurns)
       return ['No usage yet.', 'Send a message or resume a conversation.', '', ...limits];
@@ -224,7 +224,7 @@ function usageReportRows(usage: ReturnType<FutrynClient['usage']>, limits: strin
   ];
 }
 
-type UsageClient = Pick<FutrynClient, keyof FutrynClient>;
+type UsageClient = CosmewClient;
 
 export function reportRows(client: UsageClient, kind: ReportKind, draft = '', details = false): string[] {
   const usage = client.usage();

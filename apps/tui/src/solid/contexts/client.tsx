@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createContext, createMemo, createSignal, onCleanup, useContext, type Accessor} from 'solid-js';
 import type {JSX} from '@opentui/solid';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 
 /** Public SDK surface, without the in-process client's private implementation fields. */
 export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
@@ -16,7 +16,29 @@ export interface ClientState {
 /** Subscribe synchronously so a command issued during mount cannot lose its first event. */
 export function createClientState(client: CosmewClient): ClientState {
   const [revision, setRevision] = createSignal(client.currentReactiveEvent(), {equals: false});
-  onCleanup(client.onReactiveEvent(event => setRevision(() => event)));
+  const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged'>>;
+  const snapshotBacked = typeof remote.onSnapshotChanged === 'function';
+  let streaming: ReturnType<CosmewClient['currentReactiveEvent']> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const publish = (event: ReturnType<CosmewClient['currentReactiveEvent']>) => {
+    clearTimeout(timer);
+    timer = undefined;
+    streaming = undefined;
+    setRevision(() => event);
+  };
+  onCleanup(() => clearTimeout(timer));
+  onCleanup(
+    client.onReactiveEvent(event => {
+      if (event.kind === 'streaming' && event.detail !== 'state-changed') {
+        streaming = event;
+        timer ??= setTimeout(() => {
+          if (streaming) publish(streaming);
+        }, 34);
+      } else if (!snapshotBacked) publish(event);
+    }),
+  );
+  if (typeof remote.onSnapshotChanged === 'function')
+    onCleanup(remote.onSnapshotChanged(() => publish(client.currentReactiveEvent())));
   const readStatus = (projectScoped: boolean) =>
     createMemo(() => {
       revision();
@@ -53,13 +75,30 @@ export interface ClientEventHandlers {
 /** Observer subscriptions never resolve an interaction or grant a permission. */
 export function useClientEvents(handlers: ClientEventHandlers): void {
   const client = useClient();
+  const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged'>>;
+  const deferred: (() => void)[] = [];
+  const publish = (handler: () => void, immediate = false) => {
+    if (!immediate && typeof remote.onSnapshotChanged === 'function') deferred.push(handler);
+    else handler();
+  };
   const stops = [
-    client.onReactiveEvent(event => handlers.reactive?.(event)),
-    client.onInteractionEvent(event => handlers.interaction?.(event)),
-    client.onSubagentNotice(event => handlers.subagent?.(event)),
-    client.onBackgroundTaskEvent(event => handlers.background?.(event)),
-    client.onPlanProposed(event => handlers.plan?.(event)),
+    client.onReactiveEvent(event =>
+      publish(() => handlers.reactive?.(event), ['streaming', 'reasoning', 'tool', 'thinking'].includes(event.kind)),
+    ),
+    client.onInteractionEvent(event => publish(() => handlers.interaction?.(event))),
+    client.onSubagentNotice(event => publish(() => handlers.subagent?.(event))),
+    client.onBackgroundTaskEvent(event => publish(() => handlers.background?.(event))),
+    client.onPlanProposed(event => publish(() => handlers.plan?.(event))),
   ];
-  onCleanup(() => stops.forEach(stop => stop()));
+  if (typeof remote.onSnapshotChanged === 'function')
+    stops.push(
+      remote.onSnapshotChanged(() => {
+        for (const publish of deferred.splice(0)) publish();
+      }),
+    );
+  onCleanup(() => {
+    deferred.length = 0;
+    stops.forEach(stop => stop());
+  });
 }
 export const useEvents = useClientEvents;

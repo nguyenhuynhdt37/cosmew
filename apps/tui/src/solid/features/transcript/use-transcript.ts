@@ -1,5 +1,6 @@
-import {createSignal, onCleanup} from 'solid-js';
+import {createSignal, onCleanup, onMount} from 'solid-js';
 import type {Message, ModelEvent} from '@cosmew/contracts';
+import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
 import type {ContextBlock} from '../../../ink/features/usage/logic';
 import {messagesToTranscript} from '../../../ink/features/transcript/logic';
@@ -13,7 +14,7 @@ export function useTranscript() {
     const id = sessionId ?? session?.id ?? client.status().activeSessionId ?? undefined;
     let record: ReturnType<typeof client.getSession>;
     try {
-      record = id ? client.getSession(id) : undefined;
+      record = id && !isRemoteClient(client) ? client.getSession(id) : undefined;
     } catch {
       record = undefined;
     }
@@ -21,9 +22,29 @@ export function useTranscript() {
   };
   const initial = {items: build()};
   const [state, setState] = createSignal(initial);
-  const batch = createTranscriptBatcher(initial, setState);
+  const batch = createTranscriptBatcher(initial, setState, 34);
   onCleanup(() => batch.dispose());
+  let generation = 0;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    generation++;
+  });
   const dispatch = (action: Parameters<typeof batch.apply>[0]) => batch.apply(action);
+  onMount(() => {
+    const id = client.activeSession()?.id;
+    if (!id || !isRemoteClient(client)) return;
+    void callClient(client, 'getSession', id)
+      .then(record => {
+        // Recovery metadata is a remote read. Never overwrite activity that arrived while it was in flight.
+        if (!disposed && generation === 0 && state().items === initial.items && client.activeSession()?.id === id)
+          dispatch({
+            type: 'reset',
+            items: messagesToTranscript(record?.recovery?.messages ?? record?.messages ?? [], id, record),
+          });
+      })
+      .catch(() => {});
+  });
   return {
     get items() {
       return state().items;
@@ -31,6 +52,7 @@ export function useTranscript() {
     flush: batch.flush,
     snapshot: () => batch.snapshot().items,
     begin(prompt: string, id: string = crypto.randomUUID(), model?: string) {
+      generation++;
       dispatch({type: 'begin', prompt, id, now: Date.now(), ...(model ? {model} : {})});
       return id;
     },
@@ -49,7 +71,24 @@ export function useTranscript() {
       dispatch({type: 'command', id: crypto.randomUUID(), command, lines: [], context}),
     addNotice: (text: string) => dispatch({type: 'notice', text}),
     addNotification: (id: string, text: string) => dispatch({type: 'notification', id, text}),
-    reset: (messages?: readonly Message[], sessionId?: string) =>
-      dispatch({type: 'reset', items: build(messages, sessionId)}),
+    reset: (messages?: readonly Message[], sessionId?: string) => {
+      const current = ++generation;
+      dispatch({type: 'reset', items: build(messages, sessionId)});
+      const id = sessionId ?? client.activeSession()?.id;
+      if (id && isRemoteClient(client))
+        void callClient(client, 'getSession', id)
+          .then(record => {
+            if (!disposed && generation === current && client.activeSession()?.id === id)
+              dispatch({
+                type: 'reset',
+                items: messagesToTranscript(
+                  messages ?? record?.recovery?.messages ?? record?.messages ?? [],
+                  id,
+                  record,
+                ),
+              });
+          })
+          .catch(() => {});
+    },
   };
 }

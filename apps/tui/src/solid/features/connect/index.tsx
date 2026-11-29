@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
 import {
   FutrynError,
@@ -167,9 +168,9 @@ export function ConnectDialog(input: ConnectDialogProps) {
   createEffect(() => {
     if (!state().authChallenge?.autoComplete || state().step !== 'busy') return;
     const id = state().authChallenge!.id;
-    const timer = setInterval(() => {
+    const timer = setInterval(async () => {
       try {
-        const progress = client.providerAuthProgress(id);
+        const progress = await callClient(client, 'providerAuthProgress', id);
         setState(s => {
           if (s.step !== 'busy' || s.authChallenge?.id !== id) return s;
           const authorizationURL = progress.authorizationURL ?? s.authChallenge.authorizationURL;
@@ -547,19 +548,19 @@ export function ConnectDialog(input: ConnectDialogProps) {
               }
             : {}),
         });
-        const problem = client.validateCustomProvider(provider);
+        const problem = await callClient(client, 'validateCustomProvider', provider);
         if (problem) {
           task.setMessage('Provider configuration rejected. Review endpoint and headers.');
           return;
         }
-        client.addProvider(provider);
+        await callClient(client, 'addProvider', provider);
         next('method', {
           providerId: provider.id,
           providerLabel: provider.name,
           statusMessage: 'Saved to user host config. Choose authentication.',
         });
       } else if (st.step === 'rename') {
-        client.renameAccount(st.accountId!, value.trim());
+        await callClient(client, 'renameAccount', st.accountId!, value.trim());
         next('accounts');
         onChanged?.();
       }

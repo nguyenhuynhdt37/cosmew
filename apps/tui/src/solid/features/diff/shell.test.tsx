@@ -41,27 +41,27 @@ test('/diff at 120 columns opens the side panel beside the default transcript an
     expect(view.frame()).toContain('[ ask ]');
     expect(view.frame()).toContain('first.ts content');
     expect(view.frame()).toContain('Cosmew');
-    expect(view.frame()).toContain('❯ ▏');
+    expect(view.frame()).toContain('shift+tab permissions');
     await view.press('draft');
-    expect(view.frame()).toContain('❯ draft▏');
+    expect(view.frame()).toContain('❯ draft');
   } finally {
     await view.unmount();
   }
 });
 
-test('/diff at 80 columns opens a dialog that replaces the composer and Escape returns to the prompt', async () => {
+test('/diff at 80 columns reports the panel width requirement and retains an editable composer', async () => {
   const {client} = fixture();
   const view = await renderSolid(() => <SolidShell />, {client, width: 80, rows: 36});
   try {
     await view.press('/diff');
     await view.press('\r');
-    expect(view.frame()).toContain('/diff · all · 2 files');
-    expect(view.frame()).toContain('first.ts content');
-    expect(view.frame()).not.toContain('source: Uncommitted');
-    expect(view.frame()).not.toContain('❯ ▏');
-    await view.press('\x1b');
+    expect(view.frame()).toContain(DIFF_PANEL_RESIZE_MESSAGE);
     expect(view.frame()).not.toContain('/diff · all');
-    expect(view.frame()).toContain('❯ ▏');
+    expect(view.frame()).not.toContain('first.ts content');
+    expect(view.frame()).not.toContain('source: Uncommitted');
+    expect(view.frame()).toContain('shift+tab permissions');
+    await view.press('draft');
+    expect(view.frame()).toContain('❯ draft');
   } finally {
     await view.unmount();
   }
@@ -110,7 +110,7 @@ test('Tab focuses the panel, detail Escape returns to its list, and a second Esc
     expect(view.frame()).toContain('esc prompt');
     await view.press('j');
     expect(view.frame()).toContain('2/2 second.ts');
-    expect(view.frame()).not.toContain('❯ j▏');
+    expect(view.frame()).not.toContain('❯ j');
     await view.press('\r');
     expect(view.frame()).not.toContain('❯ M second.ts');
     await view.press('\x1b');
@@ -118,7 +118,7 @@ test('Tab focuses the panel, detail Escape returns to its list, and a second Esc
     await view.press('\x1b');
     expect(view.frame()).toContain('tab focus');
     await view.press('draft');
-    expect(view.frame()).toContain('❯ draft▏');
+    expect(view.frame()).toContain('❯ draft');
     expect(view.frame()).toContain('source: Uncommitted');
   } finally {
     await view.unmount();
@@ -133,7 +133,7 @@ test('resizing an open side panel below 110 columns closes it and reports the re
     await view.resize(109);
     expect(view.frame()).not.toContain('source: Uncommitted');
     expect(view.frame()).toContain(DIFF_PANEL_RESIZE_MESSAGE);
-    expect(view.frame()).toContain('❯ ▏');
+    expect(view.frame()).toContain('shift+tab permissions');
     await view.resize(120);
     expect(view.frame()).not.toContain('source: Uncommitted');
   } finally {
@@ -157,17 +157,17 @@ for (const history of [false, true])
     const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 36});
     try {
       expect(view.frame()).toContain('Cosmew');
-      expect(view.frame()).toContain('❯ ▏');
+      expect(view.frame()).toContain('shift+tab permissions');
       if (history) expect(view.frame()).toContain('HISTORY_RESPONSE');
       await view.press('\x0f');
-      expect(view.frame()).not.toContain('❯ ▏');
+      expect(view.frame()).not.toContain('shift+tab permissions');
       expect(view.frame()).toContain('ctrl+o');
       if (history) expect(view.frame()).toContain('HISTORY_RESPONSE');
       else expect(view.frame()).toContain('Cosmew');
       await view.press('\x0f');
-      expect(view.frame()).toContain('❯ ▏');
+      expect(view.frame()).toContain('shift+tab permissions');
       await view.press('draft');
-      expect(view.frame()).toContain('❯ draft▏');
+      expect(view.frame()).toContain('❯ draft');
     } finally {
       await view.unmount();
     }

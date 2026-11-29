@@ -13,3 +13,4 @@ export * from './dialog-layout';
 export * from './key-hint';
 export * from './pointer';
 export * from './search-box';
+export * from './truncate';

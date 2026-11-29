@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {createEffect, createMemo, createSignal, onCleanup} from 'solid-js';
 import {Box} from '../../ui';
@@ -48,13 +49,15 @@ export function SandboxDialog(props: DialogProps) {
       'select:next': () => void setCursor(at => (at + 1) % count()),
       'select:previous': () => void setCursor(at => (at + count() - 1) % count()),
       'select:accept': () => {
-        try {
-          if (tab() === 0) client.updateSandbox(SANDBOX_MODES[cursor()]!.patch);
-          else if (tab() === 2) client.updateSandbox({allowUnsandboxedCommands: cursor() === 0});
-          setError('');
-        } catch {
-          setError('Could not save user sandbox settings.');
-        }
+        void (async () => {
+          try {
+            if (tab() === 0) await callClient(client, 'updateSandbox', SANDBOX_MODES[cursor()]!.patch);
+            else if (tab() === 2) await callClient(client, 'updateSandbox', {allowUnsandboxedCommands: cursor() === 0});
+            setError('');
+          } catch {
+            setError('Could not save user sandbox settings.');
+          }
+        })();
       },
     },
   });

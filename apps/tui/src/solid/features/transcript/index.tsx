@@ -601,24 +601,20 @@ export function TranscriptItem(props: TranscriptItemProps) {
         minWidth={0}
         flexDirection="column"
         marginBottom={TRANSCRIPT_ITEM_GAP}
-        ref={
-          anchors || searchAnchors
-            ? (el: Renderable | null) => {
-                if (el) {
-                  registeredAnchor = el;
-                  if (item.role === 'user') anchors?.set(item.id, el);
-                  searchAnchors?.set(item.id, el);
-                  onCleanup(() => {
-                    if (anchors?.get(item.id) === el) anchors.delete(item.id);
-                    if (searchAnchors?.get(item.id) === el) searchAnchors.delete(item.id);
-                  });
-                } else {
-                  if (anchors?.get(item.id) === registeredAnchor) anchors?.delete(item.id);
-                  if (searchAnchors?.get(item.id) === registeredAnchor) searchAnchors?.delete(item.id);
-                }
-              }
-            : undefined
-        }
+        ref={(el: Renderable | null) => {
+          if (el) {
+            registeredAnchor = el;
+            if (item.role === 'user') anchors?.set(item.id, el);
+            searchAnchors?.set(item.id, el);
+            onCleanup(() => {
+              if (anchors?.get(item.id) === el) anchors.delete(item.id);
+              if (searchAnchors?.get(item.id) === el) searchAnchors.delete(item.id);
+            });
+          } else {
+            if (anchors?.get(item.id) === registeredAnchor) anchors?.delete(item.id);
+            if (searchAnchors?.get(item.id) === registeredAnchor) searchAnchors?.delete(item.id);
+          }
+        }}
       >
         {searchMatch?.id === item.id ? (
           <Text>

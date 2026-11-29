@@ -1,5 +1,6 @@
+import {callClient, isRemoteClient} from '../../hooks/client-call';
 import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
-import {createEffect, createMemo, createSignal, on, onCleanup} from 'solid-js';
+import {createEffect, createMemo, createResource, createSignal, on, onCleanup} from 'solid-js';
 import {usePaste} from '@opentui/solid';
 import {FutrynError} from '@cosmew/contracts';
 import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
@@ -250,11 +251,25 @@ export function useComposer(options: ComposerOptions) {
       return [];
     }
   });
+  const [remoteFiles] = createResource(
+    () => {
+      const ctx = context();
+      return isRemoteClient(client) && completionActive() && options.workspaceAccess && ctx?.prefix === '@'
+        ? ctx.query
+        : false;
+    },
+    query => callClient(client, 'listWorkspaceFiles', query),
+  );
   const completionData = createMemo(() => {
     const ctx = context();
     if (!ctx || !completionActive()) return {items: [] as Completion[], error: ''};
     try {
-      const files = ctx.prefix === '@' && options.workspaceAccess ? client.listWorkspaceFiles(ctx.query) : [];
+      const files =
+        ctx.prefix === '@' && options.workspaceAccess
+          ? isRemoteClient(client)
+            ? (remoteFiles() ?? [])
+            : client.listWorkspaceFiles(ctx.query)
+          : [];
       return {
         items: getCompletions(ctx, completionSkills(), files, completionMcpPrompts()),
         error: ctx.prefix === '@' && !options.workspaceAccess ? 'Approve this folder to suggest workspace files.' : '',
@@ -342,7 +357,20 @@ export function useComposer(options: ComposerOptions) {
       .map((e, i) => ({e, i}))
       .filter(({e}) => e.content.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
       .map(({i}) => i);
+  let historyRequest = 0;
   const loadSearch = (scope: PromptHistoryScope): PromptHistoryEntry[] => {
+    const request = ++historyRequest;
+    if (isRemoteClient(client)) {
+      void callClient(client, 'promptHistory', {scope})
+        .then(entries => {
+          if (mounted && request === historyRequest && searchRef?.scope === scope)
+            setSearchState({...searchRef, entries, selected: 0});
+        })
+        .catch(() => {
+          if (mounted && request === historyRequest) report('Prompt history unavailable.');
+        });
+      return [];
+    }
     try {
       return client.promptHistory({scope});
     } catch {
@@ -380,7 +408,7 @@ export function useComposer(options: ComposerOptions) {
     else {
       let scope: PromptHistoryScope = 'everywhere';
       try {
-        client.promptHistory({scope});
+        if (!isRemoteClient(client)) client.promptHistory({scope});
       } catch {
         scope = 'session';
       }
@@ -465,7 +493,9 @@ export function useComposer(options: ComposerOptions) {
         return;
       }
       try {
-        const outcome = client.submitWhileBusy(content);
+        if (accepting) return;
+        accepting = true;
+        const outcome = await callClient(client, 'submitWhileBusy', content);
         if (outcome.disposition === 'rejected') {
           report(`Input not accepted (${outcome.reason}); draft kept.`);
           return;
@@ -477,6 +507,8 @@ export function useComposer(options: ComposerOptions) {
         );
       } catch {
         report('Steering was not accepted; draft kept.');
+      } finally {
+        accepting = false;
       }
       return;
     }
@@ -590,20 +622,27 @@ export function useComposer(options: ComposerOptions) {
     }
     const waiting = queued();
     if (direction < 0 && waiting.length) {
-      try {
-        // The store checks eligibility and removes only unclaimed text in the same transaction.
-        // With an empty draft a sole shell can also be reclaimed, retaining its ! mode prefix.
-        const entries = client.retractQueuedEntries({includeShell: !current.value, shellOnlyWhenAlone: true});
-        const reclaimed = entries.map(e => e.content).join('\n');
-        if (reclaimed) change(createPasteState([reclaimed, expandPastes(current)].filter(Boolean).join('\n')), false);
-        else {
-          if (waiting.some(text => text.startsWith('!')))
-            report('Queued shell commands stay queued while other input is present.');
-          rerender();
+      void (async () => {
+        try {
+          // The store checks eligibility and removes only unclaimed text in the same transaction.
+          // With an empty draft a sole shell can also be reclaimed, retaining its ! mode prefix.
+          const entries = await callClient(client, 'retractQueuedEntries', {
+            includeShell: !current.value,
+            shellOnlyWhenAlone: true,
+          });
+          if (!mounted) return;
+          const reclaimed = entries.map(e => e.content).join('\n');
+          if (reclaimed)
+            change(createPasteState([reclaimed, expandPastes(draftRef)].filter(Boolean).join('\n')), false);
+          else {
+            if (waiting.some(text => text.startsWith('!')))
+              report('Queued shell commands stay queued while other input is present.');
+            rerender();
+          }
+        } catch {
+          report('Queued input could not be retracted; draft kept.');
         }
-      } catch {
-        report('Queued input could not be retracted; draft kept.');
-      }
+      })();
       return;
     }
     const entries = history.entries;
@@ -698,13 +737,15 @@ export function useComposer(options: ComposerOptions) {
       return;
     }
     killAt = null;
-    let stopped = 0;
-    try {
-      for (const agent of running) if (client.stopSubagent(agent.id)) stopped++;
-      report(`Stopped ${stopped} background agent${stopped === 1 ? '' : 's'}.`);
-    } catch {
-      report('Not implemented: this backend cannot stop subagents.');
-    }
+    void (async () => {
+      let stopped = 0;
+      try {
+        for (const agent of running) if (await callClient(client, 'stopSubagent', agent.id)) stopped++;
+        report(`Stopped ${stopped} background agent${stopped === 1 ? '' : 's'}.`);
+      } catch {
+        report('Not implemented: this backend cannot stop subagents.');
+      }
+    })();
   };
   /** Ctrl+Enter / Ctrl+X Ctrl+S: send what is queued plus the draft now (the turn is interrupted by the host). */
   const sendNow = () => {
@@ -732,7 +773,9 @@ export function useComposer(options: ComposerOptions) {
     const at = efforts.indexOf(currentStatus.reasoningEffort ?? '');
     const next = Math.max(0, Math.min(efforts.length - 1, at + (up ? 1 : -1)));
     try {
-      client.setReasoningEffort(efforts[next]!);
+      void callClient(client, 'setReasoningEffort', efforts[next]!).catch(() =>
+        report('Effort change rejected; current effort kept.'),
+      );
     } catch {
       report('Effort change rejected; current effort kept.');
     }
@@ -858,7 +901,10 @@ export function useComposer(options: ComposerOptions) {
         setSelectedImage(at => Math.max(0, Math.min(images.length - 1, (at ?? 0) + (key.leftArrow ? -1 : 1))));
       else if (key.backspace || key.delete) {
         const image = images[imgIndex];
-        if (image) client.removeImageAttachment(image.id);
+        if (image)
+          void callClient(client, 'removeImageAttachment', image.id)
+            .then(() => rerender())
+            .catch(() => report('Image could not be removed.'));
         setSelectedImage(images.length > 1 ? Math.min(imgIndex, images.length - 2) : null);
         rerender();
       } else {
@@ -939,7 +985,7 @@ export function useComposer(options: ComposerOptions) {
     if (!agent) return;
     try {
       const stopping = agent.foreground
-        ? Promise.resolve(client.stopSubagent(agent.id))
+        ? callClient(client, 'stopSubagent', agent.id)
         : client.stopBackgroundTask(agent.id);
       void stopping
         .then(stopped => {

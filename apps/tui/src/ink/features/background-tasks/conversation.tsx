@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {Box, Text, type DOMElement} from '../../render';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {useFutrynClient, useKeybindings} from '../../hooks';
 import {useOverlay} from '../../core';
 import {useBindingLabel} from '../../hooks/keymap';
@@ -19,7 +19,7 @@ import {childConversation, type AgentComposeState, type AgentPresentation} from 
 export {childConversation, type AgentPresentation};
 // Permission dialogs replace the task overlay. Keep only bounded, in-memory, owner-scoped drafts/results.
 const composeCaches = new WeakMap<
-  FutrynClient,
+  CosmewClient,
   Map<
     string,
     {
@@ -28,7 +28,7 @@ const composeCaches = new WeakMap<
     }
   >
 >();
-function useAgentCompose(client: FutrynClient, agentId: string) {
+function useAgentCompose(client: CosmewClient, agentId: string) {
   let cache = composeCaches.get(client);
   if (!cache) {
     composeCaches.set(client, (cache = new Map()));

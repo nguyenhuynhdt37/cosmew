@@ -88,3 +88,49 @@ trên host; agent chỉ chạy `bun test apps` trong sandbox hạn chế hiện 
 Tối ưu row-window của transcript React chưa chuyển trong foundation: Solid
 Markdown/Diff hiện để native cull ô ngoài viewport; transcript/scroll virtualization
 sẽ theo pha port transcript. Đây không phải bằng chứng hiệu năng cho transcript lớn.
+
+## E1 — Solid mặc định và backend tách tiến trình
+
+TTY tương tác dùng Solid + OpenTUI mặc định. `COSMEW_UI=ink` giữ renderer Ink
+trong giai đoạn chuyển tiếp (đồng thời dùng backend tại chỗ để tương thích các API
+đồng bộ cũ); `COSMEW_BACKEND_PROCESS=0` giữ backend tại chỗ với Solid.
+`--backend-process` vẫn bật tường minh; các cờ quyền được chuẩn hóa bằng
+`permissionFlagsToCliArgs(resolvePermissionFlags(options))` trước khi chuyển cho
+`__backend`. `exec` và non-TTY không khởi chạy backend riêng. Non-TTY chỉ in frame
+xem trước, không chạy lệnh khởi đầu hay xin quyền workspace.
+
+Shell Solid sở hữu turn, kiểm tra account, hủy, steer/inbox, scheduled turns,
+shell command và slash-command task. Composer đầy đủ dùng keymap chung, history,
+autocomplete, editor, clipboard, task footer; dialog thay composer, transcript có
+cuộn native/Jump to bottom, diff panel, detailed viewer và duration. Các route
+Usage/Status/Cost dùng tab Settings; `/context` in grid vào transcript khi rảnh.
+AgentConversation dùng TranscriptItem Solid cho lịch sử con.
+
+Getter remote đọc snapshot; mutation và truy vấn không hỗ trợ đồng bộ dùng
+`callClient` có kiểu, chờ backend xác nhận trước khi đọc kết quả/đóng dialog.
+Permission/question/plan dùng reverse RPC; đóng view từ chối yêu cầu còn chờ,
+không cấp quyền từ UI. Snapshot có observer riêng để không đọc trạng thái cũ từ
+semantic event đến trước snapshot. Mutation trong lúc stream có detail
+`state-changed`, được flush ngay; chỉ text/reasoning thông thường bị gom.
+
+Transcript stream và SDK stream revision publish mỗi 34 ms (≤30 lần/giây),
+semantic transition/finish/cancel flush ngay; phím thay signal ngay. Renderer giữ
+`targetFps=60`, `maxFps=60` để không giới hạn phím ở30fps. Text primitive áp dụng
+wrap-ansi trim:false, giữ khoảng trắng đầu continuation, style và Unicode; phép đo
+lấy source thay buffer đã soft-wrap. Resize width khôi phục flexShrink vì setter
+OpenTUI numeric width tắt shrink; transcript không vẽ đè pinned block.
+
+Test native giữ test Ink và bổ sung bản Solid của các suite shell/component,
+đối chiếu golden Ink chỉ đọc, reverse RPC với CosmewIpcHost/RemoteCosmewClient thật
+và frame 40 cột. PTY, phép đo CPU/keypress, clipboard/IME và Windows/Linux vẫn
+**Needs verification** trên host. Không coi test renderer là bằng chứng OS/live.
+
+Kết quả kiểm tra E1 trong sandbox (2026-11-29): `bun run typecheck`,
+`bun run format`, `bun run lint` và `git diff --check` thành công.
+`bun test apps`: **1828 pass, 4 skip, 0 fail; 22 snapshots; 1832 test /176 file**
+(246,88 giây), HOME/COSMEW_HOME tạm được đặt trước khi khởi động Bun.
+Không phát hiện khác biệt chức năng qua các test parity. Suite vẫn phát cảnh báo
+native về `TerminalConsoleCache`/remove renderable trong các test panel; chưa có
+bằng chứng từ cảnh báo đó để kết luận leak trong một phiên TTY thực tế.
+`bun test tests` và nghiệm thu PTY/CPU/keypress/scroll do coordinator chạy trên host;
+kết quả test renderer ở đây không thay thế các phép đo đó.

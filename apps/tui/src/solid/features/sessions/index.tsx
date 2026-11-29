@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
@@ -44,8 +45,8 @@ export function SessionsDialog(props: SessionsDialogProps) {
   };
 
   const startNew = () => {
-    void task.run(() => {
-      client.createSession();
+    void task.run(async () => {
+      await callClient(client, 'createSession');
       done();
     });
   };
@@ -96,9 +97,9 @@ export function SessionsDialog(props: SessionsDialogProps) {
               {id: 'delete', label: `Delete ${t().title || t().id}`},
             ]}
             onSelect={item =>
-              void task.run(() => {
+              void task.run(async () => {
                 if (item.id === 'delete') {
-                  if (!client.deleteSession(t().id)) {
+                  if (!(await callClient(client, 'deleteSession', t().id))) {
                     task.setMessage('Session was not deleted.');
                     return;
                   }
@@ -128,8 +129,8 @@ export function SessionsDialog(props: SessionsDialogProps) {
               if (item.id === 'delete') setDeleting(true);
               else if (item.id === 'back') setSelected(null);
               else
-                void task.run(() => {
-                  client.resumeSession(t().id);
+                void task.run(async () => {
+                  await callClient(client, 'resumeSession', t().id);
                   done();
                 });
             }}

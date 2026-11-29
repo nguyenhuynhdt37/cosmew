@@ -1,19 +1,24 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import {callClient, isRemoteClient} from '../../hooks/client-call';
+import {TranscriptItem} from '../transcript';
+import {ActivityNavigation, type ActivityAnchor} from '../transcript/activity';
+import {activityIds as itemActivityIds} from '../../../ink/features/transcript/presentation';
+import {ScrollCoordinates, rowWithin} from '../../ui/windowed-rows';
+import type {ScrollBoxRenderable} from '@opentui/core';
+import {createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show} from 'solid-js';
 import type {CosmewClient} from '../../contexts/client';
-import {useClient} from '../../contexts/client';
+import {useClient, useClientState} from '../../contexts/client';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {Box, Markdown, ResultLine, Rule, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {Box, Rule, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
 import {taskStatusLabel, type VisibleTask} from './tasks';
 import {
   childConversation,
   type AgentComposeState,
   type AgentPresentation,
 } from '../../../ink/features/background-tasks/conversation-logic';
-import type {TranscriptItem as Item} from '../../../ink/features/transcript/logic';
 
 export {childConversation, type AgentPresentation};
 
@@ -74,66 +79,6 @@ function useAgentCompose(client: CosmewClient, agentId: string) {
   return {value, update};
 }
 
-function ChildTranscriptItem(props: {
-  item: Item;
-  width: number;
-  detailed: boolean;
-  focusedId?: string;
-  expandedIds: Set<string>;
-}) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const muted = () => theme.color('foregroundMuted');
-
-  const toolResultFor = (callId: string) => props.item.toolResults?.find(r => r.callId === callId);
-
-  return (
-    <Box flexDirection="column" minWidth={0}>
-      <Show when={props.item.role === 'user'}>
-        <TextLine width={props.width}>{`❯ ${props.item.content}`}</TextLine>
-      </Show>
-      <Show when={props.item.role !== 'user' && props.item.content}>
-        <Markdown text={props.item.content} width={props.width} />
-      </Show>
-      <For each={props.item.toolCalls ?? []}>
-        {call => {
-          const result = () => toolResultFor(call.id);
-          const isFocused = () => props.focusedId === call.id;
-          const isExpanded = () => props.detailed || props.expandedIds.has(call.id);
-          const target = () => {
-            const input = call.input as Record<string, unknown> | undefined;
-            const raw = input?.cmd ?? input?.url ?? input?.path ?? input?.description ?? '';
-            return typeof raw === 'string' ? raw : '';
-          };
-          return (
-            <Box flexDirection="column" minWidth={0}>
-              <TextLine
-                width={props.width}
-                color={
-                  isFocused()
-                    ? ui.color('selected')
-                    : result()?.status === 'error' || result()?.status === 'denied'
-                      ? theme.color('error')
-                      : theme.color('foreground')
-                }
-              >
-                {`${isFocused() ? '❯ ' : '⏺ '}${call.name}${target() ? `(${target()})` : ''}${result() ? ` · ${result()!.status}` : ''}`}
-              </TextLine>
-              <Show when={isExpanded() && result()?.content}>
-                <ResultLine width={props.width}>
-                  <Text color={muted()} wrap="wrap">
-                    {safeText(result()!.content.slice(0, 4096))}
-                  </Text>
-                </ResultLine>
-              </Show>
-            </Box>
-          );
-        }}
-      </For>
-    </Box>
-  );
-}
-
 /** Full-height child conversation, rendered with consistent transcript styling and keymap. */
 export function AgentConversation(props: {
   task: VisibleTask;
@@ -148,17 +93,21 @@ export function AgentConversation(props: {
   onPresentation?(value: AgentPresentation): void;
 }) {
   const client = useClient();
+  const state = useClientState();
   const overlay = useOverlay();
   const terminal = useTerminalSize();
   const dialogRows = useDialogRows();
   const ui = useUiTheme();
+  const theme = useTheme();
 
-  createEffect(() => {
-    const id = overlay.active?.id;
-    if (!id) return;
-    overlay.setFullScreen(id, true);
-    onCleanup(() => overlay.setFullScreen(id, false));
-  });
+  const overlayId = createMemo(() => overlay.active?.id);
+  createEffect(
+    on(overlayId, id => {
+      if (!id) return;
+      overlay.setFullScreen(id, true);
+      onCleanup(() => overlay.setFullScreen(id, false));
+    }),
+  );
 
   const height = () => Math.max(6, dialogRows() ?? (terminal().rows || 24) - 1);
   const viewRows = () => Math.max(1, height() - 6);
@@ -168,6 +117,22 @@ export function AgentConversation(props: {
   const [focused, setFocused] = createSignal<string | undefined>(props.presentation?.focused);
   const [scrollTop, setScrollTop] = createSignal(props.presentation?.top ?? 0);
   const [following, setFollowing] = createSignal(props.presentation?.following ?? true);
+  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>();
+  const activityAnchors = new Map<string, ActivityAnchor>();
+  const syncScroll = () => {
+    const node = scroll();
+    if (!node || node.isDestroyed) return;
+    setScrollTop(node.scrollTop);
+    setFollowing(node.scrollTop >= Math.max(0, node.scrollHeight - node.viewport.height));
+  };
+  const configureScroll = (node: ScrollBoxRenderable) => {
+    setScroll(node);
+    node.verticalScrollBar.onChange = syncScroll;
+    node.content.onSizeChange = syncScroll;
+    node.viewport.onSizeChange = syncScroll;
+    node.scrollTo(props.presentation?.following === false ? props.presentation.top : Infinity);
+    node.afterLayout(syncScroll);
+  };
 
   const compose = useAgentCompose(client, props.task.id);
   compose.update({composing: false});
@@ -212,19 +177,27 @@ export function AgentConversation(props: {
     });
   });
 
+  const currentOwned = createMemo(() => {
+    state.revision();
+    return client.subagents().find(child => child.id === props.task.id);
+  });
+  const [remoteRecord] = createResource(
+    () => (isRemoteClient(client) && currentOwned() ? `${currentOwned()!.id}:${currentOwned()!.status}` : false),
+    () => callClient(client, 'getSession', props.task.id).catch(() => undefined),
+  );
   const data = createMemo(() => {
-    const owned = client.subagents().find(child => child.id === props.task.id);
+    const child = currentOwned();
+    const record = isRemoteClient(client) ? remoteRecord() : child ? client.getSession(child.id) : undefined;
+    const owned = child;
     return {
       owned,
       conversation: owned
-        ? childConversation(client, owned)
+        ? childConversation({getSession: () => record}, owned)
         : {items: [{id: 'task-output', role: 'assistant' as const, content: props.task.outputTail}], snapshot: true},
     };
   });
 
-  const activityIds = createMemo(() =>
-    data().conversation.items.flatMap(item => item.toolCalls?.map(call => call.id) ?? []),
-  );
+  const activityIds = createMemo(() => data().conversation.items.flatMap(itemActivityIds));
 
   const toggleActivity = (id: string) => {
     setFocused(id);
@@ -246,25 +219,24 @@ export function AgentConversation(props: {
     const target = entries[index < 0 ? (delta > 0 ? 0 : entries.length - 1) : index + delta];
     if (!target) return;
     setFocused(target);
+    const node = activityAnchors.get(target)?.node;
+    if (node && scroll()) scroll()!.scrollTo(rowWithin(node, scroll()!.content));
+    syncScroll();
   };
 
-  const itemCount = () => data().conversation.items.length;
-  const maxTop = () => Math.max(0, itemCount() - 1);
   const scrollBy = (delta: number) => {
-    const current = following() ? maxTop() : scrollTop();
-    const next = Math.max(0, Math.min(maxTop(), current - delta));
-    setScrollTop(next);
-    setFollowing(next >= maxTop());
+    scroll()?.scrollBy(-delta);
+    syncScroll();
   };
   const pageUp = () => scrollBy(Math.max(1, Math.floor(viewRows() / 2)));
   const pageDown = () => scrollBy(-Math.max(1, Math.floor(viewRows() / 2)));
   const toTop = () => {
-    setScrollTop(0);
-    setFollowing(maxTop() === 0);
+    scroll()?.scrollTo(0);
+    syncScroll();
   };
   const toBottom = () => {
-    setScrollTop(maxTop());
-    setFollowing(true);
+    scroll()?.scrollTo(Infinity);
+    syncScroll();
   };
 
   const backKey = useBindingLabel('Select', 'select:cancel');
@@ -368,17 +340,15 @@ export function AgentConversation(props: {
     },
   );
 
-  const visibleItems = createMemo(() => {
-    const items = data().conversation.items;
-    if (!items.length) return [];
-    const start = following()
-      ? Math.max(0, items.length - viewRows())
-      : Math.min(scrollTop(), Math.max(0, items.length - 1));
-    return items.slice(start);
-  });
-
   return (
-    <Box width={props.width} height={height()} flexDirection="column" minWidth={0} overflow="hidden">
+    <Box
+      width={props.width}
+      height={height()}
+      backgroundColor={theme.color('background')}
+      flexDirection="column"
+      minWidth={0}
+      overflow="hidden"
+    >
       <Box height={3} flexShrink={0} flexDirection="column">
         <TextLine width={props.width} wrap="truncate-end" bold>
           {`← ${props.backLabel ?? 'Main chat'} / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · ${taskStatusLabel(props.task)}`}
@@ -388,32 +358,42 @@ export function AgentConversation(props: {
         </TextLine>
         <Rule width={props.width} />
       </Box>
-      <Box
+      <scrollbox
+        ref={configureScroll}
         height={viewRows()}
         flexShrink={0}
         minHeight={1}
-        flexDirection="column"
-        overflow="hidden"
-        onMouseScroll={event => {
-          if (event.scroll) scrollBy(event.scroll.direction === 'up' ? 1 : -1);
-        }}
+        scrollX={false}
+        scrollY
+        stickyScroll
+        stickyStart="bottom"
+        verticalScrollbarOptions={{visible: false}}
       >
-        <Show when={visibleItems().length > 0} fallback={<Text dimColor>Waiting for agent activity…</Text>}>
-          <For each={visibleItems()}>
-            {item => (
-              <Box flexDirection="column" flexShrink={0} marginBottom={1}>
-                <ChildTranscriptItem
-                  item={item}
-                  width={props.width}
-                  detailed={detailed()}
-                  focusedId={focused()}
-                  expandedIds={expanded()}
-                />
-              </Box>
-            )}
-          </For>
-        </Show>
-      </Box>
+        <ScrollCoordinates.Provider value={{topRow: scrollTop, viewRows, content: () => scroll()?.content}}>
+          <ActivityNavigation.Provider
+            value={{anchors: activityAnchors, toggle: (_itemId, id) => toggleActivity(id), expandHint: toggleKey()}}
+          >
+            <Show
+              when={data().conversation.items.length > 0}
+              fallback={<Text dimColor>Waiting for agent activity…</Text>}
+            >
+              <For each={data().conversation.items}>
+                {item => (
+                  <Box flexDirection="column" flexShrink={0} marginBottom={1}>
+                    <TranscriptItem
+                      item={item}
+                      width={props.width}
+                      detailed={detailed()}
+                      focusedId={focused()}
+                      expandedIds={expanded()}
+                    />
+                  </Box>
+                )}
+              </For>
+            </Show>
+          </ActivityNavigation.Provider>
+        </ScrollCoordinates.Provider>
+      </scrollbox>
       <Box height={3} flexShrink={0} flexDirection="column">
         <Rule width={props.width} />
         <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>

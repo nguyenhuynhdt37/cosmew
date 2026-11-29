@@ -4,8 +4,11 @@ import {
   activeTaskCheckpointSchema,
   contextSnapshotSchema,
   executionEventDataSchema,
+  turnStateSchema,
   type ActiveTaskCheckpoint,
   type ContextSnapshot,
+  type ConversationEvent,
+  type DurableTurn,
   type ExecutionEventData,
   type Message,
   type RecoveredConversation,
@@ -14,6 +17,7 @@ import {
 } from '@cosmew/contracts';
 import {groupEvents, reconstructConversation, type EventRow, type TurnRow} from './journal-reconstruction';
 const owner = crypto.randomUUID();
+const MAX_JOURNAL_CACHE_ENTRIES = 16;
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -23,12 +27,60 @@ const alive = (pid: number) => {
   }
 };
 
+interface JournalCacheEntry {
+  lastSeq: number;
+  rows: TurnRow[];
+  turns: DurableTurn[];
+  legacySignature: string;
+  recovered: RecoveredConversation;
+  dbVersion: string;
+  hasLiveForeignOwner: boolean;
+}
+
+function legacySignature(legacy: StoredMessage[]): string {
+  if (!legacy.length) return '0';
+  const last = legacy[legacy.length - 1]!;
+  return `${legacy.length}:${last.revision}:${last.state}:${last.content.length}`;
+}
+
+function cloneRecovered(recovered: RecoveredConversation): RecoveredConversation {
+  return {
+    messages: [...recovered.messages],
+    turns: recovered.turns.map(turn => ({...turn, events: [...turn.events]})),
+    ...(recovered.pendingInput ? {pendingInput: [...recovered.pendingInput]} : {}),
+    ...(recovered.task ? {task: structuredClone(recovered.task)} : {}),
+    ...(recovered.compaction
+      ? {compaction: {...recovered.compaction, retainedUserRequests: [...recovered.compaction.retainedUserRequests]}}
+      : {}),
+  };
+}
+
 /** SQLite owns ordered execution evidence. Reading it never invokes a tool or restores a grant. */
 export class ExecutionJournal {
+  private readonly cache = new Map<string, JournalCacheEntry>();
   constructor(
     private readonly db: Database,
     private readonly redact: (value: string) => string,
   ) {}
+  invalidate(id: string): void {
+    this.cache.delete(id);
+  }
+  hasLiveForeignOwner(id: string): boolean {
+    return this.cache.get(id)?.hasLiveForeignOwner ?? false;
+  }
+  private dbVersion(): string {
+    const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
+    const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
+    return `${dataVersion}:${totalChanges}`;
+  }
+  private setCache(id: string, entry: JournalCacheEntry): void {
+    if (this.cache.has(id)) this.cache.delete(id);
+    else if (this.cache.size >= MAX_JOURNAL_CACHE_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    this.cache.set(id, entry);
+  }
   private clean(value: unknown): unknown {
     if (typeof value === 'string') return this.redact(value);
     if (Array.isArray(value)) return value.map(v => this.clean(v));
@@ -154,17 +206,90 @@ export class ExecutionJournal {
    */
   recover(id: string, legacy: StoredMessage[]): RecoveredConversation {
     try {
-      return this.db
+      const sig = legacySignature(legacy);
+      const cached = this.cache.get(id);
+      const versionBefore = this.dbVersion();
+      if (
+        cached &&
+        !cached.hasLiveForeignOwner &&
+        cached.dbVersion === versionBefore &&
+        cached.legacySignature === sig
+      ) {
+        return cloneRecovered(cached.recovered);
+      }
+
+      const result = this.db
         .transaction(() => {
           this.abandonDead(id);
           const rows = this.db
             .query('SELECT * FROM execution_turns WHERE conversation=? ORDER BY user_revision')
             .all(id) as TurnRow[];
-          const records = this.db
-            .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
-            .all(id) as EventRow[];
 
-          const turns = groupEvents(rows, records);
+          let turns: DurableTurn[];
+          let lastSeq: number;
+          const canExtend =
+            cached !== undefined &&
+            rows.length >= cached.rows.length &&
+            cached.rows.every((prev, i) => rows[i]!.id === prev.id && rows[i]!.user_revision === prev.user_revision);
+
+          if (canExtend) {
+            const stats = this.db
+              .query(
+                'SELECT COUNT(*) AS count, COALESCE(MAX(seq),0) AS maxSeq FROM conversation_events WHERE conversation=?',
+              )
+              .get(id) as {count: number; maxSeq: number};
+            if (stats.count >= cached.lastSeq && stats.maxSeq === stats.count) {
+              const delta =
+                stats.maxSeq > cached.lastSeq
+                  ? (this.db
+                      .query(
+                        'SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? AND seq>? ORDER BY seq',
+                      )
+                      .all(id, cached.lastSeq) as EventRow[])
+                  : [];
+              if (delta.length === stats.maxSeq - cached.lastSeq) {
+                turns = rows.map((row, index) => ({
+                  id: row.id,
+                  userRevision: row.user_revision,
+                  state: turnStateSchema.parse(row.state),
+                  events: index < cached.turns.length ? [...cached.turns[index]!.events] : [],
+                }));
+                const byId = new Map(turns.map(turn => [turn.id, turn]));
+                let expectedSeq = cached.lastSeq + 1;
+                for (const record of delta) {
+                  const turn = byId.get(record.turn_id);
+                  if (record.seq !== expectedSeq++ || !turn) throw new FutrynError('STORAGE');
+                  const event: ConversationEvent = {
+                    seq: record.seq,
+                    turnId: record.turn_id,
+                    at: record.at,
+                    data: executionEventDataSchema.parse(JSON.parse(record.data)),
+                  };
+                  turn.events.push(event);
+                }
+                lastSeq = stats.maxSeq;
+              } else {
+                const records = this.db
+                  .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+                  .all(id) as EventRow[];
+                turns = groupEvents(rows, records);
+                lastSeq = records.at(-1)?.seq ?? 0;
+              }
+            } else {
+              const records = this.db
+                .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+                .all(id) as EventRow[];
+              turns = groupEvents(rows, records);
+              lastSeq = records.at(-1)?.seq ?? 0;
+            }
+          } else {
+            const records = this.db
+              .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+              .all(id) as EventRow[];
+            turns = groupEvents(rows, records);
+            lastSeq = records.at(-1)?.seq ?? 0;
+          }
+
           const {messages, pendingInput} = reconstructConversation(
             rows,
             turns,
@@ -179,7 +304,7 @@ export class ExecutionJournal {
             .query('SELECT task,context FROM conversation_checkpoints WHERE conversation=?')
             .get(id) as {task: string | null; context: string | null} | null;
 
-          return {
+          const recovered: RecoveredConversation = {
             messages,
             turns,
             ...(pendingInput.size
@@ -188,9 +313,25 @@ export class ExecutionJournal {
             ...(saved?.task ? {task: activeTaskCheckpointSchema.parse(JSON.parse(saved.task))} : {}),
             ...(saved?.context ? {compaction: contextSnapshotSchema.parse(JSON.parse(saved.context))} : {}),
           };
+          const hasLiveForeignOwner = rows.some(
+            row => (row.state === 'pending' || row.state === 'running') && row.owner !== owner,
+          );
+          return {recovered, rows, turns, lastSeq, hasLiveForeignOwner};
         })
         .immediate();
+
+      this.setCache(id, {
+        lastSeq: result.lastSeq,
+        rows: result.rows,
+        turns: result.turns,
+        legacySignature: sig,
+        recovered: result.recovered,
+        dbVersion: this.dbVersion(),
+        hasLiveForeignOwner: result.hasLiveForeignOwner,
+      });
+      return cloneRecovered(result.recovered);
     } catch {
+      this.cache.delete(id);
       throw new FutrynError('STORAGE');
     }
   }

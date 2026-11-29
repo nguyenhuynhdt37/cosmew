@@ -205,10 +205,10 @@ test('shell overlays replace the composer and Escape restores it without committ
   });
   try {
     expect(view.frame()).toContain('Preview ·');
-    expect(view.frame()).not.toContain('? for shortcuts');
+    expect(view.frame()).not.toContain('? shortcuts');
     await view.press(DOWN);
     await view.press(ESC);
-    expect(view.frame()).toContain('? for shortcuts');
+    expect(view.frame()).toContain('? shortcuts');
     expect(theme.isPreviewing()).toBe(false);
   } finally {
     await view.unmount();
@@ -313,7 +313,7 @@ test('a 40×15 shell keeps transcript header, sync choices and preview visible t
   try {
     for (const text of ['Cosmew', 'Theme', 'Day theme', 'Night theme', '❯ ✔ Dark default', 'Preview · Dark default'])
       expect(view.frame()).toContain(text);
-    expect(view.frame()).not.toContain('? for shortcuts');
+    expect(view.frame()).not.toContain('? shortcuts');
   } finally {
     await view.unmount();
   }

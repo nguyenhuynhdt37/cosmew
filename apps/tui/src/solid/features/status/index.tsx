@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, type Accessor} from 'solid-js';
+import {callClient, isRemoteClient} from '../../hooks/client-call';
+import {createEffect, createMemo, createSignal, onCleanup, type Accessor} from 'solid-js';
 import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
 import {Box, Text, TextLine, useUiTheme} from '../../ui';
 import {useClientState, useClientEvents} from '../../contexts/client';
@@ -16,13 +17,39 @@ export function useStatusLine(
   const state = useClientState();
   const [subagentRevision, refresh] = createSignal(0);
   useClientEvents({subagent: () => refresh(value => value + 1)});
+  const [remoteBranch, setRemoteBranch] = createSignal<string | null>();
+  let generation = 0;
+  onCleanup(() => {
+    generation++;
+  });
+  createEffect(() => {
+    const event = state.revision();
+    const allowed =
+      (typeof workspaceAccess === 'function' ? workspaceAccess() : workspaceAccess) && state.client.toolsEnabled();
+    const session = state.client.activeSession()?.id;
+    if (!isRemoteClient(state.client)) return;
+    if (!allowed) {
+      generation++;
+      setRemoteBranch(undefined);
+      return;
+    }
+    if (['streaming', 'reasoning', 'tool', 'thinking'].includes(event.kind)) return;
+    const request = ++generation;
+    void callClient(state.client, 'getWorkspaceDiff')
+      .then(report => {
+        if (request === generation && state.client.activeSession()?.id === session) setRemoteBranch(report.branch);
+      })
+      .catch(() => {
+        if (request === generation) setRemoteBranch(undefined);
+      });
+  });
   const data = createMemo(() => {
     state.revision();
     subagentRevision();
     let branch: string | null | undefined;
     if ((typeof workspaceAccess === 'function' ? workspaceAccess() : workspaceAccess) && state.client.toolsEnabled()) {
       try {
-        branch = state.client.getWorkspaceDiff()?.branch;
+        branch = isRemoteClient(state.client) ? remoteBranch() : state.client.getWorkspaceDiff()?.branch;
       } catch {
         /* Backend may not expose Git. */
       }

@@ -14,7 +14,7 @@ Request validation errors preserve tool availability: [ADR 0105](adr/0105-preser
 
 MCP dialog and bounded JSON Schema 2020-12: [ADR 0104](adr/0104-mcp-dialog-and-json-schema-2020.md).
 
-TUI: Ink là UI terminal duy nhất ([ADR 0059](adr/0059-ink-tui-foundation.md), [ADR 0060](adr/0060-ink-tui-integration-and-memory-write.md), fullscreen [ADR 0064](adr/0064-fullscreen-ink-tui.md), [parity Pha 2](delivery/tui-v3/parity.md)).
+TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` là escape hatch chuyển tiếp), backend tương tác chạy riêng; lịch sử Ink ([ADR 0059](adr/0059-ink-tui-foundation.md), [ADR 0060](adr/0060-ink-tui-integration-and-memory-write.md), fullscreen [ADR 0064](adr/0064-fullscreen-ink-tui.md), [parity Pha 2](delivery/tui-v3/parity.md)).
 
 Interactive workspace trust and Claude-compatible user keybindings: [ADR 0075](adr/0075-persistent-workspace-consent-and-claude-keybindings.md).
 

@@ -14,7 +14,7 @@ const normalize = (frame: string) =>
     .join('\n')
     .trimEnd();
 
-test('usage hook exposes report rows and Usage renders standalone usage panel', async () => {
+test('usage hook exposes report rows and Usage delegates to the settings Usage tab', async () => {
   const fixture = dialogFixture();
   let state: ReturnType<typeof useUsage> | undefined;
   function Harness() {
@@ -24,7 +24,8 @@ test('usage hook exposes report rows and Usage renders standalone usage panel', 
   const view = await renderSolid(() => <Harness />, {client: fixture.client, width: 80, rows: 30});
   try {
     expect(state!.rows.length).toBeGreaterThan(0);
-    expect(view.frame()).toContain('Session usage');
+    expect(view.frame()).toContain('Settings');
+    expect(view.frame()).toContain('Usage');
     await view.press('d');
     expect(view.frame()).toContain('d for summary');
   } finally {

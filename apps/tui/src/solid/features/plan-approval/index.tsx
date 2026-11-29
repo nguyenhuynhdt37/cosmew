@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, mergeProps} from 'solid-js';
 import {Box, Text} from '../../ui';
 import {useClientState} from '../../contexts/client';
@@ -21,6 +22,10 @@ export function PlanApprovalDialog(
   const state = useClientState();
   const client = state.client;
   const router = useOverlay();
+  const owner = router.active?.content;
+  const close = () => {
+    if (router.active?.content === owner) router.close();
+  };
   const task = useDialogTask();
   const size = useDialogSize(props);
   const {color} = useTheme();
@@ -40,10 +45,12 @@ export function PlanApprovalDialog(
       task.setMessage('Tell Cosmew what to change.');
       return;
     }
-    void task.run(() => {
+    void task.run(async () => {
       // Resolve only the live proposal rendered here; a replacement cannot inherit a stale click.
       if (client.pendingPlanApproval()?.id !== current.id) return;
-      client.resolvePlanApproval(
+      await callClient(
+        client,
+        'resolvePlanApproval',
         choice === 0
           ? 'acceptEdits'
           : choice === 1
@@ -52,12 +59,12 @@ export function PlanApprovalDialog(
               ? {mode: 'acceptEdits', feedback: feedback()}
               : {feedback: feedback()},
       );
-      router.close();
+      close();
     });
   };
   const cancel = () => {
     props.onCancel();
-    router.close();
+    close();
   };
   useKeybindings({
     Chat: {
@@ -71,7 +78,7 @@ export function PlanApprovalDialog(
         void task.run(async () => {
           const text = await props.onEdit!(current.plan);
           if (text === undefined || text === current.plan || client.pendingPlanApproval()?.id !== current.id) return;
-          client.editPlanProposal(text, {id: current.id, expectedRevision: current.revision ?? 1});
+          await callClient(client, 'editPlanProposal', text, {id: current.id, expectedRevision: current.revision ?? 1});
           task.setMessage('Plan updated. Review before approving.');
         });
       },

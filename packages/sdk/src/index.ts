@@ -1,4 +1,5 @@
 export * from './client';
+export * from './remote';
 
 export * from './commands';
 export * from './limits';

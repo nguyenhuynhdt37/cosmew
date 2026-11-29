@@ -48,3 +48,18 @@ Worker cùng tiến trình (GC và crash vẫn chung tiến trình; OpenCode tá
 ## 5. Hệ quả
 Thay đổi lớn nhất của `apps/tui` kể từ ADR 0059: một thời gian hai UI cùng tồn tại; mọi tính năng mới của TUI
 phải viết ở `apps/tui/src/solid/`. Hành vi native trên Windows/Linux, IME, clipboard: Needs verification.
+
+
+## E1 — Ghi nhận tích hợp (2026-11-29)
+
+Solid TTY và backend riêng là mặc định; Ink và backend tại chỗ là escape hatch
+chuyển tiếp. Hình dạng IPC v1 không đổi. Remote client thêm observer cục bộ
+`onSnapshotChanged` (không phải method CosmewClient hay bản tin mới); semantic
+callbacks được công bố sau snapshot để dialog không đọc request cũ. SDK
+`notifyStateChange` dùng trường detail có sẵn (`state-changed`) để mutation giữa
+stream vẫn đẩy snapshot và cập nhật ngay. Public shared contract không đổi.
+
+Text primitive mặc định giữ wrap-ansi trim:false bằng source-based measurement;
+không thay đổi text hay style sau NFC normalization. Stream publish34ms, native
+renderer target/max60fps để phím không bị trì hoãn. Test renderer không thay
+nghiệm thu PTY/perf; các giới hạn host còn Needs verification trong delivery notes.

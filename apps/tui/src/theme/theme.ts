@@ -1,3 +1,4 @@
+import {callClient} from '../client-call';
 import {
   FutrynError,
   THEME_TOKEN_KEYS,
@@ -16,7 +17,7 @@ import {
   type ThemeTokenKey,
   type ThemeTokens,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {
   ALL_BUILTIN_THEMES,
   BUILTIN_COLOR_THEMES,
@@ -256,7 +257,7 @@ export function getThemeMiniSwatches(manifest: ThemeManifest, mode: 'dark' | 'li
 }
 
 export interface ThemeEngineOptions {
-  client?: FutrynClient;
+  client?: CosmewClient;
   env?: Record<string, string | undefined>;
   systemDarkPreference?: boolean;
 }
@@ -264,7 +265,7 @@ export interface ThemeEngineOptions {
 export type ThemeChangeListener = (engine: ThemeEngine) => void;
 
 export class ThemeEngine {
-  private readonly client?: FutrynClient;
+  private readonly client?: CosmewClient;
   private readonly env: Record<string, string | undefined>;
   private systemDarkPreference: boolean;
   private readonly fixedSystemPreference: boolean;
@@ -360,10 +361,10 @@ export class ThemeEngine {
       try {
         const global = this.client.getAppearance(false);
         const globalPatch = migrate(global);
-        if (globalPatch) this.client.updateAppearance(globalPatch, 'global');
+        if (globalPatch) await callClient(this.client, 'updateAppearance', globalPatch, 'global');
         const current = this.client.getAppearance(true);
         const projectPatch = migrate(current);
-        if (projectPatch) this.client.updateAppearance(projectPatch, 'project');
+        if (projectPatch) await callClient(this.client, 'updateAppearance', projectPatch, 'project');
         this.committedAppearance = appearanceSchema.parse(this.client.getAppearance(true));
       } catch {
         this.warnings.push('Could not save appearance; using it for this session.');
@@ -632,7 +633,7 @@ export class ThemeEngine {
     }
 
     if (this.client) {
-      this.committedAppearance = this.client.updateAppearance(normalizedPatch, scope);
+      this.committedAppearance = await callClient(this.client, 'updateAppearance', normalizedPatch, scope);
     } else {
       this.committedAppearance = appearanceSchema.parse({
         ...this.committedAppearance,
@@ -751,7 +752,7 @@ export class ThemeEngine {
       builtIn: false,
     });
     if (this.client) {
-      this.client.saveCustomTheme(validated);
+      await callClient(this.client, 'saveCustomTheme', validated);
     }
     this.customMap.set(validated.id, validated);
     this.notify();
@@ -878,7 +879,7 @@ export class ThemeEngine {
       throw new FutrynError('NOT_FOUND');
     }
     if (this.client) {
-      this.client.removeCustomTheme(norm);
+      await callClient(this.client, 'removeCustomTheme', norm);
     }
     this.customMap.delete(norm);
     if (this.committedAppearance.theme === norm) {

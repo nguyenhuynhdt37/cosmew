@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, For, Match, Switch} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {TextLine} from '../../ui';
@@ -68,8 +69,12 @@ export function AgentsDialog(props: DialogProps) {
             message={task.message()}
             onStop={() => {
               if (data().child.status !== 'running') return;
-              void task.run(() => {
-                task.setMessage(client.stopSubagent(data().child.id) ? 'Stopping agent…' : 'Agent is not running.');
+              void task.run(async () => {
+                task.setMessage(
+                  (await callClient(client, 'stopSubagent', data().child.id))
+                    ? 'Stopping agent…'
+                    : 'Agent is not running.',
+                );
                 refresh();
               });
             }}
@@ -92,8 +97,10 @@ export function AgentsDialog(props: DialogProps) {
               if (item.id === 'back') setSelected(null);
               else if (item.id === 'transcript') setTranscript(true);
               else
-                void task.run(() => {
-                  task.setMessage(client.stopSubagent(c().id) ? 'Stopping agent…' : 'Agent is not running.');
+                void task.run(async () => {
+                  task.setMessage(
+                    (await callClient(client, 'stopSubagent', c().id)) ? 'Stopping agent…' : 'Agent is not running.',
+                  );
                   refresh();
                 });
             }}

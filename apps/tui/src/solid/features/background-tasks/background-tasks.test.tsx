@@ -243,17 +243,7 @@ describe('BackgroundTasksDialog Ink/Solid frame equivalence', () => {
         rows: 40,
       });
       try {
-        if (width === 40) {
-          // Ink preserves a trailing space on wrapped hint lines (` · esc close`); OpenTUI trims leading wrap space.
-          const trimWrap = (s: string) =>
-            s
-              .split('\n')
-              .map(line => line.trim())
-              .join('\n');
-          expect(trimWrap(normalize(solid.frame()))).toBe(trimWrap(normalize(ink.lastFrame() ?? '')));
-        } else {
-          expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
-        }
+        expect(normalize(solid.frame())).toBe(normalize(ink.lastFrame() ?? ''));
       } finally {
         ink.unmount();
         await solid.unmount();

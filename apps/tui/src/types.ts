@@ -1,9 +1,9 @@
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {ThemeEngine} from './theme/theme';
 
-/** Options accepted by the interactive Ink host (`runInteractiveTui`). */
+/** Options accepted by the interactive terminal host (`runInteractiveTui`). */
 export interface FutrynTuiOptions {
-  client: FutrynClient;
+  client: CosmewClient;
   themeEngine?: ThemeEngine;
   cols?: number;
   rows?: number;

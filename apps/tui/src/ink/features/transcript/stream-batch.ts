@@ -3,7 +3,11 @@ import {reduceTranscript, type TranscriptAction, type TranscriptState} from './l
 type DeltaAction = Extract<TranscriptAction, {type: 'event'}>;
 
 /** Buffer only provider text/reasoning. Every semantic transition publishes the tail first. */
-export function createTranscriptBatcher(initial: TranscriptState, commit: (state: TranscriptState) => void) {
+export function createTranscriptBatcher(
+  initial: TranscriptState,
+  commit: (state: TranscriptState) => void,
+  frameMs = 50,
+) {
   let state = initial;
   let pending: DeltaAction[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -37,7 +41,7 @@ export function createTranscriptBatcher(initial: TranscriptState, commit: (state
       ) {
         last.event = {...last.event, text: last.event.text + action.event.text};
       } else pending.push({...action});
-      timer ??= setTimeout(() => publish(), 50);
+      timer ??= setTimeout(() => publish(), frameMs);
     },
     flush: () => publish(),
     snapshot() {

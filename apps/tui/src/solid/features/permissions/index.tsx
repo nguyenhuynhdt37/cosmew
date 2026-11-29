@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {OptionList, type OptionItem} from '../../ui/option-list';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {Show, createMemo, createSignal, onCleanup} from 'solid-js';
@@ -52,7 +53,7 @@ export function usePermissions() {
       return client.permissionMode();
     },
     /** Shift+Tab: default -> acceptEdits -> plan (-> bypassPermissions when launched in it). */
-    cycleMode: () => client.cyclePermissionMode(),
+    cycleMode: () => callClient(client, 'cyclePermissionMode'),
     openPermissions: (props: PermissionsDialogProps = {}) =>
       router.open('permissions', () => <PermissionsDialog {...props} />),
   };
@@ -71,8 +72,8 @@ export function PermissionsDialog(props: PermissionsDialogProps) {
     return client.listPendingPermissions().find(r => !props.approvalId || r.approvalId === props.approvalId);
   });
   return (
-    <Show when={request()} keyed fallback={<PermissionRulesDialog {...props} />}>
-      {pending => <PermissionRequestDialog {...props} request={pending} />}
+    <Show when={request()?.approvalId} keyed fallback={<PermissionRulesDialog {...props} />}>
+      {_id => <PermissionRequestDialog {...props} request={request()!} />}
     </Show>
   );
 }
@@ -125,6 +126,10 @@ export function PermissionRequestDialog({
 }: PermissionsDialogProps & {request: PermissionPromptRequest}) {
   const client = useFutrynClient();
   const router = useOverlay();
+  const owner = router.active?.content;
+  const close = () => {
+    if (router.active?.content === owner) router.close();
+  };
   const task = useDialogTask();
   const size = useDialogSize(props);
   const {color} = useTheme();
@@ -142,20 +147,20 @@ export function PermissionRequestDialog({
   const [amending, setAmending] = createSignal(false);
   onCleanup(() => {
     if (client.listPendingPermissions().some(r => r.approvalId === request.approvalId))
-      client.dismissPermissionDialog(request.approvalId);
+      void callClient(client, 'dismissPermissionDialog', request.approvalId).catch(() => {});
   });
   const resolve = (decision: PermissionResolutionScope, reason = '') =>
-    void task.run(() => {
-      client.resolvePermission(request.approvalId, request.scopeHash, decision);
+    void task.run(async () => {
+      await callClient(client, 'resolvePermission', request.approvalId, request.scopeHash, decision);
       if (decision === 'deny') onDenied?.(reason, request);
-      if (!client.listPendingPermissions().length) router.close();
+      if (!client.listPendingPermissions().length) close();
     });
   const choose = (id: PermissionChoiceId) => {
     if (id !== 'acceptEdits') return resolve(id);
-    void task.run(() => {
-      client.resolvePermission(request.approvalId, request.scopeHash, 'once');
-      client.setPermissionMode('acceptEdits');
-      if (!client.listPendingPermissions().length) router.close();
+    void task.run(async () => {
+      await callClient(client, 'resolvePermission', request.approvalId, request.scopeHash, 'once');
+      await callClient(client, 'setPermissionMode', 'acceptEdits');
+      if (!client.listPendingPermissions().length) close();
     });
   };
   const move = (delta: number) => void setCursor(current => (current + delta + items.length) % items.length);
@@ -184,7 +189,9 @@ export function PermissionRequestDialog({
       onKey: (input, key) => {
         if (key.eventType === 'release') return;
         if (key.ctrl && input === 'x') {
-          client.revokeToolGrants();
+          void task.run(async () => {
+            await callClient(client, 'revokeToolGrants');
+          });
           return;
         }
         if (amending() || task.busy()) return;
@@ -322,7 +329,9 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       onKey: (input, key) => {
         if (key.eventType === 'release') return;
         if (key.ctrl && input === 'x') {
-          client.revokeToolGrants();
+          void task.run(async () => {
+            await callClient(client, 'revokeToolGrants');
+          });
           return;
         }
       },
@@ -363,8 +372,8 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           <TextEntry
             label="Bash(cmd:*) / Read(glob) / Edit(glob) / WebFetch(domain:x) / WebSearch / mcp__server__tool / Tool(name)"
             onSubmit={rule =>
-              void task.run(() => {
-                client.addPermissionRule(effect()!, rule, adding() as PermissionSettingsScope);
+              void task.run(async () => {
+                await callClient(client, 'addPermissionRule', effect()!, rule, adding() as PermissionSettingsScope);
                 setAdding(false);
               })
             }
@@ -382,8 +391,9 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
             {id: 'remove', label: `Remove ${remove()!.rule} (${remove()!.scope})`},
           ]}
           onSelect={item =>
-            void task.run(() => {
-              if (item.id === 'remove') client.removePermissionRule(effect()!, remove()!.rule, remove()!.scope);
+            void task.run(async () => {
+              if (item.id === 'remove')
+                await callClient(client, 'removePermissionRule', effect()!, remove()!.rule, remove()!.scope);
               setRemove(null);
             })
           }
@@ -478,7 +488,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           filterable={tab() !== 'Workspace' && tab() !== 'Mode'}
           hint={false}
           onSelect={item =>
-            void task.run(() => {
+            void task.run(async () => {
               if (effect()) {
                 if (item.id === 'add') setAdding('scope');
                 else {
@@ -486,10 +496,10 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
                   setRemove({scope, rule});
                 }
               } else if (item.id.startsWith('mode:')) {
-                client.setPermissionMode(item.id.slice(5) as PermissionMode);
+                await callClient(client, 'setPermissionMode', item.id.slice(5) as PermissionMode);
               } else if (item.id.startsWith('trust-')) {
                 const persist = item.id.startsWith('trust-always:');
-                client.approvePendingSettings(item.id.slice(item.id.indexOf(':') + 1), persist);
+                await callClient(client, 'approvePendingSettings', item.id.slice(item.id.indexOf(':') + 1), persist);
               }
             })
           }

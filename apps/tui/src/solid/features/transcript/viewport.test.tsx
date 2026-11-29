@@ -3,7 +3,7 @@ import {expect, test} from 'bun:test';
 import {createRoot, createSignal} from 'solid-js';
 import {ScrollBoxRenderable, type Renderable} from '@opentui/core';
 import {renderSolid} from '../../testing/render-solid';
-import {Text} from '../../ui';
+import {Box, Text} from '../../ui';
 import {TranscriptViewport, useTranscriptViewport} from './viewport';
 import {WindowedRows, ScrollCoordinates} from './windowed-rows';
 import type {TranscriptItem} from '.';
@@ -143,6 +143,7 @@ test('native transcript mounts a bounded tail and supports pages, end, sticky ap
 });
 
 test('detailed transcript searches centrally, cycles matches, jumps prompts, opens help and exits the footer', async () => {
+  const [detailed, setDetailed] = createSignal(true);
   const data = items(40).map((item, index) => ({
     ...item,
     content: index === 6 ? 'needle first' : index === 24 ? 'needle second' : item.content,
@@ -156,10 +157,11 @@ test('detailed transcript searches centrally, cycles matches, jumps prompts, ope
         items={data}
         width={120}
         rows={14}
-        detailed
+        detailed={detailed()}
         animate={false}
         onExitDetailed={() => {
           exits++;
+          setDetailed(false);
         }}
         onOpenEditor={() => {
           edit++;
@@ -197,8 +199,8 @@ test('detailed transcript searches centrally, cycles matches, jumps prompts, ope
     await view.press('?');
     expect(view.frame()).toContain('jump between prompts');
     await view.press('q');
-    expect(exits).toBe(0);
-    expect(view.frame()).toContain('Showing detailed transcript');
+    expect(exits).toBe(1);
+    expect(view.frame()).not.toContain('Showing detailed transcript');
     await view.press('q');
     expect(exits).toBe(1);
   } finally {
@@ -449,6 +451,132 @@ test('compact activity keys select the first visible row and expand it only whil
     await view.flush();
     await view.press('\x1b\r');
     expect(view.frame()).not.toContain('FIRST REASONING');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('flex-sized transcript stays at its tail beside a panel and clips above the pinned composer', async () => {
+  const [panel, setPanel] = createSignal(false);
+  const [list, setList] = createSignal<TranscriptItem[]>([
+    {
+      id: 'answer',
+      role: 'assistant',
+      content: Array.from({length: 60}, (_, index) => `answer line ${index + 1}`).join('\n'),
+    },
+  ]);
+  const view = await renderSolid(
+    () => (
+      <Box flexDirection="column" width={80} height={24}>
+        <Box flexDirection="row" flexGrow={1} minHeight={1}>
+          <Box flexDirection="column" flexGrow={1} minHeight={1}>
+            <TranscriptViewport items={list()} width={panel() ? 48 : 80} animate={false}>
+              <Text>HEADER</Text>
+            </TranscriptViewport>
+          </Box>
+          {panel() ? (
+            <Box width={32} height={20} flexShrink={0}>
+              <Text>SIDEPANEL</Text>
+            </Box>
+          ) : null}
+        </Box>
+        <Text height={4} flexShrink={0}>
+          {'PINNED COMPOSER\ndraft stays intact\nPINNED HINTS\nPINNED STATUS'}
+        </Text>
+      </Box>
+    ),
+    {width: 80, rows: 24},
+  );
+  try {
+    const scroll = scrollOf(view);
+    expect(view.frame()).toContain('answer line 60');
+    expect(view.frame()).not.toContain('answer line 1\n');
+    setPanel(true);
+    await view.flush();
+    expect(view.frame()).toContain('answer line 60');
+    expect(scroll.height).toBe(20);
+    const pinned = () => view.frame().split('\n').slice(-4);
+    expect(pinned()).toEqual(['PINNED COMPOSER', 'draft stays intact', 'PINNED HINTS', 'PINNED STATUS']);
+    await view.press('\x1b[5~');
+    expect(view.frame()).toContain('Jump to bottom');
+    expect(view.frame()).not.toContain('answer line 60');
+    const top = scroll.scrollTop;
+    setList(previous => [...previous, {id: 'notice', role: 'assistant', content: 'LATE NOTIFICATION'}]);
+    await view.flush();
+    expect(scroll.scrollTop).toBe(top);
+    expect(view.frame()).not.toContain('LATE NOTIFICATION');
+    expect(pinned()).toEqual(['PINNED COMPOSER', 'draft stays intact', 'PINNED HINTS', 'PINNED STATUS']);
+    await view.press('\x1b[1;5F');
+    expect(view.frame()).toContain('LATE NOTIFICATION');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('prompt navigation advances again after jumping back through long answers', async () => {
+  const list: TranscriptItem[] = [
+    {id: 'first', role: 'user', content: 'first prompt'},
+    {id: 'answer1', role: 'assistant', content: Array.from({length: 40}, (_, i) => `first answer ${i}`).join('\n\n')},
+    {id: 'second', role: 'user', content: 'second prompt'},
+    {id: 'answer2', role: 'assistant', content: Array.from({length: 40}, (_, i) => `second answer ${i}`).join('\n\n')},
+  ];
+  const view = await renderSolid(
+    () => <TranscriptViewport items={list} width={100} rows={30} detailed animate={false} />,
+    {width: 100, rows: 30},
+  );
+  try {
+    await view.press('{');
+    expect(view.frame()).toContain('second prompt');
+    await view.press('{');
+    expect(view.frame()).toContain('first prompt');
+    await view.press('}');
+    expect(view.frame()).toContain('second prompt');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('inline detailed history expands its bounded recent page and resets on reentry', async () => {
+  const [detailed, setDetailed] = createSignal(true);
+  const view = await renderSolid(
+    () => <TranscriptViewport items={items(34)} width={100} inline detailed={detailed()} animate={false} />,
+    {width: 100, rows: 200},
+  );
+  try {
+    expect(view.frame()).toContain('Ctrl+E to show 4 previous messages');
+    expect(view.frame()).not.toContain('message 0\n');
+    expect(descendants(view.renderer.root).some(node => node instanceof ScrollBoxRenderable)).toBe(false);
+    await view.press('\x05');
+    expect(view.frame()).toContain('Ctrl+E to hide 4 previous messages');
+    expect(view.frame()).toContain('message 0');
+    setDetailed(false);
+    await view.flush();
+    setDetailed(true);
+    await view.flush();
+    expect(view.frame()).toContain('Ctrl+E to show 4 previous messages');
+    expect(view.frame()).not.toContain('message 0\n');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('search cycles individual matches inside one long item and reveals wide Unicode matches', async () => {
+  const data: TranscriptItem[] = [
+    {id: 'large', role: 'assistant', content: Array.from({length: 80}, (_, i) => `answer line ${i + 1}`).join('\n\n')},
+  ];
+  const view = await renderSolid(
+    () => <TranscriptViewport items={data} width={40} rows={24} detailed animate={false} />,
+    {width: 40, rows: 24},
+  );
+  try {
+    await view.press('/');
+    await view.press('answer line');
+    await view.waitForFrame(frame => frame.includes('1 of 80'));
+    await view.press('\r');
+    await view.press('N');
+    await view.waitForFrame(frame => frame.includes('80 of 80') && frame.includes('answer line 80'));
+    await view.press('n');
+    await view.waitForFrame(frame => frame.includes('1 of 80') && /answer line 1\b/.test(frame));
   } finally {
     await view.unmount();
   }

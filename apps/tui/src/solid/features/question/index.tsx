@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {OptionList, type OptionItem} from '../../ui/option-list';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {Show, createMemo, createSignal, onCleanup} from 'solid-js';
@@ -24,7 +25,7 @@ export function QuestionDialog(props: QuestionDialogProps) {
   });
   return (
     <Show
-      when={request()}
+      when={request()?.questionId}
       keyed
       fallback={
         <Dialog title="Question" {...props}>
@@ -32,7 +33,7 @@ export function QuestionDialog(props: QuestionDialogProps) {
         </Dialog>
       }
     >
-      {pending => <QuestionRequestDialog {...props} request={pending} />}
+      {_id => <QuestionRequestDialog {...props} request={request()!} />}
     </Show>
   );
 }
@@ -40,6 +41,10 @@ const SUBMIT = 'Submit';
 export function QuestionRequestDialog({request, ...props}: DialogProps & {request: PendingQuestion}) {
   const client = useFutrynClient();
   const router = useOverlay();
+  const owner = router.active?.content;
+  const close = () => {
+    if (router.active?.content === owner) router.close();
+  };
   const task = useDialogTask();
   const size = useDialogSize(props);
   const {color} = useTheme();
@@ -47,9 +52,14 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
   const [cursors, setCursors] = createSignal<number[]>(request.questions.map(() => 0));
   const [review, setReview] = createSignal(false);
   const several = request.questions.length > 1;
+  const dismiss = () =>
+    void task.run(async () => {
+      await callClient(client, 'dismissQuestion', request.questionId);
+      if (!client.listPendingQuestions().length) close();
+    });
   onCleanup(() => {
     if (client.listPendingQuestions().some(q => q.questionId === request.questionId))
-      client.dismissQuestion(request.questionId);
+      void callClient(client, 'dismissQuestion', request.questionId).catch(() => {});
   });
   const question = () => request.questions[state().tab]!;
   const answer = () => state().answers[state().tab]!;
@@ -62,7 +72,7 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
   const update = (next: ReturnType<typeof answer>) =>
     setState(s => ({...s, answers: s.answers.map((a, i) => (i === s.tab ? next : a))}));
   const submit = () =>
-    void task.run(() => {
+    void task.run(async () => {
       const result = collect(request, state());
       if (!result.ok) {
         setState(s => ({...s, tab: result.missing}));
@@ -70,8 +80,8 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
         task.setMessage('Answer every question, or Esc to dismiss.');
         return;
       }
-      client.answerQuestion(request.questionId, result.answers);
-      if (!client.listPendingQuestions().length) router.close();
+      await callClient(client, 'answerQuestion', request.questionId, result.answers);
+      if (!client.listPendingQuestions().length) close();
     });
   const goTo = (tab: number) => {
     setReview(tab >= request.questions.length);
@@ -83,17 +93,16 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
     if (!several) {
       const result = collect(request, {...state(), answers});
       if (!result.ok) return;
-      void task.run(() => {
-        client.answerQuestion(request.questionId, result.answers);
-        if (!client.listPendingQuestions().length) router.close();
+      void task.run(async () => {
+        await callClient(client, 'answerQuestion', request.questionId, result.answers);
+        if (!client.listPendingQuestions().length) close();
       });
     } else goTo(state().tab + 1);
   };
   const activate = () => {
     if (review()) return;
     if (cursor() === chatRow()) {
-      client.dismissQuestion(request.questionId);
-      if (!client.listPendingQuestions().length) router.close();
+      dismiss();
       return;
     }
     if (cursor() === doneRow()) return advance(answer());
@@ -111,8 +120,7 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
   const [reviewCursor, setReviewCursor] = createSignal(0);
   useKeymap({
     close: () => {
-      client.dismissQuestion(request.questionId);
-      router.close();
+      dismiss();
     },
     previous: () => (review() ? setReviewCursor(c => (c + 1) % 2) : setCursor((cursor() + rows() - 1) % rows())),
     next: () => (review() ? setReviewCursor(c => (c + 1) % 2) : setCursor((cursor() + 1) % rows())),
@@ -120,8 +128,7 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
       if (!review()) return activate();
       if (reviewCursor() === 0) submit();
       else {
-        client.dismissQuestion(request.questionId);
-        if (!client.listPendingQuestions().length) router.close();
+        dismiss();
       }
     },
   });

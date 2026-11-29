@@ -1899,7 +1899,7 @@ export class FutrynClient {
     }
     this.statusUsage = null;
     this.guardElevation();
-    this.emitReactiveEvent(this.sending ? this.latestEvent.kind : 'idle');
+    this.emitReactiveEvent(this.sending ? this.latestEvent.kind : 'idle', 'state-changed');
   }
 
   /** Account the elevated state (mode, session grants) was granted under (ADR 0029). */
@@ -4223,5 +4223,8 @@ function memoryPermissionSettings(): PermissionSettingsPort {
     trust() {},
   };
 }
+
+/** Public client interface shared by in-process `FutrynClient` and out-of-process `RemoteCosmewClient`. */
+export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
 
 export {FutrynClient as HannesClient};

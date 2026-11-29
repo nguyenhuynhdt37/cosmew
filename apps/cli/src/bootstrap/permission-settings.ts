@@ -76,6 +76,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
   private readonly home: string;
   private readonly paths: Record<PermissionSettingsScope, string>;
   private readonly cache = new Map<string, {key: string; loaded: Loaded}>();
+  private snapshotCache?: {key: string; value: PermissionSettingsSnapshot};
   /** Content approved for this session only (`session` answer); never persisted. */
   private readonly sessionTrusted = new Set<string>();
   /** Directories explicitly added via `/add-dir` for this session. */
@@ -188,10 +189,19 @@ export class FilePermissionSettings implements PermissionSettingsPort {
 
   snapshot(): PermissionSettingsSnapshot {
     const loaded = (['user', 'project', 'local'] as const).map(scope => this.load(scope));
-    const layers: SettingsLayer[] = loaded.map(item => ({
+    const trustFlags = loaded.map(item => this.isTrusted(item));
+    const snapshotKey = [
+      ...loaded.map(
+        (item, index) => `${this.cache.get(item.path)?.key ?? 'missing'}:${item.hash}:${trustFlags[index] ? '1' : '0'}`,
+      ),
+      this.sessionAdditionalDirectories.join('\0'),
+      String(this.migration.length),
+    ].join('|');
+    if (this.snapshotCache && this.snapshotCache.key === snapshotKey) return this.snapshotCache.value;
+    const layers: SettingsLayer[] = loaded.map((item, index) => ({
       scope: item.scope,
       file: item.file,
-      trusted: this.isTrusted(item),
+      trusted: trustFlags[index]!,
       baseDir: item.scope === 'user' ? this.home : this.options.workspace,
     }));
     const launch = this.options.launch;
@@ -232,7 +242,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       };
     });
     const additionalDirectories = [...new Set([...merged.additionalDirectories, ...this.sessionAdditionalDirectories])];
-    return {
+    const value: PermissionSettingsSnapshot = {
       rules: merged.rules,
       ...(merged.defaultMode ? {defaultMode: merged.defaultMode} : {}),
       additionalDirectories,
@@ -246,6 +256,8 @@ export class FilePermissionSettings implements PermissionSettingsPort {
         ...this.migration,
       ],
     };
+    this.snapshotCache = {key: snapshotKey, value};
+    return value;
   }
 
   trust(path: string, hash: string, persist: boolean): void {
@@ -253,6 +265,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     if (!scope) throw new FutrynError('INVALID_INPUT');
     // The approval is for the content the user saw; a file changed since then stays untrusted.
     if (this.load(scope).hash !== hash) throw new FutrynError('POLICY');
+    this.snapshotCache = undefined;
     if (!persist) {
       this.sessionTrusted.add(`${path}\0${hash}`);
       return;
@@ -288,6 +301,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     writeFileSync(temporary, text, {mode: 0o600});
     renameSync(temporary, path);
     this.cache.delete(path);
+    this.snapshotCache = undefined;
     // Preserve the existing trust scope: never silently promote session-only trust into persistent trust,
     // and never auto-trust a file that previously held unapproved loosening entries.
     if (scope !== 'user') {
@@ -386,6 +400,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     }
     if (!this.sessionAdditionalDirectories.includes(canonical)) {
       this.sessionAdditionalDirectories.push(canonical);
+      this.snapshotCache = undefined;
     }
     return canonical;
   }
@@ -457,10 +472,19 @@ function ensureList(parent: Record<string, unknown>, key: string): string[] {
   return [...(value as string[])];
 }
 
+interface MemoizedSandboxPaths {
+  additionalDirectories: string[];
+  denyRead: string[];
+  denyWrite: string[];
+}
+
+const SANDBOX_PATHS_CACHE = new WeakMap<PermissionSettingsSnapshot, Map<string, MemoizedSandboxPaths>>();
+
 /**
  * The sandbox configuration the tool dispatcher reads for every call (ADR 0061), derived from the
  * merged settings, the session permission mode and the `Read`/`Edit` deny rules (which also fence
- * the commands' own file access).
+ * the commands' own file access). Path canonicalization (`realpathSync`) is memoized per settings
+ * snapshot so unchanged settings never re-run filesystem resolution.
  */
 export function sandboxConfigFromSettings(
   snapshot: PermissionSettingsSnapshot,
@@ -468,22 +492,37 @@ export function sandboxConfigFromSettings(
   workspace: string,
   home: string,
 ): SandboxConfig {
+  let byRoots = SANDBOX_PATHS_CACHE.get(snapshot);
+  if (!byRoots) {
+    byRoots = new Map();
+    SANDBOX_PATHS_CACHE.set(snapshot, byRoots);
+  }
+  const rootKey = `${workspace}\0${home}`;
+  let paths = byRoots.get(rootKey);
+  if (!paths) {
+    paths = {
+      // Seatbelt matches real paths: a directory that does not exist (yet) grants nothing.
+      additionalDirectories: snapshot.additionalDirectories.flatMap(directory => {
+        try {
+          return [realpathSync.native(directory)];
+        } catch {
+          return [];
+        }
+      }),
+      denyRead: sandboxPathGlobs(snapshot.rules.deny, 'Read', workspace, home),
+      denyWrite: sandboxPathGlobs(snapshot.rules.deny, 'Edit', workspace, home),
+    };
+    byRoots.set(rootKey, paths);
+  }
   return {
     enabled: snapshot.sandbox.enabled,
     autoAllowBash: snapshot.sandbox.autoAllowBashIfSandboxed,
     excludedCommands: snapshot.sandbox.excludedCommands,
     allowUnsandboxed: snapshot.sandbox.allowUnsandboxedCommands,
-    // Seatbelt matches real paths: a directory that does not exist (yet) grants nothing.
-    additionalDirectories: snapshot.additionalDirectories.flatMap(directory => {
-      try {
-        return [realpathSync.native(directory)];
-      } catch {
-        return [];
-      }
-    }),
+    additionalDirectories: paths.additionalDirectories,
     network: true,
     permissionMode: mode,
-    denyRead: sandboxPathGlobs(snapshot.rules.deny, 'Read', workspace, home),
-    denyWrite: sandboxPathGlobs(snapshot.rules.deny, 'Edit', workspace, home),
+    denyRead: paths.denyRead,
+    denyWrite: paths.denyWrite,
   };
 }

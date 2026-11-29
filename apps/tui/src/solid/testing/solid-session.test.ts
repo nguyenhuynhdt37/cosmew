@@ -18,7 +18,7 @@ test('openSolid mirrors feature-test navigation with a real SDK client', async (
     await ui.handleKey('Enter');
     await ui.idle();
     expect(client.getAppearance().theme).not.toBe(committed);
-    expect(ui.frame()).toContain('? for shortcuts');
+    expect(ui.frame()).toContain('? shortcuts');
     await ui.submit('/help');
     await ui.waitFor('Shortcuts');
     await ui.handleKey('Tab');

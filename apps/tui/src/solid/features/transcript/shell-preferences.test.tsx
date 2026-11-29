@@ -21,10 +21,10 @@ test('shell starts from verbose preference, applies live changes and uses the ac
   try {
     expect(view.frame()).toContain('Showing detailed transcript');
     expect(view.frame().split('sample-model').length - 1).toBe(2);
-    expect(view.frame()).not.toContain('❯ ▏');
+    expect(view.frame()).not.toContain('enter send');
     client.updateUserPreferences({verbose: false});
     await view.flush();
-    expect(view.frame()).toContain('❯ ▏');
+    expect(view.frame()).toContain('enter send');
     await view.press('\x0f');
     expect(view.frame()).toContain('Showing detailed transcript');
     // Unrelated snapshot updates must not undo the user's Ctrl+O toggle.
@@ -35,7 +35,7 @@ test('shell starts from verbose preference, applies live changes and uses the ac
     await view.flush();
     client.updateUserPreferences({verbose: false});
     await view.flush();
-    expect(view.frame()).toContain('❯ ▏');
+    expect(view.frame()).toContain('enter send');
   } finally {
     await view.unmount();
   }

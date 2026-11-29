@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, onCleanup, Show, untrack, type Accessor} from 'solid-js';
 import {isCodingModel, type ModelInfo, type Provider} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
@@ -144,16 +145,18 @@ export function ModelsDialog(input: ModelsDialogProps) {
         return;
       }
       if (sessionOnly)
-        client.selectModel(id, {
+        await callClient(client, 'selectModel', id, {
           accountId: account(),
           scope: 'session',
         });
       else if (account() && account() !== status().activeAccount?.id)
         await client.switchAccount(account()!, true, id, signal);
-      else client.selectModel(id);
+      else await callClient(client, 'selectModel', id);
       if (signal.aborted) return;
       if (effort)
-        client.setReasoningEffort(
+        await callClient(
+          client,
+          'setReasoningEffort',
           effort,
           sessionOnly
             ? {
@@ -196,12 +199,12 @@ export function ModelsDialog(input: ModelsDialogProps) {
             label="Model"
             maxLength={200}
             onSubmit={value =>
-              void task.run(() => {
+              void task.run(async () => {
                 if (input.isStreaming) {
                   task.setMessage('Cancel the active response first.');
                   return;
                 }
-                const added = client.addManualModel(value.trim(), account());
+                const added = await callClient(client, 'addManualModel', value.trim(), account());
                 setModel(added.id);
                 setManual(false);
               })
@@ -297,12 +300,14 @@ export function EffortDialog(input: ModelsDialogProps) {
   const levels = createMemo(() => ['default', ...efforts()]);
   const [slider, setSlider] = createSignal(Math.max(0, levels().indexOf(status().reasoningEffort ?? 'default')));
   const apply = (id: string, sessionOnly = false) =>
-    void task.run(() => {
+    void task.run(async () => {
       if (input.isStreaming) {
         task.setMessage('Cancel the active response first.');
         return;
       }
-      client.setReasoningEffort(
+      await callClient(
+        client,
+        'setReasoningEffort',
         id,
         sessionOnly
           ? {
@@ -360,12 +365,12 @@ export function EffortDialog(input: ModelsDialogProps) {
         })),
       ]}
       onSelect={item =>
-        void task.run(() => {
+        void task.run(async () => {
           if (input.isStreaming) {
             task.setMessage('Cancel the active response first.');
             return;
           }
-          client.setReasoningEffort(item.id);
+          await callClient(client, 'setReasoningEffort', item.id);
           onChanged?.();
           router.close();
         })

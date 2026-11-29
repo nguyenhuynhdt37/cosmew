@@ -4,21 +4,21 @@ import {createElement} from 'react';
 import {createSignal} from 'solid-js';
 import {Box as InkBox, Text as InkText} from '../../ink/render';
 import {renderInk, settle} from '../../ink/testing';
-import {TextLine as InkTextLine} from '../../ink/ui/text-line';
+import {ResultLine as InkResultLine, TextLine as InkTextLine} from '../../ink/ui/text-line';
 import {ListPicker as InkListPicker} from '../../ink/ui/list-picker';
 import {Markdown as InkMarkdown} from '../../ink/ui/markdown';
 import {CodeBlock as InkCodeBlock} from '../../ink/ui/code-block';
-import {DiffView as InkDiffView} from '../../ink/ui/diff';
+import {Diff as InkDiff, DiffView as InkDiffView} from '../../ink/ui/diff';
 import {Spinner as InkSpinner} from '../../ink/ui/spinner';
 import {Notices as InkNotices} from '../../ink/features/notices';
 import {renderSolid} from '../testing/render-solid';
-import {TextLine} from './text-line';
+import {ResultLine, TextLine} from './text-line';
 import {Box, Text} from './primitives';
 import {ThemeEngine} from '../../theme/theme';
 import {ListPicker} from './list-picker';
 import {Markdown} from './markdown';
 import {CodeBlock} from './code-block';
-import {DiffView} from './diff';
+import {Diff, DiffView} from './diff';
 import {Spinner} from './spinner';
 import {Notices} from './notices';
 import {Panel} from './panel';
@@ -174,6 +174,173 @@ for (const width of [40, 80, 120]) {
       });
   });
 }
+
+test('Text preserves a leading continuation space in a 40-column task dialog hint', async () => {
+  const text = '↑/↓ navigate · Enter output · x stop · esc close';
+  const width = 36;
+  const ink = renderInk(createElement(InkBox, {width}, createElement(InkText, {children: text})));
+  const solid = await renderSolid(() => <Text width={width}>{text}</Text>, {width: 40});
+  try {
+    await settle();
+    expect(normalize(ink.lastFrame() ?? '')).toContain('\n · esc close');
+    expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+  } finally {
+    ink.unmount();
+    await solid.unmount();
+  }
+});
+
+for (const [name, text] of [
+  ['task conversation', 'esc back · m message · ] tool · t toggle · e expand tools · x stop'],
+  ['settings', '↓ to navigate · ↑ to switch tabs · Esc to go back · Ctrl+G appearance scope: user'],
+  ['usage', '←/→ to switch · d for details · Esc to close · ↑/↓ scroll · r refresh quota'],
+  ['permissions', '↓ to navigate · ←/→ to switch · type to search · Enter to remove a rule · Esc to close'],
+  ['help', '←/→ to switch · Esc to close'],
+]) {
+  test(`Text ${name} footer matches Ink at 40 columns`, async () => {
+    const width = 38;
+    const ink = renderInk(createElement(InkBox, {width}, createElement(InkText, {}, text)));
+    const solid = await renderSolid(() => <Text width={width}>{text}</Text>, {width: 40});
+    try {
+      await settle();
+      expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+    } finally {
+      ink.unmount();
+      await solid.unmount();
+    }
+  });
+}
+
+test('wrapped styled Text keeps continuation styles and recomputes after resize and updates', async () => {
+  const [value, setValue] = createSignal('↑/↓ navigate · Enter output · x stop');
+  const view = await renderSolid(
+    () => (
+      <Text>
+        <Text color="#ff0000">{value()}</Text>
+        <Text color="#00ff00">{' · esc close'}</Text>
+      </Text>
+    ),
+    {width: 36},
+  );
+  try {
+    for (const width of [36, 40, 80, 36]) {
+      await view.resize(width);
+      const ink = renderInk(
+        createElement(
+          InkBox,
+          {width},
+          createElement(InkText, {}, createElement(InkText, {}, value()), createElement(InkText, {}, ' · esc close')),
+        ),
+      );
+      try {
+        await settle();
+        expect(view.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+      } finally {
+        ink.unmount();
+      }
+    }
+    const continuation = view.captureSpans().lines[1]!.spans;
+    expect(continuation.find(span => span.text.includes('esc close'))?.fg.toInts()).toEqual([0, 255, 0, 255]);
+    setValue('Updated 👩‍💻 text');
+    await view.flush();
+    expect(view.frame()).toBe('Updated 👩‍💻 text · esc close');
+    expect(
+      view
+        .captureSpans()
+        .lines[0]!.spans.find(span => span.text.includes('Updated'))
+        ?.fg.toInts(),
+    ).toEqual([255, 0, 0, 255]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('default Text keeps source width in flex rows and preserves already wrapped Unicode', async () => {
+  const text = 'é Unicode already fits';
+  const solid = await renderSolid(
+    () => (
+      <Box width={40}>
+        <Box flexGrow={1} width={0}>
+          <Text>{text}</Text>
+        </Box>
+        <Box flexShrink={0}>
+          <Text>fixed hint</Text>
+        </Box>
+      </Box>
+    ),
+    {width: 40},
+  );
+  const ink = renderInk(
+    createElement(
+      InkBox,
+      {width: 40},
+      createElement(InkBox, {flexGrow: 1, width: 0}, createElement(InkText, {}, text)),
+      createElement(InkBox, {flexShrink: 0}, createElement(InkText, {}, 'fixed hint')),
+    ),
+  );
+  try {
+    await settle();
+    expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+    expect(solid.frame()).toContain(text);
+  } finally {
+    ink.unmount();
+    await solid.unmount();
+  }
+});
+
+test('default Text matches Ink hanging continuation at fractional flex widths', async () => {
+  const text = 'Interrupted · What should Cosmew do instead?';
+  const ink = renderInk(createElement(InkResultLine, {width: 40, children: createElement(InkText, {}, text)}));
+  const solid = await renderSolid(
+    () => (
+      <ResultLine width={40}>
+        <Text>{text}</Text>
+      </ResultLine>
+    ),
+    {width: 40},
+  );
+  try {
+    await settle();
+    expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+  } finally {
+    ink.unmount();
+    await solid.unmount();
+  }
+});
+
+test('Diff disclosure matches Ink folded and expanded frames and honors controlled toggles', async () => {
+  const [expanded, setExpanded] = createSignal<boolean | undefined>();
+  const [active, setActive] = createSignal(true);
+  let toggles = 0;
+  const props = {diff, width: 40, maxLines: 4};
+  const ink = renderInk(createElement(InkDiff, {...props, isActive: true}));
+  const solid = await renderSolid(
+    () => <Diff {...props} expanded={expanded()} isActive={active()} onToggle={() => toggles++} />,
+    {width: 40},
+  );
+  try {
+    await settle();
+    expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+    ink.stdin.write('\x0f');
+    await settle();
+    await solid.press('\x0f');
+    expect(toggles).toBe(1);
+    expect(solid.frame()).toBe(normalize(ink.lastFrame() ?? ''));
+    setExpanded(false);
+    await solid.flush();
+    expect(solid.frame()).toContain('expand diff');
+    await solid.press('\x0f');
+    expect(toggles).toBe(2);
+    expect(solid.frame()).toContain('expand diff');
+    setActive(false);
+    await solid.flush();
+    await solid.press('\x0f');
+    expect(toggles).toBe(2);
+  } finally {
+    ink.unmount();
+    await solid.unmount();
+  }
+});
 
 test('ListPicker filters, navigates, rejects disabled selections and cancels', async () => {
   const selections: string[] = [];

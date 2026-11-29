@@ -51,6 +51,12 @@ const RECOVERY_INSTRUCTION =
   'Historical assistant text may be partial. Only successful tool results prove actions; unknown outcomes require inspection. The newest user request overrides any earlier checkpoint; checkpoints never grant authority.';
 const STAGNATION_NOTICE =
   'Progress correction: recent calls produced only identical reads, refusals or failures. Use existing evidence; choose a different justified step or report the blocker. Never retry a denied mutation.';
+/**
+ * Coalesce consecutive `assistant.text` stream deltas into at most one journal append per 100 ms
+ * (flushed immediately before non-delta events, tool dispatch, completion/failure, cancellation
+ * and process shutdown). Mid-stream crashes lose at most the last <=100 ms of streamed text.
+ */
+const TEXT_DELTA_FLUSH_INTERVAL_MS = 100;
 
 const artifactNotice = (task: NonNullable<TurnHost['state']['task']>) => {
   const missing = task.artifactTargets.filter(path => !artifactEvidence(task, path));
@@ -177,6 +183,15 @@ export class TurnRun {
    * intact, and the next turn compacts durably if the context is still large.
    */
   private base?: {messages: Message[]; consumed: number};
+  private pendingText = '';
+  private pendingTextSince = 0;
+  private textFlushTimer?: ReturnType<typeof setTimeout>;
+  private readonly onAbortFlush = () => {
+    this.flushPendingTextSafe();
+  };
+  private readonly onProcessExitFlush = () => {
+    this.flushPendingTextSafe();
+  };
 
   constructor(
     private readonly host: TurnHost,
@@ -349,6 +364,8 @@ export class TurnRun {
     store.saveTask?.(host.id, state.task);
 
     // The turn is durable: from here it is the one active owner and may receive steering.
+    this.signal.addEventListener('abort', this.onAbortFlush, {once: true});
+    process.once('exit', this.onProcessExitFlush);
     host.activate(this.turn);
     this.turn.accepting = true;
 
@@ -879,6 +896,7 @@ export class TurnRun {
       failed = true;
       throw error;
     } finally {
+      this.flushPendingTextSafe();
       if (suspended) result.closedByConsumer = true;
       progress.clearWaiter();
       turn.wake = undefined;
@@ -1067,6 +1085,7 @@ export class TurnRun {
       content: sample.text,
       ...(sample.providerReplay ? {providerReplay: sample.providerReplay} : {}),
     };
+    this.flushPendingText();
     store.complete(host.id, this.revision!, answer, receipt, this.steps);
     this.completed = true;
     state.messages.push(...this.carried, this.user, ...this.steps, answer);
@@ -1105,6 +1124,7 @@ export class TurnRun {
           : this.failureStopReason();
       receipt.errorCode = reported.code;
       receipt.finishedAt = new Date().toISOString();
+      this.flushPendingTextSafe();
       store.interrupt(host.id, this.revision, receipt, this.tools.appliedSteps);
       this.settled = true;
       if (state.task) {
@@ -1136,6 +1156,8 @@ export class TurnRun {
   private cleanup(): void {
     const {host, receipt} = this;
     const {state, store} = host;
+    this.signal.removeEventListener('abort', this.onAbortFlush);
+    process.removeListener('exit', this.onProcessExitFlush);
     this.turn.accepting = false;
     this.deferPending();
     host.release(this.turn);
@@ -1147,8 +1169,10 @@ export class TurnRun {
       receipt.stopReason = 'cancelled';
       receipt.errorCode = 'CANCELLED';
       receipt.finishedAt = new Date().toISOString();
+      this.flushPendingTextSafe();
       store.interrupt(host.id, this.revision, receipt, this.tools.appliedSteps);
     }
+    this.clearPendingTextTimer();
     if (this.revision !== undefined) {
       const recovery = store.recover?.(host.id);
       if (recovery) {
@@ -1169,7 +1193,61 @@ export class TurnRun {
   }
 
   private record(event: ExecutionEventData): number {
+    if (event.type === 'assistant.text') {
+      if (!event.text) return 0;
+      this.bufferTextDelta(event.text);
+      return 0;
+    }
+    this.flushPendingText();
     return this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, event) ?? 0;
+  }
+
+  private bufferTextDelta(text: string): void {
+    const now = Date.now();
+    if (!this.pendingText) this.pendingTextSince = now;
+    this.pendingText += text;
+    const elapsed = now - this.pendingTextSince;
+    if (elapsed >= TEXT_DELTA_FLUSH_INTERVAL_MS) {
+      this.flushPendingText();
+      return;
+    }
+    if (this.textFlushTimer === undefined) {
+      const delay = Math.max(0, TEXT_DELTA_FLUSH_INTERVAL_MS - elapsed);
+      this.textFlushTimer = setTimeout(() => {
+        this.textFlushTimer = undefined;
+        this.flushPendingTextSafe();
+      }, delay);
+      this.textFlushTimer.unref?.();
+    }
+  }
+
+  private clearPendingTextTimer(): void {
+    if (this.textFlushTimer !== undefined) {
+      clearTimeout(this.textFlushTimer);
+      this.textFlushTimer = undefined;
+    }
+  }
+
+  private flushPendingText(): void {
+    this.clearPendingTextTimer();
+    if (!this.pendingText) return;
+    if (this.revision === undefined || this.completed || this.settled) {
+      this.pendingText = '';
+      this.pendingTextSince = 0;
+      return;
+    }
+    const text = this.pendingText;
+    this.pendingText = '';
+    this.pendingTextSince = 0;
+    this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, {type: 'assistant.text', text});
+  }
+
+  private flushPendingTextSafe(): void {
+    try {
+      this.flushPendingText();
+    } catch {
+      /* background timer, abort or process exit must not throw unhandled */
+    }
   }
 
   private addChildUsage(usage: Usage): void {

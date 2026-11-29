@@ -1,31 +1,41 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, For, onMount, Show, onCleanup} from 'solid-js';
+import {createEffect, createMemo, createSignal, onMount, onCleanup, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
-import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
-import {useStatus, useClientState, type CosmewClient} from './contexts/client';
+import {useRenderer} from '@opentui/solid';
+import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
+import {parseMemoryCitations} from '@cosmew/sdk';
+import {useStatus, useClientState, useClientEvents, type CosmewClient} from './contexts/client';
 import {InputScope} from './contexts/input-scope';
-import {routeCommand} from '../ink/features/commands';
+import {routeCommand, type CommandHost, type CommandChoice} from '../ink/features/commands';
 import {useFeatureDialogs} from './features/picker/shell-dialogs';
 import {StartupGate, useStartupGate} from './features/startup-gate';
 import {useSubmission} from './features/startup-gate/submission';
 import {Plan, usePlan} from './features/plan';
 import {usePermissions} from './features/permissions';
-import {createKeybindings} from './contexts/keymap';
+import {createKeybindings, useKeyRouter, useBindingLabel} from './contexts/keymap';
 import {useOverlay} from './contexts/overlay';
 import {useTerminalSize} from './contexts/terminal-size';
 import {useTheme} from './contexts/theme';
-import {Box, Text, TextLine, safeText, LiveDialog} from './ui';
-import {ThemesDialog} from './features/themes';
-import {HelpDialog} from './features/help';
+import {Box, TextLine, safeText, LiveDialog, Spinner, spinnerTip} from './ui';
 import {keymapStore} from '../ink/hooks/keymap/store';
-import {footerShortcutColumns} from './features/help/logic';
-import {useTranscript, useDetailedTranscript} from './features/transcript';
+import {ensureKeybindingsFile, keybindingsPath, loadKeybindings} from '../ink/hooks/keymap/user-config';
+import {useTranscript, useDetailedTranscript, isThinking, transcriptPlainText} from './features/transcript';
 import {TranscriptViewport} from './features/transcript/viewport';
 import {Welcome} from './features/welcome';
-import {ComposerFooter} from './features/status';
-import {useContextMeter} from './features/context-meter';
+import {ComposerView, useComposer, editorName} from './features/composer';
+import {createPasteState} from './features/paste';
 import {Notices, useNotices} from './features/notices';
-import {Diff, DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE} from './features/diff';
+import {DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE, changeReceipt} from './features/diff';
+import {TaskNotifications} from '../ink/features/background-tasks/notifications';
+import {contextBlock} from './features/usage';
+import {cancelledResult, closedResult, commandResult, RESULT_PREFIX} from './features/panels';
+import {PickerDialog} from './features/picker';
+import {copyToClipboard, readClipboardImage} from '../clipboard';
+import {paintsCanvas} from '../theme/theme';
+import {callClient} from '../client-call';
+import {createExternalEditor} from './editor';
+import {onSelectionCopied} from './selection-copy';
+import {installRemotePrompts} from './hooks/remote-prompts';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -33,197 +43,578 @@ export interface SolidAppSlots {
   composer?: JSX.Element;
   status?: JSX.Element;
 }
-
 export interface SolidShellProps {
   slots?: SolidAppSlots;
   client?: CosmewClient;
   initialCommand?: string;
+  /** Zero selects natural-height inline rendering. */
+  rows?: number;
   onExit?: () => void;
   onEdit?: (draft: string) => Promise<string | undefined>;
-  /** Plan editors preserve markdown bytes; hosts may provide a distinct editor adapter. */
   onEditPlan?: (plan: string) => Promise<string | undefined>;
   planEditorLabel?: string;
   onSuspend?: () => void | Promise<void>;
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
+  writeTranscript?: (text: string) => void;
+  registerShutdown?: (shutdown: () => Promise<void>) => void;
 }
 
-/** Transitional Solid composition; feature ports share the SDK snapshot and central keymap. */
+function dismissalResult(route: string, raw: string) {
+  switch (route) {
+    case 'sessions':
+      return cancelledResult(raw, 'Resume');
+    case 'models':
+      return cancelledResult(raw, 'Model picker');
+    case 'effort':
+      return cancelledResult(raw, 'Effort');
+    case 'themes':
+      return cancelledResult(raw, 'Theme picker');
+    case 'rewind':
+      return cancelledResult(raw, 'Rewind');
+    case 'connect':
+    case 'accounts':
+    case 'switch':
+    case 'logout':
+      return cancelledResult(raw, 'Account');
+    case 'diff':
+      return commandResult(raw, 'Diff panel hidden');
+    default:
+      return closedResult(raw, route === 'settings' ? 'config' : route);
+  }
+}
+function CommandChoiceDialog(props: {
+  title: string;
+  choices: readonly CommandChoice[];
+  writeKey?: boolean;
+  width: number;
+  finish(selection?: {id: string; write: boolean}): void;
+}) {
+  let highlighted = props.choices[0]?.id;
+  onCleanup(() => props.finish());
+  return (
+    <PickerDialog
+      title={props.title}
+      items={props.choices}
+      width={props.width}
+      message={props.writeKey ? 'Enter to copy · w to save to a file' : undefined}
+      onHighlight={item => {
+        highlighted = item.id;
+      }}
+      onSelect={item => props.finish({id: item.id, write: false})}
+      onTextKey={
+        props.writeKey
+          ? key => {
+              if (key !== 'w' || !highlighted) return false;
+              props.finish({id: highlighted, write: true});
+              return true;
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+/** Sole owner of turns, command tasks and shutdown; feature dialogs only mediate SDK operations. */
 export function SolidShell(props: SolidShellProps) {
   const theme = useTheme();
   const status = useStatus();
   const overlay = useOverlay();
-  const terminal = useTerminalSize();
-  const [draft, setDraft] = createSignal('');
+  const nativeTerminal = useTerminalSize();
+  const terminal = createMemo(() => ({...nativeTerminal(), rows: props.rows ?? nativeTerminal().rows}));
+  const fullscreen = () => terminal().rows > 0;
+  const renderer = useRenderer();
+  const previousActivityKey = useBindingLabel('Transcript', 'transcript:focusPrevious');
+  const nextActivityKey = useBindingLabel('Transcript', 'transcript:focusNext');
+  const toggleActivityKey = useBindingLabel('Transcript', 'transcript:toggleItem');
+  const [focusedActivity, setFocusedActivity] = createSignal<string>();
+  const [scrollBack, setScrollBack] = createSignal(0);
+  const router = useKeyRouter();
+  const state = useClientState();
+  const client = state.client;
   const transcript = useTranscript();
-  const clientState = useClientState();
   const preferences = createMemo(() => {
-    clientState.revision();
-    return clientState.client.userPreferences();
+    state.revision();
+    return client.userPreferences();
   });
   const verbose = createMemo(() => preferences().verbose);
   const detail = useDetailedTranscript(verbose());
   createEffect(() => detail.setDetailed(verbose()));
-  const notices = useNotices();
-  const context = useContextMeter(draft);
-  const [diffOpen, setDiffOpen] = createSignal(false);
-  const [diffFocused, setDiffFocused] = createSignal(false);
-  const diff = useDiff(() => diffOpen() || overlay.active?.id === 'diff');
-  const diffLayout = () => diffPanelLayout(terminal().columns, diffOpen());
-  const [shortcuts, setShortcuts] = createSignal(false);
-  const [keymapRevision, refreshKeymap] = createSignal(0);
-  onCleanup(keymapStore.subscribe(() => refreshKeymap(value => value + 1)));
-  const shortcutColumns = () => {
-    keymapRevision();
-    return footerShortcutColumns(true);
-  };
-  const [exitPending, setExitPending] = createSignal(false);
-  const [notice, setNotice] = createSignal('');
-  const client = clientState.client;
-  // SolidApp supplies client and owns startup. Context-only component embedding
-  // leaves startup to its host; toolsEnabled never stands in for folder consent.
-  const hostReady = props.client === undefined;
-  const [ready, setReady] = createSignal(hostReady);
+  const notices = useNotices(16, {subscribeSubagents: false});
+  const notifications = new TaskNotifications();
   const plan = usePlan();
   const permissions = usePermissions();
-  let gateExit: (() => void) | undefined;
-  const gate = () => {
-    const state = useStartupGate({onReady: () => setReady(true), onExit: () => props.onExit?.()});
-    gateExit = state.exit;
-    return (
-      <Show when={!overlay.active}>
-        <StartupGate state={state} width={terminal().columns} />
-      </Show>
-    );
+  const hostReady = props.client === undefined;
+  const [ready, setReady] = createSignal(hostReady);
+  const [diffOpen, setDiffOpen] = createSignal(false);
+  const [diffFocused, setDiffFocused] = createSignal(false);
+  const [session, setSession] = createSignal(client.status().activeSessionId ?? undefined);
+  const [viewerStatus, setViewerStatus] = createSignal<string>();
+  createEffect(() => {
+    if (viewerStatus()) {
+      const timer = setTimeout(() => setViewerStatus(undefined), 4000);
+      onCleanup(() => clearTimeout(timer));
+    }
+  });
+  const [textSelection, setTextSelection] = createSignal(false);
+  const [shellCall, setShellCall] = createSignal<ToolCall>();
+  const diff = useDiff(() => diffOpen());
+  const layout = () => diffPanelLayout(terminal().columns, diffOpen());
+  const diffHasFocus = () => diffFocused() && layout().visible && !overlay.active && !detail.detailed;
+  const commands = new Map<AbortController, Promise<unknown>>();
+  let closing = false;
+  let mounted = true;
+  let routing: string | undefined;
+  let opened: {id: string; route: string; raw: string} | undefined;
+  let autoDiffOpened = false;
+  let shutdownTask: Promise<void> | undefined;
+  const externalEditor = createExternalEditor({suspend: props.suspend});
+  const editPlan = props.onEditPlan ?? (text => externalEditor(text, true));
+  const reset = () => {
+    transcript.reset();
+    notifications.reset(client.status().activeSessionId ?? undefined);
+    setSession(client.status().activeSessionId ?? undefined);
+    setDiffOpen(false);
+    setDiffFocused(false);
+    autoDiffOpened = false;
+    notices.clearNotices();
+  };
+  const changed = () => {
+    if ((client.status().activeSessionId ?? undefined) !== session()) reset();
   };
   const submission = useSubmission({
+    settled: () => setSession(client.status().activeSessionId ?? undefined),
     ready,
     transcript,
     notice: notices.addNotice,
-    open: route => {
-      dialogs.open(route);
-    },
-    accepted: () => {
-      setDraft('');
-      setExitPending(false);
+    open: route => dialogs.open(route),
+    accepted: () => {},
+    event: event => {
+      if (event.type === 'toolResult' && changeReceipt(event.result).changes.length) {
+        if (terminal().columns >= 110 && !autoDiffOpened) {
+          autoDiffOpened = true;
+          setDiffOpen(true);
+        }
+        void diff.refresh();
+      }
     },
   });
+  const gate = hostReady
+    ? undefined
+    : useStartupGate({
+        onReady: () => {
+          setReady(true);
+          void callClient(client, 'setUserInputAvailable', true).catch(() => {});
+        },
+        onExit: () => requestExit(),
+      });
   const dialogs = useFeatureDialogs({
     width: () => terminal().columns,
     ready,
     busy: submission.busy,
-    notice: setNotice,
-    command: value => {
-      void command(value);
+    notice: notices.addNotice,
+    command: raw => {
+      void command(raw);
     },
-    changed: () => transcript.reset(),
+    changed,
     cancelTurn: submission.cancel,
-    edit: props.onEditPlan ?? (props.onEdit ? text => props.onEdit!(text) : undefined),
-    editorLabel: props.planEditorLabel,
+    closePanel: () => closeOverlay(),
+    edit: editPlan,
+    editorLabel: props.planEditorLabel ?? editorName({...process.env, EDITOR: process.env.EDITOR || 'vi'}),
+    opened: (id, route) => {
+      transcript.flush();
+      opened = routing ? {id, route, raw: routing} : undefined;
+    },
   });
-  onMount(() => client.setUserInputAvailable(true));
-  onCleanup(() => {
-    client.setUserInputAvailable(false);
-    for (const request of client.listPendingPermissions()) client.dismissPermissionDialog(request.approvalId);
-    for (const request of client.listPendingQuestions()) client.dismissQuestion(request.questionId);
-    client.revokeToolGrants();
-    client.setToolsEnabled(false);
-  });
-  createEffect(() => {
-    if (diffOpen() && terminal().columns < 110) {
-      setDiffOpen(false);
-      setDiffFocused(false);
-      setNotice(DIFF_PANEL_RESIZE_MESSAGE);
-    }
-  });
-  let lastInterrupt = 0;
-  const command = async (value: string) => {
-    setShortcuts(false);
-    const raw = value.trim() === '?' ? '/help' : value;
-    await routeCommand(
-      {
-        // The legacy command host names the concrete SDK class; it uses only its public interface.
-        client: client as Parameters<typeof routeCommand>[0]['client'],
-        busy: () => submission.busy() || submission.checking(),
-        open: (route, args) => {
-          if (route === 'diff') {
-            if (terminal().columns >= 110) setDiffOpen(value => !value);
-            else
-              overlay.open('diff', () => (
-                <Diff
-                  report={diff.report()}
-                  width={terminal().columns}
-                  isActive
-                  onRefresh={() => {
-                    void diff.refresh();
-                  }}
-                />
-              ));
-          } else if (!dialogs.open(route, args)) setNotice(`The Solid shell does not yet support /${safeText(route)}.`);
-        },
-        notice: setNotice,
-        reset: () => transcript.reset(),
-        setTheme: id => theme.engine.setTheme(id),
-        submit: submission.submit,
-        exit: () => props.onExit?.(),
-      },
-      raw,
-    );
+  const commandNotice = (text: string) => {
+    if (routing && !submission.busy() && !submission.checking() && !shellCall())
+      transcript.addCommand(routing, safeText(text));
+    else notices.addNotice(text);
   };
-  onMount(() => {
-    if (props.initialCommand) void command(props.initialCommand);
-  });
-  let dialogPress: {key: 'Ctrl-C' | 'Ctrl-D'; at: number} | undefined;
-  const interrupt = (label: 'Ctrl-C' | 'Ctrl-D' = 'Ctrl-C') => {
-    if (overlay.active) {
-      const now = Date.now();
-      if (dialogPress?.key === label && now - dialogPress.at < 1500) {
-        dialogPress = undefined;
-        if (overlay.active.id.startsWith('plan:')) submission.cancel();
-        overlay.close();
-      } else {
-        dialogPress = {key: label, at: now};
-        notices.addNotice(`Press ${label} again to close`);
+  const open = (route: string, args?: string) => {
+    if (closing || (!ready() && route !== 'connect' && route !== 'models')) return;
+    if (route === 'context' && !submission.busy() && !shellCall()) {
+      transcript.addContext(routing ?? '/context', contextBlock(client));
+      return;
+    }
+    if (route === 'diff') {
+      if (terminal().columns < 110) commandNotice(DIFF_PANEL_RESIZE_MESSAGE);
+      else {
+        setDiffOpen(value => !value);
+        if (!diffOpen()) commandNotice('Diff panel hidden');
       }
       return;
     }
-    if (!ready()) {
-      gateExit?.();
+    if (route === 'keybindings') {
+      void (async () => {
+        const file = keybindingsPath();
+        if (ensureKeybindingsFile(file)) notices.addNotice(`Created ${file} from the template.`);
+        // The editor adapter edits a private copy; publish only to this user-owned keybindings file.
+        const {readFile, writeFile} = await import('node:fs/promises');
+        const text = await readFile(file, 'utf8');
+        let edited: string | undefined;
+        if (props.onEdit)
+          await runSuspended(async () => {
+            edited = await props.onEdit!(text);
+          });
+        else edited = await externalEditor(text);
+        if (edited !== undefined) await writeFile(file, edited, {mode: 0o600});
+        keymapStore.set(loadKeybindings(file));
+      })().catch(() => notices.addNotice('Could not open keybindings in the editor.'));
       return;
     }
-    if (submission.busy() || submission.checking()) {
-      submission.cancel();
-      return;
+    if (!dialogs.open(route, args)) commandNotice(`Not implemented: ${safeText(route)}`);
+  };
+  const command = async (raw: string) => {
+    if (!ready() || closing) return false;
+    const abort = new AbortController();
+    const value = raw.trim() === '?' ? '/help' : raw;
+    routing = value.trim();
+    let id: string | undefined;
+    let commandSession: string | undefined;
+    const lines: string[] = [];
+    const host: CommandHost = {
+      client,
+      signal: abort.signal,
+      busy: () => submission.busy() || submission.checking() || composer.busy,
+      open,
+      notice: text => {
+        if (id) lines.push(safeText(text));
+        else commandNotice(text);
+      },
+      reset,
+      setTheme: id => theme.engine.setTheme(id),
+      submit: submission.submit,
+      exit: requestExit,
+      exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.snapshot())).content),
+      responseText: index => {
+        for (let i = transcript.items.length - 1; i >= 0; i--) {
+          const item = transcript.items[i]!;
+          if (item.role !== 'assistant' || item.streaming || item.interrupted || item.errorText || !item.parts?.length)
+            continue;
+          const text = safeText(parseMemoryCitations(item.content).content).trim();
+          if (text && --index === 0) return text;
+        }
+      },
+      copyText: async text =>
+        !!text &&
+        !!process.stdout.isTTY &&
+        copyToClipboard(text, {terminal: sequence => process.stdout.write(sequence)}),
+      choose: (title, choices, writeKey) =>
+        new Promise(resolve => {
+          const cancel = () => resolve(undefined);
+          abort.signal.addEventListener('abort', cancel, {once: true});
+          overlay.open('command-choice', () => (
+            <CommandChoiceDialog
+              title={title}
+              choices={choices}
+              writeKey={writeKey}
+              width={terminal().columns}
+              finish={selection => {
+                abort.signal.removeEventListener('abort', cancel);
+                resolve(selection);
+                if (selection) overlay.close();
+              }}
+            />
+          ));
+        }),
+      beforeWork: async () => {
+        if (submission.busy() || shellCall()) return;
+        commandSession = client.activeSession()?.id;
+        id = transcript.beginCommand(safeText(value.trim()));
+        await new Promise<void>(resolve => setImmediate(resolve));
+        abort.signal.throwIfAborted();
+      },
+    };
+    const task = routeCommand(host, value);
+    if (closing) return;
+    commands.set(abort, task);
+    try {
+      return await task;
+    } finally {
+      commands.delete(abort);
+      if (id && mounted) {
+        if (client.activeSession()?.id === commandSession)
+          transcript.finishCommand(id, abort.signal.aborted ? ['Command cancelled.'] : lines);
+        else if (abort.signal.aborted || lines.includes('Review cancelled: conversation changed.'))
+          notices.addNotice('Command cancelled: conversation changed.');
+      }
+      if (routing === value.trim()) routing = undefined;
     }
-    if (detail.detailed) {
-      detail.setDetailed(false);
-      return;
-    }
-    if (draft()) {
-      setDraft('');
-      setExitPending(false);
-      lastInterrupt = 0;
-      return;
-    }
-    const now = Date.now();
-    if (lastInterrupt && now - lastInterrupt < 800) {
-      props.onExit?.();
-      return;
-    }
-    lastInterrupt = now;
-    setExitPending(true);
   };
   const runSuspended = async (work: () => void | Promise<void>) => {
     try {
       if (props.suspend) await props.suspend(work);
       else await work();
+      return true;
     } catch {
-      setNotice('Terminal action failed; try again.');
+      notices.addNotice('Terminal action failed; try again.');
+      return false;
     }
   };
+  const editDraft = async () => {
+    try {
+      let edited: string | undefined;
+      if (props.onEdit)
+        await runSuspended(async () => {
+          edited = await props.onEdit!(composer.content);
+        });
+      else edited = await externalEditor(composer.content);
+      if (edited !== undefined) composer.setDraft(createPasteState(edited));
+    } catch {
+      notices.addNotice('Could not open the editor; the draft is unchanged.');
+    }
+  };
+  const composer = useComposer({
+    get transcriptItems() {
+      return transcript.items.some(
+        item => item.toolCalls?.length || item.parts?.some(part => part.kind === 'reasoning'),
+      );
+    },
+    onSubmit: submission.submit,
+    onCommand: command,
+    get busy() {
+      return submission.busy();
+    },
+    get workspaceAccess() {
+      return ready();
+    },
+    get isActive() {
+      return ready() && !overlay.active && !detail.detailed && !diffHasFocus();
+    },
+    get inputWidth() {
+      return Math.max(1, terminal().columns - 3);
+    },
+    onToggleTasks: plan.toggleTodos,
+    onRewind: () => open('rewind'),
+    onEditor: () => {
+      void editDraft();
+    },
+    onSuspend: () => {
+      if (props.onSuspend) void runSuspended(() => props.onSuspend!());
+    },
+    onSendQueuedNow: () => {
+      void submission.sendQueuedNow().catch(() => notices.addNotice('Could not send queued input.'));
+    },
+    onRedraw: () => {
+      renderer.requestRender();
+    },
+    onOpenAgents: id => open('background-tasks', id),
+    onOpenBackgroundTasks: id => open('background-tasks', id),
+    onReadClipboardImage: () => readClipboardImage(),
+    onNotice: notices.addNotice,
+
+    onRemember: async content => {
+      const result = await client.writeMemory({
+        name: `note-${crypto.randomUUID().slice(0, 8)}`,
+        description: content.replace(/\s+/g, ' ').slice(0, 300),
+        type: 'feedback',
+        content,
+      });
+      notices.addNotice(result.content);
+      return result.status === 'ok';
+    },
+    onShellStart: command => {
+      const call = {id: `shell-${crypto.randomUUID()}`, name: 'exec_command', input: {cmd: command}};
+      setShellCall(call);
+      transcript.begin(`!${command}`);
+      transcript.applyEvent({type: 'toolCallComplete', call});
+      return call.id;
+    },
+    onShellError: code => {
+      if (shellCall()) transcript.finish({error: `Shell failed [${code}].`});
+      setShellCall(undefined);
+    },
+    onShellOutput: chunk => {
+      const call = shellCall();
+      if (!call) return;
+      transcript.applyEvent({
+        type: 'toolOutputDelta',
+        callId: call.id,
+        name: 'exec_command',
+        stream: chunk.stream,
+        text: chunk.text,
+      });
+    },
+    onShellResult: result => {
+      const call = shellCall() ?? {
+        id: result.callId,
+        name: 'exec_command',
+        input: {cmd: composer.content.slice(1).trim()},
+      };
+      if (!shellCall()) {
+        transcript.begin(composer.content);
+        transcript.applyEvent({type: 'toolCallComplete', call});
+      }
+      transcript.applyEvent({type: 'toolResult', result: {...result, callId: call.id}});
+      transcript.finish();
+      if (result.sessionId)
+        notices.addNotice(
+          `Shell session ${result.sessionId} is still running. Ask the agent to collect its final result with write_stdin.`,
+        );
+      setShellCall(undefined);
+      setSession(client.status().activeSessionId ?? undefined);
+    },
+  });
+  onCleanup(
+    onSelectionCopied(renderer, text => {
+      const count = text.split('\n').length;
+      if (detail.detailed) setViewerStatus(count > 1 ? `copied ${count} lines` : 'copied to clipboard');
+      else composer.flash(count > 1 ? `Copied ${count} lines to clipboard` : 'Copied to clipboard', 2000);
+    }),
+  );
+  const shutdown = () => {
+    shutdownTask ??= (async () => {
+      closing = true;
+      for (const abort of commands.keys()) abort.abort();
+      for (const abort of overlay.tasks.keys()) abort.abort();
+      composer.interrupt();
+      const operations = [submission.shutdown(), composer.shutdown(), ...commands.values(), ...overlay.tasks.values()];
+      for (const request of client.listPendingPermissions())
+        operations.push(callClient(client, 'dismissPermissionDialog', request.approvalId));
+      for (const request of client.listPendingQuestions())
+        operations.push(callClient(client, 'dismissQuestion', request.questionId));
+      operations.push(callClient(client, 'setUserInputAvailable', false), callClient(client, 'revokeToolGrants'));
+      await Promise.allSettled(operations);
+      await callClient(client, 'setToolsEnabled', false).catch(() => {});
+      if (theme.engine.isPreviewing()) theme.engine.cancelPreview();
+    })();
+    return shutdownTask;
+  };
+  const requestExit = () => {
+    if (!closing) void shutdown().finally(() => props.onExit?.());
+  };
+  onMount(() => {
+    onCleanup(installRemotePrompts(client));
+    props.registerShutdown?.(shutdown);
+    if (hostReady) void callClient(client, 'setUserInputAvailable', true).catch(() => {});
+  });
+  onCleanup(() => {
+    mounted = false;
+    void shutdown();
+  });
+  let started = false;
+  createEffect(() => {
+    if (ready() && !started) {
+      started = true;
+      if (props.initialCommand) void command(props.initialCommand);
+    }
+  });
+  createEffect(() => {
+    if (diffOpen() && terminal().columns < 110) {
+      setDiffOpen(false);
+      setDiffFocused(false);
+      notices.addNotice(DIFF_PANEL_RESIZE_MESSAGE);
+    }
+  });
+  useClientEvents({
+    interaction: () => transcript.flush(),
+    plan: () => transcript.flush(),
+    background: event => {
+      const notice = notifications.background(client.status().activeSessionId ?? undefined, event);
+      if (notice) transcript.addNotification(notice.id, notice.text);
+    },
+    subagent: notice => {
+      const notification = notifications.subagent(client.status().activeSessionId ?? undefined, notice);
+      if (notification) transcript.addNotification(notification.id, notification.text);
+      if (
+        notice.delivery === 'queued' &&
+        ready() &&
+        !closing &&
+        !submission.busy() &&
+        !shellCall() &&
+        client.status().activeSessionId === notice.parentSessionId
+      )
+        void submission.drain();
+    },
+    reactive: event => {
+      if (event.kind === 'idle' && !submission.busy() && !shellCall()) changed();
+    },
+  });
+  onCleanup(
+    client.observeScheduledJobs(event => {
+      if (mounted && (event.type === 'scheduled.completed' || event.type === 'scheduled.failed'))
+        notices.addNotice(`${event.job.id}: ${event.message ?? event.job.stopReason ?? event.job.status}`);
+    }),
+  );
+  const closeOverlay = () => {
+    const info = opened;
+    if (info && overlay.active?.id === info.id) {
+      opened = undefined;
+      const result = dismissalResult(info.route, info.raw);
+      transcript.addCommand(
+        result.prompt.replace(/^❯ /, ''),
+        ...result.result.map(line =>
+          line.startsWith(RESULT_PREFIX) ? line.slice(RESULT_PREFIX.length) : line.slice(5),
+        ),
+      );
+    }
+    void dialogs.close();
+  };
+  let dialogPress: {key: string; at: number} | undefined;
+  const dialogExit = (key: 'Ctrl-C' | 'Ctrl-D') => {
+    const now = Date.now();
+    if (dialogPress?.key === key && now - dialogPress.at < 1500) {
+      dialogPress = undefined;
+      closeOverlay();
+    } else {
+      dialogPress = {key, at: now};
+      notices.addNotice(`Press ${key} again to close`);
+    }
+  };
+  const stopWork = () => {
+    if (!composer.interrupt()) submission.cancel();
+    if (!submission.busy() && !shellCall()) for (const abort of commands.keys()) abort.abort();
+  };
   createKeybindings({
+    Global: {
+      'app:toggleTextSelection': () => {
+        setTextSelection(value => !value);
+        renderer.useMouse = !textSelection();
+        if (!textSelection()) notices.addNotice('Mouse scrolling resumed.');
+      },
+      'app:interrupt': () => {
+        if (overlay.active) dialogExit('Ctrl-C');
+        else if (!ready()) gate?.exit();
+        else if (detail.detailed) queueMicrotask(() => detail.setDetailed(false));
+        else if (submission.checking()) submission.cancel();
+        else if (submission.busy() || shellCall() || composer.busy || commands.size) stopWork();
+        else if (composer.confirmExit()) requestExit();
+      },
+      'app:exit': () => {
+        if (overlay.active) dialogExit('Ctrl-D');
+        else if (!ready()) gate?.exit();
+        else if (!detail.detailed && composer.pressEof()) requestExit();
+      },
+      'app:toggleTodos': () => {
+        if (!overlay.active && !detail.detailed) plan.toggleTodos();
+      },
+      'app:toggleTranscript': () => {
+        if (composer.shortcuts) {
+          composer.interrupt();
+          return;
+        }
+        if (ready()) {
+          transcript.flush();
+          detail.toggleDetailed();
+        }
+      },
+    },
+    Chat: {
+      'chat:cancel': () => {
+        if (overlay.active) closeOverlay();
+        else if (!ready()) gate?.exit();
+        else if (detail.detailed) queueMicrotask(() => detail.setDetailed(false));
+        else if (submission.checking()) submission.cancel();
+        else stopWork();
+      },
+      'chat:cycleMode': () => {
+        if (composer.shortcuts) composer.interrupt();
+        else if (ready() && !overlay.active && !composer.busy) permissions.cycleMode();
+      },
+    },
     DiffPanel: {
       'diff:focus': () => {
-        if (!diffLayout().visible || overlay.active || detail.detailed) return false;
+        if (!layout().visible || overlay.active || detail.detailed) return false;
         setDiffFocused(true);
       },
       'diff:blur': () => {
@@ -231,220 +622,277 @@ export function SolidShell(props: SolidShellProps) {
         setDiffFocused(false);
       },
     },
-    Global: {
-      'app:interrupt': () => interrupt(),
-      'app:toggleTodos': () => {
-        if (!overlay.active) plan.toggleTodos();
-      },
-      'app:toggleTranscript': () => {
-        if (!overlay.active) detail.toggleDetailed();
-      },
-      'app:exit': () => {
-        if (overlay.active || !draft()) interrupt('Ctrl-D');
-      },
-    },
-    Chat: {
-      'chat:cycleMode': () => {
-        if (ready() && !overlay.active && !submission.busy() && !submission.checking()) permissions.cycleMode();
-      },
-      'chat:cancel': () => {
-        if (overlay.active) {
-          if (overlay.active.id.startsWith('plan:')) submission.cancel();
-          overlay.close();
-        } else if (!ready()) gateExit?.();
-        else if (submission.busy() || submission.checking()) submission.cancel();
-        else if (detail.detailed) detail.setDetailed(false);
-        else setShortcuts(false);
-      },
-    },
     Select: {
       'select:cancel': () => {
+        if (!overlay.active || overlay.active.fullScreen) return false;
+        closeOverlay();
+      },
+    },
+    Confirmation: {
+      'confirm:no': () => {
+        if (!overlay.active || overlay.active.fullScreen) return false;
+        closeOverlay();
+      },
+    },
+    Settings: {
+      'settings:close': () => {
         if (!overlay.active) return false;
-        if (overlay.active.id.startsWith('plan:')) submission.cancel();
-        overlay.close();
+        closeOverlay();
       },
     },
     Help: {
       'help:dismiss': () => {
-        if (!shortcuts()) return false;
-        setShortcuts(false);
+        if (!overlay.active) return false;
+        closeOverlay();
+      },
+    },
+    EffortSlider: {
+      'effort:cancel': () => {
+        if (!overlay.active) return false;
+        closeOverlay();
+      },
+    },
+    MessageSelector: {
+      'rewind:cancel': () => {
+        if (!overlay.active) return false;
+        closeOverlay();
+      },
+    },
+    DiffDialog: {
+      'diff:back': () => {
+        if (!overlay.active) return false;
+        closeOverlay();
       },
     },
   });
-  createKeybindings(
-    {
-      Chat: {
-        'chat:submit': () => {
-          const value = draft();
-          if (value.trim().startsWith('/') || value.trim() === '?') {
-            setDraft('');
-            setExitPending(false);
-            void command(value);
-          } else if (value.trim()) void submission.submit(value);
-        },
-        'chat:newline': () => {
-          setDraft(value => value + '\n');
-        },
-        'chat:externalEditor': () => {
-          if (props.onEdit)
-            void runSuspended(async () => {
-              const edited = await props.onEdit!(draft());
-              if (edited !== undefined) setDraft(edited);
-            });
-        },
-        'chat:suspend': () => {
-          if (props.onSuspend) void runSuspended(() => props.onSuspend!());
-        },
+  createEffect(() => {
+    router?.configure({
+      onNotice: text => composer.flash(text, 1500),
+      onCommand: name => {
+        if (!ready() || overlay.active || closing) return false;
+        void command(`/${name}`);
       },
-    },
-    {
-      isActive: () => ready() && !overlay.active && !detail.detailed && !diffFocused(),
-      onKey: (input, key) => {
-        if (
-          key.eventType === 'release' ||
-          key.ctrl ||
-          key.meta ||
-          key.escape ||
-          key.return ||
-          key.tab ||
-          key.upArrow ||
-          key.downArrow ||
-          key.leftArrow ||
-          key.rightArrow
-        )
-          return;
-        if (key.backspace || key.delete) {
-          setDraft(value => Array.from(value).slice(0, -1).join(''));
-          return true;
-        }
-        if (input === '?' && !draft()) {
-          setShortcuts(value => !value);
-          return true;
-        }
-        if (input) {
-          setDraft(value => (value + safeText(input)).slice(0, 65536));
-          setExitPending(false);
-          return true;
-        }
-      },
-    },
-  );
+    });
+  });
+  onMount(() => {
+    let shown = '';
+    const show = () => {
+      const warnings = keymapStore.get().warnings;
+      const key = warnings.join('\n');
+      if (key === shown) return;
+      shown = key;
+      if (warnings.length)
+        notices.addNotice(
+          `Keybindings: ${warnings[0]}${warnings.length > 1 ? ` (+${warnings.length - 1} more, see ~/.cosmew/debug/keybindings.log)` : ''} Defaults stay in effect for those keys.`,
+        );
+    };
+    show();
+    onCleanup(keymapStore.subscribe(show));
+  });
+  const activity = () =>
+    submission.busy() || composer.busy || shellCall() ? transcript.items.findLast(item => item.streaming) : undefined;
+  const selectionMessage = () =>
+    `Text selection enabled: drag to select, ${process.platform === 'darwin' ? 'Cmd+C' : 'Ctrl+Shift+C'} to copy. ctrl+q resumes mouse scrolling.`;
+  const warning = () =>
+    [
+      textSelection() ? selectionMessage() : undefined,
+      status().permissionMode === 'bypassPermissions' ? BYPASS_PERMISSIONS_WARNING : undefined,
+      ready() && status().activeModel && !status().toolsEnabled
+        ? 'Chat only: project tools are unavailable for this model. Choose /model or refresh model metadata.'
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n') || undefined;
   return (
-    <Box flexDirection="column" width={terminal().columns} height={terminal().rows}>
+    <Box
+      flexDirection="column"
+      width={terminal().columns}
+      height={fullscreen() ? terminal().rows : undefined}
+      backgroundColor={
+        paintsCanvas(theme.appearance.theme, theme.engine.colorCapability) ? theme.color('background') : undefined
+      }
+    >
       <InputScope active={ready() && !overlay.active}>
-        <Box flexDirection="row" flexGrow={1} minHeight={overlay.active ? 2 : 1}>
+        <Box
+          flexDirection="row"
+          flexGrow={fullscreen() ? 1 : 0}
+          flexShrink={fullscreen() ? 1 : 0}
+          minHeight={overlay.active ? (detail.detailed ? 3 : 1) : 2}
+          overflow={fullscreen() ? 'hidden' : undefined}
+          visible={!overlay.active?.fullScreen}
+        >
           {props.slots?.transcript ?? (
-            <Box flexDirection="column" flexGrow={1} minHeight={1}>
-              <Show when={overlay.active}>
-                <Box height={1} flexShrink={0}>
-                  <Text bold color={theme.color('accent')}>
-                    Cosmew
-                  </Text>
-                </Box>
+            <Box flexDirection="column" flexGrow={fullscreen() ? 1 : 0} flexShrink={fullscreen() ? 1 : 0} minHeight={1}>
+              <Show when={ready()}>
+                <TranscriptViewport
+                  items={transcript.items}
+                  width={layout().mainWidth}
+                  detailed={detail.detailed}
+                  inline={!fullscreen()}
+                  isActive={!overlay.active && !diffHasFocus()}
+                  activityKeys={detail.detailed || (!composer.draft.value && !composer.shortcuts)}
+                  showSpinner={false}
+                  showTurnDuration={preferences().showTurnDuration}
+                  model={status().selection?.modelId}
+                  onActivityFocus={setFocusedActivity}
+                  onScrollBack={setScrollBack}
+                  footerPrefix={
+                    detail.detailed && textSelection() && !overlay.active ? (
+                      <TextLine width={terminal().columns} wrap="truncate-end" color={theme.color('info')}>
+                        {selectionMessage()}
+                      </TextLine>
+                    ) : undefined
+                  }
+                  viewerStatus={viewerStatus()}
+                  working={submission.busy() || composer.busy}
+                  dialogWaiting={Boolean(
+                    client.listPendingPermissions().length || client.listPendingQuestions().length,
+                  )}
+                  onExitDetailed={() => detail.setDetailed(false)}
+                  editorName={
+                    (process.env.VISUAL || process.env.EDITOR || '').trim().split(/\s+/)[0]?.split('/').pop() ||
+                    undefined
+                  }
+                  onOpenEditor={() => {
+                    if (!(process.env.VISUAL || process.env.EDITOR || '').trim()) {
+                      setViewerStatus('no $VISUAL/$EDITOR set');
+                      return;
+                    }
+                    void externalEditor(transcriptPlainText(transcript.snapshot()), true).catch(() =>
+                      notices.addNotice('Could not open the editor.'),
+                    );
+                  }}
+                  onDumpScrollback={() => {
+                    if (!props.suspend) {
+                      notices.addNotice('The conversation is already in the terminal scrollback.');
+                      return;
+                    }
+                    void runSuspended(() => {
+                      (
+                        props.writeTranscript ??
+                        (text => {
+                          process.stdout.write(text);
+                        })
+                      )(`${transcriptPlainText(transcript.snapshot())}\n`);
+                    }).then(success => {
+                      if (success) notices.addNotice('Conversation written to the terminal scrollback.');
+                    });
+                  }}
+                >
+                  <Box marginTop={1}>
+                    <Welcome status={status()} width={layout().mainWidth} />
+                  </Box>
+                  <Notices notices={notices.notices()} width={layout().mainWidth} />
+                </TranscriptViewport>
               </Show>
-              <TranscriptViewport
-                items={transcript.items}
-                width={diffLayout().mainWidth}
-                detailed={detail.detailed}
-                isActive={!overlay.active && !diffFocused()}
-                activityKeys={detail.detailed || (!draft() && !shortcuts())}
-                showTurnDuration={preferences().showTurnDuration}
-                model={status().selection?.modelId}
-                onExitDetailed={() => detail.setDetailed(false)}
-              >
-                <Welcome status={status()} width={diffLayout().mainWidth} />
-                <TextLine color={theme.color('foregroundMuted')}>Solid + OpenTUI · /theme · /help</TextLine>
-                <Show when={status().permissionMode === 'bypassPermissions'}>
-                  <TextLine color={theme.color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
-                </Show>
-                <Notices notices={notices.notices()} width={diffLayout().mainWidth} />
-              </TranscriptViewport>
+              <Show when={!ready() && !overlay.active}>
+                <StartupGate state={gate!} width={terminal().columns} />
+              </Show>
             </Box>
           )}
-          <Show when={diffLayout().visible}>
+          <Show when={ready() && layout().visible && !overlay.active}>
             <DiffSidePanel
               report={diff.report()}
-              width={diffLayout().panelWidth}
-              height={Math.max(1, terminal().rows - 3)}
+              width={layout().panelWidth}
+              height={Math.max(1, terminal().rows - 6)}
               isActive={!overlay.active && !detail.detailed}
-              focused={diffFocused()}
+              focused={diffHasFocus()}
+              onFocus={() => setDiffFocused(true)}
+              onBlur={() => setDiffFocused(false)}
               onClose={() => {
                 setDiffOpen(false);
                 setDiffFocused(false);
               }}
-              onFocus={() => setDiffFocused(true)}
-              onBlur={() => setDiffFocused(false)}
-              onNotice={setNotice}
+              onNotice={notices.addNotice}
               onChangeBase={base => {
                 void diff.refresh(base);
               }}
             />
           </Show>
         </Box>
-      </InputScope>
-      {props.slots?.plan ?? (
-        <Show when={submission.busy() && plan.todosVisible}>
-          <Plan plan={plan.plan} width={terminal().columns} />
-        </Show>
-      )}
-      <Show when={!hostReady}>{gate()}</Show>
-      <Show
-        when={ready() && !overlay.active}
-        fallback={
-          <Show when={overlay.active} keyed>
-            {entry => (
-              <LiveDialog rows={Math.max(1, terminal().rows - 2)}>
-                {entry.id === 'theme' ? (
-                  <ThemesDialog />
-                ) : entry.id === 'help' ? (
-                  <HelpDialog
-                    onCommand={value => {
-                      void command(value);
-                    }}
-                  />
-                ) : typeof entry.content === 'function' ? (
-                  entry.content()
-                ) : (
-                  entry.content
-                )}
-              </LiveDialog>
-            )}
-          </Show>
-        }
-      >
-        <Show when={shortcuts()}>
-          <Show
-            when={terminal().columns >= 97}
-            fallback={<For each={shortcutColumns().flat()}>{row => <TextLine>{row}</TextLine>}</For>}
-          >
-            <Box flexDirection="row">
-              <For each={shortcutColumns()}>
-                {(column, at) => (
-                  <Box flexDirection="column" width={[24, 35, 34][at()]}>
-                    <For each={column}>{row => <TextLine>{row}</TextLine>}</For>
-                  </Box>
-                )}
-              </For>
+        {props.slots?.plan}
+        <Show when={ready()}>
+          <InputScope active={!overlay.active && !detail.detailed}>
+            <Box
+              flexDirection="column"
+              flexShrink={0}
+              visible={!overlay.active && !detail.detailed}
+              maxHeight={overlay.active || detail.detailed ? 0 : undefined}
+              overflow="hidden"
+            >
+              <Show when={status().sessionTitle}>
+                <TextLine color={theme.color('foregroundMuted')}>{status().sessionTitle ?? ''}</TextLine>
+              </Show>
+              {props.slots?.composer ?? (
+                <ComposerView
+                  controller={composer}
+                  width={terminal().columns}
+                  maxRows={fullscreen() && terminal().rows < 16 ? 1 : 6}
+                  showHints={!fullscreen() || terminal().rows >= 12}
+                  fullscreen={fullscreen()}
+                  transcriptHint={
+                    focusedActivity() || scrollBack()
+                      ? `${previousActivityKey()}/${nextActivityKey()} focus · ${toggleActivityKey()} toggle`
+                      : undefined
+                  }
+                  warning={warning()}
+                  activity={
+                    submission.checking() ? (
+                      <TextLine color={theme.color('foregroundMuted')}>Checking account… · Esc to cancel</TextLine>
+                    ) : (
+                      <Show when={activity()}>
+                        {item => (
+                          <Box flexDirection="column">
+                            <Spinner
+                              startedAt={item().startedAt}
+                              tokens={item().usage?.outputTokens ?? undefined}
+                              effort={status().reasoningEffort ?? undefined}
+                              thinking={isThinking(item())}
+                              tip={spinnerTip(transcript.items.filter(item => item.role === 'user').length)}
+                              width={terminal().columns}
+                            />
+                            <Show when={!props.slots?.plan && submission.busy() && plan.todosVisible}>
+                              <Plan plan={plan.plan} width={terminal().columns} />
+                            </Show>
+                          </Box>
+                        )}
+                      </Show>
+                    )
+                  }
+                />
+              )}
+              {props.slots?.status}
             </Box>
-          </Show>
-        </Show>
-        <Show when={notice()}>
-          <TextLine color={theme.color('warning')}>{notice()}</TextLine>
-        </Show>
-        <Show when={!detail.detailed}>
-          <InputScope active={ready() && !overlay.active}>
-            {props.slots?.composer ?? <TextLine>{`❯ ${draft()}▏`}</TextLine>}
-            {props.slots?.status ?? (
-              <ComposerFooter
-                mode={status().permissionMode}
-                width={terminal().columns}
-                context={{usedTokens: context().estimateTokens, modelLimitTokens: context().limitTokens ?? null}}
-                message={exitPending() ? 'Press Ctrl+C again to exit' : undefined}
-                transcriptHint="? for shortcuts"
-              />
-            )}
           </InputScope>
         </Show>
+      </InputScope>
+      <Show when={overlay.active?.content} keyed>
+        {content => (
+          <Box
+            flexDirection="column"
+            flexShrink={0}
+            position={overlay.active?.fullScreen ? 'absolute' : 'relative'}
+            top={0}
+            left={0}
+            width={terminal().columns}
+          >
+            <Show when={textSelection()}>
+              <TextLine color={theme.color('info')}>{selectionMessage()}</TextLine>
+            </Show>
+            <LiveDialog
+              rows={Math.max(
+                1,
+                terminal().rows -
+                  (overlay.active?.fullScreen
+                    ? 0
+                    : (overlay.active?.id === 'theme' && terminal().rows < 20 ? 5 : 1) + (detail.detailed ? 2 : 0)) -
+                  (textSelection() ? 1 : 0),
+              )}
+            >
+              {typeof content === 'function' ? content() : content}
+            </LiveDialog>
+          </Box>
+        )}
       </Show>
     </Box>
   );

@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, For, Show} from 'solid-js';
 import {parseMemoryCitations} from '@cosmew/sdk';
 import type {SubagentSummaryView, Usage} from '@cosmew/contracts';
@@ -26,7 +27,7 @@ export function useSubagents() {
       return agents();
     },
     inspect: (id: string) => client.inspectSubagent(id),
-    stop: (id: string) => client.stopSubagent(id),
+    stop: (id: string) => callClient(client, 'stopSubagent', id),
   };
 }
 

@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, Switch, Match} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
@@ -15,21 +16,34 @@ export function useOnboarding() {
   const initial = saved?.completed.filter(isOnboardingStep) ?? [];
   const inheritedTheme = !!saved && hasAccount && saved.hasStoredTheme && !initial.includes('theme');
   if (inheritedTheme) initial.push('theme');
+  const [error, setError] = createSignal('');
+  const [saving, setSaving] = createSignal(false);
   const [completed, setCompleted] = createSignal(initial);
   const step = createMemo(() => (saved ? nextStep(completed(), hasAccount) : undefined));
   return {
     get step() {
       return step();
     },
-    finish() {
+    get error() {
+      return error();
+    },
+    async finish() {
       const current = step();
-      if (!current) return;
-      if (current === 'security' && hasAccount) {
-        if (inheritedTheme) client.completeOnboardingStep('theme');
-        client.completeOnboardingStep('auth');
+      if (!current || saving()) return;
+      setSaving(true);
+      setError('');
+      try {
+        if (current === 'security' && hasAccount) {
+          if (inheritedTheme) await callClient(client, 'completeOnboardingStep', 'theme');
+          await callClient(client, 'completeOnboardingStep', 'auth');
+        }
+        await callClient(client, 'completeOnboardingStep', current);
+        setCompleted(done => [...done, current]);
+      } catch {
+        setError('Could not save onboarding progress. Press Enter to try again.');
+      } finally {
+        setSaving(false);
       }
-      client.completeOnboardingStep(current);
-      setCompleted(done => [...done, current]);
     },
   };
 }

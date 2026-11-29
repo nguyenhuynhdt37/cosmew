@@ -1,17 +1,16 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, For, Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {useWorkspaceReportClient} from '../../hooks/workspace-report';
+import {createEffect, createSignal, For, Show} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box, Panel, Text, TextLine, useUiTheme} from '../../ui';
-import {useDialogSize} from '../../ui/picker-dialog';
+import {Box, Text, useUiTheme} from '../../ui';
+import {SettingsDialog} from '../settings';
 import {
   CONTEXT_GLYPH,
   contextBlock,
   contextTokens,
   reportRows,
-  REPORT_TITLES,
   type ContextBlock,
   type ContextCellKind,
   type ReportKind,
@@ -22,6 +21,7 @@ export type {ReportKind} from './logic';
 
 export function useUsage(options: {kind?: ReportKind; draft?: string; onClose(): void; isActive?: boolean}) {
   const client = useClient();
+  const reportClient = useWorkspaceReportClient();
   const status = useStatus();
   const kind = () => options.kind ?? 'usage';
   const draft = () => options.draft ?? '';
@@ -35,7 +35,7 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
     if (currentKind === 'status' && client.toolsEnabled()) void client.refreshWorkspaceDiff().catch(() => {});
   });
 
-  // Status and usage are tabs of the settings panel when hosted there; standalone /usage and /context scroll here.
+  // Settings owns Status/Usage keys; only /context scrolls here.
   const own = () => (options.isActive ?? true) && kind() === 'context';
   useKeymap(
     {
@@ -75,7 +75,7 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
     /** Plain report rows (headless callers, tests); computed on demand, the panels draw their own views. */
     get rows() {
       status();
-      return reportRows(client, kind(), draft(), details());
+      return reportRows(reportClient, kind(), draft(), details());
     },
     get details() {
       return details();
@@ -90,73 +90,14 @@ export interface UsageProps {
   state: ReturnType<typeof useUsage>;
   width?: number;
   visibleRows?: number;
-  /** Optional host hook to delegate Status/Usage to SettingsDialog once ported. */
-  renderSettingsTab?: (tab: 'Status' | 'Usage', width?: number) => JSX.Element;
 }
 
 export function Usage(props: UsageProps) {
   const client = useClient();
-  const status = useStatus();
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const size = useDialogSize({width: props.width, visibleRows: props.visibleRows});
-  const [details, setDetails] = createSignal(false);
-  const [offset, setOffset] = createSignal(0);
-
-  const standalone = () => props.state.kind !== 'context' && !props.renderSettingsTab;
-  const rows = createMemo(() => {
-    if (!standalone()) return [];
-    status();
-    return reportRows(client, props.state.kind, '', details());
-  });
-  const limit = () => Math.max(1, size.visibleRows);
-  const maxOffset = () => Math.max(0, rows().length - limit());
-  const start = () => Math.min(offset(), maxOffset());
-
-  useKeymap(
-    {
-      previous: () => setOffset(n => Math.max(0, Math.min(maxOffset(), n) - 1)),
-      next: () => setOffset(n => Math.min(maxOffset(), n + 1)),
-    },
-    {isActive: standalone},
-  );
-  createKeybindings(
-    {},
-    {
-      isActive: standalone,
-      onKey: (input, key) => {
-        if (key.ctrl || key.meta || key.eventType === 'release') return;
-        if (input.toLowerCase() === 'd') {
-          setDetails(v => !v);
-          setOffset(0);
-          return true;
-        }
-        if (input.toLowerCase() === 'r' && props.state.kind === 'usage') {
-          void client.refreshLimits?.().catch(() => {});
-          return true;
-        }
-      },
-    },
-  );
-
   return (
     <Show
       when={props.state.kind === 'context'}
-      fallback={
-        props.renderSettingsTab ? (
-          props.renderSettingsTab(props.state.kind === 'status' ? 'Status' : 'Usage', props.width)
-        ) : (
-          <Panel width={size.width}>
-            <Text bold color={ui.color('rule')}>
-              {REPORT_TITLES[props.state.kind]}
-            </Text>
-            <For each={rows().slice(start(), start() + limit())}>{line => <TextLine>{line}</TextLine>}</For>
-            <TextLine color={theme.color('foregroundMuted')}>
-              {`↑/↓ scroll · d for ${details() ? 'summary' : 'details'}${props.state.kind === 'usage' ? ' · r refresh quota' : ''} · Esc to close`}
-            </TextLine>
-          </Panel>
-        )
-      }
+      fallback={<SettingsDialog width={props.width} initialTab={props.state.kind === 'status' ? 'Status' : 'Usage'} />}
     >
       <ContextBlockView block={contextBlock(client)} width={props.width} />
     </Show>

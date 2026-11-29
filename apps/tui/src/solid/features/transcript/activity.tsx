@@ -25,8 +25,10 @@ export function ActivityRow(props: {itemId: string; id: string; width: number; c
         registered = node;
         navigation?.anchors.set(props.id, {itemId: props.itemId, node});
       }}
-      onMouseUp={event => {
-        if (event.button === 0) navigation?.toggle(props.itemId, props.id);
+      onMouseDown={event => {
+        if (event.button !== 0 || event.modifiers.shift || event.modifiers.alt || event.modifiers.ctrl) return;
+        navigation?.toggle(props.itemId, props.id);
+        event.stopPropagation();
       }}
       alignSelf="flex-start"
       maxWidth={props.width}

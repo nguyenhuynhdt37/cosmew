@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {useWorkspaceReportClient} from '../../hooks/workspace-report';
+import {callClient} from '../../hooks/client-call';
 import {useOverlay} from '../../contexts/overlay';
 import {ThemesDialog} from '../themes';
 import {SandboxDialog} from '../sandbox';
@@ -46,6 +48,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const onNavigate = (action: ConfigurationAction) => input.onNavigate?.(action);
   const initialTab = input.initialTab ?? 'Config';
   const client = useClient();
+  const reportClient = useWorkspaceReportClient();
   const router = useOverlay();
   const theme = useTheme();
   const engine = theme.engine;
@@ -175,7 +178,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
   });
   const fields = createMemo(() => {
     revision();
-    return tab() === 'Status' ? statusFields(client) : tab() === 'Stats' ? statsFields(client) : [];
+    return tab() === 'Status' ? statusFields(client) : tab() === 'Stats' ? statsFields(reportClient) : [];
   });
   const activate = (index: number) =>
     void task.run(async () => {
@@ -188,7 +191,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
       const action = row.action;
       if (!action) return;
       if (action === 'autoCompact' || action === 'verbose' || action === 'showTurnDuration') {
-        client.updateUserPreferences({
+        await callClient(client, 'updateUserPreferences', {
           [action]: !client.userPreferences()[action],
         });
         task.setMessage(client.appearanceNotices().join(' '));
@@ -203,7 +206,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
         router.push('sandbox', () => <SandboxDialog width={size.width} />);
         return;
       }
-      if (action === 'mode') client.cycleMode();
+      if (action === 'mode') await callClient(client, 'cycleMode');
       else if (action.startsWith('budget-')) {
         const choices = {
           'budget-steps': {
@@ -235,7 +238,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
         const value = preset.values[(at + 1) % preset.values.length];
         if (value === undefined) delete budget[preset.key];
         else budget[preset.key] = value;
-        client.setDefaultTurnBudget(budget);
+        await callClient(client, 'setDefaultTurnBudget', budget);
       } else if (action.startsWith('appearance-')) {
         const app = engine.getActiveAppearance();
         const a = app.animations;

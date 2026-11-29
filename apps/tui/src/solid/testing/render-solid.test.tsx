@@ -4,6 +4,7 @@ import {createSignal, onCleanup} from 'solid-js';
 import {useKeyboard} from '@opentui/solid';
 import {renderSolid} from './render-solid';
 import {useTerminalSize} from '../contexts/terminal-size';
+import {settle} from './wait';
 
 test('Solid mount, signals, keyboard, resize and cleanup use the native test renderer', async () => {
   let disposed = false;
@@ -47,6 +48,20 @@ test('a failed mount releases Solid subscriptions and native resources', async (
   const next = await renderSolid(() => <text>recovered</text>);
   try {
     expect(next.frame()).toBe('recovered');
+  } finally {
+    await next.unmount();
+  }
+});
+
+test('externally destroyed native renderers cannot poison settling the next view', async () => {
+  const abandoned = await renderSolid(() => <text>old view</text>);
+  abandoned.renderer.destroy();
+  await abandoned.renderer.closed;
+  const next = await renderSolid(() => <text>next view</text>);
+  try {
+    await settle();
+    expect(next.frame()).toBe('next view');
+    await abandoned.unmount();
   } finally {
     await next.unmount();
   }

@@ -7,12 +7,29 @@ import {ThemeProvider} from '../contexts/theme';
 import {KeymapProvider} from '../contexts/keymap';
 import {OverlayProvider} from '../contexts/overlay';
 import {TerminalSizeProvider} from '../contexts/terminal-size';
+import {trackSolidFlush} from './wait';
+import {afterEach} from 'bun:test';
+
+const mounted = new Set<() => Promise<void>>();
+afterEach(async () => {
+  let failure: unknown;
+  for (const unmount of [...mounted]) {
+    try {
+      await unmount();
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  if (failure) throw failure;
+});
 
 export interface SolidRenderOptions {
   themeEngine?: ThemeEngine;
   client?: CosmewClient;
   width?: number;
   rows?: number;
+  /** Initialize native terminal transitions before the first scene paint. */
+  terminalSetup?: boolean;
 }
 
 /** Real native cell-buffer renderer, with deterministic manual paints and no PTY. */
@@ -21,11 +38,13 @@ export async function renderSolid(tree: () => JSX.Element, options: SolidRenderO
   if (!options.themeEngine) await engine.initialize();
   const view = await createTestRenderer({
     width: options.width ?? 80,
-    height: options.rows ?? 40,
+    height: options.rows === 0 ? 200 : (options.rows ?? 40),
     exitOnCtrlC: false,
+    exitSignals: [],
     consoleMode: 'disabled',
   });
   try {
+    if (options.terminalSetup) await view.renderer.setupTerminal();
     await render(() => {
       const providers = () => (
         <ThemeProvider engine={engine}>
@@ -43,22 +62,70 @@ export async function renderSolid(tree: () => JSX.Element, options: SolidRenderO
     throw error;
   }
   let closed = false;
-  let currentRows = options.rows ?? 40;
-  const frame = () =>
+  let flushPaused = false;
+  let currentRows = options.rows === 0 ? 200 : (options.rows ?? 40);
+  const readFrame = () =>
     view
       .captureCharFrame()
       .split('\n')
       .map(line => line.trimEnd())
       .join('\n')
       .trimEnd();
-  const flush = async () => {
-    if (!closed) await view.flush();
+  let lastFrame = '';
+  const listeners = new Set<() => void>();
+  const frame = () => lastFrame;
+  let stopTracking = () => {};
+  const forget = () => {
+    closed = true;
+    stopTracking();
+    listeners.clear();
+    mounted.delete(unmount);
+    view.renderer.off('destroy', forget);
   };
-  await flush();
+  const unmount = async () => {
+    if (closed || view.renderer.isDestroyed) {
+      forget();
+      await view.renderer.closed;
+      return;
+    }
+    forget();
+    await view.dispose();
+  };
+  const flush = async () => {
+    if (!closed && !flushPaused && !view.renderer.isDestroyed) {
+      await view.flush();
+      if (closed || view.renderer.isDestroyed) {
+        forget();
+        return;
+      }
+      lastFrame = readFrame();
+      for (const listener of listeners) listener();
+    }
+  };
+  stopTracking = trackSolidFlush(flush, frame);
+  view.renderer.on('destroy', forget);
+  void view.renderer.closed.then(forget, forget);
+  mounted.add(unmount);
+  try {
+    await flush();
+  } catch (error) {
+    await unmount();
+    throw error;
+  }
   return {
     ...view,
     frame,
     flush,
+    pauseFlush() {
+      flushPaused = true;
+      return () => {
+        flushPaused = false;
+      };
+    },
+    onFrame(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     async press(keys: string) {
       // pressKeys accepts raw sequences; unlike typeText it does not split CSI
       // sequences into literal characters. Bare Escape needs the parser deadline.
@@ -71,11 +138,7 @@ export async function renderSolid(tree: () => JSX.Element, options: SolidRenderO
       view.resize(width, rows);
       await flush();
     },
-    async unmount() {
-      if (closed) return;
-      closed = true;
-      await view.dispose();
-    },
+    unmount,
   };
 }
 export type SolidRender = Awaited<ReturnType<typeof renderSolid>>;

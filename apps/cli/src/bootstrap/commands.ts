@@ -128,3 +128,16 @@ export class CommandRuntimes {
     })());
   }
 }
+
+/**
+ * CLI arguments that reproduce resolved launch permissions in a child process (the backend process of
+ * ADR 0129). Built from the resolved flags, never from raw option keys, so no alias (`--disallowed-tools`)
+ * can be dropped on the way and the child is never more permissive than the parent.
+ */
+export function permissionFlagsToCliArgs(flags: LaunchPermissionFlags): string[] {
+  const args: string[] = [];
+  if (flags.mode !== undefined) args.push('--permission-mode', flags.mode);
+  for (const rule of flags.allow ?? []) args.push('--allowedTools', rule);
+  for (const rule of flags.deny ?? []) args.push('--disallowedTools', rule);
+  return args;
+}

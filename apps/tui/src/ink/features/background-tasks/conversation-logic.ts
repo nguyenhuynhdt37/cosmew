@@ -1,4 +1,4 @@
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {SubagentSummaryView, ToolCall, ToolResult} from '@cosmew/contracts';
 import {messagesToTranscript, type TranscriptItem as Item} from '../transcript/logic';
 
@@ -19,7 +19,7 @@ export interface AgentComposeState {
 
 /** Prefer actual stored/recovered child messages; reading never resumes or selects that session. */
 export function childConversation(
-  client: Pick<FutrynClient, 'getSession'>,
+  client: Pick<CosmewClient, 'getSession'>,
   child: SubagentSummaryView,
 ): {items: Item[]; snapshot: boolean} {
   const record = client.getSession(child.id);

@@ -6,7 +6,7 @@ export interface KeyHintProps {
   keys: string;
   label: string;
 }
-export function KeyHint({keys, label}: KeyHintProps) {
+export function KeyHint(props: KeyHintProps) {
   const {color} = useTheme();
-  return <Text color={color('foregroundMuted')}>{`${safeText(keys)} ${safeText(label)}`}</Text>;
+  return <Text color={color('foregroundMuted')}>{`${safeText(props.keys)} ${safeText(props.label)}`}</Text>;
 }
