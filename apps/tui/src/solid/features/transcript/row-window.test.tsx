@@ -115,3 +115,58 @@ test('row windows reuse their cached origin while scrolling', async () => {
     await view.unmount();
   }
 });
+
+test('packed Markdown preserves visible cells, styling and history through viewport moves', async () => {
+  const item: TranscriptItem = {
+    id: 'mixed-markdown',
+    role: 'assistant',
+    content: Array.from({length: 12}, (_, index) =>
+      [
+        `### Section ${index}`,
+        '',
+        'A **bold** word, *italic*, ~~crossed~~ and `code` with a [link](https://example.com).',
+        '',
+        '- first point',
+        '- second point with `code`',
+        '',
+        '```ts',
+        `export const step${index} = ${index};`,
+        '// comment',
+        '```',
+        '',
+      ].join('\n'),
+    ).join('\n'),
+  };
+  const {ThemeEngine} = await import('../../../theme/theme');
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await themeEngine.initialize();
+  const setup = (packed: boolean) =>
+    renderSolid(
+      () => (
+        <TranscriptViewport
+          items={[item]}
+          width={60}
+          rows={24}
+          detailed
+          animate={false}
+          tailStream={packed ? {subscribe: () => () => {}} : undefined}
+        />
+      ),
+      {width: 60, rows: 24, themeEngine},
+    );
+  const general = await setup(false);
+  const packed = await setup(true);
+  try {
+    expect(scrollOf(packed.renderer.root).scrollHeight).toBe(scrollOf(general.renderer.root).scrollHeight);
+    for (const key of ['G', '\x1b[5~', 'g', '\x1b[6~', 'G']) {
+      await general.press(key);
+      await packed.press(key);
+      expect(packed.frame()).toBe(general.frame());
+      expect(packed.captureSpans().lines).toEqual(general.captureSpans().lines);
+    }
+    expect(descendants(packed.renderer.root).length).toBeLessThan(30);
+  } finally {
+    await packed.unmount();
+    await general.unmount();
+  }
+});

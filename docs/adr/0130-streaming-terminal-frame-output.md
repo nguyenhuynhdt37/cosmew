@@ -61,3 +61,11 @@ trong `bun.lock` (integrity bắt đầu `sha512-Dq4pFkTvM6QkQw8lcplnRF1JFbW5vSS
 (`NativeSession.writeSink`, `CliRenderer` stdout ownership/remote detection,
 frame event sau presentation); upstream <https://github.com/anomalyco/opentui>.
 Không xác minh Git commit/tag từ npm artifact. Không thêm dependency.
+
+## P8 — Tái sử dụng bộ nhớ output
+
+Adapter giữ bộ hàng shadow theo kích thước terminal và buffer byte dùng lại.
+Mỗi copy tiếp tục đi qua một callback hoàn tất. Với fd stdout của TTY POSIX
+đang rảnh, copy tới 4.096 byte đi thẳng qua write đồng bộ. Phần còn lại của
+short write và các tình huống backpressure dùng stream đã mượn. Số đo và
+giới hạn PTY host nằm ở [Phase P8](../delivery/tui-v4/native-renderer.md#phase-p8).

@@ -685,14 +685,12 @@ export function SolidShell(props: SolidShellProps) {
       },
     },
   });
-  createEffect(() => {
-    router?.configure({
-      onNotice: text => composer.flash(text, 1500),
-      onCommand: name => {
-        if (!ready() || overlay.active || closing) return false;
-        void command(`/${name}`);
-      },
-    });
+  router?.configure({
+    onNotice: text => composer.flash(text, 1500),
+    onCommand: name => {
+      if (!ready() || overlay.active || closing) return false;
+      void command(`/${name}`);
+    },
   });
   onMount(() => {
     let shown = '';
@@ -883,7 +881,7 @@ export function SolidShell(props: SolidShellProps) {
                           <Box flexDirection="column">
                             <Spinner
                               startedAt={item().startedAt}
-                              animationTime={activityTick()}
+                              animationTime={activityTick}
                               tokens={item().usage?.outputTokens ?? undefined}
                               effort={status().reasoningEffort ?? undefined}
                               thinking={isThinking(item())}

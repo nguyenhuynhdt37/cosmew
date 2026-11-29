@@ -1,12 +1,14 @@
 import {expect, test} from 'bun:test';
 import {Writable} from 'node:stream';
-import {resolveRenderLib} from '@opentui/core';
+import {resolveRenderLib, type Renderable} from '@opentui/core';
+import {calls, publications, publishProbeInstalled, recordPublications} from './publish-probe';
 import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {ThemeEngine} from '../../theme/theme';
 import {FrameOutput, observeViewportShifts} from '../output/frame-output';
 import {changedCells, FrameScreen, frameRegion, REGIONS} from './frame-diff';
 import {openSolid} from './solid-session';
 
+const ANSI_SYNC = '\x1b[?2026h';
 const ANSWER = Array.from({length: 40}, (_, s) =>
   [
     `## Section ${s}`,
@@ -35,17 +37,31 @@ test('P4 real shell streaming frame output stays within budget', async () => {
   let shifted = 0;
   let adapterMs = 0;
   let shiftSignals = 0;
+  let measuring = false;
+  let emittedWrites = 0;
+  let rewrittenWrites = 0;
+  const outputBuffers = new Set<ArrayBufferLike>();
+  const rawReplay: {bytes: string; shift: number}[] = [];
   const stdout = Object.assign(
     new Writable({
       write(chunk, _encoding, done) {
         const raw = Buffer.from(chunk);
         const start = performance.now();
-        const encoded = output.write(raw, 120, 40, shifted);
+        const encoded = output.writeBorrowed?.(raw, 120, 40, shifted) ?? output.write(raw, 120, 40, shifted);
         adapterMs += performance.now() - start;
+        const rawText = raw.toString();
+        if (process.env.COSMEW_CAPTURE_FRAME_INPUT) rawReplay.push({bytes: raw.toString('base64'), shift: shifted});
         shifted = 0;
-        if (raw.toString().startsWith('\x1b[?2026h')) {
-          const before = original.write(raw.toString()),
-            after = terminal.write(encoded.toString());
+        if (rawText.startsWith(ANSI_SYNC)) {
+          if (measuring) {
+            emittedWrites++;
+            if (encoded !== raw) {
+              rewrittenWrites++;
+              outputBuffers.add(encoded.buffer);
+            }
+          }
+          const before = original.write(rawText),
+            after = terminal.write(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength).toString());
           mismatch ||= original.cells.some((row, y) => row.some((cell, x) => cell !== terminal.cells[y]![x]));
           writes.push({before, after, nativeBytes: raw.length, bytes: encoded.length});
         }
@@ -55,6 +71,13 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     {isTTY: true, columns: 120, rows: 40, getColorDepth: () => 24},
   ) as NodeJS.WriteStream;
   let begin!: () => void, push!: (text: string) => void;
+  const headings = [...ANSWER.matchAll(/^## (Section \d+)\n/gm)].map(match => ({
+    title: match[1]!,
+    end: match.index + match[0].length,
+  }));
+  const pendingHeadings = new Map<string, number>();
+  const headingLatencies: number[] = [];
+  const deltas = ANSWER.match(/.{1,12}/gs) ?? [];
   const ready = new Promise<void>(resolve => {
     begin = resolve;
   });
@@ -63,8 +86,13 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     startSession: () => ({id: 'frame-diff', selection, messages: []}),
     async *sendTurn(_id, _text, signal) {
       await ready;
-      for (const text of ANSWER.match(/.{1,12}/gs) ?? []) {
+      let received = 0,
+        nextHeading = 0;
+      for (const text of deltas) {
         if (signal?.aborted) return;
+        received += text.length;
+        while (headings[nextHeading] && received >= headings[nextHeading]!.end)
+          pendingHeadings.set(headings[nextHeading++]!.title, performance.now());
         yield {type: 'textDelta', text};
         await Bun.sleep(25);
       }
@@ -88,11 +116,39 @@ test('P4 real shell streaming frame output stays within budget', async () => {
   client.createSession();
   const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
   await theme.initialize();
+  recordPublications(true);
   const ui = await openSolid(client, {width: 120, rows: 40, themeEngine: theme, stdout, terminalSetup: true});
   const stopShifts = observeViewportShifts(ui.renderer, rows => {
     shifted += rows;
     shiftSignals++;
   });
+  const lib = resolveRenderLib();
+  const originalStep = lib.sceneFrameStep;
+  let nativeSteps = 0,
+    mountedPeak = 0,
+    yogaPeak = 0,
+    stepNodes = 0;
+  const measure = (node: Renderable): [number, number] => {
+    let mounted = 1,
+      yoga = Number(!!node._sceneHandle);
+    for (const child of node.getChildren()) {
+      const [nodes, layouts] = measure(child);
+      mounted += nodes;
+      yoga += layouts;
+    }
+    return [mounted, yoga];
+  };
+  lib.sceneFrameStep = function (...args) {
+    if (measuring) {
+      nativeSteps++;
+      const [mounted, yoga] = measure(ui.renderer.root);
+      mountedPeak = Math.max(mountedPeak, mounted);
+      yogaPeak = Math.max(yogaPeak, yoga);
+      stepNodes += yoga;
+    }
+    return originalStep.apply(this, args);
+  };
+  const tailPainted = Promise.withResolvers<void>();
   const frames: {
     bytes: number;
     nativeBytes: number;
@@ -105,6 +161,19 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     sameLine = false;
   const capture = () => {
     const next = ui.captureSpans();
+    for (const line of next.lines) {
+      const text = line.spans
+        .map(span => span.text)
+        .join('')
+        .trim()
+        .replace(/^⏺ /, '');
+      if (text === 'P4_TAIL') tailPainted.resolve();
+      const since = pendingHeadings.get(text);
+      if (since !== undefined) {
+        headingLatencies.push(performance.now() - since);
+        pendingHeadings.delete(text);
+      }
+    }
     const changed = changedCells(previous, next);
     if (writes.length || changed.some(row => row.length))
       frames.push({
@@ -120,14 +189,93 @@ test('P4 real shell streaming frame output stays within budget', async () => {
   };
   try {
     await ui.submit('Explain the rendering change.');
+    recordPublications(false);
+    if (publishProbeInstalled()) {
+      for (const hook of ['configure', 'context', 'label', 'register', 'dispatch'])
+        expect(calls.get(hook)).toBeGreaterThan(0);
+    }
+    calls.clear();
+    publications.length = 0;
     writes.length = 0;
     previous = ui.captureSpans();
     ui.renderer.on('frame', capture);
     const started = performance.now();
     adapterMs = shiftSignals = 0;
+    measuring = true;
+    recordPublications(true);
     begin();
-    await ui.waitFor('P4_TAIL', 50000);
+    const timeout = setTimeout(
+      () => tailPainted.reject(new Error('Markdown replay did not paint its final line')),
+      50000,
+    );
+    try {
+      await tailPainted.promise;
+    } finally {
+      clearTimeout(timeout);
+    }
+    await ui.flush();
     const elapsed = performance.now() - started;
+    measuring = false;
+    recordPublications(false);
+    const capturePath = process.env.COSMEW_CAPTURE_FRAME_INPUT;
+    if (capturePath) await Bun.write(capturePath, JSON.stringify(rawReplay));
+    console.info('P8 replay native', {
+      deltas: deltas.length,
+      nativeSteps,
+      mountedPeak,
+      yogaPeak,
+      stepNodes,
+      emittedWrites,
+      rewrittenWrites,
+      outputBuffers: outputBuffers.size,
+      headings: headingLatencies.length,
+      maxHeadingMs: Math.max(...headingLatencies).toFixed(1),
+    });
+    const baseline = process.env.COSMEW_P8_BASELINE === '1';
+    if (!baseline) {
+      expect(mountedPeak).toBeLessThanOrEqual(70);
+      expect(yogaPeak).toBeLessThanOrEqual(70);
+      expect(outputBuffers.size).toBeLessThanOrEqual(2);
+    }
+    expect(deltas).toHaveLength(1246);
+    expect(headingLatencies).toHaveLength(40);
+    if (publishProbeInstalled()) {
+      const total = (sample: (typeof publications)[number]): number =>
+        [...sample.computations.values()].reduce((sum, count) => sum + count, 0) +
+        sample.nested.reduce((sum, nested) => sum + total(nested), 0);
+      const counts = publications.filter(sample => sample.kind === 'delta').map(total);
+      const sites = new Map<string, number>();
+      for (const sample of publications) {
+        for (const [site, count] of sample.computations) {
+          const key = sample.kind + ' | ' + site;
+          sites.set(key, (sites.get(key) ?? 0) + count);
+        }
+      }
+      if (process.env.COSMEW_TRACE_PUBLISH_SITES === '1') {
+        console.info('P8 Solid publish sites', Object.fromEntries([...sites].sort()));
+        for (const [at, sample] of publications.entries()) {
+          if (sample.computations.size)
+            console.info('P8 publish', at, sample.kind, Object.fromEntries(sample.computations));
+        }
+      }
+      const keymapMounts = publications.reduce(
+        (sum, sample) => sum + (sample.components.get('KeymapProvider') ?? 0),
+        0,
+      );
+      console.info('P8 Solid publish summary', {
+        deltas: counts.length,
+        first: counts[0],
+        max: Math.max(...counts),
+        mean: counts.reduce((a, b) => a + b, 0) / counts.length,
+        overTwo: counts.filter(count => count > 2).length,
+        keymapMounts,
+        keymapCalls: Object.fromEntries(calls),
+      });
+      expect(counts.length).toBeGreaterThan(250);
+      expect(keymapMounts).toBe(0);
+      expect(calls.size).toBe(0);
+      if (!baseline) expect(Math.max(...counts)).toBeLessThanOrEqual(2);
+    }
     const replayAdapterMs = adapterMs;
     const replayShiftSignals = shiftSignals;
     expect(ui.frame()).toContain('Section 39');
@@ -201,6 +349,8 @@ test('P4 real shell streaming frame output stays within budget', async () => {
     expect(stable.flatMap(f => f.after).every(p => p.scrolling === 0)).toBe(true);
     expect(frames.flatMap(f => f.after).some(p => p.scrolling > 0)).toBe(true);
   } finally {
+    lib.sceneFrameStep = originalStep;
+    recordPublications(false);
     stopShifts();
     ui.renderer.off('frame', capture);
     begin();

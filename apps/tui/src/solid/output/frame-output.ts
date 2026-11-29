@@ -1,5 +1,5 @@
 import {Writable} from 'node:stream';
-import {isUtf8} from 'node:buffer';
+import {writeSync} from 'node:fs';
 import type {CliRenderer} from '@opentui/core';
 
 const CSI = '\x1b[';
@@ -27,10 +27,17 @@ export function notifyViewportShift(renderer: CliRenderer, rows: number): void {
  * comparison buffers, scene tickets, or partially admitted/presented frames. */
 export class FrameOutput {
   private screen: Row[] = [];
+  private staged: Row[] = [];
+  private spare: Row[] = [];
+  private changed = new Uint8Array(0);
+  private readonly decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+  private encoded = Buffer.alloc(0);
   private columns = 0;
   private rows = 0;
   private style = new Map<number, string>();
   private styleKey: string | undefined;
+  private readonly savedStyles = new Map<string, {values: Map<number, string>; key: string}>();
+  private cachedStyle = false;
   private readonly glyphs = new Map<string, Map<number, Cell>>();
   private readonly csi = /\x1b\[([0-9;?]*)([A-Za-z])/y;
   private readonly pointer = /\x1b\]22;[a-z-]+\x1b\\/y;
@@ -41,9 +48,14 @@ export class FrameOutput {
   private y = 0;
   private reset() {
     this.screen = [];
+    this.staged = [];
+    this.spare = [];
+    this.changed = new Uint8Array(0);
     this.cursorHidden = undefined;
-    this.style.clear();
+    this.style = new Map();
     this.styleKey = undefined;
+    this.cachedStyle = false;
+    this.savedStyles.clear();
     this.glyphs.clear();
     this.x = this.y = 0;
   }
@@ -74,12 +86,19 @@ export class FrameOutput {
     const lastShift = Math.min(viewportShift ?? 8, rows - 3);
     const detectShift =
       firstShift > 0 && firstShift <= lastShift && input.length >= columns * 3 && before.length === rows;
-    const next =
-      before.length !== rows
-        ? Array.from({length: rows}, () => Array<Cell | undefined>(columns).fill(undefined))
-        : detectShift
-          ? before.slice()
-          : before;
+    if (before.length !== rows) {
+      for (let y = 0; y < rows; y++) {
+        before.push(Array<Cell | undefined>(columns).fill(undefined));
+        this.spare.push(Array<Cell | undefined>(columns).fill(undefined));
+      }
+      this.staged = before.slice();
+      this.changed = new Uint8Array(rows);
+    }
+    const next = detectShift ? this.staged : before;
+    if (detectShift) {
+      this.changed.fill(0);
+      for (let y = 0; y < rows; y++) next[y] = before[y]!;
+    }
     const controls: string[] = [];
     let painted = 0;
     const fail = () => {
@@ -111,35 +130,19 @@ export class FrameOutput {
             this.x = separator < 0 ? 0 : Math.max(0, Number(args!.slice(separator + 1)) - 1);
             this.y = Math.max(0, Number(separator < 0 ? args : args!.slice(0, separator)) - 1);
           } else if (command === 'm') {
-            this.styleKey = undefined;
-            const codes = (args || '0').split(';').map(Number);
-            for (let c = 0; c < codes.length; c++) {
-              const code = codes[c]!;
-              if (code === 0) this.style.clear();
-              else if (code === 38 || code === 48) {
-                const count = codes[c + 1] === 2 ? 4 : codes[c + 1] === 5 ? 2 : 0;
-                if (!count || c + count >= codes.length) return fail();
-                this.style.set(code, codes.slice(c, c + count + 1).join(';'));
-                c += count;
-              } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39)
-                this.style.set(38, String(code));
-              else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107) || code === 49)
-                this.style.set(48, String(code));
-              else if ([1, 2, 3, 4, 5, 7, 8, 9, 53].includes(code)) this.style.set(code, String(code));
-              else if (code === 22) {
-                this.style.delete(1);
-                this.style.delete(2);
-              } else if (code === 55) this.style.delete(53);
-              else if ([23, 24, 25, 27, 28, 29].includes(code)) this.style.delete(code - 20);
-              else return fail();
-            }
+            if (!this.applyStyle(args!)) return fail();
           } else return fail();
         }
       } else {
         const end = input.indexOf('\x1b', at);
         if (this.x + end - at > columns || this.y >= rows) return fail();
         let row = next[this.y]!;
-        if (detectShift && row === before[this.y]) row = next[this.y] = row.slice();
+        if (detectShift && !this.changed[this.y]) {
+          const spare = this.spare[this.y]!;
+          for (let x = 0; x < columns; x++) spare[x] = row[x];
+          row = next[this.y] = spare;
+          this.changed[this.y] = 1;
+        }
         const style = this.currentStyle();
         let glyphs = this.glyphs.get(style);
         if (!glyphs) {
@@ -169,7 +172,11 @@ export class FrameOutput {
         }
       }
     }
-    this.screen = next;
+    if (detectShift) {
+      this.screen = next;
+      this.staged = before;
+      for (let y = 0; y < rows; y++) if (this.changed[y]) this.spare[y] = before[y]!;
+    }
     if (!detectShift && viewportShift !== undefined) return input;
     const compactCursor = (text: string) => {
       let hidden = hiddenBefore;
@@ -200,15 +207,14 @@ export class FrameOutput {
     }
     if (!best) return original;
     const {top, bottom, shift} = best;
-    const shifted = before.slice();
-    for (let y = top; y <= bottom; y++)
-      shifted[y] = y + shift <= bottom ? before[y + shift]! : Array<Cell>(columns).fill(blank);
     let output = BEGIN + `${CSI}?25l${CSI}0m${CSI}${top + 1};${bottom + 1}r${CSI}${shift}S${CSI}r`;
     let outputStyle = '0';
     for (let y = 0; y < rows; y++) {
       const row = next[y]!;
+      const prior = y < top || y > bottom ? before[y]! : before[y + shift];
+      const scrolledBlank = y >= top && y <= bottom && y + shift > bottom;
       for (let x = 0; x < columns;) {
-        if (same(row[x], shifted[y]?.[x])) {
+        if (same(row[x], scrolledBlank ? blank : prior?.[x])) {
           x++;
           continue;
         }
@@ -218,7 +224,7 @@ export class FrameOutput {
         while (end < columns && row[end]?.style === cell.style) end++;
         // Trim unchanged suffix but bridge small unchanged gaps with the same
         // style instead of re-emitting CUP + truecolor SGR for every word.
-        while (end > x + 1 && same(row[end - 1], shifted[y]?.[end - 1])) end--;
+        while (end > x + 1 && same(row[end - 1], scrolledBlank ? blank : prior?.[end - 1])) end--;
         output += `${CSI}${y + 1};${x + 1}H`;
         if (cell.style !== outputStyle) {
           output += `${CSI}${cell.style}m`;
@@ -241,6 +247,56 @@ export class FrameOutput {
     output = compactCursor(output);
     return Buffer.byteLength(output) < Buffer.byteLength(original) ? output : original;
   }
+  private applyStyle(args: string): boolean {
+    const reset = args === '' || args === '0' || args.startsWith('0;');
+    const cached = reset && this.savedStyles.get(args);
+    if (cached) {
+      this.style = cached.values;
+      this.styleKey = cached.key;
+      this.cachedStyle = true;
+      return true;
+    }
+    if (this.cachedStyle) {
+      this.style = reset ? new Map() : new Map(this.style);
+      this.cachedStyle = false;
+    }
+    this.styleKey = undefined;
+    const codes = (args || '0').split(';');
+    for (let c = 0; c < codes.length; c++) {
+      const code = Number(codes[c]);
+      if (code === 0) this.style.clear();
+      else if (code === 38 || code === 48) {
+        const count = codes[c + 1] === '2' ? 4 : codes[c + 1] === '5' ? 2 : 0;
+        if (!count || c + count >= codes.length) return false;
+        this.style.set(
+          code,
+          codes
+            .slice(c, c + count + 1)
+            .map(Number)
+            .join(';'),
+        );
+        c += count;
+      } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97) || code === 39) {
+        this.style.set(38, String(code));
+      } else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107) || code === 49) {
+        this.style.set(48, String(code));
+      } else if ([1, 2, 3, 4, 5, 7, 8, 9, 53].includes(code)) {
+        this.style.set(code, String(code));
+      } else if (code === 22) {
+        this.style.delete(1);
+        this.style.delete(2);
+      } else if (code === 55) this.style.delete(53);
+      else if ([23, 24, 25, 27, 28, 29].includes(code)) this.style.delete(code - 20);
+      else return false;
+    }
+    if (reset) {
+      if (this.savedStyles.size >= 256) this.savedStyles.clear();
+      this.savedStyles.set(args, {values: this.style, key: this.currentStyle()});
+      this.cachedStyle = true;
+    }
+    return true;
+  }
+
   private currentStyle(): string {
     return (this.styleKey ??=
       this.style.size === 0
@@ -251,31 +307,47 @@ export class FrameOutput {
             .map(([, value]) => value)
             .join(';'));
   }
-  /** Only transform a complete, single native copy. Fragmented/multiple frames
-   * pass through unchanged; no buffering can delay native presentation. */
-  write(chunk: Buffer, columns: number, rows: number, viewportShift?: number): Buffer {
-    if (this.unsupported) return chunk;
-    if (!isUtf8(chunk)) {
-      this.unsupported = true;
-      this.reset();
-      return chunk;
-    }
-    // Native output uses UTF-8; do not decode partial code points between writes.
-    // This method receives an entire native copy, or passes fragments unchanged.
+  /** Translate one complete UTF-8 copy, leaving native bytes untouched when
+   * nothing was saved. Empty or fragmented copies are never held for later. */
+  private translate(chunk: Uint8Array, columns: number, rows: number, viewportShift?: number): string | undefined {
+    if (this.unsupported) return;
     if (chunk.length > 1024 * 1024) {
       this.reset();
-      return chunk;
+      return;
     }
-    const input = chunk.toString('utf8');
+    let input: string;
+    try {
+      input = this.decoder.decode(chunk);
+    } catch {
+      this.unsupported = true;
+      this.reset();
+      return;
+    }
     if (!input.startsWith(BEGIN) || !input.endsWith(END) || input.indexOf(BEGIN, BEGIN.length) >= 0) {
       const queriesOnly = /^(?:\x1b\[(?:14t|c|6n|>0q|\?[0-9]+\$p|\?u)|\x1b\](?:10|11);\?\x07)+$/.test(input);
       if (input.includes(BEGIN) || BEGIN.startsWith(input) || (this.started && !queriesOnly)) this.unsupported = true;
       this.reset();
-      return chunk;
+      return;
     }
     this.started = true;
     const encoded = this.frame(input, columns, rows, viewportShift);
-    return encoded === input ? chunk : Buffer.from(encoded);
+    return encoded === input ? undefined : encoded;
+  }
+
+  write(chunk: Buffer, columns: number, rows: number, viewportShift?: number): Buffer {
+    const encoded = this.translate(chunk, columns, rows, viewportShift);
+    return encoded === undefined ? chunk : Buffer.from(encoded);
+  }
+
+  /** The caller must finish writing before translating the next frame. */
+  writeBorrowed(chunk: Uint8Array, columns: number, rows: number, viewportShift?: number): Uint8Array {
+    const text = this.translate(chunk, columns, rows, viewportShift);
+    if (text === undefined) return chunk;
+    const capacity = Buffer.byteLength(text);
+    if (this.encoded.length < capacity)
+      this.encoded = Buffer.allocUnsafe(Math.max(4096, capacity, this.encoded.length * 2));
+    const length = this.encoded.write(text, 0, capacity, 'utf8');
+    return this.encoded.subarray(0, length);
   }
 }
 
@@ -284,13 +356,36 @@ export class FrameOutput {
 export function frameOutputStream(sink: NodeJS.WriteStream) {
   const encoder = new FrameOutput();
   const write = sink.write.bind(sink);
+  const fd = sink === process.stdout && sink.isTTY && process.platform !== 'win32' ? process.stdout.fd : undefined;
   let shifted = 0;
   const stream = new Writable({
     write(chunk: Buffer, _encoding, done) {
       try {
-        const encoded = encoder.write(chunk, sink.columns, sink.rows, shifted);
+        const encoded = encoder.writeBorrowed(chunk, sink.columns, sink.rows, shifted);
         shifted = 0;
-        write(encoded, done);
+        // NativeSession issues one copy at a time. Write small TTY updates
+        // directly and hand short writes/backpressure to the borrowed stream.
+        // Custom sinks and large terminal transitions keep their callbacks.
+        if (
+          fd !== undefined &&
+          encoded.length > 0 &&
+          encoded.length <= 4096 &&
+          sink.writableLength === 0 &&
+          !sink.writableCorked
+        ) {
+          let written = 0;
+          try {
+            written = writeSync(fd, encoded);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'EAGAIN' && code !== 'EWOULDBLOCK' && code !== 'EINTR') throw error;
+          }
+          if (written === encoded.length) {
+            done();
+            return;
+          }
+          write(encoded.subarray(written), done);
+        } else write(encoded, done);
       } catch (error) {
         done(error instanceof Error ? error : new Error(String(error)));
       }

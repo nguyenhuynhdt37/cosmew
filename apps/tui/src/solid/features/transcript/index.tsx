@@ -486,6 +486,7 @@ interface Entry {
   key: string;
   kind: string;
   attached?: boolean;
+  waitingForText?: boolean;
   block?: ReturnType<typeof itemPresentation>['normalBlocks'][number];
 }
 export function TranscriptItem(props: TranscriptItemProps) {
@@ -532,6 +533,11 @@ export function TranscriptItem(props: TranscriptItemProps) {
           block,
           attached: block.kind === 'hook' || (block.kind === 'text' && !!props.detailed && !!stamp(block)),
         });
+      }
+      if (tailStream && scrollCoordinates && !props.detailed && current.streaming && !transcriptParts(current).length) {
+        // The turn owns its first answer renderable before text arrives. It
+        // stays hidden while waiting, and a reasoning/tool event may replace it.
+        list.push({key: 'text:0', kind: 'text', block: {kind: 'text', index: 0, text: ''}, waitingForText: true});
       }
       if (props.detailed && presentation().postHooks) add('hook-count', true);
       if (presentation().files.length) add('memory');
@@ -586,7 +592,9 @@ export function TranscriptItem(props: TranscriptItemProps) {
               const entry = createMemo<Entry>(previous => byKey().get(key) ?? previous, byKey().get(key)!);
               const block = () => entry().block!;
               const partIndex = untrack(() => block()?.index);
-              const streaming = () => partIndex === streamingPart();
+              const streaming = () => partIndex === streamingPart() || entry().waitingForText === true;
+              const partKind = untrack(() => block()?.kind);
+              let answer: Renderable | undefined;
               const text = () => {
                 const value = entry().block;
                 return value && 'text' in value ? value.text : '';
@@ -601,6 +609,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
               const tail = createMemo(() => tailSlice(text(), !!item().streaming), undefined, {
                 equals: (a, b) => a.shown === b.shown && a.offset === b.offset,
               });
+              let files = untrack(() => presentation().files);
               const source =
                 tailStream && partIndex !== undefined
                   ? {
@@ -609,11 +618,30 @@ export function TranscriptItem(props: TranscriptItemProps) {
                           untrack(() => item().id),
                           partIndex,
                           next => {
-                            const projected = itemPresentation(next).detailedBlocks.find(
-                              block => block.index === partIndex,
-                            );
-                            if (!projected || !('text' in projected)) return false;
-                            const {shown, offset} = tailSlice(projected.text, true);
+                            const part = transcriptParts(next)[partIndex];
+                            if ((part?.kind !== 'text' && part?.kind !== 'reasoning') || part.kind !== partKind)
+                              return false;
+                            // Ordinary prose has no citation syntax. Keep citation parsing
+                            // for potential tags and return to the snapshot when files change.
+                            let value = part.kind === 'reasoning' ? part.text : part.text.trimEnd();
+                            if (part.kind === 'text' && next.content.includes('<')) {
+                              const projected = itemPresentation(next);
+                              const block = projected.detailedBlocks.find(entry => entry.index === partIndex);
+                              if (block?.kind !== 'text') return false;
+                              value = block.text;
+                              if (
+                                files.length !== projected.files.length ||
+                                files.some((file, i) => file !== projected.files[i])
+                              ) {
+                                files = projected.files;
+                                return false;
+                              }
+                            }
+                            const {shown, offset} = tailSlice(value, true);
+                            // A truncated first response uses the normal
+                            // snapshot so its source offset and row estimate agree.
+                            if (offset && entry().waitingForText) return false;
+                            if (answer && !answer.isDestroyed && shown) answer.visible = true;
                             return update(shown, offset);
                           },
                         ),
@@ -650,7 +678,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                     </Box>
                   </Show>
                   <Show when={entry().kind === 'text'}>
-                    <Box minWidth={0}>
+                    <Box minWidth={0} visible={!entry().waitingForText} ref={node => (answer = node)}>
                       <Text color={color('markdownHeading')}>⏺ </Text>
                       <Markdown
                         text={tail().shown}

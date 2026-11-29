@@ -106,3 +106,13 @@ adapter Chat, `dist/index.js` trong artifact npm đã pin), cùng registry
 `highlight.js@10.7.3/lib/index.js` và renderer span trong `lib/core.js`.
 Git commit tương ứng của AI SDK **Needs verification**.
 [AI SDK](https://github.com/vercel/ai) · [highlight.js 10.7.3](https://github.com/highlightjs/highlight.js/tree/10.7.3)
+
+## P8 — Cửa sổ hàng Markdown đã chốt
+
+Shell mount vùng trả lời đầu ở ranh giới bắt đầu lượt. Markdown có thể ghi
+phần đã chốt vào một buffer native chứa các hàng trong viewport và hai
+hàng đệm mỗi phía. Layout giữ chiều cao toàn phần để cuộn và tìm kiếm.
+Cây Markdown tổng quát tiếp tục phục vụ block có bố cục phức tạp. Snapshot
+delta chỉ công bố khi cần cho ranh giới ngữ nghĩa hoặc nơi đang đọc, như
+tìm kiếm đang mở. Hạn publish dòng mới dành thời gian cho khung 60 Hz.
+Xem [Phase P8](../delivery/tui-v4/native-renderer.md#phase-p8).

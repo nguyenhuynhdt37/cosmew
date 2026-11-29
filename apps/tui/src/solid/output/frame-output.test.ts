@@ -199,3 +199,46 @@ test('scroll compaction preserves pending wrap before a later passthrough text w
   terminal.write(encoder.write(Buffer.from(next), 80, 24).toString());
   expect(terminal.cells).toEqual(source.cells);
 });
+
+test('scrolled frames use one delivery and reuse the encoded byte buffer after warmup', async () => {
+  const encoder = new FrameOutput();
+  const native = new FrameScreen(80, 24);
+  const emitted = new FrameScreen(80, 24);
+  let deliveries = 0;
+  const sink = Object.assign(
+    new Writable({
+      write(chunk, _encoding, done) {
+        deliveries++;
+        emitted.write(chunk.toString('utf8'));
+        done();
+      },
+    }),
+    {columns: 80, rows: 24, isTTY: true},
+  ) as NodeJS.WriteStream;
+  const stream = frameOutputStream(sink);
+  let storage: ArrayBufferLike | undefined;
+  const lines = Array.from({length: 24}, (_, row) => `line ${row}`);
+  try {
+    for (let i = 0; i < 20; i++) {
+      if (i) {
+        lines.shift();
+        lines.push(`new line ${i}`);
+        stream.viewportShifted(1);
+      }
+      const source = Buffer.from(frame(lines));
+      native.write(source.toString());
+      const encoded = encoder.writeBorrowed(source, 80, 24, i ? 1 : 0);
+      if (i) {
+        expect(encoded.byteLength).toBeLessThan(source.byteLength / 5);
+        storage ??= encoded.buffer;
+        expect(encoded.buffer).toBe(storage);
+      } else expect(encoded).toBe(source);
+      await new Promise<void>((resolve, reject) => stream.write(source, error => (error ? reject(error) : resolve())));
+      expect(deliveries).toBe(i + 1);
+      expect(emitted.cells).toEqual(native.cells);
+    }
+  } finally {
+    stream.destroy();
+    sink.destroy();
+  }
+});

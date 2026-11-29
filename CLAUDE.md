@@ -75,6 +75,15 @@ The user settings store also persists `verbose` (starts in the Ctrl+O transcript
 - Tests must be meaningful (invariants, cancellation, failure modes); do not use mock success to prove compatibility. Fixtures are in `tests/fixtures.ts`. Live provider verification is recorded separately from fixture evidence.
 - Update docs in the same change (docs are mostly Vietnamese; ADR/acceptance files under `docs/delivery` record evidence). Upstream research must record URL/path, access date, revision and evidence limits; prefer "Needs verification" over guessing.
 - Logs must be redacted; never commit credentials or sensitive prompt output.
+- TUI performance claims need host numbers from `bun .superpowers/profile/bench.ts cosmew|opencode` (PTY 120×40, same fake provider) before and after the change; sandbox numbers are supporting evidence only. Never commit `.superpowers/` (local profiling scripts).
+
+## Multi-agent workflow (user rules, 2026-11-29)
+
+- **One project, one working branch per line of work.** Work in a single checkout; do not create a worktree/branch per batch. If a split is unavoidable (another agent edits the same files), merge back as soon as it is done and delete the temporary worktree/branch. The main checkout may hold another session's uncommitted work: never stash/reset/commit it; commit only your own hunks.
+- **Roles:** Claude coordinates — writes briefs, reads reports, personally reviews security-sensitive diffs (permissions, credentials, policy, persistence/durability), runs host tests, commits and pushes. Code goes to Codex (`codex exec -m gpt-6.2-sol -c model_reasoning_effort='"high"' -s workspace-write`). Use Gemini (`agy -p … --model gemini-4-neon --effort medium --mode accept-edits`) only when Codex is out of quota (slower). Never pass `--dangerously-skip-permissions` to an agent.
+- **Codex's sandbox** blocks loopback/PTY/`ps`/HOME writes: Codex runs typecheck, lint, `bun test apps` and socket-free contract tests; Claude runs `bun test tests` (PTY/e2e) on the host and feeds failures back.
+- **Every batch ends with** host typecheck + lint + `bun test apps` + `bun test tests` green → commit (message states the measured numbers) → push the branch. Never commit red; if it happens, fix it at once in a separate commit.
+- **Long-running work** (agents, suites, benchmarks) runs as notified background jobs, never a bare `&`.
 
 ## Wave 1 tools (ADRs 0040–0044)
 

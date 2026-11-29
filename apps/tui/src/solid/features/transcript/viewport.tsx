@@ -238,6 +238,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   let lastTop: number | undefined;
   let lastRows: number | undefined;
   let lastBehind: number | undefined;
+  let lastHeight: number | undefined;
   let dirtyItems = new Set<string>();
   let measurementQueued = false;
   let disposed = false;
@@ -264,14 +265,24 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     highlight();
     for (const item of window.shown()) measureItem(item.id);
   });
-  const sync = () => {
+  const packedWindows = new Set<(top: number, rows: number, composing: boolean) => void>();
+  const sync = (fromLayout = false) => {
     if (wheelBatch) return;
     const node = scroll();
     if (!node || node.isDestroyed) return;
     const nextTop = node.scrollTop;
     const height = node.viewport.height;
     const nextRows = height || rows();
-    const behind = Math.max(0, node.scrollHeight - height - nextTop);
+    const scrollHeight = node.scrollHeight;
+    const resized = lastHeight !== undefined && scrollHeight !== lastHeight;
+    lastHeight = scrollHeight;
+    const behind = Math.max(0, scrollHeight - height - nextTop);
+    // Native scroll notifications precede the size callbacks in the same
+    // layout. A changed extent identifies that sticky-scroll notification.
+    const composing = fromLayout || resized;
+    if (composing || nextTop !== lastTop || nextRows !== lastRows) {
+      for (const update of packedWindows) update(nextTop, nextRows, composing);
+    }
     if (nextTop === lastTop && nextRows === lastRows && behind === lastBehind) return;
     if (lastTop !== undefined && nextTop !== lastTop) notifyViewportShift(renderer, nextTop - lastTop);
     batch(() => {
@@ -284,15 +295,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     });
   };
   const configure = (node: ScrollBoxRenderable) => {
-    lastTop = lastRows = lastBehind = undefined;
+    lastTop = lastRows = lastBehind = lastHeight = undefined;
     setScroll(node);
-    node.verticalScrollBar.onChange = sync;
+    node.verticalScrollBar.onChange = () => sync();
     node.content.onSizeChange = () => {
       setLayoutRevision(value => value + 1);
-      sync();
+      sync(true);
     };
-    node.viewport.onSizeChange = sync;
-    node.afterLayout(sync);
+    node.viewport.onSizeChange = () => sync(true);
+    node.afterLayout(() => sync(true));
   };
   const move = (delta: number) => {
     scroll()?.scrollBy(delta);
@@ -356,6 +367,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   };
   let buildGeneration = 0;
   createEffect(() => {
+    const refresh = props.onScrollInput;
+    if (!refresh || !props.detailed || !props.working || (!searching() && !query())) return;
+    // An open search still indexes newly painted text. A closed search never
+    // needs a periodic transcript snapshot.
+    const timer = setInterval(refresh, 500);
+    onCleanup(() => clearInterval(timer));
+  });
+  createEffect(() => {
     const items = sourceItems(),
       active = searching() || !!query();
     const generation = ++buildGeneration;
@@ -395,13 +414,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     // A text checkpoint replaces item metadata without necessarily moving
     // the window. Native size/scroll notifications handle real row changes.
     windowGeometry();
-    scroll()?.afterLayout(sync);
+    scroll()?.afterLayout(() => sync(true));
   });
   onCleanup(() => {
     buildGeneration++;
     anchors.clear();
     prompts.clear();
     activities.clear();
+    packedWindows.clear();
   });
   createEffect(() => {
     props.detailed;
@@ -511,6 +531,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               viewRows,
               content: () => scroll()?.content,
               layoutRevision,
+              observe(listener) {
+                packedWindows.add(listener);
+                return () => packedWindows.delete(listener);
+              },
             }
       }
     >

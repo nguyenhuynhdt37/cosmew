@@ -9,7 +9,7 @@ import {safeText, stringCells, wrapText} from '../../ui/text-layout';
 
 type DeltaAction = Extract<TranscriptAction, {type: 'event'}>;
 const STREAM_PAINT_INTERVAL_MS = 100;
-const METADATA_INTERVAL_MS = 500;
+const LINE_PUBLISH_DEADLINE_MS = STREAM_PAINT_INTERVAL_MS - 17; // Leave a 60 Hz frame for presentation.
 
 /** Pace delta paints while semantic transitions and user input can flush immediately. */
 export function createTranscriptBatcher(
@@ -25,15 +25,12 @@ export function createTranscriptBatcher(
   let scheduledAt = 0;
   let firstPendingAt = 0;
   let lastDeltaPaintAt = -Infinity;
-  let lineBreakPending = false;
+  let firstLineBreakAt: number | undefined;
   let disposed = false;
   let kind: 'textDelta' | 'reasoningDelta' | undefined;
   let line = '';
-  let metadataTimer: ReturnType<typeof setTimeout> | undefined;
   let committed = initial;
   const commitMetadata = () => {
-    clearTimeout(metadataTimer);
-    metadataTimer = undefined;
     if (state === committed) return;
     committed = state;
     commit(state);
@@ -52,23 +49,21 @@ export function createTranscriptBatcher(
     if (pending.length) lastDeltaPaintAt = Date.now();
     for (const delta of pending) state = reduceTranscript(state, delta);
     pending = [];
-    lineBreakPending = false;
+    firstLineBreakAt = undefined;
     if (action) state = reduceTranscript(state, action);
     // Only an existing part can bypass the store. New parts mount their own
     // view and semantic transitions settle previous parts in the same batch.
     const item = state.items.findLast(candidate => candidate.id === state.activeId);
     const part = item && transcriptParts(item).length - 1;
-    if (
+    const painted =
       !forceMetadata &&
       !action &&
       paintTail &&
       item?.streaming &&
       part !== undefined &&
       part >= 0 &&
-      paintTail(item, part)
-    ) {
-      metadataTimer ??= setTimeout(commitMetadata, METADATA_INTERVAL_MS);
-    } else commitMetadata();
+      paintTail(item, part);
+    if (!painted) commitMetadata();
     onPublish?.();
   };
   return {
@@ -102,7 +97,7 @@ export function createTranscriptBatcher(
       line = rows?.at(-1) ?? nextLine;
       const now = Date.now();
       if (!pending.length) firstPendingAt = now;
-      lineBreakPending ||= newline >= 0 || (rows?.length ?? 0) > 1;
+      if (newline >= 0 || (rows?.length ?? 0) > 1) firstLineBreakAt ??= now;
       const last = pending.at(-1);
       // Merge adjacent fragments without crossing reasoning/text boundaries or changing arrival timestamps.
       if (
@@ -113,10 +108,10 @@ export function createTranscriptBatcher(
       ) {
         last.event = {...last.event, text: last.event.text + action.event.text};
       } else pending.push({...action});
-      const deadline = Math.max(
-        lastDeltaPaintAt + STREAM_PAINT_INTERVAL_MS,
-        firstPendingAt + (lineBreakPending ? 0 : STREAM_PAINT_INTERVAL_MS),
-      );
+      const deadline =
+        firstLineBreakAt === undefined
+          ? Math.max(lastDeltaPaintAt, firstPendingAt) + STREAM_PAINT_INTERVAL_MS
+          : Math.min(lastDeltaPaintAt + STREAM_PAINT_INTERVAL_MS, firstLineBreakAt + LINE_PUBLISH_DEADLINE_MS);
       if (boundary || deadline <= now) publish();
       else if (timer === undefined || deadline < scheduledAt) {
         cancelTimer();
@@ -126,6 +121,7 @@ export function createTranscriptBatcher(
     },
     flush: () => publish(),
     sync: () => publish(undefined, true),
+    uncommittedTail: () => (state !== committed ? state.items.findLast(item => item.id === state.activeId) : undefined),
     snapshot() {
       publish(undefined, true);
       return state;
@@ -133,7 +129,6 @@ export function createTranscriptBatcher(
     dispose() {
       disposed = true;
       cancelTimer();
-      clearTimeout(metadataTimer);
       pending = [];
     },
   };

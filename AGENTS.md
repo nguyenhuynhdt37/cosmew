@@ -34,4 +34,13 @@ Chuẩn là Claude Code CLI (ADR 0061, thay ADR 0053/0055 và phần Codex của
 - Dependency mới: ghi tên/version/license vào `docs/delivery/dependency-catalog.md` khi thêm.
 - Viết test có ý nghĩa (invariants, quyền, cancellation, lỗi); không dùng mock success để chứng minh tương thích OS/live. Cập nhật docs cùng thay đổi.
 - Dẫn chứng upstream ghi URL/path, ngày, revision; chưa xác minh thì ghi "Needs verification". Không tuyên bố "Product MVP complete" khi chưa nghiệm thu thật.
+- Hiệu năng TUI: mọi tuyên bố nhanh/chậm phải kèm số đo trên host bằng `bun .superpowers/profile/bench.ts cosmew|opencode` (PTY 120×40, cùng provider giả) trước và sau thay đổi; số trong sandbox chỉ là bằng chứng phụ. Không commit `.superpowers/` (script profile cục bộ).
+
+## Quy trình nhiều agent (quy tắc người dùng, 2026-11-29)
+
+- **Một dự án, một nhánh làm việc.** Làm trong một checkout duy nhất cho mỗi mạch công việc; không tạo worktree/nhánh riêng cho từng đợt. Nếu bắt buộc phải tách (ví dụ một agent khác đang sửa cùng file), merge về nhánh chính của mạch đó ngay khi xong và xoá worktree/nhánh tạm. Checkout chính có thể chứa công việc chưa commit của phiên khác: không stash/reset/commit hộ; chỉ commit hunk của mình.
+- **Phân vai:** Claude điều phối (viết brief, đọc báo cáo, tự xem các diff nhạy cảm bảo mật như permission/credential/policy/persistence, chạy test trên host, commit và push). Code giao cho Codex (`codex exec -m gpt-6.2-sol -c model_reasoning_effort='"high"' -s workspace-write`). Gemini (`agy -p … --model gemini-4-neon --effort medium --mode accept-edits`) chỉ dùng khi Codex hết hạn mức vì chậm hơn. Không dùng `--dangerously-skip-permissions` cho agent.
+- **Sandbox của Codex** chặn loopback/PTY/`ps`/ghi HOME: Codex chạy typecheck, lint, `bun test apps` và contract test không cần socket; Claude chạy `bun test tests` (PTY/e2e) trên host rồi gửi lỗi lại.
+- **Mỗi đợt kết thúc bằng:** host typecheck + lint + `bun test apps` + `bun test tests` sạch → commit (message nêu số đo) → push nhánh. Không commit khi test đỏ; nếu lỡ, sửa ngay bằng commit riêng.
+- **Việc chạy lâu** (agent, test suite, bench) chạy ở chế độ nền có thông báo, không dùng `&` trần.
 - Đăng nhập/provider (ADR 0045–0049): Cosmew chỉ gọi API của provider và nhận response; mọi model chạy agent loop và tool của Cosmew. Cấm mọi tiến trình agent bên ngoài: không còn backend `delegated`/`codex-bridge`, không còn runtime Codex/Copilot/Gemini/Qwen/Grok; ChatGPT chỉ đăng nhập qua API (OAuth). Provider tuỳ chỉnh khai báo ở `~/.cosmew/config.toml` `[model_providers.<id>]` (chỉ cấp người dùng, không token dạng chữ). ChatGPT API thuần và DeepSeek cần xác minh live ("Needs verification").

@@ -3,7 +3,7 @@ import type {Message, ModelEvent} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
 import type {ContextBlock} from '../../../core/features/usage/logic';
-import {messagesToTranscript, type TranscriptItem} from '../../../core/features/transcript/logic';
+import {messagesToTranscript, transcriptParts, type TranscriptItem} from '../../../core/features/transcript/logic';
 import {createTranscriptBatcher} from '../../../core/features/transcript/stream-batch';
 
 type TailListener = (item: TranscriptItem) => boolean;
@@ -65,6 +65,10 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
       subscribe(id: string, part: number, listener: TailListener) {
         const key = `${id}:${part}`;
         tails.set(key, listener);
+        const latest = batcher.uncommittedTail();
+        // A viewport can remount an active part while the provider is quiet.
+        // Hydrate it with the last published text without waking the store.
+        if (latest?.id === id && latest.streaming && part === transcriptParts(latest).length - 1) listener(latest);
         return () => {
           if (tails.get(key) === listener) tails.delete(key);
         };

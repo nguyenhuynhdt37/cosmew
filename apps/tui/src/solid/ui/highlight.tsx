@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, Index} from 'solid-js';
+import {wrapSource} from '../../core/ui/diff-logic';
 import {createCodeHighlighter} from '../../core/ui/code-highlight';
 import {useTheme} from '../contexts/theme';
 import {Text} from './primitives';
@@ -54,6 +55,28 @@ export function highlightedRuns(source: string): {text: string; color?: string}[
   }
   if (at < source.length) runs.push({text: source.slice(at), color});
   return runs;
+}
+/** Split a highlighted source line into physical rows, retaining SGR spans. */
+export function wrapHighlightedLine(line: string, width: number): ReturnType<typeof highlightedRuns>[] {
+  const runs = highlightedRuns(line);
+  let runIndex = 0;
+  let consumed = 0;
+  return wrapSource(runs.map(run => run.text).join(''), width).map(text => {
+    const row: ReturnType<typeof highlightedRuns> = [];
+    let remaining = text.length;
+    while (remaining && runIndex < runs.length) {
+      const run = runs[runIndex]!;
+      const length = Math.min(remaining, run.text.length - consumed);
+      row.push({text: run.text.slice(consumed, consumed + length), color: run.color});
+      remaining -= length;
+      consumed += length;
+      if (consumed === run.text.length) {
+        runIndex++;
+        consumed = 0;
+      }
+    }
+    return row;
+  });
 }
 export function useHighlightedCode(
   source: () => string,

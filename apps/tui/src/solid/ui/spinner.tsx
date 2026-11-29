@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onCleanup} from 'solid-js';
+import {createEffect, createRenderEffect, createSignal, onCleanup} from 'solid-js';
+import {parseColor, StyledText, type TextChunk} from '@opentui/core';
 import {Box, Text} from './primitives';
 import {useTheme} from '../contexts/theme';
 import {ResultLine, safeText} from './text-line';
@@ -20,34 +21,47 @@ export function Spinner(props: SpinnerProps) {
   const start = props.startedAt ?? Date.now();
   const [now, setNow] = createSignal(Date.now());
   const moving = () => props.animate !== false && theme.animate;
-  const timedExternally = createMemo(() => props.elapsedMs !== undefined || props.animationTime !== undefined);
   createEffect(() => {
-    if (timedExternally()) return;
+    if (props.elapsedMs !== undefined || props.animationTime) return;
     const timer = setInterval(() => setNow(Date.now()), moving() ? 125 : 1000);
     onCleanup(() => clearInterval(timer));
   });
-  const elapsed = () => Math.max(0, props.elapsedMs ?? (props.animationTime ?? now()) - (props.startedAt ?? start));
-  const elapsedLabel = createMemo(() => formatElapsed(elapsed()));
+  const elapsed = () => Math.max(0, props.elapsedMs ?? (props.animationTime?.() ?? now()) - (props.startedAt ?? start));
+
   const label = () => `${safeText(props.verb ?? turnVerb(props.seed ?? props.startedAt ?? start).present)}…`;
+  const paintLabel = () => {
+    const ms = elapsed();
+    const segment = (text: string, color?: string): TextChunk => ({
+      __isChunk: true,
+      text,
+      fg: color ? parseColor(color) : undefined,
+    });
+    const glyph = moving() ? SPINNER_FRAMES[Math.floor(ms / 125) % SPINNER_FRAMES.length] : '✻';
+    const chunks = [segment(`${glyph} ${label()}`, ui.color(props.thinking ? 'thinking' : 'rule'))];
+    if (Math.floor(ms / 1000) >= SPINNER_DETAIL_AFTER_SECONDS) {
+      const dim = ui.color('dim');
+      chunks.push(segment(` (${formatElapsed(ms)}${spinnerTokens(props.tokens)}`, dim));
+      if (props.thinking && props.effort) {
+        chunks.push(
+          segment(' · ', dim),
+          segment(`thinking with ${safeText(props.effort)} effort`, ui.color('thinking')),
+        );
+      }
+      chunks.push(segment(')', dim));
+    }
+    return new StyledText(chunks);
+  };
   return (
     <Box flexDirection="column" width={props.width} minWidth={0}>
-      <Text>
-        <Text color={ui.color(props.thinking ? 'thinking' : 'rule')}>
-          {moving() ? SPINNER_FRAMES[Math.floor(elapsed() / 125) % SPINNER_FRAMES.length] : '✻'} {label()}
-        </Text>
-        {Math.floor(elapsed() / 1000) >= SPINNER_DETAIL_AFTER_SECONDS ? (
-          <Text color={ui.color('dim')}>
-            {` (${elapsedLabel()}${spinnerTokens(props.tokens)}`}
-            {props.thinking && props.effort ? (
-              <>
-                {' '}
-                · <Text color={ui.color('thinking')}>{`thinking with ${safeText(props.effort)} effort`}</Text>
-              </>
-            ) : null}
-            {')'}
-          </Text>
-        ) : null}
-      </Text>
+      <text
+        ref={node => {
+          // OpenTUI's JSX content setter coerces to string. The native
+          // setter accepts styled spans and keeps this tick in one effect.
+          createRenderEffect(() => {
+            node.content = paintLabel();
+          });
+        }}
+      />
       {props.tip ? (
         <ResultLine width={props.width}>
           <Text color={ui.color('dim')}>{`Tip: ${safeText(props.tip)}`}</Text>

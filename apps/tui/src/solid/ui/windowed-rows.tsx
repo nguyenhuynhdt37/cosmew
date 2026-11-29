@@ -8,6 +8,7 @@ export interface ScrollCoordinatesValue {
   viewRows: Accessor<number>;
   content: () => {y: number} | undefined;
   layoutRevision?: Accessor<number>;
+  observe?(listener: (top: number, rows: number, composing: boolean) => void): () => void;
 }
 export const ScrollCoordinates = createContext<ScrollCoordinatesValue | null>(null);
 export function rowWithin(element: {y: number}, root: {y: number}): number {

@@ -1032,3 +1032,132 @@ Benchmark PTY và suite host: coordinator pending
 ```
 
 Cảnh báo listener `TerminalConsoleCache` đã ghi ở các pha trước vẫn xuất hiện.
+
+## Phase P8
+
+Baseline do coordinator đo sau P7 trên PTY 120×40, trung vị ba lượt với 1.246
+delta Markdown cách 25 ms. CPU toàn cây Cosmew 12,8%, UI 9,4%, backend 3,4%,
+315 frame và 167 KB ANSI. OpenCode dùng 15,5% CPU toàn cây. P8 nhắm UI ≤5,5% và
+toàn cây ≤9%, giữ phản hồi phím ở khung kế tiếp và dòng mới trong 100 ms.
+
+### Công việc trong mỗi lượt publish
+
+`testing/publish-probe.ts` bọc `runComputation` của Solid production ở lúc nạp
+module cho test. Probe ghi owner, loại computation và vị trí tạo, kể cả lần
+chạy đầu tiên của node mới và checkpoint lồng trong publish. Harness chờ
+sự kiện `frame` của native renderer suốt replay. Baseline `60bdd8f` dùng bản
+sao nguồn trong thư mục tạm với cùng dependency và harness.
+
+- **Markdown, Blocks, Box, Text, CodeBlock, Inline.** Counter P6 bao hàm cập
+  nhật một block mở. Trong mixed Markdown, khi chốt block, Solid chạy thêm
+  các memo chọn block, `For`, `Index`, `Show`, `Switch` và render effects dựng
+  node. Nhiều block cũ vẫn giữ một cây Yoga riêng, kể cả khi đã cuộn khỏi
+  viewport. `markdown-window.ts` giữ hàng đã định dạng theo identity token.
+  Một native text buffer nhận phần viewport với hai hàng đệm mỗi phía. Một
+  box giữ chiều cao logic phục vụ cuộn và nhảy trong lịch sử. Paragraph,
+  heading, list phẳng, rule và fence mã thông thường dùng đường này. Bảng,
+  quote, list lồng và diff Markdown tiếp tục đi qua renderer tổng quát.
+  Native update bỏ qua height, top và content giữ nguyên. Cập nhật trong
+  callback layout dùng chính frame đang vẽ.
+- **Transcript, TranscriptItem, TranscriptViewport, SolidShell, ComposerView.**
+  Việc chốt block và checkpoint 500 ms từng công bố lại snapshot và chạy
+  projection item, trạng thái activity, tip, các getter composer và điều
+  kiện dựng chỉ mục tìm kiếm. P8 mount phần trả lời đầu ở lúc bắt đầu lượt,
+  ẩn cho đến khi có chữ. Nội dung đã được native nhận không công bố lại
+  metadata. Ranh giới ngữ nghĩa, thao tác cần snapshot và citation mới vẫn
+  đồng bộ. Tìm kiếm đang mở tiếp tục cập nhật khi stream. Kích thước item
+  dùng callback layout. Cuộn thông thường dùng origin đã đo. Văn bản
+  thường không có ký tự mở tag bỏ qua citation projection.
+- **Spinner.** Shell chuyển accessor đồng hồ ổn định cho spinner. Mỗi tick
+  chỉ chạy một render effect gán nội dung đã định dạng của thanh activity.
+  Điều kiện chọn đồng hồ và tip nằm ngoài tick. Probe không
+  thấy computation của footer, status, context meter hay viewport trong
+  các publish delta P8 của replay. Pacing giữ cooldown 100 ms và dành 17 ms
+  cho khung kế tiếp khi một dòng mới có nguy cơ chờ hết cả cửa sổ.
+- **Keymap.** Dòng nguồn 11 là import `keyLabels`. Trong JS Babel của file
+  này, dòng 11 là khai báo `listen`. Probe kiểm dương tính lúc mount và
+  nhập prompt, sau đó thấy 0 lookup context, tính label, đăng ký, configure
+  hay dispatch trong cả hai replay không phím. Cấu hình callback shell được
+  thực hiện ngay khi mount, bỏ effect một lần. Attribution 48 sample của
+  profile host **Needs verification** với stack và source map của build host.
+
+### Output
+
+`NativeSession.writeSink` đã gửi một copy mỗi lượt. Đường bọc stdout P7 có
+`Writable` của adapter rồi gọi tiếp `process.stdout.write`. P8 dùng lại hai
+bộ hàng shadow theo kích thước terminal, cache các SGR bắt đầu bằng reset,
+và mã hóa ANSI tối ưu vào buffer byte dùng lại. Passthrough trả nguyên
+native byte view. TTY thật trên POSIX dùng một `writeSync` cho copy nhỏ tới
+4.096 byte khi stdout rảnh. Short write, cờ backpressure, copy lớn và sink
+tùy chỉnh dùng callback của stream. NativeSession giữ thứ tự và nhận
+completion sau khi sink nhận đủ byte. Oracle VT giữ đối chiếu từng styled
+cell, kể cả sau khi cuộn.
+
+OpenTUI chỉ bật stdout writer riêng khi sink chính là `process.stdout` với
+fd 1. P7 gắn adapter nên không dùng nhánh đó trong cấu hình TTY thông
+thường. Phép đo luồng từ trong tiến trình replay macOS qua
+`THREAD_EXTENDED_INFO` thấy `JIT Worklist Helper Thread` dùng 2,42% (P7) và
+1,86% (P8) ở cửa sổ 10 s giữa stream. Đây là ứng viên cho luồng 2,0% trong
+profile host. Danh tính luồng host và mức giảm `internal:fs/streams` trên
+PTY **Needs verification**. Probe không socket ghi vào sink bộ nhớ.
+
+Nguồn đọc ngày 2026-11-29 gồm `solid-js@1.9.12/dist/solid.js` và các file
+`NativeScene.d.ts`, `Renderable.d.ts`, `chunk-bun-qkerj9a2.js` trong
+`@opentui/core@0.9.9`, cùng `setProp` trong `@opentui/solid@0.9.9/index.bun.js`.
+Revision là artifact npm đã pin trong `bun.lock`. Git commit tương ứng
+**Needs verification**. [Solid](https://github.com/solidjs/solid) ·
+[OpenTUI](https://github.com/anomalyco/opentui)
+
+### Số đo socket-free
+
+| Chỉ số tại shell native 120×40 | P7 | P8 |
+| --- | ---: | ---: |
+| Solid computations mỗi publish delta, trung bình / tối đa | 163,98 / 635 | 0,49 / 1 |
+| Computations ở delta đầu | 202 | 0 |
+| Publish vượt hai computation / tổng publish delta | 221 / 322 | 0 / 324 |
+| Lookup/cấu hình/dispatch keymap khi không gõ | 0 | 0 |
+| Renderable mount đỉnh / node Yoga đỉnh | 1.029 / 1.029 | 52 / 52 |
+| Lần gọi `sceneFrameStep` | 1.292 | 862 |
+| Tổng node Yoga qua mọi lần `sceneFrameStep` | 722.296 | 44.824 |
+| Frame phát ra / nhịp frame | 326 / 9,50 mỗi giây | 326 / 9,81 mỗi giây |
+| ANSI byte cả replay / mỗi frame | 177.398 / 544,17 | 182.442 / 559,64 |
+| Buffer byte cấp riêng / số frame cần mã hóa lại | 206 / 206 | 1 / 200 |
+| Mảng hàng shadow cấp phát sau khởi tạo, trên cùng 334 copy P7 | 6.463 | 0 |
+| Lần giao byte vào sink bộ nhớ mỗi native frame | 1 | 1 |
+| Heading chậm nhất từ delta đến native frame, ms | 205,3 | 95,8 |
+| CPU encoder trên cùng 334 native copy P7, trung vị 13 lượt, ms/copy | 0,380 | 0,183 |
+
+Replay encoder trên cùng đầu vào giữ số byte đầu ra y hệt. Với đầu vào
+P8, trung vị là 0,358 → 0,175 ms/copy. Phép đo mixed Markdown độc lập có
+phân nhóm delta khác nhau giữa hai lượt nên số byte cả replay thay đổi.
+Phép đo độ trễ chịu tải scheduler của sandbox. P8 quan sát đủ 40 heading
+với độ trễ lớn nhất 95,8 ms từ delta tới native frame. Phím hiện ở frame đầu tiên. Test riêng so nội dung và style của
+Markdown đóng gói với renderer tổng quát ở đầu, giữa và cuối lịch sử.
+
+Lệnh in từng computation cùng owner và từng lượt publish:
+
+```sh
+COSMEW_TRACE_PUBLISH=1 COSMEW_TRACE_PUBLISH_SITES=1 bun test \
+  --preload ./apps/tui/src/solid/testing/publish-probe.ts \
+  apps/tui/src/solid/testing/frame-diff.test.tsx -t 'P4 real shell'
+```
+
+### Nghiệm thu trong sandbox
+
+```text
+typecheck / format / lint / diff-check: PASS
+bun test apps: 1.328 pass, 0 fail, 407 snapshots / 137 file
+Contract và fixture adapter socket-free: 595 pass, 0 fail / 76 file
+Mixed replay: 324 publish delta, tối đa 1 computation, 52 node Yoga đỉnh
+Native steps × node Yoga thực tế: 722.296 → 44.824
+Encoder cùng đầu vào: 0,380 → 0,183 ms/copy, ANSI giống nhau
+Key echo: frame 1. Heading chậm nhất trong replay: 95,8 ms
+CPU UI ≤5,5%, CPU toàn cây ≤9%, thread attribution và suite PTY: coordinator pending
+```
+
+Cảnh báo listener `TerminalConsoleCache` có sẵn vẫn xuất hiện. Lượt contract
+rộng hơn gặp các fixture cần loopback, HOME hoặc `ps` thực. Branding guard
+báo dòng chỉ dẫn mới về thư mục checkout trong `AGENTS.md`. Phần này giữ
+nguyên nội dung do phiên khác cập nhật. Không thêm dependency hoặc patch
+package. [ADR 0130](../../adr/0130-streaming-terminal-frame-output.md) ·
+[ADR 0131](../../adr/0131-demand-driven-streaming-renderer.md)

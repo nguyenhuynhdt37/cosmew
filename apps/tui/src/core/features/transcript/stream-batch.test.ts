@@ -88,7 +88,9 @@ test('soft wrapping starts a paint and a subsequent newline waits for the next p
   expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh');
   delta('\nsecond');
   expect(commits).toHaveLength(2);
-  jest.advanceTimersByTime(100);
+  jest.advanceTimersByTime(82);
+  expect(commits).toHaveLength(2);
+  jest.advanceTimersByTime(1);
   expect(commits).toHaveLength(3);
   expect(commits.at(-1)!.items.at(-1)?.content).toBe('abcd efgh\nsecond');
   batch.dispose();
