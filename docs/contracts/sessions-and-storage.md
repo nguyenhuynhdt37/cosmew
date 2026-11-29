@@ -49,6 +49,14 @@ P7 switches the private database to WAL with FULL synchronization. The journal c
 coalesced assistant text within 250 ms or at the existing boundaries. Each commit
 records the new text and checks the turn owner atomically. See [ADR 0129 §2.4](../adr/0129-solid-opentui-split-process.md#24-journal-stream-p7-2026-11-29).
 
+## Stored settings validation (contract 1.74)
+
+Schema-1 settings preserve the optional reserved account field `verifiedModels` on read and
+update. Validation remains strict. Invalid stored JSON or settings report `STORAGE` with the first
+offending path or unknown key, using `$` for the document root. The diagnostic omits rejected values
+and raw parser messages. A rejected stored row stays intact.
+[ADR 0133](../adr/0133-settings-compatibility-and-fatal-startup.md)
+
 ## Command sessions (contract 1.13, SQLite unchanged at 4)
 
 Retained command sessions are ephemeral runtime objects, not durable conversation turns. A stored sessionId is evidence only; restart cannot reconstruct a live process or approval. Running results retain task pending work; actual final outputs/status are paired and journaled. No execution is replayed from history. Older strict contract readers may reject new fields; downgrade after new events is unsupported. See ADR0032.

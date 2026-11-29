@@ -149,7 +149,7 @@ test('schema 9 migration preserves known times and leaves unknown workspace prom
     expect(new SqliteConversations(db).promptHistory({scope: 'everywhere', workspace: '/arbitrary'})).toEqual([]);
     db.close();
     const raw = new Database(join(root, 'provider-auth.sqlite'));
-    raw.exec('PRAGMA user_version=14');
+    raw.exec('PRAGMA user_version=16');
     raw.close();
     expect(() => openPrivateDatabase(root)).toThrow();
     db = new Database(':memory:');

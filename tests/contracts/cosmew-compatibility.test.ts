@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
-import {existsSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
-import {homedir} from 'node:os';
+import {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CONTRACT_VERSION, CosmewError, FutrynError, HannesError} from '@cosmew/contracts';
 import {defaultStateDirectory} from '../../apps/cli/src/bootstrap/paths';
@@ -21,7 +21,7 @@ test('only COSMEW_HOME overrides the state directory', () => {
 });
 
 test('default state discovery moves one legacy root to .cosmew and does not merge the other', () => {
-  const home = mkdtempSync(join(homedir(), 'cosmew-state-test-'));
+  const home = mkdtempSync(join(tmpdir(), 'cosmew-state-test-'));
   const cosmew = join(home, '.cosmew');
   const futryn = join(home, '.futryn');
   const hannes = join(home, '.hannes');
@@ -45,11 +45,11 @@ test('CosmewError and legacy error names are the same constructor', () => {
 });
 
 test('headless contract version is 1.68', () => {
-  expect(CONTRACT_VERSION).toBe('1.73');
+  expect(CONTRACT_VERSION).toBe('1.74');
 });
 
 test('project permission settings prefer Cosmew root and fall back to legacy roots', () => {
-  const workspace = mkdtempSync(join(homedir(), 'cosmew-settings-test-'));
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-settings-test-')));
   const store = {read: () => ({}) as never, update: () => {}};
   try {
     const current = new FilePermissionSettings({workspace, stateDirectory: workspace, store});

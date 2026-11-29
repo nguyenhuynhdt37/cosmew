@@ -46,7 +46,7 @@ import {
 } from '../client';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
-export const REMOTE_IPC_PROTOCOL_VERSION = 2 as const;
+export const REMOTE_IPC_PROTOCOL_VERSION = 3 as const;
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 
@@ -245,7 +245,7 @@ export function deserializeError(wire: SerializedError): Error {
   }
   if (wire.kind === 'CosmewError' && wire.code && COSMEW_ERROR_CODES.has(wire.code)) {
     const err = new CosmewError(wire.code as ErrorCode, Boolean(wire.retryable), wire.retryAfterMs ?? null);
-    if (wire.message) err.message = wire.message;
+    err.message = wire.message;
     return err;
   }
   if (wire.kind === 'McpManagementError') {
@@ -463,6 +463,7 @@ export type RemoteClientMessage =
 export type RemoteBackendMessage =
   | {type: 'hello-ack'; protocolVersion: number; revision: number; state: WireValue}
   | {type: 'hello-error'; protocolVersion: number; message: string}
+  | {type: 'startup-error'; protocolVersion: number; error: SerializedError}
   | {type: 'result'; id: string; value: WireValue}
   | {type: 'error'; id: string; error: SerializedError}
   | {type: 'stream-item'; id: string; seq: number; value: WireValue}

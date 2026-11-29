@@ -4,7 +4,9 @@ import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
 import {
   CosmewIpcHost,
+  REMOTE_IPC_PROTOCOL_VERSION,
   RemoteCosmewClient,
+  serializeError,
   type BackendExitedEvent,
   type RemoteBackendMessage,
   type RemoteClientMessage,
@@ -25,18 +27,7 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-/**
- * Hidden child-process entry (`bun apps/cli/src/index.ts __backend`).
- * Runs the full Cosmew composition root (`startup()`) and serves one workspace's
- * `FutrynClient` over Bun IPC. Exits cleanly when the parent dies or requests shutdown.
- */
-export async function runBackendHost(argv: string[]): Promise<void> {
-  if (typeof process.send !== 'function') {
-    process.stderr.write('cosmew __backend requires a Bun IPC parent channel.\n');
-    process.exitCode = 1;
-    return;
-  }
-
+async function initializeBackend(argv: string[]) {
   const {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup} = await import('./bootstrap/startup');
   let parsed;
   try {
@@ -61,9 +52,62 @@ export async function runBackendHost(argv: string[]): Promise<void> {
   );
 
   const app = startup(undefined, {permissions: launchPermissions});
-  await app.migrationCleanup;
-  const client = app.createFutrynClient(workspace);
+  try {
+    await app.migrationCleanup;
+    return {app, client: app.createFutrynClient(workspace), connectMcp};
+  } catch (error) {
+    try {
+      try {
+        await app.shutdownCommands();
+      } finally {
+        app.db.close();
+      }
+    } catch {
+      // The process is exiting. Keep the original startup error if cleanup also fails.
+    }
+    throw error;
+  }
+}
 
+/**
+ * Hidden child-process entry (`bun apps/cli/src/index.ts __backend`).
+ * Runs the full Cosmew composition root (`startup()`) and serves one workspace's
+ * `FutrynClient` over Bun IPC. Exits cleanly when the parent dies or requests shutdown.
+ */
+export async function runBackendHost(argv: string[]): Promise<void> {
+  if (typeof process.send !== 'function') {
+    process.stderr.write('cosmew __backend requires a Bun IPC parent channel.\n');
+    process.exitCode = 1;
+    return;
+  }
+  const initialized = await initializeBackend(argv).catch(async error => {
+    process.exitCode = 1;
+    const failure: RemoteBackendMessage = {
+      type: 'startup-error',
+      protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
+      error: serializeError(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT')),
+    };
+    // Keep IPC open until the parent has received the failure and closes or kills this child.
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        process.off('disconnect', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 1_000);
+      process.once('disconnect', finish);
+      try {
+        process.send?.(failure);
+      } catch {
+        finish();
+      }
+    });
+    // If the parent timed out or disappeared, the IPC channel must not keep this child alive.
+    if (process.connected) process.disconnect?.();
+    return undefined;
+  });
+  if (!initialized) return;
+  const {app, client, connectMcp} = initialized;
   const mcpAbort = new AbortController();
   const mcpConnect = connectMcp ? app.connectMcp(mcpAbort.signal).catch(() => undefined) : Promise.resolve(undefined);
 
@@ -261,34 +305,41 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     },
   });
 
-  const abortStartup = () => {
+  const killBackend = () => {
+    if (exitedEvent) return;
     try {
-      child.kill('SIGTERM');
+      child.kill('SIGKILL');
     } catch {
       /* Child already exited. */
     }
   };
-  options.signal?.addEventListener('abort', abortStartup, {once: true});
-  if (options.signal?.aborted) abortStartup();
-  void child.exited.then(() => options.signal?.removeEventListener('abort', abortStartup));
+  options.signal?.addEventListener('abort', killBackend, {once: true});
+  if (options.signal?.aborted) killBackend();
 
   // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
-  if (child.stderr && typeof child.stderr !== 'number') {
-    const reader = child.stderr.getReader();
+  const reader = child.stderr.getReader();
+  const drainedStderr = (async () => {
     const decoder = new TextDecoder();
-    void (async () => {
-      try {
-        while (true) {
-          const {value, done} = await reader.read();
-          if (done) break;
-          if (value) appendStderr(decoder.decode(value, {stream: true}));
-        }
-      } catch {
-        // Ignore stream close errors.
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        appendStderr(decoder.decode(value, {stream: true}));
       }
-    })();
-  }
+    } catch {
+      // Ignore stream close errors.
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  const waitForExit = async () => {
+    await exited;
+    // A descendant may still have inherited stderr. Stop reading after our child is reaped.
+    await reader.cancel().catch(() => {});
+    await drainedStderr;
+  };
 
+  let disconnected = false;
   const transport: RemoteClientTransport = {
     send(message: RemoteClientMessage) {
       child.send(message);
@@ -303,8 +354,11 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
       return () => exitListeners.delete(listener);
     },
     close() {
+      if (disconnected) return;
+      disconnected = true;
       messageListeners.clear();
       exitListeners.clear();
+      child.disconnect();
     },
   };
 
@@ -315,14 +369,28 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
       immutableSnapshotReads: true,
     });
   } catch (error) {
-    try {
-      child.kill();
-    } catch {
-      // Child already exited.
-    }
+    killBackend();
+    transport.close();
+    await waitForExit();
     throw error;
+  } finally {
+    options.signal?.removeEventListener('abort', killBackend);
   }
 
+  let closing: Promise<void> | undefined;
+  const close = async (timeoutMs: number) => {
+    const timer = setTimeout(killBackend, timeoutMs);
+    try {
+      await client.shutdown(timeoutMs);
+    } finally {
+      try {
+        transport.close();
+        await waitForExit();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
   return {
     client,
     pid: child.pid,
@@ -330,28 +398,8 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     kill(signal) {
       child.kill(signal);
     },
-    async close(timeoutMs = 5_000) {
-      await client.shutdown(timeoutMs);
-      if (!exitedEvent) {
-        await Promise.race([
-          exited,
-          new Promise<void>(resolveTimeout => {
-            setTimeout(
-              () => {
-                if (!exitedEvent) {
-                  try {
-                    child.kill('SIGTERM');
-                  } catch {
-                    // Already exited.
-                  }
-                }
-                resolveTimeout();
-              },
-              Math.min(timeoutMs, 2_000),
-            );
-          }),
-        ]);
-      }
+    close(timeoutMs = 5_000) {
+      return (closing ??= close(timeoutMs));
     },
   };
 }

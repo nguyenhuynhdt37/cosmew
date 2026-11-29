@@ -94,10 +94,10 @@ không chạy lệnh ban đầu hay xin quyền workspace. `COSMEW_BACKEND_PROCE
 backend tại chỗ. Xem [bảng test](../delivery/tui-v4/e2-test-map.md) và
 [ghi nhận E2](../delivery/tui-v4/native-renderer.md#e2--chỉ-còn-solid--opentui-2026-11-29).
 
-Entry TTY khởi động backend song song với renderer; minimal loading frame không
-có client/permission authority, shell đầy đủ chỉ mount sau snapshot. Child vào
-backend host trực tiếp, không nạp compiler/UI hay CLI administration. IPC v1 và
-public SDK/agent-events contract không đổi; không có migration persistence.
+Entry TTY ở E2 khởi động backend song song với renderer và hiển thị loading
+frame trước snapshot. Xem phần bàn giao terminal bên dưới về thay đổi hiện tại.
+Child vào backend host trực tiếp, không nạp compiler/UI hay CLI administration.
+E2 giữ IPC v1 và public SDK/agent-events contract.
 Phép đo startup tại fixture và giới hạn host được ghi trong delivery notes.
 
 ## Phase P — Giữ cây native khi stream/cuộn (2026-11-29)
@@ -143,3 +143,18 @@ OpenTUI 0.9.9 có sticky scene scroll nhưng không có API generic scroll-regio
 đồng bộ với comparison buffer. Xem [evidence/giới hạn upstream](../delivery/tui-v4/phase-p2-scroll-output.md).
 Không coi cell-buffer tests là bằng chứng đạt CPU ≤5%; coordinator chạy lại host
 profile và host tests. Các số đo trước/sau ở [Phase P2](../delivery/tui-v4/native-renderer.md#phase-p2--giảm-công-việc-theo-delta-2026-11-29).
+
+## Startup failures and terminal handoff (2026-11-29)
+
+IPC v3 adds a versioned `startup-error` handshake response. The backend host
+uses the RPC error serializer for failures before host initialization or while
+building the first snapshot. The parent retains the Cosmew error code, message
+and retry metadata. A backend that exits without an IPC response still produces
+a transport error. The public agent-events version and SQLite schema are unchanged.
+
+The interactive entry waits for the backend snapshot and requested account and
+model selections before probing the terminal. On exit, OpenTUI 0.9.9 restores
+its alternate-screen and kitty keyboard stacks. Cosmew resets shared terminal
+modes and drains stdin for 125 ms in raw mode before handing cooked input back
+to the shell. This also covers normal exit, handled signals and a backend crash.
+The startup diagnostic starts on a fresh line after terminal restoration.

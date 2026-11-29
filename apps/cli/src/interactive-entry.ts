@@ -1,5 +1,8 @@
 import {resolve} from 'node:path';
+import {CosmewError} from '@cosmew/contracts';
 import {spawnBackendProcess, type BackendProcessHandle} from './backend-host';
+
+const FAILED_STARTUP_SHUTDOWN_MS = 500;
 
 export interface BackendTuiOptions {
   permissionArgs?: readonly string[];
@@ -13,18 +16,18 @@ export interface BackendTuiOptions {
 export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}): Promise<void> {
   const controller = new AbortController();
   let connected: BackendProcessHandle | undefined;
-  // Spawn before importing the renderer/compiler. Both processes initialise concurrently.
-  const backend = spawnBackendProcess({
-    workspace: resolve('.'),
-    permissionArgs: options.permissionArgs,
-    connectMcp: true,
-    signal: controller.signal,
-  }).then(handle => {
-    connected = handle;
-    return handle;
-  });
-  const ready = backend.then(async handle => {
-    const {client} = handle;
+  let failed = true;
+  const onSignal = () => controller.abort();
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    connected = await spawnBackendProcess({
+      workspace: resolve('.'),
+      permissionArgs: options.permissionArgs,
+      connectMcp: true,
+      signal: controller.signal,
+    });
+    const {client} = connected;
     if (options.account) await client.call('useAccount', options.account);
     if (options.model) await client.call('selectModel', options.model);
     let initialCommand = options.initialCommand;
@@ -32,25 +35,18 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
       const latest = client.listSessions()[0];
       if (latest) initialCommand = `/resume ${latest.id}`;
     }
-    return {client, initialCommand};
-  });
-  // Hold failures until the renderer is loaded, without an unhandled rejection.
-  void ready.catch(() => {});
-  const onSignal = () => {
-    if (connected) void connected.close();
-    else controller.abort();
-  };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
-  try {
-    await import('../../tui/src/solid/plugin');
+    if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     const {runPendingSolidTui} = await import('@cosmew/tui');
-    await runPendingSolidTui(ready);
+    await runPendingSolidTui(Promise.resolve({client, initialCommand, signal: controller.signal}));
+    failed = false;
+  } catch (error) {
+    throw controller.signal.aborted ? new CosmewError('CANCELLED') : error;
   } finally {
-    if (!connected) controller.abort();
-    process.removeListener('SIGINT', onSignal);
-    process.removeListener('SIGTERM', onSignal);
-    const handle = await backend.catch(() => undefined);
-    await handle?.close();
+    try {
+      await connected?.close(failed ? FAILED_STARTUP_SHUTDOWN_MS : undefined);
+    } finally {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+    }
   }
 }

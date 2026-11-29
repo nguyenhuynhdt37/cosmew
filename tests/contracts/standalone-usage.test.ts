@@ -178,9 +178,9 @@ test('schema 11 migrates billing additively and future schemas fail closed', () 
     expect(migrated.get(id)?.additionalUsage).toBeUndefined();
     migrated.addUsage(id, billed);
     expect(migrated.get(id)?.additionalUsage?.inputTokens).toBe(1000);
-    db.exec('PRAGMA user_version=14;');
+    db.exec('PRAGMA user_version=16;');
     expect(() => openPrivateDatabase(root)).toThrow();
-    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 14});
+    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});

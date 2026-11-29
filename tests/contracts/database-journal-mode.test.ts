@@ -63,5 +63,11 @@ test('a schema newer than every known additive version is still refused', () => 
   const raw = new Database(join(root, 'provider-auth.sqlite'));
   raw.exec('PRAGMA user_version=16;');
   raw.close();
-  expect(() => openPrivateDatabase(root)).toThrow();
+  expect(() => openPrivateDatabase(root)).toThrow('Database user_version 16 exceeds the supported maximum of 15.');
+  const unchanged = new Database(join(root, 'provider-auth.sqlite'), {readonly: true});
+  try {
+    expect(unchanged.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+  } finally {
+    unchanged.close();
+  }
 });

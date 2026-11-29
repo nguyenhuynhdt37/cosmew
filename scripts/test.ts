@@ -10,7 +10,11 @@ export const testTiers = {
     'tests/end-to-end/headless-exec.test.ts',
     'tests/end-to-end/lsp.test.ts',
   ],
-  pty: ['tests/end-to-end/tui-ink-pty.test.ts', 'tests/end-to-end/tui-native-synthetic-pty.test.ts'],
+  pty: [
+    'tests/end-to-end/tui-ink-pty.test.ts',
+    'tests/end-to-end/tui-native-synthetic-pty.test.ts',
+    'tests/end-to-end/tui-startup-failure.test.ts',
+  ],
   live: ['tests/end-to-end/subagent-live-provider.test.ts'],
 } as const;
 

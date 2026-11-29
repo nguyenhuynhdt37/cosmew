@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {CosmewError, ProviderBillingError} from '@cosmew/contracts';
 import {
   COSMEW_CLIENT_SURFACE,
+  CosmewIpcHost,
   FutrynClient,
   McpManagementError,
   REMOTE_IPC_PROTOCOL_VERSION,
@@ -217,5 +218,47 @@ describe('Remote SDK surface classification & wire protocol', () => {
     }
     expect(caught).toBeInstanceOf(RemoteBackendError);
     expect((caught as RemoteBackendError).remoteCode).toBe('PROTOCOL_MISMATCH');
+  });
+
+  test('a failure while building the initial snapshot preserves the typed error and retry guidance', async () => {
+    const error = new CosmewError('STORAGE', true, 250);
+    error.message = 'State is temporarily locked.';
+    const client = {
+      workspace() {
+        throw error;
+      },
+    } as unknown as FutrynClient;
+    const requests = new Set<(message: RemoteClientMessage) => void>();
+    const replies = new Set<(message: RemoteBackendMessage) => void>();
+    const host = new CosmewIpcHost(client, {
+      send: message => replies.forEach(listener => listener(message)),
+      onMessage(listener) {
+        requests.add(listener);
+        return () => requests.delete(listener);
+      },
+    });
+    try {
+      await expect(
+        RemoteCosmewClient.connect(
+          {
+            send: message => requests.forEach(listener => listener(message)),
+            onMessage(listener) {
+              replies.add(listener);
+              return () => replies.delete(listener);
+            },
+            onExit: () => () => {},
+            close: () => replies.clear(),
+          },
+          {handshakeTimeoutMs: 250},
+        ),
+      ).rejects.toMatchObject({
+        code: 'STORAGE',
+        message: 'State is temporarily locked.',
+        retryable: true,
+        retryAfterMs: 250,
+      });
+    } finally {
+      await host.dispose();
+    }
   });
 });

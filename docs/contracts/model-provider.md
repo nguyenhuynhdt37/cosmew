@@ -69,6 +69,13 @@ Optional maxEstimatedCostUSD is an explicit estimate guard: missing prices or an
 
 Contract 1.2 ([ADR 0008](../adr/0008-subscription-runtime-auth.md)) adds optional runtime/family provider metadata, runtime credential references, automatic/polling auth and method target/advanced metadata. Existing schema-1 rows remain unchanged. New runtime refs must match their provider runtime and cannot resolve through API-key credential access. All current consumers migrate together; older readers reject unfamiliar runtime data.
 
+## Reserved account metadata (contract 1.74)
+
+`Account.verifiedModels` is optional and accepts up to 200 entries validated as model IDs.
+Settings reads and updates preserve the list, including its order and duplicates. The field is
+reserved for compatibility with already-written settings and has no runtime behavior.
+[ADR 0133](../adr/0133-settings-compatibility-and-fatal-startup.md)
+
 ## Contract 1.3: telemetry, reasoning and account continuation
 
 [ADR 0009](../adr/0009-command-telemetry-and-account-continuation.md) versions the additive request effort/model-effort metadata, optional reasoning preferences, reasoning-summary/usage/context stream events and validated turn receipts. All CLI/core/SDK/TUI/model/security/persistence consumers migrate together. Consumers must distinguish progress/reasoning events from answer text, and usage observations from terminal completion. `costEstimated`, pricing source/time, optional cache/reasoning subsets, premium-request units and account quota snapshots retain their meanings through persistence and UI. Unknown values are nullable, not zero.

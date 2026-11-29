@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.73' as const;
+export const CONTRACT_VERSION = '1.74' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -228,6 +228,7 @@ export const accountSchema = z.strictObject({
   validatedAt: z.string().datetime().nullable(),
   defaultModel: modelIdSchema.optional(),
   authGeneration: z.number().int().positive().optional(),
+  verifiedModels: z.array(modelIdSchema).max(200).optional(),
 });
 export type Account = z.infer<typeof accountSchema>;
 const capability = z.enum(['supported', 'unsupported', 'unknown']);

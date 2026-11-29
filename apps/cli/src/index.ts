@@ -22,9 +22,7 @@ try {
     }
   }
 } catch (error) {
-  const {FutrynError} = await import('@cosmew/contracts');
-  const safe = error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT');
-  process.stderr.write(JSON.stringify(safe) + '\n');
-  process.exitCode = safe.code === 'CANCELLED' ? 130 : 1;
+  const {reportCliFailure} = await import('./startup-error');
+  await reportCliFailure(error);
 }
 export {};

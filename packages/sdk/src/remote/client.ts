@@ -217,6 +217,7 @@ export class RemoteCosmewClient implements CosmewClient {
     const timeoutMs = options.handshakeTimeoutMs ?? 15_000;
     return new Promise<RemoteCosmewClient>((resolve, reject) => {
       let settled = false;
+      let unsubExit = () => {};
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
@@ -235,7 +236,7 @@ export class RemoteCosmewClient implements CosmewClient {
       }, timeoutMs);
 
       const unsubMsg = transport.onMessage(message => {
-        if (message.type === 'hello-ack') {
+        if (message.type === 'hello-ack' || message.type === 'startup-error') {
           if (message.protocolVersion !== REMOTE_IPC_PROTOCOL_VERSION) {
             finish(() => {
               client.disposeLocal();
@@ -245,6 +246,13 @@ export class RemoteCosmewClient implements CosmewClient {
                   `IPC protocol version mismatch: expected ${REMOTE_IPC_PROTOCOL_VERSION}, got ${message.protocolVersion}.`,
                 ),
               );
+            });
+            return;
+          }
+          if (message.type === 'startup-error') {
+            finish(() => {
+              client.disposeLocal();
+              reject(deserializeError(message.error));
             });
             return;
           }
@@ -259,8 +267,9 @@ export class RemoteCosmewClient implements CosmewClient {
         }
       });
 
-      const unsubExit = transport.onExit(event => {
+      const detachExit = transport.onExit(event => {
         finish(() => {
+          client.disposeLocal();
           reject(
             new RemoteBackendError(
               'BACKEND_EXITED',
@@ -271,6 +280,11 @@ export class RemoteCosmewClient implements CosmewClient {
           );
         });
       });
+      if (settled) {
+        detachExit();
+        return;
+      }
+      unsubExit = detachExit;
 
       try {
         transport.send({type: 'hello', protocolVersion: REMOTE_IPC_PROTOCOL_VERSION});
@@ -417,6 +431,7 @@ export class RemoteCosmewClient implements CosmewClient {
     switch (message.type) {
       case 'hello-ack':
       case 'hello-error':
+      case 'startup-error':
         return;
       case 'shutdown-ack': {
         this.shutdownWaiter?.();

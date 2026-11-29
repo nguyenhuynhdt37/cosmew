@@ -373,16 +373,25 @@ export class CosmewIpcHost {
           });
           return;
         }
-        if (!this.handshakeDone) {
-          this.handshakeDone = true;
-          this.attachClientSubscriptions();
+        try {
+          const state = encodeWireValue(buildRemoteSnapshot(this.client));
+          if (!this.handshakeDone) {
+            this.attachClientSubscriptions();
+            this.handshakeDone = true;
+          }
+          this.send({
+            type: 'hello-ack',
+            protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
+            revision: ++this.revision,
+            state,
+          });
+        } catch (error) {
+          this.send({
+            type: 'startup-error',
+            protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
+            error: serializeError(error instanceof CosmewError ? error : new CosmewError('INVALID_INPUT')),
+          });
         }
-        this.send({
-          type: 'hello-ack',
-          protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
-          revision: ++this.revision,
-          state: encodeWireValue(buildRemoteSnapshot(this.client)),
-        });
         return;
       }
       case 'set-ui-handlers': {

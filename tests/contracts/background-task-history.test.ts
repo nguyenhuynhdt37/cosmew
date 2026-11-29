@@ -204,7 +204,7 @@ test('schema 10 migrates additively, preserves conversations, and future schema 
   expect(h.db.query('PRAGMA user_version').get()).toEqual({user_version: 13});
   expect(new SqliteConversations(h.db).get(h.owner)?.messages[0]?.content).toBe('retained');
   new SqliteBackgroundTaskHistory(h.db, redact).save(h.owner, task('migrated', 'done'));
-  h.db.exec('PRAGMA user_version=14;');
+  h.db.exec('PRAGMA user_version=16;');
   expect(() => openPrivateDatabase(h.root)).toThrow();
 });
 

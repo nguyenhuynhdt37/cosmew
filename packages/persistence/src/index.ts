@@ -39,6 +39,42 @@ export {
 export {SqliteConversations} from './session-store';
 export {ToolAuditStore, type ToolAuditEntry} from './tool-audit';
 
+function invalidStoredSettings(path: readonly PropertyKey[]): FutrynError {
+  const location = path
+    .reduce<string>((location, key) => {
+      if (location.length >= 256) return location;
+      if (typeof key === 'number') return `${location}[${key}]`;
+      const name = String(key).slice(0, 256);
+      if (/^[a-zA-Z_$][\w$]*$/.test(name)) return `${location}.${name}`;
+      const quoted = JSON.stringify(name).replace(
+        /[^ -~]/g,
+        character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+      );
+      return `${location}[${quoted}]`;
+    }, '$')
+    .slice(0, 256);
+  const error = new FutrynError('STORAGE');
+  error.message = `Stored settings could not be validated at ${location}.`;
+  return error;
+}
+
+function parseStoredSettings(row: {data: string} | null): Settings {
+  if (!row) return emptySettings();
+  let data: unknown;
+  try {
+    data = JSON.parse(row.data);
+  } catch {
+    throw invalidStoredSettings([]);
+  }
+  const result = settingsSchema.safeParse(data);
+  if (result.success) return result.data;
+  // Zod reports unknown keys on the containing object. Include only the first key.
+  const issue = result.error.issues[0]!;
+  const path = [...issue.path];
+  if (issue.code === 'unrecognized_keys' && issue.keys[0] !== undefined) path.push(issue.keys[0]);
+  throw invalidStoredSettings(path);
+}
+
 export class SqliteSettings implements SettingsStore {
   private cached?: {version: string; value: Settings};
   private readonly revision?: Statement<{revision: number}, []>;
@@ -63,10 +99,11 @@ export class SqliteSettings implements SettingsStore {
       const version = this.cacheKey();
       if (this.cached && this.cached.version === version) return this.cached.value;
       const row = this.db.query('SELECT data FROM settings WHERE id=1').get() as {data: string} | null;
-      const parsed = settingsSchema.parse(row ? JSON.parse(row.data) : emptySettings());
+      const parsed = parseStoredSettings(row);
       this.cached = {version, value: parsed};
       return parsed;
-    } catch {
+    } catch (error) {
+      if (error instanceof FutrynError) throw error;
       throw new FutrynError('STORAGE');
     }
   }
@@ -76,7 +113,7 @@ export class SqliteSettings implements SettingsStore {
       this.db
         .transaction(() => {
           const row = this.db.query('SELECT data FROM settings WHERE id=1').get() as {data: string} | null;
-          const settings = settingsSchema.parse(row ? JSON.parse(row.data) : emptySettings());
+          const settings = parseStoredSettings(row);
           change(settings);
           validated = settingsSchema.parse(settings);
           this.db

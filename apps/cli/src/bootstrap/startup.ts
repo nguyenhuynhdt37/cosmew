@@ -264,6 +264,14 @@ export function startup(
   process.umask(0o077);
   const db = openPrivateDatabase(directory);
   const settings = new SqliteSettings(db);
+  try {
+    settings.update(state => {
+      state.chatgptHostID ??= crypto.randomUUID();
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   const appearanceStore = new FileAppearanceStore({
     stateDirectory: directory,
     importLegacy: () => importLegacyAppearance(settings),
@@ -321,9 +329,6 @@ export function startup(
   const outputArchive = new SqliteToolOutputArchive(db);
   const customThemes = new FileCustomThemeStore(directory);
   const oauth = new OpenRouterPKCE(redactor, services.fetch);
-  settings.update(state => {
-    state.chatgptHostID ??= crypto.randomUUID();
-  });
   const chatgpt = new ChatGPTOAuth(redactor, {
     fetch: services.fetch,
     hostID: `urn:uuid:${settings.read().chatgptHostID!}`,

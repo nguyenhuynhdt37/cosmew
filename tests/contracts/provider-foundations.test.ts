@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {Database} from 'bun:sqlite';
 import {mkdtempSync, rmSync, chmodSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -28,6 +29,69 @@ const provider = providerSchema.parse({
   catalog: 'openai',
   metadataVersion: 1,
 });
+
+const storedAccount = {
+  id: '550e8400-e29b-41d4-a716-446655440000',
+  providerId: provider.id,
+  alias: 'Local',
+  credential: {kind: 'none'},
+  status: 'valid',
+  validatedAt: null,
+};
+
+test('settings round-trip reserved verifiedModels through an unrelated update', () => {
+  using db = new Database(':memory:');
+  db.exec('CREATE TABLE settings (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  const verifiedModels = ['owner/model-b', 'owner/model-a', 'owner/model-b'];
+  const field = JSON.stringify({verifiedModels}).slice(1, -1);
+  db.query('INSERT INTO settings VALUES (1, ?)').run(
+    JSON.stringify({...emptySettings(), providers: [provider], accounts: [{...storedAccount, verifiedModels}]}),
+  );
+  const settings = new SqliteSettings(db);
+  expect(settings.read().accounts[0]?.verifiedModels).toEqual(verifiedModels);
+  settings.update(state => {
+    state.activeAccountId = storedAccount.id;
+  });
+  const row = db.query<{data: string}, []>('SELECT data FROM settings WHERE id=1').get();
+  expect(row?.data).toContain(field);
+  expect(new SqliteSettings(db).read()).toMatchObject({
+    activeAccountId: storedAccount.id,
+    accounts: [{verifiedModels}],
+  });
+});
+
+test.each([
+  [
+    'unknown account key',
+    {futureSetting: 'private-value', secondUnknown: 'private-value'},
+    '$.accounts[0].futureSetting',
+  ],
+  ['invalid model ID', {verifiedModels: ['private value']}, '$.accounts[0].verifiedModels[0]'],
+])('settings report the first offending path for %s without values', (_label, fields, path) => {
+  using db = new Database(':memory:');
+  db.exec('CREATE TABLE settings (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  const data = JSON.stringify({...emptySettings(), providers: [provider], accounts: [{...storedAccount, ...fields}]});
+  db.query('INSERT INTO settings VALUES (1, ?)').run(data);
+  const settings = new SqliteSettings(db);
+  const change = () => {
+    throw new Error('The change callback must not run');
+  };
+  const message = `Stored settings could not be validated at ${path}.`;
+  for (const operation of [() => settings.read(), () => settings.update(change)]) {
+    expect(operation).toThrow(expect.objectContaining({code: 'STORAGE', message}));
+  }
+  expect(db.query('SELECT data FROM settings WHERE id=1').get()).toEqual({data});
+});
+
+test('malformed stored JSON reports the settings root without parser text', () => {
+  using db = new Database(':memory:');
+  db.exec('CREATE TABLE settings (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  db.query('INSERT INTO settings VALUES (1, ?)').run('{"accounts": private-value}');
+  expect(() => new SqliteSettings(db).read()).toThrow(
+    expect.objectContaining({code: 'STORAGE', message: 'Stored settings could not be validated at $.'}),
+  );
+});
+
 test('network policy binds account, requires auth and rejects URL credential/query/remote HTTP', () => {
   for (const url of [
     'http://example.com/v1',

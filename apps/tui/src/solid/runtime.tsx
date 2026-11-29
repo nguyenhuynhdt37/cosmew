@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createCliRenderer, type CliRenderer} from '@opentui/core';
 import {render, type JSX} from '@opentui/solid';
-import {createSignal, Show} from 'solid-js';
 import {createTestRenderer} from '@opentui/core/testing';
 import {frameOutputStream, observeViewportShifts, routeExternalOutput} from './output/frame-output';
 import {callClient, isRemoteClient} from '../client-call';
@@ -10,6 +9,7 @@ import {createExternalEditor} from './editor';
 import type {FutrynTuiOptions} from '../types';
 import {ThemeEngine} from '../theme/theme';
 import {queryTerminalBackground} from '../theme/terminal-background';
+import {deferCookedMode, restoreTerminal, type TerminalInput} from '../input/terminal-exit';
 import {keybindingsPath, keybindingsLogPath, watchKeybindings} from '../core/hooks/keymap/user-config';
 import {keymapStore} from '../core/hooks/keymap/store';
 import {Box} from './ui/primitives';
@@ -17,32 +17,32 @@ import {TextLine, wrapText} from './ui/text-line';
 import {notifySelectionCopied} from './selection-copy';
 import {copyToClipboard} from '../clipboard';
 import type {Selection} from '@opentui/core';
-import {BYPASS_PERMISSIONS_WARNING, FutrynError} from '@cosmew/contracts';
+import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
 import type {SolidAppSlots} from './shell';
 
 export interface SolidRuntimeOptions extends FutrynTuiOptions {
   initialCommand?: string;
-  stdin?: NodeJS.ReadableStream & {isTTY?: boolean};
+  stdin?: TerminalInput;
+  signal?: AbortSignal;
   stdout?: NodeJS.WritableStream & {isTTY?: boolean; columns?: number};
   stderr?: NodeJS.WritableStream;
   slots?: SolidAppSlots;
 }
 
-/** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 interface PreparedRuntime {
   renderer: CliRenderer;
-  wrappedOutput?: boolean;
   mount(tree: () => JSX.Element): void;
 }
+
+/** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 export async function runSolidTui(options: SolidRuntimeOptions, prepared?: PreparedRuntime): Promise<void> {
-  const {SolidApp} = await import('./app');
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const interactive = Boolean(stdin.isTTY && stdout.isTTY);
   const engine = options.themeEngine ?? new ThemeEngine({client: options.client, env: options.env});
-  await callClient(options.client, 'setToolsEnabled', false);
-  await callClient(options.client, 'setUserInputAvailable', false);
-  let renderer: CliRenderer | undefined = prepared?.renderer;
+  let renderer = prepared?.renderer;
+  let stopping = Boolean(options.signal?.aborted);
+  let releaseRawMode = () => {};
   let stopKeybindings = () => {};
   let finishing: Promise<void> | undefined;
   let shellShutdown: (() => Promise<void>) | undefined;
@@ -55,26 +55,33 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let backendFailure: {exitCode: number | null; signalCode: string | null; sessionId?: string} | undefined;
   const shutdown = () => {
     finishing ??= Promise.resolve().then(async () => {
-      await shellShutdown?.();
-      await Promise.allSettled([
-        callClient(options.client, 'setUserInputAvailable', false),
-        callClient(options.client, 'setToolsEnabled', false),
-      ]);
-      renderer?.destroy();
-      await renderer?.closed;
+      try {
+        await shellShutdown?.();
+      } finally {
+        try {
+          await Promise.allSettled([
+            callClient(options.client, 'setUserInputAvailable', false),
+            callClient(options.client, 'setToolsEnabled', false),
+          ]);
+        } finally {
+          renderer?.destroy();
+          await renderer?.closed;
+        }
+      }
     });
     return finishing;
   };
   const stop = () => {
-    void shutdown();
+    stopping = true;
+    if (renderer) void shutdown().catch(() => {});
   };
   const suspend = async (work: () => void | Promise<void>) => {
-    if (!renderer || finishing) return;
+    if (!renderer || stopping) return;
     await renderer.suspend();
     try {
       await work();
     } finally {
-      if (!finishing) await renderer.resume();
+      if (!stopping) await renderer.resume();
     }
   };
   const editDraft = createExternalEditor({suspend});
@@ -85,53 +92,63 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       process.kill(process.pid, 'SIGTSTP');
     });
   };
-  const tree = () => (
-    <SolidApp
-      client={options.client}
-      themeEngine={engine}
-      initialCommand={options.initialCommand}
-      slots={
-        options.slots ??
-        (!interactive
-          ? {
-              status: (
-                <Box flexDirection="column">
-                  <TextLine>Cosmew · Solid + OpenTUI</TextLine>
-                  <TextLine>Non-TTY preview · workspace access and interactive input are disabled.</TextLine>
-                  {options.client.permissionMode() === 'bypassPermissions' ? (
-                    <TextLine>{BYPASS_PERMISSIONS_WARNING}</TextLine>
-                  ) : null}
-                  {options.initialCommand ? (
-                    <TextLine>Initial command skipped: the interactive command requires a TTY.</TextLine>
-                  ) : null}
-                </Box>
-              ),
-            }
-          : undefined)
-      }
-      onExit={stop}
-      writeTranscript={text => {
-        stdout.write(text);
-      }}
-      onEditPlan={text => editDraft(text, true)}
-      suspend={suspend}
-      registerShutdown={shutdown => {
-        shellShutdown = shutdown;
-      }}
-      onSuspend={suspendProcess}
-    />
-  );
+  if (interactive) {
+    process.on('SIGTERM', stop);
+    process.on('SIGINT', stop);
+    options.signal?.addEventListener('abort', stop, {once: true});
+  }
   try {
     if (isRemoteClient(options.client)) {
       const remote = options.client as RemoteCosmewClient;
       stopBackend = remote.onBackendExited(({exitCode, signalCode}) => {
+        if (stopping) return;
         backendFailure = {exitCode, signalCode, sessionId: remote.status().activeSessionId ?? undefined};
         process.exitCode = 1;
         stop();
       });
     }
+    if (stopping) return;
+    const {SolidApp} = await import('./app');
+    await callClient(options.client, 'setToolsEnabled', false);
+    await callClient(options.client, 'setUserInputAvailable', false);
     await engine.initialize();
-    if (backendFailure) return;
+    if (stopping) return;
+    const tree = () => (
+      <SolidApp
+        client={options.client}
+        themeEngine={engine}
+        initialCommand={options.initialCommand}
+        slots={
+          options.slots ??
+          (!interactive
+            ? {
+                status: (
+                  <Box flexDirection="column">
+                    <TextLine>Cosmew · Solid + OpenTUI</TextLine>
+                    <TextLine>Non-TTY preview · workspace access and interactive input are disabled.</TextLine>
+                    {options.client.permissionMode() === 'bypassPermissions' ? (
+                      <TextLine>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+                    ) : null}
+                    {options.initialCommand ? (
+                      <TextLine>Initial command skipped: the interactive command requires a TTY.</TextLine>
+                    ) : null}
+                  </Box>
+                ),
+              }
+            : undefined)
+        }
+        onExit={stop}
+        writeTranscript={text => {
+          stdout.write(text);
+        }}
+        onEditPlan={text => editDraft(text, true)}
+        suspend={suspend}
+        registerShutdown={shutdown => {
+          shellShutdown = shutdown;
+        }}
+        onSuspend={suspendProcess}
+      />
+    );
     if (!interactive) {
       const view = await createTestRenderer({
         width: options.cols ?? stdout.columns ?? 80,
@@ -152,7 +169,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       );
       return;
     }
-    if (!prepared?.renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
+    if (!renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
+    if (stopping) return;
     stopKeybindings = watchKeybindings({path: keybindingsPath(), store: keymapStore, logPath: keybindingsLogPath()});
     if (!renderer && !hostMultiplexer()) output = frameOutputStream(stdout as NodeJS.WriteStream);
     renderer ??= await createCliRenderer({
@@ -168,18 +186,17 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       maxFps: 60,
       consoleMode: 'disabled',
       openConsoleOnError: false,
+      onDestroy: () => {
+        releaseRawMode = deferCookedMode(stdin);
+      },
     });
-    if (finishing) {
-      renderer.destroy();
-      await renderer.closed;
-      return;
-    }
+    if (stopping) return;
     if (output) {
       restoreStdout = routeExternalOutput(stdout as NodeJS.WriteStream, output);
       stopViewport = observeViewportShifts(renderer, output.viewportShifted);
     }
     const owner = renderer;
-    if (output || prepared?.wrappedOutput) stopResize = watchOutputResize(owner, stdout);
+    if (output) stopResize = watchOutputResize(owner, stdout);
     const selected = (selection: Selection) => {
       const text = selection.getSelectedText();
       if (!text) return;
@@ -189,24 +206,30 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     };
     owner.on('selection', selected);
     stopSelection = () => owner.off('selection', selected);
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
     if (prepared) prepared.mount(tree);
     else await render(tree, renderer);
     await renderer.closed;
+  } catch (error) {
+    if (!backendFailure) throw error;
   } finally {
     stopSelection();
     stopResize();
     stopViewport();
     stopBackend();
     stopKeybindings();
-    process.off('SIGTERM', stop);
-    process.off('SIGINT', stop);
     try {
       await shutdown();
     } finally {
       restoreStdout();
       output?.destroy();
+      releaseRawMode();
+      try {
+        if (interactive) await restoreTerminal(stdin, stdout);
+      } finally {
+        process.off('SIGTERM', stop);
+        process.off('SIGINT', stop);
+        options.signal?.removeEventListener('abort', stop);
+      }
     }
     if (backendFailure) {
       const width = Math.max(1, renderer?.width ?? options.cols ?? stdout.columns ?? 80);
@@ -219,112 +242,16 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         ...(resume ? (resume.length <= width ? [resume] : ['cosmew --resume \\', sessionId!]) : []),
         'Diagnostic logs: terminal stderr.',
       ];
-      (options.stderr ?? process.stderr).write(lines.flatMap(line => wrapText(line, width)).join('\n') + '\n');
+      (options.stderr ?? process.stderr).write(
+        (interactive ? '\r\n' : '') + lines.flatMap(line => wrapText(line, width)).join('\n') + '\n',
+      );
     }
-    if (interactive && !backendFailure) {
+    if (interactive && renderer && !backendFailure) {
       const sessionId = options.client.activeSession()?.id;
       if (sessionId) {
         const line = `Resume this session with: cosmew --resume ${sessionId}`;
         stdout.write((engine.colorCapability === 'none' ? line : `\x1b[2m${line}\x1b[22m`) + '\n');
       }
-    }
-  }
-}
-
-/** Mount a minimal native frame while the backend snapshot and full shell load in parallel. */
-export async function runPendingSolidTui(ready: Promise<SolidRuntimeOptions>): Promise<void> {
-  // Attach rejection handlers immediately: backend startup can fail while the native library loads.
-  const outcome = ready.then(
-    options => ({options}),
-    error => ({error}),
-  );
-  const background = queryTerminalBackground({stdin: process.stdin, stdout: process.stdout});
-  const appLoaded = import('./app');
-  void appLoaded.catch(() => {});
-  let rejectCancelled!: (error: Error) => void;
-  const cancelled = new Promise<never>((_resolve, reject) => {
-    rejectCancelled = reject;
-  });
-  void cancelled.catch(() => {});
-  const cancel = () => rejectCancelled(new FutrynError('CANCELLED'));
-  process.once('SIGINT', cancel);
-  process.once('SIGTERM', cancel);
-  let renderer: CliRenderer | undefined;
-  let output: ReturnType<typeof frameOutputStream> | undefined;
-  let stopResize = () => {};
-  let stopViewport = () => {};
-  let restoreStdout = () => {};
-  const pendingKey = (key: {ctrl: boolean; name: string}) => {
-    if (key.ctrl && (key.name === 'c' || key.name === 'd')) cancel();
-  };
-  const stopPending = () => {
-    process.off('SIGINT', cancel);
-    process.off('SIGTERM', cancel);
-    renderer?.keyInput.off('keypress', pendingKey);
-  };
-  try {
-    await Promise.race([background, cancelled]);
-    if (!hostMultiplexer()) output = frameOutputStream(process.stdout);
-    renderer = await createCliRenderer({
-      stdin: process.stdin,
-      stdout: output ?? process.stdout,
-      remote: output ? false : undefined,
-      screenMode: 'alternate-screen',
-      exitOnCtrlC: false,
-      exitSignals: [],
-      targetFps: 60,
-      maxFps: 60,
-      consoleMode: 'disabled',
-      openConsoleOnError: false,
-    });
-    if (output) {
-      restoreStdout = routeExternalOutput(process.stdout, output);
-      stopResize = watchOutputResize(renderer, process.stdout);
-      stopViewport = observeViewportShifts(renderer, output.viewportShifted);
-    }
-    renderer.keyInput.on('keypress', pendingKey);
-    const [tree, setTree] = createSignal<(() => JSX.Element) | undefined>();
-    await render(
-      () => (
-        <Show
-          when={tree()}
-          fallback={
-            <box flexDirection="column">
-              <text>Cosmew</text>
-              <text>Starting workspace…</text>
-            </box>
-          }
-          keyed
-        >
-          {node => node()}
-        </Show>
-      ),
-      renderer,
-    );
-    const result = await Promise.race([outcome, cancelled]);
-    if ('error' in result) throw result.error;
-    await Promise.race([appLoaded, cancelled]);
-    result.options.themeEngine ??= new ThemeEngine({client: result.options.client, env: result.options.env});
-    result.options.themeEngine.applyTerminalBackground(await background);
-    stopPending();
-    stopResize();
-    await runSolidTui(result.options, {
-      renderer,
-      wrappedOutput: Boolean(output),
-      mount: tree => {
-        setTree(() => tree);
-      },
-    });
-  } finally {
-    stopPending();
-    stopResize();
-    stopViewport();
-    renderer?.destroy();
-    try {
-      await renderer?.closed;
-    } finally {
-      restoreStdout();
-      output?.destroy();
     }
   }
 }

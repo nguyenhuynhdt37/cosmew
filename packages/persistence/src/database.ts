@@ -31,7 +31,11 @@ export function openPrivateDatabase(directory: string): Database {
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
     // Schemas 14 (team_tasks) and 15 (three indexes) written by newer builds are additive: this build
     // can use them unchanged. Anything newer is refused, and user_version is never lowered.
-    if (version > MAX_COMPATIBLE_SCHEMA) throw new FutrynError('STORAGE');
+    if (version > MAX_COMPATIBLE_SCHEMA) {
+      const error = new FutrynError('STORAGE');
+      error.message = `Database user_version ${version} exceeds the supported maximum of ${MAX_COMPATIBLE_SCHEMA}.`;
+      throw error;
+    }
     // WAL needs no other connection in rollback-journal mode. An older Cosmew still running on this
     // state keeps one open: stay in the current mode (without waiting for its lock) instead of failing.
     db.exec('PRAGMA busy_timeout=0;');
@@ -173,8 +177,8 @@ export function openPrivateDatabase(directory: string): Database {
     })();
     databasesWithSettingsRevision.add(db);
     return db;
-  } catch {
+  } catch (error) {
     opened?.close();
-    throw new FutrynError('STORAGE');
+    throw error instanceof FutrynError ? error : new FutrynError('STORAGE');
   }
 }

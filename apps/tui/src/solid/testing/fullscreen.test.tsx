@@ -518,11 +518,25 @@ test('a running turn puts the spinner and tip together immediately above the com
   }
 });
 
-test('interactive runtime enters the alternate screen, leaves it before the resume hint and exits on SIGTERM', async () => {
+test('interactive SIGTERM restores the alternate screen and drains late replies before returning to cooked mode', async () => {
   const fixture = dialogFixture({startSession: () => ({id: 'session-1', selection, messages: []})});
   fixture.client.createSession();
   const stdout = new SizedStream(80, 12),
     stdin = new SizedStream(80, 12);
+  const raw: boolean[] = [];
+  stdin.setRawMode = (mode: boolean) => void raw.push(mode);
+  let deliveredInRawMode: boolean | undefined;
+  let drainWasReading: boolean | undefined;
+  const lateReply = Promise.withResolvers<void>();
+  stdout.input = frame => {
+    if (!frame.endsWith('\x1b[?2004l\x1b[0m\x1b[?25h')) return;
+    setTimeout(() => {
+      deliveredInRawMode = raw.at(-1);
+      drainWasReading = stdin.listenerCount('readable') > 0;
+      stdin.write('\x1b[?1004;2$y\x1b[7;1R');
+      lateReply.resolve();
+    }, 20);
+  };
   const run = runSolidTui({
     client: fixture.client,
     stdout: asWrite(stdout),
@@ -536,14 +550,22 @@ test('interactive runtime enters the alternate screen, leaves it before the resu
   });
   await waitFor(() => stdout.frames.join(''), 'RUNTIME_READY');
   await settle();
+  const exitTransitions = raw.length;
   process.emit('SIGTERM');
   await run;
+  await lateReply.promise;
+  expect(deliveredInRawMode).toBe(true);
+  expect(drainWasReading).toBe(true);
+  expect(raw.slice(exitTransitions)).toEqual([true, false]);
+  expect(stdin.read()).toBeNull();
+  expect(stdin.listenerCount('readable')).toBe(0);
   const output = stdout.frames.join('');
   expect(output).toContain('\x1b[?1049h');
   expect(output.lastIndexOf('\x1b[?1049l')).toBeGreaterThan(output.indexOf('\x1b[?1049h'));
   expect(output.lastIndexOf('\x1b[?1049l')).toBeLessThan(
     output.indexOf('Resume this session with: cosmew --resume session-1'),
   );
+  expect(output).not.toMatch(/\$y|7;1R/);
 });
 
 test('non-TTY run stays one frame without terminal control sequences', async () => {

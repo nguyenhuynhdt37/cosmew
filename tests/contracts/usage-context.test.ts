@@ -118,7 +118,8 @@ test('SQLite v1 migration preserves conversations; cancelled/failed usage persis
   }
   const future = directory();
   const invalid = new Database(join(future, 'provider-auth.sqlite'));
-  invalid.exec('PRAGMA user_version=14');
+  // 14 and 15 are known additive schemas this build opens; the first unknown one is 16.
+  invalid.exec('PRAGMA user_version=16');
   invalid.close();
   expect(() => openPrivateDatabase(future)).toThrow();
 });

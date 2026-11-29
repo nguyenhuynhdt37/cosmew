@@ -27,6 +27,7 @@ import {mcpCli, MCP_HELP} from './mcp-cli';
 import {pluginCli, PLUGIN_HELP} from './plugin-cli';
 import {runBackendHost} from './backend-host';
 import {runTuiWithBackendProcess as runRemoteTui} from './interactive-entry';
+import {reportCliFailure} from './startup-error';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
@@ -962,7 +963,7 @@ async function main() {
   const controller = new AbortController();
   const interrupt = () => {
     controller.abort();
-    process.stdin.destroy();
+    if (!(isTuiCommandGroup || isBareTui || isExplicitTui)) process.stdin.destroy();
   };
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
@@ -1316,8 +1317,4 @@ async function main() {
   }
 }
 
-main().catch(e => {
-  const safe = e instanceof FutrynError ? e : new FutrynError('INVALID_INPUT');
-  process.stderr.write(JSON.stringify(safe) + '\n');
-  process.exitCode = safe.code === 'CANCELLED' ? 130 : 1;
-});
+main().catch(reportCliFailure);
