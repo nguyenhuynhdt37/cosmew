@@ -254,8 +254,12 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   listProviders: snap('Reads configured providers from snapshot'),
   listProviderPresets: snap('Reads built-in provider presets from snapshot'),
   addProvider: unsupported('addProvider', 'Adds a provider configuration on backend'),
+  updateProvider: unsupported('updateProvider', 'Updates a provider configuration on backend'),
   validateCustomProvider: unsupportedRead('validateCustomProvider', 'Validates custom provider config on backend'),
   removeProvider: unsupported('removeProvider', 'Removes a provider configuration on backend'),
+  removeCustomProvider: rpc('Removes a custom provider and its connected accounts on backend', true),
+  fetchCustomModels: rpc('Fetches non-billable GET {base}/models for a custom provider on backend', true),
+  recentModels: snap('Reads recently selected account+model pairs from snapshot'),
   quickConnectProvider: rpc(
     'Probes and connects a gateway provider on backend (supports chooseModel reverse-RPC)',
     true,

@@ -20,25 +20,26 @@ flowchart LR
 
 Runtime arrows to injected implementations do not add compile-time package dependencies. Adapters never receive privileged tool callbacks. Model tool arguments are validated data only. Unknown tools/capabilities are denied; core does not dispatch any tools. Text chat is explicitly selected by the user even when metadata is unknown.
 
-## Quick gateway login
+## Sign in and select a model
 
-In `/login`, choose **Custom provider**, enter the base URL and hidden API key,
-then choose a model. The picker shows the context window and output limit
-advertised by the gateway. A pasted URL, key and model ID can skip the picker.
-If the catalog is unavailable, enter the model ID from the gateway. For the
-shell, run `cosmew login <base-url>` and enter the key at the hidden prompt.
-Scripts can use `--key-stdin` and `--model <id>`.
+Type `/login` or `/connect` to search providers. Popular providers appear first, and a `✓` marks providers with an active connection. Choose API key, an environment variable name, or browser sign-in where supported. The key field accepts terminal paste, Cmd+V, Ctrl+V, and Ctrl+Shift+V. Cosmew trims the pasted key before saving it in the OS keyring. Esc returns to the previous step. Sign-in uses available non-billable checks and shows the result in the dialog.
 
-Cosmew checks streaming for the selected model before saving the account.
-`/context` uses the selected model's exact advertised limits when available.
-Unknown limits use the conservative runtime fallback. See [ADR 0115](../adr/0115-gateway-model-selection.md).
+`/model` searches recent selections, connected accounts, and models available after sign-in. Choose a dimmed entry to connect its provider. When changing accounts with a conversation open, confirm whether to start fresh or continue with committed history. Use `Ctrl+R` to refresh the highlighted account's catalog, `Ctrl+A` to add a manual model ID, and `Ctrl+E` or `/effort` to set reasoning effort.
+
+### Custom endpoints
+
+Choose **Custom provider (OpenAI-compatible)** in `/login`. Enter a display name, slug, base URL, and protocol (OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages). Choose a keyring API key, environment variable name, or no authentication. Select an ID from the non-billable `GET {base}/models` result, save the fetched list, or enter comma-separated IDs. Manual IDs defer verification. Remote bases require HTTPS. HTTP is allowed on `localhost`, `127.0.0.1`, and `[::1]`. URL credentials, queries, fragments, and discovery redirects are rejected.
+
+The provider is visible immediately in `/model` and stored in the user-level `~/.cosmew/config.toml` as `[model_providers.<id>]`. From `/login`, select its row to edit the configuration or remove it and its local credentials. Sign out of saved accounts before changing the base URL so their credentials stay bound to the original destination. [ADR 0135](../adr/0135-opencode-style-login-and-model-picker.md)
+
+The separate `cosmew login <base-url>` command still supports the hidden key prompt, `--key-stdin`, and `--model <id>`. Its generation check may incur charges. [ADR 0115](../adr/0115-gateway-model-selection.md)
 
 ## Configure and connect
 
 Use `bun run cosmew` as the local command prefix below; `cosmew` is also the workspace CLI bin when Bun's bin directory is on PATH. `bun run cosmew --help` lists all options.
 
 - `providers list` shows configured entries and available presets separately. Presets: OpenAI Responses, Anthropic Messages, Gemini, OpenRouter Chat and Ollama Chat.
-- `providers add <id>` accepts `--url`, `--protocol`, `--catalog`, `--auth`, `--name`, `--timeout-ms`. Adding a provider never claims connection success. To change an endpoint, remove its accounts then remove/recreate the provider; in-flight bindings never silently change.
+- `providers add <id>` accepts `--url`, `--protocol`, `--catalog`, `--auth`, `--name`, `--timeout-ms`. Adding a provider never claims connection success. Use `/login` to edit a custom endpoint in the TUI.
 - `auth login --provider <id> --alias <alias>` reads a hidden API key into OS keyring, then validates the account. Interactive provider/alias prompts are available if options are omitted. `--method none` is explicit for local/public services. `--method env --env VARIABLE_NAME` keeps only the reference. `--key-stdin` stores a secret-manager pipe in keyring; do not pipe keys into chat.
 - `auth login --account <existing-id-or-alias> --env VARIABLE_NAME` or hidden key input reauthenticates the stable identity. It fences old authorization and deletes old keyring credentials first. If rotation fails, the identity stays safely logged out/unvalidated and can be retried.
 - `providers test --account <alias>` verifies current discovery. `--generate` verifies a small generation and may incur provider costs. Manual-only gateways require a model and validate generation during login.
@@ -119,7 +120,7 @@ Logout deletes the local keyring entry and clears selections, project references
 
 ## Provider Connect TUI and canonical commands
 
-[Current usage and complete command audit](../delivery/provider-connect-acceptance.md) supersede the older line-wizard-only instructions above. Use `bun run cosmew`, `/login`, `/model`, then chat. The TUI includes all account lifecycle actions, custom endpoint discovery/manual configuration, explicit cancellation/rollback and OS-keyring/environment/no-auth flows. OpenRouter's official headless OAuth PKCE is available in the TUI and guided line wizard; no third-party subscription entitlement is implied. Shared validation probes OpenRouter `/key` before discovery. `/status` reports historical validation; `/doctor` checks live. Unsupported MCP/plugin/compaction/policy-editing/shell capabilities are diagnosed. No auth plugin host is enabled.
+[ADR 0135](../adr/0135-opencode-style-login-and-model-picker.md) records the current TUI flow. [Provider connect acceptance](../delivery/provider-connect-acceptance.md) records the earlier command audit. Use `bun run cosmew`, `/login`, `/model`, then chat. The TUI includes all account lifecycle actions, custom endpoint discovery/manual configuration, explicit cancellation/rollback and OS-keyring/environment/no-auth flows. OpenRouter's official headless OAuth PKCE is available in the TUI and guided line wizard; no third-party subscription entitlement is implied. Shared validation probes OpenRouter `/key` before discovery. `/status` reports historical validation; `/doctor` checks live. Unsupported MCP/plugin/compaction/policy-editing/shell capabilities are diagnosed. No auth plugin host is enabled.
 
 
 Current subscription and reduced login steps: [usage/evidence](../delivery/subscription-auth.md). Account names are generated, not required input. Saved-account login reuses valid credentials without an extra confirmation. Vendor rows group API and subscription methods.

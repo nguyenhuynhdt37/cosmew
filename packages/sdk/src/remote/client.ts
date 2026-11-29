@@ -84,6 +84,7 @@ import type {
   ConnectAccountInput,
   CosmewClient,
   EditorMode,
+  FetchCustomModelsInput,
   FutrynClient,
   ImageAttachmentInput,
   ImageAttachmentView,
@@ -873,6 +874,9 @@ export class RemoteCosmewClient implements CosmewClient {
   listAccounts(): Account[] {
     return this.snapshotValue(this.snapshot.accounts);
   }
+  recentModels(): Selection[] {
+    return this.snapshotValue(this.snapshot.recentModels ?? []);
+  }
   cachedModels(accountId?: string): ModelInfo[] {
     const list = accountId ? (this.snapshot.cachedModelsByAccount[accountId] ?? []) : this.snapshot.defaultCachedModels;
     return this.snapshotValue(list);
@@ -1089,6 +1093,12 @@ export class RemoteCosmewClient implements CosmewClient {
   }
   quickConnectProvider(input: QuickConnectProviderInput, signal?: AbortSignal): Promise<QuickConnectProviderResult> {
     return this.invokeRpc('quickConnectProvider', [input, signal]) as Promise<QuickConnectProviderResult>;
+  }
+  removeCustomProvider(id: string): Promise<void> {
+    return this.invokeRpc('removeCustomProvider', [id]) as Promise<void>;
+  }
+  fetchCustomModels(input: FetchCustomModelsInput, signal?: AbortSignal): Promise<ModelInfo[]> {
+    return this.invokeRpc('fetchCustomModels', [input, signal]) as Promise<ModelInfo[]>;
   }
   connectAccount(input: ConnectAccountInput, signal?: AbortSignal): Promise<Account> {
     return this.invokeRpc('connectAccount', [input, signal]) as Promise<Account>;
@@ -1330,6 +1340,9 @@ export class RemoteCosmewClient implements CosmewClient {
   }
   addProvider(_provider: Provider): Provider {
     this.unsupported('addProvider');
+  }
+  updateProvider(_previousId: string, _provider: Provider): Provider {
+    this.unsupported('updateProvider');
   }
   validateCustomProvider(_provider: Provider): string | null {
     this.unsupported('validateCustomProvider');

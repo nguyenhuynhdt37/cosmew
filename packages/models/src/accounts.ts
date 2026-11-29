@@ -196,6 +196,9 @@ export class AccountManager {
       s.catalogs = s.catalogs.filter(c => c.accountId !== a.id);
       for (const [path, selected] of Object.entries(s.projects))
         if (selected.accountId === a.id) delete s.projects[path];
+      if (s.recentModels?.length) {
+        s.recentModels = s.recentModels.filter(item => item.accountId !== a.id);
+      }
     });
     this.invalidate();
     await this.vault.delete(a.credential);

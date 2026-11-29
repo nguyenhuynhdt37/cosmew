@@ -46,7 +46,7 @@ test('a rejected remote verification keeps its draft and renders only a safe dia
     await view.press('keep draft');
     await view.press('\r');
     expect(view.frame()).toContain('Could not verify the account connection');
-    expect(view.frame()).toContain('Connect · accounts');
+    expect(view.frame()).toContain('Connected accounts');
     expect(view.frame()).not.toContain('private remote response');
     await view.press('\x1b');
     expect(view.frame()).toContain('keep draft');

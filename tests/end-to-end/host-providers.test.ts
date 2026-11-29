@@ -310,51 +310,55 @@ test('cosmew providers add writes the same config.toml a user edits by hand, and
   expect(readFileSync(join(dir, 'config.toml'), 'utf8')).not.toContain('router9');
 });
 
-test('/login custom provider form writes config.toml, validates it, and rejects a token typed as a header', async () => {
-  const {dir, server} = home(() => '');
-  const app = open(dir);
-  const tui = await openSolid(app.createFutrynClient(dir), {width: 110, consent: false});
+test('the /login form saves a custom provider and /model shows its selected model', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-host-dialog-'));
+  cleanup.push(() => rmSync(dir, {recursive: true, force: true}));
+  const baseURL = 'https://gateway.example.test/v1';
+  const app = open(dir, {
+    fetch: (async (url, init) => {
+      expect(String(url)).toBe(`${baseURL}/models`);
+      expect(init?.method).toBe('GET');
+      expect(new Headers(init?.headers).get('authorization')).toBeNull();
+      return Response.json({data: [{id: 'gateway-model'}, {id: 'second-model'}]});
+    }) as typeof fetch,
+  });
+  const tui = await openSolid(app.createFutrynClient(dir), {width: 110});
   cleanup.push(() => tui.shutdown());
   const type = async (text: string) => {
     for (const key of text) await tui.handleKey(key);
   };
-  // Open the explicit /login route after consent; startup may allow a no-account draft.
   await tui.handleKey('Up');
   await tui.handleKey('Enter');
   await type('/login');
   await tui.handleKey('Enter');
-  await tui.waitFor('Custom provider'); // the provider list of the shared connect dialog
-  for (let i = 0; i < 7; i++) await tui.handleKey('Down'); // last row: the custom provider
+  await tui.waitFor('Connect a provider');
+  await type('Custom provider');
   await tui.handleKey('Enter');
-  await tui.handleKey('Tab'); // switch from quick setup to advanced custom provider form
-  await type('gw1');
+  await tui.waitFor('Display name');
+  await type('Gateway One');
+  await tui.handleKey('Enter'); // name
+  await tui.handleKey('Enter'); // generated slug
+  await type(baseURL);
   await tui.handleKey('Enter');
-  await type(`${server.url}/gw/v1`);
-  await tui.handleKey('Enter');
-  await tui.handleKey('Enter'); // chat
-  await tui.handleKey('ArrowDown');
-  await tui.handleKey('Enter'); // no authentication
-  await tui.handleKey('Enter'); // discover models via /models
-  expect(tui.computeFrameSnapshot().plainText).toContain('Name=Value');
-  await type('X-Title=Futryn; X-Custom=sk-abcdefghijklmnopqrstuvwxyz');
-  await tui.handleKey('Enter');
-  expect(tui.computeFrameSnapshot().plainText).toContain('Provider configuration rejected');
-  expect(app.registry.list()).toEqual([]);
-  // Replace the draft with acceptable headers.
-  for (let i = 0; i < 60; i++) await tui.handleKey('Backspace');
-  await type('X-Title=Futryn; X-Org=$GW1_ORG');
-  await tui.handleKey('Enter');
-  expect(app.registry.get('gw1')).toMatchObject({
-    source: 'config',
-    auth: 'none',
-    httpHeaders: {'X-Title': 'Futryn'},
-    envHttpHeaders: {'X-Org': 'GW1_ORG'},
-  });
+  await tui.handleKey('Enter'); // chat completions
+  await tui.handleKey('Down');
+  await tui.handleKey('Down');
+  await tui.handleKey('Enter'); // no auth
+  await tui.handleKey('Enter'); // fetch models
+  await tui.waitFor('Use all 2 fetched models');
+  await type('gateway-model');
+  await tui.handleKey('Enter'); // save one model
+  await tui.waitFor('Saved Gateway One');
+  expect(app.registry.get('gateway-one')).toMatchObject({source: 'config', auth: 'none', models: ['gateway-model']});
   const text = readFileSync(join(dir, 'config.toml'), 'utf8');
-  expect(text).toContain('[model_providers.gw1]');
-  expect(text).toContain(`base_url = "${server.url}/gw/v1"`);
+  expect(text).toContain('[model_providers.gateway-one]');
+  expect(text).toContain(`base_url = "${baseURL}"`);
   expect(text).toContain('requires_auth = false');
-  expect(text).toContain('X-Org = "GW1_ORG"');
+  await tui.handleKey('Escape');
+  await type('/model');
+  await tui.handleKey('Enter');
+  await tui.waitFor('gateway-model');
+  expect(tui.computeFrameSnapshot().plainText).toContain('Gateway One');
 });
 
 test('a cached command token is bound to its destination: changed base_url, command or removal never reuses it', async () => {

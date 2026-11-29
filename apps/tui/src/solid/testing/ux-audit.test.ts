@@ -18,7 +18,7 @@ const update = process.env.UPDATE_UX_AUDIT === '1';
 const usage = {inputTokens: 143, outputTokens: 52, costUSD: null};
 const panels = [
   ['config', '/config', 'Settings', ['Appearance scope: global', 'Auto-compact', 'ON', 'OFF']],
-  ['model', '/model', 'Model / Reasoning effort', ['sample-model', 'Personal', 's session only', 'effort: default']],
+  ['model', '/model', 'Select model', ['sample-model', 'Sample API', 'Search models', 'effort: default']],
   ['theme', '/theme', 'Sync with system', ['Code colors', 'Auto', 'Enter select', 'Esc cancel']],
   ['permissions', '/permissions', 'Add a new rule…', ['Allow', 'Ask', 'Deny', 'Enter add rule', 'Esc close']],
   [
@@ -299,12 +299,7 @@ for (const [width, rows] of sizes) {
         expect(theme).toContain('run /theme');
         await ui.press(ENTER);
         const auth = await capture(ui, 'onboarding-auth', 'Skip for now');
-        for (const text of [
-          'Step 2 of 4',
-          'Choose a provider to sign in.',
-          'Skip and connect later with /login.',
-          'Enter to select',
-        ])
+        for (const text of ['Step 2 of 4', 'Search providers', 'Skip for now', 'Enter to select'])
           expect(auth).toContain(text);
         await ui.press(ENTER);
         const security = await capture(ui, 'onboarding-security', 'Security notes');
@@ -775,10 +770,10 @@ for (const [width, rows] of sizes) {
 
   for (const [code, cause, action, retryAfter] of [
     ['RATE_LIMIT', 'Provider rate limit reached.', 'Wait 3 s, then Up and Enter to retry.', 2100],
-    ['AUTH', 'Provider sign-in failed.', 'Use /login or /switch.'],
+    ['AUTH', 'Provider sign-in failed.', 'Use /login or /model.'],
     ['TRANSPORT', 'Provider connection failed.', 'Up then Enter retries the request.'],
     ['POLICY', 'Policy blocked this request.', 'Use /model to choose an allowed model.'],
-    ['PROVIDER_BILLING', 'Provider credits or quota ran out.', 'Check billing or use /switch.'],
+    ['PROVIDER_BILLING', 'Provider credits or quota ran out.', 'Check billing or use /model.'],
     ['NOT_FOUND', 'Provider or model was not found.', 'Use /model to pick another model.'],
     ['INVALID_INPUT', 'The request was rejected as invalid.', 'Check /effort, /model or /doctor.'],
   ] as const) {

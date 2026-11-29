@@ -1,50 +1,83 @@
-import type {AuthMethod, ModelInfo, Provider, ProviderAuthChallenge} from '@cosmew/contracts';
+import type {AuthMethod, ModelInfo, ProviderAuthChallenge} from '@cosmew/contracts';
+
+export type CustomProtocol = 'chat' | 'responses' | 'anthropic';
+export type CustomAuthChoice = 'api-key' | 'env' | 'none';
+
+export interface CustomProviderDraft {
+  editingId?: string;
+  name: string;
+  id: string;
+  baseURL: string;
+  protocol: CustomProtocol;
+  authChoice: CustomAuthChoice;
+  envKey: string;
+  models: string[];
+  fetchedModels: readonly ModelInfo[];
+}
 
 export type ConnectStep =
   | 'provider'
   | 'method'
   | 'secret'
   | 'env'
-  | 'custom-quick'
-  | 'custom-key'
-  | 'custom-models'
-  | 'custom-model'
+  | 'oauth'
+  | 'done'
+  | 'custom-name'
   | 'custom-id'
-  | 'url'
-  | 'protocol'
-  | 'auth'
-  | 'catalog'
-  | 'manual'
-  | 'headers'
+  | 'custom-url'
+  | 'custom-protocol'
+  | 'custom-auth'
+  | 'custom-api-key'
+  | 'custom-env'
+  | 'custom-models-mode'
+  | 'custom-models-pick'
+  | 'custom-models-manual'
+  | 'confirm-remove-provider'
   | 'accounts'
   | 'actions'
   | 'rename'
   | 'confirm'
-  | 'busy'
-  | 'oauth';
+  | 'busy';
+
 export interface ConnectProviderState {
-  selectedIndex: number;
-  showAdvanced?: boolean;
   query: string;
-  scrollOffset?: number;
   step: ConnectStep;
+  history: ConnectStep[];
   aliasDraft: string;
-  secretDraft: string;
   draft: string;
   providerId?: string;
   providerLabel?: string;
   accountId?: string;
+  connectedAccountId?: string;
   method?: AuthMethod['id'];
-  custom?: Partial<Provider>;
-  customModelId?: string;
-  quickUrl?: string;
-  quickModels?: readonly ModelInfo[];
+  custom: CustomProviderDraft;
   authChallenge?: ProviderAuthChallenge;
-  pendingAction?: 'logout' | 'remove' | 'switch';
-  switchOnly?: boolean;
+  pendingAction?: 'logout' | 'remove';
   logoutOnly?: boolean;
   statusMessage?: string;
+  verificationSummary?: string;
 }
+
+export function createEmptyCustomDraft(): CustomProviderDraft {
+  return {
+    name: '',
+    id: '',
+    baseURL: '',
+    protocol: 'chat',
+    authChoice: 'api-key',
+    envKey: '',
+    models: [],
+    fetchedModels: [],
+  };
+}
+
 export function createInitialConnectProviderState(): ConnectProviderState {
-  return {selectedIndex: 0, query: '', step: 'provider', aliasDraft: '', secretDraft: '', draft: ''};
+  return {
+    query: '',
+    step: 'provider',
+    history: [],
+    aliasDraft: '',
+    draft: '',
+    custom: createEmptyCustomDraft(),
+  };
 }

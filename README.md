@@ -54,7 +54,7 @@ On first launch, choose a theme, optionally sign in, and review folder trust. Yo
 Explain how this project is structured, then suggest a small improvement.
 ```
 
-Use `/login` to select a provider and a supported sign-in method. Choose a model with tool support for coding tasks. Account and model selection persist across restarts.
+Use `/login` or `/connect` to find a provider and choose a sign-in method. Paste API keys into the masked key field. Use `/model` to search across providers and accounts. Selecting a model from a disconnected provider opens sign-in and returns to your selection. Account and model selection persist across restarts.
 
 > Startup connectivity checks and `cosmew model doctor --generate` can make a small billable request. API access and generation entitlement depend on the provider; a consumer subscription does not automatically include API access.
 
@@ -115,7 +115,7 @@ Finished task history remains inspectable after restart. Running tasks stop when
 
 ## Models & providers
 
-Use `/login` for the interactive flow. Cosmew supports API keys, environment references, and provider-specific browser or device sign-in where available. Custom providers live in the user configuration; see [authentication and setup](docs/subsystems/providers-and-auth.md) and [subscription support](docs/delivery/subscription-auth.md).
+In `/login`, choose **Custom provider (OpenAI-compatible)** to add a Chat Completions, Responses, or Anthropic Messages endpoint. You can fetch its model list or enter IDs manually. Cosmew saves the endpoint in `~/.cosmew/config.toml` and keeps API keys in the OS keyring. To edit or remove an endpoint, select it in `/login`. For details, see [authentication and setup](docs/subsystems/providers-and-auth.md) and [subscription support](docs/delivery/subscription-auth.md).
 
 <details>
 <summary><strong>Connect a custom gateway</strong></summary>

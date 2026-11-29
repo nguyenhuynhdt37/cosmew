@@ -38,7 +38,12 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   const compact = () => !!dialogRows() && dialogRows()! < 18;
   const [measuredWidth, setMeasuredWidth] = createSignal(0);
   const width = () => measuredWidth() || Math.max(8, terminal().columns - 4);
-  const [query, setQuery] = createSignal(safeText(props.initialQuery).replace(/\n/g, '').slice(0, 512));
+  const [query, setQuerySignal] = createSignal(safeText(props.initialQuery).replace(/\n/g, '').slice(0, 512));
+  const setQuery = (next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(query()) : next;
+    setQuerySignal(resolved);
+    props.onQueryChange?.(resolved);
+  };
   const [localCursor, setLocalCursor] = createSignal(props.initialCursor);
   const [searching, setSearching] = createSignal(false);
   const cursor = () => props.cursor ?? localCursor();
@@ -243,7 +248,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           return (
             <Box flexDirection="column" minWidth={0}>
               <Show when={groupHeader()}>
-                <Text bold color={theme.color('foregroundMuted')}>{`  ${groupHeader()}`}</Text>
+                <Text bold dimColor={item().dim} color={theme.color('foregroundMuted')}>{`  ${groupHeader()}`}</Text>
               </Show>
               <Box
                 minWidth={0}
@@ -261,7 +266,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
                   <Show when={props.numbered}>
                     <Text color={theme.color('foregroundMuted')}>{`${rowIndex() + 1}. `}</Text>
                   </Show>
-                  <Text color={labelColor()} dimColor={item().disabled}>
+                  <Text color={labelColor()} dimColor={item().disabled || (!selected() && item().dim)}>
                     {labelText()}
                   </Text>
                   <Show when={description()}>

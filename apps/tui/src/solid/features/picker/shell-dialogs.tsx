@@ -63,21 +63,31 @@ export function useFeatureDialogs(options: {
     switch (route) {
       case 'connect':
       case 'accounts':
-      case 'switch':
       case 'logout':
         return show('connect', () => (
           <ConnectDialog
             width={options.width()}
             initialStep={route === 'connect' ? 'provider' : 'accounts'}
-            action={route === 'logout' ? 'logout' : route === 'switch' ? 'switch' : undefined}
-            accountId={accountId}
+            initialProviderId={
+              route === 'connect' && args
+                ? client.listIntegrations().find(i => (i.providerIds ?? [i.provider.id]).includes(args))?.provider.id
+                : undefined
+            }
+            action={route === 'logout' ? 'logout' : undefined}
+            accountId={route === 'connect' ? undefined : accountId}
             onChanged={options.changed}
+            onOpenModels={id => open('models', id)}
             isStreaming={options.busy()}
           />
         ));
       case 'models':
-        return show(route, () => (
-          <ModelsDialog width={options.width()} onChanged={options.changed} isStreaming={options.busy()} />
+        return show('models', () => (
+          <ModelsDialog
+            width={options.width()}
+            accountId={route === 'models' && args ? accountId : undefined}
+            onChanged={options.changed}
+            isStreaming={options.busy()}
+          />
         ));
       case 'effort':
         return show(route, () => <EffortDialog width={options.width()} />);

@@ -8,6 +8,8 @@ export interface PickerItem {
   keywords?: string;
   group?: string;
   disabled?: boolean;
+  /** Visually dimmed (e.g. not-connected provider models) while remaining selectable. */
+  dim?: boolean;
   current?: boolean;
 }
 export interface ListPickerProps<T extends PickerItem = PickerItem> {
@@ -22,6 +24,7 @@ export interface ListPickerProps<T extends PickerItem = PickerItem> {
   /** Draw the bordered search box even before typing (default: lists longer than eight rows). */
   showSearch?: boolean;
   initialQuery?: string;
+  onQueryChange?: (query: string) => void;
   cursor?: number;
   initialCursor?: number;
   onCursorChange?: (index: number) => void;

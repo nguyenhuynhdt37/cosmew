@@ -21,9 +21,9 @@ test('shell routes security/account/config commands through the shared dialogs a
     for (const [command, text] of [
       ['/permissions', 'Recently blocked'],
       ['/sandbox', 'Dependencies'],
-      ['/model', 'Model / Reasoning effort'],
+      ['/model', 'Select model'],
       ['/effort', 'Reasoning effort'],
-      ['/login', 'Connect · provider'],
+      ['/login', 'Connect a provider'],
       ['/config', 'Appearance scope: global'],
     ]) {
       await view.press(command!);
@@ -31,6 +31,9 @@ test('shell routes security/account/config commands through the shared dialogs a
       expect(view.frame()).toContain(text!);
       await view.press('\x1b');
     }
+    await view.press('/switch');
+    await view.press('\r');
+    expect(view.frame()).toContain('Unknown slash command');
     await view.press('/permissions plan');
     await view.press('\r');
     expect(client.permissionMode()).toBe('plan');

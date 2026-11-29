@@ -440,6 +440,7 @@ export interface RemoteStateSnapshot {
   providers: Provider[];
   providerPresets: Provider[];
   accounts: Account[];
+  recentModels: Selection[];
   cachedModelsByAccount: Record<string, ModelInfo[]>;
   defaultCachedModels: ModelInfo[];
   usage: ReturnType<FutrynClient['usage']>;

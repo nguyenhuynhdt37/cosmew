@@ -136,6 +136,28 @@ export class ProviderRegistry {
     this.invalidate();
     return p;
   }
+  update(previousId: string, input: unknown): Provider {
+    this.get(previousId);
+    let p: Provider;
+    try {
+      p = providerSchema.parse(input);
+    } catch {
+      throw new FutrynError('INVALID_INPUT');
+    }
+    this.store.update(s => {
+      if (p.id !== previousId && s.providers.some(x => x.id === p.id)) throw new FutrynError('INVALID_INPUT');
+      const index = s.providers.findIndex(x => x.id === previousId);
+      if (index < 0) throw new FutrynError('NOT_FOUND');
+      s.providers[index] = p;
+      if (p.id !== previousId) {
+        for (const account of s.accounts) {
+          if (account.providerId === previousId) account.providerId = p.id;
+        }
+      }
+    });
+    this.invalidate();
+    return p;
+  }
   remove(id: string): void {
     this.get(id);
     this.store.update(s => {

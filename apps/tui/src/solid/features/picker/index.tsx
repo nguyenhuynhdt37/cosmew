@@ -1,13 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, onCleanup, Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {usePaste, type JSX} from '@opentui/solid';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useOverlay, type OverlayContent} from '../../contexts/overlay';
 import {useClientEvents} from '../../contexts/client';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {Box, DialogFrame, Panel, TextLine, KeyHint, ListPicker, safeText, type PickerItem} from '../../ui';
 import {PanelTabs, type PanelTabsProps} from '../../ui/panel-tabs';
+import {readClipboardText} from '../../../clipboard';
 import {describeDialogError} from '../../../core/features/picker/errors';
 export {describeDialogError} from '../../../core/features/picker/errors';
 
@@ -96,6 +98,8 @@ export function PickerDialog<T extends PickerItem>(
     filterable?: boolean;
     showSearch?: boolean;
     onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
+    onQueryChange?: (query: string) => void;
+    initialItem?: string;
     placeholder?: string;
     numbered?: boolean;
     cursor?: number;
@@ -103,6 +107,7 @@ export function PickerDialog<T extends PickerItem>(
     onHighlight?: (item: T) => void;
     items: readonly T[];
     onSelect(item: T): void;
+    onCancel?: () => void;
     message?: string;
     children?: JSX.Element;
   },
@@ -124,17 +129,19 @@ export function PickerDialog<T extends PickerItem>(
           <ListPicker
             items={props.items}
             onSelect={props.onSelect}
+            onCancel={props.onCancel}
             hint={props.hint}
             filterable={props.filterable}
             showSearch={props.showSearch}
             onTextKey={props.onTextKey}
+            onQueryChange={props.onQueryChange}
             placeholder={props.placeholder}
             numbered={props.numbered}
             cursor={props.cursor}
             onCursorChange={props.onCursorChange}
             initialCursor={Math.max(
               0,
-              props.items.findIndex(item => item.id === router.selections.get(props.title)),
+              props.items.findIndex(item => item.id === (props.initialItem ?? router.selections.get(props.title))),
             )}
             onHighlight={item => {
               router.selections.set(props.title, item.id);
@@ -147,34 +154,114 @@ export function PickerDialog<T extends PickerItem>(
     </Dialog>
   );
 }
+
+const pasteTextDecoder = new TextDecoder();
+
+/** Mask a secret string while optionally showing at most the final N chars once length exceeds N. */
+export function maskSecretValue(value: string, revealLast = 0): string {
+  const chars = Array.from(value);
+  if (!chars.length) return '';
+  if (revealLast <= 0 || chars.length <= revealLast) return '•'.repeat(Math.min(24, chars.length));
+  const hiddenCount = Math.min(20, chars.length - revealLast);
+  return '•'.repeat(hiddenCount) + chars.slice(-revealLast).join('');
+}
+
+/** Normalize pasted text for single-line dialog inputs; strip surrounding whitespace/newlines for secrets. */
+export function sanitizePastedEntry(raw: string, stripWhitespace: boolean): string {
+  const clean = safeText(raw).replace(/\r\n?/g, '\n');
+  if (stripWhitespace) return clean.replace(/[\r\n]+/g, '').trim();
+  return clean.replace(/\n/g, '');
+}
+
 export function TextEntry(props: {
   label: string;
   onSubmit(value: string): void;
+  onCancel?: () => void;
   hidden?: boolean;
+  /** When `hidden` is true, reveal the last N characters once length > N (e.g. 4 for API keys). */
+  revealLast?: number;
+  /** Strip surrounding whitespace and embedded newlines from pasted/submitted values (e.g. API keys). */
+  stripWhitespace?: boolean;
   mask?: (value: string) => string;
   initialValue?: string;
   maxLength?: number;
   allowEmpty?: boolean;
+  hint?: string;
+  readClipboard?: () => Promise<string | undefined>;
 }) {
   const [value, setValue] = createSignal(props.initialValue ?? '');
+  const maxLength = () => props.maxLength ?? 2048;
+  const appendText = (raw: string, fromPaste: boolean) => {
+    const clean = fromPaste
+      ? sanitizePastedEntry(raw, Boolean(props.stripWhitespace))
+      : safeText(raw).replace(/[\r\n]/g, '');
+    if (!clean) return;
+    setValue(previous => {
+      const combined = previous + clean;
+      const normalized = fromPaste && props.stripWhitespace ? combined.trim() : combined;
+      return normalized.slice(0, maxLength());
+    });
+  };
+  let pastingClipboard = false;
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+    setValue('');
+  });
+  const pasteFromClipboard = () => {
+    if (pastingClipboard) return;
+    pastingClipboard = true;
+    const reader = props.readClipboard ?? readClipboardText;
+    void Promise.resolve()
+      .then(() => reader())
+      .then(text => {
+        if (mounted && text) appendText(text, true);
+      })
+      .catch(() => {
+        /* Clipboard unavailable on this host; ignore silently. */
+      })
+      .finally(() => {
+        pastingClipboard = false;
+      });
+  };
+  const pasteEnabled = useInputEnabled();
+  usePaste(event => {
+    if (!pasteEnabled() || event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    appendText(pasteTextDecoder.decode(event.bytes), true);
+  });
   createKeybindings(
     {
       Select: {
         'select:accept': () => {
-          if (props.allowEmpty || value().trim()) {
-            const submitted = value();
+          const submitted = props.stripWhitespace ? value().trim() : value();
+          if (props.allowEmpty || submitted.trim()) {
             setValue('');
             props.onSubmit(submitted);
           }
         },
+        ...(props.onCancel
+          ? {
+              'select:cancel': () => {
+                props.onCancel?.();
+              },
+            }
+          : {}),
       },
     },
     {
       onKey: (input, key) => {
+        if (key.eventType === 'release') return;
+        const lower = input.toLowerCase();
+        if ((key.ctrl || key.super || key.meta) && lower === 'v') {
+          pasteFromClipboard();
+          return true;
+        }
         if (
-          key.eventType === 'release' ||
           key.ctrl ||
           key.meta ||
+          key.super ||
           key.escape ||
           key.return ||
           key.tab ||
@@ -185,19 +272,18 @@ export function TextEntry(props: {
         )
           return;
         if (key.backspace || key.delete) setValue(previous => Array.from(previous).slice(0, -1).join(''));
-        else if (input)
-          setValue(previous => (previous + safeText(input).replace(/\n/g, '')).slice(0, props.maxLength ?? 2048));
+        else if (input) appendText(input, input.length > 1 || /[\r\n]/.test(input));
         else return;
         return true;
       },
     },
   );
   const display = () =>
-    props.hidden ? '•'.repeat(Math.min(24, Array.from(value()).length)) : props.mask ? props.mask(value()) : value();
+    props.hidden ? maskSecretValue(value(), props.revealLast ?? 0) : props.mask ? props.mask(value()) : value();
   return (
     <>
       <TextLine>{`${props.label}: ${display()}▏`}</TextLine>
-      <KeyHint keys="Enter Esc" label="save · close" />
+      {props.hint ? <KeyHint keys="" label={props.hint} /> : <KeyHint keys="Enter Esc" label="save · close" />}
     </>
   );
 }
@@ -266,7 +352,10 @@ export function useDialogTask() {
       if (mounted) setBusy(false);
     }
   };
-  return {run, busy, message, setMessage};
+  const cancel = () => {
+    active?.abort();
+  };
+  return {run, cancel, busy, message, setMessage};
 }
 export function DialogTabs(props: PanelTabsProps) {
   return <PanelTabs {...props} />;

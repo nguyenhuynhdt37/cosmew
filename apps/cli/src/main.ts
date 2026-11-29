@@ -712,32 +712,6 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
             effort: client.status().reasoningEffort,
             available: client.status().activeModel?.reasoningEfforts ?? [],
           });
-        } else if (text === '/switch' || text.startsWith('/switch ')) {
-          const client = telemetryClient();
-          if (!parsedCommand?.args)
-            output(
-              app,
-              client
-                .listAccounts()
-                .filter(a => a.status !== 'logged-out')
-                .map((a, i) => ({index: i + 1, alias: a.alias, provider: a.providerId})),
-            );
-          else {
-            if (
-              process.stdin.isTTY &&
-              (
-                await input.ask('Continue using another account and transfer committed chat history? [y/N]')
-              ).toLowerCase() !== 'y'
-            ) {
-              output(app, 'Cancelled.');
-              continue;
-            }
-            const account = await client.switchAccount(parsedCommand.args, true);
-            const session = client.activeSession();
-            conversation = session ? app.resumeConversation(session.id) : app.conversation(project);
-            conversationAccountId = account.id;
-            output(app, `Using ${account.alias}; continuing current session.`);
-          }
         } else if (text.startsWith('/resume ')) {
           conversation = app.resumeConversation(parsedCommand!.args);
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
@@ -959,7 +933,7 @@ async function main() {
     process.stdout.isTTY &&
     (options['backend-process'] === true || process.env.COSMEW_BACKEND_PROCESS !== '0');
   const isTuiCommandGroup =
-    ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear', 'switch'].includes(group ?? '') &&
+    ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
     !(group === 'model' && action === 'doctor') &&
     !(group === 'login' && (str(options, 'provider') || (action && /^https?:\/\//i.test(action.trim()))));
   const isBareTui = !group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY));
@@ -1099,7 +1073,7 @@ async function main() {
     } else if (group === 'login' && str(options, 'provider')) {
       await login(app, options, controller.signal);
     } else if (
-      (['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear', 'switch'].includes(group ?? '') &&
+      (['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
         !(group === 'model' && action === 'doctor')) ||
       (!group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY)))
     ) {

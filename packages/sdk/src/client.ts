@@ -180,10 +180,20 @@ export interface ConnectAccountInput {
   credential: CredentialRef;
   secret?: string;
   manualModelId?: string;
+  /** Save the account without switching away from the current conversation. */
+  activate?: boolean;
   reauthenticateAccountId?: string;
-  validate?: boolean;
+  validate?: boolean | 'non-billable';
   authChallengeId?: string;
   authorizationCode?: string;
+}
+
+export interface FetchCustomModelsInput {
+  baseURL: string;
+  protocol: 'chat' | 'responses' | 'anthropic';
+  apiKey?: string;
+  envKey?: string;
+  accountId?: string;
 }
 
 export interface QuickConnectProviderInput {
@@ -410,7 +420,10 @@ export interface FutrynBackendPorts {
   listProviders(): Provider[];
   listProviderPresets(): Provider[];
   addProvider(provider: Provider): Provider;
+  updateProvider?(previousId: string, provider: Provider): Provider;
   removeProvider(id: string): void;
+  /** Non-billable `GET {base}/models` lookup for custom provider setup/edit (ADR 0135). */
+  fetchCustomModels?(input: FetchCustomModelsInput, signal?: AbortSignal): Promise<ModelInfo[]>;
   /** Quick third-party provider login: auto-probe `/models`, wire protocol and metadata, save config + keyring (ADR 0113). */
   quickConnectProvider?(input: QuickConnectProviderInput, signal?: AbortSignal): Promise<QuickConnectProviderResult>;
   /** Problems found in the user-level host config (ADR 0046); empty when it is fine or absent. */
@@ -428,6 +441,7 @@ export interface FutrynBackendPorts {
     account: Account,
     signal?: AbortSignal,
     generate?: boolean,
+    nonBillable?: boolean,
   ): Promise<{models: number; validation: string}>;
   /** Optional: session-scoped tool grants ('Allow for session'), as workspace-relative targets. */
   toolGrants?: {list(): string[]; clear(capability?: string): void};
@@ -2108,6 +2122,14 @@ export class FutrynClient {
     return added;
   }
 
+  updateProvider(previousId: string, provider: Provider): Provider {
+    if (this.sending) throw new FutrynError('POLICY');
+    if (!this.ports.updateProvider) throw new FutrynError('UNSUPPORTED');
+    const updated = this.ports.updateProvider(previousId, provider);
+    this.notifyStateChange();
+    return updated;
+  }
+
   /** Null when the host config would accept this custom provider; otherwise the reason (ADR 0046). */
   validateCustomProvider(provider: Provider): string | null {
     return this.ports.validateHostProvider?.(provider) ?? null;
@@ -2116,6 +2138,48 @@ export class FutrynClient {
   removeProvider(id: string): void {
     this.ports.removeProvider(id);
     this.notifyStateChange();
+  }
+
+  /** Remove a custom provider along with any connected accounts and OS keyring credentials (ADR 0135). */
+  async removeCustomProvider(id: string): Promise<void> {
+    if (this.sending) throw new FutrynError('POLICY');
+    const provider = this.ports.listProviders().find(p => p.id === id);
+    if (!provider || provider.source !== 'config') throw new FutrynError('NOT_FOUND');
+    const owned = this.ports.listAccounts().filter(a => a.providerId === id);
+    for (const account of owned) {
+      await this.logoutAccount(account.id, true);
+    }
+    this.ports.removeProvider(id);
+    this.notifyStateChange();
+  }
+
+  /** Non-billable `GET {base}/models` lookup for a custom provider endpoint (ADR 0135). */
+  async fetchCustomModels(input: FetchCustomModelsInput, signal?: AbortSignal): Promise<ModelInfo[]> {
+    if (!this.ports.fetchCustomModels) throw new FutrynError('UNSUPPORTED');
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    return this.ports.fetchCustomModels(input, signal);
+  }
+
+  recentModels(): Selection[] {
+    const state = this.ports.settings.read();
+    const activeAccounts = new Set(state.accounts.filter(a => a.status !== 'logged-out').map(a => a.id));
+    return (state.recentModels ?? []).filter(item => activeAccounts.has(item.accountId)).map(item => ({...item}));
+  }
+
+  private recordRecentModel(selection: Selection): void {
+    try {
+      this.ports.settings.update(settings => {
+        const next = [
+          {accountId: selection.accountId, modelId: selection.modelId},
+          ...(settings.recentModels ?? []).filter(
+            item => !(item.accountId === selection.accountId && item.modelId === selection.modelId),
+          ),
+        ].slice(0, 10);
+        settings.recentModels = next;
+      });
+    } catch {
+      /* Recent list is advisory; never fail model selection if persistence declines it. */
+    }
   }
 
   async quickConnectProvider(
@@ -2179,14 +2243,22 @@ export class FutrynClient {
         : await this.ports.addAccount(input.providerId, input.alias, credential, secret);
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       if (input.manualModelId) this.ports.addManualModel(account, input.manualModelId);
-      if (input.validate !== false) await this.ports.validateAccount(this.ports.getAccount(account.id), signal);
+      if (input.validate !== false) {
+        await this.ports.validateAccount(
+          this.ports.getAccount(account.id),
+          signal,
+          false,
+          input.validate === 'non-billable',
+        );
+      }
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       const refreshed = this.ports.getAccount(account.id);
       // Reconnecting a switch target must retain the source chat until explicit continuation.
       if (
-        input.reauthenticateAccountId &&
-        this.currentSession &&
-        this.currentSession.selection.accountId !== refreshed.id
+        input.activate === false ||
+        (input.reauthenticateAccountId &&
+          this.currentSession &&
+          this.currentSession.selection.accountId !== refreshed.id)
       ) {
         this.notifyStateChange();
         return refreshed;
@@ -2196,7 +2268,10 @@ export class FutrynClient {
       const chosen =
         models.find(m => m.id === (input.manualModelId ?? refreshed.defaultModel)) ??
         models.find(m => isCodingModel(m));
-      if (chosen) this.ports.selectModel(refreshed, chosen);
+      if (chosen) {
+        const selected = this.ports.selectModel(refreshed, chosen);
+        this.recordRecentModel(selected);
+      }
       this.clearSessionAuthorization();
       this.currentSession = null;
       this.sessionSelection = null;
@@ -2417,7 +2492,10 @@ export class FutrynClient {
     return model;
   }
 
-  selectModel(modelId: string, options?: {accountId?: string; projectScoped?: boolean; scope?: 'session'}): Selection {
+  selectModel(
+    modelId: string,
+    options?: {accountId?: string; projectScoped?: boolean; scope?: 'session'; freshContext?: boolean},
+  ): Selection {
     if (options?.scope !== undefined && options.scope !== 'session') throw new FutrynError('INVALID_INPUT');
     const state = this.ports.settings.read();
     const targetId = options?.accountId ?? this.status().activeAccount?.id ?? state.activeAccountId;
@@ -2432,6 +2510,16 @@ export class FutrynClient {
     const changed = Boolean(
       this.currentSession && (previousSelection?.accountId !== account.id || previousSelection?.modelId !== model.id),
     );
+    if (options?.freshContext) {
+      const selection = this.ports.selectModel(
+        account,
+        model,
+        options.projectScoped ? this.ports.workspace : undefined,
+      );
+      this.recordRecentModel(selection);
+      this.clearSessionView();
+      return selection;
+    }
     if (options?.scope === 'session') {
       const selection = {accountId: account.id, modelId: model.id};
       if (this.currentSession && changed) {
@@ -2475,6 +2563,7 @@ export class FutrynClient {
       this.clearSessionAuthorization();
       this.currentSession = {...updated, title};
       this.lastUsage = null;
+      this.recordRecentModel(selection);
       this.notifyStateChange();
       return selection;
     }
@@ -2489,6 +2578,7 @@ export class FutrynClient {
       this.currentSession = null;
       this.lastUsage = null;
     }
+    this.recordRecentModel(selection);
     this.notifyStateChange();
     return selection;
   }
@@ -3473,6 +3563,7 @@ export class FutrynClient {
       this.clearSessionAuthorization();
       this.currentSession = {...updated, title: source.title};
       this.lastUsage = null;
+      this.recordRecentModel(selection);
       this.emitReactiveEvent('idle', 'Account switched');
       this.notifyStateChange();
       return target;
@@ -3495,6 +3586,7 @@ export class FutrynClient {
     this.clearSessionAuthorization();
     this.currentSession = fork;
     this.lastUsage = null;
+    this.recordRecentModel(selection);
     this.emitReactiveEvent('idle', 'Account switched');
     this.notifyStateChange();
     return target;

@@ -22,8 +22,8 @@ const NAMED_KEYS = new Set([
 export function keyInput(event: KeyEvent): {input: string; key: Key} {
   const name = event.name.toLowerCase();
   let input = name === 'space' ? ' ' : NAMED_KEYS.has(name) ? '' : event.sequence;
-  // Control/Alt sequences contain escape/control bytes; the parser's name is the decoded character.
-  if ((event.ctrl || event.meta || event.option) && [...name].length === 1) input = name;
+  // Control/Alt/Super sequences contain escape/control bytes; the parser's name is the decoded character.
+  if ((event.ctrl || event.meta || event.option || event.super) && [...name].length === 1) input = name;
   if (!input && [...name].length === 1) input = name;
   return {
     input,

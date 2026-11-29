@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.74' as const;
+export const CONTRACT_VERSION = '1.75' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -686,6 +686,8 @@ export const settingsSchema = z
     trustedProjectSettings: z.record(z.string(), z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(50)).optional(),
     /** Canonical workspaces explicitly trusted for interactive folder access (Claude-style persistent consent). */
     trustedWorkspaces: z.array(z.string().min(1).max(4096)).max(1000).optional(),
+    /** Most recently selected account+model pairs, newest first (ADR 0135, contract 1.75). */
+    recentModels: z.array(selectionSchema).max(20).optional(),
   })
   .superRefine((settings, ctx) => {
     const unique = (values: string[]) => new Set(values).size === values.length;

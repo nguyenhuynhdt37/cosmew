@@ -274,8 +274,9 @@ export class ModelCatalog {
     }
     return resolved;
   }
-  cached(): ModelInfo[] {
-    return this.rawCache().map(model => this.selectable(model));
+  cached(includeConfigured = false): ModelInfo[] {
+    const cached = this.rawCache();
+    return (includeConfigured ? this.withConfiguredModels(cached) : cached).map(model => this.selectable(model));
   }
   private selectable(model: ModelInfo): ModelInfo {
     return selectableReasoningEfforts(this.transport.provider, this.resolve(model));
@@ -336,16 +337,23 @@ export class ModelCatalog {
     this.save([...cache, model]);
     return this.selectable(model);
   }
-  /** Models listed in the host config (`models = [...]`) join the catalog as manual entries. */
-  private configured(): ModelInfo[] {
-    const cached = this.rawCache();
-    const missing = (this.transport.provider.models ?? []).filter(id => !cached.some(m => m.id === id));
-    if (!missing.length) return cached;
-    const merged = [
+  private withConfiguredModels(cached: ModelInfo[]): ModelInfo[] {
+    const known = new Set(cached.map(model => model.id));
+    const missing = (this.transport.provider.models ?? []).filter(id => !known.has(id));
+    return [
       ...cached,
-      ...missing.map(id => ({...normalizeModel(id, id, 'manual'), manualOrigin: 'provider-config' as const})),
+      ...missing.map(id => ({
+        ...normalizeModel(id, id, 'manual'),
+        manualOrigin: 'provider-config' as const,
+        fetchedAt: new Date(0).toISOString(),
+      })),
     ];
-    this.save(merged);
+  }
+  /** Models listed in the host config (`models = [...]`) join the catalog as manual entries. */
+  cacheConfiguredModels(): ModelInfo[] {
+    const cached = this.rawCache();
+    const merged = this.withConfiguredModels(cached);
+    if (merged.length !== cached.length) this.save(merged);
     return merged;
   }
   private async enriched(models: ModelInfo[], signal?: AbortSignal): Promise<ModelInfo[]> {
@@ -367,7 +375,7 @@ export class ModelCatalog {
     if (this.transport.provider.catalog === 'manual' && !chatgpt)
       return {
         models: await this.enriched(
-          this.configured().map(model => this.selectable(model)),
+          this.cacheConfiguredModels().map(model => this.selectable(model)),
           signal,
         ),
         stale: false,
@@ -410,7 +418,7 @@ export class ModelCatalog {
                 m.manualOrigin === 'user' ||
                 (m.manualOrigin === undefined && !this.transport.provider.models?.includes(m.id)),
             )
-          : this.configured()
+          : this.cacheConfiguredModels()
         )
           .filter(m => m.source === 'manual')
           .map(m => [m.id, m]),

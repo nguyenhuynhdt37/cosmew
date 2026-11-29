@@ -104,6 +104,7 @@ import {
   ProviderRegistry,
   ProviderTransport,
   deriveProviderId,
+  fetchCustomProviderModels,
   formatTokenCount,
   parseOpenRouterKeyLimits,
   parseQuickProviderInput,
@@ -131,6 +132,7 @@ import {
   FutrynClient,
   SLASH_COMMANDS,
   parseSlashCommand,
+  type FetchCustomModelsInput,
   type QuickConnectProviderInput,
   type QuickConnectProviderResult,
 } from '@cosmew/sdk';
@@ -412,6 +414,33 @@ export function startup(
     if (!registry.list().some(x => x.id === entry.provider.id)) throw new FutrynError('INVALID_INPUT');
     return registry.get(entry.provider.id);
   };
+  const updateHostProvider = (previousId: string, entry: HostProviderEntry): Provider => {
+    const existing = registry.get(previousId);
+    if (existing.source !== 'config') throw new FutrynError('POLICY');
+    const tokenCommand = hostEntries.get(previousId)?.tokenCommand;
+    if (
+      validateEndpoint(existing.baseURL) !== entry.provider.baseURL &&
+      (tokenCommand ||
+        Object.keys(existing.envHttpHeaders ?? {}).length ||
+        settings
+          .read()
+          .accounts.some(a => a.providerId === previousId && a.status !== 'logged-out' && a.credential.kind !== 'none'))
+    )
+      throw new FutrynError('POLICY');
+    if (
+      entry.provider.id !== previousId &&
+      (reservedProviderIds.has(entry.provider.id) || registry.list().some(x => x.id === entry.provider.id))
+    ) {
+      throw new FutrynError('INVALID_INPUT');
+    }
+    if (validateHostProvider(entry.provider)) throw new FutrynError('INVALID_INPUT');
+    hostConfig.update(previousId, {...entry, tokenCommand});
+    registry.update(previousId, entry.provider);
+    hostLoaded = syncHostProviders();
+    tokens.invalidate(previousId);
+    tokens.invalidate(entry.provider.id);
+    return registry.get(entry.provider.id);
+  };
   const removeProvider = (id: string) => {
     const provider = registry.get(id);
     if (provider.source === 'config') {
@@ -456,6 +485,8 @@ export function startup(
   );
   const metadataRefreshes = new Map<string, Promise<void> | null>();
   const catalog = (account: Account) => new ModelCatalog(settings, transport(account), loadMetadata);
+  const cachedModels = (account: Account) =>
+    catalog(account).cached(registry.get(account.providerId).source === 'config');
   const refreshModelMetadata = (account: Account, modelId: string): Promise<void> | undefined => {
     if (!metadataEnabled) return;
     const key = account.id + ':' + JSON.stringify(registry.get(account.providerId));
@@ -476,9 +507,7 @@ export function startup(
   };
   /** Re-read on every use, so a model marked 'unsupported' or with new limits takes effect at once. */
   const cachedModel = (account: Account, modelId: string): ModelInfo | undefined =>
-    catalog(account)
-      .cached()
-      .find(m => m.id === modelId);
+    cachedModels(account).find(m => m.id === modelId);
 
   const resolveAccount = (id?: string) => {
     const selected = id ?? settings.read().activeAccountId;
@@ -597,12 +626,12 @@ export function startup(
 
   const discoverModels = (account: Account, signal?: AbortSignal) => catalog(account).discover(signal);
 
-  const validateAccount = async (account: Account, signal?: AbortSignal, generate = false) => {
+  const validateAccount = async (account: Account, signal?: AbortSignal, generate = false, nonBillable = false) => {
     const provider = registry.get(account.providerId);
     // OpenRouter's /models is public and cannot prove that an API key is valid; its /key endpoint can.
     const checksKey = provider.id === 'openrouter' && provider.baseURL === OPENROUTER_API;
     // Manual catalogs (no model list) can only be validated by generating.
-    const generates = generate || (provider.catalog === 'manual' && provider.auth !== 'oauth');
+    const generates = !nonBillable && (generate || (provider.catalog === 'manual' && provider.auth !== 'oauth'));
     try {
       if (checksKey) {
         const info = await transport(account).json('key', signal);
@@ -2324,7 +2353,41 @@ export function startup(
         if (provider.source !== 'config') return registry.add(provider);
         return addHostProvider({provider});
       },
+      updateProvider: (previousId, p) => {
+        const provider = {...p, source: 'config' as const, baseURL: validateEndpoint(p.baseURL)};
+        return updateHostProvider(previousId, {provider});
+      },
       removeProvider,
+      fetchCustomModels: async (input: FetchCustomModelsInput, signal?: AbortSignal) => {
+        const baseURL = validateEndpoint(input.baseURL);
+        let apiKey = input.apiKey?.trim() || undefined;
+        if (!apiKey && input.envKey) {
+          if (!/^[A-Z_][A-Z0-9_]{0,99}$/.test(input.envKey)) throw new FutrynError('INVALID_INPUT');
+          apiKey = process.env[input.envKey]?.trim() || undefined;
+          if (!apiKey) throw new FutrynError('AUTH');
+        }
+        if (!apiKey && input.accountId) {
+          const existing = accounts.get(input.accountId);
+          const owner = registry.get(existing.providerId);
+          if (
+            existing.status === 'logged-out' ||
+            owner.source !== 'config' ||
+            validateEndpoint(owner.baseURL) !== baseURL
+          ) {
+            throw new FutrynError('POLICY');
+          }
+          apiKey = (await vault.get(existing.credential))?.trim() || undefined;
+          if (!apiKey && existing.credential.kind !== 'none') throw new FutrynError('AUTH');
+        }
+        if (apiKey) redactor.register(apiKey);
+        return fetchCustomProviderModels({
+          baseURL,
+          protocol: input.protocol,
+          apiKey,
+          fetch: services.fetch,
+          signal,
+        });
+      },
       quickConnectProvider,
       validateHostProvider,
       hostConfigDiagnostics: () =>
@@ -2333,8 +2396,14 @@ export function startup(
       // Accounts and models
       listAccounts: () => settings.read().accounts,
       getAccount: idOrAlias => accounts.get(idOrAlias),
-      addAccount: (providerId, alias, credential, secret) => accounts.add(providerId, alias, credential, secret),
-      reauthenticateAccount: (id, credential, secret) => accounts.reauthenticate(id, credential, secret),
+      addAccount: (providerId, alias, credential, secret) => {
+        if (secret?.trim()) redactor.register(secret.trim());
+        return accounts.add(providerId, alias, credential, secret);
+      },
+      reauthenticateAccount: (id, credential, secret) => {
+        if (secret?.trim()) redactor.register(secret.trim());
+        return accounts.reauthenticate(id, credential, secret);
+      },
       useAccount: idOrAlias => accounts.use(idOrAlias),
       renameAccount: (idOrAlias, newAlias) => {
         const target = accounts.get(idOrAlias);
@@ -2359,9 +2428,12 @@ export function startup(
       },
       discoverModels,
       refreshModelMetadata,
-      cachedModels: account => catalog(account).cached(),
+      cachedModels,
       addManualModel: (account, modelId) => catalog(account).manual(modelId),
-      selectModel: (account, model, project) => router.select(account, model, project),
+      selectModel: (account, model, project) => {
+        if (registry.get(account.providerId).models?.includes(model.id)) catalog(account).cacheConfiguredModels();
+        return router.select(account, model, project);
+      },
       resolveSelection: project => {
         try {
           return router.resolve(project);

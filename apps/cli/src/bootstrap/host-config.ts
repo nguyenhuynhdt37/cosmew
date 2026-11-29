@@ -1,15 +1,17 @@
 import {
-  chmodSync,
   closeSync,
   constants,
+  fchmodSync,
   fsyncSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {
   DEFAULT_AGENT_MAX_DEPTH,
   DEFAULT_AGENT_MAX_THREADS,
@@ -25,6 +27,7 @@ import {
   loadHostPermissions,
   type HostPermissionConfig,
   removeProvider,
+  replaceProvider,
   type HostConfigDiagnostic,
   type HostProviderEntry,
   type TokenCommand,
@@ -147,17 +150,32 @@ export class HostConfigStore {
   }
 
   private write(text: string): void {
+    if (Buffer.byteLength(text) > MAX_BYTES) throw new FutrynError('INVALID_INPUT');
     // Atomic replace so a crash cannot leave a half-written config; owner-only like the rest of the state.
-    const temp = `${this.path}.${process.pid}.tmp`;
-    const fd = openSync(temp, constants.O_CREAT | constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600);
+    const temp = `${this.path}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      writeFileSync(fd, text);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      mkdirSync(dirname(this.path), {recursive: true, mode: 0o700});
+      const fd = openSync(
+        temp,
+        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        fchmodSync(fd, 0o600);
+        writeFileSync(fd, text);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temp, this.path);
+    } catch {
+      try {
+        unlinkSync(temp);
+      } catch {
+        /* The temporary file may not have been created. */
+      }
+      throw new FutrynError('STORAGE');
     }
-    renameSync(temp, this.path);
-    chmodSync(this.path, 0o600);
   }
 
   /** Add one provider table; refuses an id that is already defined or a file that is not usable. */
@@ -171,11 +189,27 @@ export class HostConfigStore {
     }
   }
 
+  /** Update an existing provider table in place (preserving comments and unrelated tables). */
+  update(previousId: string, entry: HostProviderEntry): void {
+    const read = this.readText();
+    if (read && 'error' in read) throw new FutrynError('STORAGE');
+    try {
+      this.write(replaceProvider(read ? read.text : '', previousId, entry));
+    } catch (error) {
+      throw error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT');
+    }
+  }
+
   remove(id: string): boolean {
     const read = this.readText();
     if (!read) return false;
     if ('error' in read) throw new FutrynError('STORAGE');
-    const next = removeProvider(read.text, id);
+    let next: string;
+    try {
+      next = removeProvider(read.text, id);
+    } catch {
+      throw new FutrynError('INVALID_INPUT');
+    }
     if (next === read.text) return false;
     this.write(next);
     return true;

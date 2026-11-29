@@ -3,7 +3,14 @@ import {defaultAppearance, FutrynError, type PendingQuestion} from '@cosmew/cont
 import {SLASH_COMMANDS} from '@cosmew/sdk';
 import {permissionChoices, isEscalation} from '../permissions/logic';
 import {stateFor, choose, answersFor, collect} from '../question/logic';
-import {connectionChoices, maskQuickProviderDraft, parseHeaderDraft, describeProviderError} from '../connect/logic';
+import {
+  connectionChoices,
+  maskQuickProviderDraft,
+  parseHeaderDraft,
+  describeProviderError,
+  validateCustomProviderURL,
+} from '../connect/logic';
+import {createInitialConnectProviderState} from '../connect/types';
 import {configurationRows, settingsRows, clampStep, SETTINGS_SECTIONS} from '../settings/logic';
 import {formatDuration, tokenTotal, transcriptLines, typeRow, childRow} from '../agents/logic';
 import {commandRows as helpItems} from '../help/logic';
@@ -59,7 +66,7 @@ test('question logic preserves multiselect, free text, and locates missing answe
   expect(choose(q, state.answers[0]!, 99)).toBe(state.answers[0]!);
   expect(choose(q, state.answers[0]!, 0).chosen).toEqual([1]);
 });
-test('provider choices preserve advanced, account actions and custom protocols', () => {
+test('provider choices order popular first, mark connected with ✓, expose env method and custom protocols', () => {
   const integrations = [
     {
       provider,
@@ -70,32 +77,33 @@ test('provider choices preserve advanced, account actions and custom protocols',
       ],
     },
   ];
-  const base = {step: 'provider' as const, query: '', selectedIndex: 0, aliasDraft: '', secretDraft: '', draft: ''};
-  expect(connectionChoices(base, integrations, [account]).some(c => c.id === '__custom')).toBe(true);
+  const base = createInitialConnectProviderState();
+  const providerItems = connectionChoices(base, integrations, [account]);
+  expect(providerItems.some(c => c.id === '__custom' && c.label.includes('Custom provider'))).toBe(true);
+  expect(providerItems.find(c => c.id === provider.id)?.label).toContain('✓');
   expect(
     connectionChoices({...base, step: 'method', providerId: provider.id}, integrations, [account]).map(c => c.id),
-  ).toEqual(['api-key', '__advanced']);
+  ).toEqual(['api-key', 'env', '__manage-accounts']);
   expect(
-    connectionChoices({...base, step: 'method', providerId: provider.id, showAdvanced: true}, integrations, [
-      account,
-    ]).some(c => c.id === 'env'),
-  ).toBe(true);
-  expect(
-    connectionChoices({...base, step: 'actions', accountId: account.id}, integrations, [account], account.id).find(
+    connectionChoices({...base, step: 'actions', accountId: account.id}, integrations, [account], account.id).some(
       c => c.id === 'switch',
-    )?.disabled,
-  ).toBe(true);
-  expect(connectionChoices({...base, step: 'protocol'}, integrations, []).map(c => c.id)).toEqual([
+    ),
+  ).toBe(false);
+  expect(connectionChoices({...base, step: 'custom-protocol'}, integrations, []).map(c => c.id)).toEqual([
     'chat',
     'responses',
     'anthropic',
-    'gemini',
-    'azure',
-    'bedrock',
-    'vertex',
-    'vertex-anthropic',
   ]);
-  expect(connectionChoices({...base, step: 'catalog'}, integrations, []).map(c => c.id)).toContain('manual');
+  expect(connectionChoices({...base, step: 'custom-models-mode'}, integrations, []).map(c => c.id)).toEqual([
+    'fetch',
+    'manual',
+  ]);
+  expect(validateCustomProviderURL('https://gateway.example/v1').ok).toBe(true);
+  expect(validateCustomProviderURL('http://127.0.0.1:8080/v1').ok).toBe(true);
+  expect(validateCustomProviderURL('http://localhost:11434/v1').ok).toBe(true);
+  expect(validateCustomProviderURL('http://gateway.example/v1').ok).toBe(false);
+  expect(validateCustomProviderURL('file:///etc/passwd').ok).toBe(false);
+  expect(validateCustomProviderURL('https://user:pass@gateway.example/v1').ok).toBe(false);
 });
 test('header parsing and provider errors never echo secret input', () => {
   expect(parseHeaderDraft('X-Client=terminal; Authorization=$API_TOKEN')).toEqual({

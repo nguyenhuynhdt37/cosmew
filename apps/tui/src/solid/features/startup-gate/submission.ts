@@ -199,12 +199,12 @@ export function useSubmission(options: {
 
 const recovery: Partial<Record<FutrynError['code'], {cause: string; action: string}>> = {
   RATE_LIMIT: {cause: 'Provider rate limit reached.', action: 'Wait, then Up and Enter to retry.'},
-  AUTH: {cause: 'Provider sign-in failed.', action: 'Use /login or /switch.'},
+  AUTH: {cause: 'Provider sign-in failed.', action: 'Use /login or /model.'},
   TRANSPORT: {cause: 'Provider connection failed.', action: 'Check the connection and retry.'},
   POLICY: {cause: 'Policy blocked this request.', action: 'Use /model to choose an allowed model.'},
-  PROVIDER_BILLING: {cause: 'Provider credits or quota ran out.', action: 'Check billing or use /switch.'},
+  PROVIDER_BILLING: {cause: 'Provider credits or quota ran out.', action: 'Check billing or use /model.'},
   NOT_FOUND: {cause: 'Provider or model was not found.', action: 'Use /model to pick another model.'},
-  FORBIDDEN: {cause: 'Provider denied access.', action: 'Check access or use /switch.'},
+  FORBIDDEN: {cause: 'Provider denied access.', action: 'Check access or use /model.'},
   UNSUPPORTED: {cause: 'Model or setting is unsupported.', action: 'Check /model and /effort.'},
   INVALID_INPUT: {cause: 'The request was rejected as invalid.', action: 'Check /effort, /model or /doctor.'},
   CONTEXT_LIMIT: {cause: 'The model context window is full.', action: 'Use /compact before retrying.'},

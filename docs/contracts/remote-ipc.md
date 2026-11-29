@@ -4,6 +4,8 @@ Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến tr�
 
 SDK contract 1.73 bổ sung trường `review` tuỳ chọn trên permission prompt trong snapshot và callback UI. Trường này chứa phần hiển thị đã redact. Scope, quyết định và việc thực thi thuộc backend. [ADR 0132](../adr/0132-approval-review-details.md)
 
+SDK contract 1.75 adds `recentModels` to the snapshot and the `fetchCustomModels`, `updateProvider`, and `removeCustomProvider` calls. `connectAccount` accepts `activate: false` to save credentials without switching the active conversation. `selectModel` accepts `freshContext` to apply selection before clearing the current conversation view. These flows require a 1.75 backend. [ADR 0135](../adr/0135-opencode-style-login-and-model-picker.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).

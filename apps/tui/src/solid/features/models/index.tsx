@@ -1,25 +1,33 @@
 /** @jsxImportSource @opentui/solid */
 import {callClient} from '../../hooks/client-call';
-import {createEffect, createMemo, createSignal, onCleanup, Show, untrack, type Accessor} from 'solid-js';
-import {isCodingModel, type ModelInfo, type Provider} from '@cosmew/contracts';
+import {createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor} from 'solid-js';
+import type {ModelInfo, Provider, Selection} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
-const useTextInput = (handler: NonNullable<import('../../contexts/keymap').KeybindingOptions['onKey']>) =>
-  useKeybindings(
-    {},
-    {
-      onKey: handler,
-    },
-  );
 import {useOverlay} from '../../contexts/overlay';
-import {KeyHint, TextLine} from '../../ui';
+import {TextLine} from '../../ui';
 import {Dialog, PickerDialog, TextEntry, useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
+import {ConnectDialog} from '../connect';
+import {
+  buildModelPickerItems,
+  effortNotice,
+  hasBudgetHint,
+  levelsFor,
+  type ModelPickerEntry,
+} from '../../../core/features/models/logic';
+
+export {modelLimitsLabel} from '../../../core/features/models/logic';
+
 function useEffortMetadata(accountId: Accessor<string | undefined>, modelId: Accessor<string | undefined>) {
   const client = useClient();
   const [loading, setLoading] = createSignal(false);
   createEffect(() => {
     const account = accountId();
     const model = modelId();
+    if (!account || !model) {
+      setLoading(false);
+      return;
+    }
     let mounted = true;
     const pending = untrack(() =>
       client.refreshModelMetadata({
@@ -37,17 +45,28 @@ function useEffortMetadata(accountId: Accessor<string | undefined>, modelId: Acc
   });
   return loading;
 }
-import {levelsFor, modelLimitsLabel, effortNotice, hasBudgetHint} from '../../../core/features/models/logic';
-export {modelLimitsLabel} from '../../../core/features/models/logic';
+
 const budgetHint = (model?: ModelInfo | null, provider?: Provider | null) =>
   hasBudgetHint(model, provider) ? (
     <TextLine wrap="truncate-end">Budget-based thinking: level sets the token budget</TextLine>
   ) : null;
+
+interface PendingAccountSwitch {
+  accountId: string;
+  modelId: string;
+  providerName: string;
+  accountAlias?: string;
+  effort?: string;
+}
+
 export interface ModelsDialogProps extends DialogProps {
   accountId?: string;
   onChanged?: () => void;
   isStreaming?: boolean;
+  readClipboard?: () => Promise<string | undefined>;
+  afterLogin?: {accountId: string; modelId?: string};
 }
+
 export function ModelsDialog(input: ModelsDialogProps) {
   const props = input;
   const {accountId, onChanged} = input;
@@ -59,171 +78,353 @@ export function ModelsDialog(input: ModelsDialogProps) {
     return client.status();
   });
   const task = useDialogTask();
-  const [account, setAccount] = createSignal(accountId);
+
   const [manual, setManual] = createSignal(false);
-  const [model, setModel] = createSignal<string | null>(null);
+  const [effortTarget, setEffortTarget] = createSignal<{accountId: string; model: ModelInfo} | null>(null);
   const [chosenEffort, setChosenEffort] = createSignal('default');
+  const [pendingSwitch, setPendingSwitch] = createSignal<PendingAccountSwitch | null>(null);
   const [showAll, setShowAll] = createSignal(false);
-  const allModels = createMemo(() => {
-    revision();
-    return client.cachedModels(account());
-  });
-  const selection = createMemo(() => {
-    revision();
-    return status().selection;
-  });
-  const selectedId = createMemo(() =>
-    selection()?.accountId === (account() ?? status().activeAccount?.id) ? selection()?.modelId : undefined,
-  );
-  const codingModels = createMemo(() => allModels().filter(m => isCodingModel(m, selectedId())));
-  const hidden = createMemo(() => allModels().length - codingModels().length);
-  const models = createMemo(() => (showAll() ? allModels() : codingModels()));
-  const chosen = createMemo(() => models().find(m => m.id === model()));
-  const provider = createMemo(() => {
-    revision();
-    return client
-      .status()
-      .providers.find(
-        p => p.id === client.listAccounts().find(a => a.id === (account() ?? status().activeAccount?.id))?.providerId,
-      );
-  });
-  /** Highlighted model and the effort ←/→ picked for it (the list's Enter applies both). */
-  const [highlight, setHighlight] = createSignal<string>();
+  const [searchQuery, setSearchQuery] = createSignal('');
+  const [highlightId, setHighlightId] = createSignal<string>();
   const [effortPick, setEffortPick] = createSignal<Record<string, string>>({});
   const [note, setNote] = createSignal('');
-  const highlighted = createMemo(
-    () => models().find(m => m.id === highlight()) ?? models().find(m => m.id === status().selection?.modelId),
-  );
+
+  const built = createMemo(() => {
+    revision();
+    return buildModelPickerItems({
+      accounts: client.listAccounts(),
+      providers: client.listProviders(),
+      integrations: client.listIntegrations(),
+      cachedModels: id => client.cachedModels(id),
+      recentModels: client.recentModels(),
+      activeSelection: status().selection,
+      activeAccountId: accountId ?? status().activeAccount?.id,
+      showAll: showAll() || !!searchQuery(),
+    });
+  });
+
+  const items = createMemo(() => built().items);
+  const hidden = createMemo(() => built().hiddenNonCoding);
+
+  const highlightedEntry = createMemo<ModelPickerEntry | undefined>(() => {
+    const list = items();
+    return (
+      list.find(item => item.id === highlightId()) ??
+      list.find(item => item.current) ??
+      list.find(item => item.kind !== 'disconnected') ??
+      list[0]
+    );
+  });
+
+  const activeProviderFor = (providerId?: string): Provider | undefined => {
+    revision();
+    if (!providerId) return undefined;
+    return (
+      client.listProviders().find(p => p.id === providerId) ??
+      client.listIntegrations().find(i => i.provider.id === providerId)?.provider
+    );
+  };
+
+  const highlightedModel = createMemo(() => highlightedEntry()?.model);
+  const highlightedProvider = createMemo(() => activeProviderFor(highlightedEntry()?.providerId));
+  const effortTargetProvider = createMemo(() => {
+    const target = effortTarget();
+    if (!target) return undefined;
+    const acc = client.listAccounts().find(a => a.id === target.accountId);
+    return activeProviderFor(acc?.providerId);
+  });
+
   const loading = useEffortMetadata(
-    () => account(),
-    () => chosen()?.id ?? highlighted()?.id,
+    () => effortTarget()?.accountId ?? highlightedEntry()?.accountId,
+    () => effortTarget()?.model.id ?? highlightedEntry()?.modelId,
   );
+
+  const effortKey = (accId: string, modelId: string) => `${accId}:${modelId}`;
+
   const stepEffort = (step: 1 | -1) => {
-    const efforts = levelsFor(highlighted());
-    if (!highlighted() || !efforts.length) {
-      setNote(effortNotice(highlighted(), provider()));
+    const entry = highlightedEntry();
+    if (!entry || entry.kind === 'disconnected' || !entry.accountId || !entry.model) {
+      setNote('Connect this provider first to configure reasoning effort.');
       return;
     }
-    const at = efforts.indexOf(effortPick()[highlighted()!.id] ?? status().reasoningEffort ?? '');
+    const efforts = levelsFor(entry.model);
+    if (!efforts.length) {
+      setNote(effortNotice(entry.model, highlightedProvider()));
+      return;
+    }
+    const key = effortKey(entry.accountId, entry.model.id);
+    const at = efforts.indexOf(effortPick()[key] ?? status().reasoningEffort ?? '');
     const next = efforts[Math.max(0, Math.min(efforts.length - 1, (at < 0 ? efforts.length - 1 : at) + step))]!;
-    setEffortPick(old => ({
-      ...old,
-      [highlighted()!.id]: next,
-    }));
+    setEffortPick(old => ({...old, [key]: next}));
     setNote('');
   };
+
+  const applySelection = (
+    targetAccountId: string,
+    targetModelId: string,
+    effort?: string,
+    options?: {sessionOnly?: boolean; continueHistory?: boolean},
+  ) =>
+    void task.run(async signal => {
+      if (input.isStreaming) {
+        task.setMessage('Cancel the active response before changing model.');
+        return;
+      }
+      const sessionOnly = Boolean(options?.sessionOnly);
+      const activeSession = client.activeSession();
+      const currentAccountId = activeSession?.selection.accountId ?? status().activeAccount?.id;
+      const switchingAccount = Boolean(currentAccountId && targetAccountId !== currentAccountId);
+      const hasHistory = (activeSession?.messages.length ?? 0) > 0;
+      if (switchingAccount && sessionOnly) {
+        task.setMessage('Press Enter to switch to another account.');
+        return;
+      }
+
+      // ADR 0009: switching to another account with an active conversation requires explicit confirmation.
+      if (switchingAccount && hasHistory && options?.continueHistory === undefined) {
+        const targetAcc = client.listAccounts().find(a => a.id === targetAccountId);
+        const targetProvider = activeProviderFor(targetAcc?.providerId);
+        setPendingSwitch({
+          accountId: targetAccountId,
+          modelId: targetModelId,
+          providerName: targetProvider?.name ?? targetAcc?.providerId ?? 'provider',
+          accountAlias: targetAcc?.alias,
+          effort,
+        });
+        return;
+      }
+
+      if (!client.cachedModels(targetAccountId).some(m => m.id === targetModelId)) {
+        task.setMessage('This model was not found in the account catalog. Refresh or add its model ID manually.');
+        return;
+      }
+
+      if (switchingAccount && hasHistory && options?.continueHistory) {
+        await client.switchAccount(targetAccountId, true, targetModelId, signal);
+      } else {
+        await callClient(client, 'selectModel', targetModelId, {
+          accountId: targetAccountId,
+          scope: sessionOnly ? 'session' : undefined,
+          freshContext: switchingAccount && hasHistory,
+        });
+      }
+
+      if (signal.aborted) return;
+      if (effort) {
+        await callClient(client, 'setReasoningEffort', effort, sessionOnly ? {scope: 'session'} : undefined);
+      }
+      setPendingSwitch(null);
+      setEffortTarget(null);
+      onChanged?.();
+      router.close();
+    });
+
+  onMount(() => {
+    const target = input.afterLogin;
+    if (!target) return;
+    if (target.modelId) applySelection(target.accountId, target.modelId);
+    else task.setMessage('Provider connected. Select a model.');
+  });
+
+  const openAfterLogin = (selection?: Partial<Selection> & {accountId: string}) =>
+    router.open('models', () => <ModelsDialog {...props} afterLogin={selection} />);
+
+  const handleSelectEntry = (entry: ModelPickerEntry) => {
+    if (task.busy()) return;
+    if (input.isStreaming) {
+      task.setMessage('Cancel the active response before changing model.');
+      return;
+    }
+    if (entry.kind === 'disconnected') {
+      router.open('connect', () => (
+        <ConnectDialog
+          {...props}
+          initialProviderId={entry.providerId}
+          pendingModelId={entry.modelId}
+          onChanged={onChanged}
+          onOpenModels={id =>
+            router.open('models', () => <ModelsDialog {...props} accountId={id} onChanged={onChanged} />)
+          }
+          onCancel={() => openAfterLogin()}
+          onConnected={(accountId, modelId) => openAfterLogin({accountId, modelId})}
+        />
+      ));
+      return;
+    }
+
+    if (!entry.accountId) return;
+    if (!entry.modelId) {
+      refreshModels(entry.accountId);
+      return;
+    }
+    const stagedEffort = effortPick()[effortKey(entry.accountId, entry.modelId)];
+    applySelection(entry.accountId, entry.modelId, stagedEffort);
+  };
+
   useKeybindings(
     {
       ModelPicker: {
         'modelPicker:decreaseEffort': () => stepEffort(-1),
         'modelPicker:increaseEffort': () => stepEffort(1),
         'modelPicker:sessionOnly': () => {
-          if (highlighted()) select(highlighted()!.id, effortPick()[highlighted()!.id], true);
+          const entry = highlightedEntry();
+          if (entry && entry.kind !== 'disconnected' && entry.accountId && entry.modelId) {
+            applySelection(entry.accountId, entry.modelId, effortPick()[effortKey(entry.accountId, entry.modelId)], {
+              sessionOnly: true,
+            });
+          }
         },
+        'modelPicker:showAll': () => setShowAll(value => !value),
       },
     },
     {
-      isActive: () => !manual() && !model() && !task.busy(),
+      isActive: () => !manual() && !effortTarget() && !pendingSwitch() && !task.busy(),
     },
   );
+
   useKeybindings(
     {
       ModelPicker: {
         'modelPicker:sessionOnly': () => {
-          if (chosen() && chosenEffort() !== 'back') select(chosen()!.id, chosenEffort(), true);
+          const target = effortTarget();
+          if (target && chosenEffort() !== 'back') {
+            applySelection(target.accountId, target.model.id, chosenEffort(), {sessionOnly: true});
+          }
         },
       },
     },
     {
-      isActive: () => !!chosen() && !task.busy(),
+      isActive: () => !!effortTarget() && !task.busy(),
     },
   );
-  const select = (id: string, effort?: string, sessionOnly = false) =>
+
+  const refreshModels = (targetAccountId?: string) =>
     void task.run(async signal => {
-      if (input.isStreaming) {
-        task.setMessage('Cancel the active response before changing model.');
+      if (!targetAccountId) {
+        task.setMessage('Connect a provider first to discover models.');
         return;
       }
-      if (sessionOnly)
-        await callClient(client, 'selectModel', id, {
-          accountId: account(),
-          scope: 'session',
-        });
-      else if (account() && account() !== status().activeAccount?.id)
-        await client.switchAccount(account()!, true, id, signal);
-      else await callClient(client, 'selectModel', id);
-      if (signal.aborted) return;
-      if (effort)
-        await callClient(
-          client,
-          'setReasoningEffort',
-          effort,
-          sessionOnly
-            ? {
-                scope: 'session',
-              }
-            : undefined,
-        );
-      onChanged?.();
-      router.close();
+      await client.discoverModels({accountId: targetAccountId, signal});
     });
+
   useKeymap(
+    {history: () => refreshModels(highlightedEntry()?.accountId ?? accountId ?? status().activeAccount?.id)},
+    {isActive: () => !manual() && !effortTarget() && !pendingSwitch()},
+  );
+
+  useKeybindings(
+    {},
     {
-      history: () =>
-        void task.run(async signal => {
-          await client.discoverModels({
-            accountId: account(),
-            signal,
-          });
-        }),
-    },
-    {
-      isActive: () => !manual() && !model(),
+      isActive: () => !manual() && !effortTarget() && !pendingSwitch() && !task.busy(),
+      onKey: (ch, key) => {
+        if (key.eventType === 'release') return;
+        if (key.ctrl && ch === 'a') {
+          setManual(true);
+          return true;
+        }
+        if ((key.ctrl && ch === 'e') || key.tab) {
+          const entry = highlightedEntry();
+          if (entry && entry.kind !== 'disconnected' && entry.accountId && entry.model) {
+            setEffortTarget({accountId: entry.accountId, model: entry.model});
+            return true;
+          }
+        }
+      },
     },
   );
-  useTextInput((input, key) => {
-    if (key.eventType === 'release') return;
-    if (manual() || model() || task.busy()) return;
-    if (key.ctrl && input === 'a') setManual(true);
-    if (key.tab && !accountId) {
-      const accounts = client.listAccounts().filter(a => a.status !== 'logged-out');
-      const index = accounts.findIndex(a => a.id === (account() ?? status().activeAccount?.id));
-      setAccount(accounts[(index + (key.shift ? accounts.length - 1 : 1)) % accounts.length]?.id);
-    }
-  });
+
   const renderView = () => {
-    if (manual())
+    const switching = pendingSwitch();
+    if (switching) {
+      return (
+        <PickerDialog
+          title={`Switch to ${switching.providerName} · ${switching.modelId}`}
+          {...props}
+          filterable={false}
+          initialItem="cancel"
+          message={task.message()}
+          hint="↑/↓ move · Enter confirm · Esc back"
+          onCancel={() => setPendingSwitch(null)}
+          items={[
+            {
+              id: 'fresh',
+              label: 'Start fresh conversation',
+              description: 'Starts new context; previous chat is kept in /resume',
+            },
+            {
+              id: 'continue',
+              label: 'Continue current conversation',
+              description: 'Transfers committed chat history to this account',
+            },
+            {
+              id: 'cancel',
+              label: 'Cancel',
+            },
+          ]}
+          onSelect={item => {
+            if (item.id === 'cancel') {
+              setPendingSwitch(null);
+              return;
+            }
+            applySelection(switching.accountId, switching.modelId, switching.effort, {
+              continueHistory: item.id === 'continue',
+            });
+          }}
+        >
+          <TextLine>{`Account: ${switching.accountAlias ?? switching.providerName}`}</TextLine>
+        </PickerDialog>
+      );
+    }
+
+    if (manual()) {
+      const targetAccountId = highlightedEntry()?.accountId ?? accountId ?? status().activeAccount?.id;
       return (
         <Dialog title="Manual model ID" {...props} message={task.message()}>
           <TextEntry
-            label="Model"
+            label="Model ID"
             maxLength={200}
+            stripWhitespace
+            hint="Enter save model · Esc back"
+            onCancel={() => setManual(false)}
             onSubmit={value =>
               void task.run(async () => {
                 if (input.isStreaming) {
                   task.setMessage('Cancel the active response first.');
                   return;
                 }
-                const added = await callClient(client, 'addManualModel', value.trim(), account());
-                setModel(added.id);
+                if (!targetAccountId) {
+                  task.setMessage('Connect a provider first before adding a manual model ID.');
+                  return;
+                }
+                const added = await callClient(client, 'addManualModel', value.trim(), targetAccountId);
                 setManual(false);
+                setEffortTarget({accountId: targetAccountId, model: added});
               })
             }
           />
         </Dialog>
       );
-    if (chosen())
+    }
+
+    const target = effortTarget();
+    if (target) {
       return (
         <PickerDialog
-          title={`Model · ${chosen()!.id}`}
+          title={`Effort · ${target.model.id}`}
           {...props}
-          message={task.message() || (loading() ? 'Loading effort levels…' : effortNotice(chosen(), provider()))}
+          filterable={false}
+          message={
+            task.message() ||
+            (loading() ? 'Loading effort levels…' : effortNotice(target.model, effortTargetProvider()))
+          }
+          hint="↑/↓ move · Enter select · Ctrl+S session only · Esc back"
+          onCancel={() => setEffortTarget(null)}
           items={[
             {
               id: 'default',
               label: 'Auto · provider default',
             },
-            ...levelsFor(chosen()).map(id => ({
+            ...levelsFor(target.model).map(id => ({
               id,
               label: id,
             })),
@@ -233,56 +434,71 @@ export function ModelsDialog(input: ModelsDialogProps) {
             },
           ]}
           onHighlight={item => setChosenEffort(item.id)}
-          onSelect={item => (item.id === 'back' ? setModel(null) : select(chosen()!.id, item.id))}
+          onSelect={item =>
+            item.id === 'back' ? setEffortTarget(null) : applySelection(target.accountId, target.model.id, item.id)
+          }
         >
-          {budgetHint(chosen(), provider())}
+          {budgetHint(target.model, effortTargetProvider())}
         </PickerDialog>
       );
+    }
+
+    const activeEntry = highlightedEntry();
+    const activeEffort =
+      activeEntry?.accountId && activeEntry?.modelId
+        ? (effortPick()[effortKey(activeEntry.accountId, activeEntry.modelId)] ?? status().reasoningEffort ?? 'default')
+        : 'default';
+
     return (
       <PickerDialog
-        title="Model / Reasoning effort"
-        onTextKey={input => {
-          if (input !== 'a') return false;
-          setShowAll(value => !value);
-          return true;
-        }}
+        title="Select model"
+        filterable
+        showSearch
+        placeholder="Search models or providers"
+        onQueryChange={setSearchQuery}
         {...props}
         message={task.busy() ? 'Discovering models…' : loading() ? 'Loading effort levels…' : task.message()}
-        items={models().map(m => {
-          const limits = modelLimitsLabel(m);
-          const efforts = levelsFor(m).join(' · ') || 'No effort levels known · provider default';
-          return {
-            id: m.id,
-            keywords: m.name,
-            label: m.id,
-            current: m.id === status().selection?.modelId,
-            description: limits ? `${limits} · ${efforts}` : efforts,
-          };
-        })}
-        onHighlight={item => setHighlight(item.id)}
-        onSelect={item => (effortPick()[item.id] ? select(item.id, effortPick()[item.id]) : setModel(item.id))}
+        hint="Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close"
+        items={items()}
+        onHighlight={item => {
+          setHighlightId(item.id);
+          setNote('');
+        }}
+        onSelect={handleSelectEntry}
       >
-        {hidden() > 0 && (
-          <TextLine>{`${hidden()} non-coding models ${showAll() ? 'shown · press a to hide' : 'hidden · press a to show all'}`}</TextLine>
+        {hidden() > 0 && !searchQuery() && (
+          <TextLine>{`${hidden()} non-coding models · Alt+A ${showAll() ? 'hide' : 'show all'}`}</TextLine>
         )}
-        <TextLine wrap="truncate-end">{`Account: ${client.listAccounts().find(a => a.id === (account() ?? status().activeAccount?.id))?.alias ?? 'No account'}`}</TextLine>
-        <KeyHint keys="s" label="session only · Tab account" />
-        <KeyHint keys="Ctrl+R" label="discover · Ctrl+A manual" />
-        {budgetHint(highlighted(), provider())}
-        {highlighted() && levelsFor(highlighted()).length ? (
-          <TextLine>{`←/→ effort: ${effortPick()[highlighted()!.id] ?? status().reasoningEffort ?? 'default'}${note() ? ' · ' + note() : ''}`}</TextLine>
-        ) : (
-          <TextLine>{note() || effortNotice(highlighted(), provider())}</TextLine>
-        )}
+        {budgetHint(highlightedModel(), highlightedProvider())}
+        {activeEntry?.kind === 'disconnected' ? (
+          <TextLine>{`${activeEntry.providerName} is not connected · press Enter to sign in`}</TextLine>
+        ) : highlightedModel() && levelsFor(highlightedModel()).length ? (
+          <TextLine>{`←/→ effort: ${activeEffort}${note() ? ' · ' + note() : ''}`}</TextLine>
+        ) : highlightedModel() ? (
+          <TextLine>{note() || effortNotice(highlightedModel(), highlightedProvider())}</TextLine>
+        ) : null}
       </PickerDialog>
     );
   };
+
   return (
-    <Show when={manual() ? 'manual' : chosen() ? `chosen:${chosen()!.id}` : `models:${account() ?? 'active'}`} keyed>
+    <Show
+      when={
+        pendingSwitch()
+          ? `confirm:${pendingSwitch()!.accountId}:${pendingSwitch()!.modelId}`
+          : manual()
+            ? 'manual'
+            : effortTarget()
+              ? `effort:${effortTarget()!.accountId}:${effortTarget()!.model.id}`
+              : `models:${accountId ?? 'all'}`
+      }
+      keyed
+    >
       {_ => renderView()}
     </Show>
   );
 }
+
 export function EffortDialog(input: ModelsDialogProps) {
   const props = input;
   const {onChanged} = input;
@@ -307,16 +523,7 @@ export function EffortDialog(input: ModelsDialogProps) {
         task.setMessage('Cancel the active response first.');
         return;
       }
-      await callClient(
-        client,
-        'setReasoningEffort',
-        id,
-        sessionOnly
-          ? {
-              scope: 'session',
-            }
-          : undefined,
-      );
+      await callClient(client, 'setReasoningEffort', id, sessionOnly ? {scope: 'session'} : undefined);
       onChanged?.();
       router.close();
     });

@@ -13,14 +13,7 @@ bun run cosmew
 
 The existing CLI package exports a `cosmew` executable. With that package linked on PATH, `cosmew` in a terminal also starts the TUI; no global install is performed by this change. `hannes chat` retains the line-oriented wizard; noninteractive administration remains available.
 
-1. Enter `/login`. Type to filter registry providers, navigate with arrows and Enter. Each row shows connected state and available methods. `Ctrl+A` opens account management. Custom endpoint is always available at the end of the filtered list.
-2. Choose the method and a unique account name. API keys and OAuth codes are masked and never added to composer history. Environment mode accepts a variable **name**, not its value. No-auth skips the secret prompt. Keyring failure offers an actionable environment-mode alternative, with no plaintext fallback.
-3. OpenRouter additionally offers its official OAuth PKCE method. Open the displayed URL, authorize access to your OpenRouter API credits and paste the one-time code. On short terminals use PgUp/PgDn to view the wrapped URL. Esc cancels; expired/failed codes require a fresh authorization.
-4. Successful connection opens `/model`. Choose a cached/discovered model, use `Ctrl+R` for discovery, `Ctrl+A` for a manual ID and Tab/Shift+Tab to switch the provider account. Enter selects. Send a message to invoke the actual configured adapter.
-5. `/login` then Ctrl+A opens account management; `/logout` opens searchable accounts for sign-out. Enter opens Switch, Add, Rename, Reconnect, Logout and Remove. Logout/removal requires an explicit confirmation; Cancel is selected initially. A failed deletion leaves the account fenced and available for retry.
-6. Restart retains settings/accounts/models. `/resume` opens saved sessions. Account/model changes start fresh contexts; prior sessions are preserved.
-
-Custom endpoints collect ID, URL, protocol, auth requirement, discovery protocol or manual model ID. Root validates HTTPS/loopback policy and rejects URL credentials, query, fragment and remote cleartext HTTP before saving. Manual-only endpoints validate using an actual small generation request, which may incur provider charges. Discovery validates access to a catalog, not generation entitlement; OpenRouter separately checks authenticated `/key`.
+The current TUI uses `/login` or `/connect` to find providers and manage credentials, and `/model` to search and switch models across accounts. The [provider user guide](../subsystems/providers-and-auth.md#sign-in-and-select-a-model) covers paste, sign-in, custom endpoints, and account-switch confirmation. [ADR 0135](../adr/0135-opencode-style-login-and-model-picker.md)
 
 ## Command audit and migration
 
@@ -103,6 +96,6 @@ SUB1 and login UX follow-up: [current behavior and evidence](subscription-auth.m
 
 ## Simplified logout (2026-11-15)
 
-`/logout` no longer opens general account management. With one saved account it signs out immediately; with several, a focused searchable sign-out picker selects the active account initially and Enter signs out the selected account. Esc cancels without changing credentials. Other accounts stay connected. `/accounts` retains Switch/Add/Rename/Reconnect/Logout/Remove and its existing removal confirmation. Failed credential deletion is never reported as success and stays retryable from the sign-out picker, including identities fenced as logged-out. Environment references are detached locally; shell environment values and remote provider credentials are not revoked.
+`/logout` no longer opens general account management. With one saved account it signs out immediately; with several, a focused searchable sign-out picker selects the active account initially and Enter signs out the selected account. Esc cancels without changing credentials. Other accounts stay connected. `/accounts` retains Add/Rename/Reconnect/Logout/Remove and its existing removal confirmation. Account switching is now part of `/model`. Failed credential deletion is never reported as success and stays retryable from the sign-out picker, including identities fenced as logged-out. Environment references are detached locally; shell environment values and remote provider credentials are not revoked.
 
 Verification: typecheck/lint pass; `HANNES_TEST_KEYRING=1 HANNES_TEST_COPILOT=1 bun test tests`: 130 pass, 0 fail. Coverage includes single-account direct logout, multi-account selection/cancellation, failed deletion/retry, and updated actual PTY API/custom-endpoint/subscription logout flows. No public contract or storage schema change.

@@ -24,7 +24,6 @@ export type CommandHandler =
   | 'sandbox'
   | 'permissions'
   | 'backend'
-  | 'switch'
   | 'model'
   | 'resume'
   | 'fork'
@@ -253,15 +252,6 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Sign Out',
     description: 'Confirm sign-out of a named account and delete its local credential',
     category: 'Providers & Models',
-  },
-  {
-    command: '/switch',
-    handler: 'switch',
-    aliases: ['/account'],
-    title: 'Switch Account',
-    description: 'Use another connected account while continuing the current conversation',
-    category: 'Providers & Models',
-    arguments: 'optional',
   },
   {
     command: '/doctor',
@@ -663,7 +653,7 @@ const LEGACY_COMMANDS: readonly SlashCommandDef[] = [
     arguments: 'optional',
     aliases: [],
     title: 'Manage Accounts',
-    description: 'Manage connected provider accounts, switch active account, or log out',
+    description: 'Manage connected provider accounts or log out',
     category: 'Providers & Models',
   },
 ];

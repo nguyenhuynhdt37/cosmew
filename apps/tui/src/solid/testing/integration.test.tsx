@@ -493,11 +493,12 @@ test('the signed-out composer can open Connect and choose a model', async () => 
   await key(view, '\r');
   await settle();
   expect(connected, view.lastFrame()).toBe(true);
-  expect(view.lastFrame()).toContain('Model / Reasoning effort');
+  expect(view.lastFrame()).toContain('Checked Sample API');
   expect(view.lastFrame()).not.toContain('fixture-private-key');
   expect(f.checks()).toBe(1);
   await key(view, '\r');
   await settle();
+  expect(view.lastFrame()).toContain('Select model');
   await key(view, '\r');
   await settle();
   expect(f.checks()).toBe(1);
@@ -682,7 +683,7 @@ test('a question and a picker keep the live transcript visible and restore the d
     await tui.idle();
     await tui.type('DRAFT_SURVIVES_PICKER');
     await tui.press('\x1bp');
-    await tui.waitFor('Model / Reasoning effort'); // Alt+P opens the model picker and keeps the draft
+    await tui.waitFor('Select model'); // Alt+P opens the model picker and keeps the draft
     expect(tui.frame()).toContain('LIVE_BEFORE_QUESTION');
     expect(tui.frame()).not.toContain('DRAFT_SURVIVES_PICKER');
     await tui.press('\x1b');

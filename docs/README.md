@@ -18,6 +18,8 @@ TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` l�
 
 Interactive workspace trust and Claude-compatible user keybindings: [ADR 0075](adr/0075-persistent-workspace-consent-and-claude-keybindings.md).
 
+Provider sign-in, the unified `/model` picker, and custom provider configuration. [ADR 0135](adr/0135-opencode-style-login-and-model-picker.md) · [User guide](subsystems/providers-and-auth.md)
+
 Fullscreen wheel/trackpad navigation and terminal input lifecycle: [ADR 0079](adr/0079-terminal-mouse-wheel.md).
 
 # Điều hướng đặc tả Cosmew

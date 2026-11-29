@@ -2,27 +2,29 @@
 
 exports[`models matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model / Reasoning effort
-  Account: Personal
-  s session only · Tab account
-  Ctrl+R discover · Ctrl+A manual
+  Select model
   ←/→ effort: default
+  ╭──────────────────────────────────╮
+  │ ⌕ Search models or providers     │
+  ╰──────────────────────────────────╯
+    Sample API
   ❯ ✔ sample-model  100k ctx · tools …
 
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close"
+  Type to search · Enter select · ←/→
+  or Ctrl+E effort · Ctrl+R refresh ·
+  Esc close"
 `;
 
 exports[`model effort choices matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model · sample-model
+  Effort · sample-model
   ❯ Auto · provider default
     low
     high
     Back to models
 
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close"
+  ↑/↓ move · Enter select · Ctrl+S
+  session only · Esc back"
 `;
 
 exports[`effort slider matches Ink at 40 columns 1`] = `
@@ -38,34 +40,34 @@ exports[`effort slider matches Ink at 40 columns 1`] = `
 
 exports[`connect providers matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · provider
-  Ctrl+A providers / accounts · Esc
-  cancels sign-in
-  ❯ Sample API · Connected
-    Custom provider · any gateway or …
+  Connect a provider
+  ╭──────────────────────────────────╮
+  │ ⌕ Search providers               │
+  ╰──────────────────────────────────╯
+    Other
+  ❯ ✓ Sample API          Connected
+    Custom
+    Custom provider (Op…  Add OpenAI …
 
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close"
+  Type to search · ↑/↓ move · Enter
+  select · Ctrl+A accounts · Esc close"
 `;
 
 exports[`connect key matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · secret
-  Ctrl+A providers / accounts · Esc
-  cancels sign-in
-  API key · hidden · OS keyring: ▏
-  Enter Esc save · close"
+  Sample API · API key
+  API key (OS keyring): ▏
+  Paste key (Cmd+V / Ctrl+V) · Enter
+  save to keyring · Esc back"
 `;
 
 exports[`accounts matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · accounts
-  Ctrl+A providers / accounts · Esc
-  cancels sign-in
-  ❯ ✔ Personal  ·  sample · valid
+  Connected accounts
+  ❯ ✔ Personal  Sample API · valid
 
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close"
+  Type to search · ↑/↓ move · Enter
+  manage · Ctrl+A providers · Esc back"
 `;
 
 exports[`settings Config matches Ink at 40 columns 1`] = `
@@ -158,25 +160,27 @@ exports[`settings Stats matches Ink at 40 columns 1`] = `
 
 exports[`models matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model / Reasoning effort
-  Account: Personal
-  s session only · Tab account
-  Ctrl+R discover · Ctrl+A manual
+  Select model
   ←/→ effort: default
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search models or providers                                             │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    Sample API
   ❯ ✔ sample-model  100k ctx · tools · low · high
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc
+  close"
 `;
 
 exports[`model effort choices matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model · sample-model
+  Effort · sample-model
   ❯ Auto · provider default
     low
     high
     Back to models
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  ↑/↓ move · Enter select · Ctrl+S session only · Esc back"
 `;
 
 exports[`effort slider matches Ink at 80 columns 1`] = `
@@ -191,29 +195,31 @@ exports[`effort slider matches Ink at 80 columns 1`] = `
 
 exports[`connect providers matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · provider
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  ❯ Sample API · Connected
-    Custom provider · any gateway or endpoint (9Router, LiteLLM…)
+  Connect a provider
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search providers                                                       │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    Other
+  ❯ ✓ Sample API                         Connected
+    Custom
+    Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthrop…
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · ↑/↓ move · Enter select · Ctrl+A accounts · Esc close"
 `;
 
 exports[`connect key matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · secret
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  API key · hidden · OS keyring: ▏
-  Enter Esc save · close"
+  Sample API · API key
+  API key (OS keyring): ▏
+  Paste key (Cmd+V / Ctrl+V) · Enter save to keyring · Esc back"
 `;
 
 exports[`accounts matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · accounts
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  ❯ ✔ Personal  ·  sample · valid
+  Connected accounts
+  ❯ ✔ Personal  Sample API · valid
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · ↑/↓ move · Enter manage · Ctrl+A providers · Esc back"
 `;
 
 exports[`settings Config matches Ink at 80 columns 1`] = `
@@ -306,25 +312,26 @@ exports[`settings Stats matches Ink at 80 columns 1`] = `
 
 exports[`models matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model / Reasoning effort
-  Account: Personal
-  s session only · Tab account
-  Ctrl+R discover · Ctrl+A manual
+  Select model
   ←/→ effort: default
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search models or providers                                                                                     │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+    Sample API
   ❯ ✔ sample-model  100k ctx · tools · low · high
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close"
 `;
 
 exports[`model effort choices matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model · sample-model
+  Effort · sample-model
   ❯ Auto · provider default
     low
     high
     Back to models
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  ↑/↓ move · Enter select · Ctrl+S session only · Esc back"
 `;
 
 exports[`effort slider matches Ink at 120 columns 1`] = `
@@ -339,29 +346,31 @@ exports[`effort slider matches Ink at 120 columns 1`] = `
 
 exports[`connect providers matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · provider
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  ❯ Sample API · Connected
-    Custom provider · any gateway or endpoint (9Router, LiteLLM…)
+  Connect a provider
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search providers                                                                                               │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+    Other
+  ❯ ✓ Sample API                         Connected
+    Custom
+    Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthropic endpoint
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · ↑/↓ move · Enter select · Ctrl+A accounts · Esc close"
 `;
 
 exports[`connect key matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · secret
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  API key · hidden · OS keyring: ▏
-  Enter Esc save · close"
+  Sample API · API key
+  API key (OS keyring): ▏
+  Paste key (Cmd+V / Ctrl+V) · Enter save to keyring · Esc back"
 `;
 
 exports[`accounts matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · accounts
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  ❯ ✔ Personal  ·  sample · valid
+  Connected accounts
+  ❯ ✔ Personal  Sample API · valid
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Type to search · ↑/↓ move · Enter manage · Ctrl+A providers · Esc back"
 `;
 
 exports[`settings Config matches Ink at 120 columns 1`] = `

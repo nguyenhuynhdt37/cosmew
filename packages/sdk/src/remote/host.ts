@@ -111,6 +111,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     providers: client.listProviders(),
     providerPresets: client.listProviderPresets(),
     accounts,
+    recentModels: safeCall(() => client.recentModels(), []),
     cachedModelsByAccount,
     defaultCachedModels: safeCall(() => client.cachedModels(), []),
     usage: client.usage(),

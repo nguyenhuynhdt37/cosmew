@@ -21,7 +21,6 @@ for (const width of [40, 80, 120]) {
   const cases: {
     name: string;
 
-    props?: Record<string, unknown>;
     solid: () => JSX.Element;
     keys?: string[];
   }[] = [
@@ -29,7 +28,7 @@ for (const width of [40, 80, 120]) {
     {
       name: 'model effort choices',
       solid: () => <ModelsDialog width={width} visibleRows={8} />,
-      keys: ['\r'],
+      keys: ['\x05'],
     },
     {name: 'effort slider', solid: () => <EffortDialog width={width} visibleRows={8} />},
     {name: 'connect providers', solid: () => <ConnectDialog width={width} visibleRows={8} />},
@@ -40,12 +39,10 @@ for (const width of [40, 80, 120]) {
     },
     {
       name: 'accounts',
-      props: {initialStep: 'accounts'},
       solid: () => <ConnectDialog width={width} visibleRows={8} initialStep="accounts" />,
     },
     ...(['Config', 'Status', 'Usage', 'Stats'] as const).map(initialTab => ({
       name: `settings ${initialTab}`,
-      props: {initialTab},
       solid: () => <SettingsDialog width={width} visibleRows={8} initialTab={initialTab} />,
     })),
   ];

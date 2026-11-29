@@ -327,9 +327,6 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
       case 'accounts':
         host.open('accounts', args);
         break;
-      case 'switch':
-        host.open('switch', args);
-        break;
       case 'logout':
         host.open('logout', args || client.status().activeAccount?.id);
         break;

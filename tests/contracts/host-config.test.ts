@@ -1,5 +1,12 @@
 import {expect, test} from 'bun:test';
-import {appendProvider, loadHostConfig, removeProvider, renderProviderToml} from '@cosmew/models';
+import {
+  appendProvider,
+  fetchCustomProviderModels,
+  loadHostConfig,
+  removeProvider,
+  renderProviderToml,
+  replaceProvider,
+} from '@cosmew/models';
 
 const load = (toml: string, reserved: string[] = ['chatgpt']) =>
   loadHostConfig(Bun.TOML.parse(toml), new Set(reserved));
@@ -191,4 +198,119 @@ test('reasoning declarations parse and round-trip with strict nested validation'
     expect({bad, count: result.providers.length}).toEqual({bad, count: 0});
     expect(result.diagnostics[0]?.message).toContain('reasoning');
   }
+});
+
+test('replaceProvider updates a custom provider in place while preserving comments and other tables', () => {
+  const initial = `# Top comment\n[agents]\nmax_threads = 6\n\n[model_providers.gw]\nname = "Old Gateway"\nbase_url = "https://old.example/v1"\nwire_api = "chat"\n\n[model_providers.other]\nname = "Other"\nbase_url = "https://other.example/v1"\n`;
+  const updated = load(
+    `[model_providers.gw]\nname = "New Gateway"\nbase_url = "https://new.example/v1"\nwire_api = "anthropic"\nmodels = ["claude-custom"]\n`,
+  ).providers[0]!;
+  const replaced = replaceProvider(initial, 'gw', updated);
+  expect(replaced).toContain('# Top comment');
+  expect(replaced).toContain('max_threads = 6');
+  expect(replaced).toContain('[model_providers.other]');
+  expect(replaced).toContain('name = "New Gateway"');
+  expect(replaced).toContain('wire_api = "anthropic"');
+  expect(replaced).not.toContain('Old Gateway');
+  expect(load(replaced).providers.map(p => p.provider.id)).toEqual(['gw', 'other']);
+});
+
+test('fetchCustomProviderModels validates URLs, forbids redirects/oversized responses, and calls only GET /models', async () => {
+  const badUrls = [
+    'http://remote.example.com/v1',
+    'file:///etc/passwd',
+    'ftp://files.example.com/v1',
+    'https://user:pass@api.example.com/v1',
+    'https://api.example.com/v1?key=secret',
+    'https://api.example.com/v1?',
+    'https://api.example.com/v1#frag',
+    'https://api.example.com/v1#',
+  ];
+  for (const baseURL of badUrls) {
+    await expect(
+      fetchCustomProviderModels({
+        baseURL,
+        protocol: 'chat',
+        apiKey: 'sk-test-key-1234',
+        fetch: (async () => {
+          throw new Error('should not fetch');
+        }) as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({code: 'POLICY'});
+  }
+
+  const seen: {url: string; auth: string | null; anthropicKey: string | null; redirect?: RequestRedirect}[] = [];
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url,
+      auth: headers.get('authorization'),
+      anthropicKey: headers.get('x-api-key'),
+      redirect: init?.redirect,
+    });
+    return Response.json({
+      data: [{id: 'model-1', name: 'Model 1', context_length: 65536}],
+    });
+  }) as unknown as typeof fetch;
+
+  const chatModels = await fetchCustomProviderModels({
+    baseURL: 'http://localhost:8080/v1',
+    protocol: 'chat',
+    apiKey: 'sk-local-1234',
+    fetch: fakeFetch,
+  });
+  expect(chatModels.map(m => m.id)).toEqual(['model-1']);
+  expect(seen[0]).toEqual({
+    url: 'http://localhost:8080/v1/models',
+    auth: 'Bearer sk-local-1234',
+    anthropicKey: null,
+    redirect: 'error',
+  });
+
+  const anthModels = await fetchCustomProviderModels({
+    baseURL: 'https://proxy.example.com/v1',
+    protocol: 'anthropic',
+    apiKey: 'sk-ant-5678',
+    fetch: fakeFetch,
+  });
+  expect(anthModels.map(m => m.id)).toEqual(['model-1']);
+  expect(seen[1]).toEqual({
+    url: 'https://proxy.example.com/v1/models',
+    auth: null,
+    anthropicKey: 'sk-ant-5678',
+    redirect: 'error',
+  });
+
+  // Oversized response is rejected with PROTOCOL
+  const oversizedFetch = (async () =>
+    new Response(JSON.stringify({data: [{id: 'a'.repeat(5000)}]}), {status: 200})) as unknown as typeof fetch;
+  await expect(
+    fetchCustomProviderModels({
+      baseURL: 'https://proxy.example.com/v1',
+      protocol: 'chat',
+      fetch: oversizedFetch,
+      maxBytes: 1024,
+    }),
+  ).rejects.toMatchObject({code: 'PROTOCOL'});
+});
+
+test('custom catalog timeout covers a stalled body and cancels the underlying stream', async () => {
+  let cancelled = false;
+  const response = new Response(
+    new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    }),
+  );
+  await expect(
+    fetchCustomProviderModels({
+      baseURL: 'https://proxy.example.com/v1',
+      protocol: 'chat',
+      fetch: (async () => response) as unknown as typeof fetch,
+      timeoutMs: 100,
+    }),
+  ).rejects.toMatchObject({code: 'TIMEOUT'});
+  expect(cancelled).toBe(true);
 });

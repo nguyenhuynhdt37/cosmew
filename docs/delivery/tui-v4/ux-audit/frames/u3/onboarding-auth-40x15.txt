@@ -1,10 +1,12 @@
 ────────────────────────────────────────
  Connect an account
  Step 2 of 4
- Choose a provider to sign in.
- Skip and connect later with /login.
- Ctrl+A providers / accounts
- ❯ Skip for now
+ ╭────────────────────────────────────╮
+ │ ⌕ Search providers                 │
+ ╰────────────────────────────────────╯
+ ❯ Skip for now            Connect a p…
+   Other
    Sample API
-   Custom provider · any gateway or en…
+   Custom
+   Custom provider (Open…  Add OpenAI …
  Enter to select · Esc to close

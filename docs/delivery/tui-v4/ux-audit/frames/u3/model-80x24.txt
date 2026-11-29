@@ -11,14 +11,14 @@
 
 
 
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Model / Reasoning effort
-  Account: Personal
-  s session only · Tab account
-  Ctrl+R discover · Ctrl+A manual
+  Select model
   ←/→ effort: default
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search models or providers                                             │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    Sample API
   ❯ ✔ sample-model  100k ctx · tools · low · high
 
-  ↑/↓ to navigate · Enter to select · Esc to close
+  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc
+  close

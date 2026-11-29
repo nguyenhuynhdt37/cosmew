@@ -5,7 +5,7 @@
 ❯ Explain the parser limit
 
 ✕ Provider sign-in failed.
-  Use /login or /switch.
+  Use /login or /model.
   Request failed [AUTH].
 
 ────────────────────────────────────────

@@ -501,3 +501,89 @@ export async function readClipboardImage(options?: ReadClipboardImageOptions): P
   if (platform === 'win32') return readWindowsClipboardImage(options?.timeoutMs ?? 3000, options?.windows);
   throw new Error('Image clipboard is unsupported on this host');
 }
+
+const MAX_CLIPBOARD_TEXT_BYTES = 64 * 1024;
+const LINUX_XSEL_BINS = ['/usr/bin/xsel', '/bin/xsel'] as const;
+const WINDOWS_GET_TEXT_SCRIPT =
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $t = Get-Clipboard -Raw; if ($null -ne $t) { [Console]::Out.Write($t) }';
+
+const launchMacClipboardText = (): ClipboardImageProcess =>
+  Bun.spawn({
+    cmd: ['/usr/bin/pbpaste'],
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+    env: {LANG: 'en_US.UTF-8'},
+  });
+
+export interface ReadClipboardTextOptions {
+  platform?: NodeJS.Platform;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  exists?: (path: string) => boolean;
+  launch?: (cmd: readonly string[]) => ClipboardImageProcess;
+}
+
+/**
+ * Fixed absolute OS clipboard text reader (macOS pbpaste, Linux wl-paste/xclip/xsel, Windows PowerShell).
+ * Bounded timeout and 64 KiB cap; never runs a shell. Returns undefined when clipboard is empty or unavailable.
+ */
+export async function readClipboardText(options?: ReadClipboardTextOptions): Promise<string | undefined> {
+  const platform = options?.platform ?? process.platform;
+  const timeoutMs = options?.timeoutMs ?? 1500;
+  const env = options?.env ?? process.env;
+  const exists = options?.exists ?? existsSync;
+  const runCmd = async (cmd: readonly string[]): Promise<string | undefined> => {
+    try {
+      const launch =
+        options?.launch ??
+        (platform === 'darwin'
+          ? () => launchMacClipboardText()
+          : platform === 'linux'
+            ? () => launchLinuxImageClipboard(cmd, env)
+            : () => launchWindowsImageClipboard(cmd));
+      const {exitCode, bytes} = await readBoundedStdout(
+        () => launch(cmd),
+        timeoutMs,
+        MAX_CLIPBOARD_TEXT_BYTES,
+        'Clipboard text exceeds limit',
+      );
+      if (exitCode !== 0) return undefined;
+      return bytes.toString('utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  if (platform === 'darwin') {
+    if (!options?.launch && !exists('/usr/bin/pbpaste')) return undefined;
+    return runCmd(['/usr/bin/pbpaste']);
+  }
+  if (platform === 'linux') {
+    if (env.WAYLAND_DISPLAY) {
+      const bin = LINUX_WAYLAND_PASTE_BINS.find(path => exists(path));
+      if (bin) {
+        const text = await runCmd([bin, '--no-newline']);
+        if (text !== undefined) return text;
+      }
+    }
+    if (env.DISPLAY) {
+      const xclip = LINUX_XCLIP_BINS.find(path => exists(path));
+      if (xclip) {
+        const text = await runCmd([xclip, '-selection', 'clipboard', '-o']);
+        if (text !== undefined) return text;
+      }
+      const xsel = LINUX_XSEL_BINS.find(path => exists(path));
+      if (xsel) {
+        const text = await runCmd([xsel, '--clipboard', '--output']);
+        if (text !== undefined) return text;
+      }
+    }
+    return undefined;
+  }
+  if (platform === 'win32') {
+    const exe = windowsPowerShellPath(env);
+    if (!options?.launch && !exists(exe)) return undefined;
+    return runCmd([exe, '-NoProfile', '-NonInteractive', '-STA', '-Command', WINDOWS_GET_TEXT_SCRIPT]);
+  }
+  return undefined;
+}

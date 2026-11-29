@@ -46,9 +46,9 @@ test('a signed-out user reaches the composer and a send keeps the draft without 
   await view.press('keep this draft');
   await waitForFrame(view, frame => frame.includes('keep this draft'));
   await view.press('\r');
-  await waitForFrame(view, frame => frame.includes('Sign in to send') && frame.includes('Connect · provider'));
+  await waitForFrame(view, frame => frame.includes('Sign in to send') && frame.includes('Connect a provider'));
   await view.press('\x1b');
-  await waitForFrame(view, frame => frame.includes('keep this draft') && !frame.includes('Connect · provider'));
+  await waitForFrame(view, frame => frame.includes('keep this draft') && !frame.includes('Connect a provider'));
   expect(probes).toBe(0);
 });
 
@@ -94,10 +94,10 @@ test('rejected credentials show a safe reason and the account picker while retai
   await view.press('\r');
   await waitForFrame(
     view,
-    frame => frame.includes('Account access was rejected') && frame.includes('Connect · accounts'),
+    frame => frame.includes('Account access was rejected') && frame.includes('Connected accounts'),
   );
   await view.press('\x1b');
-  await waitForFrame(view, frame => frame.includes('save this draft') && !frame.includes('Connect · accounts'));
+  await waitForFrame(view, frame => frame.includes('save this draft') && !frame.includes('Connected accounts'));
   expect(await client.verifyAccount()).toEqual({ok: false, reason: 'auth'});
   expect(probes).toBe(1);
 });
@@ -140,10 +140,10 @@ test('first-send billing failure shows the provider hint and account actions whi
   await view.press('billing draft');
   await waitForFrame(view, frame => frame.includes('billing draft'));
   await view.press('\r');
-  const frame = await waitForFrame(view, frame => frame.includes('Connect · accounts'));
+  const frame = await waitForFrame(view, frame => frame.includes('Connected accounts'));
   expect(frame.replace(/\s+/g, ' ')).toContain('Personal is out of credits or needs a subscription.');
   expect(frame.replace(/\s+/g, ' ')).toContain('Provider says: Add credits at https://grok.com/');
   expect(frame.replace(/\s+/g, ' ')).toContain('Your draft is still here.');
   await view.press('\x1b');
-  await waitForFrame(view, frame => frame.includes('billing draft') && !frame.includes('Connect · accounts'));
+  await waitForFrame(view, frame => frame.includes('billing draft') && !frame.includes('Connected accounts'));
 });

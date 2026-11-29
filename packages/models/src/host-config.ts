@@ -125,7 +125,7 @@ export function validateBaseURL(value: unknown, field = 'base_url'): string {
     return fail(`${field} is not a URL`);
   }
   if (url.username || url.password) return fail(`${field} must not contain credentials`);
-  if (url.search || url.hash) return fail(`${field} must not contain a query or fragment (use query_params)`);
+  if (/[?#]/.test(url.href)) return fail(`${field} must not contain a query or fragment (use query_params)`);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url.hostname)))
     return fail(`${field} must use https (http only for localhost)`);
   return url.href.replace(/\/$/, '');
@@ -762,28 +762,72 @@ export function renderProviderToml(entry: HostProviderEntry): string {
   return lines.join('\n') + '\n';
 }
 
-const sectionOf = (header: string, id: string) => {
-  const names = [id, tomlString(id), `'${id}'`];
-  return names.some(name => header === `[model_providers.${name}]` || header.startsWith(`[model_providers.${name}.`));
-};
+const parseToml = (text: string) => Bun.TOML.parse(text) as Record<string, unknown>;
+const providerTables = (parsed: Record<string, unknown>) => (parsed.model_providers ?? {}) as Record<string, unknown>;
 
 /** Append a provider table. Throws when the id is already defined in the text. */
 export function appendProvider(text: string, entry: HostProviderEntry): string {
-  const lines = text.split('\n');
-  if (lines.some(line => sectionOf(line.trim(), entry.provider.id))) throw new Invalid('provider already defined');
+  if (Object.hasOwn(providerTables(parseToml(text)), entry.provider.id)) throw new Invalid('provider already defined');
   const separator = text.length && !text.endsWith('\n\n') ? (text.endsWith('\n') ? '\n' : '\n\n') : '';
-  return text + separator + renderProviderToml(entry);
+  const next = text + separator + renderProviderToml(entry);
+  parseToml(next);
+  return next;
 }
 
-/** Remove a provider's tables (and their comment lines directly above). Returns the text unchanged if absent. */
-export function removeProvider(text: string, id: string): string {
-  const lines = text.split('\n');
-  const kept: string[] = [];
-  let skipping = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('[')) skipping = sectionOf(trimmed, id);
-    if (!skipping) kept.push(line);
+function tableHeader(line: string): Record<string, unknown> | undefined {
+  if (!line.trimStart().startsWith('[')) return;
+  try {
+    return parseToml(line);
+  } catch {
+    // An array continuation or multiline string can contain a line beginning with '['.
+    return;
   }
-  return kept.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function rewriteProvider(text: string, id: string, entry?: HostProviderEntry): string {
+  const before = parseToml(text);
+  const known = providerTables(before);
+  if (!Object.hasOwn(known, id)) {
+    if (entry) throw new Invalid('provider no longer exists');
+    return text;
+  }
+  if (entry && entry.provider.id !== id && Object.hasOwn(known, entry.provider.id)) {
+    throw new Invalid('provider already defined');
+  }
+  let inProvider = false;
+  let inserted = false;
+  const pieces: string[] = [];
+  for (const line of text.split(/(?<=\n)/)) {
+    const header = tableHeader(line);
+    if (header) {
+      inProvider = Object.hasOwn(providerTables(header), id);
+      if (inProvider) {
+        if (entry && !inserted) {
+          pieces.push(renderProviderToml(entry));
+          inserted = true;
+        }
+        continue;
+      }
+    }
+    if (!inProvider || /^\s*(?:#|$)/.test(line)) pieces.push(line);
+  }
+  const next = pieces.join('');
+  // Reject ambiguous syntax rather than risk rewriting another table or a multiline value.
+  delete known[id];
+  if (entry) known[entry.provider.id] = providerTables(parseToml(renderProviderToml(entry)))[entry.provider.id];
+  if (!Object.keys(known).length) delete before.model_providers;
+  const after = parseToml(next);
+  if (!Object.keys(providerTables(after)).length) delete after.model_providers;
+  if (!Bun.deepEquals(before, after)) throw new Invalid('provider must be declared in its own TOML table');
+  return next;
+}
+
+/** Remove a provider's tables while preserving comments and unrelated settings. */
+export function removeProvider(text: string, id: string): string {
+  return rewriteProvider(text, id);
+}
+
+/** Replace an existing provider's tables in place, preserving comments and unrelated settings. */
+export function replaceProvider(text: string, previousId: string, entry: HostProviderEntry): string {
+  return rewriteProvider(text, previousId, entry);
 }

@@ -97,7 +97,6 @@ function dismissalResult(route: string, raw: string) {
       return cancelledResult(raw, 'Rewind');
     case 'connect':
     case 'accounts':
-    case 'switch':
     case 'logout':
       return cancelledResult(raw, 'Account');
     case 'diff':
