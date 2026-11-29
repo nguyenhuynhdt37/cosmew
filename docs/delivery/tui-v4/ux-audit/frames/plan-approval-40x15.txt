@@ -1,0 +1,15 @@
+▄███████▄  sample-model · Personal
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ ──────────────────────────────────────
+ Ready to code?
+ Here is Cosmew's plan:
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Parser validation
+ ❯ 1. Yes, and accept edits
+      automatically
+   2. Yes, manually approve edits
+   3. Tell Cosmew what to change
+ ctrl+g to edit in vi · Plan artifact
+ unavailable in this host
+ Enter to select · PgUp/PgDn plan · Esc
+  to cancel

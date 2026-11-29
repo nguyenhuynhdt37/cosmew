@@ -1,0 +1,15 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Theme
+  ◉ Single theme  ○ Sync with system
+      ↑ 1 more
+  ❯ ✔ Auto
+      ↓ 13 more
+  Preview · Auto
+  ✓ Done · ! Warning · × Error · i In…
+  Tab · ↑/↓ · Enter · Esc

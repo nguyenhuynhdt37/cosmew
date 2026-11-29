@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   bun test apps/tui
+   Verify the parser tests
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. No
+
+ Esc to cancel · Tab to amend
+ sandbox off · /sandbox to turn it on

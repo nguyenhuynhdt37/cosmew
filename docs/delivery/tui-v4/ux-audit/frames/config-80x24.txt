@@ -1,0 +1,24 @@
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage   Stats
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ Search settings…                                                       │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+  ❯ Auto-compact        ON
+    Verbose             OFF
+    Show turn duration  ON
+    Workspace           /fixture
+    Active directory    /fixture
+    Shell               Runtime-selected shell
+    Notifications       Unavailable
+    Language            English interface
+    Terminal shortcuts  Defaults plus ~/.cosmew/keybindings.json (run /keybin…
+    Editor mode         normal
+    Provider            Sample API
+    Account             Personal
+      ↓ 40 more
+
+  ↓ to navigate · ↑ to switch tabs · Esc to go back · Ctrl+G appearance scope:
+   global

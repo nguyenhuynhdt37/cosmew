@@ -1,0 +1,15 @@
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage
+    Stats
+
+  Workspace:         /fixture
+  Session ID:        Not started
+
+  Provider:          Sample API
+  Account:           Personal
+  Login method:      none
+
+  Model:             sample-model
+  Permissions:       default · sandbox
+  ←/→ to switch · Esc to close

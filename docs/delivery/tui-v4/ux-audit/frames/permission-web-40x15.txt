@@ -1,0 +1,15 @@
+
+────────────────────────────────────────
+ Fetch
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this
+       scope during this session
+   3. Yes, and save this rule in
+      project settings
+      Allow:
+      WebFetch(domain:example.test)
+   4. No
+
+ Esc to cancel · Tab to amend

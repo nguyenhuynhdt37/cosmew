@@ -1,0 +1,15 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+
+  Choose the text style that looks
+  ❯ ✔ Auto
+      Dark
+      Dark (ANSI)
+      Light default
+      Light high contrast
+      ↓ 6 more
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   2 -  console.log("Hello, World!");
+   2 +  console.log("Hello, Cosmew!");
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+  Enter to select

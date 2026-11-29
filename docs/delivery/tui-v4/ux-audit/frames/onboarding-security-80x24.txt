@@ -1,0 +1,9 @@
+────────────────────────────────────────────────────────────────────────────────
+ Security notes:
+
+ Cosmew can make mistakes.
+ Review Cosmew’s actions, especially when it runs code.
+
+ Due to prompt injection risks, use Cosmew only with code you trust.
+
+ Enter to continue

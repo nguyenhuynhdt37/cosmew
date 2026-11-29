@@ -1,0 +1,24 @@
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Plan a parser validation fix
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ ──────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Cosmew's plan:
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Parser validation
+
+ 1. Check the parser limit.
+ 2. Run focused tests.
+ ──────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+ ❯ 1. Yes, and accept edits automatically
+   2. Yes, manually approve edits
+   3. Tell Cosmew what to change
+ ctrl+g to edit in vi · Plan artifact unavailable in this host
+ Enter to select · PgUp/PgDn plan · Esc to cancel

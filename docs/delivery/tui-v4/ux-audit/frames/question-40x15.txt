@@ -1,0 +1,15 @@
+
+────────────────────────────────────────
+ ☐ Mode   ☐ Tests   ✔ Submit
+
+❯ 1. Reject input
+     Return a validation error
+  2. Use the default
+     Keep parsing with a safe limit
+  3. Type something.
+────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ←/→ to switch
+questions · ↑/↓ to navigate · Esc to
+cancel

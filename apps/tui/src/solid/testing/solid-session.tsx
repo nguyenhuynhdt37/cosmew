@@ -15,10 +15,13 @@ export interface SolidSessionOptions {
   width?: number;
   rows?: number;
   initialCommand?: string;
+  planEditorLabel?: string;
   stdout?: NodeJS.WriteStream;
   terminalSetup?: boolean;
   /** Skip the consent dialog: false leaves the startup gate in front of the test. */
   consent?: boolean;
+  /** Leave the SDK's saved onboarding steps intact when exercising first run. */
+  skipOnboarding?: boolean;
   /** Theme engine for the app; defaults to the Solid app. */
   themeEngine?: ThemeEngine;
 }
@@ -77,7 +80,8 @@ const KEYS: Record<string, string> = {
 
 /** Full Solid shell over the real SDK and native cell-buffer renderer. */
 export async function openSolid(client: FutrynClient, options: SolidSessionOptions = {}): Promise<SolidSession> {
-  for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
+  if (options.skipOnboarding !== false)
+    for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
   let closed = false;
   let shutdown = async () => {};
   let open = 0;
@@ -105,6 +109,7 @@ export async function openSolid(client: FutrynClient, options: SolidSessionOptio
       <SolidShell
         client={client}
         initialCommand={options.initialCommand}
+        planEditorLabel={options.planEditorLabel}
         registerShutdown={fn => {
           shutdown = fn;
         }}

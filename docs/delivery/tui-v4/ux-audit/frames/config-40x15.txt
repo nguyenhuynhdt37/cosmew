@@ -1,0 +1,15 @@
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage
+    Stats
+
+  ❯ Auto-compact
+    Verbose
+    Show turn duration
+      ↓ 49 more
+
+  ↓ to navigate · ↑ to switch tabs ·
+  Esc to go back · Ctrl+G appearance
+  scope: global

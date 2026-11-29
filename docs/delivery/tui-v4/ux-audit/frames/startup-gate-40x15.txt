@@ -1,0 +1,9 @@
+────────────────────────────────────────
+ Accessing workspace:
+ /fixture
+ Only continue if you trust this
+ project and its files.
+ Security guide
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel

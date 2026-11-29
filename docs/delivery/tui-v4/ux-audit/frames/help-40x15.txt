@@ -1,0 +1,15 @@
+
+
+                   ◐ default · /effort
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ! for shell esc esc to  ctrl+shift+_
+  mode        clear input to undo
+  / for       shift+tab toctrl+z to
+  commands     cycle modessuspend
+  @ for file  shift+↑/↓ toopt+p to
+  paths        change     switch model
+              effort      ctrl+s to
+              ctrl+o to   stash prompt
+              see full    ctrl+g to edit

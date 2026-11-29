@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+Request failed [RATE_LIMIT].
+
+
+
+
+
+
+
+
+
+                                                           ◐ default · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%

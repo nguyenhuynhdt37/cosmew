@@ -1,0 +1,15 @@
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage
+    Stats
+
+  No usage yet in this session.
+  Provider quota
+  Sample API / Personal · Quota not r…
+
+  ←/→ to switch · d for details · Esc
+  to close · ↑/↓ scroll · r refresh
+  quota

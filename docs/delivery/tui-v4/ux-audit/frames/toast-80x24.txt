@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+  ⎿  parser-check: Warning: Scheduled parser check failed.
+  ⎿  No foreground task can be moved to background.
+
+
+
+
+
+
+
+
+
+
+                                                           ◐ default · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands
+  No foreground task can be moved to background.
