@@ -238,10 +238,12 @@ test.skipIf(process.platform === 'win32')(
           );
       })();
       let output = '';
+      const screen = new TerminalScreen(110, 40);
       terminal = new Bun.Terminal({
         cols: 110,
         rows: 40,
         data(_t, bytes) {
+          screen.write(bytes);
           output += Buffer.from(bytes).toString('utf8');
         },
       });
@@ -256,8 +258,12 @@ test.skipIf(process.platform === 'win32')(
       });
       const wait = async (text: string, from = 0) => {
         const deadline = Date.now() + 8000;
-        while (!output.slice(from).includes(text) && Date.now() < deadline) await Bun.sleep(5);
-        expect(output.slice(from).includes(text), `waiting for ${text}; tail: ${output.slice(-1500)}`).toBe(true);
+        while (!(output.slice(from).includes(text) || screen.text().includes(text)) && Date.now() < deadline)
+          await Bun.sleep(5);
+        expect(
+          output.slice(from).includes(text) || screen.text().includes(text),
+          `waiting for ${text}; tail: ${output.slice(-1500)}`,
+        ).toBe(true);
       };
       const send = async (text: string) => {
         terminal!.write(text);
@@ -297,7 +303,9 @@ test.skipIf(process.platform === 'win32')(
       await send('/compact');
       await send('\r');
       await wait('compacted');
+      screen.resize(72, 24);
       terminal.resize(72, 24);
+      child.kill('SIGWINCH');
       await Bun.sleep(120);
       await send('\x03');
       await wait('Press Ctrl-C again to exit');
@@ -424,10 +432,12 @@ test.skipIf(process.platform === 'win32')(
         [['--permission-mode', 'plan'], 'plan mode on'],
       ] as const) {
         let output = '';
+        const screen = new TerminalScreen(110, 30);
         const terminal = new Bun.Terminal({
           cols: 110,
           rows: 30,
           data(_t, b) {
+            screen.write(b);
             output += Buffer.from(b).toString('utf8');
           },
         });
@@ -439,8 +449,9 @@ test.skipIf(process.platform === 'win32')(
         try {
           const wait = async (text: string) => {
             const deadline = Date.now() + 7000;
-            while (!output.includes(text) && Date.now() < deadline) await Bun.sleep(5);
-            expect(output.includes(text), text).toBe(true);
+            while (!(output.includes(text) || screen.text().includes(text)) && Date.now() < deadline)
+              await Bun.sleep(5);
+            expect(output.includes(text) || screen.text().includes(text), text).toBe(true);
           };
           if (!client.workspaceTrusted()) {
             await wait('Accessing workspace:');
@@ -610,6 +621,8 @@ test.skipIf(process.platform === 'win32')(
       expect(Math.max(...latency)).toBeLessThan(250);
       await wait('LIVE_STREAM_DONE', 20000);
       expect(emitted).toBe(250);
+      const idleBy = Date.now() + 5000;
+      while (screen.text().includes('esc to interrupt') && Date.now() < idleBy) await Bun.sleep(10);
       expect(screen.text()).toContain(draft);
       terminal.write('\x03'); // text in the prompt: Ctrl+C clears it first
       await wait('ctrl+y to paste deleted text');
@@ -643,12 +656,14 @@ test.skipIf(process.platform === 'win32')(
         mkdirSync(state, {mode: 0o700});
         writeFileSync(join(state, 'settings.json'), JSON.stringify({onboardingCompleted: completedOnboarding}));
         let output = '';
+        const screen = new TerminalScreen(100, 30);
         let queried = false;
         const timers: ReturnType<typeof setTimeout>[] = [];
         const terminal = new Bun.Terminal({
           cols: 100,
           rows: 30,
           data(t, bytes) {
+            screen.write(bytes);
             output += Buffer.from(bytes).toString('utf8');
             if (!queried && output.includes('\x1b]11;?\x07')) {
               queried = true;
@@ -670,10 +685,14 @@ test.skipIf(process.platform === 'win32')(
         try {
           const wait = async (text: string, from = 0) => {
             const deadline = Date.now() + 8000;
-            while (!output.slice(from).includes(text) && Date.now() < deadline && child.exitCode === null)
+            while (
+              !(output.slice(from).includes(text) || screen.text().includes(text)) &&
+              Date.now() < deadline &&
+              child.exitCode === null
+            )
               await Bun.sleep(5);
             expect(
-              output.slice(from).includes(text),
+              output.slice(from).includes(text) || screen.text().includes(text),
               `delay=${delay} end=${JSON.stringify(end)}; tail=${output.slice(-800)}`,
             ).toBe(true);
           };
@@ -794,6 +813,7 @@ test.skipIf(process.platform === 'win32')(
       const readyBy = Date.now() + 8000;
       while (!summaryRow() && Date.now() < readyBy) await Bun.sleep(10);
       expect(summaryRow(), JSON.stringify(output.slice(-5000))).toBeGreaterThan(0);
+      await Bun.sleep(150);
       expect(output).not.toContain('PTY_BASH_RECEIPT_LINE');
       let from = await send(`\x1b[<0;3;${summaryRow()}M`);
       const receipt = () =>

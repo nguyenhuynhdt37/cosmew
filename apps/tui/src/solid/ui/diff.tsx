@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, mergeProps, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, Index, mergeProps, Show} from 'solid-js';
 import {Box, Text} from './primitives';
 import {WindowedRows} from './windowed-rows';
 import {useTheme} from '../contexts/theme';
@@ -148,12 +148,49 @@ export function DiffView(input: DiffViewProps) {
           </Text>
         );
       });
+  const visible = createMemo(() =>
+    physical().slice(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows),
+  );
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
       {props.windowRows ? (
         <WindowedRows count={physical().length}>{renderRows}</WindowedRows>
       ) : (
-        renderRows(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows)
+        <Index each={visible()}>
+          {entry => {
+            const kind = () => entry().row.kind;
+            const isMeta = () => kind() === 'gap' || kind() === 'hunk';
+            const marked = () => !isMeta() && props.variant === 'update' && kind() !== 'context';
+            const bg = () => (marked() ? tints()[kind() === 'added' ? 'added' : 'removed'] : undefined);
+            const sign = () => (kind() === 'added' ? '+' : kind() === 'removed' ? '-' : ' ');
+            const head = () => {
+              const row = entry().row;
+              const num = 'number' in row ? row.number : undefined;
+              return ` ${entry().index === 0 ? String(num ?? '').padStart(digits()) : ' '.repeat(digits())} `;
+            };
+            return (
+              <Text
+                wrap="truncate-end"
+                color={kind() === 'hunk' ? hunkColor() : kind() === 'gap' ? ui.color('dim') : undefined}
+                dimColor={kind() === 'hunk'}
+                backgroundColor={bg()}
+              >
+                <Show when={!isMeta()} fallback={entry().text}>
+                  <Text color={color('foregroundSubtle')}>{head()}</Text>
+                  <Show when={props.variant === 'update'}>
+                    <Text
+                      color={marked() ? color(kind() === 'added' ? 'diffAdded' : 'diffRemoved') : color('diffContext')}
+                    >
+                      {entry().index === 0 ? sign() : ' '}
+                    </Text>
+                  </Show>
+                  <DiffSource text={entry().text} language={props.language} kind={kind()} />
+                  {bg() ? ' '.repeat(Math.max(0, body() - stringCells(entry().text))) : ''}
+                </Show>
+              </Text>
+            );
+          }}
+        </Index>
       )}
       {props.foldHint && !props.tailLines && all().length > limit() ? (
         <Text color={ui.color('dim')}>{`… +${all().length - limit()} lines`}</Text>

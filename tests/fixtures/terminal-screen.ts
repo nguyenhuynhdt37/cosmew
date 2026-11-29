@@ -35,6 +35,10 @@ export class TerminalScreen {
         const end = /\x07|\x1b\\/.exec(remaining);
         if (!end) break;
         offset += end.index + end[0].length;
+      } else if (remaining.startsWith('\x1bP') || remaining.startsWith('\x1b_')) {
+        const end = remaining.indexOf('\x1b\\', 2);
+        if (end < 0) break;
+        offset += end + 2;
       } else if (remaining[0] === '\x1b') {
         if (remaining.length < 2) break;
         offset += 2;

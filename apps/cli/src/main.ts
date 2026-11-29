@@ -14,7 +14,7 @@ import {
 import {parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
 import {loadHostConfig, providerPresets, reservedProviderIds} from '@cosmew/models';
 import {fetchModelsDev, terminalText} from '@cosmew/security';
-import {reportRows, ThemeEngine, runInteractiveTui, type ThemePickerTab} from '@cosmew/tui';
+import type {ThemePickerTab} from '@cosmew/tui';
 import {version as COSMEW_VERSION} from '../package.json';
 import {loginOAuth} from './subscriptions/login';
 import {chooseGatewayModel, loginWizard} from './auth-wizard';
@@ -234,6 +234,7 @@ async function runTuiWithBackgroundMcp(
   signal.addEventListener('abort', abortMcp, {once: true});
   const mcpConnect = app.connectMcp(mcpAbort.signal).catch(() => undefined);
   try {
+    const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({client, initialCommand});
   } finally {
     mcpAbort.abort();
@@ -278,6 +279,7 @@ async function runTuiWithBackendProcess(
       const latest = client.listSessions()[0];
       if (latest) initialCommand = `/resume ${latest.id}`;
     }
+    const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({client, initialCommand});
   } finally {
     process.removeListener('SIGINT', onSignal);
@@ -409,6 +411,7 @@ async function handleThemesCli(
   options: Options,
 ) {
   const client = app.createFutrynClient(resolve('.'));
+  const {ThemeEngine} = await import('@cosmew/tui');
   const engine = new ThemeEngine({client});
   await engine.initialize();
   const scope = options.project ? 'project' : 'global';
@@ -690,6 +693,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           parsedCommand?.definition?.command === '/usage' ||
           parsedCommand?.definition?.command === '/context'
         ) {
+          const {reportRows} = await import('@cosmew/tui');
           output(
             app,
             reportRows(
@@ -778,6 +782,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           } catch (e) {
             if (!(e instanceof FutrynError) || !['AUTH', 'POLICY'].includes(e.code)) throw e;
           }
+          const {reportRows} = await import('@cosmew/tui');
           output(app, {
             accounts: accountView(app),
             selection,
@@ -822,6 +827,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
         } else if (text === '/model') {
           output(app, 'Use /model in the Cosmew TUI to choose, or /model <model-id>.');
         } else if (text === '/theme') {
+          const {ThemeEngine} = await import('@cosmew/tui');
           const engine = new ThemeEngine({client: app.createFutrynClient(resolve('.'))});
           await engine.initialize();
           output(app, {
@@ -860,6 +866,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           ['/config', '/theme', '/permissions', '/resume', '/code-review'].includes(parsedCommand.definition.command)
         ) {
           if (process.stdin.isTTY && process.stdout.isTTY) {
+            const {runInteractiveTui} = await import('@cosmew/tui');
             await runInteractiveTui({client: app.createFutrynClient(resolve('.')), initialCommand: text});
             resetConversation();
           } else
@@ -989,6 +996,7 @@ async function main() {
   const account = () => app.resolveAccount(str(options, 'account'));
   try {
     if (group === 'usage' || group === 'cost' || group === 'context') {
+      const {reportRows} = await import('@cosmew/tui');
       const client = app.createFutrynClient(resolve('.'));
       if (action) client.resumeSession(action);
       output(app, reportRows(client, group === 'context' ? 'context' : 'usage', '', true).join('\n'), !!options.json);

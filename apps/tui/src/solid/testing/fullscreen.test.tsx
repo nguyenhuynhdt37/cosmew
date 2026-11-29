@@ -986,7 +986,7 @@ test.skipIf(process.platform === 'win32')(
       const start = view.stdout.frames.length;
       view.stdin.write('v');
       await waitFor(() => view.stdout.frames.slice(start).join(''), 'Showing detailed transcript');
-      await waitForCondition(() => (existsSync(copy) ? true : undefined), 3000);
+      await waitForCondition(() => (view.suspended.length >= 2 && existsSync(copy) ? true : undefined), 3000);
       const exported = await readFile(copy, 'utf8');
       expect(exported).toContain('> history 0 needle');
       expect(exported).toContain('history 999 needle');

@@ -712,17 +712,22 @@ export function SolidShell(props: SolidShellProps) {
         paintsCanvas(theme.appearance.theme, theme.engine.colorCapability) ? theme.color('background') : undefined
       }
     >
-      <InputScope active={ready() && !overlay.active}>
+      <InputScope active={!overlay.active}>
         <Box
           flexDirection="row"
           flexGrow={fullscreen() ? 1 : 0}
           flexShrink={fullscreen() ? 1 : 0}
-          minHeight={overlay.active ? (detail.detailed ? 3 : 1) : 2}
+          minHeight={overlay.active ? (detail.detailed ? 3 : 1) : terminal().rows <= 10 ? 0 : 2}
           overflow={fullscreen() ? 'hidden' : undefined}
           visible={!overlay.active?.fullScreen}
         >
           {props.slots?.transcript ?? (
-            <Box flexDirection="column" flexGrow={fullscreen() ? 1 : 0} flexShrink={fullscreen() ? 1 : 0} minHeight={1}>
+            <Box
+              flexDirection="column"
+              flexGrow={fullscreen() ? 1 : 0}
+              flexShrink={fullscreen() ? 1 : 0}
+              minHeight={terminal().rows <= 10 ? 0 : 1}
+            >
               <Show when={ready()}>
                 <TranscriptViewport
                   items={transcript.items}

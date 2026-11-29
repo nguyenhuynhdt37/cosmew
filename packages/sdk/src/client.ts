@@ -1414,7 +1414,7 @@ export class FutrynClient {
     const event: ReactiveAgentEvent = {
       seq: ++this.eventSeq,
       kind,
-      detail: detail ? this.ports.sanitizeText(detail) : undefined,
+      detail: detail ? (this.ports.sanitizeText ? this.ports.sanitizeText(detail) : detail) : undefined,
       timestamp: Date.now(),
     };
     this.latestEvent = event;
@@ -1436,7 +1436,7 @@ export class FutrynClient {
     const event: ReactiveAgentEvent = {
       seq: ++this.eventSeq,
       kind,
-      detail: detail ? this.ports.sanitizeText(detail) : undefined,
+      detail: detail ? (this.ports.sanitizeText ? this.ports.sanitizeText(detail) : detail) : undefined,
       timestamp: Date.now(),
     };
     for (const listener of this.eventListeners) {
