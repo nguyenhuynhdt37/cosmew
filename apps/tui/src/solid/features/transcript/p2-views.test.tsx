@@ -115,3 +115,30 @@ test('detailed transcript prefers per-item model attribution over the active ses
   expect(frame).toContain('model-a');
   expect(frame).toContain('model-b');
 });
+
+test('a delivered <task-notification> shows its one-line summary, never as a prompt or raw JSON', async () => {
+  const content =
+    '<task-notification>\nBackground command "bun test" completed (exit code 0)\nThis background command has already exited.\n{"id":"d5ca","outputTail":"3 pass"}\n</task-notification>';
+  const items = [
+    {id: 'n:user', role: 'user' as const, content},
+    {id: 'a', role: 'assistant' as const, content: 'Tests passed.'},
+  ];
+  const view = await renderTranscript(() => <Transcript items={items} detailed={false} animate={false} />);
+  await settle();
+  const frame = view.lastFrame()!;
+  expect(frame).toContain('⎿  Background command "bun test" completed (exit code 0)');
+  expect(frame).not.toContain('<task-notification>');
+  expect(frame).not.toContain('"outputTail"');
+  expect(frame).not.toContain('❯ ');
+});
+
+test('the done line after a steer covers the whole turn, not only the last segment', () => {
+  let state = reduceTranscript({items: []}, {type: 'begin', id: 'turn', prompt: 'work', now: 1_000});
+  state = reduceTranscript(state, {
+    type: 'event',
+    now: 20_000,
+    event: {type: 'steered', steerId: 'steer-1', content: 'note'} as never,
+  });
+  state = reduceTranscript(state, {type: 'finish', now: 23_000});
+  expect(state.items.at(-1)?.durationMs).toBe(22_000);
+});

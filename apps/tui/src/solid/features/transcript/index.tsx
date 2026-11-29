@@ -43,6 +43,7 @@ import {changeReceipt} from '../../../core/features/diff/logic';
 import {Notices} from '../notices';
 import {
   toolDetailSections,
+  taskNotificationSummary,
   toolDisplay,
   transcriptParts,
   type TranscriptItem as Item,
@@ -615,7 +616,8 @@ export function TranscriptItem(props: TranscriptItemProps) {
     countComputation?.('entries', current.id);
     const list: Entry[] = [];
     const add = (kind: string, attached = false) => list.push({key: kind, kind, attached});
-    if (current.role === 'user') {
+    if (current.role === 'user' && taskNotificationSummary(current.content)) add('task-notice');
+    else if (current.role === 'user') {
       add('user');
       if (current.notices?.length) add('notices', true);
       if (current.context) add('context', true);
@@ -763,6 +765,13 @@ export function TranscriptItem(props: TranscriptItemProps) {
                 <Box width={width()} minWidth={0} flexDirection="column" marginTop={at() && !entry().attached ? 1 : 0}>
                   <Show when={entry().kind === 'user'}>
                     <UserMessage text={item().content} width={width()} />
+                  </Show>
+                  <Show when={entry().kind === 'task-notice'}>
+                    <ResultLine width={width()}>
+                      <Text wrap="wrap" color={color('foregroundMuted')}>
+                        {safeText(taskNotificationSummary(item().content) ?? '')}
+                      </Text>
+                    </ResultLine>
                   </Show>
                   <Show when={entry().kind === 'other'}>
                     <TextLine width={width()}>{item().content}</TextLine>

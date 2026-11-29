@@ -28,12 +28,23 @@ export interface TranscriptItem {
   interrupted?: boolean;
   usage?: Usage | null;
   durationMs?: number;
+  /** Start of the whole turn when this item continues it after a steer (the done line covers the turn). */
+  turnStartedAt?: number;
   errorText?: string;
   notices?: string[];
   commandPending?: boolean;
   /** `/context` output: drawn as the coloured grid under the `❯ /context` line. */
   context?: ContextBlock;
 }
+/**
+ * Background-command completions are delivered to the model as `<task-notification>` input. The
+ * transcript shows only their one-line summary, never the raw JSON payload, and not as a user prompt.
+ */
+export function taskNotificationSummary(content: string): string | undefined {
+  const match = /^<task-notification>\n([^\n]{1,300})\n[\s\S]*<\/task-notification>\s*$/.exec(content);
+  return match?.[1];
+}
+
 export function transcriptParts(item: TranscriptItem): TranscriptPart[] {
   return item.parts?.length
     ? item.parts
@@ -647,7 +658,7 @@ export function reduceTranscript(state: TranscriptState, action: TranscriptActio
   if (action.type === 'finish') {
     item.streaming = false;
     item.awaitingModel = false;
-    item.durationMs = Math.max(0, action.now - (item.startedAt ?? action.now));
+    item.durationMs = Math.max(0, action.now - (item.turnStartedAt ?? item.startedAt ?? action.now));
     item.finishedAt = action.now;
     if (action.cancelled) item.interrupted = true;
     else if (action.error) item.errorText = action.error;
@@ -732,6 +743,9 @@ export function reduceTranscript(state: TranscriptState, action: TranscriptActio
               streaming: true,
               awaitingModel: true,
               startedAt: action.now,
+              ...((item.turnStartedAt ?? item.startedAt) !== undefined
+                ? {turnStartedAt: item.turnStartedAt ?? item.startedAt}
+                : {}),
               ...(item.model ? {model: item.model} : {}),
             },
             ...tail,
