@@ -1082,7 +1082,12 @@ test.skipIf(process.platform === 'win32')(
       const tail = output.slice(beforeExitOutput);
       expect(tail).toContain('\x1b[?25h');
       expect(tail).toContain('\x1b[?1000l');
+      // The stubborn MCP child must not outlive Cosmew.
+      await Bun.sleep(300);
+      const survivors = Bun.spawnSync(['pgrep', '-f', hungServer]).stdout.toString().trim();
+      expect(survivors).toBe('');
     } finally {
+      Bun.spawnSync(['pkill', '-9', '-f', join(runtimeDir, 'hung-mcp.js')]);
       child?.kill('SIGKILL');
       if (child) await child.exited;
       terminal?.close();

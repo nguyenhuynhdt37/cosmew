@@ -531,6 +531,29 @@ async function connectHttp(
   }
 }
 
+/**
+ * Stdio server transports that may still own a child process. A server that ignores SIGTERM (or
+ * outlives a bounded shutdown) must never survive Cosmew: on process exit every remaining child is
+ * killed synchronously, which works even when the event loop is already ending.
+ */
+const liveStdioTransports = new Map<StdioClientTransport, number | null>();
+/** SIGKILL every stdio MCP child still alive; safe to call more than once. */
+export function killMcpChildren(): void {
+  // The SDK forgets the pid as soon as close() starts, so the pid is captured at start.
+  for (const [transport, captured] of liveStdioTransports) {
+    const pid = captured ?? transport.pid;
+    if (pid) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        /* Already exited. */
+      }
+    }
+  }
+  liveStdioTransports.clear();
+}
+process.once('exit', killMcpChildren);
+
 async function connectStdio(
   spec: Extract<McpServerSpec, {transport: 'stdio'}>,
   options: InternalConnectOptions,
@@ -554,6 +577,17 @@ async function connectStdio(
     env: {...getDefaultEnvironment(), ...spec.env},
     stderr: 'pipe',
   });
+  liveStdioTransports.set(transport, null);
+  const start = transport.start.bind(transport);
+  transport.start = async () => {
+    await start();
+    if (liveStdioTransports.has(transport)) liveStdioTransports.set(transport, transport.pid);
+  };
+  const previousOnClose = transport.onclose;
+  transport.onclose = () => {
+    liveStdioTransports.delete(transport);
+    previousOnClose?.();
+  };
   const errStream = transport.stderr;
   // Drain stderr so a noisy server cannot fill the pipe. The bytes are not returned: they can echo env.
   if (errStream && 'on' in errStream) errStream.on('data', () => undefined);
