@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable, Yoga} from '@opentui/core';
-import {stringCells, truncateRuns} from '../../core/ui/text-layout';
+import {safeText, stringCells, truncateRuns} from '../../core/ui/text-layout';
 import {wrapStyledText} from './wrap-styled-text';
 import {createContext, createEffect, createMemo, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';
@@ -112,6 +112,13 @@ export function Text(props: TextProps) {
     'onSizeChange',
     'preserveWhitespace',
   ]);
+  // Also sanitise string children before they reach the native node, so no frame can paint them raw.
+  const children = () => {
+    const value = local.children;
+    if (typeof value === 'string') return safeText(value);
+    if (Array.isArray(value)) return value.map(item => (typeof item === 'string' ? safeText(item) : item));
+    return value;
+  };
   const attributes = () =>
     createTextAttributes({
       bold: local.bold,
@@ -166,7 +173,12 @@ export function Text(props: TextProps) {
     const sourceChunks = () => {
       if (cachedRevision !== sourceRevision) {
         cachedRevision = sourceRevision;
-        cachedChunks = node.textNode.toChunks();
+        // Untrusted text (paths, branch names, tool output) must never carry terminal control
+        // sequences to the screen; runs only when the source changes, not per frame.
+        cachedChunks = node.textNode.toChunks().map(chunk => {
+          const text = safeText(chunk.text);
+          return text === chunk.text ? chunk : {...chunk, text};
+        });
         cachedText = cachedChunks.map(chunk => chunk.text).join('');
         natural = cachedText ? dimensions(cachedText) : {width: 0, height: 0};
         wrapped.clear();
@@ -283,7 +295,7 @@ export function Text(props: TextProps) {
   return (
     <InlineText.Provider value={true}>
       {inline ? (
-        <span style={spanStyle()}>{local.children}</span>
+        <span style={spanStyle()}>{children()}</span>
       ) : (
         <cosmew_text
           {...rest}
@@ -294,7 +306,7 @@ export function Text(props: TextProps) {
           wrapMode={rest.wrapMode ?? (local.wrap?.startsWith('truncate') ? 'none' : 'word')}
           truncate={local.wrap?.startsWith('truncate') ?? false}
         >
-          {local.children}
+          {children()}
         </cosmew_text>
       )}
     </InlineText.Provider>
