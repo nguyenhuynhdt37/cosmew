@@ -1,6 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, mergeProps} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {createMemo, Index, For, Show, Switch, Match} from 'solid-js';
 import {Lexer, type Token, type Tokens} from 'marked';
 import {Box, Text} from './primitives';
 import {WindowedRows} from './windowed-rows';
@@ -11,238 +10,302 @@ import {safeText, stringCells, TextLine, wrapRuns} from './text-line';
 import {decode, inlineRuns, parseMarkdown, singleLineBlocks} from '../../core/ui/markdown-logic';
 export type {MarkdownProps} from '../../core/ui/markdown-types';
 import type {MarkdownProps} from '../../core/ui/markdown-types';
+
 function Inline(props: {tokens: Token[]; width?: number}) {
   const {color} = useTheme();
   const lines = createMemo(() => {
     const runs = inlineRuns(props.tokens);
     return props.width === undefined ? [runs] : wrapRuns(runs, props.width);
   });
-  return lines().map((line, row) => (
-    <>
-      {row ? '\n' : null}
-      {line.map(({text, style}) => {
-        const {colorToken, ...modifiers} = style ?? {};
-        return (
-          <Text {...modifiers} color={colorToken ? color(colorToken) : undefined}>
-            {text}
-          </Text>
-        );
-      })}
-    </>
-  ));
+  return (
+    <Index each={lines()}>
+      {(line, row) => (
+        <>
+          {row ? '\n' : null}
+          <Index each={line()}>
+            {run => (
+              <Text
+                {...(run().style ?? {})}
+                color={run().style?.colorToken ? color(run().style!.colorToken!) : undefined}
+              >
+                {run().text}
+              </Text>
+            )}
+          </Index>
+        </>
+      )}
+    </Index>
+  );
 }
-/** Long paragraphs need row windowing too, even when they contain no newline. */
 function LongParagraph(props: {token: Tokens.Paragraph | Tokens.Text; width: number; color: string | undefined}) {
   const theme = useTheme();
   const lines = createMemo(() =>
     wrapRuns(inlineRuns(props.token.tokens ?? Lexer.lexInline(props.token.text)), props.width),
   );
   return (
-    <WindowedRows count={lines().length}>
-      {(first, end) => (
+    <WindowedRows
+      count={lines().length}
+      render={(first, end) => (
         <Text color={props.color}>
-          {lines()
-            .slice(first, end)
-            .map((line, row) => (
+          <Index each={lines().slice(first(), end())}>
+            {(line, row) => (
               <>
                 {row ? '\n' : null}
-                {line.length
-                  ? line.map(({text, style}) => {
-                      const {colorToken, ...modifiers} = style ?? {};
-                      return (
-                        <Text {...modifiers} color={colorToken ? theme.color(colorToken) : undefined}>
-                          {text}
-                        </Text>
-                      );
-                    })
-                  : ' '}
+                <Index each={line()} fallback=" ">
+                  {run => (
+                    <Text
+                      {...(run().style ?? {})}
+                      color={run().style?.colorToken ? theme.color(run().style!.colorToken!) : undefined}
+                    >
+                      {run().text}
+                    </Text>
+                  )}
+                </Index>
               </>
-            ))}
+            )}
+          </Index>
         </Text>
       )}
-    </WindowedRows>
+    />
   );
 }
-function Blocks(input: {
+
+function Blocks(props: {
   tokens: (Token | null)[];
   width: number;
   depth?: number;
   explicitSpacing?: boolean;
   tone?: MarkdownProps['tone'];
+  sourceKeys?: ReadonlyMap<Token, string>;
 }) {
-  const props = mergeProps({depth: 0, explicitSpacing: false}, input);
   const {color} = useTheme();
   const prose = () => color(props.tone === 'thinking' ? 'foregroundMuted' : 'foreground');
-  if (props.depth > 24) return <Text>…</Text>;
-  const inline = (token: Tokens.Paragraph | Tokens.Heading | Tokens.Text): JSX.Element => (
-    <Inline tokens={token.tokens ?? Lexer.lexInline(token.text)} width={props.width} />
-  );
-  const last = () => props.tokens.findLastIndex(token => token !== null && token.type !== 'space');
+  const last = createMemo(() => props.tokens.findLastIndex(token => token !== null && token.type !== 'space'));
+  const entries = createMemo(() => {
+    let previous = 'start';
+    return props.tokens.map((token, at) => {
+      const key = token === null ? `gap:${previous}` : (props.sourceKeys?.get(token) ?? `position:${at}:${token.type}`);
+      previous = key;
+      return {key, token};
+    });
+  });
+  const keys = createMemo(() => entries().map(entry => entry.key));
+  const byKey = createMemo(() => new Map(entries().map(entry => [entry.key, entry.token])));
   return (
-    <Box flexDirection="column" minWidth={0}>
-      {props.tokens.map((token, index) => {
-        if (token === null) return <Box height={1} flexShrink={0} />;
-        let content: JSX.Element;
-        switch (token.type) {
-          case 'space':
-            return null;
-          case 'heading':
-            content = (
-              <Text minHeight={1} bold color={color('markdownHeading')}>
-                {inline(token as Tokens.Heading)}
-              </Text>
+    <Show when={(props.depth ?? 0) <= 24} fallback={<Text>…</Text>}>
+      <Box flexDirection="column" minWidth={0}>
+        <For each={keys()}>
+          {(key, index) => {
+            const source = createMemo<Token | null>(
+              previous => (byKey().has(key) ? byKey().get(key)! : previous),
+              byKey().get(key)!,
             );
-            break;
-          case 'paragraph':
-          case 'text':
-            content =
-              token.raw.length > 4096 ? (
-                <LongParagraph token={token as Tokens.Paragraph} width={props.width} color={prose()} />
-              ) : (
-                <Text color={prose()}>{inline(token as Tokens.Paragraph)}</Text>
-              );
-            break;
-          case 'code':
-            content =
-              token.lang === 'diff' || token.lang === 'patch' ? (
-                <DiffView diff={token.text} width={props.width ?? 80} showHunks windowRows />
-              ) : (
-                <CodeBlock
-                  code={token.text}
-                  language={token.lang}
-                  width={props.width}
-                  label={false}
-                  foreground={prose()}
-                />
-              );
-            break;
-          case 'blockquote':
-            content = (
-              <Box
-                borderStyle="single"
-                borderLeft
-                borderTop={false}
-                borderRight={false}
-                borderBottom={false}
-                borderColor={color('border')}
-                paddingLeft={1}
-              >
-                <Blocks
-                  tokens={token.tokens ?? []}
-                  width={Math.max(1, props.width - 2)}
-                  depth={props.depth + 1}
-                  tone={props.tone}
-                />
-              </Box>
-            );
-            break;
-          case 'list': {
-            const list = token as Tokens.List;
-            const start = Number(list.start || 1);
-            const markerWidth = String(start + list.items.length - 1).length;
-            content = (
-              <Box flexDirection="column">
-                {list.items.map((item, at) => {
-                  const marker = list.ordered ? `${String(start + at).padStart(markerWidth)}. ` : '- ';
-                  const prefix = item.task ? `${marker}[${item.checked ? 'x' : ' '}] ` : marker;
-                  return (
-                    <Box>
-                      <Box flexShrink={0}>
-                        <Text color={color(item.task && item.checked ? 'success' : 'info')}>{prefix}</Text>
-                      </Box>
-                      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                        <Blocks
-                          tokens={item.tokens}
-                          width={Math.max(1, props.width - stringCells(prefix))}
-                          depth={props.depth + 1}
-                          tone={props.tone}
-                        />
-                      </Box>
-                    </Box>
-                  );
-                })}
-              </Box>
-            );
-            break;
-          }
-          case 'table': {
-            const table = token as Tokens.Table;
-            if (props.width < table.header.length * 8) {
-              content = (
-                <Box flexDirection="column">
-                  {table.rows.map(cells => (
-                    <Box flexDirection="column" marginBottom={1}>
-                      {cells.map((cell, col) => (
-                        <Text color={prose()}>
-                          <Text bold color={color('markdownHeading')}>
-                            {safeText(decode(table.header[col]?.text ?? ''))}
-                          </Text>
-                          : <Inline tokens={cell.tokens} />
+            const token = () => source()!;
+            const inlineToken = () => token() as Tokens.Paragraph;
+            const code = () => token() as Tokens.Code;
+            const inlines = createMemo(() => inlineToken()?.tokens ?? Lexer.lexInline(inlineToken()?.text ?? ''));
+            const list = () => token() as Tokens.List;
+            const start = () => Number(list().start || 1);
+            const markerWidth = () => String(start() + list().items.length - 1).length;
+            const table = () => token() as Tokens.Table;
+            const cellWidth = () => Math.max(1, Math.floor(props.width / table().header.length) - 1);
+            return (
+              <Switch>
+                <Match when={source() === null}>
+                  <Box height={1} flexShrink={0} />
+                </Match>
+                <Match when={source() !== null && token().type !== 'space'}>
+                  <Box
+                    flexDirection="column"
+                    marginBottom={props.explicitSpacing || token().type === 'text' || index() === last() ? 0 : 1}
+                    minWidth={0}
+                  >
+                    <Switch fallback={<TextLine color={prose()}>{decode(token().raw)}</TextLine>}>
+                      <Match when={token().type === 'heading'}>
+                        <Text minHeight={1} bold color={color('markdownHeading')}>
+                          <Inline tokens={inlines()} width={props.width} />
                         </Text>
-                      ))}
-                    </Box>
-                  ))}
-                </Box>
-              );
-              break;
-            }
-            const cellWidth = Math.max(1, Math.floor(props.width / table.header.length) - 1);
-            const row = (cells: Tokens.TableCell[], bold: boolean) => (
-              <Box>
-                {cells.map(cell => (
-                  <Box width={cellWidth} marginRight={1} minWidth={0}>
-                    <Text bold={bold} color={bold ? color('markdownHeading') : prose()}>
-                      <Inline tokens={cell.tokens} width={cellWidth} />
-                    </Text>
+                      </Match>
+                      <Match when={token().type === 'paragraph' || token().type === 'text'}>
+                        <Show
+                          when={token().raw.length > 4096}
+                          fallback={
+                            <Text color={prose()}>
+                              <Inline tokens={inlines()} width={props.width} />
+                            </Text>
+                          }
+                        >
+                          <LongParagraph token={token() as Tokens.Paragraph} width={props.width} color={prose()} />
+                        </Show>
+                      </Match>
+                      <Match when={token().type === 'code'}>
+                        <Show
+                          when={code().lang === 'diff' || code().lang === 'patch'}
+                          fallback={
+                            <CodeBlock
+                              code={code().text}
+                              language={code().lang}
+                              width={props.width}
+                              label={false}
+                              foreground={prose()}
+                            />
+                          }
+                        >
+                          <DiffView diff={code().text} width={props.width} showHunks windowRows />
+                        </Show>
+                      </Match>
+                      <Match when={token().type === 'blockquote'}>
+                        <Box
+                          borderStyle="single"
+                          borderLeft
+                          borderTop={false}
+                          borderRight={false}
+                          borderBottom={false}
+                          borderColor={color('border')}
+                          paddingLeft={1}
+                        >
+                          <Blocks
+                            tokens={(token() as Tokens.Blockquote).tokens ?? []}
+                            width={Math.max(1, props.width - 2)}
+                            depth={(props.depth ?? 0) + 1}
+                            tone={props.tone}
+                          />
+                        </Box>
+                      </Match>
+                      <Match when={token().type === 'list'}>
+                        <Box flexDirection="column">
+                          <Index each={list().items}>
+                            {(item, at) => {
+                              const marker = () =>
+                                list().ordered ? `${String(start() + at).padStart(markerWidth())}. ` : '- ';
+                              const prefix = () =>
+                                item().task ? `${marker()}[${item().checked ? 'x' : ' '}] ` : marker();
+                              return (
+                                <Box>
+                                  <Box flexShrink={0}>
+                                    <Text color={color(item().task && item().checked ? 'success' : 'info')}>
+                                      {prefix()}
+                                    </Text>
+                                  </Box>
+                                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                                    <Blocks
+                                      tokens={item().tokens}
+                                      width={Math.max(1, props.width - stringCells(prefix()))}
+                                      depth={(props.depth ?? 0) + 1}
+                                      tone={props.tone}
+                                    />
+                                  </Box>
+                                </Box>
+                              );
+                            }}
+                          </Index>
+                        </Box>
+                      </Match>
+                      <Match when={token().type === 'table'}>
+                        <Show
+                          when={props.width < table().header.length * 8}
+                          fallback={
+                            <Box flexDirection="column">
+                              <TableRow
+                                cells={table().header}
+                                width={cellWidth()}
+                                bold
+                                color={color('markdownHeading')}
+                              />
+                              <Text color={color('border')}>
+                                {'─'.repeat(
+                                  Math.max(1, Math.min(props.width, (cellWidth() + 1) * table().header.length - 1)),
+                                )}
+                              </Text>
+                              <Index each={table().rows}>
+                                {cells => <TableRow cells={cells()} width={cellWidth()} color={prose()} />}
+                              </Index>
+                            </Box>
+                          }
+                        >
+                          <Box flexDirection="column">
+                            <Index each={table().rows}>
+                              {cells => (
+                                <Box flexDirection="column" marginBottom={1}>
+                                  <Index each={cells()}>
+                                    {(cell, col) => (
+                                      <Text color={prose()}>
+                                        <Text bold color={color('markdownHeading')}>
+                                          {safeText(decode(table().header[col]?.text ?? ''))}
+                                        </Text>
+                                        : <Inline tokens={cell().tokens} />
+                                      </Text>
+                                    )}
+                                  </Index>
+                                </Box>
+                              )}
+                            </Index>
+                          </Box>
+                        </Show>
+                      </Match>
+                      <Match when={token().type === 'hr'}>
+                        <Text color={color('border')}>{'─'.repeat(props.width)}</Text>
+                      </Match>
+                    </Switch>
                   </Box>
-                ))}
-              </Box>
+                </Match>
+              </Switch>
             );
-            content = (
-              <Box flexDirection="column">
-                {row(table.header, true)}
-                <Text color={color('border')}>
-                  {'─'.repeat(Math.max(1, Math.min(props.width, (cellWidth + 1) * table.header.length - 1)))}
-                </Text>
-                {table.rows.map(cells => row(cells, false))}
-              </Box>
-            );
-            break;
-          }
-          case 'hr':
-            content = <Text color={color('border')}>{'─'.repeat(props.width)}</Text>;
-            break;
-          default:
-            content = <TextLine color={prose()}>{decode(token.raw)}</TextLine>;
-        }
-        return (
-          <Box
-            flexDirection="column"
-            marginBottom={props.explicitSpacing || token.type === 'text' || index === last() ? 0 : 1}
-            minWidth={0}
-          >
-            {content}
+          }}
+        </For>
+      </Box>
+    </Show>
+  );
+}
+function TableRow(props: {cells: Tokens.TableCell[]; width: number; bold?: boolean; color?: string}) {
+  return (
+    <Box>
+      <Index each={props.cells}>
+        {cell => (
+          <Box width={props.width} marginRight={1} minWidth={0}>
+            <Text bold={props.bold} color={props.color}>
+              <Inline tokens={cell().tokens} width={props.width} />
+            </Text>
           </Box>
-        );
-      })}
+        )}
+      </Index>
     </Box>
   );
 }
 export function Markdown(props: MarkdownProps) {
   const tokens = createMemo(() => parseMarkdown(props.text));
+  const sourceKeys = createMemo(() => {
+    let cursor = 0;
+    const source = safeText(props.text.slice(0, 262144));
+    const keys = new Map<Token, string>();
+    for (const token of tokens()) {
+      const at = Math.max(cursor, source.indexOf(token.raw, cursor));
+      keys.set(token, `${cursor === 0 ? 'leading' : (props.sourceOffset ?? 0) + at}:${token.type}`);
+      cursor = at + token.raw.length;
+    }
+    return keys;
+  });
   const columns = () => Math.max(1, Math.floor(props.width ?? 80));
   const rows = createMemo(() => singleLineBlocks(tokens(), columns()));
   return (
     <Box width={columns()} flexDirection="column" minWidth={0}>
-      {rows() ? (
-        <WindowedRows count={rows()!.length}>
-          {(first, end) => (
-            <Blocks tokens={rows()!.slice(first, end)} width={columns()} explicitSpacing tone={props.tone} />
+      <Show
+        when={!!rows()}
+        fallback={<Blocks tokens={tokens()} sourceKeys={sourceKeys()} width={columns()} tone={props.tone} />}
+      >
+        <WindowedRows
+          count={rows()!.length}
+          render={(first, end) => (
+            <Blocks
+              tokens={rows()!.slice(first(), end())}
+              sourceKeys={sourceKeys()}
+              width={columns()}
+              explicitSpacing
+              tone={props.tone}
+            />
           )}
-        </WindowedRows>
-      ) : (
-        <Blocks tokens={tokens()} width={columns()} tone={props.tone} />
-      )}
+        />
+      </Show>
       {props.text.length > 262144 ? <Text>… Markdown truncated at 262144 characters</Text> : null}
     </Box>
   );

@@ -3,6 +3,7 @@ import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fixtureServer} from '../fixtures';
+import {TerminalScreen} from '../fixtures/terminal-screen';
 import {setDefaultTimeout} from 'bun:test';
 
 // Failed provider streams are retried 5 times with Codex's backoff (≈6 s in total, ADR 0036).
@@ -447,13 +448,14 @@ test.skipIf(process.env.HANNES_TEST_KEYRING !== '1' || process.platform === 'win
       ).code,
     ).toBe(0);
     let transcript = '';
-    let cursor = 0;
     let notify = () => {};
     const decoder = new TextDecoder();
+    const screen = new TerminalScreen(100, 30);
     const terminal = new Bun.Terminal({
       cols: 100,
       rows: 30,
       data(_terminal, data) {
+        screen.write(data);
         transcript += decoder.decode(data, {stream: true});
         notify();
       },
@@ -469,9 +471,10 @@ test.skipIf(process.env.HANNES_TEST_KEYRING !== '1' || process.platform === 'win
           reject(new Error('Terminal did not reach expected prompt: ' + needle));
         }, 4000);
         notify = () => {
-          const index = transcript.indexOf(needle, cursor);
-          if (index >= 0) {
-            cursor = index + needle.length;
+          // A repeated chat prompt must be the current line, not one left in the grid's history.
+          const frame = screen.text();
+          const visible = needle === 'cosmew> ' ? (frame.split('\n').at(-1) ?? '') : frame;
+          if (visible.includes(needle.trimEnd())) {
             clearTimeout(timer);
             notify = () => {};
             resolve();
@@ -548,17 +551,18 @@ test.skipIf(process.platform === 'win32')(
       ['API key (hidden): ', '\x03'],
     ];
     let transcript = '';
-    let cursor = 0;
     let step = 0;
     const decoder = new TextDecoder();
+    const screen = new TerminalScreen(100, 30);
     const terminal = new Bun.Terminal({
+      cols: 100,
+      rows: 30,
       data(term, data) {
+        screen.write(data);
         transcript += decoder.decode(data, {stream: true});
         const next = steps[step];
         if (!next) return;
-        const index = transcript.indexOf(next[0]!, cursor);
-        if (index >= 0) {
-          cursor = index + next[0]!.length;
+        if (screen.text().includes(next[0]!.trimEnd())) {
           step++;
           term.write(next[1]!);
         }

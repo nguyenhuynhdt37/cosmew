@@ -30,6 +30,7 @@ test('help tabs show General, built-in Commands and Custom commands', async () =
   const {client} = dialogFixture();
   const view = await renderSolid(() => <HelpDialog />, {client, width: 110, rows: 60});
   try {
+    expect(view.frame()).toContain('General   Commands   Custom commands');
     expect(view.frame()).toContain('Shortcuts');
     await view.press('\t');
     expect(view.frame()).toContain('/theme');

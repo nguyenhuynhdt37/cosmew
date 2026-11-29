@@ -1,7 +1,6 @@
 import {expect, test} from 'bun:test';
 import {existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {stripVTControlCharacters} from 'node:util';
 import type {FutrynClient} from '@cosmew/sdk';
 import {join, resolve} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -100,18 +99,12 @@ test.skipIf(process.platform === 'win32')(
           NO_COLOR: '1',
         },
       });
-      const wait = async (text: string, from = 0) => {
+      const wait = async (text: string) => {
         const deadline = Date.now() + 8000;
-        while (
-          !(output.slice(from).includes(text) || screen.text().includes(text)) &&
-          Date.now() < deadline &&
-          child!.exitCode === null
-        )
-          await Bun.sleep(5);
-        expect(
-          output.slice(from).includes(text) || screen.text().includes(text),
-          `waiting for ${text}; tail: ${JSON.stringify(output.slice(-5000))}`,
-        ).toBe(true);
+        while (!screen.text().includes(text) && Date.now() < deadline && child!.exitCode === null) await Bun.sleep(5);
+        expect(screen.text().includes(text), `waiting for ${text}; tail: ${JSON.stringify(output.slice(-5000))}`).toBe(
+          true,
+        );
         expect(child!.exitCode).toBeNull();
       };
       const send = async (text: string) => {
@@ -127,53 +120,53 @@ test.skipIf(process.platform === 'win32')(
       await wait('18 files changed +176 -18');
       await wait('A_CHANGE_00');
       await wait('tab focus');
-      let from = await send('draft beside diff');
-      await wait('draft beside diff', from);
+      await send('draft beside diff');
+      await wait('draft beside diff');
       await send('\x03'); // Clear the draft before moving focus.
-      from = await send('\t');
-      await wait('esc prompt', from);
-      from = await send('\x1b[B');
-      await wait('B_CHANGE_00', from);
-      from = await send('\x1b[A');
-      await wait('A_CHANGE_00', from);
-      from = await send('j');
-      await wait('B_CHANGE_00', from);
-      from = await send('k');
-      await wait('A_CHANGE_00', from);
+      await send('\t');
+      await wait('esc prompt');
+      await send('\x1b[B');
+      await wait('B_CHANGE_00');
+      await send('\x1b[A');
+      await wait('A_CHANGE_00');
+      await send('j');
+      await wait('B_CHANGE_00');
+      await send('k');
+      await wait('A_CHANGE_00');
 
-      from = await send('\x1b[6~');
+      await send('\x1b[6~');
       // Ink can repaint only changed cells; the screen applies those cursor/erase deltas.
-      await wait('BODY_file-06', from);
-      from = await send('\x1b[<65;100;7M');
-      await wait('BODY_file-09', from);
-      from = await send('\x1b[H');
-      await wait('A_CHANGE_00', from);
+      await wait('BODY_file-06');
+      await send('\x1b[<65;100;7M');
+      await wait('BODY_file-09');
+      await send('\x1b[H');
+      await wait('A_CHANGE_00');
 
       // SGR uses one-based coordinates. Row 4 is the list hint and rows 5 and 6 are files.
-      from = await send('\x1b[<0;100;6M');
-      await wait('B_CHANGE_00', from);
-      from = await send('\r');
-      await wait('esc back', from);
+      await send('\x1b[<0;100;6M');
+      await wait('B_CHANGE_00');
+      await send('\r');
+      await wait('esc back');
       await send('\x1b[B'); // In detail, arrows scroll instead of selecting a file.
-      from = await send('\x1b[<65;100;15M'.repeat(30));
-      await wait('B_CHANGE_79', from);
-      from = await send('\x1b[<64;100;15M'.repeat(30));
-      await wait('B_CHANGE_00', from);
-      from = await send('\x1b');
-      await wait('esc prompt', from);
-      from = await send('\x1b');
-      await wait('tab focus', from);
+      await send('\x1b[<65;100;15M'.repeat(30));
+      await wait('B_CHANGE_79');
+      await send('\x1b[<64;100;15M'.repeat(30));
+      await wait('B_CHANGE_00');
+      await send('\x1b');
+      await wait('esc prompt');
+      await send('\x1b');
+      await wait('tab focus');
 
-      from = await send('\x1b[<0;125;2M');
-      await wait('source: Branch', from);
+      await send('\x1b[<0;125;2M');
+      await wait('source: Branch');
       await send('\t');
-      from = await send('\x1b[D');
-      await wait('source: Uncommitted', from);
-      from = await send('\x1b[C');
-      await wait('source: Branch', from);
+      await send('\x1b[D');
+      await wait('source: Uncommitted');
+      await send('\x1b[C');
+      await wait('source: Branch');
       await send('\x1b[<0;139;1M');
-      from = await send('prompt after close');
-      await wait('prompt after close', from);
+      const from = await send('prompt after close');
+      await wait('prompt after close');
       expect(output.slice(from)).not.toContain('source:');
       expect(output).toContain('\x1b[?1006h');
       await send('\x03');
@@ -256,14 +249,10 @@ test.skipIf(process.platform === 'win32')(
           NO_COLOR: '1',
         },
       });
-      const wait = async (text: string, from = 0) => {
+      const wait = async (text: string) => {
         const deadline = Date.now() + 8000;
-        while (!(output.slice(from).includes(text) || screen.text().includes(text)) && Date.now() < deadline)
-          await Bun.sleep(5);
-        expect(
-          output.slice(from).includes(text) || screen.text().includes(text),
-          `waiting for ${text}; tail: ${output.slice(-1500)}`,
-        ).toBe(true);
+        while (!screen.text().includes(text) && Date.now() < deadline) await Bun.sleep(5);
+        expect(screen.text().includes(text), `waiting for ${text}; tail: ${output.slice(-1500)}`).toBe(true);
       };
       const send = async (text: string) => {
         terminal!.write(text);
@@ -276,10 +265,9 @@ test.skipIf(process.platform === 'win32')(
       await send('\r');
       await wait('manual mode on');
       await wait('Stored 1199');
-      const before = output.length,
-        start = performance.now();
+      const start = performance.now();
       terminal.write('inspect note');
-      await wait('inspect note', before);
+      await wait('inspect note');
       expect(performance.now() - start).toBeLessThan(250);
       await send('\r');
       await wait('2. Yes, and');
@@ -362,10 +350,9 @@ test.skipIf(process.platform === 'win32')(
       });
       const wait = async (text: string) => {
         const deadline = Date.now() + 8000;
-        while (!(output.includes(text) || screen.text().replace(/\s+/g, ' ').includes(text)) && Date.now() < deadline)
-          await Bun.sleep(5);
+        while (!screen.text().replace(/\s+/g, ' ').includes(text) && Date.now() < deadline) await Bun.sleep(5);
         expect(
-          output.includes(text) || screen.text().replace(/\s+/g, ' ').includes(text),
+          screen.text().replace(/\s+/g, ' ').includes(text),
           `waiting for ${text}; tail: ${output.slice(-800)}`,
         ).toBe(true);
       };
@@ -449,9 +436,8 @@ test.skipIf(process.platform === 'win32')(
         try {
           const wait = async (text: string) => {
             const deadline = Date.now() + 7000;
-            while (!(output.includes(text) || screen.text().includes(text)) && Date.now() < deadline)
-              await Bun.sleep(5);
-            expect(output.includes(text) || screen.text().includes(text), text).toBe(true);
+            while (!screen.text().includes(text) && Date.now() < deadline) await Bun.sleep(5);
+            expect(screen.text().includes(text), text).toBe(true);
           };
           if (!client.workspaceTrusted()) {
             await wait('Accessing workspace:');
@@ -593,8 +579,8 @@ test.skipIf(process.platform === 'win32')(
       });
       const wait = async (text: string, timeout = 10000) => {
         const deadline = Date.now() + timeout;
-        while (!(output.includes(text) || screen.text().includes(text)) && Date.now() < deadline) await Bun.sleep(3);
-        expect(output.includes(text) || screen.text().includes(text), `waiting for ${text}`).toBe(true);
+        while (!screen.text().includes(text) && Date.now() < deadline) await Bun.sleep(3);
+        expect(screen.text().includes(text), `waiting for ${text}`).toBe(true);
       };
       await wait('Accessing workspace:');
       await Bun.sleep(200);
@@ -683,16 +669,12 @@ test.skipIf(process.platform === 'win32')(
           env: {HOME: dir, TMPDIR: dir, COSMEW_HOME: state, TERM: 'xterm-256color', NO_COLOR: '1'},
         });
         try {
-          const wait = async (text: string, from = 0) => {
+          const wait = async (text: string) => {
             const deadline = Date.now() + 8000;
-            while (
-              !(output.slice(from).includes(text) || screen.text().includes(text)) &&
-              Date.now() < deadline &&
-              child.exitCode === null
-            )
+            while (!screen.text().includes(text) && Date.now() < deadline && child.exitCode === null)
               await Bun.sleep(5);
             expect(
-              output.slice(from).includes(text) || screen.text().includes(text),
+              screen.text().includes(text),
               `delay=${delay} end=${JSON.stringify(end)}; tail=${output.slice(-800)}`,
             ).toBe(true);
           };
@@ -703,9 +685,8 @@ test.skipIf(process.platform === 'win32')(
             child.exitCode,
             `delay=${delay} end=${JSON.stringify(end)} tail=${JSON.stringify(output.slice(-1400))}`,
           ).toBeNull();
-          const before = output.length;
           terminal.write('\x1b[A');
-          await wait('❯ Yes, I trust this folder', before); // Still handles real input after the reply.
+          await wait('❯ Yes, I trust this folder'); // Still handles real input after the reply.
           expect(child.exitCode).toBeNull();
         } finally {
           for (const timer of timers) clearTimeout(timer);
@@ -784,12 +765,11 @@ test.skipIf(process.platform === 'win32')(
           NO_COLOR: '1',
         },
       });
-      const wait = async (text: string, from = 0) => {
+      const wait = async (text: string) => {
         const deadline = Date.now() + 8000;
-        while (!(output.slice(from).includes(text) || screen.text().includes(text)) && Date.now() < deadline)
-          await Bun.sleep(5);
+        while (!screen.text().includes(text) && Date.now() < deadline) await Bun.sleep(5);
         expect(
-          output.slice(from).includes(text) || screen.text().includes(text),
+          screen.text().includes(text),
           `waiting for ${JSON.stringify(text)}; last screen/output: ${JSON.stringify(output.slice(-8000))}`,
         ).toBe(true);
         expect(child!.exitCode).toBeNull();
@@ -815,7 +795,7 @@ test.skipIf(process.platform === 'win32')(
       expect(summaryRow(), JSON.stringify(output.slice(-5000))).toBeGreaterThan(0);
       await Bun.sleep(150);
       expect(output).not.toContain('PTY_BASH_RECEIPT_LINE');
-      let from = await send(`\x1b[<0;3;${summaryRow()}M`);
+      await send(`\x1b[<0;3;${summaryRow()}M`);
       const receipt = () =>
         screen
           .text()
@@ -824,28 +804,28 @@ test.skipIf(process.platform === 'win32')(
       const clickedBy = Date.now() + 8000;
       while (!receipt() && Date.now() < clickedBy && child.exitCode === null) await Bun.sleep(10);
       expect(receipt(), JSON.stringify(output.slice(-5000))).toBe(true);
-      from = await send('\x0f');
-      await wait('Showing detailed transcript', from);
-      from = await send('/');
-      await wait('Search transcript…', from);
-      from = await send('needle');
-      await wait('1 of 2', from);
-      from = await send('n'); // n is text until Enter keeps and closes the bar (B3/B4).
-      await wait('needlen', from);
-      await wait('no matches', from);
+      await send('\x0f');
+      await wait('Showing detailed transcript');
+      await send('/');
+      await wait('Search transcript…');
+      await send('needle');
+      await wait('1 of 2');
+      await send('n'); // n is text until Enter keeps and closes the bar (B3/B4).
+      await wait('needlen');
+      await wait('no matches');
       await send('\x7f');
       await send('\r');
       await wait('n/N to navigate');
-      from = await send('n');
-      await wait('2 of 2', from);
-      from = await send('\x05');
+      await send('n');
+      await wait('2 of 2');
+      const from = await send('\x05');
       expect(child.exitCode).toBeNull();
       expect(output.slice(from)).not.toContain('ctrl+e to collapse');
-      from = await send('?');
-      await wait('move half a page', from);
-      await wait('print to scrollback', from);
-      from = await send('q');
-      await wait('manual mode on', from);
+      await send('?');
+      await wait('move half a page');
+      await wait('print to scrollback');
+      await send('q');
+      await wait('manual mode on');
       expect(child.exitCode).toBeNull();
     } finally {
       child?.kill('SIGKILL');
@@ -926,7 +906,7 @@ globalThis.fetch = async (input, init) => {
         },
       );
     };
-    const waitForPaint = async (markers: readonly string[], from = 0) => {
+    const waitForPaint = async (markers: readonly string[]) => {
       const deadline = Date.now() + 6000;
       let length = -1;
       let stableSince = Date.now();
@@ -935,28 +915,20 @@ globalThis.fetch = async (input, init) => {
           length = output.length;
           stableSince = Date.now();
         }
-        const fresh = stripVTControlCharacters(output.slice(from));
-        if (
-          markers.every(marker => fresh.includes(marker) || screen.text().includes(marker)) &&
-          Date.now() - stableSince >= 65
-        )
-          return;
+        if (markers.every(marker => screen.text().includes(marker)) && Date.now() - stableSince >= 65) return;
         await Bun.sleep(10);
       }
       throw new Error(`Waiting for ${markers.join(', ')}. Last PTY bytes: ${JSON.stringify(output.slice(-3500))}`);
     };
-    const write = (keys: string) => {
-      const from = output.length;
-      terminal!.write(keys);
-      return from;
-    };
+    const write = (keys: string) => terminal!.write(keys);
     const completed = () => JSON.parse(readFileSync(settings, 'utf8')).onboardingCompleted;
     try {
       expect(existsSync(state)).toBe(false);
       launch();
       await waitForPaint(["Let's get started.", 'To change this later, run /theme', 'Enter to select']);
       const auth = ['Connect · provider', 'Skip for now', 'Enter to select · Esc to close'];
-      await waitForPaint(auth, write('\r'));
+      write('\r');
+      await waitForPaint(auth);
       expect(completed()).toEqual(['theme']);
 
       write('\x03');
@@ -971,21 +943,32 @@ globalThis.fetch = async (input, init) => {
 
       await waitForPaint(auth);
       expect(output).not.toContain("Let's get started.");
-      await waitForPaint(['Security notes:', 'Cosmew can make mistakes.', 'Enter to continue'], write('\r'));
+      write('\r');
+      await waitForPaint(['Security notes:', 'Cosmew can make mistakes.', 'Enter to continue']);
       expect(completed()).toEqual(['theme', 'auth']);
-      await waitForPaint(['Accessing workspace:', 'Yes, I trust this folder', 'Enter to confirm'], write('\r'));
+      write('\r');
+      await waitForPaint(['Accessing workspace:', 'Yes, I trust this folder', 'Enter to confirm']);
       expect(completed()).toEqual(completedOnboarding);
       // The cursor move may repaint only the pointer cell.
-      await waitForPaint(['❯'], write('\x1b[A'));
-      await waitForPaint(['manual mode on'], write('\r'));
+      write('\x1b[A');
+      await waitForPaint(['❯']);
+      write('\r');
+      await waitForPaint(['manual mode on']);
 
-      await waitForPaint(['/config'], write('/config'));
-      await waitForPaint(['Settings', 'Search settings…', 'Esc to go back'], write('\r'));
-      await waitForPaint(['Theme', '(Enter to choose)', 'Esc to go back'], write('Theme'));
-      await waitForPaint(['Workspace', 'Esc to go back'], write('\x1b'));
-      await waitForPaint(['manual mode on'], write('\x1b'));
-      await waitForPaint(['/sandbox'], write('/sandbox'));
-      await waitForPaint(['Sandbox', 'Mode', 'No sandbox (active)', 'Enter to apply · Esc to close'], write('\r'));
+      write('/config');
+      await waitForPaint(['/config']);
+      write('\r');
+      await waitForPaint(['Settings', 'Search settings…', 'Esc to go back']);
+      write('Theme');
+      await waitForPaint(['Theme', '(Enter to choose)', 'Esc to go back']);
+      write('\x1b');
+      await waitForPaint(['Workspace', 'Esc to go back']);
+      write('\x1b');
+      await waitForPaint(['manual mode on']);
+      write('/sandbox');
+      await waitForPaint(['/sandbox']);
+      write('\r');
+      await waitForPaint(['Sandbox', 'Mode', 'No sandbox (active)', 'Enter to apply · Esc to close']);
       expect(child!.exitCode).toBeNull();
       expect(existsSync(requests) ? readFileSync(requests, 'utf8') : '').toBe('');
     } finally {

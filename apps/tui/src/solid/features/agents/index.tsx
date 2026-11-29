@@ -65,7 +65,9 @@ export function AgentsDialog(props: DialogProps) {
           <AgentConversation
             task={data().task}
             width={size.width}
-            onBack={() => setTranscript(false)}
+            onBack={() => {
+              setTranscript(false);
+            }}
             message={task.message()}
             onStop={() => {
               if (data().child.status !== 'running') return;

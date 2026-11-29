@@ -145,13 +145,24 @@ test('CLI -c/--continue and --account/--model apply cleanly before entering TUI'
     rmSync(dir, {recursive: true, force: true});
   });
   const entry = resolve('apps/cli/src/index.ts');
-  const runCli = (args: string[]) =>
-    Bun.spawnSync([process.execPath, '--config=/dev/null', '--no-env-file', entry, ...args], {
+  // E2 replaced the cheap Ink preview with a fresh native renderer per child.
+  // This case starts eight CLIs: Bun's former 5s deadline could kill a sync
+  // child and report exit 1 with empty stderr. Drain both pipes asynchronously
+  // and give the whole case its own budget; keep the fixture event loop live.
+  const runCli = async (args: string[]) => {
+    const proc = Bun.spawn([process.execPath, '--config=/dev/null', '--no-env-file', entry, ...args], {
       cwd: workspace,
       env: {...process.env, COSMEW_HOME: home},
       stdout: 'pipe',
       stderr: 'pipe',
     });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return {stdout, stderr, exitCode};
+  };
 
   const app = startup(home, {vault: memoryVault()});
   app.registry.add(server.provider('chat', {id: 'cli-test-provider', auth: 'none'}));
@@ -163,10 +174,10 @@ test('CLI -c/--continue and --account/--model apply cleanly before entering TUI'
   app.db.close();
 
   // No sessions yet: `tui -c` starts cleanly with no initial /resume command.
-  const emptyContinue = runCli(['tui', '-c']);
-  expect(emptyContinue.exitCode).toBe(0);
-  expect(emptyContinue.stdout.toString()).toContain('Cosmew · Solid + OpenTUI');
-  expect(emptyContinue.stdout.toString()).not.toContain('Initial command skipped');
+  const emptyContinue = await runCli(['tui', '-c']);
+  expect(emptyContinue.exitCode, emptyContinue.stderr).toBe(0);
+  expect(emptyContinue.stdout).toContain('Cosmew · Solid + OpenTUI');
+  expect(emptyContinue.stdout).not.toContain('Initial command skipped');
 
   // Create a session and ensure `-c` / `tui -c` resolves it as `/resume <id>` (reported via non-TTY notice).
   const app2 = startup(home, {vault: memoryVault()});
@@ -176,17 +187,17 @@ test('CLI -c/--continue and --account/--model apply cleanly before entering TUI'
   app2.db.close();
 
   for (const args of [['tui', '-c'], ['tui', '--continue'], ['-c'], ['tui', '--resume', session.id, '-c']]) {
-    const res = runCli(args);
-    expect(res.exitCode, args.join(' ')).toBe(0);
-    expect(res.stdout.toString()).toContain('Initial command skipped');
+    const res = await runCli(args);
+    expect(res.exitCode, `${args.join(' ')}: ${res.stderr}`).toBe(0);
+    expect(res.stdout).toContain('Initial command skipped');
   }
 
   // Valid --account and --model flags succeed before launching TUI; unknown ones fail cleanly.
-  const validSel = runCli(['tui', '--account', 'personal', '--model', 'fixture-model']);
-  expect(validSel.exitCode).toBe(0);
-  expect(runCli(['tui', '--account', 'missing-account']).exitCode).toBe(1);
-  expect(runCli(['tui', '--account', 'personal', '--model', 'missing-model']).exitCode).toBe(1);
-});
+  const validSel = await runCli(['tui', '--account', 'personal', '--model', 'fixture-model']);
+  expect(validSel.exitCode, validSel.stderr).toBe(0);
+  expect((await runCli(['tui', '--account', 'missing-account'])).exitCode).toBe(1);
+  expect((await runCli(['tui', '--account', 'personal', '--model', 'missing-model'])).exitCode).toBe(1);
+}, 20_000);
 
 test('CLI run routes --resume, -c/--continue, --account and --model to chat() without hijacking to TUI resume', async () => {
   const home = mkdtempSync(join(tmpdir(), 'cosmew-cli-run-home-'));

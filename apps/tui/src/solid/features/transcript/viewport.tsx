@@ -104,6 +104,7 @@ export interface TranscriptViewportProps extends TranscriptProps {
   rows?: number;
   activityKeys?: boolean;
   children?: JSX.Element;
+  trailing?: JSX.Element;
   onExitDetailed?: () => void;
   onOpenEditor?: () => void;
   onDumpScrollback?: () => void;
@@ -202,7 +203,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     highlightedId: () => highlight()?.id,
     showTurnDuration: () => props.showTurnDuration !== false,
   });
+  let wheelBatch = false;
   const sync = () => {
+    if (wheelBatch) return;
     const node = scroll();
     if (!node || node.isDestroyed) return;
     setTop(node.scrollTop);
@@ -451,6 +454,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               searchMatch={highlight()}
             />
             {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
+            {props.trailing}
           </ActivityNavigation.Provider>
         </SearchAnchors.Provider>
       </PromptAnchors.Provider>
@@ -472,6 +476,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               if (!event.scroll || props.isActive === false) return;
               const direction = event.scroll.direction;
               if (direction !== 'up' && direction !== 'down') return;
+              // Native hit testing describes the last painted frame. Keep its
+              // row nodes alive until this input burst has finished, otherwise
+              // subsequent wheel reports can target an already disposed row.
+              if (!wheelBatch) {
+                wheelBatch = true;
+                queueMicrotask(() => {
+                  wheelBatch = false;
+                  if (!scroll()?.isDestroyed) sync();
+                });
+              }
               move((direction === 'up' ? -1 : 1) * Math.max(1, event.scroll.delta) * 3);
               event.preventDefault();
               event.stopPropagation();

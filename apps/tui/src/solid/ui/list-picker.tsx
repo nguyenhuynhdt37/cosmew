@@ -95,7 +95,13 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           const item = highlighted();
           if (item && !item.disabled) props.onSelect(item);
         },
-        ...(props.onCancel ? {'select:cancel': () => props.onCancel?.()} : {}),
+        ...(props.onCancel
+          ? {
+              'select:cancel': () => {
+                props.onCancel?.();
+              },
+            }
+          : {}),
       },
     }),
     {isActive: () => props.isActive},

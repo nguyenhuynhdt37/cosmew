@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo} from 'solid-js';
+import {createMemo, Index} from 'solid-js';
 import {highlightedCode} from '../../core/ui/code-highlight';
 import {useTheme} from '../contexts/theme';
 import {Text} from './primitives';
@@ -63,9 +63,7 @@ export function HighlightedText(props: {text: string}) {
   const runs = createMemo(() => highlightedRuns(props.text));
   return (
     <>
-      {runs().map(run => (
-        <Text color={run.color}>{run.text}</Text>
-      ))}
+      <Index each={runs()}>{run => <Text color={run().color}>{run().text}</Text>}</Index>
     </>
   );
 }

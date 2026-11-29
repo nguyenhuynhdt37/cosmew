@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createContext, createMemo, createSignal, createEffect, onCleanup, useContext} from 'solid-js';
+import {createContext, createMemo, createSignal, createEffect, onCleanup, useContext, For, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import type {Renderable} from '@opentui/core';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
@@ -305,19 +305,23 @@ function ToolEntry(props: ToolEntryProps) {
 }
 
 /** Expanded output keeps its full logical height and mounts only rows near the terminal viewport. */
-function WindowedOutput({lines, width, color}: {lines: string[]; width: number; color?: string}) {
-  const rows = lines.flatMap(line => {
-    const safe = safeText(line);
-    return stringCells(safe) <= width
-      ? [safe || ' ']
-      : wrapRuns([{text: safe}], width).map(row => row.map(run => run.text).join('') || ' ');
-  });
+function WindowedOutput(props: {lines: string[]; width: number; color?: string}) {
+  const rows = createMemo(() =>
+    props.lines.flatMap(line => {
+      const safe = safeText(line);
+      return stringCells(safe) <= props.width
+        ? [safe || ' ']
+        : wrapRuns([{text: safe}], props.width).map(row => row.map(run => run.text).join('') || ' ');
+    }),
+  );
   return (
-    <WindowedRows count={rows.length}>
-      {(first, end) => <Text color={color}>{rows.slice(first, end).join('\n')}</Text>}
-    </WindowedRows>
+    <WindowedRows
+      count={rows().length}
+      render={(first, end) => <Text color={props.color}>{rows().slice(first(), end()).join('\n')}</Text>}
+    />
   );
 }
+
 export interface TranscriptItemProps {
   item: Item;
   width?: number;
@@ -336,305 +340,356 @@ export interface TranscriptItemProps {
   /** Clock formatter for `done 11:00 PM` and the detailed header; injectable for tests. */
   formatTime?: (ms: number) => string;
 }
+function TranscriptTools(props: {
+  item: Item;
+  block: {callIds: string[]};
+  width: number;
+  detailed: boolean;
+  expandedIds: ReadonlySet<string>;
+  focusedId?: string;
+  animate: boolean;
+}) {
+  const navigation = useContext(ActivityNavigation);
+  const source = createMemo(() => ({item: props.item, block: props.block}), undefined, {
+    equals: (a, b) => {
+      const same = <T,>(left: readonly T[] = [], right: readonly T[] = []) =>
+        left.length === right.length && left.every((value, at) => value === right[at]);
+      const left = a.item.toolOutput ?? {},
+        right = b.item.toolOutput ?? {};
+      return (
+        a.item.id === b.item.id &&
+        a.item.streaming === b.item.streaming &&
+        same(a.block.callIds, b.block.callIds) &&
+        same(a.item.toolCalls, b.item.toolCalls) &&
+        same(a.item.toolResults, b.item.toolResults) &&
+        Object.keys(left).length === Object.keys(right).length &&
+        Object.entries(left).every(([key, value]) => right[key] === value)
+      );
+    },
+  });
+  const settings = createMemo(
+    () => ({
+      width: props.width,
+      detailed: props.detailed,
+      expandedIds: props.expandedIds,
+      focusedId: props.focusedId,
+      animate: props.animate,
+    }),
+    undefined,
+    {
+      equals: (a, b) =>
+        a.width === b.width &&
+        a.detailed === b.detailed &&
+        a.expandedIds === b.expandedIds &&
+        a.focusedId === b.focusedId &&
+        a.animate === b.animate,
+    },
+  );
+  const view = createMemo(() => {
+    const {item, block} = source();
+    const {width, detailed, expandedIds, focusedId, animate} = settings();
+    const {calls, results} = itemPresentation(item);
+    const expansionHint = navigation?.expandHint;
+    const entries: {key: string; node: JSX.Element}[] = [];
+    const toolId = (callId: string) => `${item.id}:tool:${callId}`;
+    const segments = segmentTools(block.callIds, {
+      calls,
+      results,
+      live: !!item.streaming,
+      isolated: callId => detailed || isUserShell(callId) || (!navigation && expandedIds.has(toolId(callId))),
+    });
+    const tool = (callId: string, expanded: boolean, standalone: boolean) => {
+      const id = toolId(callId);
+      return (
+        <ToolEntry
+          itemId={item.id}
+          activityId={id}
+          call={calls.get(callId)!}
+          result={results.get(callId)}
+          streaming={!!item.streaming}
+          streamed={item.toolOutput?.[callId]}
+          expanded={expanded}
+          fullOutput={expanded && expandedIds.has(`${id}:output`)}
+          expandHint={
+            standalone && navigation && !detailed && !isUserShell(callId)
+              ? expanded
+                ? '(click to collapse)'
+                : expansionHint
+              : undefined
+          }
+          focusedId={focusedId === id || focusedId === `${id}:output` ? focusedId : undefined}
+          width={width}
+          animate={animate}
+        />
+      );
+    };
+    segments.forEach(segment => {
+      if (segment.kind === 'summary') {
+        const id = toolId(segment.callIds[0]!);
+        const open = !!navigation && expandedIds.has(id);
+        const title = (
+          <SummaryLine
+            text={segment.text}
+            width={navigation ? undefined : width}
+            focused={focusedId === id && !!navigation}
+            hint={open ? '(click to collapse)' : expansionHint}
+          />
+        );
+        entries.push({
+          key: id,
+          node: navigation ? (
+            <Box flexDirection="column">
+              <ActivityRow id={id} itemId={item.id} width={width}>
+                {title}
+              </ActivityRow>
+              {open ? segment.callIds.map(callId => tool(callId, true, false)) : null}
+            </Box>
+          ) : (
+            title
+          ),
+        });
+      } else
+        entries.push({
+          key: toolId(segment.callId),
+          node: tool(
+            segment.callId,
+            detailed || isUserShell(segment.callId) || expandedIds.has(toolId(segment.callId)),
+            true,
+          ),
+        });
+    });
+    return entries.map((entry, at) => (
+      <Box flexDirection="column" marginTop={at ? 1 : 0}>
+        {entry.node}
+      </Box>
+    ));
+  });
+  return <>{view()}</>;
+}
+const EMPTY_EXPANSION: ReadonlySet<string> = new Set();
+interface Entry {
+  key: string;
+  kind: string;
+  attached?: boolean;
+  block?: ReturnType<typeof itemPresentation>['normalBlocks'][number];
+}
 export function TranscriptItem(props: TranscriptItemProps) {
   const ui = useUiTheme();
   const {color} = useTheme();
+  const terminal = useTerminalSize();
   const navigation = useContext(ActivityNavigation);
   const anchors = useContext(PromptAnchors);
   const searchAnchors = useContext(SearchAnchors);
-  const view = createMemo(() => {
-    const {
-      item,
-      width = 80,
-      focusedId,
-      expandedIds = new Set(),
-      animate = true,
-      liveRows: liveRowBudget,
-      showSpinner = true,
-      detailed = false,
-      showTurnDuration = true,
-      model,
-      formatTime = formatClock,
-      searchMatch,
-    } = props;
-
-    const expansionHint = navigation?.expandHint;
-    const rows = useTerminalSize()().rows;
-    const liveRows = liveRowBudget ?? Math.max(8, (rows || 24) - 12);
-    const bodyWidth = Math.max(1, width - 2);
-    const {detailedBlocks, normalBlocks, files, calls, results, postHooks} = itemPresentation(item);
-    const label = item.model ?? model;
-    const entries: {key: string; node: JSX.Element; attached?: boolean}[] = [];
-    if (item.role === 'user') {
-      entries.push({key: 'user', node: <UserMessage text={item.content} width={width} />});
-      // A finished slash command: its `⎿` result sits directly under the `❯ /command` line (spec 7).
-      if (item.notices?.length)
-        entries.push({
-          key: 'notices',
-          attached: true,
-          node: <Notices notices={item.notices.map((text, at) => ({id: `${at}`, text}))} width={width} />,
-        });
-      if (item.context)
-        entries.push({key: 'context', attached: true, node: <ContextBlockView block={item.context} width={width} />});
-    } else if (item.role !== 'assistant')
-      entries.push({key: 'other', node: <TextLine width={width}>{item.content}</TextLine>});
+  const item = () => props.item;
+  const width = () => props.width ?? 80;
+  const expanded = () => props.expandedIds ?? EMPTY_EXPANSION;
+  const presentation = createMemo(() => itemPresentation(item()));
+  const liveRows = () => props.liveRows ?? Math.max(8, (terminal().rows || 24) - 12);
+  const bodyWidth = () => Math.max(1, width() - 2);
+  const formatTime = () => props.formatTime ?? formatClock;
+  const stamp = (block: {at?: number}) =>
+    [block.at !== undefined ? formatTime()(block.at) : '', item().model ?? props.model ?? ''].filter(Boolean).join(' ');
+  const entries = createMemo(() => {
+    const current = item();
+    const list: Entry[] = [];
+    const add = (kind: string, attached = false) => list.push({key: kind, kind, attached});
+    if (current.role === 'user') {
+      add('user');
+      if (current.notices?.length) add('notices', true);
+      if (current.context) add('context', true);
+    } else if (current.role !== 'assistant') add('other');
     else {
-      for (const block of detailed ? detailedBlocks : normalBlocks) {
-        if (block.kind === 'text') {
-          const stamp = [block.at !== undefined ? formatTime(block.at) : '', label ?? ''].filter(Boolean).join(' ');
-          if (detailed && stamp)
-            entries.push({
-              key: `stamp:${block.index}`,
-              node: (
-                <Box width={width} justifyContent="flex-end" paddingRight={1}>
-                  <Text color={ui.color('dim')}>{safeText(stamp)}</Text>
-                </Box>
-              ),
-            });
-          entries.push({
-            key: `text:${block.index}`,
-            attached: detailed && !!stamp,
-            node: (
-              <Box minWidth={0}>
-                <Text color={color('markdownHeading')}>⏺ </Text>
-                <Markdown
-                  text={item.streaming ? liveTail(block.text, liveRows, bodyWidth) : block.text}
-                  width={bodyWidth}
-                />
-              </Box>
-            ),
-          });
-        } else if (block.kind === 'hook') {
-          entries.push({
-            key: `hook:${block.index}`,
-            attached: true,
-            node: (
-              <ResultLine width={width}>
-                <Text color={ui.color('dim')}>{safeText(`${block.name} says: ${block.text}`)}</Text>
-              </ResultLine>
-            ),
-          });
-        } else if (block.kind === 'reasoning') {
-          const id = `${item.id}:reasoning:${block.index}`;
-          const open = detailed || expandedIds.has(id);
-          const title = (
-            <Text italic color={ui.color('thinking')}>
-              {focusedId === id ? '› ' : ''}✻ Thinking… {open ? '▾' : '▸'}
-              {!detailed && expansionHint
-                ? open
-                  ? ' (click to collapse)'
-                  : ` ${expansionHint}`
-                : focusedId === id
-                  ? ' (Ctrl+O)'
-                  : ''}
-            </Text>
-          );
-          entries.push({
-            key: id,
-            node: (
-              <Box flexDirection="column" minWidth={0}>
-                {navigation && !detailed ? (
-                  <ActivityRow id={id} itemId={item.id} width={width}>
-                    {title}
-                  </ActivityRow>
-                ) : (
-                  title
-                )}
-                {open ? (
-                  <Box paddingLeft={Math.max(0, Math.min(2, width - 1))} minWidth={0}>
-                    <Markdown
-                      text={item.streaming ? liveTail(block.text, liveRows, bodyWidth) : block.text}
-                      width={bodyWidth}
-                      tone="thinking"
-                    />
-                  </Box>
-                ) : null}
-              </Box>
-            ),
-          });
-        } else {
-          const toolId = (callId: string) => `${item.id}:tool:${callId}`;
-          const segments = segmentTools(block.callIds, {
-            calls,
-            results,
-            live: !!item.streaming,
-            isolated: callId => detailed || isUserShell(callId) || (!navigation && expandedIds.has(toolId(callId))),
-          });
-          const tool = (callId: string, expanded: boolean, standalone: boolean) => {
-            const id = toolId(callId);
-            return (
-              <ToolEntry
-                itemId={item.id}
-                activityId={id}
-                call={calls.get(callId)!}
-                result={results.get(callId)}
-                streaming={!!item.streaming}
-                streamed={item.toolOutput?.[callId]}
-                expanded={expanded}
-                fullOutput={expanded && expandedIds.has(`${id}:output`)}
-                expandHint={
-                  standalone && navigation && !detailed && !isUserShell(callId)
-                    ? expanded
-                      ? '(click to collapse)'
-                      : expansionHint
-                    : undefined
-                }
-                focusedId={focusedId === id || focusedId === `${id}:output` ? focusedId : undefined}
-                width={width}
-                animate={animate}
-              />
-            );
-          };
-          segments.forEach(segment => {
-            if (segment.kind === 'summary') {
-              const id = toolId(segment.callIds[0]!);
-              const open = !!navigation && expandedIds.has(id);
-              const title = (
-                <SummaryLine
-                  text={segment.text}
-                  width={navigation ? undefined : width}
-                  focused={focusedId === id && !!navigation}
-                  hint={open ? '(click to collapse)' : expansionHint}
-                />
-              );
-              entries.push({
-                key: id,
-                node: navigation ? (
-                  <Box flexDirection="column">
-                    <ActivityRow id={id} itemId={item.id} width={width}>
-                      {title}
-                    </ActivityRow>
-                    {open ? segment.callIds.map(callId => tool(callId, true, false)) : null}
-                  </Box>
-                ) : (
-                  title
-                ),
-              });
-            } else
-              entries.push({
-                key: toolId(segment.callId),
-                node: tool(
-                  segment.callId,
-                  detailed || isUserShell(segment.callId) || expandedIds.has(toolId(segment.callId)),
-                  true,
-                ),
-              });
-          });
-        }
+      for (const block of props.detailed ? presentation().detailedBlocks : presentation().normalBlocks) {
+        if (block.kind === 'text' && props.detailed && stamp(block))
+          list.push({key: `stamp:${block.index}`, kind: 'stamp', block});
+        list.push({
+          key: `${block.kind}:${block.index}`,
+          kind: block.kind,
+          block,
+          attached: block.kind === 'hook' || (block.kind === 'text' && !!props.detailed && !!stamp(block)),
+        });
       }
-      if (detailed && postHooks)
-        entries.push({
-          key: 'hook-count',
-          attached: true,
-          node: (
-            <ResultLine width={width}>
-              <Text color={ui.color('dim')}>{`${postHooks} PostToolUse hooks ran`}</Text>
-            </ResultLine>
-          ),
-        });
-      if (files.length)
-        entries.push({
-          key: 'memory',
-          node: (
-            <TextLine width={width} color={color('foregroundMuted')}>{`Ký ức đã dùng: ${files.join(', ')}`}</TextLine>
-          ),
-        });
-      if (item.interrupted)
-        entries.push({
-          key: 'interrupted',
-          attached: true,
-          node: (
-            <ResultLine width={width}>
-              <Text color={ui.color('dim')}>Interrupted · What should Cosmew do instead?</Text>
-            </ResultLine>
-          ),
-        });
-      if (item.streaming && showSpinner)
-        entries.push({
-          key: 'spinner',
-          node: (
-            <Spinner
-              seed={item.startedAt ?? item.id}
-              startedAt={item.startedAt}
-              tokens={item.usage?.outputTokens ?? undefined}
-              animate={animate}
-            />
-          ),
-        });
-      if (item.errorText)
-        entries.push({
-          key: 'error',
-          node: (
-            <TextLine width={width} color={color('error')}>
-              {item.errorText}
-            </TextLine>
-          ),
-        });
-      if (item.notices?.length)
-        entries.push({
-          key: 'notices',
-          node: <Notices notices={item.notices.map((text, at) => ({id: `${at}`, text}))} width={width} />,
-        });
+      if (props.detailed && presentation().postHooks) add('hook-count', true);
+      if (presentation().files.length) add('memory');
+      if (current.interrupted) add('interrupted', true);
+      if (current.streaming && props.showSpinner !== false) add('spinner');
+      if (current.errorText) add('error');
+      if (current.notices?.length) add('notices');
       if (
-        showTurnDuration &&
-        !item.streaming &&
-        !item.interrupted &&
-        !item.errorText &&
-        item.durationMs !== undefined &&
-        item.finishedAt
-      ) {
-        const verb = turnVerb(item.startedAt ?? item.id).past;
-        entries.push({
-          key: 'done',
-          node: (
-            <Text color={ui.color('dim')} wrap="wrap">
-              {`✻ ${verb} for ${formatElapsed(item.durationMs)} · done ${formatTime(item.finishedAt)}`}
-            </Text>
-          ),
-        });
-      }
+        props.showTurnDuration !== false &&
+        !current.streaming &&
+        !current.interrupted &&
+        !current.errorText &&
+        current.durationMs !== undefined &&
+        current.finishedAt
+      )
+        add('done');
     }
-    let registeredAnchor: Renderable | null = null;
-    return (
-      <Box
-        width={width}
-        minWidth={0}
-        flexDirection="column"
-        marginBottom={TRANSCRIPT_ITEM_GAP}
-        ref={(el: Renderable | null) => {
-          if (el) {
-            registeredAnchor = el;
-            if (item.role === 'user') anchors?.set(item.id, el);
-            searchAnchors?.set(item.id, el);
-            onCleanup(() => {
-              if (anchors?.get(item.id) === el) anchors.delete(item.id);
-              if (searchAnchors?.get(item.id) === el) searchAnchors.delete(item.id);
-            });
-          } else {
-            if (anchors?.get(item.id) === registeredAnchor) anchors?.delete(item.id);
-            if (searchAnchors?.get(item.id) === registeredAnchor) searchAnchors?.delete(item.id);
-          }
-        }}
-      >
-        {searchMatch?.id === item.id ? (
-          <Text>
-            {searchMatch.text.slice(0, searchMatch.start)}
-            <Text inverse color={ui.color('accent')}>
-              {searchMatch.text.slice(searchMatch.start, searchMatch.end)}
-            </Text>
-            {searchMatch.text.slice(searchMatch.end)}
-          </Text>
-        ) : (
-          entries.map((entry, index) => (
-            <Box width={width} minWidth={0} flexDirection="column" marginTop={index && !entry.attached ? 1 : 0}>
-              {entry.node}
-            </Box>
-          ))
-        )}
-      </Box>
-    );
+    return list;
   });
-  return <>{view()}</>;
+  const keys = createMemo(() => entries().map(entry => entry.key), undefined, {
+    equals: (a, b) => a.length === b.length && a.every((key, at) => key === b[at]),
+  });
+  const byKey = createMemo(() => new Map(entries().map(entry => [entry.key, entry])));
+  return (
+    <Box
+      id={`transcript-item:${item().id}`}
+      width={width()}
+      minWidth={0}
+      flexDirection="column"
+      marginBottom={TRANSCRIPT_ITEM_GAP}
+      ref={(el: Renderable) => {
+        const id = item().id;
+        if (item().role === 'user') anchors?.set(id, el);
+        searchAnchors?.set(id, el);
+        onCleanup(() => {
+          if (anchors?.get(id) === el) anchors.delete(id);
+          if (searchAnchors?.get(id) === el) searchAnchors.delete(id);
+        });
+      }}
+    >
+      <Show
+        when={props.searchMatch?.id === item().id}
+        fallback={
+          <For each={keys()}>
+            {(key, at) => {
+              const entry = createMemo<Entry>(previous => byKey().get(key) ?? previous, byKey().get(key)!);
+              const block = () => entry().block!;
+              const text = () => ('text' in block() ? (block() as {text: string}).text : '');
+              const tail = createMemo(() =>
+                entry().block && 'text' in entry().block!
+                  ? item().streaming
+                    ? liveTail(text(), liveRows(), bodyWidth())
+                    : text()
+                  : '',
+              );
+              const activityId = () => `${item().id}:reasoning:${block().index}`;
+              const open = () => !!props.detailed || expanded().has(activityId());
+              const title = () => (
+                <Text italic color={ui.color('thinking')}>
+                  {props.focusedId === activityId() ? '› ' : ''}✻ Thinking… {open() ? '▾' : '▸'}
+                  {!props.detailed && navigation?.expandHint
+                    ? open()
+                      ? ' (click to collapse)'
+                      : ` ${navigation.expandHint}`
+                    : props.focusedId === activityId()
+                      ? ' (Ctrl+O)'
+                      : ''}
+                </Text>
+              );
+              return (
+                <Box width={width()} minWidth={0} flexDirection="column" marginTop={at() && !entry().attached ? 1 : 0}>
+                  <Show when={entry().kind === 'user'}>
+                    <UserMessage text={item().content} width={width()} />
+                  </Show>
+                  <Show when={entry().kind === 'other'}>
+                    <TextLine width={width()}>{item().content}</TextLine>
+                  </Show>
+                  <Show when={entry().kind === 'context'}>
+                    <ContextBlockView block={item().context!} width={width()} />
+                  </Show>
+                  <Show when={entry().kind === 'stamp'}>
+                    <Box width={width()} justifyContent="flex-end" paddingRight={1}>
+                      <Text color={ui.color('dim')}>{safeText(stamp(block() as {at?: number}))}</Text>
+                    </Box>
+                  </Show>
+                  <Show when={entry().kind === 'text'}>
+                    <Box minWidth={0}>
+                      <Text color={color('markdownHeading')}>⏺ </Text>
+                      <Markdown text={tail()} sourceOffset={text().length - tail().length} width={bodyWidth()} />
+                    </Box>
+                  </Show>
+                  <Show when={entry().kind === 'hook'}>
+                    <ResultLine width={width()}>
+                      <Text color={ui.color('dim')}>
+                        {safeText(`${(block() as {name: string}).name} says: ${text()}`)}
+                      </Text>
+                    </ResultLine>
+                  </Show>
+                  <Show when={entry().kind === 'reasoning'}>
+                    <Box flexDirection="column" minWidth={0}>
+                      <Show when={navigation && !props.detailed} fallback={title()}>
+                        <ActivityRow id={activityId()} itemId={item().id} width={width()}>
+                          {title()}
+                        </ActivityRow>
+                      </Show>
+                      <Show when={open()}>
+                        <Box paddingLeft={Math.max(0, Math.min(2, width() - 1))} minWidth={0}>
+                          <Markdown
+                            text={tail()}
+                            sourceOffset={text().length - tail().length}
+                            width={bodyWidth()}
+                            tone="thinking"
+                          />
+                        </Box>
+                      </Show>
+                    </Box>
+                  </Show>
+                  <Show when={entry().kind === 'tools'}>
+                    <TranscriptTools
+                      item={item()}
+                      block={block() as {callIds: string[]}}
+                      width={width()}
+                      detailed={!!props.detailed}
+                      expandedIds={expanded()}
+                      focusedId={props.focusedId}
+                      animate={props.animate !== false}
+                    />
+                  </Show>
+                  <Show when={entry().kind === 'hook-count'}>
+                    <ResultLine width={width()}>
+                      <Text color={ui.color('dim')}>{`${presentation().postHooks} PostToolUse hooks ran`}</Text>
+                    </ResultLine>
+                  </Show>
+                  <Show when={entry().kind === 'memory'}>
+                    <TextLine
+                      width={width()}
+                      color={color('foregroundMuted')}
+                    >{`Ký ức đã dùng: ${presentation().files.join(', ')}`}</TextLine>
+                  </Show>
+                  <Show when={entry().kind === 'interrupted'}>
+                    <ResultLine width={width()}>
+                      <Text color={ui.color('dim')}>Interrupted · What should Cosmew do instead?</Text>
+                    </ResultLine>
+                  </Show>
+                  <Show when={entry().kind === 'spinner'}>
+                    <Spinner
+                      seed={item().startedAt ?? item().id}
+                      startedAt={item().startedAt}
+                      tokens={item().usage?.outputTokens ?? undefined}
+                      animate={props.animate !== false}
+                    />
+                  </Show>
+                  <Show when={entry().kind === 'error'}>
+                    <TextLine width={width()} color={color('error')}>
+                      {item().errorText!}
+                    </TextLine>
+                  </Show>
+                  <Show when={entry().kind === 'notices'}>
+                    <Notices notices={item().notices!.map((text, at) => ({id: `${at}`, text}))} width={width()} />
+                  </Show>
+                  <Show when={entry().kind === 'done'}>
+                    <Text
+                      color={ui.color('dim')}
+                      wrap="wrap"
+                    >{`✻ ${turnVerb(item().startedAt ?? item().id).past} for ${formatElapsed(item().durationMs!)} · done ${formatTime()(item().finishedAt!)}`}</Text>
+                  </Show>
+                </Box>
+              );
+            }}
+          </For>
+        }
+      >
+        <Text>
+          {props.searchMatch!.text.slice(0, props.searchMatch!.start)}
+          <Text inverse color={ui.color('accent')}>
+            {props.searchMatch!.text.slice(props.searchMatch!.start, props.searchMatch!.end)}
+          </Text>
+          {props.searchMatch!.text.slice(props.searchMatch!.end)}
+        </Text>
+      </Show>
+    </Box>
+  );
 }
 
 export interface TranscriptProps {
@@ -706,44 +761,51 @@ export function Transcript(props: TranscriptProps) {
     },
     {isActive: () => !!props.isActive},
   );
-  const view = createMemo(() => {
+  const data = createMemo(() => {
     const width = Math.max(1, props.width ?? terminal().columns);
     const recent = visibleWindow(props.items, props.showAll || props.virtualScroll || false);
     const shown = props.detailed ? recent.items : props.historyOffset !== undefined ? live() : props.items;
     const previousCount =
       props.detailed && !props.virtualScroll ? Math.max(0, props.items.length - DETAILED_RECENT_LIMIT) : 0;
     const key = keyLabels(keymap(), 'Transcript', 'transcript:toggleShowAll')[0] ?? 'unbound';
-    return (
-      <Box width={width} minWidth={0} flexDirection="column">
-        {previousCount > 0 ? (
-          <Text dimColor wrap="truncate-end">
-            {key === 'ctrl+e' ? 'Ctrl+E' : key} to {props.showAll ? 'hide' : 'show'} <Text bold>{previousCount}</Text>{' '}
-            previous messages
-          </Text>
-        ) : null}
-        {props.historyOffset !== undefined ? (
-          <Text dimColor>
-            History · {live().length} of {props.items.length} messages
-          </Text>
-        ) : null}
-        {shown.map(item => (
-          <TranscriptItem
-            item={item}
-            width={width}
-            focusedId={selected()?.startsWith(`${item.id}:`) ? selected() : undefined}
-            expandedIds={props.expandedByItem ? props.expandedByItem.get(item.id) : expandedIds()}
-            liveRows={props.liveRows}
-            showSpinner={props.showSpinner}
-            animate={props.animate}
-            detailed={props.detailed}
-            showTurnDuration={props.showTurnDuration}
-            searchMatch={props.searchMatch?.id === item.id ? props.searchMatch : undefined}
-            model={props.model}
-            formatTime={props.formatTime}
-          />
-        ))}
-      </Box>
-    );
+    return {width, shown, previousCount, key};
   });
-  return <>{view()}</>;
+  const idsShown = createMemo(() => data().shown.map(item => item.id));
+  const byId = createMemo(() => new Map(data().shown.map(item => [item.id, item])));
+  return (
+    <Box width={data().width} minWidth={0} flexDirection="column">
+      {data().previousCount > 0 ? (
+        <Text dimColor wrap="truncate-end">
+          {data().key === 'ctrl+e' ? 'Ctrl+E' : data().key} to {props.showAll ? 'hide' : 'show'}{' '}
+          <Text bold>{data().previousCount}</Text> previous messages
+        </Text>
+      ) : null}
+      {props.historyOffset !== undefined ? (
+        <Text dimColor>
+          History · {live().length} of {props.items.length} messages
+        </Text>
+      ) : null}
+      <For each={idsShown()}>
+        {id => {
+          const item = createMemo<Item>(previous => byId().get(id) ?? previous, byId().get(id)!);
+          return (
+            <TranscriptItem
+              item={item()}
+              width={data().width}
+              focusedId={selected()?.startsWith(`${id}:`) ? selected() : undefined}
+              expandedIds={props.expandedByItem ? props.expandedByItem.get(id) : expandedIds()}
+              liveRows={props.liveRows}
+              showSpinner={props.showSpinner}
+              animate={props.animate}
+              detailed={props.detailed}
+              showTurnDuration={props.showTurnDuration}
+              searchMatch={props.searchMatch?.id === id ? props.searchMatch : undefined}
+              model={props.model}
+              formatTime={props.formatTime}
+            />
+          );
+        }}
+      </For>
+    </Box>
+  );
 }

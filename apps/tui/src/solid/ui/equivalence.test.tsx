@@ -454,3 +454,16 @@ test('DiffView windowRows preserves the standalone full view independently of ex
     await solid.unmount();
   }
 });
+
+test('Markdown source keys preserve distinct paragraphs after stripping terminal controls', async () => {
+  const view = await renderSolid(() => (
+    <Markdown text={'Fi\x1b[31mrst\n\nSec\x1b[31mond\n\nThi\x1b[31mrd'} width={40} />
+  ));
+  try {
+    expect(view.frame()).toContain('First');
+    expect(view.frame()).toContain('Second');
+    expect(view.frame()).toContain('Third');
+  } finally {
+    await view.unmount();
+  }
+});

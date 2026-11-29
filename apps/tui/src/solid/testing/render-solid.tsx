@@ -30,6 +30,8 @@ export interface SolidRenderOptions {
   rows?: number;
   /** Initialize native terminal transitions before the first scene paint. */
   terminalSetup?: boolean;
+  /** Capture actual native ANSI output without a PTY. */
+  stdout?: NodeJS.WriteStream;
 }
 
 /** Real native cell-buffer renderer, with deterministic manual paints and no PTY. */
@@ -42,6 +44,8 @@ export async function renderSolid(tree: () => JSX.Element, options: SolidRenderO
     exitOnCtrlC: false,
     exitSignals: [],
     consoleMode: 'disabled',
+    stdout: options.stdout,
+    bufferedOutput: options.stdout ? 'stdout' : 'memory',
   });
   try {
     if (options.terminalSetup) await view.renderer.setupTerminal();

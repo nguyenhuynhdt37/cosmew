@@ -46,11 +46,6 @@ const exceptions: Exception[] = [
     reason: 'The legacy state resolver names its existing directory candidate.',
   },
   {
-    files: /^apps\/tui\/src\/ink\/integrated-shell\.tsx$/,
-    tokens: /futryn-(?:edit|plan-edit|transcript)-/g,
-    reason: 'Existing internal temporary-file prefixes; this file is owned by the concurrent run.',
-  },
-  {
     files: /^apps\/tui\/src\/theme\/(?:compat|presets|theme|wallpaper)\.ts$|^packages\/contracts\/src\/models\.ts$/,
     tokens: /futryn-spark|futryn-default|(['"])futryn\1/g,
     reason: 'Persisted theme ids and import/export sourceFormat values must remain readable.',
@@ -157,9 +152,13 @@ function unexplained(file: string, line: string): string {
 }
 
 test('tracked text has no unexplained legacy product branding', () => {
-  const files = execFileSync('git', ['-c', 'core.fsmonitor=false', 'ls-files', '-z'], {encoding: 'utf8', cwd: root})
+  const files = execFileSync(
+    'git',
+    ['-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    {encoding: 'utf8', cwd: root},
+  )
     .split('\0')
-    .filter(Boolean);
+    .filter(file => file && existsSync(resolve(root, file)));
   const offenders: string[] = [];
   for (const file of files) {
     if (!/\.(?:ts|tsx|md|json|toml|sh)$/.test(file) || historical.test(file)) continue;
@@ -173,9 +172,9 @@ test('tracked text has no unexplained legacy product branding', () => {
 
 test('compatibility exceptions still expose unrelated product copy on the same line', () => {
   expect(unexplained('apps/cli/src/exec.ts', 'FutrynError: Futryn is ready')).toContain('Futryn is ready');
-  expect(unexplained('apps/tui/src/ink/integrated-shell.tsx', "const dir = 'futryn-edit-'; // Hannes app")).toContain(
-    'Hannes app',
-  );
+  expect(
+    unexplained('packages/workspace/src/worktrees.ts', "const dir = 'futryn-worktrees-'; // Hannes app"),
+  ).toContain('Hannes app');
   expect(unexplained('packages/core/src/agent/turn.ts', 'HANNES is the product')).toContain('HANNES');
 });
 

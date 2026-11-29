@@ -79,3 +79,18 @@ có client/permission authority, shell đầy đủ chỉ mount sau snapshot. Ch
 backend host trực tiếp, không nạp compiler/UI hay CLI administration. IPC v1 và
 public SDK/agent-events contract không đổi; không có migration persistence.
 Phép đo startup tại fixture và giới hạn host được ghi trong delivery notes.
+
+## Phase P — Giữ cây native khi stream/cuộn (2026-11-29)
+
+Không đổi IPC v1, SDK hay dependency. Plugin Bun giải quyết Solid về client
+`dist/solid.js` (store/web tương ứng). Bun 1.4.4 có thể giải quyết static package
+imports trước runtime `onResolve`: entry SSR khi đó chỉ **re-export** client,
+không chép implementation client vào tên `server.js`. Cách cũ tạo hai module
+identity và gán sai tên nguồn trong profile. Test so identity với client tường
+minh và kiểm tra signal/effect trong child từ cwd ngoài repository.
+
+Transcript giữ anchor theo item id, block theo kind/index; Markdown/code/diff giữ
+node theo vị trí. Derivation của danh sách/item trả dữ liệu, không tạo lại JSX của toàn transcript
+khi delta/viewport đổi. Native Text theo revision của source + width/style, không
+serialize styled chunks ở mỗi lifecycle pass. Chi tiết test và số đo host còn chờ
+ở phần Phase P của delivery notes. Không suy ra mức CPU/độ trễ host từ test cell buffer.

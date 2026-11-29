@@ -4,7 +4,8 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useOverlay} from '../../contexts/overlay';
-import {Box, ListPicker, Panel, Text, TextLine} from '../../ui';
+import {Box, ListPicker, Panel, TextLine} from '../../ui';
+import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogSize, type DialogProps} from '../picker';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {commandRows, HELP_INTRO, HELP_MORE, shortcutRows} from './logic';
@@ -38,16 +39,7 @@ export function HelpDialog(props: HelpDialogProps) {
   };
   return (
     <Panel width={size.width}>
-      <Text bold>
-        Help{' '}
-        <For each={TABS}>
-          {value => (
-            <Text
-              color={theme.color(value === tab() ? 'accent' : 'foregroundMuted')}
-            >{`  ${value === tab() ? '[' : ''}${value}${value === tab() ? ']' : ''}`}</Text>
-          )}
-        </For>
-      </Text>
+      <PanelTabs title="Help" tabs={TABS} selected={tab()} onSelect={value => setTab(value as (typeof TABS)[number])} />
       <Box height={1} />
       <Show
         when={tab() === 'General'}

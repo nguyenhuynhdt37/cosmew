@@ -628,39 +628,41 @@ export function SolidShell(props: SolidShellProps) {
         closeOverlay();
       },
     },
+    // Fullscreen conversations and the agents menu own Select cancel; higher-ranked
+    // dialog contexts must yield so Esc returns to the child menu before closing.
     Confirmation: {
       'confirm:no': () => {
-        if (!overlay.active || overlay.active.fullScreen) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
     Settings: {
       'settings:close': () => {
-        if (!overlay.active) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
     Help: {
       'help:dismiss': () => {
-        if (!overlay.active) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
     EffortSlider: {
       'effort:cancel': () => {
-        if (!overlay.active) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
     MessageSelector: {
       'rewind:cancel': () => {
-        if (!overlay.active) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
     DiffDialog: {
       'diff:back': () => {
-        if (!overlay.active) return false;
+        if (!overlay.active || overlay.active.fullScreen || overlay.active.id === 'agents') return false;
         closeOverlay();
       },
     },
@@ -783,11 +785,11 @@ export function SolidShell(props: SolidShellProps) {
                       if (success) notices.addNotice('Conversation written to the terminal scrollback.');
                     });
                   }}
+                  trailing={<Notices notices={notices.notices()} width={layout().mainWidth} />}
                 >
                   <Box marginTop={1}>
                     <Welcome status={status()} width={layout().mainWidth} />
                   </Box>
-                  <Notices notices={notices.notices()} width={layout().mainWidth} />
                 </TranscriptViewport>
               </Show>
               <Show when={!ready() && !overlay.active}>

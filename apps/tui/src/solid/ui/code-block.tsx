@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, useContext} from 'solid-js';
+import {createMemo, useContext, Index} from 'solid-js';
 import {Box, Text} from './primitives';
 import {useTheme} from '../contexts/theme';
 import {safeText} from './text-line';
@@ -48,37 +48,46 @@ export function CodeBlock(props: CodeBlockProps) {
     <Box flexDirection="column" width={props.width} minWidth={0}>
       {lang() && props.label !== false ? <Text color={theme.color('foregroundMuted')}>{lang()}</Text> : null}
       {scroll && props.width !== undefined ? (
-        <WindowedRows count={physical().length}>
-          {(first, end) =>
-            physical()
-              .slice(first, end)
-              .map(row => (
+        <WindowedRows
+          count={physical().length}
+          render={(first, end) => (
+            <Index each={physical().slice(first(), end())}>
+              {row => (
                 <Box height={1} flexShrink={0} minWidth={0}>
                   {props.lineNumbers ? (
                     <Text color={theme.color('foregroundSubtle')}>
-                      {row.continuation ? ' '.repeat(digits() + 3) : `${String(row.index + 1).padStart(digits())} │ `}
+                      {row().continuation
+                        ? ' '.repeat(digits() + 3)
+                        : `${String(row().index + 1).padStart(digits())} │ `}
                     </Text>
                   ) : null}
                   <Text wrap="truncate-end" color={props.foreground}>
-                    {row.runs.length ? row.runs.map(run => <Text color={run.color}>{run.text}</Text>) : ' '}
+                    {row().runs.length ? (
+                      <Index each={row().runs}>{run => <Text color={run().color}>{run().text}</Text>}</Index>
+                    ) : (
+                      ' '
+                    )}
                   </Text>
                 </Box>
-              ))
-          }
-        </WindowedRows>
+              )}
+            </Index>
+          )}
+        />
       ) : (
-        lines().map((line, index) => (
-          <Box minWidth={0}>
-            {props.lineNumbers ? (
-              <Text color={theme.color('foregroundSubtle')}>{String(index + 1).padStart(digits())} │ </Text>
-            ) : null}
-            <Box minWidth={0} flexShrink={1}>
-              <Text wrap="wrap" color={props.foreground}>
-                {line ? <HighlightedText text={line} /> : ' '}
-              </Text>
+        <Index each={lines()}>
+          {(line, index) => (
+            <Box minWidth={0}>
+              {props.lineNumbers ? (
+                <Text color={theme.color('foregroundSubtle')}>{String(index + 1).padStart(digits())} │ </Text>
+              ) : null}
+              <Box minWidth={0} flexShrink={1}>
+                <Text wrap="wrap" color={props.foreground}>
+                  {line() ? <HighlightedText text={line()} /> : ' '}
+                </Text>
+              </Box>
             </Box>
-          </Box>
-        ))
+          )}
+        </Index>
       )}
       {props.code.length > 262144 ? <Text>… code truncated at 262144 characters</Text> : null}
     </Box>

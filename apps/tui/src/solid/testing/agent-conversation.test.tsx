@@ -264,3 +264,32 @@ test('explicit compose sends only selected child, consumes stop/navigation keys,
     await ui.close();
   }
 }, 15000);
+
+test('/agents Escape returns from the child transcript to Stop agent', async () => {
+  const owned = {...child, parentConversationId: 'parent', steps: [], summary: ''};
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'parent', selection, messages: []}),
+    subagents: () => [owned],
+    getSession: id => ({
+      ...session,
+      id,
+      messages: [{role: 'user', content: 'CHILD_PROMPT', revision: 1, state: 'committed'}],
+    }),
+    inspectSubagent: () => owned,
+  });
+  client.createSession();
+  const ui = await openSolid(client, {width: 120, rows: 40});
+  try {
+    await ui.executeSlashCommand('/agents');
+    await ui.type(owned.description);
+    await ui.handleKey('Enter');
+    await ui.waitFor('Stop agent');
+    await ui.handleKey('Enter');
+    await ui.waitFor('Main chat / Agent');
+    await ui.handleKey('Escape');
+    expect(ui.frame()).toContain('Stop agent');
+    expect(client.subagents()[0]!.status).toBe('running');
+  } finally {
+    await ui.close();
+  }
+});

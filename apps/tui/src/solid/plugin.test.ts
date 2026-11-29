@@ -11,3 +11,20 @@ test('Solid compiler covers all TUI TSX and excludes other apps', async () => {
   expect(output).toContain('createElement');
   expect(output).not.toContain('jsxDEV');
 });
+
+test('Solid imports resolve to the client module, with shared reactive identity', async () => {
+  const solid = await import('solid-js');
+  const browser = (await import('solid-js/dist/' + 'solid.js')) as typeof solid;
+  expect(solid.createSignal).toBe(browser.createSignal);
+  const seen: number[] = [];
+  solid.createRoot(dispose => {
+    const [value, setValue] = solid.createSignal(0);
+    solid.createComputed(() => seen.push(value()));
+    setValue(1);
+    dispose();
+  });
+  expect(seen).toEqual([0, 1]);
+  const store = await import('solid-js/store');
+  const browserStore = (await import('solid-js/store/dist/' + 'store.js')) as typeof store;
+  expect(store.createStore).toBe(browserStore.createStore);
+});

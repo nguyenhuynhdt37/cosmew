@@ -31,7 +31,9 @@ export function TaskOutput(props: {text: string; width: number; visibleRows: num
       'select:first': top,
       'select:last': bottom,
       'select:accept': () => props.onBack(),
-      'select:cancel': () => props.onBack(),
+      'select:cancel': () => {
+        props.onBack();
+      },
     },
     Scroll: {
       'scroll:lineUp': () => move(-1),

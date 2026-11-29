@@ -220,7 +220,13 @@ export function AgentConversation(props: {
     if (!target) return;
     setFocused(target);
     const node = activityAnchors.get(target)?.node;
-    if (node && scroll()) scroll()!.scrollTo(rowWithin(node, scroll()!.content));
+    const viewport = scroll();
+    if (node && viewport) {
+      const row = rowWithin(node, viewport.content);
+      if (row < viewport.scrollTop) viewport.scrollTo(row);
+      else if (row >= viewport.scrollTop + viewport.viewport.height)
+        viewport.scrollTo(Math.max(0, row - viewport.viewport.height + 1));
+    }
     syncScroll();
   };
 
@@ -271,7 +277,9 @@ export function AgentConversation(props: {
           }
         : {
             Select: {
-              'select:cancel': () => props.onBack(),
+              'select:cancel': () => {
+                props.onBack();
+              },
               'select:previous': () => scrollBy(1),
               'select:next': () => scrollBy(-1),
               'select:pageUp': pageUp,
@@ -296,7 +304,11 @@ export function AgentConversation(props: {
                 toggleActivity(current);
               },
             },
-            Global: {'app:toggleTranscript': () => setDetailed(value => !value)},
+            Global: {
+              'app:toggleTranscript': () => {
+                setDetailed(value => !value);
+              },
+            },
             Footer: {
               'footer:messageAgent': () => {
                 const owned = data().owned;
@@ -305,10 +317,18 @@ export function AgentConversation(props: {
                   setComposing(true);
                 }
               },
-              'footer:close': () => props.onStop(),
-              'footer:stop': () => props.onStop(),
-              'footer:next': () => props.onSwitch?.(1),
-              'footer:previous': () => props.onSwitch?.(-1),
+              'footer:close': () => {
+                props.onStop();
+              },
+              'footer:stop': () => {
+                props.onStop();
+              },
+              'footer:next': () => {
+                props.onSwitch?.(1);
+              },
+              'footer:previous': () => {
+                props.onSwitch?.(-1);
+              },
             },
           },
     {

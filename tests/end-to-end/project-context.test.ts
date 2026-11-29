@@ -215,7 +215,12 @@ test.skipIf(process.platform === 'win32')(
       terminal.write('Explain this project architecture');
       await wait(() => screen.text().includes('Explain this project architecture'));
       terminal.write('\r');
-      await wait(() => screen.text().includes('Hello fixture'));
+      await wait(
+        () =>
+          screen.text().includes('Hello fixture') &&
+          screen.text().includes('· done') &&
+          screen.text().includes('/ commands'),
+      );
       const request = c.server.requests
         .filter(r => r.body?.messages?.some((m: any) => m.content === 'Explain this project architecture'))
         .at(-1)!.body;
@@ -231,8 +236,13 @@ test.skipIf(process.platform === 'win32')(
         ),
       );
       // The request arriving at the fixture server can precede the completed answer frame.
-      // Wait for the turn to settle before exercising the Ctrl-C double-press flow.
-      await wait(() => screen.text().split('Hello fixture').length >= 3);
+      // Wait for the turn to settle and return to the idle composer before exercising Ctrl-C.
+      await wait(
+        () =>
+          screen.text().split('Hello fixture').length >= 3 &&
+          screen.text().split('· done').length >= 3 &&
+          screen.text().includes('/ commands'),
+      );
       const updated = c.server.requests
         .filter(r => r.body?.messages?.some((m: any) => m.content === 'Explain the updated architecture'))
         .at(-1)!.body;

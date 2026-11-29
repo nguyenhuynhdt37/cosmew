@@ -21,16 +21,32 @@ export async function transformSolidJsx(source: string, filename: string): Promi
   return result?.code ?? source;
 }
 
+const clientModules = {
+  'solid-js': requireSolidDependency.resolve('solid-js/dist/solid.js'),
+  'solid-js/store': requireSolidDependency.resolve('solid-js/store/dist/store.js'),
+  'solid-js/web': requireSolidDependency.resolve('solid-js/web/dist/web.js'),
+};
+
 export const solidPlugin: BunPlugin = {
   name: 'cosmew-solid',
   setup(build) {
-    // Bun resolves Solid's server condition by default. Match the official
-    // plugin's client-runtime substitution so signals/effects actually update.
-    build.onLoad({filter: /[/\\]solid-js[/\\](?:store[/\\])?dist[/\\]server\.js$/}, async ({path}) => ({
-      contents: await readFile(
-        path.replace(/server\.js$/, /[/\\]store[/\\]/.test(path) ? 'store.js' : 'solid.js'),
-        'utf8',
-      ),
+    // Resolve the module itself, rather than loading client code under the SSR
+    // filename. All consumers (including OpenTUI and store) share one identity.
+    const serverModule = /[/\\]solid-js[/\\](?:(?:store|web)[/\\])?dist[/\\]server\.js$/;
+    const clientPath = (path: string) =>
+      clientModules[path as keyof typeof clientModules] ??
+      clientModules[
+        /[/\\]store[/\\]/.test(path) ? 'solid-js/store' : /[/\\]web[/\\]/.test(path) ? 'solid-js/web' : 'solid-js'
+      ];
+    build.onResolve(
+      {filter: /^(?:solid-js(?:\/(?:store|web))?|.*[/\\]solid-js[/\\](?:(?:store|web)[/\\])?dist[/\\]server\.js)$/},
+      ({path}) => ({path: clientPath(path)}),
+    );
+    // Bun can resolve static package imports before runtime onResolve hooks.
+    // Forward that entry to the same client module; never execute SSR code or
+    // evaluate a second copy of the client implementation under server.js.
+    build.onLoad({filter: serverModule}, ({path}) => ({
+      contents: `export * from ${JSON.stringify(clientPath(path))};`,
       loader: 'js',
     }));
     build.onLoad({filter: solidSourceFilter}, async ({path}) => ({

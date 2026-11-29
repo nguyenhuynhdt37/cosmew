@@ -109,6 +109,14 @@ export function Text(props: TextProps) {
     // wrapping omits boundary spaces from its intrinsic width; retaining them
     // here keeps flex layout and later reflows consistent with Ink.
     let measuredWidth: number | undefined;
+    // Native measurement may acknowledge dirty flags before paint. Track source
+    // mutation independently so measuring never hides a text/style update.
+    let sourceRevision = 0;
+    const requestText = node.textNode.requestRender.bind(node.textNode);
+    node.textNode.requestRender = () => {
+      sourceRevision++;
+      requestText();
+    };
     node.setMeasureProvider((width, widthMode) => {
       if (widthMode === Yoga.MeasureMode.Exactly) measuredWidth = Math.ceil(width);
       const chunks = node.textNode.toChunks();
@@ -128,13 +136,29 @@ export function Text(props: TextProps) {
       );
     });
     const compose = node.onLifecyclePass;
-    let previous: string | undefined;
+    let previous: TextChunk[] = [];
+    let previousWidth = -1;
+    let paintedRevision = -1;
+    let previousWrap: TextProps['wrap'];
+    let previousWhitespace: boolean | undefined;
     const clip = () => {
       if (!local.wrap?.startsWith('truncate') && local.preserveWhitespace === false) {
         compose?.();
         return;
       }
+      const dirty = paintedRevision !== sourceRevision;
       compose?.();
+      if (
+        !dirty &&
+        previousWidth === node.width &&
+        previousWrap === local.wrap &&
+        previousWhitespace === local.preserveWhitespace
+      )
+        return;
+      paintedRevision = sourceRevision;
+      previousWidth = node.width;
+      previousWrap = local.wrap;
+      previousWhitespace = local.preserveWhitespace;
       if (node.width <= 1 && rest.width === undefined) return;
       const chunks = node.textNode.toChunks();
       const position = local.wrap === 'truncate-start' ? 'start' : local.wrap === 'truncate-middle' ? 'middle' : 'end';
@@ -161,9 +185,20 @@ export function Text(props: TextProps) {
               ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
               ...truncateRuns(line, node.width, position).map(run => ({...run.style!, text: run.text})),
             ]);
-      const key = JSON.stringify(clipped);
-      if (key !== previous) {
-        previous = key;
+      const same =
+        clipped.length === previous.length &&
+        clipped.every((chunk, at) => {
+          const prior = previous[at]!;
+          return (
+            chunk.text === prior.text &&
+            chunk.attributes === prior.attributes &&
+            (chunk.fg === prior.fg || !!chunk.fg?.equals(prior.fg)) &&
+            (chunk.bg === prior.bg || !!chunk.bg?.equals(prior.bg)) &&
+            chunk.link?.url === prior.link?.url
+          );
+        });
+      if (!same) {
+        previous = clipped;
         node.content = new StyledText(clipped);
       }
     };

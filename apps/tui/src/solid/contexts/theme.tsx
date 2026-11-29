@@ -32,7 +32,27 @@ export function themeView(
   if (!byManifest) views.set(engine, (byManifest = new WeakMap()));
   let byKey = byManifest.get(manifest);
   if (!byKey) byManifest.set(manifest, (byKey = new Map()));
-  const key = `${mode}:${engine.colorCapability}:${JSON.stringify(appearance)}`;
+  const animation = appearance.animations;
+  const key = [
+    mode,
+    engine.colorCapability,
+    appearance.theme,
+    appearance.mode,
+    appearance.wallpaper,
+    appearance.syntaxHighlighting,
+    appearance.sidebar,
+    appearance.syncWithSystem,
+    appearance.lightTheme,
+    appearance.darkTheme,
+    animation.enabled,
+    animation.motion,
+    animation.speed,
+    animation.cellSize,
+    animation.veil,
+    animation.reducedMotion,
+    animation.pauseUnfocused,
+    animation.reactiveEffects,
+  ].join(':');
   const hit = byKey.get(key);
   if (hit) return hit;
   if (byKey.size > 32) byKey.clear();

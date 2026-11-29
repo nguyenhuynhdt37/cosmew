@@ -212,3 +212,152 @@ Cảnh báo `TerminalConsoleCache` listener của native renderer từ E1 vẫn 
 trong test panel/model; chưa có bằng chứng leak ở phiên TTY thực tế. Coordinator
 chạy `bun test tests`, PTY và perf trên host; riêng project-context PTY cần lặp
 để xác minh tail trên host có tải. Agent không chạy suite `tests` trong sandbox.
+
+## Phase P — Hiệu năng sau E2 (2026-11-29)
+
+Profile host tại `852374b`: UI **34%** một nhân khi stream, **861 frame**, **2,48 MB**
+terminal output cho khoảng **15 KB** nội dung; PgUp **40–49 ms**, typing trung vị
+**7 ms**, backend **3,8%**. Target UI ≤5%, PgUp ≤16 ms. Chưa có profile host sau sửa.
+
+Nguyên nhân và thay đổi:
+
+- Loader trước đây đọc `solid.js` nhưng đánh giá nó dưới tên `server.js`; một
+  import client tường minh có identity khác. Plugin nay resolve về client và có
+  forwarding entry cho static imports mà Bun 1.4.4 đã resolve trước hook. Không
+  thực thi SSR; compiler, test, CLI ngoài cwd repository dùng cùng client module.
+  Test identity thất bại trước sửa, child kiểm chứng signal/effect thật.
+- `Transcript` và `TranscriptItem` tạo JSX trong memo: delta hay đổi vùng nhìn
+  dựng lại toàn cây. Nay memo chỉ tạo dữ liệu; `For` dùng id item và kind/index
+  block, lookup giữ giá trị cuối cho đến khi Solid dispose row bị xóa. Tail
+  Markdown cập nhật text trên node đang mount, kể cả khi phía trước có thinking
+  và tool đã xong. Tool presentation so sánh nông dữ liệu/settings thay vì bị
+  invalidation bởi getter focus/width khi text đổi.
+- Markdown block có key theo offset nguồn tuyệt đối (giữ khi liveTail cắt đầu);
+  inline runs, code và diff dùng `Index` theo vị trí; `WindowedRows`
+  có render callback nhận accessor, giữ subtree khi scroll offset đổi. Viewport
+  vẫn dùng scrollbox và spacer, chỉ mount item mới lọt vào vùng nhìn/overscan.
+  Không giữ toàn bộ lịch sử native để đổi lấy tốc độ cuộn. Wheel burst chỉ publish
+  tọa độ reactive ở cuối microtask: native hit map của frame trước còn trỏ vào
+  row đang sống trong cả burst, không đánh rơi report khi row rời window.
+  Key Markdown tìm offset trên cùng source đã sanitize như lexer, tránh trùng key
+  và mất paragraph khi source chứa terminal controls.
+- `Text.clip` trước đây gather/wrap/`JSON.stringify` chunks ở mỗi lifecycle và
+  renderBefore. Nay source có revision riêng (measurement có thể clear dirty
+  flag), cache width/wrap/whitespace, so sánh text/style nông khi cần. Theme cache
+  key dùng các field appearance tường minh, không stringify cả object. IPC UI
+  không có vòng so snapshot bằng JSON cần thay.
+- OpenTUI **0.9.9** đã giữ `resolveRenderLib` singleton ở module scope; `core` và
+  `core/testing` cùng import chunk Bun, Cosmew không gọi `dlopen`. Kiểm tra cùng
+  library instance qua nhiều lần render/flush; không thêm loader khác. Số self
+  samples mang tên `dlopen` không tự chứng minh số lần mở library. Cần đối chiếu
+  lại profile host sau sửa.
+
+Nguồn upstream đọc tại dependency đã cài, ngày 2026-11-29: `solid-js@1.9.12`
+`package.json` (conditional exports), `@opentui/solid@0.9.9`
+`scripts/solid-plugin.js`, `index.bun.js`; `@opentui/core@0.9.9`
+`TextNode`, `TextRenderable`, `resolveRenderLib`, `testing.bun.js` và các chunk
+Bun tương ứng trong `node_modules/.bun/`. Đây là bằng chứng source tại version
+pin, không thay nghiệm thu OS/live.
+
+Regression dùng native renderer thật, spy `nativeScene.createNode`, không dùng
+kích thước cây cuối cùng để che remount. Fixture 120×40, 200 text deltas qua
+`reduceTranscript`, animation tắt; thêm case reasoning/tool trước streaming tail.
+
+| Kiểm tra cell buffer | Trước sửa | Sau sửa |
+| --- | ---: | ---: |
+| Scene node mới / 200 text deltas, một answer | 1.251 | 0 |
+| Scene node mới / 200 deltas, answer có tool/thinking | Chưa đo baseline | 0 |
+| Scene node mới / 200 deltas Markdown có heading/list/code và tail trượt | 2.211 (sau bước positional) | 465 |
+| Scene node mới / 10 PgUp | 1.773 | 803 |
+| Item mới / 10 PgUp, mỗi item mount tối đa một lần | Chưa đo baseline | 100 |
+| ANSI bytes: frame đầu / sửa tail cùng một dòng | Chưa đo baseline | 6.439 / 69 |
+
+803 = 100 item mới ×8 node +3 node điều khiển/spacer; item chồng giữa hai vùng
+nhìn giữ identity. Test output ghi native ANSI vào Writable trong bộ nhớ, assert
+không có `STATIC_ROW` được gửi lại và số cell đổi dưới hai dòng; không phải PTY.
+Baseline 200-delta đã log đủ allocation rồi gặp timeout 5s lúc kết thúc test;
+regression mới có budget 20s cho 200 lần flush, không dùng budget đó làm SLA.
+
+### Các sửa host E2 đi kèm
+
+- CLI failure tái hiện được không socket: sáu native preview qua spawnSync với
+  budget cũ 5s → Bun báo `killed 1 dangling process`, child `tui --resume ... -c`
+  exit 1, stderr rỗng, test hết hạn ở 5.253 ms. Đây là deadline của test giết
+  child, không phải lỗi precedence resume. E2 đã thay Ink preview bằng native
+  renderer mới cho mỗi subprocess. Contract gốc gọi **8** CLI; nay drain pipes/
+  đợi child bất đồng bộ và có budget toàn case 20s, giữ mọi assertion exit/frame,
+  không đổi timeout PTY hay SLA sản phẩm. Probe tạm đã xóa. Test
+  CLI không socket bổ sung kiểm chứng `tui -c` và `tui --resume <id> -c` ưu tiên
+  resume tường minh, không gọi provider. Host cần chạy lại fixture contract gốc.
+- Branding scan bỏ exception Ink đã xóa, scan file hiện có (kể cả untracked),
+  bỏ entry Git đã xóa khỏi working tree; negative assertion vẫn bắt branding
+  ngoài token được cho phép trên cùng dòng.
+- Help dùng PanelTabs, giữ chuỗi `General   Commands   Custom commands` và đổi
+  tab bằng bàn phím/click. Notice nằm sau transcript thay vì cuộn mất phía trên.
+- PTY synthetic dùng TerminalScreen chung, decode UTF-8 theo chunk, resize grid
+  cùng terminal, kiểm trạng thái màn hình thay vì nối raw ANSI rồi strip. Marker
+  input-ready đi qua IPC riêng, không ghi vào grid. Giữ bảo đảm không viết lại history,
+  mouse/alternate-screen, consent, quyền, tasks, resize và confirmed exit.
+- Handler Escape của conversation/list tiêu thụ phím, shell nhường Select của
+  agents/fullscreen trước các context hạng cao; trở về menu còn `Stop agent`.
+  Focus tool chỉ cuộn khi nó ra ngoài viewport. Project-context đợi turn done
+  và composer idle trước double Ctrl-C, không tăng timeout PTY.
+
+### Sửa wait PTY sau lần chạy host (2026-11-29)
+
+`bun test tests/end-to-end/tui-native-synthetic-pty.test.ts` tái hiện đúng lỗi
+`ctrl+y to paste deleted text` trong sandbox, không cần socket. `Timed out waiting
+for Solid frame` là cause của cùng wait đó: grid đã đổi từ 80 xuống 36 cột nhưng
+child vẫn gửi cursor đến cột 51–78. `Bun.Terminal.resize()` trong fixture macOS
+không báo resize cho child; thêm `SIGWINCH` như các PTY resize khác làm test pass,
+không sửa sản phẩm hay tăng timeout. OpenTUI 0.9.9 đọc `stdout.columns/rows` trong
+`sigwinchHandler` và gọi `requestResize` (dependency cài tại
+`apps/tui/node_modules/@opentui/core/chunk-bun-qkerj9a2.js`, đọc ngày 2026-11-29).
+
+Wait chữ trong các PTY synthetic, CLI login và `tui-ink-pty.test.ts` chỉ đọc grid,
+bỏ fallback raw stream và offset byte. Cell đã có trên màn hình (ví dụ chữ `t`
+cuối hint) không cần được renderer gửi lại. Prompt `cosmew>` lặp trong login phải
+ở dòng hiện tại, tránh nhận nhầm prompt cũ còn trong grid. Assertion raw cho
+mouse/alternate-screen, scrollback ordering, không repaint history và không lộ
+secret vẫn giữ. Marker input-ready dùng IPC để không làm thay đổi terminal.
+Readiness của line CLI không TTY cũng đọc grid với newline chuẩn hóa từ pipe;
+giữ các assertion `/tasks`/`/bashes`, exit code và lỗi, thêm assertion startup.
+
+Xác minh cục bộ: synthetic PTY pass 3/3 rerun, 47 assertions/run; hai contract
+TerminalScreen pass; hai PTY không socket trong file cũ pass. Probe login không
+socket đi qua đủ bốn prompt bằng grid và thoát 130 với `CANCELLED`; probe tạm đã
+xóa. Những case cần server trong hai file PTY/login dừng ở `Bun.serve` với
+`EADDRINUSE` trong sandbox, cần chạy lại trên host.
+`bun run typecheck`, `bun run format`, `bun run lint` pass;
+`bun test apps`: 1267 pass, 0 fail, 407 snapshots (123 files, 174,78s).
+Line CLI `/tasks`/`/bashes`: 1 pass, 5 assertions. Suite apps vẫn phát cảnh báo
+`TerminalConsoleCache` đã ghi nhận ở E2; không coi đó là bằng chứng TTY leak.
+
+### Bảng host chờ coordinator
+
+Chạy `.superpowers/profile/run.ts <outDir>` và
+`.superpowers/profile/analyze.ts <profile.json>` với đúng fixture/PTY 120×40.
+Không điền số ước tính từ allocation test.
+
+| Chỉ số host | Baseline Solid `852374b` | Phase P | Target |
+| --- | ---: | --- | ---: |
+| UI CPU khi stream (% một nhân) | 34% | Chờ đo | ≤5% |
+| Frame | 861 | Chờ đo | — |
+| Terminal bytes | 2,48 MB | Chờ đo | Theo dòng đổi |
+| PgUp | 40–49 ms | Chờ đo | ≤16 ms |
+| Typing median | 7 ms | Chờ đo | ≤16 ms |
+| Backend CPU | 3,8% | Chờ đo | — |
+
+Coordinator cần `bun test tests`, suite PTY (gồm synthetic và project-context lặp
+nhiều lần trên host có tải), cùng profile trên. Sandbox agent không bind listener
+loopback/chạy PTY. Kết quả quality checks của lần sửa này ghi ở báo cáo bàn giao;
+không coi Phase P đã đạt target CPU/latency khi chưa có số host.
+
+### Quality checks cuối trong sandbox
+
+`bun run typecheck`, `bun run format`, `bun run lint`, `git diff --check`: pass.
+`bun test apps`: **1267 pass, 0 fail; 407 snapshots; 30505 expect() calls;
+1267 tests / 123 files; 179,12s**. Sáu file contract không socket (branding guard,
+project/cosmew branding, theme engine, sandbox dependencies, backend permission
+forwarding): **32 pass, 0 fail; 466 expect() calls**. Cảnh báo
+TerminalConsoleCache listener đã có từ E1 vẫn xuất hiện; không suy ra leak TTY.

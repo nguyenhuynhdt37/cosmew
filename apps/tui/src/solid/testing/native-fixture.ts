@@ -56,7 +56,7 @@ client.createSession();
 const ready = setInterval(() => {
   if (!process.stdin.isRaw) return;
   clearInterval(ready);
-  process.stderr.write('NATIVE_INPUT_READY\n');
+  process.send?.('NATIVE_INPUT_READY');
 }, 10);
 try {
   await runSolidTui({client});

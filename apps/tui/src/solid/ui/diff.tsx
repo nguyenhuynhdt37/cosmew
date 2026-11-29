@@ -117,80 +117,53 @@ export function DiffView(input: DiffViewProps) {
     Math.max(0, Math.min(props.offset, Math.max(0, physical().length - (props.viewportRows ?? physical().length))));
   const tints = createMemo(() => ({added: ui.diffTint('diffAdded'), removed: ui.diffTint('diffRemoved')}));
   const hunkColor = () => (props.showHunks ? ui.diffHunk() : undefined);
-  const renderRows = (first: number, end: number) =>
-    physical()
-      .slice(first, end)
-      .map(({row, index, text}) => {
-        if (row.kind === 'gap' || row.kind === 'hunk')
-          return (
-            <Text
-              color={row.kind === 'hunk' ? hunkColor() : ui.color('dim')}
-              dimColor={row.kind === 'hunk'}
-              wrap="truncate-end"
-            >
-              {text}
-            </Text>
-          );
-        const marked = props.variant === 'update' && row.kind !== 'context';
-        const bg = marked ? tints()[row.kind === 'added' ? 'added' : 'removed'] : undefined;
-        const sign = row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' ';
-        const head = ` ${index === 0 ? String(row.number ?? '').padStart(digits()) : ' '.repeat(digits())} `;
-        return (
-          <Text wrap="truncate-end" backgroundColor={bg}>
-            <Text color={color('foregroundSubtle')}>{head}</Text>
-            {props.variant === 'update' ? (
-              <Text color={marked ? color(row.kind === 'added' ? 'diffAdded' : 'diffRemoved') : color('diffContext')}>
-                {index === 0 ? sign : ' '}
-              </Text>
-            ) : null}
-            <DiffSource text={text} language={props.language} kind={row.kind} />
-            {bg ? ' '.repeat(Math.max(0, body() - stringCells(text))) : ''}
-          </Text>
-        );
-      });
   const visible = createMemo(() =>
     physical().slice(start(), props.viewportRows === undefined ? physical().length : start() + props.viewportRows),
+  );
+  const paintRows = (values: () => ReturnType<typeof physical>) => (
+    <Index each={values()}>
+      {entry => {
+        const kind = () => entry().row.kind;
+        const isMeta = () => kind() === 'gap' || kind() === 'hunk';
+        const marked = () => !isMeta() && props.variant === 'update' && kind() !== 'context';
+        const bg = () => (marked() ? tints()[kind() === 'added' ? 'added' : 'removed'] : undefined);
+        const sign = () => (kind() === 'added' ? '+' : kind() === 'removed' ? '-' : ' ');
+        const head = () => {
+          const row = entry().row;
+          const num = 'number' in row ? row.number : undefined;
+          return ` ${entry().index === 0 ? String(num ?? '').padStart(digits()) : ' '.repeat(digits())} `;
+        };
+        return (
+          <Text
+            wrap="truncate-end"
+            color={kind() === 'hunk' ? hunkColor() : kind() === 'gap' ? ui.color('dim') : undefined}
+            dimColor={kind() === 'hunk'}
+            backgroundColor={bg()}
+          >
+            <Show when={!isMeta()} fallback={entry().text}>
+              <Text color={color('foregroundSubtle')}>{head()}</Text>
+              <Show when={props.variant === 'update'}>
+                <Text color={marked() ? color(kind() === 'added' ? 'diffAdded' : 'diffRemoved') : color('diffContext')}>
+                  {entry().index === 0 ? sign() : ' '}
+                </Text>
+              </Show>
+              <DiffSource text={entry().text} language={props.language} kind={kind()} />
+              {bg() ? ' '.repeat(Math.max(0, body() - stringCells(entry().text))) : ''}
+            </Show>
+          </Text>
+        );
+      }}
+    </Index>
   );
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
       {props.windowRows ? (
-        <WindowedRows count={physical().length}>{renderRows}</WindowedRows>
+        <WindowedRows
+          count={physical().length}
+          render={(first, end) => paintRows(() => physical().slice(first(), end()))}
+        />
       ) : (
-        <Index each={visible()}>
-          {entry => {
-            const kind = () => entry().row.kind;
-            const isMeta = () => kind() === 'gap' || kind() === 'hunk';
-            const marked = () => !isMeta() && props.variant === 'update' && kind() !== 'context';
-            const bg = () => (marked() ? tints()[kind() === 'added' ? 'added' : 'removed'] : undefined);
-            const sign = () => (kind() === 'added' ? '+' : kind() === 'removed' ? '-' : ' ');
-            const head = () => {
-              const row = entry().row;
-              const num = 'number' in row ? row.number : undefined;
-              return ` ${entry().index === 0 ? String(num ?? '').padStart(digits()) : ' '.repeat(digits())} `;
-            };
-            return (
-              <Text
-                wrap="truncate-end"
-                color={kind() === 'hunk' ? hunkColor() : kind() === 'gap' ? ui.color('dim') : undefined}
-                dimColor={kind() === 'hunk'}
-                backgroundColor={bg()}
-              >
-                <Show when={!isMeta()} fallback={entry().text}>
-                  <Text color={color('foregroundSubtle')}>{head()}</Text>
-                  <Show when={props.variant === 'update'}>
-                    <Text
-                      color={marked() ? color(kind() === 'added' ? 'diffAdded' : 'diffRemoved') : color('diffContext')}
-                    >
-                      {entry().index === 0 ? sign() : ' '}
-                    </Text>
-                  </Show>
-                  <DiffSource text={entry().text} language={props.language} kind={kind()} />
-                  {bg() ? ' '.repeat(Math.max(0, body() - stringCells(entry().text))) : ''}
-                </Show>
-              </Text>
-            );
-          }}
-        </Index>
+        paintRows(visible)
       )}
       {props.foldHint && !props.tailLines && all().length > limit() ? (
         <Text color={ui.color('dim')}>{`… +${all().length - limit()} lines`}</Text>

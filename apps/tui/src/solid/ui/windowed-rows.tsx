@@ -13,7 +13,11 @@ export function rowWithin(element: {y: number}, root: {y: number}): number {
   return element.y - root.y;
 }
 /** Preserve logical height while mounting only prewrapped rows near the native scroll viewport. */
-export function WindowedRows(props: {count: number; children(start: number, end: number): JSX.Element}) {
+export function WindowedRows(props: {
+  count: number;
+  children?(start: number, end: number): JSX.Element;
+  render?(start: Accessor<number>, end: Accessor<number>): JSX.Element;
+}) {
   const scroll = useContext(ScrollCoordinates);
   const [top, setTop] = createSignal(0);
   const measure = (node: Renderable) => {
@@ -36,7 +40,7 @@ export function WindowedRows(props: {count: number; children(start: number, end:
       {first() > 0 ? <Box height={first()} flexShrink={0} /> : null}
       {end() > first() ? (
         <Box height={end() - first()} flexDirection="column" flexShrink={0}>
-          {props.children(first(), end())}
+          {props.render ? props.render(first, end) : props.children?.(first(), end())}
         </Box>
       ) : null}
       {end() < props.count ? <Box height={props.count - end()} flexShrink={0} /> : null}
