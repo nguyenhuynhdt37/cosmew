@@ -20,5 +20,5 @@
     Editor mode         normal
     Provider            Sample API
       ↓ 41 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch
+  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
+  Tab/Shift+Tab pages · Ctrl+G appearance scope

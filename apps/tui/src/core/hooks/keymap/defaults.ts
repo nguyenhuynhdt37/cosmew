@@ -231,6 +231,8 @@ export const DEFAULT_BINDINGS: readonly DefaultBinding[] = [
   b('Settings', 'settings:search', ['/'], 'Search the settings'),
   b('Settings', 'settings:retry', ['r'], 'Retry loading'),
   b('Settings', 'settings:toggle', ['enter', 'space'], 'Change the highlighted value'),
+  b('Settings', 'settings:previous', ['left'], 'Previous value for the highlighted setting'),
+  b('Settings', 'settings:next', ['right'], 'Next value for the highlighted setting'),
   b('Settings', 'settings:close', ['escape'], 'Close (changes are saved)'),
   b('ModelPicker', 'modelPicker:decreaseEffort', ['left'], 'Lower the effort'),
   b('ModelPicker', 'modelPicker:increaseEffort', ['right'], 'Raise the effort'),

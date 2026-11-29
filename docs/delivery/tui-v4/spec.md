@@ -86,7 +86,7 @@ Ký hiệu: `⏺` là glyph thật (terminal vẽ thành `●`). "Ref" = file tr
 ## 7. Panel lệnh (rule `▔▔▔` trên, đáy màn hình, transcript vẫn hiện phía trên)
 
 - `/config` `/status` `/cost`/`/usage`: một panel tab `Settings  Status   Config   Usage   Stats` (Ref `idle/20-cmd-config`, `-status`, `-cost`).
-  Config: ô `⌕ Search settings…` bo tròn + danh sách `❯ Tên    giá trị`.
+  Config: ô `⌕ Search settings…` bo tròn + danh sách `❯ Tên    giá trị`; chuyển trang bằng `Tab`/`Shift+Tab`, `←/→` chỉ đổi giá trị dòng đang chọn (không chuyển trang), `Ctrl+G` đổi phạm vi giao diện; toggle lạc quan cùng khung hình và lưu nền.
 - `/help`: tab `Help  General   Commands   Custom commands`, footer `←/→ to switch · Esc to close` (Ref `20-cmd-help`).
 - `/permissions`: tab `Permissions  Recently blocked   Allow   Ask   Deny   Auto mode   Workspace` + ô tìm (Ref `20-cmd-permissions`).
 - `/resume`: `Resume session`, ô tìm, nhóm theo project, footer `Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to close`.

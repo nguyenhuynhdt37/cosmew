@@ -75,8 +75,8 @@ cùng kết quả từng bước với Claude Code thật (`out-keys3` so với 
 | Autocomplete: ↑/↓/Ctrl+P/N, Tab, Esc, Enter | done | K `Tab accepts…`, autocomplete.test.tsx, C `file suggestions…` |
 | Confirmation: Enter, Esc, ↑/↓, Tab, Shift+Tab, 1..N, Ctrl+C/D 2 lần | done (Space `confirm:toggle`: gap, hộp quyền không có mục bật/tắt) | P `once and session numbered choices…`, P `Edit prompts offer the accept-edits switch…`, S `permission dialog: Enter says yes…` |
 | Select: ↓ J Ctrl+N, ↑ K Ctrl+P, PageUp/Down, Home/End, Enter, Esc | done (J/K chỉ khi danh sách không có ô tìm đang nhận chữ) | S `Select keys…` |
-| Tabs: Tab/→, Shift+Tab/←, ↑/↓ focus | done (Help, Settings, Rules, câu hỏi nhiều mục); ↑/↓ chỉ ở Settings | P `help, permissions and settings tabs respond…`, P `multiple question tabs…` |
-| Settings: `/` tìm, Enter/Space đổi, Esc | done: slash không lọt vào query; Space ngoài search đổi giá trị, trong search là chữ; Esc đóng search trước | picker/v4-dialogs.test.tsx |
+| Tabs: Tab/→, Shift+Tab/← | done (Help, Rules, Sandbox, Theme, câu hỏi nhiều mục); trong Settings chỉ Tab/Shift+Tab chuyển trang | `settings.test.tsx` (`Tab and Shift+Tab switch Settings pages…`), `multiple question tabs…` |
+| Settings: Tab/Shift+Tab trang, ←/→/Enter/Space đổi giá trị, `/` tìm, Ctrl+G scope, Esc | done: ←/→ chỉ đổi giá trị inline (không chuyển trang, không tác dụng trên dòng không phải toggle); lạc quan cùng frame + lưu nền, hoàn tác kèm lỗi inline khi thất bại; slash không lọt vào query; Space ngoài search đổi giá trị, trong search là chữ; Esc đóng search trước | `settings.test.tsx`, `remote-features.test.tsx` |
 | Model picker: ←/→ effort | done; `s` áp dụng model/effort session-only qua SDK 1.39 | P `models select advertised effort…`, `model picker s and effort slider s…` |
 | `/effort`: ←/→, Enter, Esc | done; `s` áp dụng effort chỉ phiên này | S `effort slider…` |
 
@@ -159,11 +159,15 @@ writes use user settings JSON; Ctrl+G project scope lasts only for this session.
 See [ADR 0080](../../adr/0080-user-settings-appearance.md).
 
 `/config` saves Auto-compact, Verbose and Show turn duration in user settings.
-Enter toggles the focused row. Verbose updates the Ctrl+O view live and opens
-tool details by default. Auto-compact off hides the automatic compaction
-warning and leaves `/compact` available. Reduce motion freezes the mascot.
-In `/effort` and `/model`, Enter saves and `s` applies the selection to the
-current session. [ADR 0080](../../adr/0080-user-settings-appearance.md) ·
+Tab / Shift+Tab switch pages (`Status` ↔ `Config` ↔ `Usage` ↔ `Stats`); ←/→ and
+Enter/Space flip toggles and cycle enumerations optimistically in the same frame
+while persisting in the background (reverting with an inline error on failure),
+and ←/→ never switch pages or act on non-toggle rows; Ctrl+G toggles appearance
+scope. Verbose updates the normal transcript view without forcing Ctrl+O and
+defers transcript rebuilds off the dialog input path. Auto-compact off hides the
+automatic compaction warning and leaves `/compact` available. Reduce motion
+freezes the mascot. In `/effort` and `/model`, Enter saves and `s` applies the
+selection to the current session. [ADR 0080](../../adr/0080-user-settings-appearance.md) ·
 [ADR 0090](../../adr/0090-anthropic-gemini-reasoning-efforts.md)
 
 Sandbox: `/sandbox` opens Mode | Dependencies | Overrides | Config; Tab/Shift+Tab

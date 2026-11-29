@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, mergeProps} from 'solid-js';
+import {createEffect, createMemo, createSignal, Index, mergeProps, Show} from 'solid-js';
 import {isPrintable} from '../../core/hooks/keymap/keystroke';
 import type {Keystroke} from '../../core/hooks/keymap/keystroke';
 import {useInputEnabled} from '../contexts/input-scope';
@@ -84,6 +84,14 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           const item = highlighted();
           if (item && !item.disabled) props.onSelect(item);
         },
+        'settings:previous': () => {
+          const item = highlighted();
+          if (item && !item.disabled) props.onStep?.(item, -1);
+        },
+        'settings:next': () => {
+          const item = highlighted();
+          if (item && !item.disabled) props.onStep?.(item, 1);
+        },
         'settings:close': () => {
           if (!searching() && !query()) return false;
           setSearching(false);
@@ -155,17 +163,19 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
       },
     },
   );
-  const markerSlot = () => props.items.some(item => item.current);
+  const markerSlot = createMemo(() => props.items.some(item => item.current));
   const visible = createMemo(() => filtered().slice(top(), top() + rows()));
-  const labelWidth = () =>
+  const labelWidth = createMemo(() =>
     Math.min(
       Math.max(8, Math.floor(width() * 0.58)),
       Math.max(0, ...visible().map(item => stringCells(safeText(item.label)))),
-    );
-  const below = () => Math.max(0, filtered().length - (top() + rows()));
-  const searchVisible = () =>
-    props.filterable && (query() || searching() || (props.showSearch ?? props.items.length > 8));
-  const keepDetails = () => !compact() || props.keepDescriptions;
+    ),
+  );
+  const below = createMemo(() => Math.max(0, filtered().length - (top() + rows())));
+  const searchVisible = createMemo(
+    () => props.filterable && Boolean(query() || searching() || (props.showSearch ?? props.items.length > 8)),
+  );
+  const keepDetails = createMemo(() => !compact() || !!props.keepDescriptions);
   return (
     <Box
       ref={markPanelControl}
@@ -173,87 +183,119 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
         setMeasuredWidth(this.width);
       }}
       flexDirection="column"
+      width="100%"
       minWidth={0}
+      backgroundColor={theme.color('background')}
       onMouseScroll={event => {
         if (enabled() && event.scroll) move(index() + (event.scroll.direction === 'up' ? -1 : 1));
       }}
     >
-      {searchVisible() ? (
-        compact() ? (
-          <Text color={theme.color('foregroundMuted')} wrap="truncate-end">{`⌕ ${query() || props.placeholder}`}</Text>
-        ) : (
+      <Show when={searchVisible()}>
+        <Show
+          when={!compact()}
+          fallback={
+            <Text
+              color={theme.color('foregroundMuted')}
+              wrap="truncate-end"
+            >{`⌕ ${query() || props.placeholder}`}</Text>
+          }
+        >
           <SearchBox value={query()} placeholder={props.placeholder} width={width()} />
-        )
-      ) : null}
-      {props.heading ? <Text bold>{`  ${safeText(props.heading)}`}</Text> : null}
-      {!filtered().length ? (
+        </Show>
+      </Show>
+      <Show when={props.heading}>
+        <Text bold>{`  ${safeText(props.heading!)}`}</Text>
+      </Show>
+      <Show when={!filtered().length}>
         <Text
           color={theme.color('foregroundMuted')}
         >{`  ${props.items.length ? 'No matches' : (props.empty ?? 'No matches')}`}</Text>
-      ) : null}
-      {top() > 0 && !compact() ? <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} more`}</Text> : null}
-      {visible().map((item, offset) => (
-        <Box flexDirection="column" minWidth={0}>
-          {item.group && visible()[offset - 1]?.group !== item.group ? (
-            <Text bold color={theme.color('foregroundMuted')}>{`  ${safeText(item.group)}`}</Text>
-          ) : null}
-          <Box
-            minWidth={0}
-            onMouseDown={() => {
-              if (enabled()) move(top() + offset);
-            }}
-          >
-            <Text wrap="truncate-end">
-              <Pointer selected={top() + offset === index()} />
-              {markerSlot() ? item.current ? <Text color={theme.color('success')}>{'✔ '}</Text> : '  ' : null}
-              {props.numbered ? <Text color={theme.color('foregroundMuted')}>{`${top() + offset + 1}. `}</Text> : null}
-              <Text
-                color={
-                  top() + offset === index()
-                    ? ui.color('selected')
-                    : item.labelTone
-                      ? ui.color(item.labelTone)
-                      : undefined
-                }
-                dimColor={item.disabled}
+      </Show>
+      <Show when={top() > 0 && !compact()}>
+        <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} more`}</Text>
+      </Show>
+      <Index each={visible()}>
+        {(item, offset) => {
+          const rowIndex = createMemo(() => top() + offset);
+          const selected = createMemo(() => rowIndex() === index());
+          const groupHeader = createMemo(() => {
+            const current = item();
+            return current.group && visible()[offset - 1]?.group !== current.group ? safeText(current.group) : '';
+          });
+          const label = createMemo(() => safeText(item().label));
+          const description = createMemo(() =>
+            item().description && keepDetails() ? safeText(item().description!) : '',
+          );
+          const labelText = createMemo(() => {
+            const text =
+              keepDetails() && (item().description || props.keepDescriptions)
+                ? truncateText(label(), labelWidth())
+                : label();
+            return item().disabled ? `${text} (unavailable)` : text;
+          });
+          const labelColor = createMemo(() =>
+            selected() ? ui.color('selected') : item().labelTone ? ui.color(item().labelTone!) : undefined,
+          );
+          const gap = createMemo(() =>
+            description() ? ' '.repeat(Math.max(2, labelWidth() - stringCells(label()) + 2)) : '',
+          );
+          const descriptionColor = createMemo(() => ui.color(item().descriptionTone ?? 'dim'));
+          return (
+            <Box flexDirection="column" minWidth={0}>
+              <Show when={groupHeader()}>
+                <Text bold color={theme.color('foregroundMuted')}>{`  ${groupHeader()}`}</Text>
+              </Show>
+              <Box
+                minWidth={0}
+                onMouseDown={() => {
+                  if (enabled()) move(rowIndex());
+                }}
               >
-                {keepDetails() && (item.description || props.keepDescriptions)
-                  ? truncateText(safeText(item.label), labelWidth())
-                  : safeText(item.label)}
-                {item.disabled ? ' (unavailable)' : ''}
-              </Text>
-              {item.description && keepDetails() ? (
-                <>
-                  {' '.repeat(Math.max(2, labelWidth() - stringCells(safeText(item.label)) + 2))}
-                  <Text color={ui.color(item.descriptionTone ?? 'dim')}>{safeText(item.description)}</Text>
-                </>
-              ) : null}
-            </Text>
-          </Box>
-        </Box>
-      ))}
-      {compact() && !props.keepDescriptions && highlighted()?.description ? (
+                <Text wrap="truncate-end">
+                  <Pointer selected={selected()} />
+                  <Show when={markerSlot()}>
+                    <Show when={item().current} fallback={'  '}>
+                      <Text color={theme.color('success')}>{'✔ '}</Text>
+                    </Show>
+                  </Show>
+                  <Show when={props.numbered}>
+                    <Text color={theme.color('foregroundMuted')}>{`${rowIndex() + 1}. `}</Text>
+                  </Show>
+                  <Text color={labelColor()} dimColor={item().disabled}>
+                    {labelText()}
+                  </Text>
+                  <Show when={description()}>
+                    {gap()}
+                    <Text color={descriptionColor()}>{description()}</Text>
+                  </Show>
+                </Text>
+              </Box>
+            </Box>
+          );
+        }}
+      </Index>
+      <Show when={compact() && !props.keepDescriptions && highlighted()?.description}>
         <Text color={ui.color(highlighted()!.descriptionTone ?? 'dim')} wrap="truncate-end">
           {`  ${safeText(highlighted()!.description!).replace(/\n/g, ' ')}`}
         </Text>
-      ) : null}
-      {(top() > 0 && compact()) || below() > 0 ? (
+      </Show>
+      <Show when={(top() > 0 && compact()) || below() > 0}>
         <Text color={theme.color('foregroundMuted')}>
           {`    ${[top() > 0 && compact() ? `↑ ${top()} more` : '', below() > 0 ? `↓ ${below()} more` : ''].filter(Boolean).join(' · ')}`}
         </Text>
-      ) : null}
-      {props.hint !== false ? (
-        <>
-          {!compact() ? <Text> </Text> : null}
-          <KeyHint
-            keys=""
-            label={
-              props.hint ??
-              (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close')
-            }
-          />
-        </>
-      ) : null}
+      </Show>
+      <Show when={props.hint !== false}>
+        <Show when={!compact()}>
+          <Text> </Text>
+        </Show>
+        <KeyHint
+          keys=""
+          label={
+            props.hint ||
+            (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close')
+          }
+        />
+      </Show>
     </Box>
   );
 }

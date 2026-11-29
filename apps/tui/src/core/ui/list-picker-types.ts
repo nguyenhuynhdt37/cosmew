@@ -34,6 +34,8 @@ export interface ListPickerProps<T extends PickerItem = PickerItem> {
   empty?: string;
   /** Settings: `/` starts a search; Space changes the highlighted value outside search. */
   settingsKeys?: boolean;
+  /** Settings: ←/→ step the highlighted row's inline value directly without switching pages. */
+  onStep?: (item: T, delta: 1 | -1) => void;
   /** Values are part of each row (e.g. ON/OFF in settings). Keep them visible at narrow widths. */
   keepDescriptions?: boolean;
 }

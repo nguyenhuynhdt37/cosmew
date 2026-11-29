@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
+import type {AppearanceConfig} from '@cosmew/contracts';
 import {useWorkspaceReportClient} from '../../hooks/workspace-report';
-import {callClient} from '../../hooks/client-call';
+import {callClient, isRemoteClient} from '../../hooks/client-call';
 import {useOverlay} from '../../contexts/overlay';
 import {ThemesDialog} from '../themes';
 import {SandboxDialog} from '../sandbox';
@@ -19,19 +20,24 @@ import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {KeyHint, ListPicker, Panel, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
-import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
+import {describeDialogError, useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {reportRows, usageSummaryRows} from '../../../core/features/usage/logic';
 import {
   configurationRows,
+  isInlineValueAction,
   SETTINGS_SECTIONS,
   SETTINGS_TABS,
-  clampStep,
+  stepAgentMode,
+  stepAppearanceSetting,
+  stepBudget,
   statusFields,
   statsFields,
   usageMeters,
+  type BudgetAction,
+  type ConfigurationAction,
+  type ConfigurationOverrides,
   type SettingsSection,
   type SettingsTab,
-  type ConfigurationAction,
 } from '../../../core/features/settings/logic';
 export {configurationRows, SETTINGS_SECTIONS, settingsRows, clampStep} from '../../../core/features/settings/logic';
 export interface SettingsDialogProps extends DialogProps {
@@ -59,11 +65,69 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const {refresh, revision} = useDialogRefresh();
   const task = useDialogTask();
   const [tab, setTab] = createSignal<SettingsTab>(initialTab);
-  const [focus, setFocus] = createSignal<'tabs' | 'list'>(initialTab === 'Config' ? 'list' : 'tabs');
   const [cursor, setCursor] = createSignal(0);
   const [scope, setScope] = createSignal<'global' | 'project'>('global');
   const [details, setDetails] = createSignal(false);
   const [offset, setOffset] = createSignal(0);
+  const [overrides, setOverrides] = createSignal<ConfigurationOverrides>({});
+  const [appearanceOverride, setAppearanceOverride] = createSignal<AppearanceConfig | undefined>(undefined);
+  const [inlineMessage, setInlineMessage] = createSignal<{text: string; tone: 'error' | 'warning'} | undefined>(
+    undefined,
+  );
+  let mounted = true;
+  const mutationTokens = new Map<string, number>();
+  const deferredSaves = new Map<string, {timer: ReturnType<typeof setTimeout>; flush: () => void}>();
+  const nextToken = (key: string) => {
+    const token = (mutationTokens.get(key) ?? 0) + 1;
+    mutationTokens.set(key, token);
+    return token;
+  };
+  const isCurrent = (key: string, token: number) => mutationTokens.get(key) === token;
+  const runBackground = (
+    key: string,
+    token: number,
+    persist: () => Promise<unknown>,
+    onSuccess: () => void,
+    onFailure: (error: unknown) => void,
+  ) => {
+    const existing = deferredSaves.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      deferredSaves.delete(key);
+    }
+    const execute = () => {
+      deferredSaves.delete(key);
+      let work: Promise<unknown>;
+      try {
+        work = Promise.resolve(persist());
+      } catch (error) {
+        work = Promise.reject(error);
+      }
+      void work.then(
+        () => {
+          if (!mounted || !isCurrent(key, token)) return;
+          onSuccess();
+          refresh();
+        },
+        error => {
+          if (!mounted || !isCurrent(key, token)) return;
+          onFailure(error);
+          refresh();
+        },
+      );
+    };
+    if (isRemoteClient(client)) {
+      queueMicrotask(() => {
+        if (isCurrent(key, token)) execute();
+      });
+      return;
+    }
+    // In-process writes hit settings.json synchronously; paint the optimistic row first, then persist.
+    const timer = setTimeout(() => {
+      if (isCurrent(key, token)) execute();
+    }, 0);
+    deferredSaves.set(key, {timer, flush: execute});
+  };
   const quotaRequest: {
     current: AbortController | null;
   } = {
@@ -82,8 +146,15 @@ export function SettingsDialog(input: SettingsDialogProps) {
       });
   };
   onCleanup(() => {
+    mounted = false;
     quotaRequest.current?.abort();
     quotaRequest.current = null;
+    // Flush queued in-process saves so pressing Enter/←/→ then Esc immediately never loses a toggle.
+    for (const entry of [...deferredSaves.values()]) {
+      clearTimeout(entry.timer);
+      entry.flush();
+    }
+    deferredSaves.clear();
   });
   createEffect(() => {
     if (tab() === 'Usage') refreshQuota();
@@ -96,7 +167,6 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const switchTab = (delta: number) => {
     const next = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab()) + delta + SETTINGS_TABS.length) % SETTINGS_TABS.length]!;
     setTab(next);
-    setFocus('tabs');
     setDetails(false);
     setOffset(0);
   };
@@ -108,42 +178,34 @@ export function SettingsDialog(input: SettingsDialogProps) {
       setOffset(0);
     } else if (!key.ctrl && !key.meta && input.toLowerCase() === 'r' && tab() === 'Usage') refreshQuota();
   });
-  // Tabs: Tab/Shift+Tab always; ←/→ when the tab row has focus or the tab is not the editable Config list.
-  const arrowsSwitch = () => focus() === 'tabs' || tab() !== 'Config';
+  // In Settings, only Tab / Shift+Tab switch pages; ←/→ only change the selected setting value.
   useKeybindings({
     Tabs: {
-      'tabs:next': stroke => (stroke.key === 'right' && !arrowsSwitch() ? false : switchTab(1)),
-      'tabs:previous': stroke => (stroke.key === 'left' && !arrowsSwitch() ? false : switchTab(-1)),
+      'tabs:next': stroke => (stroke.key === 'right' ? false : switchTab(1)),
+      'tabs:previous': stroke => (stroke.key === 'left' ? false : switchTab(-1)),
     },
   });
-  // Keep the list's own Select handler reachable. When the settings parent does not own the key, it must decline
-  // rather than consume it; otherwise Up/Down stop moving once the list has focus.
-  createEffect(() => {
-    tab();
-    focus();
-    useKeybindings({
+  // Consume ←/→ on non-Config tabs so arrows never switch pages anywhere in Settings.
+  useKeybindings(
+    {
+      Settings: {
+        'settings:previous': () => {},
+        'settings:next': () => {},
+      },
+    },
+    {isActive: () => tab() !== 'Config'},
+  );
+  useKeybindings(
+    {
       Select: {
-        'select:previous': stroke => {
-          if (tab() === 'Config' && ['j', 'k'].includes(stroke.key)) return false;
-          if (tab() === 'Config' && focus() === 'list') {
-            if (cursor() === 0) {
-              setFocus('tabs');
-              return;
-            }
-            return false;
-          }
+        'select:previous': () => {
           if (details() || tab() === 'Usage') {
             setOffset(n => Math.max(0, n - 1));
             return;
           }
           return false;
         },
-        'select:next': stroke => {
-          if (tab() === 'Config' && ['j', 'k'].includes(stroke.key)) return false;
-          if (tab() === 'Config' && focus() === 'tabs') {
-            setFocus('list');
-            return;
-          }
+        'select:next': () => {
           if (details() || tab() === 'Usage') {
             setOffset(n => n + 1);
             return;
@@ -151,8 +213,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
           return false;
         },
       },
-    });
-  });
+    },
+    {isActive: () => tab() !== 'Config'},
+  );
   const usage = createMemo(() => {
     revision();
     return tab() === 'Usage' && !details()
@@ -168,11 +231,14 @@ export function SettingsDialog(input: SettingsDialogProps) {
       ? reportRows(client as Parameters<typeof reportRows>[0], tab() === 'Status' ? 'status' : 'usage', '', true)
       : null;
   });
+  const activeAppearance = () => appearanceOverride() ?? engine.getActiveAppearance();
   const rows = createMemo(() => {
     revision();
+    const currentOverrides = overrides();
+    const appearance = activeAppearance();
     return tab() === 'Config'
       ? SETTINGS_SECTIONS.flatMap(section =>
-          configurationRows(client, section, engine.getActiveAppearance(), theme.mode),
+          configurationRows(client, section, appearance, theme.mode, currentOverrides),
         )
       : [];
   });
@@ -180,166 +246,174 @@ export function SettingsDialog(input: SettingsDialogProps) {
     revision();
     return tab() === 'Status' ? statusFields(client) : tab() === 'Stats' ? statsFields(reportClient) : [];
   });
-  const activate = (index: number) =>
+  const clearPreferenceOverride = (action: 'autoCompact' | 'verbose' | 'showTurnDuration') => {
+    setOverrides(prev => {
+      if (!prev.userPreferences || !(action in prev.userPreferences)) return prev;
+      const nextPrefs = {...prev.userPreferences};
+      delete nextPrefs[action];
+      return {...prev, userPreferences: Object.keys(nextPrefs).length ? nextPrefs : undefined};
+    });
+  };
+  const applyInline = (row: ReturnType<typeof rows>[number], delta: 1 | -1): boolean => {
+    const action = row.action;
+    if (!action) return false;
+    if (action === 'autoCompact' || action === 'verbose' || action === 'showTurnDuration') {
+      const current = overrides().userPreferences?.[action] ?? client.userPreferences()[action];
+      const next = !current;
+      const key = `pref:${action}`;
+      const token = nextToken(key);
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setOverrides(prev => ({...prev, userPreferences: {...prev.userPreferences, [action]: next}}));
+      runBackground(
+        key,
+        token,
+        () => callClient(client, 'updateUserPreferences', {[action]: next}),
+        () => {
+          clearPreferenceOverride(action);
+          const notices = client.appearanceNotices().join(' ');
+          if (notices) setInlineMessage({text: notices, tone: 'warning'});
+        },
+        error => {
+          clearPreferenceOverride(action);
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
+    if (input.isStreaming && action !== 'sandbox' && !action.startsWith('appearance-')) {
+      setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
+      return true;
+    }
+    if (action === 'editor-mode') {
+      const current = overrides().editorMode ?? client.editorMode();
+      const next = current === 'vim' ? 'normal' : 'vim';
+      const key = 'editor-mode';
+      const token = nextToken(key);
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setOverrides(prev => ({...prev, editorMode: next}));
+      runBackground(
+        key,
+        token,
+        () => callClient(client, 'setEditorMode', next),
+        () => setOverrides(prev => ({...prev, editorMode: undefined})),
+        error => {
+          setOverrides(prev => ({...prev, editorMode: undefined}));
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
+    if (action === 'mode') {
+      const current = overrides().mode ?? client.mode();
+      const next = stepAgentMode(current, delta);
+      const key = 'mode';
+      const token = nextToken(key);
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setOverrides(prev => ({...prev, mode: next}));
+      runBackground(
+        key,
+        token,
+        () => callClient(client, 'setMode', next),
+        () => setOverrides(prev => ({...prev, mode: undefined})),
+        error => {
+          setOverrides(prev => ({...prev, mode: undefined}));
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
+    if (action.startsWith('budget-')) {
+      const current = overrides().turnBudget ? overrides().turnBudget!.value : client.turnBudget();
+      const next = stepBudget(action as BudgetAction, current, delta);
+      const key = 'turnBudget';
+      const token = nextToken(key);
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setOverrides(prev => ({...prev, turnBudget: {value: next}}));
+      runBackground(
+        key,
+        token,
+        () => callClient(client, 'setDefaultTurnBudget', next),
+        () => setOverrides(prev => ({...prev, turnBudget: undefined})),
+        error => {
+          setOverrides(prev => ({...prev, turnBudget: undefined}));
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
+    if (action.startsWith('appearance-')) {
+      const index = Number(action.slice(11));
+      const app = activeAppearance();
+      const stepped = stepAppearanceSetting(index, app, delta);
+      if (!stepped) return false;
+      const key = 'appearance';
+      const token = nextToken(key);
+      const targetScope = scope();
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setAppearanceOverride(stepped.next);
+      runBackground(
+        key,
+        token,
+        () =>
+          stepped.kind === 'mode'
+            ? engine.setMode(stepped.mode, targetScope)
+            : stepped.kind === 'animation'
+              ? engine.updateAnimation(stepped.patch, targetScope)
+              : engine.updateAppearance(stepped.patch, targetScope),
+        () => setAppearanceOverride(undefined),
+        error => {
+          setAppearanceOverride(undefined);
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
+    return false;
+  };
+  const step = (index: number, delta: 1 | -1) => {
+    const row = rows()[index];
+    if (!row || row.disabled) return;
+    if (!isInlineValueAction(row.action, activeAppearance())) return;
+    applyInline(row, delta);
+  };
+  const activate = (index: number) => {
+    const row = rows()[index];
+    if (!row) return;
+    if (row.disabled) {
+      setInlineMessage({text: row.disabled, tone: 'warning'});
+      return;
+    }
+    const action = row.action;
+    if (!action) return;
+    if (isInlineValueAction(action, activeAppearance())) {
+      applyInline(row, 1);
+      return;
+    }
     void task.run(async () => {
-      const row = rows()[index];
-      if (!row) return;
-      if (row.disabled) {
-        task.setMessage(row.disabled);
-        return;
-      }
-      const action = row.action;
-      if (!action) return;
-      if (action === 'autoCompact' || action === 'verbose' || action === 'showTurnDuration') {
-        await callClient(client, 'updateUserPreferences', {
-          [action]: !client.userPreferences()[action],
-        });
-        task.setMessage(client.appearanceNotices().join(' '));
-        refresh();
-        return;
-      }
+      setInlineMessage(undefined);
       if (input.isStreaming && action !== 'sandbox' && !action.startsWith('appearance-')) {
-        task.setMessage('Wait for the active turn before changing agent settings.');
+        setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
         return;
       }
       if (action === 'sandbox') {
         router.push('sandbox', () => <SandboxDialog width={size.width} />);
         return;
       }
-      if (action === 'mode') await callClient(client, 'cycleMode');
-      else if (action.startsWith('budget-')) {
-        const choices = {
-          'budget-steps': {
-            key: 'maxSteps',
-            values: [undefined, 8, 16, 32, 64],
-          },
-          'budget-calls': {
-            key: 'maxToolCalls',
-            values: [undefined, 16, 32, 64, 128],
-          },
-          'budget-tokens': {
-            key: 'maxTokens',
-            values: [undefined, 10000, 50000, 100000],
-          },
-          'budget-time': {
-            key: 'maxDurationMs',
-            values: [undefined, 60000, 300000, 900000],
-          },
-          'budget-cost': {
-            key: 'maxCostUSD',
-            values: [undefined, 1, 5, 10, 50],
-          },
-        } as const;
-        const preset = choices[action as keyof typeof choices];
-        const budget = {
-          ...client.turnBudget(),
-        };
-        const at = (preset.values as readonly (number | undefined)[]).indexOf(budget[preset.key]);
-        const value = preset.values[(at + 1) % preset.values.length];
-        if (value === undefined) delete budget[preset.key];
-        else budget[preset.key] = value;
-        await callClient(client, 'setDefaultTurnBudget', budget);
-      } else if (action.startsWith('appearance-')) {
-        const app = engine.getActiveAppearance();
-        const a = app.animations;
-        switch (Number(action.slice(11))) {
-          case 0: {
-            router.push('themes', () => <ThemesDialog {...props} scope={scope()} />);
-            break;
-          }
-          case 1: {
-            if (engine.getCommittedAppearance().syncWithSystem) {
-              router.push('themes', () => <ThemesDialog {...props} scope={scope()} />);
-              break;
-            }
-            const values = ['dark', 'light', 'system'] as const;
-            await engine.setMode(values[(values.indexOf(app.mode) + 1) % 3]!, scope());
-            break;
-          }
-          case 3:
-            await engine.updateAnimation(
-              {
-                enabled: !a.enabled,
-              },
-              scope(),
-            );
-            break;
-          case 4:
-            await engine.updateAnimation(
-              {
-                motion: a.motion === 'smooth' ? 'grid' : 'smooth',
-              },
-              scope(),
-            );
-            break;
-          case 5:
-            await engine.updateAnimation(
-              {
-                speed: a.speed >= 16 ? 0.1 : clampStep(a.speed, 0.25, 0.1, 16),
-              },
-              scope(),
-            );
-            break;
-          case 6:
-            await engine.updateAnimation(
-              {
-                cellSize: (a.cellSize % 4) + 1,
-              },
-              scope(),
-            );
-            break;
-          case 7:
-            await engine.updateAnimation(
-              {
-                veil: a.veil >= 0.95 ? 0 : clampStep(a.veil, 0.05, 0, 0.95),
-              },
-              scope(),
-            );
-            break;
-          case 8:
-            await engine.updateAnimation(
-              {
-                reducedMotion: !a.reducedMotion,
-              },
-              scope(),
-            );
-            break;
-          case 9:
-            await engine.updateAnimation(
-              {
-                pauseUnfocused: !a.pauseUnfocused,
-              },
-              scope(),
-            );
-            break;
-          case 10:
-            await engine.updateAnimation(
-              {
-                reactiveEffects: !a.reactiveEffects,
-              },
-              scope(),
-            );
-            break;
-          case 11:
-            await engine.updateAppearance(
-              {
-                syntaxHighlighting: !app.syntaxHighlighting,
-              },
-              scope(),
-            );
-            break;
-          case 12:
-            await engine.updateAppearance(
-              {
-                sidebar: !app.sidebar,
-              },
-              scope(),
-            );
-            break;
-        }
-      } else onNavigate(action);
+      if (action === 'appearance-0' || action === 'appearance-1') {
+        router.push('themes', () => <ThemesDialog {...props} scope={scope()} />);
+        return;
+      }
+      onNavigate(action);
       refresh();
     });
+  };
+  const statusMessage = () =>
+    inlineMessage() ?? (task.message() ? {text: task.message(), tone: 'warning' as const} : undefined);
   const muted = () => color('foregroundMuted');
   const valueTone = (row: ReturnType<typeof rows>[number]) => {
     if (row.action === 'sandbox') return row.value === 'Enabled' ? 'success' : 'warning';
@@ -378,7 +452,6 @@ export function SettingsDialog(input: SettingsDialogProps) {
         selected={tab()}
         onSelect={value => {
           setTab(value as SettingsTab);
-          setFocus('tabs');
           setDetails(false);
           setOffset(0);
         }}
@@ -400,15 +473,26 @@ export function SettingsDialog(input: SettingsDialogProps) {
             }))}
             placeholder="Search settings…"
             visibleRows={listRows()}
-            isActive={focus() === 'list'}
+            isActive={tab() === 'Config'}
             cursor={cursor()}
             onCursorChange={setCursor}
             hint={false}
             onSelect={item => activate(Number(item.id))}
+            onStep={(item, delta) => step(Number(item.id), delta)}
           />
-          {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-          <KeyHint keys="↑/↓" label="move · Esc to go back · / search" />
-          <KeyHint keys="Ctrl+G" label="appearance scope · Tab switch" />
+          {statusMessage() ? (
+            <TextLine color={color(statusMessage()!.tone === 'error' ? 'error' : 'warning')}>
+              {statusMessage()!.text}
+            </TextLine>
+          ) : null}
+          <KeyHint
+            keys="↑/↓"
+            label={narrow() ? 'move · ←/→ change · Esc · /' : 'move · ←/→/Enter change · Esc to go back · / search'}
+          />
+          <KeyHint
+            keys={narrow() ? 'Tab' : 'Tab/Shift+Tab'}
+            label={narrow() ? 'pages · Ctrl+G scope' : 'pages · Ctrl+G appearance scope'}
+          />
         </>
       ) : (
         <>
@@ -430,8 +514,8 @@ export function SettingsDialog(input: SettingsDialogProps) {
             />
           ) : null}
           <KeyHint
-            keys="←/→"
-            label={`switch · Esc to close${!narrow() && (tab() === 'Usage' || details()) ? ` · d ${details() ? 'summary' : 'details'}` : ''}`}
+            keys={narrow() ? 'Tab' : 'Tab/Shift+Tab'}
+            label={`pages · Esc to close${!narrow() && (tab() === 'Usage' || details()) ? ` · d ${details() ? 'summary' : 'details'}` : ''}`}
           />
           {tab() === 'Usage' ? (
             <KeyHint

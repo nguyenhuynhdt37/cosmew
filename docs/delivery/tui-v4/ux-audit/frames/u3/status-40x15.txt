@@ -12,4 +12,4 @@
   Session ID: Not started
   Backend: Cosmew agent · Cosmew tools
   MCP servers: None · /mcp
-  ←/→ switch · Esc to close
+  Tab pages · Esc to close

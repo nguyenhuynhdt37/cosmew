@@ -1,5 +1,16 @@
 /** @jsxImportSource @opentui/solid */
-import {createComputed, createEffect, createMemo, createSignal, on, onMount, onCleanup, Show, untrack} from 'solid-js';
+import {
+  batch,
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onMount,
+  onCleanup,
+  Show,
+  untrack,
+} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
 import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
@@ -167,7 +178,45 @@ export function SolidShell(props: SolidShellProps) {
     state.revision();
     return client.userPreferences();
   });
-  const verbose = createMemo(() => preferences().verbose);
+  const [appliedVerbose, setAppliedVerbose] = createSignal(untrack(preferences).verbose);
+  const [appliedShowTurnDuration, setAppliedShowTurnDuration] = createSignal(untrack(preferences).showTurnDuration);
+  let deferredFromOverlay = false;
+  createEffect(() => {
+    const nextVerbose = preferences().verbose;
+    const nextShowTurnDuration = preferences().showTurnDuration;
+    const paused = !!overlay.active;
+    if (untrack(appliedVerbose) === nextVerbose && untrack(appliedShowTurnDuration) === nextShowTurnDuration) {
+      if (!paused) deferredFromOverlay = false;
+      return;
+    }
+    // Defer transcript preference rebuilds while an overlay (e.g. /config) is open so
+    // toggling Verbose or Show turn duration never blocks dialog input on long sessions.
+    if (paused) {
+      deferredFromOverlay = true;
+      return;
+    }
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
+      deferredFromOverlay = false;
+      batch(() => {
+        setAppliedVerbose(nextVerbose);
+        setAppliedShowTurnDuration(nextShowTurnDuration);
+      });
+    };
+    if (deferredFromOverlay) {
+      const timer = setTimeout(apply, 0);
+      onCleanup(() => {
+        cancelled = true;
+        clearTimeout(timer);
+      });
+      return;
+    }
+    queueMicrotask(apply);
+    onCleanup(() => {
+      cancelled = true;
+    });
+  });
   const detail = useDetailedTranscript(false);
   const notices = useNotices(16, {subscribeSubagents: false});
   const notifications = new TaskNotifications();
@@ -785,12 +834,12 @@ export function SolidShell(props: SolidShellProps) {
                   tailStream={transcript.tail}
                   width={layout().mainWidth}
                   detailed={detail.detailed}
-                  verbose={verbose()}
+                  verbose={appliedVerbose()}
                   inline={!fullscreen()}
                   isActive={!overlay.active && !diffHasFocus()}
                   activityKeys={detail.detailed || (!composer.draft.value && !composer.shortcuts)}
                   showSpinner={false}
-                  showTurnDuration={preferences().showTurnDuration}
+                  showTurnDuration={appliedShowTurnDuration()}
                   model={status().selection?.modelId}
                   onActivityFocus={setFocusedActivity}
                   onScrollBack={setScrollBack}
@@ -952,6 +1001,8 @@ export function SolidShell(props: SolidShellProps) {
             top={0}
             left={0}
             width={terminal().columns}
+            overflow="hidden"
+            backgroundColor={theme.color('background')}
           >
             <Show when={textSelection()}>
               <TextLine color={theme.color('info')}>{selectionMessage()}</TextLine>

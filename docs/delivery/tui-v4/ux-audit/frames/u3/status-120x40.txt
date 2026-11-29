@@ -37,4 +37,4 @@
   Backend:           Cosmew agent · Cosmew tools
   MCP servers:       None · /mcp
   Setting sources:   User settings, Shared project settings, Project local settings
-  ←/→ switch · Esc to close
+  Tab/Shift+Tab pages · Esc to close

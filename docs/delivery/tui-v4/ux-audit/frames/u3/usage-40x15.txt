@@ -10,6 +10,6 @@
   Provider quota
   Quota not reported
   Sample API / Personal
-  ←/→ switch · Esc to close
+  Tab pages · Esc to close
   ↑/↓ scroll · r refresh quota · d
   details

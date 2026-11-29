@@ -75,12 +75,165 @@ export interface ConfigurationRow extends SettingRow {
   source?: string;
 }
 
+export interface ConfigurationOverrides {
+  userPreferences?: Partial<ReturnType<import('@cosmew/sdk').CosmewClient['userPreferences']>>;
+  editorMode?: ReturnType<import('@cosmew/sdk').CosmewClient['editorMode']>;
+  mode?: ReturnType<import('@cosmew/sdk').CosmewClient['mode']>;
+  turnBudget?: {value: ReturnType<import('@cosmew/sdk').CosmewClient['turnBudget']>};
+}
+
+export const AGENT_MODES = ['chat', 'plan', 'review'] as const;
+export const COLOR_MODES = ['dark', 'light', 'system'] as const;
+
+export const BUDGET_CHOICES = {
+  'budget-steps': {key: 'maxSteps', values: [undefined, 8, 16, 32, 64]},
+  'budget-calls': {key: 'maxToolCalls', values: [undefined, 16, 32, 64, 128]},
+  'budget-tokens': {key: 'maxTokens', values: [undefined, 10000, 50000, 100000]},
+  'budget-time': {key: 'maxDurationMs', values: [undefined, 60000, 300000, 900000]},
+  'budget-cost': {key: 'maxCostUSD', values: [undefined, 1, 5, 10, 50]},
+} as const;
+export type BudgetAction = keyof typeof BUDGET_CHOICES;
+
+/** True when ←/→ directly toggles or cycles the row's value instead of opening a sub-dialog. */
+export function isInlineValueAction(action: ConfigurationAction | undefined, appearance: AppearanceConfig): boolean {
+  if (!action) return false;
+  if (
+    action === 'autoCompact' ||
+    action === 'verbose' ||
+    action === 'showTurnDuration' ||
+    action === 'editor-mode' ||
+    action === 'mode' ||
+    action.startsWith('budget-')
+  )
+    return true;
+  if (!action.startsWith('appearance-')) return false;
+  const index = Number(action.slice(11));
+  if (index === 1) return !appearance.syncWithSystem;
+  return index >= 3 && index <= 12;
+}
+
+export function stepAgentMode(current: (typeof AGENT_MODES)[number], delta: 1 | -1): (typeof AGENT_MODES)[number] {
+  const at = AGENT_MODES.indexOf(current);
+  const index = at < 0 ? 0 : at;
+  return AGENT_MODES[(index + delta + AGENT_MODES.length) % AGENT_MODES.length]!;
+}
+
+export function stepBudget(
+  action: BudgetAction,
+  current: ReturnType<import('@cosmew/sdk').CosmewClient['turnBudget']>,
+  delta: 1 | -1,
+): Record<string, number | undefined> {
+  const preset = BUDGET_CHOICES[action];
+  const budget: Record<string, number | undefined> = {...current};
+  const values = preset.values as readonly (number | undefined)[];
+  const at = values.indexOf(budget[preset.key]);
+  const index = at < 0 ? 0 : at;
+  const value = values[(index + delta + values.length) % values.length];
+  if (value === undefined) delete budget[preset.key];
+  else budget[preset.key] = value;
+  return budget;
+}
+
+/** Computes both the next optimistic appearance and the matching ThemeEngine mutation for an inline appearance row. */
+export function stepAppearanceSetting(
+  index: number,
+  appearance: AppearanceConfig,
+  delta: 1 | -1,
+):
+  | {
+      kind: 'mode';
+      mode: (typeof COLOR_MODES)[number];
+      next: AppearanceConfig;
+    }
+  | {
+      kind: 'animation';
+      patch: Partial<AppearanceConfig['animations']>;
+      next: AppearanceConfig;
+    }
+  | {
+      kind: 'appearance';
+      patch: Partial<Pick<AppearanceConfig, 'syntaxHighlighting' | 'sidebar'>>;
+      next: AppearanceConfig;
+    }
+  | undefined {
+  const a = appearance.animations;
+  switch (index) {
+    case 1: {
+      if (appearance.syncWithSystem) return undefined;
+      const at = COLOR_MODES.indexOf(appearance.mode);
+      const mode = COLOR_MODES[((at < 0 ? 0 : at) + delta + COLOR_MODES.length) % COLOR_MODES.length]!;
+      const theme = mode === 'system' ? 'auto' : mode;
+      return {kind: 'mode', mode, next: {...appearance, mode, theme}};
+    }
+    case 3: {
+      const patch = {enabled: !a.enabled};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 4: {
+      const patch = {motion: a.motion === 'smooth' ? ('grid' as const) : ('smooth' as const)};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 5: {
+      const speed =
+        delta > 0
+          ? a.speed >= 16
+            ? 0.1
+            : clampStep(a.speed, 0.25, 0.1, 16)
+          : a.speed <= 0.1
+            ? 16
+            : clampStep(a.speed, -0.25, 0.1, 16);
+      const patch = {speed};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 6: {
+      const cellSize = ((a.cellSize - 1 + delta + 4) % 4) + 1;
+      const patch = {cellSize};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 7: {
+      const veil =
+        delta > 0
+          ? a.veil >= 0.95
+            ? 0
+            : clampStep(a.veil, 0.05, 0, 0.95)
+          : a.veil <= 0
+            ? 0.95
+            : clampStep(a.veil, -0.05, 0, 0.95);
+      const patch = {veil};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 8: {
+      const patch = {reducedMotion: !a.reducedMotion};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 9: {
+      const patch = {pauseUnfocused: !a.pauseUnfocused};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 10: {
+      const patch = {reactiveEffects: !a.reactiveEffects};
+      return {kind: 'animation', patch, next: {...appearance, animations: {...a, ...patch}}};
+    }
+    case 11: {
+      const patch = {syntaxHighlighting: !appearance.syntaxHighlighting};
+      return {kind: 'appearance', patch, next: {...appearance, ...patch}};
+    }
+    case 12: {
+      const patch = {sidebar: !appearance.sidebar};
+      return {kind: 'appearance', patch, next: {...appearance, ...patch}};
+    }
+    default:
+      return undefined;
+  }
+}
+
 /** Effective values and actions derive from the SDK, not a second configuration store. */
 export function configurationRows(
   client: Pick<import('@cosmew/sdk').CosmewClient, keyof import('@cosmew/sdk').FutrynClient>,
   section: SettingsSection,
   appearance: AppearanceConfig,
   effectiveMode: 'dark' | 'light',
+  overrides?: ConfigurationOverrides,
 ): ConfigurationRow[] {
   const status = client.status();
   if (section === 'Appearance')
@@ -103,7 +256,10 @@ export function configurationRows(
       ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
     }));
   if (section === 'General') {
-    const {autoCompact, verbose, showTurnDuration} = client.userPreferences();
+    const {autoCompact, verbose, showTurnDuration} = {
+      ...client.userPreferences(),
+      ...overrides?.userPreferences,
+    };
     return [
       {label: 'Auto-compact', value: autoCompact ? 'ON' : 'OFF', action: 'autoCompact', source: 'user'},
       {label: 'Verbose', value: verbose ? 'ON' : 'OFF', action: 'verbose', source: 'user'},
@@ -128,7 +284,7 @@ export function configurationRows(
       },
       {
         label: 'Editor mode',
-        value: client.editorMode(),
+        value: overrides?.editorMode ?? client.editorMode(),
         action: 'editor-mode',
         source: 'user',
       },
@@ -163,10 +319,10 @@ export function configurationRows(
     ];
   if (section === 'Agent') {
     const budget = client.defaultTurnBudget();
-    const current = client.turnBudget();
+    const current = overrides?.turnBudget ? overrides.turnBudget.value : client.turnBudget();
     const source = JSON.stringify(current) === JSON.stringify(budget.value) ? budget.source : 'session override';
     return [
-      {label: 'Mode', value: client.mode(), action: 'mode', source: 'session'},
+      {label: 'Mode', value: overrides?.mode ?? client.mode(), action: 'mode', source: 'session'},
       {
         label: 'Available tools',
         value: client.availableTools().join(', ') || 'None',

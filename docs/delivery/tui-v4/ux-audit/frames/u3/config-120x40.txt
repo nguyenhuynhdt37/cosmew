@@ -36,5 +36,5 @@
     Runtime ownership        hannes
     Terminal availability    exec_command unavailable for this session
       ↓ 25 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch
+  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
+  Tab/Shift+Tab pages · Ctrl+G appearance scope

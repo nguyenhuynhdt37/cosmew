@@ -106,8 +106,8 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
     Permission mode       default · s…
     Workspace rules       Inspect eff…
       ↓ 23 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch"
+  ↑/↓ move · ←/→ change · Esc · /
+  Tab pages · Ctrl+G scope"
 `;
 
 exports[`settings Status matches Ink at 40 columns 1`] = `
@@ -125,7 +125,7 @@ exports[`settings Status matches Ink at 40 columns 1`] = `
   Backend: Cosmew agent · Cosmew tools
   MCP servers: None · /mcp
   Setting sources: User settings, Sha…
-  ←/→ switch · Esc to close"
+  Tab pages · Esc to close"
 `;
 
 exports[`settings Usage matches Ink at 40 columns 1`] = `
@@ -136,7 +136,7 @@ exports[`settings Usage matches Ink at 40 columns 1`] = `
   Provider quota
   Quota not reported
   Sample API / Personal
-  ←/→ switch · Esc to close
+  Tab pages · Esc to close
   ↑/↓ scroll · r refresh quota · d
   details"
 `;
@@ -153,7 +153,7 @@ exports[`settings Stats matches Ink at 40 columns 1`] = `
   Total duration (wall): Not reported
   Total code changes: Not reported
   Usage: — input, — output, — cache r…
-  ←/→ switch · Esc to close"
+  Tab pages · Esc to close"
 `;
 
 exports[`models matches Ink at 80 columns 1`] = `
@@ -253,8 +253,8 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
     Runtime ownership        hannes
     Terminal availability    exec_command unavailable for this session
       ↓ 25 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch"
+  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
+  Tab/Shift+Tab pages · Ctrl+G appearance scope"
 `;
 
 exports[`settings Status matches Ink at 80 columns 1`] = `
@@ -273,7 +273,7 @@ exports[`settings Status matches Ink at 80 columns 1`] = `
   Backend:           Cosmew agent · Cosmew tools
   MCP servers:       None · /mcp
   Setting sources:   User settings, Shared project settings, Project local se…
-  ←/→ switch · Esc to close"
+  Tab/Shift+Tab pages · Esc to close"
 `;
 
 exports[`settings Usage matches Ink at 80 columns 1`] = `
@@ -284,7 +284,7 @@ exports[`settings Usage matches Ink at 80 columns 1`] = `
   No usage yet in this session.
   Provider quota
   Sample API / Personal · Quota not reported
-  ←/→ switch · Esc to close · d details
+  Tab/Shift+Tab pages · Esc to close · d details
   ↑/↓ scroll · r refresh quota"
 `;
 
@@ -301,7 +301,7 @@ exports[`settings Stats matches Ink at 80 columns 1`] = `
   Total duration (wall):  Not reported
   Total code changes:     Not reported
   Usage:                  — input, — output, — cache read, — cache write (las…
-  ←/→ switch · Esc to close"
+  Tab/Shift+Tab pages · Esc to close"
 `;
 
 exports[`models matches Ink at 120 columns 1`] = `
@@ -401,8 +401,8 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
     Runtime ownership        hannes
     Terminal availability    exec_command unavailable for this session
       ↓ 25 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch"
+  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
+  Tab/Shift+Tab pages · Ctrl+G appearance scope"
 `;
 
 exports[`settings Status matches Ink at 120 columns 1`] = `
@@ -421,7 +421,7 @@ exports[`settings Status matches Ink at 120 columns 1`] = `
   Backend:           Cosmew agent · Cosmew tools
   MCP servers:       None · /mcp
   Setting sources:   User settings, Shared project settings, Project local settings
-  ←/→ switch · Esc to close"
+  Tab/Shift+Tab pages · Esc to close"
 `;
 
 exports[`settings Usage matches Ink at 120 columns 1`] = `
@@ -432,7 +432,7 @@ exports[`settings Usage matches Ink at 120 columns 1`] = `
   No usage yet in this session.
   Provider quota
   Sample API / Personal · Quota not reported
-  ←/→ switch · Esc to close · d details
+  Tab/Shift+Tab pages · Esc to close · d details
   ↑/↓ scroll · r refresh quota"
 `;
 
@@ -449,5 +449,5 @@ exports[`settings Stats matches Ink at 120 columns 1`] = `
   Total duration (wall):  Not reported
   Total code changes:     Not reported
   Usage:                  — input, — output, — cache read, — cache write (last turn)
-  ←/→ switch · Esc to close"
+  Tab/Shift+Tab pages · Esc to close"
 `;

@@ -4,7 +4,13 @@ import {render, routed, key} from '../models/testing';
 import {settle} from '../../../solid/testing';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {SettingsDialog} from '.';
-const down = '\x1b[B',
+const up = '\x1b[A',
+  down = '\x1b[B',
+  right = '\x1b[C',
+  left = '\x1b[D',
+  tab = '\t',
+  shiftTab = '\x1b[Z',
+  ctrlG = '\x07',
   enter = '\r',
   esc = '\x1b';
 test('settings edits user budget and keeps unavailable controls honest', async () => {
@@ -95,21 +101,314 @@ test('settings search treats Space as text, Escape clears search, and list navig
   expect(view.frame()).toContain('Changing directory requires a new CLI launch');
 });
 
-test('tabs receive arrows after Up from the first Config row and details retain their footer', async () => {
+test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and details retain their footer', async () => {
   const view = await render(() => <SettingsDialog />);
   expect(view.frame()).toContain('Status   Config   Usage   Stats');
   expect(view.frame()).toContain('⌕ Search settings…');
-  expect(view.frame()).toContain('↑/↓ move · Esc to go back');
-  await key(view, '\x1b[A');
-  await key(view, '\x1b[C');
-  expect(view.frame()).toContain('←/→ switch · Esc to close · d details');
+  expect(view.frame()).toContain('↑/↓ move · ←/→/Enter change · Esc to go back · / search');
+  expect(view.frame()).toContain('Tab/Shift+Tab pages · Ctrl+G appearance scope');
+  // Even after Up from the first Config row, ←/→ must never switch tabs.
+  await key(view, up);
+  await key(view, right);
+  expect(view.frame()).toContain('⌕ Search settings…');
+  expect(view.frame()).toMatch(/Auto-compact +OFF/);
+  // Tab switches Config -> Usage -> Stats -> Status -> Config.
+  await key(view, tab);
+  expect(view.frame()).toContain('Tab/Shift+Tab pages · Esc to close · d details');
+  // Arrows on Usage must not switch tabs.
+  await key(view, right);
+  await key(view, left);
+  expect(view.frame()).toContain('Provider quota');
   await key(view, 'd');
   expect(view.frame()).toContain('SESSION USAGE');
   expect(view.frame()).toContain('d summary');
-  await key(view, '\x1b[D');
-  await key(view, '\x1b[D');
+  // Tab to Stats, then Shift+Tab back to Usage, then Shift+Tab to Config, then Shift+Tab to Status.
+  await key(view, tab);
+  expect(view.frame()).toContain('API estimate:');
+  await key(view, right);
+  await key(view, left);
+  expect(view.frame()).toContain('API estimate:');
+  await key(view, shiftTab);
+  expect(view.frame()).toContain('Provider quota');
+  await key(view, shiftTab);
+  expect(view.frame()).toContain('⌕ Search settings…');
+  await key(view, shiftTab);
   expect(view.frame()).toContain('Provider:');
   expect(view.frame()).toContain('MCP servers:       None · /mcp');
+  await key(view, right);
+  await key(view, left);
+  expect(view.frame()).toContain('Provider:');
+});
+
+test('←/→ change inline setting values in both directions and do nothing on non-toggle rows', async () => {
+  const fixture = dialogFixture();
+  const opened: string[] = [];
+  const {ThemeEngine} = await import('../../../theme/theme');
+  const themeEngine = new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true});
+  await themeEngine.setSync({enabled: true, lightTheme: 'github-light', darkTheme: 'github-dark-dimmed'});
+  const view = await routed(() => <SettingsDialog onNavigate={action => opened.push(action)} />, fixture, {
+    themeEngine,
+    width: 120,
+  });
+  // Boolean toggle via → / ←.
+  await key(view, right);
+  expect(view.frame()).toMatch(/Auto-compact +OFF/);
+  await key(view, left);
+  expect(view.frame()).toMatch(/Auto-compact +ON/);
+  // Filtered search + → changes the highlighted row (Verbose), not row 0.
+  await key(view, '/');
+  await key(view, 'Verbose');
+  await key(view, right);
+  expect(view.frame()).toMatch(/Verbose +ON/);
+  expect(fixture.client.userPreferences()).toEqual({autoCompact: true, verbose: true, showTurnDuration: true});
+  await key(view, esc);
+  // Enumeration cycling in both directions (Mode: chat -> plan -> review -> plan -> chat).
+  await key(view, '/');
+  await key(view, 'Mode');
+  // Search matches Mode, Color Mode, Motion Mode, Editor mode — pick exact row by navigating to Mode.
+  for (let i = 0; i < 6 && !view.frame().includes('❯ Mode '); i++) await key(view, down);
+  expect(view.frame()).toMatch(/❯ Mode +chat/);
+  await key(view, right);
+  expect(view.frame()).toMatch(/❯ Mode +plan/);
+  await key(view, right);
+  expect(view.frame()).toMatch(/❯ Mode +review/);
+  await key(view, left);
+  expect(view.frame()).toMatch(/❯ Mode +plan/);
+  expect(fixture.client.mode()).toBe('plan');
+  await key(view, esc);
+  // Budget enumeration cycles both directions.
+  await key(view, '/');
+  await key(view, 'Token budget');
+  await key(view, right);
+  expect(view.frame()).toMatch(/Token budget +10,000/);
+  await key(view, right);
+  expect(view.frame()).toMatch(/Token budget +50,000/);
+  await key(view, left);
+  expect(view.frame()).toMatch(/Token budget +10,000/);
+  await key(view, esc);
+  // Non-toggle rows: read-only (Workspace), disabled (Active directory, Wallpaper), sub-dialog (Theme, Sandbox, synced Color Mode).
+  for (const label of ['Workspace', 'Active directory', 'Wallpaper', 'Theme', 'Sandbox', 'Color Mode']) {
+    await key(view, '/');
+    await key(view, label);
+    const before = view.frame();
+    await key(view, right);
+    await key(view, left);
+    expect(view.frame()).toBe(before);
+    expect(view.frame()).toContain('⌕');
+    expect(view.frame()).not.toContain('Choose the text style');
+    expect(opened).toEqual([]);
+    await key(view, esc);
+  }
+  // Ctrl+G appearance scope continues to toggle global <-> project (session only).
+  expect(view.frame()).toContain('Appearance scope: global');
+  await key(view, ctrlG);
+  expect(view.frame()).toContain('Appearance scope: project (session only)');
+  await key(view, ctrlG);
+  expect(view.frame()).toContain('Appearance scope: global');
+});
+
+test('toggling a preference flips optimistically without awaiting a slow port and reverts with an inline error on failure', async () => {
+  const {renderSolid} = await import('../../testing/render-solid');
+  const fixture = dialogFixture();
+  const pending: {
+    patch: Record<string, boolean>;
+    resolve: (value: ReturnType<typeof fixture.client.userPreferences>) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  const realUpdate = fixture.client.updateUserPreferences.bind(fixture.client);
+  const slowClient = new Proxy(
+    fixture.client as typeof fixture.client & {call: (m: string, ...a: unknown[]) => Promise<unknown>},
+    {
+      get(target, prop) {
+        if (prop === 'call') {
+          return (method: string, ...args: unknown[]) => {
+            if (method === 'updateUserPreferences') {
+              const patch = args[0] as Record<string, boolean>;
+              return new Promise((resolve, reject) => {
+                pending.push({
+                  patch,
+                  resolve: value => resolve(value),
+                  reject,
+                });
+              });
+            }
+            try {
+              return Promise.resolve(
+                Reflect.apply(
+                  (target as unknown as Record<string, (...a: unknown[]) => unknown>)[method]!,
+                  target,
+                  args,
+                ),
+              );
+            } catch (error) {
+              return Promise.reject(error);
+            }
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    },
+  );
+  const view = await renderSolid(() => <SettingsDialog />, {client: slowClient, width: 100, rows: 30});
+  try {
+    await view.press(down);
+    expect(view.frame()).toMatch(/❯ Verbose +OFF/);
+    // Press Enter: must flip in the same frame while the slow port is still unresolved.
+    const start = performance.now();
+    await view.press(enter);
+    const elapsed = performance.now() - start;
+    expect(view.frame()).toMatch(/❯ Verbose +ON/);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.patch).toEqual({verbose: true});
+    expect(fixture.client.userPreferences().verbose).toBe(false);
+    expect(elapsed).toBeLessThan(200);
+    // Rejecting the persistence write reverts the row and shows a redacted inline error.
+    pending[0]!.reject(new Error('Disk full writing settings.json'));
+    await settle();
+    await view.flush();
+    expect(view.frame()).toMatch(/❯ Verbose +OFF/);
+    expect(view.frame()).toContain('Action failed; review current state and retry.');
+    // A subsequent toggle succeeds when the port resolves.
+    await view.press(enter);
+    expect(view.frame()).toMatch(/❯ Verbose +ON/);
+    expect(pending).toHaveLength(2);
+    const saved = realUpdate(pending[1]!.patch);
+    pending[1]!.resolve(saved);
+    await settle();
+    await view.flush();
+    expect(view.frame()).toMatch(/❯ Verbose +ON/);
+    expect(fixture.client.userPreferences().verbose).toBe(true);
+    expect(view.frame()).not.toContain('Action failed; review current state and retry.');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Settings panel clears its entire region over a long-line transcript including ↓ N more and hint rows', async () => {
+  const {openSolid} = await import('../../testing/solid-session');
+  const {selection} = await import('../../../core/features/picker/test-fixture');
+  const {ThemeEngine} = await import('../../../theme/theme');
+  const messages = Array.from({length: 12}, (_, i) => [
+    {
+      role: 'user' as const,
+      content: `Prompt ${i}: verify sandbox-388, skipping remove and long transcript overflow ${'A'.repeat(60)}`,
+    },
+    {
+      role: 'assistant' as const,
+      content: `Turn ${i}: ox-388, skipping remove · cache write (last turn) · ${'Z'.repeat(60)}`,
+    },
+  ]).flat();
+  const fixture = dialogFixture({
+    resumeSession: () => ({id: 'paint-session', selection, messages}),
+  });
+  fixture.client.resumeSession('paint-session');
+  const engine = new ThemeEngine({client: fixture.client, env: {COLORTERM: 'truecolor'}});
+  await engine.initialize();
+  const view = await openSolid(fixture.client, {width: 100, rows: 30, themeEngine: engine});
+  try {
+    await view.waitFor('Turn 11:');
+    await view.submit('/config');
+    await view.waitFor(/❯ Auto-compact +ON/);
+    const assertCleanConfigPanel = () => {
+      const lines = view.frame().split('\n');
+      const ruleRow = lines.findIndex(line => line.includes('▔▔▔▔'));
+      expect(ruleRow).toBeGreaterThanOrEqual(0);
+      const panelLines = lines.slice(ruleRow);
+      expect(panelLines.some(line => line.includes('↓') && line.includes('more'))).toBe(true);
+      expect(panelLines.some(line => line.includes('Tab/Shift+Tab pages · Ctrl+G appearance scope'))).toBe(true);
+      for (const line of panelLines) {
+        expect(line).not.toContain('ox-388, skipping remove');
+        expect(line).not.toContain('cache write (last turn)');
+        expect(line).not.toContain('ZZZZZZ');
+      }
+      const spans = view.captureSpans();
+      for (let row = ruleRow; row < spans.lines.length; row++) {
+        const opaqueCells = spans.lines[row]!.spans.reduce(
+          (sum, span) => sum + (span.bg.a > 0 ? span.text.length : 0),
+          0,
+        );
+        expect(opaqueCells).toBe(100);
+      }
+    };
+    assertCleanConfigPanel();
+    // Switch through Usage -> Stats (which renders "cache write (last turn)") -> Status -> Config and re-verify.
+    await view.press(tab);
+    await view.waitFor('Provider quota');
+    await view.press(tab);
+    await view.waitFor('cache write (last turn)');
+    await view.press(tab);
+    await view.waitFor('MCP servers:');
+    await view.press(tab);
+    await view.waitFor(/❯ Auto-compact +ON/);
+    assertCleanConfigPanel();
+  } finally {
+    await view.close();
+  }
+});
+
+test('toggling Verbose in /config on a 120-item transcript flips in-frame without blocking input', async () => {
+  const {openSolid, ESC} = await import('../../testing/solid-session');
+  const {selection} = await import('../../../core/features/picker/test-fixture');
+  const messages = Array.from({length: 60}, (_, i) => {
+    const callId = `read-${i}`;
+    return [
+      {role: 'user' as const, content: `Inspect file ${i}`},
+      {
+        role: 'assistant' as const,
+        content: `Finished turn ${i}`,
+        toolCalls: [{id: callId, name: 'read', input: {path: `src/file-${i}.ts`}}],
+      },
+      {
+        role: 'tool' as const,
+        toolCallId: callId,
+        toolName: 'read',
+        status: 'ok' as const,
+        content: Array.from({length: 12}, (_, line) => `VERBOSE_SENTINEL_${i}_${line}`).join('\n'),
+      },
+    ];
+  }).flat();
+  const fixture = dialogFixture({
+    resumeSession: () => ({id: 'long-verbose', selection, messages}),
+  });
+  fixture.client.resumeSession('long-verbose');
+  const view = await openSolid(fixture.client, {width: 120, rows: 40});
+  try {
+    await view.waitFor('Finished turn 59');
+    await view.submit('/config');
+    await view.waitFor(/❯ Auto-compact +ON/);
+    await view.press(down);
+    await view.waitFor(/❯ Verbose +OFF/);
+    // Measure keypress + single native flush (UI work on the input path).
+    const {KeyEvent} = await import('@opentui/core');
+    const start = performance.now();
+    view.renderer.keyInput.emit(
+      'keypress',
+      new KeyEvent({
+        name: 'return',
+        sequence: '\r',
+        ctrl: false,
+        meta: false,
+        shift: false,
+        option: false,
+        number: false,
+        raw: '\r',
+        eventType: 'press',
+        source: 'raw',
+      }),
+    );
+    await view.flush();
+    const uiWorkMs = performance.now() - start;
+    expect(view.frame()).toMatch(/❯ Verbose +ON/);
+    expect(uiWorkMs).toBeLessThan(100);
+    await settle();
+    expect(fixture.client.userPreferences().verbose).toBe(true);
+    // Closing /config applies verbose to the transcript in the background.
+    await view.press(ESC);
+    await view.waitFor('VERBOSE_SENTINEL_59_0');
+  } finally {
+    await view.close();
+  }
 });
 
 test('Usage retains historical quota and unknown accounts without rereading quota while scrolling', async () => {
@@ -208,24 +507,16 @@ test('Config preferences switch the live transcript and persist when the Solid s
   }
 });
 
-test('Editor mode delegates the Config action and reflects the SDK preference', async () => {
+test('Editor mode toggles directly through the SDK with Enter and ←/→', async () => {
   const fixture = dialogFixture();
-  const actions: string[] = [];
-  const view = await render(
-    () => (
-      <SettingsDialog
-        onNavigate={action => {
-          actions.push(action);
-          if (action === 'editor-mode') fixture.client.setEditorMode('vim');
-        }}
-      />
-    ),
-    fixture,
-  );
+  const view = await render(() => <SettingsDialog />, fixture);
   await key(view, '/');
   await key(view, 'Editor mode');
   expect(view.frame()).toMatch(/Editor mode +normal/);
   await key(view, enter);
-  expect(actions).toEqual(['editor-mode']);
   expect(view.frame()).toMatch(/Editor mode +vim/);
+  expect(fixture.client.editorMode()).toBe('vim');
+  await key(view, left);
+  expect(view.frame()).toMatch(/Editor mode +normal/);
+  expect(fixture.client.editorMode()).toBe('normal');
 });

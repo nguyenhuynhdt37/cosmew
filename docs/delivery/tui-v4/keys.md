@@ -56,7 +56,7 @@ nếu ô comment đang mở thì đóng nó · Ctrl+C / Ctrl+D 2 lần đóng di
 ## 4. Select (mọi danh sách) và Tabs
 
 Select: ↓ J Ctrl+N tiếp · ↑ K Ctrl+P trước · PageUp/PageDown một trang · Home/End đầu/cuối · Enter chọn · Esc huỷ. (J/K chỉ khi danh sách không có ô tìm đang nhận chữ.)
-Tabs: Tab / → tab sau · Shift+Tab / ← tab trước · ↑/↓ chuyển tiêu điểm giữa hàng tab và nội dung. Settings: `/` vào tìm kiếm, R thử lại, Enter/Space đổi giá trị, Esc đóng (đã lưu).
+Tabs: Tab / → tab sau · Shift+Tab / ← tab trước · ↑/↓ chuyển tiêu điểm giữa hàng tab và nội dung. Settings (`/config`, `/status`, `/usage`, `/cost`): **Tab / Shift+Tab** chuyển trang (Status ↔ Config ↔ Usage ↔ Stats); **←/→** (`settings:previous` / `settings:next`) chỉ đổi giá trị dòng đang chọn (bật/tắt, xoay giá trị) và không chuyển trang; ↑/↓ di chuyển, Enter/Space đổi giá trị hoặc mở hộp thoại con, `/` tìm kiếm, Ctrl+G đổi phạm vi giao diện (global/project), R làm mới hạn mức (Usage), Esc quay lại/đóng (lưu nền lạc quan).
 Model picker: ←/→ đổi effort, `s` chỉ cho phiên này. Effort slider (`/effort`): ←/→ đổi mức, Enter xác nhận, Esc huỷ.
 
 ## 5. Transcript viewer (Ctrl+O) và cuộn (fullscreen)

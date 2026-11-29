@@ -3,6 +3,7 @@ import {createContext, createSignal, useContext, type Accessor} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {Box} from './primitives';
 import {useTerminalSize} from '../contexts/terminal-size';
+import {useTheme} from '../contexts/theme';
 import {useKeybindings} from '../contexts/keymap';
 import {spacing, type DialogFrameSpec} from './design';
 import {SectionHeader} from './section-header';
@@ -12,9 +13,18 @@ import {Rule} from './rule';
 const DialogRows = createContext<Accessor<number | undefined>>(() => undefined);
 export const useDialogRows = () => useContext(DialogRows);
 export function LiveDialog(props: {rows?: number; children: JSX.Element}) {
+  const theme = useTheme();
   return (
     <DialogRows.Provider value={() => props.rows}>
-      <Box flexDirection="column" maxHeight={props.rows} minHeight={0} flexShrink={0}>
+      <Box
+        flexDirection="column"
+        width="100%"
+        maxHeight={props.rows}
+        minHeight={0}
+        flexShrink={0}
+        overflow="hidden"
+        backgroundColor={theme.color('background')}
+      >
         {props.children}
       </Box>
     </DialogRows.Provider>
@@ -34,19 +44,36 @@ export function DialogFrame(
 ) {
   const rows = useDialogRows();
   const terminal = useTerminalSize();
+  const theme = useTheme();
   const [top, setTop] = createSignal(1);
   const [bottom, setBottom] = createSignal(0);
   const available = () =>
     Math.max(0, (rows() ?? terminal().rows) - Number(props.ruleGlyph !== false) - top() - bottom());
   return (
-    <Box width={props.width} flexDirection="column" flexShrink={0} minWidth={0}>
+    <Box
+      width={props.width}
+      flexDirection="column"
+      flexShrink={0}
+      minWidth={0}
+      overflow="hidden"
+      backgroundColor={theme.color('background')}
+    >
       {props.ruleGlyph === false ? null : (
         <Rule width={props.width} color={props.accent} glyph={props.ruleGlyph ?? '─'} />
       )}
-      <Box flexDirection="column" paddingX={spacing.inset} minWidth={0}>
+      <Box
+        flexDirection="column"
+        width="100%"
+        paddingX={spacing.inset}
+        minWidth={0}
+        overflow="hidden"
+        backgroundColor={theme.color('background')}
+      >
         <Box
           flexDirection="column"
+          width="100%"
           flexShrink={0}
+          backgroundColor={theme.color('background')}
           onSizeChange={function () {
             setTop(this.height);
           }}
@@ -57,7 +84,9 @@ export function DialogFrame(
         <BodyRows.Provider value={available}>{props.body}</BodyRows.Provider>
         <Box
           flexDirection="column"
+          width="100%"
           flexShrink={0}
+          backgroundColor={theme.color('background')}
           onSizeChange={function () {
             setBottom(this.height);
           }}

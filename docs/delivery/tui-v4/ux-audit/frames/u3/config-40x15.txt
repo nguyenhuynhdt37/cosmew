@@ -11,5 +11,5 @@
     Show turn duration  ON
     Workspace           /fixture
       ↓ 48 more
-  ↑/↓ move · Esc to go back · / search
-  Ctrl+G appearance scope · Tab switch
+  ↑/↓ move · ←/→ change · Esc · /
+  Tab pages · Ctrl+G scope

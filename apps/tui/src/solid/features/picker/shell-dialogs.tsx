@@ -143,11 +143,7 @@ export function useFeatureDialogs(options: {
             onSectionChange={setSection}
             isStreaming={options.busy()}
             onNavigate={action => {
-              if (action === 'editor-mode')
-                void callClient(client, 'setEditorMode', client.editorMode() === 'vim' ? 'normal' : 'vim').catch(
-                  error => options.notice(String(error)),
-                );
-              else if (!open(action)) options.notice(`Not implemented: ${action}`);
+              if (!open(action)) options.notice(`Not implemented: ${action}`);
             }}
           />
         ));

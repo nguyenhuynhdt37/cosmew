@@ -20,5 +20,5 @@
   No usage yet in this session.
   Provider quota
   Sample API / Personal · Quota not reported
-  ←/→ switch · Esc to close · d details
+  Tab/Shift+Tab pages · Esc to close · d details
   ↑/↓ scroll · r refresh quota
