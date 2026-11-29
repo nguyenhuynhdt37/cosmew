@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ src/parser.ts
+  7 -const limit = 3;
+  7 +const limit = 5;
+ Update the parser limit
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. Yes, and don’t ask again for this scope during this session
+   4. No
+ Esc to cancel · Tab to amend

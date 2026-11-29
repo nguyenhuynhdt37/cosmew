@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Question 1/2 · Check types
+  ☐ Check types   ☐ Scope   Submit
+ Which parser checks should run? Review each description before selecting. Review each description before selecting.
+ Review each description before selecting. Review each description before selecting. Review each description before
+ selecting. Review each description before selecting. Review each description before selecting. Review each description
+ before selecting.
+ Select all that apply.
+ Parser check 1 · Describe check 1. Check input and expected output. Check input and expected output. Check input and
+ expected output. Check input and expected output. Check input and expected output. Check input and expected output.
+ Check input and expected output. Check input and expected output.
+ Parser check 2 · Describe check 2. Check input and expected output. Check input and expected output. Check input and
+ expected output. Check input and expected output. Check input and expected output. Check input and expected output.
+ Check input and expected output. Check input and expected output.
+ Parser check 3 · Describe check 3. Check input and expected output. Check input and expected output. Check input and
+ expected output. Check input and expected output. Check input and expected output. Check input and expected output.
+ Check input and expected output. Check input and expected output.
+ Parser check 4 · Describe check 4. Check input and expected output. Check input and expected output. Check input and
+ expected output. Check input and expected output. Check input and expected output. Check input and expected output.
+ Check input and expected output. Check input and expected output.
+ Parser check 5 · Describe check 5. Check input and expected output. Check input and expected output. Check input and
+ +5 more lines · PgUp/PgDn
+ ❯ 1. [ ] Parser check 1
+   2. [ ] Parser check 2
+   3. [ ] Parser check 3
+   4. [ ] Parser check 4
+   5. [ ] Parser check 5
+   6. [ ] Parser check 6
+   7. Type something.
+   Next
+   8. Chat about this
+ Enter select · ←/→ tabs · Esc cancel

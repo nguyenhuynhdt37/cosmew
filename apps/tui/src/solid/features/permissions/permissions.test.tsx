@@ -267,7 +267,7 @@ test('compact short dialog keeps all choices and sandbox hint visible', async ()
     {client: fixture.client, width: 40, rows: 12},
   );
   try {
-    for (const text of ['1. Yes', '2. Yes, for this session', '3. Yes, always', '4. No', 'sandbox off'])
+    for (const text of ['1. Yes', '2. Yes, for this session', '3. Yes, always', '4. No', 'Sandbox off'])
       expect(view.frame()).toContain(text);
   } finally {
     await view.unmount();
@@ -363,8 +363,8 @@ test('all permission kinds preserve wording, target, exact offered choices and e
       if (capability === 'fs.write') {
         expect(frame).toContain('1 -old');
         expect(frame).toContain('1 +new');
-        expect(frame).toContain('Do you want to make this edit to file.ts?');
-      } else expect(frame).toContain('Do you want to proceed?');
+      }
+      expect(frame.indexOf('file.ts')).toBeLessThan(frame.indexOf('1. Yes'));
       await view.press('9');
       expect(fixture.client.listPendingPermissions()).toHaveLength(1);
       await view.press('1');
@@ -387,8 +387,7 @@ test('Create file preview is numbered without edit signs', async () => {
   });
   const view = await renderSolid(() => <PermissionsDialog />, {client: fixture.client});
   try {
-    for (const text of ['Create file', 'Do you want to create poem.txt?', ' 1 line one', ' 2 line two'])
-      expect(view.frame()).toContain(text);
+    for (const text of ['Create file', 'poem.txt', ' 1 line one', ' 2 line two']) expect(view.frame()).toContain(text);
   } finally {
     await view.unmount();
   }

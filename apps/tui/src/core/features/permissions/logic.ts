@@ -28,7 +28,11 @@ export function permissionChoices(request: PermissionPromptRequest, mode?: Permi
         ? 'Yes, trust this content during this session'
         : 'Yes, and don’t ask again for this scope during this session',
     });
-  if (request.decisions.includes('always') && (request.alwaysRule || trust))
+  if (
+    request.decisions.includes('always') &&
+    (request.capability !== 'process.execute' || !isEscalation(request)) &&
+    (request.alwaysRule || trust)
+  )
     choices.push({
       id: 'always',
       key: '',
@@ -85,7 +89,7 @@ export function previewTarget(target: string, maxLines: number): string {
 }
 /** One-line wording for short terminals: every offered choice keeps its scope and stays on screen. */
 export const COMPACT_LABELS: Partial<Record<PermissionChoiceId, string>> = {
-  acceptEdits: 'Yes, accept edits (shift+tab)',
+  acceptEdits: 'Yes, auto-approve edits (session)',
   session: 'Yes, for this session',
   always: 'Yes, always (save rule)',
 };

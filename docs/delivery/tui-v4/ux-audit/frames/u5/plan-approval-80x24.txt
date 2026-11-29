@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Plan a parser validation fix
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Ready to code?
+ Review Cosmew's plan
+ Parser validation
+
+ 1. Check the parser limit.
+ 2. Run focused tests.
+ ❯ 1. Yes, and accept edits automatically
+   2. Yes, manually approve edits
+   3. Tell Cosmew what to change
+ Enter to select · Esc to cancel
+ ctrl+g to edit in vi · Plan artifact unavailable in this host

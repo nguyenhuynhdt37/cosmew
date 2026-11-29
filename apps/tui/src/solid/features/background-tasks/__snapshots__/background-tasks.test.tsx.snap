@@ -3,24 +3,26 @@
 exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
-  ❯ ● shell · running · Compile [buil…
+  ❯ ● running · Compile  shell · build
 
-  ↑/↓ navigate · Enter output · x stop
-   · esc close"
+  ↑/↓ move · Enter output · esc close
+  x stop running task"
 `;
 
 exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
-  ❯ ● shell · running · Compile [build]
+  ❯ ● running · Compile  shell · build
 
-  ↑/↓ navigate · Enter output · x stop · esc close"
+  ↑/↓ move · Enter output · esc close
+  x stop running task"
 `;
 
 exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
-  ❯ ● shell · running · Compile [build]
+  ❯ ● running · Compile  shell · build
 
-  ↑/↓ navigate · Enter output · x stop · esc close"
+  ↑/↓ move · Enter output · esc close
+  x stop running task"
 `;

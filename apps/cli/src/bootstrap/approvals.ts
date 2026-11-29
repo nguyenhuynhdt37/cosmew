@@ -76,7 +76,11 @@ function commandRule(tool: PermissionRuleTool, request: ApprovalRequest): string
 
 /** The dialog request for a Cosmew tool call (read of a secret, patch, command or terminal input). */
 export function toolPermissionRequest(request: ApprovalRequest, subagent?: SubagentPromptAttribution): PermissionInput {
-  const withSubagent = (input: PermissionInput): PermissionInput => (subagent ? {...input, subagent} : input);
+  const withSubagent = (input: PermissionInput): PermissionInput => ({
+    ...input,
+    ...(request.review ? {review: request.review} : {}),
+    ...(subagent ? {subagent} : {}),
+  });
   // One approval table for every tool (ADR 0040): the policy reason names the permission kind.
   const kind = APPROVAL_KIND_FOR_REASON[request.reason];
   if (request.reason === 'tool-output-read')
@@ -173,7 +177,7 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       : request.unsandboxed
         ? ' The model gave no reason.'
         : '';
-    const rule = outsideCwd || request.unsandboxed ? null : commandRule('Bash', request);
+    const rule = outsideCwd || request.unsandboxed || request.excluded ? null : commandRule('Bash', request);
     const reason = outsideCwd
       ? request.tool === 'write_stdin'
         ? request.sandbox === 'sandbox off'

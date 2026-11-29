@@ -1,0 +1,15 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+────────────────────────────────────────
+ Create file
+ src/parser-fixture.ts
+  1 export const max = 5;
+ Add a fixture
+ ❯ 1. Yes
+   2. Yes, auto-approve edits (session)
+   3. No
+ Esc to cancel · Tab to amend

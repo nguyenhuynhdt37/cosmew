@@ -2,58 +2,45 @@
 
 exports[`question frame matches Ink at 40 1`] = `
 "────────────────────────────────────────
- ☐ Mode
-
-Which mode?
-Select all that apply.
-
-❯ 1. [ ] Fast
-     Less latency
-  2. [ ] Thorough
-     More work
-  3. Type something.
-  Next
-────────────────────────────────────────
-  4. Chat about this
-
-Enter to select · ↑/↓ to navigate · Esc
-to cancel"
+ Question 1/1 · Mode
+ Which mode?
+ Select all that apply.
+ Fast · Less latency
+ Thorough · More work
+ ❯ 1. [ ] Fast
+   2. [ ] Thorough
+   3. Type something.
+   Next
+   4. Chat about this
+ Enter select · ↑/↓ move · Esc cancel"
 `;
 
 exports[`question frame matches Ink at 80 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
- ☐ Mode
-
-Which mode?
-Select all that apply.
-
-❯ 1. [ ] Fast
-     Less latency
-  2. [ ] Thorough
-     More work
-  3. Type something.
-  Next
-────────────────────────────────────────────────────────────────────────────────
-  4. Chat about this
-
-Enter to select · ↑/↓ to navigate · Esc to cancel"
+ Question 1/1 · Mode
+ Which mode?
+ Select all that apply.
+ Fast · Less latency
+ Thorough · More work
+ ❯ 1. [ ] Fast
+   2. [ ] Thorough
+   3. Type something.
+   Next
+   4. Chat about this
+ Enter select · ↑/↓ move · Esc cancel"
 `;
 
 exports[`question frame matches Ink at 120 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ☐ Mode
-
-Which mode?
-Select all that apply.
-
-❯ 1. [ ] Fast
-     Less latency
-  2. [ ] Thorough
-     More work
-  3. Type something.
-  Next
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  4. Chat about this
-
-Enter to select · ↑/↓ to navigate · Esc to cancel"
+ Question 1/1 · Mode
+ Which mode?
+ Select all that apply.
+ Fast · Less latency
+ Thorough · More work
+ ❯ 1. [ ] Fast
+   2. [ ] Thorough
+   3. Type something.
+   Next
+   4. Chat about this
+ Enter select · ↑/↓ move · Esc cancel"
 `;

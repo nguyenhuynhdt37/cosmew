@@ -20,7 +20,8 @@ const useTextInput = (handler: NonNullable<import('../../contexts/keymap').Keybi
     },
   );
 import {useOverlay} from '../../contexts/overlay';
-import {TextLine} from '../../ui';
+import {KeyHint, TextLine} from '../../ui';
+import {useTerminalSize} from '../../contexts/terminal-size';
 import {Dialog, PickerDialog, TextEntry, useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
 import {ModelsDialog, modelLimitsLabel} from '../models';
 import {
@@ -50,12 +51,28 @@ export interface ConnectDialogProps extends DialogProps {
   initialQuery?: string;
   onChanged?: () => void;
   onOnboardingDone?: () => void;
+  onboardingStep?: string;
   isStreaming?: boolean;
 }
 export function ConnectDialog(input: ConnectDialogProps) {
   const props = input;
   const {initialStep = 'provider', accountId, action, initialQuery = '', onChanged, onOnboardingDone} = input;
   const client = useClient();
+  const terminal = useTerminalSize();
+  const onboardingPicker = {
+    get step() {
+      return props.onboardingStep;
+    },
+    get visibleRows() {
+      return props.visibleRows ?? (props.onboardingStep && terminal().rows < 24 ? 5 : undefined);
+    },
+    get hint() {
+      return props.onboardingStep ? (false as const) : undefined;
+    },
+    get footer() {
+      return props.onboardingStep ? <KeyHint keys="Enter" label="to select · Esc to close" essential /> : undefined;
+    },
+  };
   const router = useOverlay();
   const {revision} = useDialogRefresh();
   const task = useDialogTask();
@@ -608,7 +625,13 @@ export function ConnectDialog(input: ConnectDialogProps) {
           {challenge()!.userCode ? <TextLine>{`Code: ${challenge()!.userCode}`}</TextLine> : null}
         </>
       ) : null}
-      {state().step === 'custom-quick' ? (
+      {onOnboardingDone && state().step === 'provider' ? (
+        <>
+          <TextLine>Choose a provider to sign in.</TextLine>
+          <TextLine>Skip and connect later with /login.</TextLine>
+          <KeyHint keys="Ctrl+A" label="providers / accounts" />
+        </>
+      ) : state().step === 'custom-quick' ? (
         <TextLine>Example https://gateway.example/v1 · Tab for advanced · Esc cancels</TextLine>
       ) : state().step === 'custom-key' ? (
         <TextLine>Enter without a key for public or local gateways · Esc cancels</TextLine>
@@ -630,6 +653,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
         <PickerDialog
           title="Choose a model"
           {...props}
+          {...onboardingPicker}
           filterable
           showSearch
           placeholder="Search model name or ID"
@@ -652,15 +676,22 @@ export function ConnectDialog(input: ConnectDialogProps) {
       );
     if (state().step === 'busy')
       return (
-        <Dialog title="Connecting" {...props} message={message()}>
+        <Dialog title="Connecting" {...props} step={props.onboardingStep} message={message()}>
           {info()}
         </Dialog>
       );
     if (choices().length || state().step === 'accounts')
       return (
         <PickerDialog
-          title={state().providerLabel ? `${state().step} · ${state().providerLabel}` : `Connect · ${state().step}`}
+          title={
+            onOnboardingDone && state().step === 'provider'
+              ? 'Connect an account'
+              : state().providerLabel
+                ? `${state().step} · ${state().providerLabel}`
+                : `Connect · ${state().step}`
+          }
           {...props}
+          {...onboardingPicker}
           message={message()}
           items={choices()}
           onSelect={item => {
@@ -671,7 +702,12 @@ export function ConnectDialog(input: ConnectDialogProps) {
         </PickerDialog>
       );
     return (
-      <Dialog title={stepTitles[state().step] ?? `Connect · ${state().step}`} {...props} message={message()}>
+      <Dialog
+        title={stepTitles[state().step] ?? `Connect · ${state().step}`}
+        {...props}
+        step={props.onboardingStep}
+        message={message()}
+      >
         {info()}
         <TextEntry
           label={labels[state().step] ?? state().step}

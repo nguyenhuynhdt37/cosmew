@@ -10,8 +10,10 @@ import {useUiTheme} from './ui-theme';
 import {Pointer} from './pointer';
 import {SearchBox} from './search-box';
 import {useDialogRows} from './dialog-layout';
-import {safeText} from './text-line';
+import {safeText, stringCells, truncateText} from './text-line';
 import {markPanelControl} from './panel-controls';
+import {KeyHint} from './key-hint';
+import {useTerminalSize} from '../contexts/terminal-size';
 export type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
 import type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
 export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
@@ -32,7 +34,10 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   const theme = useTheme();
   const ui = useUiTheme();
   const dialogRows = useDialogRows();
+  const terminal = useTerminalSize();
   const compact = () => !!dialogRows() && dialogRows()! < 18;
+  const [measuredWidth, setMeasuredWidth] = createSignal(0);
+  const width = () => measuredWidth() || Math.max(8, terminal().columns - 4);
   const [query, setQuery] = createSignal(safeText(props.initialQuery).replace(/\n/g, '').slice(0, 512));
   const [localCursor, setLocalCursor] = createSignal(props.initialCursor);
   const [searching, setSearching] = createSignal(false);
@@ -59,8 +64,15 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     } else if (!item) lastHighlight = undefined;
   });
   const rows = () =>
-    Math.max(1, Math.min(Math.floor(props.visibleRows), compact() ? Math.max(1, dialogRows()! - 5) : Infinity));
-  const top = () => Math.max(0, index() - rows() + 1);
+    Math.max(
+      1,
+      Math.min(
+        Math.floor(props.visibleRows),
+        compact() ? Math.max(1, dialogRows()! - (dialogRows()! < 12 ? 5 : 8)) : Infinity,
+      ),
+    );
+  const top = () =>
+    Math.max(0, Math.min(index() - (compact() ? Math.floor(rows() / 2) : rows() - 1), filtered().length - rows()));
   const move = (to: number) => setCursor(Math.max(0, Math.min(filtered().length - 1, to)));
   const letter = (stroke: Keystroke) => props.filterable && isPrintable(stroke);
   useKeybindings(
@@ -145,19 +157,33 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   );
   const markerSlot = () => props.items.some(item => item.current);
   const visible = createMemo(() => filtered().slice(top(), top() + rows()));
-  const labelWidth = () => Math.max(0, ...visible().map(item => Array.from(safeText(item.label)).length));
+  const labelWidth = () =>
+    Math.min(
+      Math.max(8, Math.floor(width() * 0.58)),
+      Math.max(0, ...visible().map(item => stringCells(safeText(item.label)))),
+    );
   const below = () => Math.max(0, filtered().length - (top() + rows()));
+  const searchVisible = () =>
+    props.filterable && (query() || searching() || (props.showSearch ?? props.items.length > 8));
+  const keepDetails = () => !compact() || props.keepDescriptions;
   return (
     <Box
       ref={markPanelControl}
+      onSizeChange={function () {
+        setMeasuredWidth(this.width);
+      }}
       flexDirection="column"
       minWidth={0}
       onMouseScroll={event => {
         if (enabled() && event.scroll) move(index() + (event.scroll.direction === 'up' ? -1 : 1));
       }}
     >
-      {props.filterable && (query() || searching() || (!compact() && (props.showSearch ?? props.items.length > 8))) ? (
-        <SearchBox value={query()} placeholder={props.placeholder} />
+      {searchVisible() ? (
+        compact() ? (
+          <Text color={theme.color('foregroundMuted')} wrap="truncate-end">{`⌕ ${query() || props.placeholder}`}</Text>
+        ) : (
+          <SearchBox value={query()} placeholder={props.placeholder} width={width()} />
+        )
       ) : null}
       {props.heading ? <Text bold>{`  ${safeText(props.heading)}`}</Text> : null}
       {!filtered().length ? (
@@ -165,7 +191,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           color={theme.color('foregroundMuted')}
         >{`  ${props.items.length ? 'No matches' : (props.empty ?? 'No matches')}`}</Text>
       ) : null}
-      {top() > 0 ? <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} more`}</Text> : null}
+      {top() > 0 && !compact() ? <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} more`}</Text> : null}
       {visible().map((item, offset) => (
         <Box flexDirection="column" minWidth={0}>
           {item.group && visible()[offset - 1]?.group !== item.group ? (
@@ -191,12 +217,14 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
                 }
                 dimColor={item.disabled}
               >
-                {safeText(item.label)}
+                {keepDetails() && (item.description || props.keepDescriptions)
+                  ? truncateText(safeText(item.label), labelWidth())
+                  : safeText(item.label)}
                 {item.disabled ? ' (unavailable)' : ''}
               </Text>
-              {item.description && !compact() ? (
+              {item.description && keepDetails() ? (
                 <>
-                  {' '.repeat(Math.max(2, labelWidth() - Array.from(safeText(item.label)).length + 2))}
+                  {' '.repeat(Math.max(2, labelWidth() - stringCells(safeText(item.label)) + 2))}
                   <Text color={ui.color(item.descriptionTone ?? 'dim')}>{safeText(item.description)}</Text>
                 </>
               ) : null}
@@ -204,13 +232,26 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           </Box>
         </Box>
       ))}
-      {below() > 0 ? <Text color={theme.color('foregroundMuted')}>{`    ↓ ${below()} more`}</Text> : null}
+      {compact() && !props.keepDescriptions && highlighted()?.description ? (
+        <Text color={ui.color(highlighted()!.descriptionTone ?? 'dim')} wrap="truncate-end">
+          {`  ${safeText(highlighted()!.description!).replace(/\n/g, ' ')}`}
+        </Text>
+      ) : null}
+      {(top() > 0 && compact()) || below() > 0 ? (
+        <Text color={theme.color('foregroundMuted')}>
+          {`    ${[top() > 0 && compact() ? `↑ ${top()} more` : '', below() > 0 ? `↓ ${below()} more` : ''].filter(Boolean).join(' · ')}`}
+        </Text>
+      ) : null}
       {props.hint !== false ? (
         <>
-          <Text> </Text>
-          <Text color={theme.color('foregroundMuted')}>
-            {props.hint ?? '↑/↓ to navigate · Enter to select · Esc to close'}
-          </Text>
+          {!compact() ? <Text> </Text> : null}
+          <KeyHint
+            keys=""
+            label={
+              props.hint ??
+              (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close')
+            }
+          />
         </>
       ) : null}
     </Box>

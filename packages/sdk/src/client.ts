@@ -3661,6 +3661,7 @@ export class FutrynClient {
     riskLevel?: PermissionPromptRequest['riskLevel'];
     reason: string;
     commandSandbox?: PermissionPromptRequest['commandSandbox'];
+    review?: PermissionPromptRequest['review'];
     diffPreview?: string;
     ttlMs?: number;
     scopeKey?: string;
@@ -3678,8 +3679,9 @@ export class FutrynClient {
       DOMAIN_PATTERN.test(input.alwaysRule.slice(7));
     const rule = input.alwaysRule && (domainRule || isSafeAlwaysRule(input.alwaysRule)) ? input.alwaysRule : undefined;
     // A settings trust prompt saves a content hash, not a rule, so it offers `always` without one.
+    const bypassesSandbox = input.commandSandbox === 'escape' || input.commandSandbox === 'excluded';
     const offered = (input.decisions ?? ['once', 'session']).filter(
-      decision => decision !== 'always' || rule || input.capability === 'settings.trust',
+      decision => decision !== 'always' || (!bypassesSandbox && (rule || input.capability === 'settings.trust')),
     );
     const expires = new Date(now.getTime() + (input.ttlMs ?? 300_000));
     const scopeHash = createHash('sha256')
@@ -3702,6 +3704,29 @@ export class FutrynClient {
       riskLevel: input.riskLevel ?? 'medium',
       reason: this.ports.sanitizeText(input.reason),
       ...(input.commandSandbox ? {commandSandbox: input.commandSandbox} : {}),
+      ...(input.review
+        ? {
+            review: {
+              ...(input.review.target === undefined
+                ? {}
+                : {target: this.ports.sanitizeText(input.review.target).slice(0, 8192)}),
+              ...(input.review.cwd === undefined
+                ? {}
+                : {cwd: this.ports.sanitizeText(input.review.cwd).slice(0, 4096)}),
+              ...(input.review.justification === undefined
+                ? {}
+                : {
+                    justification: this.ports.sanitizeText(input.review.justification).slice(0, 2048),
+                  }),
+              ...(input.review.arguments === undefined
+                ? {}
+                : {
+                    arguments: this.ports.sanitizeText(input.review.arguments).slice(0, 4096),
+                  }),
+              outsideWorkspace: input.review.outsideWorkspace,
+            },
+          }
+        : {}),
       scopeHash: scopeHash.length >= 8 ? scopeHash : scopeHash.padEnd(8, '_'),
       createdAt: now.toISOString(),
       expiresAt: expires.toISOString(),
@@ -3806,6 +3831,7 @@ export class FutrynClient {
       reason: string;
       riskLevel?: PermissionPromptRequest['riskLevel'];
       commandSandbox?: PermissionPromptRequest['commandSandbox'];
+      review?: PermissionPromptRequest['review'];
       scopeKey?: string;
       diffPreview?: string;
       kind?: PermissionKind;
@@ -4025,6 +4051,7 @@ export class FutrynClient {
         action: `Trust repository ${pending.scope} settings`,
         target: pending.path,
         reason: `Repository settings are untrusted until you approve them. This file would: ${grants}`.slice(0, 400),
+        review: {arguments: pending.grants.join('\n')},
         riskLevel: 'high',
         scopeKey: `settings:${pending.hash}`,
         decisions: ['session', 'always'],

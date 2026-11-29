@@ -142,12 +142,12 @@ test('Ctrl+C while a turn runs interrupts it (no exit); Esc does the same', asyn
     await key(view, 'go');
     await key(view, '\r');
     await settle();
-    expect(view.lastFrame()).toContain('esc to interrupt');
+    expect(view.lastFrame()).toContain('Esc to interrupt');
     await key(view, '\x03');
     await settle();
-    expect(view.lastFrame()).not.toContain('esc to interrupt');
+    expect(view.lastFrame()).not.toContain('Esc to interrupt');
     expect(view.lastFrame()).toContain('Interrupted');
-    expect(view.lastFrame()).not.toContain('Press Ctrl-C again');
+    expect(view.lastFrame()).not.toContain('Ctrl+C again to exit');
     expect(f.client.toolsEnabled()).toBe(true);
   } finally {
     release();
@@ -157,7 +157,7 @@ test('Ctrl+C while a turn runs interrupts it (no exit); Esc does the same', asyn
 test('Ctrl+D on an empty prompt hints, then exits on the second press', async () => {
   const {f, view} = await readyApp();
   await key(view, '\x04');
-  expect(view.lastFrame()).toContain('Press Ctrl-D again to exit');
+  expect(view.lastFrame()).toContain('Ctrl+D again to exit');
   expect(f.client.toolsEnabled()).toBe(true);
   await key(view, '\x04');
   expect(f.client.toolsEnabled()).toBe(false);

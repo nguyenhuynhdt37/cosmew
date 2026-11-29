@@ -250,7 +250,7 @@ test.skipIf(process.platform === 'win32')(
       expect(JSON.stringify(updated)).toContain('TASK01_PTY_V2');
       expect(JSON.stringify(updated)).not.toContain('TASK01_PTY_V1');
       terminal.write('\x03');
-      await wait(() => screen.text().includes('Press Ctrl-C again to exit'));
+      await wait(() => screen.text().includes('Ctrl+C again to exit'));
       expect(child.exitCode).toBeNull();
       terminal.write('\x03');
       expect(await Promise.race([child.exited, Bun.sleep(4000).then(() => -1)])).toBe(0);

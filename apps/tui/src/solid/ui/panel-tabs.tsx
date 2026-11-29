@@ -10,6 +10,8 @@ export interface PanelTabsProps {
   selected: string;
   onSelect?: (tab: string) => void;
   isActive?: boolean;
+  compact?: boolean;
+  labels?: Readonly<Record<string, string>>;
 }
 export function PanelTabs(props: PanelTabsProps) {
   const ui = useUiTheme();
@@ -33,7 +35,13 @@ export function PanelTabs(props: PanelTabsProps) {
               bold={tab === props.selected}
               inverse={tab === props.selected}
               color={tab === props.selected ? ui.color('rule') : undefined}
-            >{` ${safeText(tab)} `}</Text>
+            >
+              {props.compact
+                ? tab === props.selected
+                  ? `[${safeText(props.labels?.[tab] ?? tab)}]`
+                  : safeText(props.labels?.[tab] ?? tab)
+                : ` ${safeText(tab)} `}
+            </Text>
           </Box>
         )}
       </For>

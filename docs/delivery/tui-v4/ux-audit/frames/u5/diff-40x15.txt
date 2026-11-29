@@ -1,0 +1,15 @@
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ /diff
+  ⎿  Resize your terminal to at least
+     110
+
+                   ◐ default · /effort
+────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts
+  ⏸ manual mode on         Ctx ~0/100k

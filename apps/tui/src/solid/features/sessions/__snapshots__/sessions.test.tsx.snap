@@ -4,21 +4,20 @@ exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 40 colu
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
   ╭──────────────────────────────────╮
-  │ ⌕ Search…                        │
+  │ ⌕ Filter sessions…               │
   ╰──────────────────────────────────╯
     fixture
   ❯ Rendering fixes  sample-model · I…
 
-  Ctrl+N to start a new session · ↑/↓
-  to navigate · Enter to resume · Esc
-  to close"
+  Enter resume · Esc close
+  ↑/↓ move · Ctrl+N new session"
 `;
 
 exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
   ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search…                                                                │
+  │ ⌕ Filter sessions…                                                       │
   ╰──────────────────────────────────────────────────────────────────────────╯
     fixture
   ❯ Rendering fixes  sample-model · Inspect rendering and layout
@@ -31,7 +30,7 @@ exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 120 col
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search…                                                                                                        │
+  │ ⌕ Filter sessions…                                                                                               │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     fixture
   ❯ Rendering fixes  sample-model · Inspect rendering and layout

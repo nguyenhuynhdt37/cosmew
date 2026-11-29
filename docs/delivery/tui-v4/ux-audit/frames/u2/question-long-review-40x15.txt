@@ -1,0 +1,15 @@
+
+ Question 1/2 · Check ty…    [1] 2 Send
+ Which parser checks should run? Review
+ each description before selecting.
+ +64 more lines · PgUp/PgDn
+ ❯ 1. [ ] Parser check 1
+   2. [ ] Parser check 2
+   3. [ ] Parser check 3
+   4. [ ] Parser check 4
+   5. [ ] Parser check 5
+   6. [ ] Parser check 6
+   7. Type something.
+   Next
+   8. Chat about this
+ Enter select · ←/→ tabs · Esc cancel

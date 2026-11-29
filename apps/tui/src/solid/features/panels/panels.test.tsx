@@ -159,7 +159,7 @@ test('rewind uses durable checkpoints and requires a scope confirmation', async 
     {client: fixture.client, width: 80, rows: 24},
   );
   try {
-    expect(view.frame()).toContain('❯ (current)');
+    expect(view.frame()).toContain('❯ Current state');
     await view.press('\x1b[A');
     await view.press('\r');
     expect(calls).toEqual([]);

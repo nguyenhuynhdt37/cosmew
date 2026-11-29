@@ -1,0 +1,15 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+  Restore the code and/or conversation
+   to the point before…
+    Review the parser limit
+      src/parser.ts +1 -1
+  ❯ Current state
+  Enter review restore options · Esc
+  cancel

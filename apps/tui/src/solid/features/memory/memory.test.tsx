@@ -42,7 +42,7 @@ test('memory lists stale metadata, reads and shows denied delete honestly', asyn
   });
   const view = await renderSolid(() => <MemoryDialog />, {client: fixture.client, width: 100, rows: 40});
   try {
-    expect(view.frame()).toContain('lâu không dùng');
+    expect(view.frame()).toContain('unused');
     await view.press('layout');
     await view.press('\r');
     await view.press('\r');

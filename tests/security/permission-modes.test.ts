@@ -472,7 +472,8 @@ describe('sandbox.excludedCommands', () => {
     const asked = await c.attempt('exec_command', exec('git status'), 'once');
     expect(asked.outcome).toBe('prompt');
     expect(asked.prompt?.reason).toContain('sandbox.excludedCommands');
-    expect(asked.prompt).toMatchObject({commandSandbox: 'excluded', riskLevel: 'high', alwaysRule: 'Bash(git status)'});
+    expect(asked.prompt).toMatchObject({commandSandbox: 'excluded', riskLevel: 'high', decisions: ['once', 'session']});
+    expect(asked.prompt?.alwaysRule).toBeUndefined();
     expect(c.launches.at(-1)!.sandbox).toMatchObject({unsandboxed: true, mode: 'danger-full-access'});
     // Denied: nothing runs.
     const before = c.ran.length;
@@ -525,6 +526,7 @@ describe('dangerouslyDisableSandbox', () => {
     expect(asked.prompt).toMatchObject({commandSandbox: 'escape', riskLevel: 'high'});
     // No `always`: an escape is never saved as a rule.
     expect(asked.prompt?.decisions).toEqual(['once', 'session']);
+    expect(asked.prompt?.alwaysRule).toBeUndefined();
     expect(c.launches.at(-1)!.sandbox).toMatchObject({unsandboxed: true, mode: 'danger-full-access'});
     // The same command without the flag is an ordinary sandboxed command.
     expect((await c.attempt('exec_command', exec('touch x'))).outcome).toBe('ran');

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {callClient} from '../../hooks/client-call';
-import {createMemo, createSignal, For, Match, Switch} from 'solid-js';
+import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {TextLine} from '../../ui';
 import {PickerDialog, useDialogSize, useDialogRefresh, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
@@ -39,14 +39,25 @@ export function AgentsDialog(props: DialogProps) {
     <Switch
       fallback={
         <PickerDialog
-          title="Agents · types & children"
+          title="Agents"
           width={size.width}
           visibleRows={size.visibleRows}
           message={task.message()}
           items={[
-            {id: '__refresh', label: 'Refresh'},
-            ...report().types.map(t => ({id: `type:${t.name}`, label: typeRow(t)})),
-            ...children().map(c => ({id: c.id, label: childRow(c, false)})),
+            {id: '__refresh', label: 'Refresh', group: 'Actions'},
+            ...report().types.map(t => ({
+              id: `type:${t.name}`,
+              label: t.name,
+              description: `${t.source === 'builtin' ? 'Built-in' : t.source} · ${t.description}`,
+              keywords: typeRow(t),
+              group: 'Types',
+            })),
+            ...children().map(c => ({
+              id: c.id,
+              label: `${c.status} · ${c.description}`,
+              description: `${c.agentType} · ${c.id.slice(0, 8)}`,
+              group: 'Child runs',
+            })),
           ]}
           onSelect={item => {
             if (item.id === '__refresh') refresh();
@@ -56,6 +67,10 @@ export function AgentsDialog(props: DialogProps) {
             } else setSelected(item.id);
           }}
         >
+          <Show when={!children().length}>
+            <TextLine>No child agents in this session.</TextLine>
+            <TextLine>Ask Cosmew to delegate a task.</TextLine>
+          </Show>
           <For each={[...report().errors, ...report().warnings]}>{d => <TextLine>{d.code}</TextLine>}</For>
         </PickerDialog>
       }
@@ -88,7 +103,7 @@ export function AgentsDialog(props: DialogProps) {
           <PickerDialog
             title={`Agent · ${c().id}`}
             width={size.width}
-            visibleRows={size.visibleRows}
+            visibleRows={3}
             message={task.message()}
             items={[
               {id: 'transcript', label: 'View transcript'},

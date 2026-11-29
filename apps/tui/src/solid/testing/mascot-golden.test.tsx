@@ -36,7 +36,7 @@ for (const width of [24, 80]) {
       const path = join(import.meta.dir, 'golden-solid', name);
       if (process.env.UPDATE_GOLDEN === '1') writeFileSync(path, actual);
       const rows = actual.trimEnd().split('\n');
-      expect(rows).toHaveLength(width === 80 ? 4 : 3);
+      expect(rows).toHaveLength(width === 80 || screen === 'welcome' ? 4 : 3);
       expect(rows.every(row => Bun.stringWidth(row) <= width)).toBe(true);
       expect(actual).toBe(readGolden(path));
     });

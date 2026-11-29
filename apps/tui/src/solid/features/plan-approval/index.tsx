@@ -1,12 +1,21 @@
 /** @jsxImportSource @opentui/solid */
 import {callClient} from '../../hooks/client-call';
 import {createMemo, createSignal, mergeProps} from 'solid-js';
-import {Box, Text} from '../../ui';
 import {useClientState} from '../../contexts/client';
 import {useKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {Markdown, Panel, Rule, TextLine, safeText, useUiTheme} from '../../ui';
+import {
+  DialogBody,
+  DialogFrame,
+  KeyHint,
+  Markdown,
+  TextLine,
+  safeText,
+  truncateText,
+  useDialogRows,
+  useUiTheme,
+} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
 
@@ -30,13 +39,14 @@ export function PlanApprovalDialog(
   const size = useDialogSize(props);
   const {color} = useTheme();
   const ui = useUiTheme();
+  const rows = useDialogRows();
+  const compact = () => (rows() ?? 24) < 18 || size.width < 48;
   const proposal = createMemo(() => {
     state.revision();
     return client.pendingPlanApproval();
   });
   const [cursor, setCursor] = createSignal(0);
   const [feedback, setFeedback] = createSignal('');
-  const [offset, setOffset] = createSignal(0);
   const submit = (choice = cursor(), approveWithFeedback = false) => {
     const current = proposal();
     if (!current || task.busy()) return;
@@ -100,14 +110,6 @@ export function PlanApprovalDialog(
         else submit(0);
       },
     },
-    Select: {
-      'select:pageDown': () => {
-        setOffset(n => Math.min(Math.max(0, (proposal()?.plan.split('\n').length ?? 1) - 1), n + size.visibleRows));
-      },
-      'select:pageUp': () => {
-        setOffset(n => Math.max(0, n - size.visibleRows));
-      },
-    },
   });
   useKeybindings(
     {},
@@ -135,60 +137,54 @@ export function PlanApprovalDialog(
       },
     },
   );
-  const muted = color('foregroundMuted');
   return (
-    <Panel width={size.width} padding={1}>
-      <Rule width={size.width - 2} glyph="─" color={ui.color('selected')} />
-      <Text bold color={ui.color('rule')}>
-        Ready to code?
-      </Text>
-      <TextLine>Here is Cosmew's plan:</TextLine>
-      <Rule width={size.width - 2} glyph="╌" color={ui.color('planDivider')} />
-      <Box
-        onMouseScroll={event => {
-          const scroll = event.scroll;
-          if (!task.busy() && scroll)
-            setOffset(n =>
-              Math.max(
-                0,
-                Math.min(
-                  Math.max(0, (proposal()?.plan.split('\n').length ?? 1) - 1),
-                  n + (scroll.direction === 'up' ? -1 : 1),
-                ),
-              ),
-            );
-        }}
-        flexDirection="column"
-        maxHeight={size.visibleRows}
-        overflow="hidden"
-      >
-        <Markdown
-          text={proposal()?.plan.split('\n').slice(offset()).join('\n') ?? 'No plan waiting.'}
-          width={size.width - 2}
-        />
-      </Box>
-      <Rule width={size.width - 2} glyph="─" color={ui.color('selected')} />
-      <TextLine>Would you like to proceed?</TextLine>
-      <OptionList
-        width={size.width - 2}
-        cursor={cursor()}
-        onCursorChange={setCursor}
-        isActive={!task.busy()}
-        items={[
-          {id: 'acceptEdits', label: 'Yes, and accept edits automatically'},
-          {id: 'manual', label: 'Yes, manually approve edits'},
-          {id: 'feedback', label: 'Tell Cosmew what to change'},
-        ]}
-      />
-      {cursor() === 2 ? <TextLine>{`Feedback: ${feedback()}▏`}</TextLine> : null}
-      {cursor() === 2 ? (
-        <TextLine color={muted}>Enter to request changes · Shift+Tab to approve with feedback</TextLine>
-      ) : null}
-      {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-      <TextLine color={muted}>
-        {`ctrl+g to edit in ${props.editorLabel} · ${proposal()?.path ?? 'Plan artifact unavailable in this host'}`}
-      </TextLine>
-      <TextLine color={muted}>Enter to select · PgUp/PgDn plan · Esc to cancel</TextLine>
-    </Panel>
+    <DialogFrame
+      width={size.width}
+      header={{title: 'Ready to code?'}}
+      accent={ui.color('rule')}
+      ruleGlyph="▔"
+      subject={<TextLine bold>Review Cosmew's plan</TextLine>}
+      body={
+        <DialogBody maxRows={Math.max(2, size.visibleRows + 2)} active={!task.busy()}>
+          <Markdown text={proposal()?.plan ?? 'No plan waiting.'} width={size.width - 2} />
+        </DialogBody>
+      }
+      options={
+        <>
+          <OptionList
+            width={size.width - 2}
+            cursor={cursor()}
+            onCursorChange={setCursor}
+            isActive={!task.busy()}
+            singleLine={compact()}
+            items={[
+              {id: 'acceptEdits', label: compact() ? 'Yes, auto-accept edits' : 'Yes, and accept edits automatically'},
+              {id: 'manual', label: 'Yes, manually approve edits'},
+              {id: 'feedback', label: 'Tell Cosmew what to change'},
+            ]}
+          />
+          {cursor() === 2 ? <TextLine wrap="truncate-end">{`Feedback: ${feedback()}▏`}</TextLine> : null}
+          {task.message() ? (
+            <TextLine color={color('warning')} wrap="truncate-end">
+              {task.message()}
+            </TextLine>
+          ) : null}
+        </>
+      }
+      footer={
+        <>
+          {cursor() === 2 ? (
+            <KeyHint keys="Enter" label="request changes · Esc cancel" essential />
+          ) : (
+            <KeyHint keys="Enter" label="to select · Esc to cancel" essential />
+          )}
+          {cursor() === 2 ? <KeyHint keys="Shift+Tab" label="approve with feedback" /> : null}
+          <KeyHint
+            keys="ctrl+g"
+            label={`to edit in ${props.editorLabel}${compact() ? '' : ` · ${truncateText(safeText(proposal()?.path ?? 'Plan artifact unavailable in this host'), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle')}`}`}
+          />
+        </>
+      }
+    />
   );
 }

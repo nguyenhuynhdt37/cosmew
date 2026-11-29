@@ -47,10 +47,11 @@ export interface KeyHintSpec {
   essential?: boolean;
 }
 
-/** From top to bottom: header, body, options, footer. Body and options share the row budget. */
+/** The body takes the rows left after the subject, choices and essential keys. */
 export interface DialogFrameSpec<Content> {
   header: SectionHeaderSpec;
+  subject?: Content;
   body?: Content;
   options?: Content;
-  footer: readonly KeyHintSpec[];
+  footer?: Content;
 }

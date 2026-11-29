@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Files · 3 matches
+  ❯ src/parser.ts
+    src/parser.test.ts
+    src/parser-options.ts
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Review @src/par
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter insert · tab complete · ↑/↓ select · esc dismiss
+  ⏸ manual mode on · sample-model · ◐ default · Ctx [----------] ~0/100k (0%) · /effort

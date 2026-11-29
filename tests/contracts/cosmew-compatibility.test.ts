@@ -45,7 +45,7 @@ test('CosmewError and legacy error names are the same constructor', () => {
 });
 
 test('headless contract version is 1.68', () => {
-  expect(CONTRACT_VERSION).toBe('1.72');
+  expect(CONTRACT_VERSION).toBe('1.73');
 });
 
 test('project permission settings prefer Cosmew root and fall back to legacy roots', () => {

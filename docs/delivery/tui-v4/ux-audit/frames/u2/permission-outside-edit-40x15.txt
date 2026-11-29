@@ -1,0 +1,15 @@
+
+────────────────────────────────────────
+ Edit file
+ Outside working directories
+ /external/very-long…/parser-options.ts
+  1 -old limit
+  1 +new limit
+ /external/very-long-directory/shared/p
+ arser-options.ts
+ +2 more lines · PgUp/PgDn
+ ❯ 1. Yes
+   2. Yes, auto-approve edits (session)
+   3. Yes, for this session
+   4. No
+ Esc to cancel · Tab to amend

@@ -28,7 +28,7 @@ const cases = [
     input: {cmd: 'echo fixture', dangerouslyDisableSandbox: true, justification: 'Fixture needs host access'},
     focus: '❯ 3. No',
   },
-  {name: 'excluded', enabled: true, excludedCommands: ['echo'], input: {cmd: 'echo fixture'}, focus: '❯ 4. No'},
+  {name: 'excluded', enabled: true, excludedCommands: ['echo'], input: {cmd: 'echo fixture'}, focus: '❯ 3. No'},
 ] as const;
 
 for (const width of [80, 36]) {
@@ -91,14 +91,15 @@ for (const width of [80, 36]) {
         const frame = await waitForFrame(current, frame => frame.includes('Bash command'));
         const warning = scenario.name === 'escape' || scenario.name === 'excluded';
         expect(frame.includes('NO SANDBOX')).toBe(warning);
-        expect(frame.replace(/\s+/g, ' ').includes('full user permissions')).toBe(warning);
+        expect(frame.replace(/\s+/g, ' ').toLowerCase().includes('full user permissions')).toBe(warning);
         expect(frame).toContain(scenario.focus);
         if (scenario.name === 'external cwd') {
           const cwd = basename(dirname(root));
-          expect(frame.replace(/\s/g, '')).toContain(`${cwd}(outsidetheworkingdirectories)`);
+          expect(frame).toContain('Outside working directories');
+          expect(frame.split('\n').find(line => line.includes('Cwd:'))).toContain(cwd);
           expect(frame).not.toContain('save this rule');
         }
-        const sandboxHint = width === 36 ? 'sandbox off · /sandbox to enable' : 'sandbox off · /sandbox to turn it on';
+        const sandboxHint = 'Sandbox off · /sandbox to enable';
         expect(frame.includes(sandboxHint)).toBe(scenario.name === 'disabled');
         expect(launches).toEqual([]);
         await ink.handleKey(scenario.name === 'sandboxed' || scenario.name === 'external cwd' ? 'Escape' : 'Enter');

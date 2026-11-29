@@ -4,16 +4,13 @@
 
 ────────────────────────────────────
  Bash command
-
-   bun test
-   Run tests
-
- Do you want to proceed?
+ Sandbox off · /sandbox to enable
+ bun test
+ Cwd: /fixture
+ Run tests
  ❯ 1. Yes
    2. Yes, and don’t ask again for
       this scope during this
       session
    3. No
-
  Esc to cancel · Tab to amend
- sandbox off · /sandbox to enable

@@ -1,21 +1,49 @@
 /** @jsxImportSource @opentui/solid */
-import {For, Match, Show, Switch} from 'solid-js';
+import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
 import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
 import {textWidth} from '../../../input/text';
-import {contextCells, contextLeft, footerSuffix, formatTokens, modeLine, modeParts, shortcutWidths} from '../status';
+import {
+  contextCells,
+  contextLeft,
+  footerSuffix,
+  formatTokens,
+  modeLine,
+  modeParts,
+  shortcutWidths,
+} from '../status/logic';
+import {money} from '../usage/logic';
 import {useTheme} from '../../contexts/theme';
-import {Box, Text, TextLine, useUiTheme} from '../../ui';
+import {
+  Box,
+  DialogFrame,
+  KeyHint,
+  safeText,
+  stringCells,
+  Text,
+  TextLine,
+  truncateText,
+  useUiTheme,
+  wrapText,
+} from '../../ui';
+import {NoticeLine} from '../../ui/notices';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {createKeybindings} from '../../contexts/keymap';
 
 export {contextCells, contextLeft, footerSuffix, formatTokens, modeLine, modeParts, shortcutWidths};
 
 export interface ComposerFooterProps {
   mode: PermissionMode;
-  /** `!` shell prompt: the footer says so instead of showing the permission mode. */
   bash?: boolean;
   busy?: boolean;
+  interruptKey?: string;
+  model?: string;
+  effort?: string;
+  costUSD?: number | null;
+  showHelp?: boolean;
   agents?: number;
   shells?: number;
   message?: string;
+  exitKey?: string;
   remaining?: number | null;
   context?: {usedTokens: number; modelLimitTokens: number | null};
   transcriptHint?: string;
@@ -23,97 +51,183 @@ export interface ComposerFooterProps {
   width: number;
 }
 
+const statusOrder = [
+  'mode',
+  'model',
+  'effort',
+  'context',
+  'cost',
+  'interrupt',
+  'shell',
+  'effortCommand',
+  'help',
+  'tasks',
+  'transcript',
+  'cycleMode',
+] as const;
+type StatusField = (typeof statusOrder)[number];
+const compactModes: Record<PermissionMode, string> = {
+  default: 'Manual',
+  acceptEdits: 'Accept edits',
+  plan: 'Plan',
+  bypassPermissions: 'Bypass',
+};
+
 export function ComposerFooter(props: ComposerFooterProps) {
   const ui = useUiTheme();
   const theme = useTheme();
+  const inset = () => (props.busy && props.width <= 40 ? 0 : 2);
   const contentWidth = () => Math.max(1, props.width - 2);
-  const widths = () => shortcutWidths(contentWidth());
-  const modeInfo = () => modeParts(props.mode);
+  const mode = createMemo(() => props.mode);
+  const model = createMemo(() => props.model);
+  const effort = createMemo(() => props.effort);
+  const cost = createMemo(() => props.costUSD);
+  const usedTokens = createMemo(() => props.context?.usedTokens);
+  const modelLimit = createMemo(() => props.context?.modelLimitTokens);
+  const agents = createMemo(() => props.agents);
+  const shells = createMemo(() => props.shells);
+  const modeInfo = () => modeParts(mode());
   const labelColor = () =>
-    props.mode === 'bypassPermissions'
+    mode() === 'bypassPermissions'
       ? ui.color('bypass')
-      : props.mode === 'plan'
+      : mode() === 'plan'
         ? ui.color('planMode')
-        : props.mode === 'acceptEdits'
+        : mode() === 'acceptEdits'
           ? theme.color('warning')
           : ui.color('dim');
-  const details = () => {
-    const suffix = footerSuffix({busy: props.busy, agents: props.agents, shells: props.shells});
-    if (props.transcriptHint) suffix.push(props.transcriptHint);
-    return modeInfo().hint + suffix.map(part => ` · ${part}`).join('');
-  };
-  const meterState = () => {
-    const ctx = props.context;
-    const modelLimit = ctx?.modelLimitTokens;
-    const percent = ctx && modelLimit ? (ctx.usedTokens / modelLimit) * 100 : null;
-    const ratio = ctx ? `~${formatTokens(ctx.usedTokens)}/${formatTokens(modelLimit)}` : '';
-    const fullMeter =
-      percent == null ? `Context ${ratio}` : `Context [${contextCells(percent)}] ${ratio} · ${Math.round(percent)}%`;
-    const available = contentWidth() - 3 - textWidth(modeInfo().label + details());
-    const meter = [fullMeter, `Ctx ${ratio}`, ratio].find(text => textWidth(text) <= available) ?? ratio;
-    const stacked = !!ctx && textWidth(modeInfo().label + ratio) > contentWidth() - 3;
-    const meterColor =
-      percent != null && percent >= 100
-        ? theme.color('error')
-        : percent != null && percent >= CONTEXT_COMPACTION_FRACTION * 100
-          ? theme.color('warning')
-          : ui.color('dim');
-    return {meter, stacked, meterColor};
-  };
+  const parts = createMemo(() => {
+    const text = (value: string) => safeText(value).replace(/\s+/g, ' ').trim();
+    const segments = new Map<StatusField, {label: string; color?: string; key?: string}>();
+    let room = Math.max(1, props.width - inset());
+    const add = (field: StatusField, choices: string[], color?: string, key?: string) => {
+      const separator = segments.size ? 3 : 0;
+      const label = choices.find(choice => choice && textWidth(key ? `${key} ${choice}` : choice) <= room - separator);
+      if (!label) return;
+      segments.set(field, {label, color, key});
+      room -= separator + textWidth(key ? `${key} ${label}` : label);
+    };
+
+    const modeLabel = modeInfo().label;
+    if (props.busy && props.width < 56) add('mode', [compactModes[mode()]], labelColor());
+    else
+      add(
+        'mode',
+        [props.width > 24 && props.width <= 40 ? modeLabel.replace(/^\S+ /, '') : modeLabel, compactModes[mode()]],
+        labelColor(),
+      );
+
+    if (props.busy) {
+      const key = text(props.interruptKey ?? 'Esc').split('/')[0]!;
+      if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
+      if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
+    }
+    const modelId = model();
+    if (modelId && room >= 7) {
+      const width = Math.max(10, Math.floor(contentWidth() / 2));
+      // Leave room for help in the idle composer if both labels can be identified.
+      const helpWidth = props.showHelp && !props.busy ? textWidth(' · ? help') : 0;
+      const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
+      add('model', [truncateText(text(modelId), Math.min(width, modelRoom))]);
+    }
+    if (props.bash) add('shell', ['for shell mode', 'shell'], ui.color('bashMode'), '!');
+    if (props.transcriptHint) add('transcript', [text(props.transcriptHint)]);
+    const taskHints = footerSuffix({agents: agents(), shells: shells()});
+    if (taskHints.length) add('tasks', [taskHints.join(' · '), taskHints.at(-1)!]);
+    if (props.showHelp && !props.busy) add('help', ['help'], undefined, '?');
+
+    const effortLabel = effort();
+    if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
+    const costUSD = cost();
+    if (costUSD != null && Number.isFinite(costUSD) && costUSD >= 0) add('cost', [money(costUSD)]);
+    const used = usedTokens();
+    if (used != null) {
+      const limit = modelLimit();
+      const percent = limit ? (used / limit) * 100 : null;
+      const ratio = `~${formatTokens(used)}/${formatTokens(limit)}`;
+      const meterColor =
+        percent != null && percent >= 100
+          ? theme.color('error')
+          : percent != null && percent >= CONTEXT_COMPACTION_FRACTION * 100
+            ? theme.color('warning')
+            : ui.color('dim');
+      add(
+        'context',
+        [
+          percent == null ? `Ctx ${ratio}` : `Ctx [${contextCells(percent)}] ${ratio} (${Math.round(percent)}%)`,
+          `Ctx ${ratio}`,
+          ratio,
+        ],
+        meterColor,
+      );
+    }
+    if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
+    if (props.width >= 80 && modeInfo().hint)
+      add('cycleMode', [
+        modeInfo()
+          .hint.trim()
+          .replace(/^\(|\)$/g, ''),
+      ]);
+    return statusOrder.flatMap(field => segments.get(field) ?? []);
+  });
+
+  const statusLine = () => (
+    <Box width={props.width} paddingLeft={inset()} flexShrink={0}>
+      <Text color={ui.color('dim')} minWidth={0} wrap="truncate-end">
+        <For each={parts()}>
+          {(part, index) => (
+            <Text>
+              {index() ? ' · ' : ''}
+              {part.key ? <KeyHint keys={part.key} label={part.label} /> : <Text color={part.color}>{part.label}</Text>}
+            </Text>
+          )}
+        </For>
+      </Text>
+    </Box>
+  );
 
   return (
-    <Switch
-      fallback={
-        <Box
-          paddingLeft={2}
-          paddingRight={props.context ? 2 : 0}
-          width={props.width}
-          flexDirection={meterState().stacked ? 'column' : 'row'}
-        >
-          <Box flexGrow={1} minWidth={0}>
-            <Text wrap="truncate-end" flexGrow={1} minWidth={0}>
-              <Text color={labelColor()}>{modeInfo().label}</Text>
-              <Text color={ui.color('dim')}>{details()}</Text>
-            </Text>
-          </Box>
-          <Show when={props.context}>
-            <Box
-              paddingLeft={meterState().stacked ? 0 : 1}
-              flexShrink={0}
-              width={Math.min(contentWidth(), textWidth(meterState().meter)) + (meterState().stacked ? 0 : 1)}
-              alignSelf={meterState().stacked ? 'flex-end' : undefined}
-            >
-              <Text color={meterState().meterColor} wrap="truncate-end">
-                {meterState().meter}
-              </Text>
-            </Box>
-          </Show>
-        </Box>
-      }
-    >
-      <Match when={props.shortcuts}>
-        {columns => (
-          <Box width={props.width} paddingLeft={2}>
-            <For each={columns()}>
-              {(column, index) => (
-                <Box width={widths()[index()] ?? 0} flexDirection="column" minWidth={0}>
-                  <For each={column}>
-                    {label => (
-                      <Text color={ui.color('dim')} wrap="wrap">
-                        {label}
-                      </Text>
-                    )}
-                  </For>
-                </Box>
-              )}
-            </For>
+    <Switch fallback={statusLine()}>
+      <Match when={props.exitKey}>
+        {key => (
+          <Box paddingLeft={props.width >= 20 ? 2 : 0} width={props.width} flexShrink={0}>
+            <KeyHint
+              keys={props.width < 24 ? `Press ${key().replace('+', '-')}` : key()}
+              label={props.width < 24 ? 'again' : 'again to exit'}
+              essential
+            />
           </Box>
         )}
       </Match>
+      <Match when={props.shortcuts}>
+        {columns =>
+          props.width >= 96 ? (
+            <Box width={props.width} paddingLeft={2}>
+              <For each={columns()}>
+                {(column, index) => (
+                  <Box width={shortcutWidths(contentWidth())[index()]} flexDirection="column" minWidth={0}>
+                    <For each={column}>
+                      {label => (
+                        <Text color={ui.color('dim')} wrap="wrap">
+                          {label}
+                        </Text>
+                      )}
+                    </For>
+                  </Box>
+                )}
+              </For>
+            </Box>
+          ) : (
+            <ShortcutList columns={columns()} width={props.width} />
+          )
+        }
+      </Match>
       <Match when={props.message}>
         {message => (
-          <Box paddingLeft={2} width={props.width}>
-            <TextLine width={contentWidth()}>{message()}</TextLine>
+          <Box flexDirection="column" width={props.width}>
+            <Box paddingLeft={2} width={props.width}>
+              <NoticeLine width={contentWidth()} text={message()} />
+            </Box>
+            <Show when={props.busy}>{statusLine()}</Show>
           </Box>
         )}
       </Match>
@@ -122,14 +236,98 @@ export function ComposerFooter(props: ComposerFooterProps) {
           <Text color={ui.color('dim')}>{`Context left until auto-compact: ${props.remaining}%`}</Text>
         </Box>
       </Match>
-      <Match when={props.bash}>
-        <Box paddingLeft={2} width={props.width}>
-          <TextLine width={contentWidth()} color={ui.color('bashMode')}>
-            ! for shell mode
-          </TextLine>
-        </Box>
-      </Match>
     </Switch>
+  );
+}
+
+function ShortcutList(props: {columns: readonly (readonly string[])[]; width: number}) {
+  const terminal = useTerminalSize();
+  const [offset, setOffset] = createSignal(0);
+  const width = () => Math.max(1, props.width - 4);
+  const rows = createMemo(() => {
+    if (width() >= 76) {
+      const sizes = shortcutWidths(width());
+      return Array.from({length: Math.max(...props.columns.map(column => column.length))}, (_, row) =>
+        props.columns
+          .map((column, at) => {
+            const text = column[row] ?? '';
+            return text + ' '.repeat(Math.max(2, sizes[at]! - stringCells(text)));
+          })
+          .join('')
+          .trimEnd(),
+      );
+    }
+    const compact = props.columns
+      .flat()
+      .map(line =>
+        line
+          .replace(' for shell mode', ' shell')
+          .replace(' for commands', ' commands')
+          .replace(' for file paths', ' files')
+          .replace(' to clear input', ' clear / rewind')
+          .replace(' to see full transcript', ' transcript')
+          .replace(' to cycle modes', ' mode')
+          .replace(' to change effort', ' effort')
+          .replace(' to toggle tasks', ' tasks')
+          .replace(' to switch model', ' model')
+          .replace(' to stash prompt', ' stash')
+          .replace(' to edit in $EDITOR', ' edit')
+          .replace('backslash (\\) then enter for newline', '\\ Enter newline')
+          .replace(' to ', ' '),
+      );
+    const result: string[] = [];
+    const columnWidth = Math.floor((width() - 2) / 2);
+    const short = compact.filter(line => stringCells(line) <= columnWidth);
+    for (let at = 0; at < short.length; at += 2) {
+      const left = short[at]!;
+      result.push(short[at + 1] ? left + ' '.repeat(columnWidth + 2 - stringCells(left)) + short[at + 1] : left);
+    }
+    for (const line of compact) if (stringCells(line) > columnWidth) result.push(...wrapText(line, width()));
+    return result;
+  });
+  const available = () => Math.max(2, terminal().rows - 7);
+  const clipped = () => rows().length > available();
+  const limit = () => available() - Number(clipped());
+  const max = () => Math.max(0, rows().length - limit());
+  const first = () => Math.min(offset(), max());
+  const scroll = (delta: number) => void setOffset(Math.max(0, Math.min(max(), first() + delta)));
+  createKeybindings(
+    {},
+    {
+      rawFirst: true,
+      onKey: (_input, key) => {
+        if (!clipped() || key.eventType === 'release' || (!key.pageUp && !key.pageDown)) return;
+        scroll((key.pageUp ? -1 : 1) * limit());
+        return true;
+      },
+    },
+  );
+  const ui = useUiTheme();
+  return (
+    <Box
+      width={props.width}
+      paddingX={1}
+      flexDirection="column"
+      onMouseScroll={event => {
+        if (event.scroll) scroll(event.scroll.direction === 'up' ? -1 : 1);
+      }}
+    >
+      <DialogFrame
+        width={Math.max(1, props.width - 2)}
+        ruleGlyph={false}
+        header={{title: 'Shortcuts · Esc close'}}
+        body={
+          <For each={rows().slice(first(), first() + limit())}>
+            {label => (
+              <Text color={ui.color('dim')} wrap="truncate-end">
+                {label}
+              </Text>
+            )}
+          </For>
+        }
+        footer={clipped() ? <KeyHint keys="PgUp/PgDn" label={`· +${rows().length - limit()} more lines`} /> : undefined}
+      />
+    </Box>
   );
 }
 

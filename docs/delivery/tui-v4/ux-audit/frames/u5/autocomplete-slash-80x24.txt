@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+
+  ❯ /model                            Search and select active model from
+                                      discovered or cached provider catalog
+    /memory                           List, read or delete memories; /memory
+                                      open opens the user memory folder
+────────────────────────────────────────────────────────────────────────────────
+❯ /mo
+────────────────────────────────────────────────────────────────────────────────
+  tab complete · enter run · ↑/↓ select · esc dismiss
+  ⏸ manual mode on                           Context [----------] ~0/100k · 0%

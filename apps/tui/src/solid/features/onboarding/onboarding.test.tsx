@@ -54,7 +54,7 @@ for (const width of [80, 40]) {
     const view = await renderGate(() => <Gate />, {fixture});
     const step = (v: typeof view, title: string, prompt: string) =>
       waitForFrame(v, frame => frame.includes(title) && frame.includes(prompt));
-    const theme = await step(view, "Let's get started.", 'To change this later, run /theme');
+    const theme = await step(view, 'Choose a theme', 'To change this later, run /theme');
     await view.press('\r');
     await step(view, 'Connect', 'Skip for now');
     expect(completed).toEqual(['theme']);

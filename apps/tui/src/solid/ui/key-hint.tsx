@@ -2,11 +2,11 @@
 import {Text} from './primitives';
 import {useTheme} from '../contexts/theme';
 import {safeText} from './text-line';
-export interface KeyHintProps {
-  keys: string;
-  label: string;
-}
+import {textRoles, type KeyHintSpec} from './design';
+export type KeyHintProps = KeyHintSpec;
 export function KeyHint(props: KeyHintProps) {
   const {color} = useTheme();
-  return <Text color={color('foregroundMuted')}>{`${safeText(props.keys)} ${safeText(props.label)}`}</Text>;
+  return (
+    <Text color={color(textRoles.hint.token)}>{[props.keys, props.label].filter(Boolean).map(safeText).join(' ')}</Text>
+  );
 }

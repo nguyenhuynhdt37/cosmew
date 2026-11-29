@@ -6,7 +6,7 @@ import {useOverlay, type OverlayContent} from '../../contexts/overlay';
 import {useClientEvents} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box, Panel, TextLine, KeyHint, ListPicker, safeText, type PickerItem} from '../../ui';
+import {Box, DialogFrame, Panel, TextLine, KeyHint, ListPicker, safeText, type PickerItem} from '../../ui';
 import {PanelTabs, type PanelTabsProps} from '../../ui/panel-tabs';
 import {describeDialogError} from '../../../core/features/picker/errors';
 export {describeDialogError} from '../../../core/features/picker/errors';
@@ -53,22 +53,45 @@ export interface DialogViewProps extends DialogProps {
   message?: string;
   tone?: 'info' | 'accent';
   ruleStyle?: 'panel' | 'dialog';
+  step?: string;
+  footer?: JSX.Element;
 }
 export function Dialog(props: DialogViewProps) {
   const size = useDialogSize(props);
   const theme = useTheme();
-  return (
-    <Panel title={props.title} width={size.width} focused tone={props.tone} ruleStyle={props.ruleStyle}>
+  const content = () => (
+    <>
       {props.children}
       <Show when={props.message}>
         <TextLine color={theme.color('warning')}>{props.message ?? ''}</TextLine>
       </Show>
-    </Panel>
+    </>
+  );
+  return (
+    <Show
+      when={props.step}
+      fallback={
+        <Panel title={props.title} width={size.width} focused tone={props.tone} ruleStyle={props.ruleStyle}>
+          {content()}
+        </Panel>
+      }
+    >
+      {step => (
+        <DialogFrame
+          width={size.width}
+          header={{title: props.title, subtitle: step()}}
+          options={content()}
+          footer={props.footer}
+        />
+      )}
+    </Show>
   );
 }
 export function PickerDialog<T extends PickerItem>(
   props: DialogProps & {
     title: string;
+    step?: string;
+    footer?: JSX.Element;
     hint?: string | false;
     filterable?: boolean;
     showSearch?: boolean;
@@ -87,7 +110,14 @@ export function PickerDialog<T extends PickerItem>(
   const size = useDialogSize(props);
   const router = useOverlay();
   return (
-    <Dialog title={props.title} width={size.width} visibleRows={size.visibleRows} message={props.message}>
+    <Dialog
+      title={props.title}
+      width={size.width}
+      visibleRows={size.visibleRows}
+      message={props.message}
+      step={props.step}
+      footer={props.footer}
+    >
       {props.children}
       <Show when={props.title} keyed>
         {_title => (

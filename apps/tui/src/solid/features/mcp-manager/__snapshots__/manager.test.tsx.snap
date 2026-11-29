@@ -3,52 +3,41 @@
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
-  1 server
-  1 needs sign-in
-  User MCP servers
-
+  1 server · 1 needs sign-in
   ❯ ⚠ remote  HTTP · needs sign-in
     Add server…
     Browse MCP registry…
     Recommended servers…
     Refresh status
-
-  / filter · f refresh status · a add
-  · d registry · r recommended
-  ↑/↓ to navigate · Enter to view ·
-  Esc to close"
+  / filter · f refresh status
+  a add · d registry · r recommended
+  ↑/↓ move · Enter view · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
-  1 server
-  1 needs sign-in
-  User MCP servers
-
+  1 server · 1 needs sign-in
   ❯ ⚠ remote  HTTP · needs sign-in
     Add server…
     Browse MCP registry…
     Recommended servers…
     Refresh status
-
-  / filter · f refresh status · a add · d registry · r recommended
-  ↑/↓ to navigate · Enter to view · Esc to close"
+  / filter · f refresh status
+  a add · d registry · r recommended
+  ↑/↓ move · Enter view · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
-  1 server
-  1 needs sign-in
-  User MCP servers
-
+  1 server · 1 needs sign-in
   ❯ ⚠ remote  HTTP · needs sign-in
     Add server…
     Browse MCP registry…
     Recommended servers…
     Refresh status
-
-  / filter · f refresh status · a add · d registry · r recommended
-  ↑/↓ to navigate · Enter to view · Esc to close"
+  / filter · f refresh status
+  a add · d registry · r recommended
+  ↑/↓ move · Enter view · Esc close"
 `;

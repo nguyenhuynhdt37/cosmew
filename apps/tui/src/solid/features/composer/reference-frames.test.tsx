@@ -52,32 +52,29 @@ async function mount(props: Partial<ComposerOptions> = {}) {
   return {view, fixture};
 }
 
-test('idle frame matches reference 01-ready rows 24-29 (effort row, rules, placeholder, footer)', async () => {
+test('idle frame retains the reference rules with an explicit suggestion and one status row', async () => {
   const {view} = await mount();
   try {
-    const want = await reference('01-ready', 24, 29);
-    const got = tail(view.frame(), 6);
-    // `low` is shorter than `medium` and stays right aligned two cells from the edge.
-    expect(got[0]).toBe(' '.repeat(100 - 2 - '◐ low · /effort'.length) + '◐ low · /effort');
-    expect(got.slice(1, 4)).toEqual([want[1]!, '❯ Explain this codebase', want[3]!]);
-    expect(got[4]).toContain('shift+tab permissions');
-    expect(got[5]).toMatch(/^  ⏸ manual mode on +Context \[----------\] ~0\/100k · 0%$/);
-    expect(want[5]).toBe('  ⏸ manual mode on · ← 1 agent');
+    const want = await reference('01-ready', 25, 27);
+    const got = tail(view.frame(), 5);
+    expect(got.slice(0, 3)).toEqual([want[0]!, '❯ Suggestion · Explain this codebase', want[2]!]);
+    expect(got[3]).toContain('shift+tab permissions');
+    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model · ◐ low · Ctx .*~0\/100k.* · \? help/);
   } finally {
     await view.unmount();
   }
 });
 
-test('footer modes and suffixes: busy adds esc to interrupt, running agents add ← N agent(s)', async () => {
+test('running footer retains the permission mode, interrupt key and background shell hints', async () => {
   const {view, fixture} = await mount({busy: true, backgroundShells: 2});
   try {
     expect(tail(view.frame(), 1)[0]).toMatch(
-      /^  ⏸ manual mode on · esc to interrupt · 2 shells · ↓ to manage +Context \[----------\] ~0\/100k · 0%$/,
+      /^  ⏸ manual mode on · sample-model · ◐ low .*Esc to interrupt · 2 shells · ↓ to manage/,
     );
     fixture.client.setPermissionMode('acceptEdits');
     await view.flush();
     expect(tail(view.frame(), 1)[0]).toMatch(
-      /^  ⏵⏵ accept edits on \(shift\+tab to cycle\) · esc to interrupt · 2 shells · ↓ to manage +(?:Ctx )?~0\/100k$/,
+      /^  ⏵⏵ accept edits on · sample-model · ◐ low .*Esc to interrupt · 2 shells · ↓ to manage/,
     );
   } finally {
     await view.unmount();
@@ -106,18 +103,16 @@ test('? table equals reference 02-shortcuts rows 23-29 cell for cell and replace
   }
 });
 
-test('slash menu equals reference 03b-slash-filter layout: pointer column, 42-cell name column, wrapped description', async () => {
+test('slash menu shows the match count above aligned, single-line results', async () => {
   const {view} = await mount({initialValue: '/'});
   try {
     const lines = view.frame().split('\n');
     const first = lines.findIndex(line => line.startsWith('  ❯ /'));
     expect(first).toBeGreaterThanOrEqual(0);
-    // Same columns as the reference: pointer at 2, name at 4, description at 44, rule right below the menu.
+    expect(lines[first - 1]).toMatch(/Commands.*matches/);
     const row = lines[first]!;
     expect(row.indexOf('/')).toBe(4);
-    const description = row.slice(44).trim();
-    expect(description.length).toBeGreaterThan(0);
-    expect(row.slice(0, 44).trim().split(/\s+/)).toHaveLength(2);
+    expect(row.trim().split(/ +/).length).toBeGreaterThan(2);
     const menu = lines.slice(
       first,
       lines.findIndex((line, i) => i > first && line.startsWith('─')),
@@ -131,7 +126,7 @@ test('slash menu equals reference 03b-slash-filter layout: pointer column, 42-ce
   }
 });
 
-test('@ menu lists files as "+ path" rows under the pointer column, five rows, no description (reference 04-at)', async () => {
+test('@ menu shows the count and five file paths with no change markers', async () => {
   const fixture = createClientFixture({
     listWorkspaceFiles: () => ['a.txt', 'index.ts', '.git/', 'b.md', 'c.md', 'd.md'],
   });
@@ -144,16 +139,10 @@ test('@ menu lists files as "+ path" rows under the pointer column, five rows, n
     const lines = view.frame().split('\n');
     const rule = lines.findIndex(line => line.startsWith('─'));
     const menu = lines.slice(0, rule).filter(Boolean);
-    expect(menu).toEqual(['  ❯ + a.txt', '    + index.ts', '    + .git/', '    + b.md', '    + c.md']);
-    expect((await reference('04-at', 20, 22)).map(line => line.replace(/^ {4}/, '    '))).toEqual(
-      menu
-        .slice(0, 1)
-        .concat(menu.slice(1, 3))
-        .map(line => line.replace('❯ ', '  ')),
-    );
+    expect(menu).toEqual(['  Files · 6 matches', '  ❯ a.txt', '    index.ts', '    .git/', '    b.md', '    c.md']);
     expect(menu.join('\n')).not.toContain('Workspace file');
     await view.press('\u001b[B');
-    expect(view.frame()).toContain('  ❯ + index.ts');
+    expect(view.frame()).toContain('  ❯ index.ts');
   } finally {
     await view.unmount();
   }
@@ -164,8 +153,8 @@ test('multi-line hint, deleted-text hint and ctrl+y restore (reference 07-multil
   try {
     await view.press('\r');
     const before = view.frame().split('\n');
-    const hintRow = before.find(line => line.includes('ctrl+g to edit in'))!;
-    expect(hintRow.trimEnd().length).toBe(100 - 18);
+    const hintRow = before.find(line => line.includes('Multiline · line 2/2'));
+    expect(hintRow).toContain('ctrl+g edit in');
     expect(controller.content).toBe('line one\n');
     expect(controller.confirmExit()).toBe(false);
     await view.flush();
@@ -185,13 +174,12 @@ test('multi-line hint, deleted-text hint and ctrl+y restore (reference 07-multil
   }
 });
 
-test('bash mode: ! prompt, shell footer, no mode text (reference 06-bash-mode)', async () => {
+test('bash mode labels the shell prompt and retains the permission mode', async () => {
   const {view} = await mount({initialValue: '!'});
   try {
-    const got = tail(view.frame(), 6);
-    expect(got[2]).toBe('! Type a shell command');
-    expect(got[5]).toBe('  ! for shell mode');
-    expect(view.frame()).not.toContain('manual mode');
+    const got = tail(view.frame(), 5);
+    expect(got[1]).toBe('! Type a shell command');
+    expect(got[4]).toMatch(/manual mode on.*! for shell mode/);
   } finally {
     await view.unmount();
   }
@@ -200,15 +188,15 @@ test('bash mode: ! prompt, shell footer, no mode text (reference 06-bash-mode)',
 test('# keeps the dispatch prefix but uses the normal prompt and footer (reference 06b-hash)', async () => {
   const {view} = await mount({initialValue: '#'});
   try {
-    const got = tail(view.frame(), 6);
-    expect(got[2]).toBe('❯ #');
-    expect(got[5]).toMatch(/^  ⏸ manual mode on +Context \[----------\] ~0\/100k · 0%$/);
+    const got = tail(view.frame(), 5);
+    expect(got[1]).toBe('❯ #');
+    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model .*~0\/100k/);
   } finally {
     await view.unmount();
   }
 });
 
-test('a running turn shows an empty prompt without the startup example', async () => {
+test('a running turn labels the empty prompt for queued input', async () => {
   const fixture = withEffort();
   fixture.client.createSession();
   const view = await renderSolid(() => <Harness onSubmit={() => {}} busy />, {
@@ -217,7 +205,7 @@ test('a running turn shows an empty prompt without the startup example', async (
     rows: 40,
   });
   try {
-    expect(tail(view.frame(), 5)[1]).toBe('❯');
+    expect(tail(view.frame(), 5)[1]).toBe('❯ Type to queue');
   } finally {
     await view.unmount();
   }
@@ -266,11 +254,10 @@ test('messages typed while a turn runs show as "❯ text" + Queued hint; Up retr
     await view.press('\r');
     expect(controller.queued).toEqual(['also give it a title']);
     const lines = view.frame().split('\n');
-    const at = lines.indexOf('❯ also give it a title');
+    const at = lines.indexOf('  ❯ also give it a title');
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(lines[at + 1]).toBe('  ⎿  Queued · ctrl+x ctrl+s to send now');
-    expect(lines[at - 1]).toBe('');
-    expect(view.frame()).toContain('❯ Press up to edit queued messages');
+    expect(lines[at - 1]).toMatch(/Queued · 1 .*ctrl\+x ctrl\+s send now/);
+    expect(view.frame()).toContain('❯ ↑ edit queued messages');
     await view.press('\u001b[A');
     expect(controller.content).toBe('also give it a title');
     expect(controller.queued).toEqual([]);

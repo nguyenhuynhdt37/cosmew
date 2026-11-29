@@ -16,6 +16,7 @@ import {
   evaluateExec,
   evaluateStdin,
   evaluateWrite,
+  isSensitiveConfigKey,
   matchesExcludedCommand,
 } from '@cosmew/security';
 import {ensureShellParser, shellParsers} from './exec/shell-parse';
@@ -208,7 +209,7 @@ export class ToolOrchestrator {
               : prepared.kind === 'read'
                 ? await this.authorizeRead(call.name, prepared.file, audit, signal, true, !!prepared.revalidate)
                 : prepared.kind === 'web-search'
-                  ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal)
+                  ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal, prepared.query)
                   : prepared.kind === 'web-fetch'
                     ? {gate: null, viaSession: false}
                     : prepared.kind === 'state-write'
@@ -218,7 +219,14 @@ export class ToolOrchestrator {
                         : prepared.kind === 'agent'
                           ? await this.authorizeAgent(call, prepared, audit, signal)
                           : prepared.kind === 'mcp'
-                            ? await this.authorizeMcp(call.name, prepared.target, audit, signal, prepared.identity)
+                            ? await this.authorizeMcp(
+                                call.name,
+                                prepared.target,
+                                audit,
+                                signal,
+                                prepared.identity,
+                                prepared.reviewArguments,
+                              )
                             : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
       if (authorization.gate) return finish(authorization.gate);
@@ -612,7 +620,13 @@ export class ToolOrchestrator {
     const decision = readTargetDecision(this.options, file, skillRead);
     const result = await this.permission(
       decision,
-      {tool, capability: 'fs.read', target: file.relative, reason: decision.reason},
+      {
+        tool,
+        capability: 'fs.read',
+        target: file.relative,
+        reason: decision.reason,
+        ...(decision.reason === 'outside-working-directories' ? {review: {outsideWorkspace: true}} : {}),
+      },
       file.absolute,
       file.relative,
       audit,
@@ -715,12 +729,12 @@ export class ToolOrchestrator {
     search: boolean,
     audit: Audit,
     signal?: AbortSignal,
+    query?: string,
   ): Promise<Authorization> {
-    let origin: string;
+    let target: URL;
     try {
-      const target = new URL(url);
+      target = new URL(url);
       if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error();
-      origin = target.origin;
     } catch {
       return {
         gate: {
@@ -731,6 +745,15 @@ export class ToolOrchestrator {
         viaSession: false,
       };
     }
+    const origin = target.origin;
+    const previewQuery = new URLSearchParams();
+    let masked = false;
+    for (const [key, value] of target.searchParams) {
+      const visible = isSensitiveConfigKey(key) ? '[REDACTED]' : this.options.redact(value);
+      previewQuery.append(key, visible);
+      masked ||= visible !== value;
+    }
+    if (masked) target.search = previewQuery.toString();
     return this.permission(
       {effect: 'ask', reason: search ? 'web-search' : 'web-fetch'},
       {
@@ -739,6 +762,10 @@ export class ToolOrchestrator {
         target: origin,
         reason: search ? 'web-search' : 'web-fetch',
         scopeKey: origin,
+        review: {
+          target: this.options.redact(target.href.replaceAll('%5BREDACTED%5D', '[REDACTED]')).slice(0, 8192),
+          ...(query === undefined ? {} : {arguments: this.options.redact(query).slice(0, 4096)}),
+        },
       },
       origin,
       origin,
@@ -804,6 +831,7 @@ export class ToolOrchestrator {
     audit: Audit,
     signal?: AbortSignal,
     identity?: string,
+    reviewArguments?: string,
   ): Promise<Authorization> {
     const config = sandboxConfig(this.options);
     if (this.options.analysisOnly?.() || config.permissionMode === 'plan' || config.readOnly) {
@@ -820,7 +848,14 @@ export class ToolOrchestrator {
     }
     return this.permission(
       {effect: 'ask', reason: 'mcp-call'},
-      {tool, capability: 'mcp.call', target, reason: 'mcp-call', scopeKey: `mcp:${target}:${identity ?? 'legacy'}`},
+      {
+        tool,
+        capability: 'mcp.call',
+        target,
+        reason: 'mcp-call',
+        scopeKey: `mcp:${target}:${identity ?? 'legacy'}`,
+        ...(reviewArguments === undefined ? {} : {review: {arguments: reviewArguments}}),
+      },
       identity ? `${target}:${identity}` : target,
       target,
       audit,
@@ -1020,6 +1055,7 @@ export class ToolOrchestrator {
         target,
         reason: decision.reason,
         scopeKey: plan.scopeKey,
+        ...(decision.reason === 'outside-writable-roots' ? {review: {outsideWorkspace: true}} : {}),
         diffPreview: this.options.redact(
           plan.diff.replace(
             /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
@@ -1173,6 +1209,13 @@ export class ToolOrchestrator {
         target: command,
         workdir: prepared.outsideCwd ? file.absolute : file.relative,
         sandbox,
+        review: {
+          cwd: file.absolute,
+          outsideWorkspace: prepared.outsideCwd,
+          ...(prepared.justification
+            ? {justification: this.options.redact(prepared.justification).slice(0, 2048)}
+            : {}),
+        },
         ...(commandSandbox ? {commandSandbox} : {}),
         // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
         scopeKey: grant,

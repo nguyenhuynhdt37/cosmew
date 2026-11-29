@@ -1,0 +1,15 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+⚠ Scheduled parser check failed. ·
+  parser-check
+ℹ Esc again to clear
+                   ◐ default · /effort
+────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts
+  ⏸ manual mode on         Ctx ~0/100k

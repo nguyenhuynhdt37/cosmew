@@ -19,7 +19,7 @@ function safeDecodeURIComponent(value: string): string {
   }
 }
 
-function isSensitiveConfigKey(key: string): boolean {
+export function isSensitiveConfigKey(key: string): boolean {
   const normalized = key.trim().toLowerCase();
   if (/^(?:authorization|proxy-authorization|cookie|set-cookie)$/.test(normalized)) return true;
   if (NON_SECRET_KEY_SUFFIX.test(normalized)) return false;

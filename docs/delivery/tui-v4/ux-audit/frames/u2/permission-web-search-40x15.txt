@@ -1,0 +1,15 @@
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+────────────────────────────────────────
+ Web Search
+ https://search.example.test
+ Query: parser validation
+ Sends the query to the search
+ provider.
+ ❯ 1. Yes
+   2. Yes, for this session
+   3. No
+ Esc to cancel · Tab to amend

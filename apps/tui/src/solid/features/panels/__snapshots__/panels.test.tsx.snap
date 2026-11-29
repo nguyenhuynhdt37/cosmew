@@ -25,8 +25,9 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 40 colum
    to the point before…
     first
       a.txt +2 -1
-  ❯ (current)
-  Enter to continue · Esc to cancel"
+  ❯ Current state
+  Enter review restore options · Esc
+  cancel"
 `;
 
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 80 columns 1`] = `
@@ -52,8 +53,8 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 80 colum
   Restore the code and/or conversation to the point before…
     first
       a.txt +2 -1
-  ❯ (current)
-  Enter to continue · Esc to cancel"
+  ❯ Current state
+  Enter review restore options · Esc cancel"
 `;
 
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 120 columns 1`] = `
@@ -78,6 +79,6 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 120 colu
   Restore the code and/or conversation to the point before…
     first
       a.txt +2 -1
-  ❯ (current)
-  Enter to continue · Esc to cancel"
+  ❯ Current state
+  Enter review restore options · Esc cancel"
 `;

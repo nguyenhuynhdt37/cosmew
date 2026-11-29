@@ -5,7 +5,7 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {TextLine} from '../../ui';
+import {KeyHint, TextLine} from '../../ui';
 import {
   Dialog,
   PickerDialog,
@@ -119,20 +119,30 @@ function SessionTasks(props: TaskDialogProps) {
           filterable={false}
           cursor={cursor()}
           onCursorChange={setCursor}
-          hint={`↑/↓ navigate · Enter output · ${stopKey()} stop · ${backKey()} close`}
+          hint={
+            tasks().length
+              ? `↑/↓ move · Enter output · ${backKey()} close${highlighted()?.status === 'running' ? `\n${stopKey()} stop running task` : ''}`
+              : `Enter refresh · ${backKey()} close`
+          }
           items={
             tasks().length
               ? tasks().map(item => ({
                   id: item.id,
-                  label: `${item.waitingForPermission ? '◷' : marks[item.status]} ${item.kind}${item.foreground ? ' · foreground' : ''} · ${taskStatusLabel(item)} · ${item.description} [${item.id}]`,
+                  label: `${item.waitingForPermission ? '◷' : marks[item.status]} ${taskStatusLabel(item)} · ${item.description}`,
+                  description: `${item.kind}${item.foreground ? ' · foreground' : ''} · ${item.id}`,
                 }))
-              : [{id: '__refresh', label: 'No background tasks'}]
+              : [{id: '__refresh', label: 'No background tasks', description: ''}]
           }
           onSelect={item => {
             if (item.id === '__refresh') refresh();
             else setSelected(item.id);
           }}
-        />
+        >
+          <Show when={!tasks().length}>
+            <TextLine>Track commands and agents here.</TextLine>
+            <TextLine>Ctrl+B moves a running task here.</TextLine>
+          </Show>
+        </PickerDialog>
       }
     >
       <Match when={current()?.kind === 'agent' ? current() : undefined}>
@@ -161,16 +171,8 @@ function SessionTasks(props: TaskDialogProps) {
       </Match>
       <Match when={current()}>
         {item => (
-          <Dialog
-            title={`${item().kind} output · ${item().status}`}
-            width={size.width}
-            visibleRows={size.visibleRows}
-            message={task.message()}
-          >
-            <TextLine width={size.width - 2} wrap="truncate-end">
-              {item().description}
-            </TextLine>
-            <TextLine>{`${item().status}${item().exitCode == null ? '' : ` · exit ${item().exitCode}`}`}</TextLine>
+          <Dialog title={item().description} width={size.width} visibleRows={size.visibleRows} message={task.message()}>
+            <TextLine>{`${item().status[0]!.toUpperCase()}${item().status.slice(1)}${item().exitCode == null ? '' : ` · Exit ${item().exitCode}`}`}</TextLine>
             <Show when={item().id} keyed>
               {_ => (
                 <TaskOutput
@@ -181,8 +183,11 @@ function SessionTasks(props: TaskDialogProps) {
                 />
               )}
             </Show>
-            <TextLine>{`↑/↓ scroll · ${followKey()} follow`}</TextLine>
-            <TextLine>{`${backKey()}/Enter back${item().status === 'running' ? ` · ${stopKey()} stop` : ''}`}</TextLine>
+            <KeyHint keys="↑/↓" label={`scroll · ${followKey()} follow latest`} />
+            <KeyHint
+              keys={`${backKey()}/Enter`}
+              label={`back${item().status === 'running' ? ` · ${stopKey()} stop` : ''}`}
+            />
           </Dialog>
         )}
       </Match>

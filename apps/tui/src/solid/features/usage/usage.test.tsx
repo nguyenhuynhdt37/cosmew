@@ -27,7 +27,7 @@ test('usage hook exposes report rows and Usage delegates to the settings Usage t
     expect(view.frame()).toContain('Settings');
     expect(view.frame()).toContain('Usage');
     await view.press('d');
-    expect(view.frame()).toContain('d for summary');
+    expect(view.frame()).toContain('d summary');
   } finally {
     await view.unmount();
   }

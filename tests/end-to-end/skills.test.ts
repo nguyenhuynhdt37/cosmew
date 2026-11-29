@@ -176,12 +176,12 @@ test('/skill saves workspace visibility on Esc and hides disabled commands from 
   const tui = await openSolid(h.client, {width: 120});
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/skill');
-  await tui.waitFor('/s3-demo [on]');
+  await tui.waitFor('/s3-demo [Enabled]', 1500);
+  expect(tui.frame()).toContain('Esc save and close');
   for (const key of [' ', '\r', ' ']) await tui.press(key);
-  await tui.waitFor('/s3-demo [off]');
+  await tui.waitFor('/s3-demo [Disabled]', 1500);
   expect(h.client.isSkillCommand('/s3-demo')).toBe(true);
-  await tui.press('\x1b');
-  await tui.waitFor('/skill');
+  await tui.pressToFrame('\x1b', frame => !frame.includes('Esc save and close'));
   expect(h.client.isSkillCommand('/s3-demo')).toBe(false);
   await tui.submitPrompt('/s3-demo');
   await tui.waitFor('Skill /s3-demo is disabled in /skills.');
@@ -212,7 +212,7 @@ test('headless cosmew exec resolves a dollar mention through the same dispatcher
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
-  expect(events.at(-1)).toMatchObject({type: 'turn.completed', contractVersion: '1.72'});
+  expect(events.at(-1)).toMatchObject({type: 'turn.completed', contractVersion: '1.73'});
 });
 
 test('default state and user skills coexist through production discovery and dispatcher', async () => {

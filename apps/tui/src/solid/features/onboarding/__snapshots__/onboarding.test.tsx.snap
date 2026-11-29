@@ -1,193 +1,132 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`onboarding resumes at Connect and goes through security before trust at 80 columns 1`] = `
-"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Let's get started.
+"────────────────────────────────────────────────────────────────────────────────
+ Choose a theme
+ Step 1 of 4
+ Preview the terminal colors.
+ ❯ ✔ Auto
+     Dark
+     Light
+     Dark (ANSI)
+     Light (ANSI)
+     Light default
+     Light high contrast
+     Light colorblind
+     Light tritanopia
+     Dark default
+     ↓ 4 more
+  1   function greet() {
+  2 -  console.log("Hello, World!");
+  2 +  console.log("Hello, Cosmew!");
+  3   }
+ To change this later, run /theme
+ Enter to select
 
-  Choose the text style that looks best with your terminal
-
-  ❯ ✔ Auto
-      Dark
-      Light
-      Dark (ANSI)
-      Light (ANSI)
-      Light default
-      Light high contrast
-      Light colorblind
-      Light tritanopia
-      Dark default
-      Dark high contrast
-      Dark colorblind
-      Dark tritanopia
-      Dark dimmed
-
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-   1   function greet() {
-   2 -  console.log("Hello, World!");
-   2 +  console.log("Hello, Cosmew!");
-   3   }
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-   Syntax highlighting: on
-
-  To change this later, run /theme
-  Enter to select
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · provider
-  Ctrl+A providers / accounts · Esc cancels sign-in
-  ❯ Skip for now
-    Custom provider · any gateway or endpoint (9Router, LiteLLM…)
-
-  ↑/↓ to navigate · Enter to select · Esc to close
+────────────────────────────────────────────────────────────────────────────────
+ Connect an account
+ Step 2 of 4
+ Choose a provider to sign in.
+ Skip and connect later with /login.
+ Ctrl+A providers / accounts
+ ❯ Skip for now
+   Custom provider · any gateway or endpoint (9Router, LiteLLM…)
+ Enter to select · Esc to close
 
 ────────────────────────────────────────────────────────────────────────────────
  Security notes:
-
+ Step 3 of 4
  Cosmew can make mistakes.
- Review Cosmew’s actions, especially when it runs code.
-
- Due to prompt injection risks, use Cosmew only with code you trust.
-
+ Review edits and commands before approving them.
+ Trusted code reduces prompt injection risk.
  Enter to continue
 
 ────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
-
+ Step 4 of 4
  /fixture
-
- Quick safety check: Is this a project you created or one you trust? (Like your
- own code, a well-known open source project, or work from your team). If not,
- take a moment to review what's in this folder first.
-
- Cosmew will be able to read, edit, and execute files here.
-
- Consent is remembered for this workspace and does not grant individual tool
- permissions.
-
- Security guide
-
+ Trust enables workspace tools.
+ Tools can read, edit, and run files.
+ Trust grants no tool permissions.
+ Cosmew remembers workspace consent.
  ❯ No, exit
    Yes, I trust this folder
-
  Enter to confirm · Esc to cancel"
 `;
 
 exports[`onboarding resumes at Connect and goes through security before trust at 40 columns 1`] = `
-"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Let's get started.
+"────────────────────────────────────────
+ Choose a theme
+ Step 1 of 4
+ Preview the terminal colors.
+ ❯ ✔ Auto
+     Dark
+     Light
+     Dark (ANSI)
+     ↓ 10 more
+  2 -  console.log("Hello, World!");
+  2 +  console.log("Hello, Cosmew!");
+ To change this later, run /theme
+ Enter to select
 
-  Choose the text style that looks
-  best with your terminal
-
-  ❯ ✔ Auto
-      Dark
-      Light
-      Dark (ANSI)
-      Light (ANSI)
-      Light default
-      Light high contrast
-      Light colorblind
-      Light tritanopia
-      Dark default
-      Dark high contrast
-      Dark colorblind
-      Dark tritanopia
-      Dark dimmed
-
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-   1   function greet() {
-   2 -  console.log("Hello, World!");
-   2 +  console.log("Hello, Cosmew!");
-   3   }
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-   Syntax highlighting: on
-
-  To change this later, run /theme
-  Enter to select
-
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Connect · provider
-  Ctrl+A providers / accounts · Esc
-  cancels sign-in
-  ❯ Skip for now
-    Custom provider · any gateway or …
-
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close
+────────────────────────────────────────
+ Connect an account
+ Step 2 of 4
+ Choose a provider to sign in.
+ Skip and connect later with /login.
+ Ctrl+A providers / accounts
+ ❯ Skip for now
+   Custom provider · any gateway or en…
+ Enter to select · Esc to close
 
 ────────────────────────────────────────
  Security notes:
-
+ Step 3 of 4
  Cosmew can make mistakes.
- Review Cosmew’s actions, especially
- when it runs code.
-
- Due to prompt injection risks, use
- Cosmew only with code you trust.
-
+ Review edits and commands before
+ approving them.
+ Trusted code reduces prompt injection
+ risk.
  Enter to continue
 
 ────────────────────────────────────────
  Accessing workspace:
-
+ Step 4 of 4
  /fixture
-
- Quick safety check: Is this a project
- you created or one you trust? (Like
- your own code, a well-known open
- source project, or work from your
- team). If not, take a moment to review
- what's in this folder first.
-
- Cosmew will be able to read, edit, and
-  execute files here.
-
- Consent is remembered for this
- workspace and does not grant
- individual tool permissions.
-
- Security guide
-
+ Trust enables workspace tools.
+ Tools can read, edit, and run files.
+ Trust grants no tool permissions.
+ Cosmew remembers workspace consent.
  ❯ No, exit
    Yes, I trust this folder
-
  Enter to confirm · Esc to cancel"
 `;
 
 exports[`security notes match Ink at 40 columns 1`] = `
 "────────────────────────────────────────
  Security notes:
-
  Cosmew can make mistakes.
- Review Cosmew’s actions, especially
- when it runs code.
-
- Due to prompt injection risks, use
- Cosmew only with code you trust.
-
+ Review edits and commands before
+ approving them.
+ Trusted code reduces prompt injection
+ risk.
  Enter to continue"
 `;
 
 exports[`security notes match Ink at 80 columns 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
  Security notes:
-
  Cosmew can make mistakes.
- Review Cosmew’s actions, especially when it runs code.
-
- Due to prompt injection risks, use Cosmew only with code you trust.
-
+ Review edits and commands before approving them.
+ Trusted code reduces prompt injection risk.
  Enter to continue"
 `;
 
 exports[`security notes match Ink at 120 columns 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Security notes:
-
  Cosmew can make mistakes.
- Review Cosmew’s actions, especially when it runs code.
-
- Due to prompt injection risks, use Cosmew only with code you trust.
-
+ Review edits and commands before approving them.
+ Trusted code reduces prompt injection risk.
  Enter to continue"
 `;

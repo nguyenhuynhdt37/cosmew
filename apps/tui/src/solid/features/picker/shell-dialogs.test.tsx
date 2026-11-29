@@ -24,7 +24,7 @@ test('shell routes security/account/config commands through the shared dialogs a
       ['/model', 'Model / Reasoning effort'],
       ['/effort', 'Reasoning effort'],
       ['/login', 'Connect · provider'],
-      ['/config', 'Settings  Status'],
+      ['/config', 'Appearance scope: global'],
     ]) {
       await view.press(command!);
       await view.press('\r');

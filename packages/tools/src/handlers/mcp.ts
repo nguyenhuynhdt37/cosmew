@@ -1,4 +1,5 @@
 import {FutrynError, type ToolDescriptor} from '@cosmew/contracts';
+import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ToolDispatcherOptions} from '../context';
 import {compileMcpSchema} from './mcp-schema';
 import type {ToolHandler} from './types';
@@ -297,6 +298,7 @@ function mcpHandler(
         kind: 'mcp' as const,
         target: spec.name,
         identity: spec.identity,
+        reviewArguments: mcpReviewArguments(args, options.redact),
         async execute(signal) {
           try {
             signal?.throwIfAborted();
@@ -331,4 +333,21 @@ function mcpHandler(
       };
     },
   };
+}
+
+/** Review model arguments with credential fields masked and registered secrets redacted before encoding. */
+export function mcpReviewArguments(args: Record<string, unknown>, redact: (text: string) => string): string {
+  const encoded = redact(
+    JSON.stringify(
+      args,
+      (key, value: unknown) => {
+        if (isSensitiveConfigKey(key)) {
+          return '[redacted]';
+        }
+        return typeof value === 'string' ? redact(value) : value;
+      },
+      2,
+    ),
+  );
+  return encoded.length > 4096 ? `${encoded.slice(0, 4070)}\n… arguments truncated` : encoded;
 }

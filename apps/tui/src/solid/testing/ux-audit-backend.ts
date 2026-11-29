@@ -16,6 +16,7 @@ export async function captureBackendExit(width: number, rows: number) {
   const {client} = auditFixture();
   for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
   client.trustWorkspace();
+  client.createSession();
   const backend = new Set<(message: RemoteClientMessage) => void>();
   const frontend = new Set<(message: RemoteBackendMessage) => void>();
   const exits = new Set<(event: BackendExitedEvent) => void>();
@@ -77,8 +78,8 @@ export async function captureBackendExit(width: number, rows: number) {
       await runtime;
       if (process.exitCode !== 1 || !diagnostic.includes('backend process exited') || !view.renderer.isDestroyed)
         throw new Error('Expected the closed shell and its backend exit diagnostic');
-      // The real runtime writes stderr only after terminal restoration. Apply terminal wrapping to that output.
-      output.write(new TextEncoder().encode(diagnostic));
+      // Restored PTYs translate LF to CRLF before the terminal sees stderr.
+      output.write(new TextEncoder().encode(diagnostic.replaceAll('\n', '\r\n')));
       return output.text();
     } finally {
       await view.dispose();

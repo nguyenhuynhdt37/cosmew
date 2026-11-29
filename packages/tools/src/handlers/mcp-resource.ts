@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {FutrynError, type ToolDescriptor} from '@cosmew/contracts';
 import {sandboxConfig, type ToolDispatcherOptions} from '../context';
 import type {ToolHandler} from './types';
+import {mcpReviewArguments} from './mcp';
 
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -151,6 +152,7 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
         kind: 'mcp' as const,
         target,
         identity: selected.identity,
+        reviewArguments: mcpReviewArguments({action, server: selected.name, ...(uri ? {uri} : {})}, options.redact),
         async execute(signal) {
           try {
             signal?.throwIfAborted();

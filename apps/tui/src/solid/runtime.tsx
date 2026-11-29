@@ -13,7 +13,7 @@ import {queryTerminalBackground} from '../theme/terminal-background';
 import {keybindingsPath, keybindingsLogPath, watchKeybindings} from '../core/hooks/keymap/user-config';
 import {keymapStore} from '../core/hooks/keymap/store';
 import {Box} from './ui/primitives';
-import {TextLine} from './ui/text-line';
+import {TextLine, wrapText} from './ui/text-line';
 import {notifySelectionCopied} from './selection-copy';
 import {copyToClipboard} from '../clipboard';
 import type {Selection} from '@opentui/core';
@@ -52,7 +52,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let stopViewport = () => {};
   let restoreStdout = () => {};
   let output: ReturnType<typeof frameOutputStream> | undefined;
-  let backendFailure: string | undefined;
+  let backendFailure: {exitCode: number | null; signalCode: string | null; sessionId?: string} | undefined;
   const shutdown = () => {
     finishing ??= Promise.resolve().then(async () => {
       await shellShutdown?.();
@@ -124,8 +124,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   try {
     if (isRemoteClient(options.client)) {
       const remote = options.client as RemoteCosmewClient;
-      stopBackend = remote.onBackendExited(() => {
-        backendFailure = 'Cosmew backend process exited unexpectedly. Restart Cosmew to resume your session.';
+      stopBackend = remote.onBackendExited(({exitCode, signalCode}) => {
+        backendFailure = {exitCode, signalCode, sessionId: remote.status().activeSessionId ?? undefined};
         process.exitCode = 1;
         stop();
       });
@@ -208,7 +208,19 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       restoreStdout();
       output?.destroy();
     }
-    if (backendFailure) (options.stderr ?? process.stderr).write(`${backendFailure}\n`);
+    if (backendFailure) {
+      const width = Math.max(1, renderer?.width ?? options.cols ?? stdout.columns ?? 80);
+      const {exitCode, signalCode, sessionId} = backendFailure;
+      const resume = sessionId && /^[a-zA-Z0-9_-]+$/.test(sessionId) ? `cosmew --resume ${sessionId}` : undefined;
+      const lines = [
+        'Cosmew backend process exited.',
+        `BACKEND_EXITED · exit ${exitCode ?? 'unknown'} · signal ${signalCode ?? 'none'}`,
+        resume ? 'Resume this session:' : 'Run cosmew to restart.',
+        ...(resume ? (resume.length <= width ? [resume] : ['cosmew --resume \\', sessionId!]) : []),
+        'Diagnostic logs: terminal stderr.',
+      ];
+      (options.stderr ?? process.stderr).write(lines.flatMap(line => wrapText(line, width)).join('\n') + '\n');
+    }
     if (interactive && !backendFailure) {
       const sessionId = options.client.activeSession()?.id;
       if (sessionId) {

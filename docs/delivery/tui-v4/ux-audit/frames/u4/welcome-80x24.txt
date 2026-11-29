@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No model selected · no account
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands
+  ⏸ manual mode on

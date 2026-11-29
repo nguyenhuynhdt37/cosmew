@@ -1,0 +1,15 @@
+  ⎿  Added 1 line, removed 1 line
+      7 -const limit = 3;
+      7 +const limit = 5;
+
+⏺ Parser limit updated.
+
+✻ Wove for 0s · done 10:00 AM
+
+ℹ Steering accepted.
+          ctrl+y to paste deleted text
+────────────────────────────────────────
+❯ Type a message
+────────────────────────────────────────
+  enter send · ctrl+j new line · @ files
+  manual mode on · sample-model · ? help

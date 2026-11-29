@@ -1,0 +1,8 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Connect · provider
+  Ctrl+A providers / accounts · Esc cancels sign-in
+  ❯ Skip for now
+    Sample API
+    Custom provider · any gateway or endpoint (9Router, LiteLLM…)
+
+  ↑/↓ to navigate · Enter to select · Esc to close

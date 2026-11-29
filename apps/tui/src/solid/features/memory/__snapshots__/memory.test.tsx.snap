@@ -4,7 +4,7 @@ exports[`MemoryDialog Ink/Solid frame equivalence matches Ink frame at 40 column
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
   ❯ Open memory folder
-    layout · lâu không dùng — cân nhắ…
+    layout              project · unu…
 
   ↑/↓ to navigate · Enter to select ·
   Esc to close"
@@ -14,7 +14,7 @@ exports[`MemoryDialog Ink/Solid frame equivalence matches Ink frame at 80 column
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
   ❯ Open memory folder
-    layout · lâu không dùng — cân nhắc xoá  project · Layout notes · 0 lần dù…
+    layout              project · unused · Layout notes
 
   ↑/↓ to navigate · Enter to select · Esc to close"
 `;
@@ -23,7 +23,7 @@ exports[`MemoryDialog Ink/Solid frame equivalence matches Ink frame at 120 colum
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
   ❯ Open memory folder
-    layout · lâu không dùng — cân nhắc xoá  project · Layout notes · 0 lần dùng
+    layout              project · unused · Layout notes
 
   ↑/↓ to navigate · Enter to select · Esc to close"
 `;

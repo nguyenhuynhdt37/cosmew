@@ -1,11 +1,12 @@
 import type {ModelEvent, SubagentNotice} from '@cosmew/contracts';
 import {safeText} from './text-layout';
+export type NoticeSeverity = 'info' | 'success' | 'warning' | 'error';
 export interface TranscriptNotice {
   id: string;
   text: string;
-  /** `event`: an out-of-turn event drawn as `⏺ text` (background command or agent finished). Default: `  ⎿  text`. */
+  /** An out-of-turn event carries the outcome of a background command or agent. */
   kind?: 'note' | 'event';
-  /** Colours the `⏺` of an event: false for a failed background command. */
+  severity?: NoticeSeverity;
   ok?: boolean;
 }
 /** `Background command "<description>" completed (exit code 0)` (reference L07). Exit codes come from the host. */

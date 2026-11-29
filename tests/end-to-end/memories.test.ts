@@ -232,7 +232,7 @@ test('cosmew exec uses the same memory context and contract 1.68', async () => {
   const body = h.requests.filter(r => r.stream).at(-1);
   expect(userText(body)).toContain('S4_MARKER');
   expect(hostText(body)).not.toContain('S4_MARKER');
-  expect(stdout).toContain('"contractVersion":"1.72"');
+  expect(stdout).toContain('"contractVersion":"1.73"');
 });
 
 test('model memory read tracks usage; final citation renders compactly after transcript replay', async () => {
@@ -276,12 +276,11 @@ test('user max_unused_days marks stale memories with a deletion suggestion and e
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/memory');
   const frame = tui.computeFrameSnapshot().plainText;
-  expect(frame).toContain('lâu không dùng');
-  expect(frame).toContain('cân nhắc xoá');
+  expect(frame).toContain('unused recently');
   // The usage count is on the entry's detail line (the list row is truncated at the terminal width).
   await tui.handleKey('Down');
   await tui.handleKey('Enter');
-  expect(tui.computeFrameSnapshot().plainText).toContain('1 lần dùng');
+  expect(tui.computeFrameSnapshot().plainText).toContain('used 1 time');
   expect(h.requests).toHaveLength(0); // Discovery GETs are not generation requests.
   expect(
     h.app

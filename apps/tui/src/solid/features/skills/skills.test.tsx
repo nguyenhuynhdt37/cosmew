@@ -48,11 +48,11 @@ test('skills group by source, filter, and cycle visibility with Enter and Space'
     await view.press('t');
     expect(view.frame()).toContain('tokens');
     await view.press('\r');
-    expect(view.frame()).toContain('/audit [name-only]');
+    expect(view.frame()).toContain('/audit [Name only]');
     await view.press(' ');
-    expect(view.frame()).toContain('/audit [user-only]');
+    expect(view.frame()).toContain('/audit [User only]');
     await view.press('Personal');
-    expect(view.frame()).toContain('/review [user-only · locked]');
+    expect(view.frame()).toContain('/review [User only · locked]');
     expect(view.frame()).not.toContain('/audit');
     await view.press('\r');
     expect(changes).toEqual([{audit: 'name-only'}, {audit: 'user-invocable-only'}]);

@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /agents
+  ⎿  Closed agents
+
+❯ /tasks
+  ⎿  Closed background-tasks
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Memory
+  No saved memories yet.
+  Ask Cosmew to remember a detail.
+  ❯ Open memory folder
+
+  ↑/↓ to navigate · Enter to select · Esc to close

@@ -35,6 +35,7 @@ export function webSearchHandler(options: ToolDispatcherOptions): ToolHandler {
       return {
         kind: 'web-search',
         target: options.web?.searchEndpoint ?? 'https://mcp.exa.ai/mcp',
+        query: parsed.data.query,
         async execute(signal): Promise<ToolOutput> {
           try {
             signal?.throwIfAborted();

@@ -1,0 +1,15 @@
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+Policy blocked this request.
+Use /model to choose an allowed model.
+Request failed [POLICY].
+
+                   ◐ default · /effort
+────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts
+  ⏸ manual mode on         Ctx ~0/100k

@@ -1,0 +1,24 @@
+❯ /agents
+  ⎿  Closed agents
+
+❯ /tasks
+  ⎿  Closed background-tasks
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /skills
+  ⎿  Closed skills
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  MCP servers
+  0 servers · 0 connected
+  MCP servers provide extra tools.
+  Choose Add server… to connect one.
+  ❯ Add server…
+    Browse MCP registry…
+    Recommended servers…
+    Refresh status
+  / filter · f refresh status
+  a add · d registry · r recommended
+  ↑/↓ move · Enter add · Esc close

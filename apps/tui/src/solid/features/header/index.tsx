@@ -4,6 +4,7 @@ import {useStatus} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
+import {spacing} from '../../ui/design';
 import type {HeaderProps} from '../../../core/features/header/types';
 export type {HeaderProps} from '../../../core/features/header/types';
 export const useHeader = () => useStatus();
@@ -20,7 +21,12 @@ export function Header(props: HeaderProps) {
   const title = () => `✻ COSMEW${props.version ? ` ${props.version}` : ''}`;
   const context = () => safeText(compact() ? model() : `${props.status.workspace} · ${model()}`).replace(/\n/g, ' ');
   return (
-    <Box width={props.width} flexDirection="row" columnGap={1} minWidth={0}>
+    <Box
+      width={props.width}
+      flexDirection="row"
+      columnGap={(props.width ?? 80) <= 40 ? spacing.inset : spacing.section}
+      minWidth={0}
+    >
       <Box width={mascotWidth()} flexShrink={0}>
         <CosmewMascot width={props.width} animate={props.reactiveEffectsEnabled} />
       </Box>

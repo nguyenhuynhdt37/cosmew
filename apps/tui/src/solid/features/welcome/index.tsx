@@ -1,7 +1,9 @@
 /** @jsxImportSource @opentui/solid */
-import {Box, Text, safeText, useUiTheme} from '../../ui';
+import {Box, KeyHint, SectionHeader, Text, safeText, useUiTheme} from '../../ui';
+import {Show} from 'solid-js';
 import {useStatus} from '../../contexts/client';
 import {version} from '../../../../package.json';
+import {spacing} from '../../ui/design';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {welcomePath} from './logic';
@@ -13,8 +15,10 @@ export function Welcome(props: WelcomeProps) {
   const ui = useUiTheme();
   const width = () => props.width ?? 80;
   const mascotWidth = () => cosmewMascotWidth(width());
-  const textWidth = () => Math.max(1, width() - mascotWidth() - 2);
+  const gap = () => (width() <= 40 ? spacing.inset : spacing.section);
+  const textWidth = () => Math.max(1, width() - mascotWidth() - gap());
   const model = () => props.status.selection?.modelId ?? 'No model selected';
+  const connected = () => props.status.activeAccount && props.status.activeAccount.status !== 'logged-out';
   const account = () =>
     safeText(
       mascotWidth() === 3
@@ -22,18 +26,24 @@ export function Welcome(props: WelcomeProps) {
         : `${model()}${props.status.reasoningEffort ? ` with ${props.status.reasoningEffort} effort` : ''} · ${props.status.activeAccount?.alias ?? 'no account'}`,
     ).replace(/\n/g, ' ');
   return (
-    <Box width={width()} marginBottom={1}>
-      <Box width={mascotWidth()} flexShrink={0} flexDirection="column" marginRight={2}>
+    <Box width={width()} marginBottom={spacing.inset}>
+      <Box width={mascotWidth()} flexShrink={0} flexDirection="column" marginRight={gap()}>
         <CosmewMascot width={width()} animate={props.animate} animationTime={props.animationTime} />
       </Box>
       <Box width={textWidth()} flexDirection="column">
-        <Text bold wrap="truncate-end">{`Cosmew v${version}`}</Text>
+        <SectionHeader title={`Cosmew v${version}`} />
         <Text color={ui.color('dim')} wrap="truncate-end">
-          {account()}
+          {connected() ? account() : textWidth() < 20 ? 'No account' : 'No account connected'}
         </Text>
         <Text color={ui.color('dim')} wrap="truncate-end">
           {welcomePath(props.status.workspace, textWidth())}
         </Text>
+        <Show when={!connected()}>
+          <KeyHint keys="/login" label={textWidth() < 28 ? 'to connect' : 'to connect an account'} />
+        </Show>
+        <Show when={connected() && !props.status.selection}>
+          <KeyHint keys="/model" label="to choose a model" />
+        </Show>
       </Box>
     </Box>
   );

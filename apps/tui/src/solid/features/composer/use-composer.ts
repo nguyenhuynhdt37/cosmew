@@ -160,10 +160,14 @@ export function useComposer(options: ComposerOptions) {
   const [search, setSearch] = createSignal<SearchState | null>(null);
   let searchRef: SearchState | null = null;
   const [notice, setNotice] = createSignal('');
+  const [exitKey, setExitKey] = createSignal<'Ctrl+C' | 'Ctrl+D'>();
   createEffect(() => {
     const current = notice();
     if (!current) return;
-    const timer = setTimeout(() => setNotice(''), noticeTtl);
+    const timer = setTimeout(() => {
+      setNotice('');
+      setExitKey(undefined);
+    }, noticeTtl);
     onCleanup(() => clearTimeout(timer));
   });
   const [shellBusy, setShellBusy] = createSignal(false);
@@ -210,7 +214,10 @@ export function useComposer(options: ComposerOptions) {
   };
   const flash = (message: string, ms = 2500) => {
     noticeTtl = ms;
-    if (mounted) setNotice(message);
+    if (mounted) {
+      setExitKey(undefined);
+      setNotice(message);
+    }
   };
   const report = (message: string) => {
     flash(message);
@@ -1276,7 +1283,8 @@ export function useComposer(options: ComposerOptions) {
         return true;
       }
       exitAt = now;
-      flash('Press Ctrl-C again to exit', 800);
+      flash('Ctrl+C again to exit', 800);
+      setExitKey('Ctrl+C');
       return false;
     },
     /**
@@ -1297,7 +1305,8 @@ export function useComposer(options: ComposerOptions) {
         return true;
       }
       exitDAt = now;
-      flash('Press Ctrl-D again to exit', 800);
+      flash('Ctrl+D again to exit', 800);
+      setExitKey('Ctrl+D');
       return false;
     },
     flash,
@@ -1344,6 +1353,12 @@ export function useComposer(options: ComposerOptions) {
     },
     get slotNotice() {
       return slotNotice();
+    },
+    get exitKey() {
+      return notice() ? exitKey() : undefined;
+    },
+    get toast() {
+      return notice();
     },
     get notice() {
       const at = footer();

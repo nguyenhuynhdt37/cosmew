@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Explain the parser limit
+
+Provider connection failed.
+Check the connection and retry.
+Up then Enter retries the request.
+Request failed [TRANSPORT].
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                   ◐ default · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands · @ files · ctrl+r history
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%

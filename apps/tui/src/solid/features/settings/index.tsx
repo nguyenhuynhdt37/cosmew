@@ -17,7 +17,7 @@ const useTextInput = (handler: NonNullable<import('../../contexts/keymap').Keybi
   );
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {ListPicker, Panel, safeText, TextLine, useUiTheme} from '../../ui';
+import {KeyHint, ListPicker, Panel, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {reportRows, usageSummaryRows} from '../../../core/features/usage/logic';
@@ -347,17 +347,23 @@ export function SettingsDialog(input: SettingsDialogProps) {
     if (['ON', 'ENABLED', 'VISIBLE'].includes(row.value)) return 'success';
     return 'command';
   };
-  const listRows = () => Math.max(3, Math.min(30, (terminal().rows || 24) - 12));
+  const narrow = () => size.width < 64;
+  const listRows = () =>
+    Math.max(3, Math.min(30, (terminal().rows || 24) - (tab() === 'Config' && !narrow() ? 13 : 11)));
   const lines = (fields: readonly (readonly [string, string])[]) => {
     // Two cells after the longest label (reference Stats pads to 24), never narrower than the status tab's 19.
-    const pad = Math.max(19, ...fields.map(([label]) => (label ? label.length + 3 : 0)));
+    const pad = narrow() ? 0 : Math.max(19, ...fields.map(([label]) => (label ? label.length + 3 : 0)));
     return fields.map(([label, value]) =>
       label ? (
-        <Text preserveWhitespace>
+        <Text preserveWhitespace wrap="truncate-end">
           <Text bold color={color('markdownHeading')}>
-            {`${label}:`.padEnd(pad)}
+            {`${label}: `.padEnd(pad)}
           </Text>
-          <Text color={value === 'Not reported' ? muted() : ui.color('command')}>{safeText(value)}</Text>
+          <Text color={value === 'Not reported' ? muted() : ui.color('command')}>
+            {label === 'Workspace'
+              ? truncatePath(safeText(value), size.width - Math.max(pad, label.length + 2) - 4)
+              : safeText(value)}
+          </Text>
         </Text>
       ) : (
         <Text> </Text>
@@ -365,9 +371,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
     );
   };
   return (
-    <Panel width={size.width}>
+    <Panel width={size.width} title="Settings">
       <PanelTabs
-        title="Settings"
+        compact={narrow()}
         tabs={SETTINGS_TABS}
         selected={tab()}
         onSelect={value => {
@@ -377,11 +383,15 @@ export function SettingsDialog(input: SettingsDialogProps) {
           setOffset(0);
         }}
       />
-      <Box height={1} />
+      {!narrow() ? <Box height={1} /> : null}
       {tab() === 'Config' ? (
         <>
+          <TextLine
+            color={muted()}
+          >{`Appearance scope: ${scope() === 'project' ? 'project (session only)' : scope()}`}</TextLine>
           <ListPicker
             settingsKeys
+            keepDescriptions
             items={rows().map((r, index) => ({
               id: String(index),
               label: r.label,
@@ -397,10 +407,8 @@ export function SettingsDialog(input: SettingsDialogProps) {
             onSelect={item => activate(Number(item.id))}
           />
           {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-          <Box height={1} />
-          <TextLine
-            color={muted()}
-          >{`↓ to navigate · ↑ to switch tabs · Esc to go back · Ctrl+G appearance scope: ${scope() === 'project' ? 'project (session only)' : scope()}`}</TextLine>
+          <KeyHint keys="↑/↓" label="move · Esc to go back · / search" />
+          <KeyHint keys="Ctrl+G" label="appearance scope · Tab switch" />
         </>
       ) : (
         <>
@@ -421,10 +429,17 @@ export function SettingsDialog(input: SettingsDialogProps) {
               track={ui.color('userMessage')}
             />
           ) : null}
-          <Box height={1} />
-          <TextLine
-            color={muted()}
-          >{`←/→ to switch · ${tab() === 'Usage' || (tab() === 'Status' && details()) ? `d for ${details() ? 'summary' : 'details'} · ` : ''}Esc to close${tab() === 'Usage' ? ' · ↑/↓ scroll · r refresh quota' : ''}`}</TextLine>
+          <KeyHint
+            keys="←/→"
+            label={`switch · Esc to close${!narrow() && (tab() === 'Usage' || details()) ? ` · d ${details() ? 'summary' : 'details'}` : ''}`}
+          />
+          {tab() === 'Usage' ? (
+            <KeyHint
+              keys="↑/↓"
+              label={`scroll · r refresh quota${narrow() ? ` · d ${details() ? 'summary' : 'details'}` : ''}`}
+            />
+          ) : null}
+          {tab() === 'Status' && narrow() && details() ? <KeyHint keys="d" label="summary · ↑/↓ scroll" /> : null}
         </>
       )}
     </Panel>
@@ -461,6 +476,14 @@ function UsageMeters(props: {
       <TextLine bold>Provider quota</TextLine>,
       ...(props.meters.length
         ? props.meters.flatMap(meter => {
+            if (props.width < 64 && meter.percent == null) {
+              return [
+                <TextLine wrap="truncate-end">{meter.text}</TextLine>,
+                <TextLine color={theme.color('foregroundMuted')} wrap="truncate-end">
+                  {meter.label}
+                </TextLine>,
+              ];
+            }
             const cells = meter.percent == null ? null : Math.round((Math.min(100, meter.percent) / 100) * bar);
             return [
               <Text wrap="truncate-end">

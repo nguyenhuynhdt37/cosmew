@@ -73,8 +73,8 @@ test('live task output starts at its tail, pauses when scrolled and follows agai
     emit({type: 'task.finished', parentSessionId: 'owner', task: {...item}});
     await view.flush();
     expect(view.frame()).toContain('BUILD_FINISHED');
-    expect(view.frame()).toContain('done');
-    expect(view.frame()).toContain('exit 0');
+    expect(view.frame()).toContain('Done');
+    expect(view.frame()).toContain('Exit 0');
   } finally {
     await view.unmount();
   }
@@ -164,8 +164,8 @@ test('task list opens bounded output directly, Esc returns, and x only stops the
     rows: 24,
   });
   try {
-    expect(view.frame()).toContain('● shell · running · Compile');
-    expect(view.frame()).toContain('✔ shell · done · Finished job');
+    expect(view.frame()).toContain('● running · Compile');
+    expect(view.frame()).toContain('✔ done · Finished job');
     await view.press('\r');
     expect(view.frame()).toContain('last output');
     expect(view.frame()).not.toContain('bad');

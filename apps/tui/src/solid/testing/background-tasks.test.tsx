@@ -168,7 +168,7 @@ for (const width of [40, 80])
       expect(ui.frame()).toContain('Build project');
       await ui.handleKey('Enter');
       await ui.waitFor('BUILD_OUTPUT');
-      expect(ui.frame()).toContain('exit 0');
+      expect(ui.frame()).toContain('Exit 0');
       expect(ui.frame().split('\n')).toHaveLength(16);
       for (const line of ui.frame().split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
       await ui.handleKey('Escape');

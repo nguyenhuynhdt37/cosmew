@@ -1,6 +1,4 @@
 import {SLASH_COMMANDS, normalizeSlashCommandName, type FutrynClient, type McpPromptView} from '@cosmew/sdk';
-import {safeText} from '../../ui/text-layout';
-import {graphemes, textWidth, wrapWords} from '../../../input/text';
 import {EMOJI} from '../composer/logic';
 
 export interface Completion {
@@ -145,42 +143,8 @@ function nearTypo(name: string, query: string): boolean {
   return a.slice(1) === b.slice(1) || (a[0] === b[1] && a[1] === b[0] && a.slice(2) === b.slice(2));
 }
 
-/** Cell-aware two-line descriptions, with explicit truncation instead of hidden overflow. */
-export function descriptionLines(text: string, width: number): string[] {
-  const lines = wrapWords(safeText(text), width);
-  if (lines.length <= 2) return lines;
-  let last = lines[1]!;
-  while (last && textWidth(last + '…') > Math.max(1, width))
-    last = last.includes(' ')
-      ? last.slice(0, last.lastIndexOf(' '))
-      : [...graphemes(last)]
-          .slice(0, -1)
-          .map(x => x.segment)
-          .join('');
-  return [lines[0]!, last.trimEnd() + '…'];
-}
-/** Rows one item takes: files are one line, commands and skills wrap their description to at most two. */
-export function itemRows(item: Completion, descriptionWidth: number): number {
-  return item.kind === 'file' ? 1 : Math.max(1, descriptionLines(item.description, descriptionWidth).length);
-}
-/** First item of the window that keeps `selected` visible inside a budget of terminal rows (reference: 5). */
-export function menuWindow(
-  items: readonly Completion[],
-  selected: number,
-  descriptionWidth: number,
-  rowBudget = 5,
-): {start: number; end: number} {
-  if (!items.length) return {start: 0, end: 0};
-  const index = Math.max(0, Math.min(selected, items.length - 1));
-  let start = 0;
-  for (;;) {
-    let rows = 0,
-      end = start;
-    while (end < items.length && (end === start || rows + itemRows(items[end]!, descriptionWidth) <= rowBudget)) {
-      rows += itemRows(items[end]!, descriptionWidth);
-      end++;
-    }
-    if (index < end || start >= index) return {start, end: Math.max(end, start + 1)};
-    start++;
-  }
+/** Keep the selected match within a budget of one row per result. */
+export function menuWindow(count: number, selected: number, rowBudget: number): {start: number; end: number} {
+  const start = Math.max(0, Math.min(selected, count - 1) - rowBudget + 1);
+  return {start, end: Math.min(count, start + rowBudget)};
 }

@@ -1,17 +1,9 @@
 /** @jsxImportSource @opentui/solid */
-import {createSignal, For, Show} from 'solid-js';
-import {Box, Pointer, TextLine, safeText, useUiTheme} from '../../ui';
+import {createMemo, createSignal, For, Show} from 'solid-js';
+import {Box, Pointer, SectionHeader, TextLine, safeText, truncatePath, truncateText, useUiTheme} from '../../ui';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
-import {descriptionLines, menuWindow, type Completion} from './logic';
-export {
-  completionContext,
-  descriptionLines,
-  getCompletions,
-  itemRows,
-  menuWindow,
-  type Completion,
-  type CompletionContext,
-} from './logic';
+import {menuWindow, type Completion} from './logic';
+export {completionContext, getCompletions, menuWindow, type Completion, type CompletionContext} from './logic';
 
 export function useAutocomplete() {
   const [selected, setSelected] = createSignal<number | null>(null);
@@ -40,67 +32,76 @@ export interface AutocompleteProps {
   width?: number;
 }
 
-/** Name column 42 cells from the pointer, accented selection, files as `+ path`. */
+/** The selected result stays visible in a fixed-height list of single-row matches. */
 export function Autocomplete(props: AutocompleteProps) {
   const ui = useUiTheme();
   const terminal = useTerminalSize();
   const room = () => Math.max(1, props.width ?? terminal().columns ?? 80);
-  const nameWidth = () => Math.min(40, Math.max(1, Math.floor((room() - 4) * 0.45)));
-  const descriptionWidth = () => Math.max(1, room() - 4 - nameWidth());
-  const selectedProp = () => props.selected ?? 0;
-  const index = () => Math.max(0, Math.min(selectedProp(), props.items.length - 1));
-  const range = () => menuWindow(props.items, index(), descriptionWidth(), Math.max(1, props.visibleRows ?? 5));
-  const visibleItems = () => props.items.slice(range().start, range().end);
+  const contentWidth = () => Math.max(1, room() - 4);
+  const nameWidth = () => Math.min(34, Math.max(1, Math.floor(contentWidth() * 0.42)));
+  const descriptionWidth = () => Math.max(1, contentWidth() - nameWidth() - 2);
+  const selected = () => Math.min(props.selected ?? 0, props.items.length - 1);
+  const budget = () => Math.max(1, props.visibleRows ?? (terminal().rows < 16 ? 3 : 5));
+  const range = createMemo(() => menuWindow(props.items.length, selected(), budget()));
+  const title = createMemo(() => {
+    const kinds = new Set(props.items.map(item => item.kind));
+    const label = kinds.has('file')
+      ? 'Files'
+      : kinds.has('emoji')
+        ? 'Emoji'
+        : kinds.has('skill')
+          ? kinds.size === 1
+            ? 'Skills'
+            : 'Commands & skills'
+          : 'Commands';
+    return `${label} · ${props.items.length} ${props.items.length === 1 ? 'match' : 'matches'}`;
+  });
+  const oneLine = (value: string) => safeText(value).replace(/\s+/g, ' ').trim();
 
   return (
-    <Box flexDirection="column" width={room()} minWidth={0}>
-      <For each={visibleItems()}>
-        {(item, offset) => {
-          const active = () => selectedProp() >= 0 && range().start + offset() === index();
-          const tint = () => (active() ? ui.color('selected') : ui.color('dim'));
-          return (
-            <Show
-              when={item.kind === 'file'}
-              fallback={
-                <Box paddingLeft={2} minWidth={0}>
-                  <Pointer selected={active()} />
-                  <TextLine
-                    width={nameWidth()}
-                    color={
-                      active()
-                        ? tint()
-                        : ui.color(item.kind === 'skill' || item.kind === 'mcp-prompt' ? 'thinking' : 'command')
-                    }
-                    wrap="truncate-end"
-                  >
-                    {safeText(item.label)}
-                  </TextLine>
-                  <Box flexDirection="column" width={descriptionWidth()} minWidth={0}>
-                    <For each={descriptionLines(item.description, descriptionWidth())}>
-                      {line => (
-                        <TextLine width={descriptionWidth()} color={tint()} wrap="truncate-end">
-                          {line}
-                        </TextLine>
-                      )}
-                    </For>
-                  </Box>
-                </Box>
-              }
-            >
-              <Box paddingLeft={2} minWidth={0}>
+    <Show when={props.items.length}>
+      <Box flexDirection="column" width={room()} paddingLeft={2} minWidth={0}>
+        <SectionHeader title={title()} />
+        <For each={props.items.slice(range().start, range().end)}>
+          {(item, offset) => {
+            const active = () => range().start + offset() === selected();
+            const nameColor = () =>
+              ui.color(
+                active() ? 'selected' : item.kind === 'skill' || item.kind === 'mcp-prompt' ? 'thinking' : 'command',
+              );
+            return (
+              <Box minWidth={0}>
                 <Pointer selected={active()} />
-                <TextLine
-                  width={Math.max(1, room() - 4)}
-                  color={active() ? tint() : ui.color('path')}
-                  wrap="truncate-end"
+                <Show
+                  when={item.kind !== 'file'}
+                  fallback={
+                    <TextLine
+                      width={contentWidth()}
+                      color={ui.color(active() ? 'selected' : 'path')}
+                      wrap="truncate-end"
+                    >
+                      {truncatePath(safeText(item.label).replace(/^@/, '').replace(/\n/g, ' '), contentWidth())}
+                    </TextLine>
+                  }
                 >
-                  {`+ ${safeText(item.label.replace(/^@/, ''))}`}
-                </TextLine>
+                  <TextLine width={nameWidth()} color={nameColor()} wrap="truncate-end">
+                    {truncateText(oneLine(item.label), nameWidth())}
+                  </TextLine>
+                  <Box marginLeft={2} minWidth={0}>
+                    <TextLine
+                      width={descriptionWidth()}
+                      color={ui.color(active() ? 'selected' : 'dim')}
+                      wrap="truncate-end"
+                    >
+                      {truncateText(oneLine(item.description), descriptionWidth())}
+                    </TextLine>
+                  </Box>
+                </Show>
               </Box>
-            </Show>
-          );
-        }}
-      </For>
-    </Box>
+            );
+          }}
+        </For>
+      </Box>
+    </Show>
   );
 }

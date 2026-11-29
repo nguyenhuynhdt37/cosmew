@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+ /fixture
+ Only continue if you trust this folder.
+ Cosmew can read, edit, and run files here.
+ Each tool still follows permissions.
+ Cosmew remembers workspace consent.
+ Security guide
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel

@@ -5,7 +5,18 @@ import {nextGrapheme, textWidth} from '../../../input/text';
 import {useBindingLabel} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
-import {Box, Rule, Text, TextLine, leadingSlashCommand, safeText, useUiTheme} from '../../ui';
+import {
+  Box,
+  KeyHint,
+  Rule,
+  SectionHeader,
+  Text,
+  TextLine,
+  leadingSlashCommand,
+  safeText,
+  truncateText,
+  useUiTheme,
+} from '../../ui';
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
 import {editorName, visualRows} from './logic';
@@ -16,26 +27,32 @@ export {useComposer, type ComposerController, type ComposerOptions, type SubmitA
 export {editorName, visualRows, moveCursor, edit, insertText, verticalMove} from './logic';
 export {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
 
-/** Messages typed while a turn runs: `❯ text` on the user background, then the send-now hint (spec 2). */
+/** Keep a compact preview of queued messages so it cannot displace the active prompt. */
 export function QueuedMessages(props: {messages: readonly string[]; width: number}) {
   const ui = useUiTheme();
+  const terminal = useTerminalSize();
+  const send = useBindingLabel('Chat', 'chat:sendNow');
+  const sendKey = () => send().split('/').at(-1) ?? '';
+  const limit = () => Math.max(1, Math.min(5, Math.floor((terminal().rows - 8) / 4)));
+  const title = () => `Queued · ${props.messages.length}`;
   return (
     <Show when={props.messages.length > 0}>
-      <Box flexDirection="column" width={props.width} minWidth={0}>
-        <Text> </Text>
-        <For each={props.messages}>
+      <Box flexDirection="column" width={props.width} paddingLeft={2} minWidth={0}>
+        <SectionHeader
+          title={title()}
+          extra={
+            <Show when={sendKey() !== 'unbound' && textWidth(`${title()}  ${sendKey()} send now`) <= props.width - 2}>
+              <KeyHint keys={sendKey()} label="send now" />
+            </Show>
+          }
+        />
+        <For each={props.messages.slice(-limit())}>
           {message => (
-            <Box flexDirection="column" width={props.width} minWidth={0}>
-              <Text wrap="truncate-end" color={ui.color('dim')} backgroundColor={ui.color('userMessage')}>
-                {`❯ ${safeText(message).replace(/\s*\n\s*/g, ' ')}`}
-              </Text>
-              <Text wrap="truncate-end" color={ui.color('dim')}>
-                {'  ⎿  Queued · ctrl+x ctrl+s to send now'}
-              </Text>
-            </Box>
+            <Text wrap="truncate-end" color={ui.color('dim')} backgroundColor={ui.color('userMessage')}>
+              {`❯ ${safeText(message).replace(/\s*\n\s*/g, ' ')}`}
+            </Text>
           )}
         </For>
-        <Text> </Text>
       </Box>
     </Show>
   );
@@ -57,14 +74,26 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
     const prevKey = previous().split('/')[0]!;
     const nextKey = next().split('/')[0]!;
     const newlineKey = newline().split('/')[0]!;
-    const suggestions = [[prevKey, nextKey].filter(key => key !== 'unbound').join('/'), 'select'];
-    const enterAction = controller.selected < 0 ? 'send as typed' : controller.completionRunsCommand ? 'run' : 'insert';
+    const compact = props.width < 56;
+    const suggestions = [[prevKey, nextKey].filter(key => key !== 'unbound').join('/'), compact ? '' : 'select'];
+    const enterAction =
+      controller.selected < 0
+        ? compact
+          ? 'send'
+          : 'send as typed'
+        : controller.completionRunsCommand
+          ? 'run'
+          : 'insert';
     const hints = controller.items.length
-      ? [[complete(), 'complete'], [send(), enterAction], suggestions, [dismiss(), 'dismiss']]
+      ? [
+          [send(), enterAction],
+          [complete(), compact ? 'fill' : 'complete'],
+          suggestions,
+          [dismiss(), compact ? '' : 'dismiss'],
+        ]
       : controller.startupSuggestion
         ? [
             [[complete(), '→'].filter(key => key !== 'unbound').join('/'), 'accept suggestion'],
-            ...(controller.vimMode ? [] : [['?', 'shortcuts']]),
             [mode(), 'permissions'],
             ['/', 'commands'],
             ...(controller.workspaceAccess ? [['@', 'files']] : []),
@@ -82,10 +111,10 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
     let remaining = Math.max(0, props.width - 2 - textWidth(vimHint));
     const displayed: [string, string][] = [];
     for (const [key, label] of hints) {
-      if (!key || key === 'unbound' || !label) continue;
-      const size = textWidth(`${key} ${label}`) + (vimHint || displayed.length ? 3 : 0);
+      if (!key || key === 'unbound') continue;
+      const size = textWidth(label ? `${key} ${label}` : key) + (vimHint || displayed.length ? 3 : 0);
       if (size > remaining) continue;
-      displayed.push([key, label]);
+      displayed.push([key, label ?? '']);
       remaining -= size;
     }
     return {vimHint, displayed};
@@ -99,7 +128,7 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
           {(entry, index) => (
             <Text>
               {computed().vimHint || index() ? ' · ' : ''}
-              <Text color={ui.color('command')}>{entry[0]}</Text> {entry[1]}
+              <KeyHint keys={entry[0]} label={entry[1]} />
             </Text>
           )}
         </For>
@@ -116,19 +145,22 @@ export interface ComposerViewProps {
   isActive?: boolean;
   /** Show shortcuts that apply to the current input state. */
   showHints?: boolean;
-  /** Fullscreen bottom block: fixed effort row, blank row before the footer. */
+  /** Use the fullscreen bottom block. */
   fullscreen?: boolean;
-  /** Spinner and tip, directly above the effort row. */
+  /** Activity row directly above the composer. */
   activity?: JSX.Element;
   /** Warning line between the lower rule and the footer. */
   warning?: string;
   transcriptHint?: string;
+  toastInTranscript?: boolean;
 }
 
 /** Controlled view lets the shell share interrupt ownership without refs. */
 export function ComposerView(props: ComposerViewProps) {
   const terminal = useTerminalSize();
   const manageKey = useBindingLabel('Chat', 'history:next');
+  const interruptKey = useBindingLabel('Chat', 'chat:cancel');
+  const editorKey = useBindingLabel('Chat', 'chat:externalEditor');
   const theme = useTheme();
   const ui = useUiTheme();
 
@@ -136,20 +168,18 @@ export function ComposerView(props: ComposerViewProps) {
   const maxRows = () => Math.max(1, props.maxRows ?? 6);
   const showHints = () => props.showHints !== false;
   const fullscreen = () => !!props.fullscreen;
+  const compactExit = () => !!props.controller.exitKey && terminal().rows <= 10;
   const outerWidth = () => Math.max(1, props.width ?? terminal().columns ?? 80);
   const innerWidth = () => Math.max(1, outerWidth() - 2);
   const taskRows = () => ((terminal().rows ?? 24) < 24 ? 1 : 3);
   const taskStart = () =>
     Math.max(0, props.controller.tasks.findIndex(task => task.id === props.controller.selectedTask) - taskRows() + 1);
-  // Running: empty placeholder, or the queue hint when messages wait (spec 2).
-  const hint = () =>
-    props.controller.busy
-      ? props.controller.queued.length
-        ? 'Press up to edit queued messages'
-        : ''
-      : (props.placeholder ??
-        props.controller.startupSuggestion ??
-        (props.controller.draft.value === '!' ? 'Type a shell command' : ''));
+  const hint = () => {
+    if (props.controller.draft.value === '!') return props.placeholder ?? 'Type a shell command';
+    if (props.controller.busy) return props.controller.queued.length ? '↑ edit queued messages' : 'Type to queue';
+    const suggestion = props.controller.startupSuggestion;
+    return props.placeholder ?? (suggestion ? `Suggestion · ${suggestion}` : 'Type a message');
+  };
   // `#` is only a dispatch prefix now: it keeps the normal prompt and rules (spec 2).
   const mode = () => (props.controller.draft.value.startsWith('!') ? 'bash' : 'prompt');
   const promptColor = () =>
@@ -186,15 +216,11 @@ export function ComposerView(props: ComposerViewProps) {
     props.controller.status.activeModel?.reasoningEfforts?.length
       ? safeText(props.controller.status.reasoningEffort ?? 'default')
       : '';
-  // One right-aligned slot above the rule: the deleted-text hint, the editor hint, else the effort line.
+  const multiline = createMemo(() => displayValue().split('\n').length);
+  const multilineLabel = () =>
+    `Multiline · line ${displayValue().slice(0, displayCursor()).split('\n').length}/${multiline()}`;
   const slot = () =>
-    props.controller.slotNotice
-      ? props.controller.slotNotice
-      : props.controller.pasteDeletedHint
-        ? 'ctrl+y to paste deleted text'
-        : displayValue().includes('\n')
-          ? `ctrl+g to edit in ${editorName()}`
-          : '';
+    props.controller.slotNotice || (props.controller.pasteDeletedHint ? 'ctrl+y to paste deleted text' : '');
 
   return (
     <Show
@@ -234,30 +260,41 @@ export function ComposerView(props: ComposerViewProps) {
         }
       >
         <Box flexDirection="column" width={outerWidth()} minWidth={0}>
-          <QueuedMessages messages={props.controller.queued} width={outerWidth()} />
-          {props.activity}
-          <Show when={props.controller.items.length > 0}>
+          <Show when={!compactExit()}>
+            <QueuedMessages messages={props.controller.queued} width={outerWidth()} />
+            {props.activity}
+          </Show>
+          <Show when={!compactExit() && props.controller.items.length > 0}>
             <Autocomplete items={props.controller.items} selected={props.controller.selected} width={outerWidth()} />
           </Show>
-          <Show when={!props.controller.items.length && (fullscreen() || slot() || effort())}>
-            {/* Reference: effort and deleted-text hint end two cells before the edge; the editor hint ends 18 cells before. */}
-            <Box width={outerWidth()} justifyContent="flex-end" paddingRight={slot().startsWith('ctrl+g') ? 18 : 2}>
+          <Show when={!compactExit() && !props.controller.items.length && (slot() || multiline() > 1)}>
+            <Box width={outerWidth()} paddingX={2} justifyContent={slot() ? 'flex-end' : 'flex-start'} minWidth={0}>
               <Show
                 when={slot()}
                 fallback={
-                  <Show when={effort()} fallback={<Text> </Text>}>
-                    <Text color={ui.color('dim')}>
-                      <Text color={ui.color('thinking')}>{`◐ ${effort()}`}</Text> ·{' '}
-                      <Text color={ui.color('command')}>/effort</Text>
-                    </Text>
-                  </Show>
+                  <Text wrap="truncate-end" color={ui.color('dim')}>
+                    {multilineLabel()}
+                    <Show when={editorKey() !== 'unbound' && outerWidth() >= 56}>
+                      {' · '}
+                      <KeyHint keys={editorKey().split('/')[0]!} label={`edit in ${editorName()}`} />
+                    </Show>
+                  </Text>
                 }
               >
-                <Text color={ui.color('dim')}>{slot()}</Text>
+                <Show
+                  when={props.controller.pasteDeletedHint && !props.controller.slotNotice}
+                  fallback={
+                    <Text wrap="truncate-end" color={ui.color('dim')}>
+                      {slot()}
+                    </Text>
+                  }
+                >
+                  <KeyHint keys="ctrl+y" label="to paste deleted text" />
+                </Show>
               </Show>
             </Box>
           </Show>
-          <Show when={props.controller.images.length > 0}>
+          <Show when={!compactExit() && props.controller.images.length > 0}>
             <Box paddingLeft={2} gap={1} width={outerWidth()} flexWrap="wrap">
               <For each={props.controller.images}>
                 {(image, index) => (
@@ -278,7 +315,7 @@ export function ComposerView(props: ComposerViewProps) {
                   <Text color={promptColor()}>{marker()}</Text>
                   <Text color={theme.color('foregroundSubtle')}>
                     <Text inverse={isActive()}>{safeText(hint()).slice(0, 1) || ' '}</Text>
-                    {safeText(hint()).slice(1)}
+                    {truncateText(safeText(hint()).slice(1), Math.max(1, outerWidth() - 3))}
                   </Text>
                 </Text>
               }
@@ -339,7 +376,7 @@ export function ComposerView(props: ComposerViewProps) {
             </Show>
           </Box>
           <Rule width={outerWidth()} color={ruleColor()} />
-          <Show when={fullscreen() && props.warning}>
+          <Show when={!compactExit() && fullscreen() && props.warning}>
             <Box paddingLeft={2} width={outerWidth()}>
               <TextLine width={Math.max(1, outerWidth() - 2)} color={theme.color('warning')}>
                 {`⚠ ${props.warning}`}
@@ -348,6 +385,7 @@ export function ComposerView(props: ComposerViewProps) {
           </Show>
           <Show
             when={
+              !compactExit() &&
               !props.controller.shortcuts &&
               isActive() &&
               showHints() &&
@@ -357,7 +395,7 @@ export function ComposerView(props: ComposerViewProps) {
               <Show
                 when={props.controller.vimMode && props.controller.vimMode !== 'NORMAL'}
                 fallback={
-                  <Show when={fullscreen() && !props.controller.shortcuts}>
+                  <Show when={!compactExit() && fullscreen() && !props.controller.shortcuts}>
                     <Text> </Text>
                   </Show>
                 }
@@ -371,11 +409,11 @@ export function ComposerView(props: ComposerViewProps) {
             <ComposerHint controller={props.controller} width={outerWidth()} bash={mode() === 'bash'} />
           </Show>
           <SandboxBanner
-            enabled={props.controller.status.sandbox.enabled}
+            enabled={!compactExit() && props.controller.status.sandbox.enabled}
             count={props.controller.status.sandboxBlockedOperations}
           />
-          <SessionModeBanner mode={props.controller.status.mode} width={outerWidth()} />
-          <Show when={!props.controller.shortcuts && props.controller.tasks.length > 0}>
+          <SessionModeBanner mode={compactExit() ? 'chat' : props.controller.status.mode} width={outerWidth()} />
+          <Show when={!compactExit() && !props.controller.shortcuts && props.controller.tasks.length > 0}>
             <Box flexDirection="column" width={outerWidth()} paddingLeft={2} minWidth={0}>
               <Text wrap="truncate-end" color={ui.color('dim')}>
                 {`Tasks · ${manageKey()} to manage`}
@@ -399,11 +437,21 @@ export function ComposerView(props: ComposerViewProps) {
             mode={props.controller.status.permissionMode}
             bash={mode() === 'bash'}
             busy={props.controller.busy}
+            interruptKey={interruptKey()}
+            model={props.controller.status.selection?.modelId}
+            effort={effort()}
+            costUSD={props.controller.status.usage?.costUSD}
+            showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
             agents={props.controller.agents}
             shells={props.controller.backgroundShells}
             width={outerWidth()}
             shortcuts={props.controller.shortcuts ? props.controller.shortcutColumns : undefined}
-            message={props.controller.notice || props.controller.completionError}
+            exitKey={props.controller.exitKey}
+            message={
+              (props.toastInTranscript && props.controller.notice === props.controller.toast
+                ? undefined
+                : props.controller.notice) || props.controller.completionError
+            }
             remaining={contextLeft(props.controller.context)}
             context={
               props.controller.status.selection

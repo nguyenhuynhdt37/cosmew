@@ -5,8 +5,7 @@ import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {Box, Panel, TextLine, useUiTheme} from '../../ui';
-import {wrapWords} from '../../../input/text';
+import {DialogBody, DialogFrame, KeyHint, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
 import {Onboarding, useOnboarding} from '../onboarding';
 export {verificationMessage} from '../../../core/features/startup-gate/logic';
 export interface StartupGateOptions {
@@ -17,6 +16,9 @@ export function useStartupGate(options: StartupGateOptions) {
   const client = useClient();
   const onboarding = useOnboarding();
   const [trusted, setTrusted] = createSignal(client.workspaceTrusted());
+  const needsTrust = !trusted();
+  const settingUp = !!onboarding.step;
+  const steps = settingUp ? onboarding.steps.length + Number(needsTrust) : 1;
   const [index, setIndex] = createSignal(0);
   const [exiting, setExiting] = createSignal(false);
   let opened = false;
@@ -66,6 +68,10 @@ export function useStartupGate(options: StartupGateOptions) {
   );
   return {
     onboarding,
+    get progress() {
+      const step = onboarding.step;
+      return `Step ${step ? onboarding.steps.indexOf(step) + 1 : steps} of ${steps}`;
+    },
     get error() {
       return error() || onboarding.error;
     },
@@ -87,9 +93,7 @@ export function StartupGate(props: StartupGateProps) {
   const {color} = useTheme();
   const ui = useUiTheme();
   const terminal = useTerminalSize();
-  const compact = () => terminal().rows < 20;
-  const gap = () => (compact() ? 0 : 1);
-  const wrap = (text: string) => wrapWords(text, Math.max(1, (props.width ?? terminal().columns) - 2)).join('\n');
+  const width = () => props.width ?? terminal().columns;
   return (
     <>
       <Show when={props.state.error}>
@@ -98,41 +102,35 @@ export function StartupGate(props: StartupGateProps) {
       <Show
         when={!props.state.onboarding.step}
         fallback={
-          <Onboarding step={props.state.onboarding.step!} finish={props.state.onboarding.finish} width={props.width} />
+          <Onboarding
+            step={props.state.onboarding.step!}
+            progress={props.state.progress}
+            finish={props.state.onboarding.finish}
+            width={props.width}
+          />
         }
       >
         <Show when={props.state.showTrust}>
-          <Panel width={props.width} ruleStyle="dialog" accent={color('warning')} title="Accessing workspace:">
-            <Box height={gap()} />
-            <TextLine bold>{props.state.workspace}</TextLine>
-            <Box height={gap()} />
-            <Show
-              when={!compact()}
-              fallback={<TextLine>Only continue if you trust this project and its files.</TextLine>}
-            >
-              <TextLine>
-                {wrap(
-                  "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.",
-                )}
+          <DialogFrame
+            width={width()}
+            accent={color('warning')}
+            header={{title: 'Accessing workspace:', subtitle: props.state.progress}}
+            subject={<TextLine bold>{truncatePath(safeText(props.state.workspace), width() - 2)}</TextLine>}
+            body={
+              <DialogBody>
+                <TextLine>Trust enables workspace tools.</TextLine>
+                <TextLine>Tools can read, edit, and run files.</TextLine>
+                <TextLine>Trust grants no tool permissions.</TextLine>
+                <TextLine color={color('foregroundMuted')}>Cosmew remembers workspace consent.</TextLine>
+              </DialogBody>
+            }
+            options={['No, exit', 'Yes, I trust this folder'].map((label, i) => (
+              <TextLine color={props.state.index === i ? ui.color('selected') : undefined}>
+                {`${props.state.index === i ? '❯' : ' '} ${label}`}
               </TextLine>
-              <Box height={gap()} />
-              <TextLine>Cosmew will be able to read, edit, and execute files here.</TextLine>
-              <Box height={gap()} />
-              <TextLine color={color('foregroundMuted')}>
-                {wrap('Consent is remembered for this workspace and does not grant individual tool permissions.')}
-              </TextLine>
-              <Box height={gap()} />
-            </Show>
-            <TextLine color={color('foregroundMuted')}>Security guide</TextLine>
-            <Box height={gap()} />
-            {['No, exit', 'Yes, I trust this folder'].map((label, i) => (
-              <TextLine
-                color={props.state.index === i ? ui.color('selected') : undefined}
-              >{`${props.state.index === i ? '❯' : ' '} ${label}`}</TextLine>
             ))}
-            <Box height={gap()} />
-            <TextLine color={color('foregroundMuted')}>Enter to confirm · Esc to cancel</TextLine>
-          </Panel>
+            footer={<KeyHint keys="Enter" label="to confirm · Esc to cancel" essential />}
+          />
         </Show>
       </Show>
     </>

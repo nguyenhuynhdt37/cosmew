@@ -1,0 +1,15 @@
+
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+
+
+  Skills · 1 match
+  ❯ $review          Review changes for…
+────────────────────────────────────────
+❯ $rev
+────────────────────────────────────────
+  enter insert · tab fill · ↑/↓ · esc
+  manual mode on · sample-model

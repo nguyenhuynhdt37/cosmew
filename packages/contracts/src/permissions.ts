@@ -30,6 +30,16 @@ export const permissionPromptRequestSchema = z.strictObject({
   reason: z.string().max(400),
   /** Effective shell launch sandbox for display. Approval scope and policy are evaluated separately. */
   commandSandbox: z.enum(['disabled', 'escape', 'excluded', 'sandboxed']).optional(),
+  /** Redacted review details. The authorization target and scope remain separate. */
+  review: z
+    .strictObject({
+      target: z.string().max(8192).optional(),
+      cwd: z.string().max(4096).optional(),
+      justification: z.string().max(2048).optional(),
+      arguments: z.string().max(4096).optional(),
+      outsideWorkspace: z.boolean().optional(),
+    })
+    .optional(),
   scopeHash: z.string().min(8).max(128),
   createdAt: z.string().datetime(),
   expiresAt: z.string().datetime(),

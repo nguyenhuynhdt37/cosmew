@@ -1,6 +1,8 @@
 # Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 2`)
 
-Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Hợp đồng SDK (`CONTRACT_VERSION`) và mô hình quyền ([ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md)) không thay đổi.
+Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Mô hình quyền theo [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md).
+
+SDK contract 1.73 bổ sung trường `review` tuỳ chọn trên permission prompt trong snapshot và callback UI. Trường này chứa phần hiển thị đã redact. Scope, quyết định và việc thực thi thuộc backend. [ADR 0132](../adr/0132-approval-review-details.md)
 
 ## Phiên bản
 

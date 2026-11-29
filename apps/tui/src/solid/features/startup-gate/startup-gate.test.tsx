@@ -35,19 +35,19 @@ test('trust frame defaults to refusal and never probes or enables tools on Enter
   const frame = view.lastFrame()!;
   expect(frame).toContain('─'.repeat(80));
   expect(frame).toContain('Accessing workspace:');
-  expect(frame).toContain('Quick safety check:');
-  expect(frame).toContain('Cosmew will be able to read, edit, and execute files here.');
-  expect(frame).toContain('Consent is remembered for this workspace');
+  expect(frame).toContain('Trust enables workspace tools.');
+  expect(frame).toContain('Tools can read, edit, and run files.');
+  expect(frame).toContain('Trust grants no tool permissions.');
   expect(frame).toContain('❯ No, exit');
   expect(frame).toContain('Enter to confirm · Esc to cancel');
-  // Spec 5 order: title, path, paragraph, access line, dim consent block, "Security guide", choices, footer.
   const order = [
     'Accessing workspace:',
+    'Step 1 of 1',
     '/fixture',
-    'Quick safety check',
-    'Cosmew will be able',
-    'Consent is remembered',
-    'Security guide',
+    'Trust enables workspace tools',
+    'Tools can read, edit, and run files',
+    'Trust grants no tool permissions',
+    'Cosmew remembers workspace consent',
     '❯ No, exit',
     'Yes, I trust this folder',
     'Enter to confirm',
@@ -100,13 +100,13 @@ test('trust copy wraps without leading whitespace and separates choices and foot
     const view = await renderGate(() => <Gate />);
     await view.flush();
     const frame = view.lastFrame()!;
-    const paragraph = frame.slice(frame.indexOf(' Quick safety check:'), frame.indexOf(' Cosmew will'));
+    const paragraph = frame.slice(frame.indexOf(' Trust enables'), frame.indexOf(' Tools can'));
     for (const line of paragraph.split('\n').filter(line => line.trim())) {
       expect(line.startsWith(' ')).toBe(true);
       expect(line.startsWith('  ')).toBe(false);
     }
-    expect(frame).toContain('\n\n ❯ No, exit');
-    expect(frame).toContain('Yes, I trust this folder\n\n Enter to confirm · Esc to cancel');
+    expect(frame).toContain('\n ❯ No, exit');
+    expect(frame).toContain('Yes, I trust this folder\n Enter to confirm · Esc to cancel');
     await view.unmount();
   }
 });

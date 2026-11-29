@@ -2,54 +2,45 @@
 
 exports[`plan approval frame matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- ──────────────────────────────────────
  Ready to code?
- Here is Cosmew's plan:
- ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Review Cosmew's plan
  Add subtract
+
  Plan detail
- ──────────────────────────────────────
- Would you like to proceed?
- ❯ 1. Yes, and accept edits
-      automatically
+ +29 more lines · PgUp/PgDn
+ ❯ 1. Yes, auto-accept edits
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
- ctrl+g to edit in $EDITOR · Plan
- artifact unavailable in this host
- Enter to select · PgUp/PgDn plan · Esc
-  to cancel"
+ Enter to select · Esc to cancel
+ ctrl+g to edit in $EDITOR"
 `;
 
 exports[`plan approval frame matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- ──────────────────────────────────────────────────────────────────────────────
  Ready to code?
- Here is Cosmew's plan:
- ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Review Cosmew's plan
  Add subtract
+
  Plan detail
- ──────────────────────────────────────────────────────────────────────────────
- Would you like to proceed?
+ +29 more lines · PgUp/PgDn
  ❯ 1. Yes, and accept edits automatically
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
- ctrl+g to edit in $EDITOR · Plan artifact unavailable in this host
- Enter to select · PgUp/PgDn plan · Esc to cancel"
+ Enter to select · Esc to cancel
+ ctrl+g to edit in $EDITOR · Plan artifact unavailable in this host"
 `;
 
 exports[`plan approval frame matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Ready to code?
- Here is Cosmew's plan:
- ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Review Cosmew's plan
  Add subtract
+
  Plan detail
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Would you like to proceed?
+ +29 more lines · PgUp/PgDn
  ❯ 1. Yes, and accept edits automatically
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
- ctrl+g to edit in $EDITOR · Plan artifact unavailable in this host
- Enter to select · PgUp/PgDn plan · Esc to cancel"
+ Enter to select · Esc to cancel
+ ctrl+g to edit in $EDITOR · Plan artifact unavailable in this host"
 `;

@@ -25,6 +25,7 @@ export interface OptionListProps {
   indent?: number;
   width?: number;
   start?: number;
+  singleLine?: boolean;
 }
 /** Pointer input only highlights; keyboard confirmation remains explicit. */
 export function OptionList(input: OptionListProps) {
@@ -76,7 +77,7 @@ export function OptionList(input: OptionListProps) {
                         : undefined
                   }
                   preserveWhitespace
-                  wrap="wrap"
+                  wrap={props.singleLine ? 'truncate-end' : 'wrap'}
                 >
                   {item.prefix ?? ''}
                   {typeof item.content === 'function' ? item.content() : (item.content ?? safeText(item.label))}

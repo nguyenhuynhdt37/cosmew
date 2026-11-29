@@ -5,7 +5,7 @@ import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {ListPicker, Panel, Text, TextLine, useUiTheme} from '../../ui';
+import {ListPicker, Panel, TextLine} from '../../ui';
 import {PickerDialog, useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 
 export interface SessionsDialogProps extends DialogProps {
@@ -35,7 +35,6 @@ export function SessionsDialog(props: SessionsDialogProps) {
   const task = useDialogTask();
   const size = useDialogSize(props);
   const theme = useTheme();
-  const ui = useUiTheme();
   const [selected, setSelected] = createSignal<string | null>(null);
   const [deleting, setDeleting] = createSignal(false);
 
@@ -61,10 +60,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
   return (
     <Switch
       fallback={
-        <Panel width={size.width}>
-          <Text bold color={ui.color('rule')}>
-            Resume session
-          </Text>
+        <Panel title="Resume session" width={size.width}>
           <ListPicker
             items={sessions().map(s => ({
               id: s.id,
@@ -74,10 +70,17 @@ export function SessionsDialog(props: SessionsDialogProps) {
               keywords: s.id,
             }))}
             heading={project()}
+            placeholder="Filter sessions…"
             showSearch
-            empty="No sessions in this project yet"
+            empty="No saved chats to resume yet."
             visibleRows={size.visibleRows}
-            hint="Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close"
+            hint={
+              !sessions().length
+                ? 'Ctrl+N start a chat · Esc close'
+                : size.width < 64
+                  ? 'Enter resume · Esc close\n↑/↓ move · Ctrl+N new session'
+                  : 'Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close'
+            }
             onSelect={item => setSelected(item.id)}
           />
           <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>

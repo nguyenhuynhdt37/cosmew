@@ -1,11 +1,9 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
-"6 servers
-1 connected · 1 needs sign-in · 1 failed
-· 1 disabled · 1 connecting · 1 not
-connected
-User MCP servers
+"6 servers · 1 connected · 1 needs
+sign-in · 1 failed · 1 disabled · 1
+connecting · 1 not connected
 ✔ docs        HTTP · 5 tools
 ⚠ login       HTTP · needs sign-in
 ✘ failed      HTTP · Connection failed
@@ -23,10 +21,8 @@ Config: /fixture/mcp.json"
 `;
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
-"6 servers
-1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not
-connected
-User MCP servers
+"6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting
+ · 1 not connected
 ✔ docs        HTTP · 5 tools
 ⚠ login       HTTP · needs sign-in
 ✘ failed      HTTP · Connection failed
@@ -42,9 +38,7 @@ Config: /fixture/mcp.json"
 `;
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
-"6 servers
-1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
-User MCP servers
+"6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
 ✔ docs        HTTP · 5 tools
 ⚠ login       HTTP · needs sign-in
 ✘ failed      HTTP · Connection failed

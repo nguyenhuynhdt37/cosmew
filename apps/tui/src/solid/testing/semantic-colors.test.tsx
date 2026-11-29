@@ -209,13 +209,12 @@ test('native dialogs, panels, statuses and backgrounds retain the measured dark 
   );
   trust.paint('─', '#dfc290');
   trust.paint('❯ No, exit', '#8abeb7');
-  trust.paint('Security guide', '#a9abae');
+  trust.paint('Cosmew remembers workspace consent', '#a9abae');
   trust.paint('Enter to confirm · Esc to cancel', '#a9abae');
   const permission = await frame(theme, () => <PermissionRequestDialog request={request} width={100} />, client);
   permission.paint('─', '#81a2be');
   permission.paint('Edit file', '#81a2be');
   permission.paint('a.txt', '#afb8d4');
-  permission.paint('╌', '#a9abae');
   permission.paint('❯', '#8abeb7');
   permission.paint('Esc to cancel · Tab to amend', '#a9abae');
   expect(permission.colors('bg')).toContain('#3a403b');
@@ -232,7 +231,7 @@ test('native dialogs, panels, statuses and backgrounds retain the measured dark 
   settings.paint('╭', '#8abeb7');
   const rewind = await frame(theme, () => <RewindDialog width={100} />, client);
   rewind.paint('▔', '#81a2be');
-  rewind.paint('Enter to continue · Esc to cancel', '#a9abae');
+  rewind.paint('Enter review restore options · Esc cancel', '#a9abae');
   const welcome = await frame(theme, () => <Welcome status={client.status()} />, client);
   welcome.paint('█▄   ▄█', '#d7a38d');
   expect(welcome.colors('fg')).toContain('#a9abae');
@@ -265,3 +264,59 @@ test('native dialogs, panels, statuses and backgrounds retain the measured dark 
   for (const color of ['#a7c9ab', '#d8a7af', '#dfc290']) expect(activity.colors('fg')).toContain(color);
   await questionTask;
 });
+
+for (const [force, capability] of [
+  ['1', '16'],
+  ['2', '256'],
+  ['3', 'truecolor'],
+  ['0', 'none'],
+] as const) {
+  test(`notice severity remains distinct with ${capability} color`, async () => {
+    const theme = new ThemeEngine({env: {FORCE_COLOR: force}});
+    const notices = await frame(theme, () => (
+      <Notices
+        notices={[
+          {id: 'i', text: 'Task started', severity: 'info'},
+          {id: 's', text: 'Task completed', severity: 'success'},
+          {id: 'w', text: 'Task paused', severity: 'warning'},
+          {id: 'e', text: 'Task failed', severity: 'error'},
+        ]}
+      />
+    ));
+    expect(theme.colorCapability).toBe(capability);
+    for (const line of ['ℹ Task started', '✓ Task completed', '⚠ Task paused', '✕ Task failed'])
+      expect(notices.text).toContain(line);
+    const colors = notices.colors('fg');
+    colors.delete('');
+    if (capability === 'none') expect(colors.size).toBe(1);
+    else expect(colors.size).toBeGreaterThanOrEqual(4);
+  });
+
+  test(`compact sandbox review remains legible with ${capability} color`, async () => {
+    const theme = new ThemeEngine({env: {FORCE_COLOR: force}});
+    const {client} = createClientFixture();
+    const request = client.enqueuePermissionRequest({
+      capability: 'process.execute',
+      action: 'Run without sandbox',
+      target: 'bun test apps',
+      commandSandbox: 'escape',
+      reason: 'Run a host diagnostic',
+      review: {cwd: '/fixture', justification: 'Run a host diagnostic'},
+      decisions: ['once', 'session'],
+    });
+    const view = await renderSolid(() => <PermissionRequestDialog request={request} width={40} />, {
+      themeEngine: theme,
+      client,
+      width: 40,
+      rows: 15,
+    });
+    try {
+      expect(theme.colorCapability).toBe(capability);
+      expect(view.frame()).toMatch(/NO SANDBOX[\s\S]*bun test apps[\s\S]*Run a host diagnostic[\s\S]*❯ 3\. No/);
+      await view.press('\x1b');
+      expect(client.listPermissions()[0]?.status).toBe('denied');
+    } finally {
+      await view.unmount();
+    }
+  });
+}

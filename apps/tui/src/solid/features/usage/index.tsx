@@ -4,7 +4,8 @@ import {createEffect, createSignal, For, Show} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box, Text, useUiTheme} from '../../ui';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {Box, SectionHeader, Text, useUiTheme} from '../../ui';
 import {SettingsDialog} from '../settings';
 import {
   CONTEXT_GLYPH,
@@ -112,64 +113,77 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
   const cellColor = (kind: ContextCellKind) =>
     kind === 'free' || kind === 'buffer' ? muted() : kind === 'instructions' ? theme.color('info') : ui.color('rule');
 
+  const terminal = useTerminalSize();
+  const narrow = () => (props.width ?? terminal().columns) < 76;
+  const limit = () => (props.block.limitTokens ? `${contextTokens(props.block.limitTokens)} tokens` : 'Not reported');
+  const used = () =>
+    props.block.categories
+      .filter(item => item.kind === 'messages' || item.kind === 'instructions')
+      .reduce((sum, item) => sum + item.tokens, 0);
+  const labels = {
+    instructions: 'Instructions',
+    messages:
+      props.block.categories.find(item => item.kind === 'messages')?.label === 'Messages'
+        ? 'Messages'
+        : 'Messages / tools',
+    free: 'Free space',
+    buffer: 'Autocompact buffer',
+  };
+  const sources = () =>
+    `MCP: ${props.block.mcpNote.replace(/^└ (?:User )?/, '')} · ${props.block.agents} agents · ${props.block.skills} ${props.block.skills === 1 ? 'skill' : 'skills'}`;
   return (
-    <Box flexDirection="column" paddingLeft={5} width={props.width}>
-      <For each={props.block.rows}>
-        {(row, at) => {
-          const side = () => (at() === 0 ? undefined : at() === 1 ? 'header' : props.block.categories[at() - 2]);
-          const runs = () =>
-            row.reduce<{kind: ContextCellKind; text: string}[]>((acc, kind, i) => {
-              const glyph = `${CONTEXT_GLYPH[kind]}${i < row.length - 1 ? ' ' : ''}`;
-              const last = acc.at(-1);
-              if (last?.kind === kind) last.text += glyph;
-              else acc.push({kind, text: glyph});
-              return acc;
-            }, []);
-          return (
-            <Text wrap="truncate-end">
-              <For each={runs()}>{run => <Text color={cellColor(run.kind)}>{run.text}</Text>}</For>
-              <Show when={side() === 'header'}>
-                <Text>{'   Estimated usage by category'}</Text>
-              </Show>
-              <Show when={side() && side() !== 'header' ? (side() as ContextBlock['categories'][number]) : undefined}>
-                {item => (
-                  <Text>
-                    {'   '}
-                    <Text color={cellColor(item().kind)}>{CONTEXT_GLYPH[item().kind]}</Text>
-                    {` ${item().label}: `}
-                    <Text color={muted()}>{`${contextTokens(item().tokens)} tokens (${item().percent}%)`}</Text>
-                  </Text>
-                )}
-              </Show>
-            </Text>
-          );
-        }}
-      </For>
-      <Text> </Text>
-      <Text>
-        <Text bold>Context window:</Text>
-        {`  ${props.block.limitTokens ? `${contextTokens(props.block.limitTokens)} tokens` : 'Not reported'}`}
+    <Box flexDirection="column" paddingLeft={narrow() ? 2 : 5} width={props.width}>
+      <SectionHeader title="Context · estimated usage" />
+      <Text>{`Used ~${contextTokens(used())} · ${narrow() ? 'Window:' : 'Context window: '} ${limit()}`}</Text>
+      <Show
+        when={!narrow()}
+        fallback={
+          <For each={props.block.categories}>
+            {item => (
+              <Text
+                color={cellColor(item.kind)}
+              >{`${labels[item.kind]}: ${contextTokens(item.tokens)} (${item.percent}%)`}</Text>
+            )}
+          </For>
+        }
+      >
+        <For each={props.block.rows}>
+          {(row, at) => {
+            const side = () => (at() === 0 ? undefined : at() === 1 ? 'header' : props.block.categories[at() - 2]);
+            const runs = () =>
+              row.reduce<{kind: ContextCellKind; text: string}[]>((acc, kind, i) => {
+                const glyph = `${CONTEXT_GLYPH[kind]}${i < row.length - 1 ? ' ' : ''}`;
+                const last = acc.at(-1);
+                if (last?.kind === kind) last.text += glyph;
+                else acc.push({kind, text: glyph});
+                return acc;
+              }, []);
+            return (
+              <Text wrap="truncate-end">
+                <For each={runs()}>{run => <Text color={cellColor(run.kind)}>{run.text}</Text>}</For>
+                <Show when={side() === 'header'}>
+                  <Text>{'   Estimated usage by category'}</Text>
+                </Show>
+                <Show when={side() && side() !== 'header' ? (side() as ContextBlock['categories'][number]) : undefined}>
+                  {item => (
+                    <Text>{`   ${CONTEXT_GLYPH[item().kind]} ${item().label}: ${contextTokens(item().tokens)} tokens (${item().percent}%)`}</Text>
+                  )}
+                </Show>
+              </Text>
+            );
+          }}
+        </For>
+      </Show>
+      <Text color={muted()} wrap="truncate-end">
+        {sources()}
       </Text>
-      <Text> </Text>
-      <Text>
-        <Text bold>MCP tools</Text>
-        <Text color={muted()}> · /mcp</Text>
+      <Text color={muted()} wrap="truncate-end">
+        {narrow()
+          ? props.block.note.startsWith('System prompt')
+            ? 'System/tools excluded from estimate'
+            : 'Provider framing excluded from estimate'
+          : props.block.note}
       </Text>
-      <Text color={muted()}>{props.block.mcpNote}</Text>
-      <Text> </Text>
-      <Text>
-        <Text bold>Custom agents</Text>
-        <Text color={muted()}> · .cosmew/agents/</Text>
-      </Text>
-      <Text color={muted()}>{`└ ${props.block.agents} agents`}</Text>
-      <Text> </Text>
-      <Text>
-        <Text bold>Skills</Text>
-        <Text color={muted()}> · /skills</Text>
-      </Text>
-      <Text color={muted()}>{`└ ${props.block.skills} skills`}</Text>
-      <Text> </Text>
-      <Text color={muted()}>{props.block.note}</Text>
     </Box>
   );
 }

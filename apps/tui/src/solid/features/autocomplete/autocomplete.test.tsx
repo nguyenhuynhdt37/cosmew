@@ -7,7 +7,7 @@ import {SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 import {settle} from '../../../solid/testing/wait';
 
 import {renderSolid} from '../../testing/render-solid';
-import {Autocomplete, completionContext, descriptionLines, getCompletions, menuWindow, type Completion} from './index';
+import {Autocomplete, completionContext, getCompletions, menuWindow, type Completion} from './index';
 
 const normalize = (frame: string) =>
   frame
@@ -64,7 +64,8 @@ test('Autocomplete viewport follows selected item, clamps empty list and sanitiz
     width: 25,
   });
   try {
-    expect(view.frame()).toContain('+ d');
+    expect(view.frame()).toContain('Files · 4 matches');
+    expect(view.frame()).toContain('❯ d');
     expect(view.frame()).not.toContain('@a');
     expect(view.frame()).not.toContain('evil');
     setItems([]);
@@ -75,7 +76,7 @@ test('Autocomplete viewport follows selected item, clamps empty list and sanitiz
   }
 });
 
-test('completion columns remain aligned, descriptions stop at two lines with ellipsis, and the menu holds a five-row budget', async () => {
+test('completion columns remain aligned with single-line descriptions and a five-result budget', async () => {
   const items = Array.from({length: 7}, (_, i) => ({
     label: `/item-${i}`,
     replacement: `/item-${i}`,
@@ -90,12 +91,15 @@ test('completion columns remain aligned, descriptions stop at two lines with ell
   try {
     const frame = view.frame();
     const lines = frame.split('\n');
-    // Two-line descriptions: two items fill four rows and a third would need six (reference 03-slash).
-    expect(lines).toHaveLength(4);
-    expect(lines[0]).toContain('  ❯ /item-0');
-    expect(lines[1]!.indexOf('description')).toBeGreaterThanOrEqual(44);
-    expect(lines[1]).toContain('…');
-    expect(frame).not.toContain('/item-2');
+    expect(lines).toHaveLength(6);
+    expect(lines[0]).toContain('Commands · 7 matches');
+    expect(lines[1]).toContain('  ❯ /item-0');
+    const descriptionColumn = lines[1]!.indexOf('Wrapped');
+    expect(descriptionColumn).toBeGreaterThan(8);
+    expect(lines.slice(1).every(line => line.indexOf('Wrapped') === descriptionColumn && line.endsWith('…'))).toBe(
+      true,
+    );
+    expect(frame).not.toContain('/item-5');
     expect(lines.every(line => Bun.stringWidth(line) <= 100)).toBe(true);
     setSelected(6);
     setWidth(36);
@@ -113,29 +117,14 @@ test('completion columns remain aligned, descriptions stop at two lines with ell
   }
 });
 
-test('description wrapping preserves whole words at line boundaries and ellipsizes after two rows', () => {
-  expect(descriptionLines('alpha provenance gamma delta', 16)).toEqual(['alpha provenance', 'gamma delta']);
-  expect(descriptionLines('alpha provenance gamma delta echo foxtrot', 16)).toEqual([
-    'alpha provenance',
-    'gamma delta…',
-  ]);
-  expect(descriptionLines('  alpha   beta  gamma ', 10)).toEqual(['alpha beta', 'gamma']);
-});
-
 test('menu window: five one-line rows, selected row always inside the window', () => {
-  const files = Array.from({length: 9}, (_, i) => ({
-    label: `@f${i}`,
-    replacement: `@f${i} `,
-    kind: 'file' as const,
-    description: 'Workspace file',
-  }));
-  expect(menuWindow(files, 0, 40)).toEqual({start: 0, end: 5});
-  expect(menuWindow(files, 7, 40)).toEqual({start: 3, end: 8});
-  expect(menuWindow([], 0, 40)).toEqual({start: 0, end: 0});
+  expect(menuWindow(9, 0, 5)).toEqual({start: 0, end: 5});
+  expect(menuWindow(9, 7, 5)).toEqual({start: 3, end: 8});
+  expect(menuWindow(0, 0, 5)).toEqual({start: 0, end: 0});
 });
 
 for (const width of [40, 80, 120]) {
-  test(`Autocomplete matches Ink plain-text frame at ${width} columns`, async () => {
+  test(`Autocomplete captures the plain-text frame at ${width} columns`, async () => {
     const commandItems = getCompletions(completionContext('/', 1), skills).slice(0, 6);
     const fileItems = getCompletions(completionContext('@', 1), [], ['src/main.ts', 'src/test.ts', 'README.md']);
     for (const items of [commandItems, fileItems]) {

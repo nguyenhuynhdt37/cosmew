@@ -97,15 +97,15 @@ test('settings search treats Space as text, Escape clears search, and list navig
 
 test('tabs receive arrows after Up from the first Config row and details retain their footer', async () => {
   const view = await render(() => <SettingsDialog />);
-  expect(view.frame()).toContain('Settings  Status   Config   Usage   Stats');
+  expect(view.frame()).toContain('Status   Config   Usage   Stats');
   expect(view.frame()).toContain('⌕ Search settings…');
-  expect(view.frame()).toContain('↓ to navigate · ↑ to switch tabs · Esc to go back');
+  expect(view.frame()).toContain('↑/↓ move · Esc to go back');
   await key(view, '\x1b[A');
   await key(view, '\x1b[C');
-  expect(view.frame()).toContain('←/→ to switch · d for details · Esc to close');
+  expect(view.frame()).toContain('←/→ switch · Esc to close · d details');
   await key(view, 'd');
   expect(view.frame()).toContain('SESSION USAGE');
-  expect(view.frame()).toContain('d for summary');
+  expect(view.frame()).toContain('d summary');
   await key(view, '\x1b[D');
   await key(view, '\x1b[D');
   expect(view.frame()).toContain('Provider:');

@@ -8,12 +8,12 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
   │ ⌕…
   ╰──────────────────────────────────╯
     Project
-  ❯ /audit [on]                   Aud…
+  ❯ /audit [Enabled]      Audit state
     Personal
-    /review [user-only · locked]  Rev…
+    /review [User only …  Review chan…
 
-  ↑/↓ navigate · Space/Enter change
-  visibility · t sort · Esc save"
+  Space/Enter change visibility
+  Esc save and close · ↑/↓ · t sort"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
@@ -21,14 +21,15 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 column
   Skills
   INVALID_SKILL
   ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter by name, description or source…                                 │
+  │ ⌕ Filter skills…                                                         │
   ╰──────────────────────────────────────────────────────────────────────────╯
     Project
-  ❯ /audit [on]                   Audit state
+  ❯ /audit [Enabled]              Audit state
     Personal
-    /review [user-only · locked]  Review changes
+    /review [User only · locked]  Review changes
 
-  ↑/↓ navigate · Space/Enter change visibility · t sort · Esc save"
+  Space/Enter change visibility
+  Esc save and close · ↑/↓ · t sort"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
@@ -36,12 +37,13 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 colum
   Skills
   INVALID_SKILL
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter by name, description or source…                                                                         │
+  │ ⌕ Filter skills…                                                                                                 │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     Project
-  ❯ /audit [on]                   Audit state
+  ❯ /audit [Enabled]              Audit state
     Personal
-    /review [user-only · locked]  Review changes
+    /review [User only · locked]  Review changes
 
-  ↑/↓ navigate · Space/Enter change visibility · t sort · Esc save"
+  Space/Enter change visibility
+  Esc save and close · ↑/↓ · t sort"
 `;

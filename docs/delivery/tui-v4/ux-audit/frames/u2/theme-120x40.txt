@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Theme
+
+  Choose the text style that looks best with your terminal
+
+  ◉ Single theme  ○ Sync with system
+
+      Code colors On              Preview · Auto
+  ❯ ✔ Auto                        ✓ Done · ! Warning · × Error · i Info
+      Dark                        ❯ fix the greeting
+      Light                       ⏺ Update(src/app.ts)
+      Dark (ANSI)                  1   function greet() {
+      Light (ANSI)                 2 -  console.log("Hello, World!");
+      Light default                2 +  console.log("Hello, Cosmew!");
+      Light high contrast          3   }
+      Light colorblind            # Release notes · `theme`
+      Light tritanopia            /config · Bash · ✻ Thinking
+      ↓ 5 more                    echo "$HOME" # shell
+                                  Terminal colors Off
+
+  Tab Single / Day / Night · ↑/↓ preview · Enter select · Esc cancel

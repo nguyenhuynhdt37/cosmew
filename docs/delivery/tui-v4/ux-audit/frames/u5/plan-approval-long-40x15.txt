@@ -1,0 +1,15 @@
+▄███████▄  sample-model · Personal
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+ Ready to code?
+ Review Cosmew's plan
+ Parser review
+
+  1. Inspect parser step 1.
+  2. Inspect parser step 2.
+  3. Inspect parser step 3.
+ +24 more lines · PgUp/PgDn
+ ❯ 1. Yes, auto-accept edits
+   2. Yes, manually approve edits
+   3. Tell Cosmew what to change
+ Enter to select · Esc to cancel
+ ctrl+g to edit in vi

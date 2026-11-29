@@ -1,0 +1,24 @@
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ NO SANDBOX · Full user permissions
+ Check parser configuration before reading additional diagnostic output
+ Cwd: /fixture/a-very-long-directory-name/parser-fixtures
+ Reason: The model needs host diagnostics for its parser report.
+ review-line-1
+ review-line-2
+ review-line-3
+ review-line-4
+ review-line-5
+ review-line-6
+ review-line-7
+ review-line-8
+ +18 more lines · PgUp/PgDn
+   1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+ ❯ 3. No
+ Esc to cancel · Tab to amend

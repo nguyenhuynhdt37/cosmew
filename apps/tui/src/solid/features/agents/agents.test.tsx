@@ -55,7 +55,7 @@ test('agents expose types, transcript and stopping through SDK', async () => {
 
   const view = await renderSolid(() => <AgentsDialog />, {client: fixture.client, width: 100, rows: 40});
   try {
-    expect(view.frame()).toContain('built-in');
+    expect(view.frame()).toContain('Built-in');
     await view.press('Inspect rendering');
     await view.press('\r');
     await view.press('Stop');

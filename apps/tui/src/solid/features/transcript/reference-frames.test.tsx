@@ -360,7 +360,10 @@ test('spinner: glyph and verb in the rule colour role, detail only after a few s
   ));
   await settle();
   const verb = turnVerb('s').present;
-  expect(frameLines(view.lastFrame())).toEqual([`✻ ${verb}…`, '  ⎿  Tip: Send a message mid-task to steer Cosmew']);
+  const activity = frameLines(view.lastFrame());
+  expect(activity).toHaveLength(1);
+  expect(activity[0]).toStartWith(`✻ ${verb}…`);
+  expect(activity[0]).toEndWith(' · Tip: Send a message mid-task to steer Cosmew');
   await view.rerender(() => <Spinner seed="s" elapsedMs={7000} tokens={279} animate={false} />);
   await settle();
   expect(frameLines(view.lastFrame())[0]).toBe(`✻ ${verb}… (7s · ↓ 279 tokens)`);

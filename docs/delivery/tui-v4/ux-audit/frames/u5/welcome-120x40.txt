@@ -1,0 +1,40 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No account connected
+██▄███▄██  /fixture
+ ▀██▄██▀   /login to connect an account
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands · @ files · ctrl+r history
+  ⏸ manual mode on

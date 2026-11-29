@@ -7,7 +7,7 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {Panel, SearchBox, Text, TextLine, safeText} from '../../ui';
+import {DialogBody, DialogFrame, KeyHint, Panel, SearchBox, TextLine, safeText, wrapText} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {Overview, ServerDetails, ServerLabel} from './components';
@@ -831,7 +831,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element}) 
     },
   );
 
-  const room = () => Math.max(1, Math.min(size.visibleRows, selected() ? 6 : 10));
+  const room = () => Math.max(1, Math.min(size.visibleRows, size.width < 64 ? 5 : selected() ? 6 : 10));
   const first = () => Math.max(0, cursor() - room() + 1);
   const title = () =>
     problemsView()
@@ -856,137 +856,164 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element}) 
                   ? 'MCP registry'
                   : 'Recommended MCP servers';
 
+  const confirmationRows = () =>
+    wrapText(safeText(confirmation()?.summary ?? ''), size.width - 2).map(line => line.trimEnd());
+  const enterAction = () => {
+    const id = choices()[cursor()]?.id;
+    if (id?.startsWith('server:')) return 'view';
+    if (id === 'add') return 'add';
+    if (id === 'refresh') return 'refresh';
+    return 'select';
+  };
+
   return (
     <Show when={!isFallback()} fallback={props.fallback}>
-      <Panel width={size.width}>
-        <Text bold color={theme.color('accent')}>
-          {safeText(title())}
-        </Text>
-        <Show when={!snapshot()}>
-          <TextLine color={theme.color(loadError() ? 'error' : 'info')}>
-            {loadError() ? 'Could not load MCP servers. Press f to retry.' : 'Loading servers…'}
-          </TextLine>
-        </Show>
-        <Show when={snapshot()?.supported === false}>
-          <TextLine>Management unsupported by this backend.</TextLine>
-        </Show>
-        <Show when={!problemsView() && (snapshot()?.problems.length ?? 0) > 0}>
-          <TextLine color={theme.color('warning')}>
-            {`${snapshot()!.problems.length} configuration ${snapshot()!.problems.length === 1 ? 'issue' : 'issues'} — open Configuration diagnostics for details.`}
-          </TextLine>
-        </Show>
-        <Show
-          when={
-            snapshot() &&
-            !selected() &&
-            !adding() &&
-            !problemsView() &&
-            !form() &&
-            !confirmation() &&
-            view() === 'Configured'
-          }
-        >
-          <Overview servers={snapshot()?.servers ?? []} />
-          <Show when={query()}>
-            <TextLine color={theme.color('foregroundMuted')}>
-              {`${filteredServers().length} of ${snapshot()?.servers.length ?? 0} servers`}
+      <Show
+        when={!confirmation()}
+        fallback={
+          <DialogFrame
+            width={size.width}
+            header={{title: title()}}
+            subject={
+              <TextLine bold color={theme.color('warning')}>
+                {confirmationRows()[0] ?? ''}
+              </TextLine>
+            }
+            body={
+              <DialogBody>
+                <TextLine>{confirmationRows().slice(1).join('\n')}</TextLine>
+              </DialogBody>
+            }
+            options={<OptionList items={choices()} cursor={cursor()} onCursorChange={setCursor} />}
+            footer={<KeyHint keys="Enter" label="select · Esc back" essential />}
+          />
+        }
+      >
+        <Panel width={size.width} title={title()} accent={theme.color('accent')}>
+          <Show when={!snapshot()}>
+            <TextLine color={theme.color(loadError() ? 'error' : 'info')}>
+              {loadError() ? 'Could not load MCP servers. Press f to retry.' : 'Loading servers…'}
             </TextLine>
           </Show>
-          <TextLine> </TextLine>
-        </Show>
-        <Show when={selected() && !form() && !confirmation() ? selected() : undefined}>
-          {sel => (
-            <>
-              <ServerDetails server={sel()} advanced={advanced()} configPath={snapshot()?.configPath ?? ''} />
-              <Show when={toolsView() && sel().tools.length === 0}>
-                <TextLine>No tools discovered. Go back and connect the server first.</TextLine>
-              </Show>
-              <TextLine> </TextLine>
-            </>
-          )}
-        </Show>
-        <Show when={catalog() && !form() && !confirmation() ? catalog() : undefined}>
-          {cat => (
-            <>
-              <TextLine>{cat().description}</TextLine>
-              <TextLine>
-                {`Source: ${cat().sourceUrl ?? cat().id} · Registry-listed: ${cat().registryListed} · Cosmew-tested: ${cat().tested}`}
-              </TextLine>
-              <TextLine>Registry publication is not a security or compatibility certificate.</TextLine>
-            </>
-          )}
-        </Show>
-        <Show when={confirmation()}>
-          {conf => <TextLine color={theme.color('warning')}>{conf().summary}</TextLine>}
-        </Show>
-        <Show when={canFilter() && (filtering() || query())}>
-          <SearchBox
-            value={query()}
-            placeholder={
-              toolsView() ? 'Filter tools by name or description…' : 'Filter servers by name, URL or source…'
+          <Show when={snapshot()?.supported === false}>
+            <TextLine>Management unsupported by this backend.</TextLine>
+          </Show>
+          <Show when={!problemsView() && (snapshot()?.problems.length ?? 0) > 0}>
+            <TextLine color={theme.color('warning')}>
+              {`${snapshot()!.problems.length} configuration ${snapshot()!.problems.length === 1 ? 'issue' : 'issues'} — open Configuration diagnostics for details.`}
+            </TextLine>
+          </Show>
+          <Show
+            when={
+              snapshot() &&
+              !selected() &&
+              !adding() &&
+              !problemsView() &&
+              !form() &&
+              !confirmation() &&
+              view() === 'Configured'
             }
-            width={size.width - 4}
-            focused={filtering()}
-          />
-        </Show>
-        <Show when={toolsView() && query()}>
-          <TextLine color={theme.color('foregroundMuted')}>
-            {`${filteredTools().length} of ${selected()?.tools.length ?? 0} tools`}
-          </TextLine>
-        </Show>
-        <Show
-          when={canFilter() && query() && (toolsView() ? filteredTools().length === 0 : filteredServers().length === 0)}
-        >
-          <TextLine color={theme.color('warning')}>No matches. Press Esc to clear the filter.</TextLine>
-        </Show>
-        <Show
-          when={form()}
-          fallback={
-            <OptionList
+          >
+            <Overview servers={snapshot()?.servers ?? []} />
+            <Show when={query()}>
+              <TextLine color={theme.color('foregroundMuted')}>
+                {`${filteredServers().length} of ${snapshot()?.servers.length ?? 0} servers`}
+              </TextLine>
+            </Show>
+          </Show>
+          <Show when={selected() && !form() && !confirmation() ? selected() : undefined}>
+            {sel => (
+              <>
+                <ServerDetails server={sel()} advanced={advanced()} configPath={snapshot()?.configPath ?? ''} />
+                <Show when={toolsView() && sel().tools.length === 0}>
+                  <TextLine>No tools discovered. Go back and connect the server first.</TextLine>
+                </Show>
+                <TextLine> </TextLine>
+              </>
+            )}
+          </Show>
+          <Show when={catalog() && !form() && !confirmation() ? catalog() : undefined}>
+            {cat => (
+              <>
+                <TextLine>{cat().description}</TextLine>
+                <TextLine>
+                  {`Source: ${cat().sourceUrl ?? cat().id} · Registry-listed: ${cat().registryListed} · Cosmew-tested: ${cat().tested}`}
+                </TextLine>
+                <TextLine>Registry publication is not a security or compatibility certificate.</TextLine>
+              </>
+            )}
+          </Show>
+
+          <Show when={canFilter() && (filtering() || query())}>
+            <SearchBox
+              value={query()}
+              placeholder={
+                toolsView() ? 'Filter tools by name or description…' : 'Filter servers by name, URL or source…'
+              }
               width={size.width - 4}
-              items={choices()
-                .slice(first(), first() + room())
-                .map(choice => ({...choice, numbered: !!confirmation()}))}
-              cursor={cursor() - first()}
-              onCursorChange={n => setCursor(first() + n)}
-              isActive={!task.busy()}
+              focused={filtering()}
             />
-          }
-        >
-          {currentForm => (
-            <>
-              <For each={currentForm().labels}>
-                {(label, index) => (
-                  <TextLine>
-                    {`${index() === currentForm().at ? '❯' : ' '} ${label}: ${currentForm().secret ? '•'.repeat(Math.min(currentForm().values[index()]!.length, 48)) : currentForm().values[index()]}${index() === currentForm().at ? '▏' : ''}`}
-                  </TextLine>
-                )}
-              </For>
-              <Show when={currentForm().hints?.[currentForm().at]}>{hint => <TextLine>{hint()}</TextLine>}</Show>
-            </>
-          )}
-        </Show>
-        <Show when={!form() && choices().length > first() + room()}>
-          <TextLine>{`  ↓ ${choices().length - first() - room()} more`}</TextLine>
-        </Show>
-        <Show when={message()}>{msg => <TextLine color={theme.color(noticeTone())}>{msg()}</TextLine>}</Show>
-        <Show when={progress()}>{prog => <TextLine color={theme.color('info')}>{prog()}</TextLine>}</Show>
-        <TextLine> </TextLine>
-        <Show when={!form() && !confirmation() && !task.busy()}>
+          </Show>
+          <Show when={toolsView() && query()}>
+            <TextLine color={theme.color('foregroundMuted')}>
+              {`${filteredTools().length} of ${selected()?.tools.length ?? 0} tools`}
+            </TextLine>
+          </Show>
+          <Show
+            when={
+              canFilter() && query() && (toolsView() ? filteredTools().length === 0 : filteredServers().length === 0)
+            }
+          >
+            <TextLine color={theme.color('warning')}>No matches. Press Esc to clear the filter.</TextLine>
+          </Show>
+          <Show
+            when={form()}
+            fallback={
+              <OptionList
+                width={size.width - 4}
+                items={choices()
+                  .slice(first(), first() + room())
+                  .map(choice => ({...choice, numbered: !!confirmation()}))}
+                cursor={cursor() - first()}
+                onCursorChange={n => setCursor(first() + n)}
+                isActive={!task.busy()}
+              />
+            }
+          >
+            {currentForm => (
+              <>
+                <For each={currentForm().labels}>
+                  {(label, index) => (
+                    <TextLine>
+                      {`${index() === currentForm().at ? '❯' : ' '} ${label}: ${currentForm().secret ? '•'.repeat(Math.min(currentForm().values[index()]!.length, 48)) : currentForm().values[index()]}${index() === currentForm().at ? '▏' : ''}`}
+                    </TextLine>
+                  )}
+                </For>
+                <Show when={currentForm().hints?.[currentForm().at]}>{hint => <TextLine>{hint()}</TextLine>}</Show>
+              </>
+            )}
+          </Show>
+          <Show when={!form() && choices().length > first() + room()}>
+            <TextLine>{`  ↓ ${choices().length - first() - room()} more`}</TextLine>
+          </Show>
+          <Show when={message()}>{msg => <TextLine color={theme.color(noticeTone())}>{msg()}</TextLine>}</Show>
+          <Show when={progress()}>{prog => <TextLine color={theme.color('info')}>{prog()}</TextLine>}</Show>
+          <Show when={!form() && !confirmation() && !task.busy()}>
+            <TextLine color={theme.color('foregroundMuted')}>
+              {canFilter()
+                ? '/ filter · f refresh status' + (!selected() ? '\na add · d registry · r recommended' : '')
+                : 'f refresh status'}
+            </TextLine>
+          </Show>
           <TextLine color={theme.color('foregroundMuted')}>
-            {canFilter()
-              ? '/ filter · f refresh status' + (!selected() ? ' · a add · d registry · r recommended' : '')
-              : 'f refresh status'}
+            {filtering()
+              ? 'Type to filter · Enter to finish · Esc to clear'
+              : form()
+                ? `Enter to ${form()!.at + 1 === form()!.labels.length ? 'review' : 'continue'} · Tab / Shift+Tab to switch fields · Esc to back`
+                : `↑/↓ move · Enter ${enterAction()} · Esc ${task.busy() ? 'cancel' : !selected() && !adding() && !catalog() && !problemsView() && view() === 'Configured' ? 'close' : 'back'}`}
           </TextLine>
-        </Show>
-        <TextLine color={theme.color('foregroundMuted')}>
-          {filtering()
-            ? 'Type to filter · Enter to finish · Esc to clear'
-            : form()
-              ? `Enter to ${form()!.at + 1 === form()!.labels.length ? 'review' : 'continue'} · Tab / Shift+Tab to switch fields · Esc to back`
-              : `↑/↓ to navigate · Enter to ${selected() || adding() || catalog() || confirmation() || view() !== 'Configured' ? 'select' : 'view'} · Esc to ${task.busy() ? 'cancel' : !selected() && !adding() && !catalog() && !confirmation() && !problemsView() && view() === 'Configured' ? 'close' : 'back'}`}
-        </TextLine>
-      </Panel>
+        </Panel>
+      </Show>
     </Show>
   );
 }

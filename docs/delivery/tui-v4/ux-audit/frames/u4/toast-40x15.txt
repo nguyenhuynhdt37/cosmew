@@ -1,0 +1,15 @@
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+  ⎿ parser-check: Warning: Scheduled
+    parser check failed.
+  ⎿  No foreground task can be moved to
+     background.
+                   ◐ default · /effort
+────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts
+  No foreground task can be moved to
+  background.

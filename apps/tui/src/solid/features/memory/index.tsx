@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, Match, Switch} from 'solid-js';
+import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {TextLine} from '../../ui';
 import {
@@ -26,6 +26,12 @@ export function MemoryDialog(props: DialogProps) {
     return client.memories();
   });
   const entry = createMemo(() => entries().find(e => e.name === selected()));
+  const memoryUsage = (memory: NonNullable<ReturnType<typeof entry>>) => {
+    const count = memory.usage_count;
+    return count
+      ? `${memory.unused ? 'unused recently · ' : ''}used ${count} ${count === 1 ? 'time' : 'times'}`
+      : 'unused';
+  };
 
   return (
     <Switch
@@ -39,15 +45,20 @@ export function MemoryDialog(props: DialogProps) {
             {id: '__open', label: 'Open memory folder'},
             ...entries().map(e => ({
               id: e.name,
-              label: `${e.name}${e.unused ? ' · lâu không dùng — cân nhắc xoá' : ''}`,
-              description: `${e.type} · ${e.description} · ${e.usage_count} lần dùng${e.last_usage ? ` · ${e.last_usage}` : ''}`,
+              label: e.name,
+              description: `${e.type} · ${memoryUsage(e)} · ${e.description}${e.last_usage ? ` · ${e.last_usage}` : ''}`,
             })),
           ]}
           onSelect={item => {
             if (item.id === '__open') void task.run(() => client.openMemoryDirectory());
             else setSelected(item.id);
           }}
-        />
+        >
+          <Show when={!entries().length && client.memoryDirectory()}>
+            <TextLine>No saved memories yet.</TextLine>
+            <TextLine>Ask Cosmew to remember a detail.</TextLine>
+          </Show>
+        </PickerDialog>
       }
     >
       <Match when={detail() !== null}>
@@ -116,7 +127,7 @@ export function MemoryDialog(props: DialogProps) {
                 });
             }}
           >
-            <TextLine>{`${e().type} · ${e().description} · ${e().usage_count} lần dùng${e().last_usage ? ` · ${e().last_usage}` : ''}${e().unused ? ' · lâu không dùng — cân nhắc xoá' : ''}`}</TextLine>
+            <TextLine>{`${e().type} · ${memoryUsage(e())} · ${e().description}${e().last_usage ? ` · ${e().last_usage}` : ''}`}</TextLine>
           </PickerDialog>
         )}
       </Match>

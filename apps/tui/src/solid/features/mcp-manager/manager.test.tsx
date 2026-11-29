@@ -578,11 +578,11 @@ test('MCP opens the Claude-style server list without a tabbed manager header', a
     await waitLoaded(view);
     expect(view.frame()).toContain('MCP servers');
     expect(view.frame()).toContain('1 server');
-    expect(view.frame()).toContain('User MCP servers');
+    expect(view.frame()).toContain('1 server · 1 needs sign-in');
     expect(view.frame()).toContain('remote');
     expect(view.frame()).toContain('needs sign-in');
     expect(view.frame()).not.toContain('c Configured · d Discover');
-    expect(view.frame()).toContain('Enter to view');
+    expect(view.frame()).toContain('Enter view');
   } finally {
     await view.unmount();
   }

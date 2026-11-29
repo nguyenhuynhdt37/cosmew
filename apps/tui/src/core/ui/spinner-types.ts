@@ -12,7 +12,7 @@ export interface SpinnerProps {
   /** Reasoning effort label; shown as `thinking with <effort> effort` only while `thinking` is true. */
   effort?: string;
   thinking?: boolean;
-  /** Renders the `  ⎿  Tip: …` line under the spinner. */
+  /** Shows a tip beside the activity when both fit on one row. */
   tip?: string;
   width?: number;
   animate?: boolean;

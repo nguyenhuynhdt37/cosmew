@@ -303,20 +303,16 @@ export function statusFields(
   const settings = settingsSourcesField(client);
   return [
     ['Workspace', status.workspace],
-    ['Session ID', status.activeSessionId ?? 'Not started'],
-    ['', ''],
+    ['Permissions', `${PERMISSION_MODE_LABELS[status.permissionMode]} · ${status.pendingPermissions} pending`],
+    ['Sandbox', status.sandbox.enabled ? 'ON' : 'OFF'],
+    ['Model', status.selection?.modelId ?? 'Not selected'],
     ['Provider', status.activeProvider?.name ?? 'Not connected'],
     ['Account', status.activeAccount?.alias ?? 'Not connected'],
     [
       'Login method',
       status.activeProvider?.auth === 'oauth' ? 'oauth' : (status.activeAccount?.credential.kind ?? 'None'),
     ],
-    ['', ''],
-    ['Model', status.selection?.modelId ?? 'Not selected'],
-    [
-      'Permissions',
-      `${PERMISSION_MODE_LABELS[status.permissionMode]} · sandbox ${status.sandbox.enabled ? 'on' : 'OFF'} · ${status.pendingPermissions} pending`,
-    ],
+    ['Session ID', status.activeSessionId ?? 'Not started'],
     ['Backend', status.executionBackend?.label ?? 'No model selected'],
     ['MCP servers', mcpServersField(client)],
     ['Setting sources', settings.sources],

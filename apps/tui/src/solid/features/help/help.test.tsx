@@ -55,9 +55,9 @@ test('question-mark shortcut table closes on Escape and is separate from the hel
     await view.press('/help');
     await view.press('\r');
     expect(view.frame()).toContain('Shortcuts');
-    expect(view.frame()).not.toContain('? shortcuts');
+    expect(view.frame()).not.toContain('? help');
     await view.press('\x1b');
-    expect(view.frame()).toContain('? shortcuts');
+    expect(view.frame()).toContain('? help');
   } finally {
     await view.unmount();
   }
@@ -82,7 +82,7 @@ test('shell clears a draft before arming the double Ctrl+C exit', async () => {
     expect(view.frame()).not.toContain('draft');
     expect(exits).toBe(0);
     await view.press('\x03');
-    expect(view.frame()).toContain('Press Ctrl-C again to exit');
+    expect(view.frame()).toContain('Ctrl+C again to exit');
     expect(exits).toBe(0);
     await view.press('\x03');
     expect(exits).toBe(1);

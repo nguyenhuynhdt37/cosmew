@@ -171,7 +171,7 @@ test.skipIf(process.platform === 'win32')(
       expect(output).toContain('\x1b[?1006h');
       await send('\x03');
       await send('\x03');
-      await wait('Press Ctrl-C again to exit');
+      await wait('Ctrl+C again to exit');
       await send('\x03');
       const timer = setTimeout(() => child?.kill('SIGKILL'), 5000);
       expect(await child.exited).toBe(0);
@@ -296,7 +296,7 @@ test.skipIf(process.platform === 'win32')(
       child.kill('SIGWINCH');
       await Bun.sleep(120);
       await send('\x03');
-      await wait('Press Ctrl-C again to exit');
+      await wait('Ctrl+C again to exit');
       await send('\x03');
       const timeout = setTimeout(() => child?.kill('SIGKILL'), 5000);
       expect(await child.exited).toBe(0);
@@ -378,7 +378,7 @@ test.skipIf(process.platform === 'win32')(
       terminal.write('\x03'); // text in the prompt: Ctrl+C clears it first
       await wait('ctrl+y to paste deleted text');
       terminal.write('\x03');
-      // The 20-column footer clips the confirmation suffix; verify the visible prompt, then actual exit.
+      // The compact confirmation takes precedence over the deleted-text hint.
       await wait('Press Ctrl-C again');
       terminal.write('\x03');
       const timer = setTimeout(() => child?.kill('SIGKILL'), 5000);
@@ -414,7 +414,7 @@ test.skipIf(process.platform === 'win32')(
       await client.discoverModels();
       client.selectModel('fixture-model');
       for (const [args, expected] of [
-        [['--dangerously-skip-permissions'], 'bypass permissions on (shift+tab to cycle)'],
+        [['--dangerously-skip-permissions'], 'bypass permissions on'],
         [['--permission-mode', 'acceptEdits'], 'accept edits on'],
         [['--permission-mode', 'plan'], 'plan mode on'],
       ] as const) {
@@ -448,7 +448,7 @@ test.skipIf(process.platform === 'win32')(
           }
           await wait(expected);
           terminal.write('\x03');
-          await wait('Press Ctrl-C again to exit');
+          await wait('Ctrl+C again to exit');
           terminal.write('\x03');
           const timer = setTimeout(() => child.kill('SIGKILL'), 4000);
           expect(await child.exited).toBe(0);
@@ -608,12 +608,12 @@ test.skipIf(process.platform === 'win32')(
       await wait('LIVE_STREAM_DONE', 20000);
       expect(emitted).toBe(250);
       const idleBy = Date.now() + 5000;
-      while (screen.text().includes('esc to interrupt') && Date.now() < idleBy) await Bun.sleep(10);
+      while (screen.text().includes('Esc to interrupt') && Date.now() < idleBy) await Bun.sleep(10);
       expect(screen.text()).toContain(draft);
       terminal.write('\x03'); // text in the prompt: Ctrl+C clears it first
       await wait('ctrl+y to paste deleted text');
       terminal.write('\x03');
-      await wait('Press Ctrl-C again to exit');
+      await wait('Ctrl+C again to exit');
       terminal.write('\x03');
       const timer = setTimeout(() => child?.kill('SIGKILL'), 5000);
       expect(await child.exited).toBe(0);
@@ -925,8 +925,8 @@ globalThis.fetch = async (input, init) => {
     try {
       expect(existsSync(state)).toBe(false);
       launch();
-      await waitForPaint(["Let's get started.", 'To change this later, run /theme', 'Enter to select']);
-      const auth = ['Connect · provider', 'Skip for now', 'Enter to select · Esc to close'];
+      await waitForPaint(['Choose a theme', 'Step 1 of 4', 'To change this later, run /theme', 'Enter to select']);
+      const auth = ['Connect an account', 'Step 2 of 4', 'Skip for now', 'Enter to select · Esc to close'];
       write('\r');
       await waitForPaint(auth);
       expect(completed()).toEqual(['theme']);
@@ -942,12 +942,18 @@ globalThis.fetch = async (input, init) => {
       launch();
 
       await waitForPaint(auth);
-      expect(output).not.toContain("Let's get started.");
+      expect(output).not.toContain('Choose a theme');
       write('\r');
-      await waitForPaint(['Security notes:', 'Cosmew can make mistakes.', 'Enter to continue']);
+      await waitForPaint(['Security notes:', 'Step 3 of 4', 'Cosmew can make mistakes.', 'Enter to continue']);
       expect(completed()).toEqual(['theme', 'auth']);
       write('\r');
-      await waitForPaint(['Accessing workspace:', 'Yes, I trust this folder', 'Enter to confirm']);
+      await waitForPaint([
+        'Accessing workspace:',
+        'Step 4 of 4',
+        'Trust grants no tool permissions.',
+        'Yes, I trust this folder',
+        'Enter to confirm',
+      ]);
       expect(completed()).toEqual(completedOnboarding);
       // The cursor move may repaint only the pointer cell.
       write('\x1b[A');

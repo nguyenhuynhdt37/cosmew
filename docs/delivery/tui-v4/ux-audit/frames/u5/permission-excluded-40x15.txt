@@ -1,0 +1,15 @@
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+────────────────────────────────────────
+ Bash command
+ NO SANDBOX · Full user permissions
+ git status
+ Cwd: /fixture
+ Reason: sandbox.excludedCommands
+ Matches sandbox.excludedCommands.
+   1. Yes
+   2. Yes, for this session
+ ❯ 3. No
+ Esc to cancel · Tab to amend

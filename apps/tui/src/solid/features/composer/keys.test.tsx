@@ -114,7 +114,7 @@ test('Ctrl+D: text is edited, an empty input needs a second press within 800 ms'
     setSystemTime(new Date(start));
     expect(controller.pressEof()).toBe(false);
     await view.flush();
-    expect(view.frame()).toContain('Press Ctrl-D again to exit');
+    expect(view.frame()).toContain('Ctrl+D again to exit');
     setSystemTime(new Date(start + 500));
     expect(controller.pressEof()).toBe(true);
     // A slow second press only re-arms.

@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ NO SANDBOX · Full user permissions
+ bun test apps/tui
+ Cwd: /fixture
+ Reason: Run a host-only diagnostic
+ Run without the sandbox.
+   1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+ ❯ 3. No
+ Esc to cancel · Tab to amend

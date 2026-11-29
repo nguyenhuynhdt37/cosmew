@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, For} from 'solid-js';
+import {createMemo, createSignal, For, Show} from 'solid-js';
 import {SKILL_VISIBILITIES, type SkillMetadata, type SkillVisibility} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {TextLine} from '../../ui';
@@ -8,10 +8,10 @@ import {PickerDialog, useDialogRefresh, useDialogSize, type DialogProps} from '.
 const sources = ['project', 'user', 'system'] as const;
 const groups = {project: 'Project', user: 'Personal', system: 'Built-in'};
 const visibilityLabels: Record<SkillVisibility, string> = {
-  on: 'on',
-  'name-only': 'name-only',
-  'user-invocable-only': 'user-only',
-  off: 'off',
+  on: 'Enabled',
+  'name-only': 'Name only',
+  'user-invocable-only': 'User only',
+  off: 'Disabled',
 };
 
 export function SkillsDialog(props: DialogProps & {onChange(changes: Record<string, SkillVisibility>): void}) {
@@ -71,8 +71,9 @@ export function SkillsDialog(props: DialogProps & {onChange(changes: Record<stri
       width={size.width}
       visibleRows={Math.max(1, size.visibleRows - sources.length)}
       showSearch
-      placeholder="Filter by name, description or source…"
-      hint="↑/↓ navigate · Space/Enter change visibility · t sort · Esc save"
+      placeholder="Filter skills…"
+      empty="No skills available."
+      hint={items().length ? 'Space/Enter change visibility\nEsc save and close · ↑/↓ · t sort' : 'Esc close'}
       onTextKey={(key, query, item) => {
         if (key === 't' && !query) {
           setSortByTokens(value => !value);
@@ -87,6 +88,10 @@ export function SkillsDialog(props: DialogProps & {onChange(changes: Record<stri
       items={items()}
       onSelect={item => toggle(item.skill)}
     >
+      <Show when={!items().length}>
+        <TextLine>Skills are reusable instructions.</TextLine>
+        <TextLine>Add .cosmew/skills/&lt;name&gt;/SKILL.md.</TextLine>
+      </Show>
       <For each={diagnostics()}>
         {diagnostic => <TextLine>{`${diagnostic.code}${diagnostic.path ? ` · ${diagnostic.path}` : ''}`}</TextLine>}
       </For>

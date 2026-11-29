@@ -12,7 +12,7 @@ const useTextInput = (handler: NonNullable<import('../../contexts/keymap').Keybi
     },
   );
 import {useOverlay} from '../../contexts/overlay';
-import {TextLine} from '../../ui';
+import {KeyHint, TextLine} from '../../ui';
 import {Dialog, PickerDialog, TextEntry, useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
 function useEffortMetadata(accountId: Accessor<string | undefined>, modelId: Accessor<string | undefined>) {
   const client = useClient();
@@ -265,7 +265,9 @@ export function ModelsDialog(input: ModelsDialogProps) {
         {hidden() > 0 && (
           <TextLine>{`${hidden()} non-coding models ${showAll() ? 'shown · press a to hide' : 'hidden · press a to show all'}`}</TextLine>
         )}
-        <TextLine>{`${client.listAccounts().find(a => a.id === (account() ?? status().activeAccount?.id))?.alias ?? 'No account'} · Ctrl+R discover · Ctrl+A manual · Tab account · s session only`}</TextLine>
+        <TextLine wrap="truncate-end">{`Account: ${client.listAccounts().find(a => a.id === (account() ?? status().activeAccount?.id))?.alias ?? 'No account'}`}</TextLine>
+        <KeyHint keys="s" label="session only · Tab account" />
+        <KeyHint keys="Ctrl+R" label="discover · Ctrl+A manual" />
         {budgetHint(highlighted(), provider())}
         {highlighted() && levelsFor(highlighted()).length ? (
           <TextLine>{`←/→ effort: ${effortPick()[highlighted()!.id] ?? status().reasoningEffort ?? 'default'}${note() ? ' · ' + note() : ''}`}</TextLine>

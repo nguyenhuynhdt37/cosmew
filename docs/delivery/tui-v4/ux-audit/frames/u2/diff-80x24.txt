@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ /diff
+  ⎿  Resize your terminal to at least 110 columns to show the diff panel
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files
+  ⏸ manual mode on · sample-model · ◐ default · Ctx ~0/100k · /effort · ? help

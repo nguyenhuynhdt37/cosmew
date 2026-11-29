@@ -17,7 +17,7 @@ export const TURN_VERBS: readonly (readonly [string, string])[] = [
   ['Mapping', 'Mapped'],
 ];
 export const FUTRYN_VERBS = TURN_VERBS.map(([present]) => present);
-/** One-line tips under the spinner; every entry names a feature Cosmew really has. */
+/** One-line tips beside the spinner; every entry names a feature Cosmew really has. */
 export const SPINNER_TIPS: readonly string[] = [
   'Send a message mid-task to steer Cosmew',
   'Press shift+tab to cycle the permission mode',

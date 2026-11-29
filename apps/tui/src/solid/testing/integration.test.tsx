@@ -542,13 +542,13 @@ test('host orders one spinner then live todos, toggles without mutation, and gua
     await key(view, 'inspect');
     await key(view, '\r');
     const frame = view.lastFrame()!;
-    // One spinner line, then the live todos, then the prompt; `esc to interrupt` lives in the footer below it.
+    // One spinner line, then the live todos, then the prompt; `Esc to interrupt` lives in the footer below it.
     const spinner = /^[·✢✳✶✻✽] \S+…/m;
     expect(frame.match(new RegExp(spinner.source, 'gm'))).toHaveLength(1);
     expect(frame.search(spinner)).toBeLessThan(frame.indexOf('LIVE_TODO'));
-    expect(frame.split('esc to interrupt')).toHaveLength(2);
+    expect(frame.split('Esc to interrupt')).toHaveLength(2);
     expect(frame.indexOf('LIVE_TODO')).toBeLessThan(frame.lastIndexOf('❯'));
-    expect(frame.lastIndexOf('❯')).toBeLessThan(frame.indexOf('esc to interrupt'));
+    expect(frame.lastIndexOf('❯')).toBeLessThan(frame.indexOf('Esc to interrupt'));
     await key(view, '\x14');
     expect(view.lastFrame()).not.toContain('LIVE_TODO');
     expect(view.lastFrame()).not.toContain('Theme');
@@ -588,7 +588,7 @@ test('ready Ctrl+C confirms before shutdown and Ctrl+S stashes the draft without
   expect(f.client.toolsEnabled()).toBe(true);
   // On an empty prompt the next press asks for confirmation, the one after exits.
   await key(view, '\x03');
-  expect(view.lastFrame()).toContain('Press Ctrl-C again to exit');
+  expect(view.lastFrame()).toContain('Ctrl+C again to exit');
   expect(f.client.toolsEnabled()).toBe(true);
   await key(view, '\x03');
   expect(f.client.toolsEnabled()).toBe(false);
@@ -635,7 +635,7 @@ test('launch bypass mode retains the new footer and resolves an ask without open
     await key(view, '\x1b[A');
     await key(view, '\r');
     expect(f.client.permissionMode()).toBe('bypassPermissions');
-    expect(view.lastFrame()).toContain('  ⏵⏵ bypass permissions on (shift+tab to cycle)');
+    expect(view.lastFrame()).toContain('  ⏵⏵ bypass permissions on');
     expect(
       await f.client.requestPermission({
         capability: 'fs.read',
@@ -673,11 +673,11 @@ test('a question and a picker keep the live transcript visible and restore the d
   const tui = await openSolid(client);
   try {
     await tui.submitPrompt('question please');
-    await tui.waitFor('☐ Direction');
+    await tui.waitFor('Question 1/1 · Direction');
     expect(tui.frame()).toContain('LIVE_BEFORE_QUESTION');
-    expect(tui.frame().indexOf('LIVE_BEFORE_QUESTION')).toBeLessThan(tui.frame().indexOf('☐ Direction'));
+    expect(tui.frame().indexOf('LIVE_BEFORE_QUESTION')).toBeLessThan(tui.frame().indexOf('Question 1/1 · Direction'));
     expect(tui.frame()).not.toContain('manual mode on');
-    expect(tui.frame()).not.toContain('esc to interrupt');
+    expect(tui.frame()).not.toContain('Esc to interrupt');
     await tui.press('\x1b');
     await tui.idle();
     await tui.type('DRAFT_SURVIVES_PICKER');

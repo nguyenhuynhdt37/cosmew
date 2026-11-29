@@ -59,7 +59,7 @@ exports[`theme picker frame: stacked single 1`] = `
 
 exports[`theme picker frame: narrow sync 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Theme
+  Theme · Code colors On · No color
   ○ Single theme  ◉ Sync with system
     Day theme: Light default
   ❯ Night theme: Dark default (active)
@@ -67,15 +67,11 @@ exports[`theme picker frame: narrow sync 1`] = `
       Dark (ANSI)
   ❯ ✔ Dark default
       ↓ 4 more
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
   Preview · Dark default
   ✓ Done · ! Warning · × Error · i In…
   ❯ fix the greeting
   ⏺ Update(src/app.ts)
-  # Release notes · \`theme\`
-  /config · Bash · ✻ Thinking
-  echo "$HOME" # shell
-  Tab · ↑/↓ · Enter · Esc"
+  Enter select · Esc cancel · Tab ↑/↓"
 `;
 
 exports[`theme frame matches the React view at 110 columns 1`] = `
@@ -137,7 +133,7 @@ exports[`theme frame matches the React view at 60 columns 1`] = `
 
 exports[`theme frame matches the React view at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Theme
+  Theme · Code colors On · No color
   ○ Single theme  ◉ Sync with system
     Day theme: Light default
   ❯ Night theme: Dark default (active)
@@ -145,13 +141,9 @@ exports[`theme frame matches the React view at 40 columns 1`] = `
       Dark (ANSI)
   ❯ ✔ Dark default
       ↓ 4 more
-  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
   Preview · Dark default
   ✓ Done · ! Warning · × Error · i In…
   ❯ fix the greeting
   ⏺ Update(src/app.ts)
-  # Release notes · \`theme\`
-  /config · Bash · ✻ Thinking
-  echo "$HOME" # shell
-  Tab · ↑/↓ · Enter · Esc"
+  Enter select · Esc cancel · Tab ↑/↓"
 `;

@@ -185,19 +185,34 @@ export function useSubmission(options: {
   return {submit, cancel, busy, checking, drain, sendQueuedNow, shutdown, completion: () => pending};
 }
 
+const recovery: Partial<Record<FutrynError['code'], {cause: string; action: string}>> = {
+  RATE_LIMIT: {cause: 'Provider rate limit reached.', action: 'Wait, then Up and Enter to retry.'},
+  AUTH: {cause: 'Provider sign-in failed.', action: 'Use /login or /switch.'},
+  TRANSPORT: {cause: 'Provider connection failed.', action: 'Check the connection and retry.'},
+  POLICY: {cause: 'Policy blocked this request.', action: 'Use /model to choose an allowed model.'},
+  PROVIDER_BILLING: {cause: 'Provider credits or quota ran out.', action: 'Check billing or use /switch.'},
+  NOT_FOUND: {cause: 'Provider or model was not found.', action: 'Use /model to pick another model.'},
+  FORBIDDEN: {cause: 'Provider denied access.', action: 'Check access or use /switch.'},
+  UNSUPPORTED: {cause: 'Model or setting is unsupported.', action: 'Check /model and /effort.'},
+  INVALID_INPUT: {cause: 'The request was rejected as invalid.', action: 'Check /effort, /model or /doctor.'},
+  CONTEXT_LIMIT: {cause: 'The model context window is full.', action: 'Use /compact before retrying.'},
+  BUDGET: {cause: 'The local cost limit blocked the turn.', action: 'Use /model to review model pricing.'},
+  TIMEOUT: {cause: 'The provider request timed out.', action: 'Check the connection and retry.'},
+};
+
 function requestFailure(error: unknown): string {
-  if (!(error instanceof FutrynError)) return 'Request failed [ERROR]. Run /doctor for safe connection diagnostics.';
-  const hint =
-    error.code === 'AUTH'
-      ? 'No active provider account or model selected. Run /login or /model.'
-      : error.code === 'UNSUPPORTED'
-        ? 'The selected model or request setting is unsupported. Check /model and /effort; tool access was not changed.'
-        : error.code === 'INVALID_INPUT'
-          ? 'The request was rejected as invalid. Check /effort, /model or /doctor. Tool access was not changed.'
-          : error.code === 'CONTEXT_LIMIT'
-            ? 'The request exceeded the model context window. Use /compact before continuing.'
-            : error.code === 'TIMEOUT'
-              ? 'The provider request timed out.'
-              : '';
-  return `Request failed [${error.code}].${hint ? ' ' + hint : ''}`;
+  const code = error instanceof FutrynError ? error.code : 'ERROR';
+  const fallback = {cause: 'The request failed.', action: 'Run /doctor for safe diagnostics.'};
+  const {cause, action} = code === 'ERROR' ? fallback : (recovery[code] ?? fallback);
+  const wait = error instanceof FutrynError && error.retryAfterMs != null ? Math.ceil(error.retryAfterMs / 1000) : 0;
+  const retry =
+    wait > 0
+      ? `Wait ${wait} s, then Up and Enter to retry.`
+      : code === 'TRANSPORT' || code === 'TIMEOUT'
+        ? 'Up then Enter retries the request.'
+        : undefined;
+  const toolAccess = code === 'INVALID_INPUT' ? 'Tool access was not changed.' : undefined;
+  return [cause, wait > 0 ? undefined : action, retry, toolAccess, `Request failed [${code}].`]
+    .filter(Boolean)
+    .join('\n');
 }

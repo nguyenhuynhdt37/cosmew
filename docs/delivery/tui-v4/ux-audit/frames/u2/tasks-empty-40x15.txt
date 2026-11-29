@@ -1,0 +1,15 @@
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /agents
+  ⎿  Closed agents
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background tasks & agents
+  Track commands and agents here.
+  Ctrl+B moves a running task here.
+  ❯ No background tasks
+  Enter refresh · esc close

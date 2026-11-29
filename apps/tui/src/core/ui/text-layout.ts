@@ -204,3 +204,15 @@ export function truncateText(source: string, width: number, position: 'start' | 
     )
     .join('\n');
 }
+
+/** Keep the full last component when it fits, with an ellipsis replacing parent directories. */
+export function truncatePath(path: string, width: number): string {
+  if (stringCells(path) <= width) return path;
+  const lastSlash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  if (lastSlash < 0) return truncateText(path, width, 'middle');
+  const tail = path.slice(lastSlash);
+  const headWidth = width - stringCells(tail);
+  if (headWidth > 0) return truncateText(path.slice(0, lastSlash), headWidth) + tail;
+  if (headWidth === 0) return '…' + tail.slice(1);
+  return truncateText(path, width, 'middle');
+}

@@ -1,0 +1,15 @@
+
+
+                   ◐ default · /effort
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  Shortcuts · Esc close
+  ! shell            / commands
+  @ files            shift+tab mode
+  shift+↑/↓ effort   ctrl+o transcript
+  ctrl+t tasks       \ Enter newline
+  ctrl+shift+_ undo  ctrl+z suspend
+  opt+p model        ctrl+s stash
+  ctrl+g edit
+  +4 more lines · PgUp/PgDn

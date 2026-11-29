@@ -1,0 +1,15 @@
+
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  ⌕ Filter skills…
+    Project
+  ❯ /review [Enabled]
+    Review changes for regressions
+  Space/Enter change visibility
+  Esc save and close · ↑/↓ · t sort

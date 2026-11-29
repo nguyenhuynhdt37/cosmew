@@ -1,4 +1,7 @@
 import {afterEach, expect, test} from 'bun:test';
+import {SessionGrants} from '@cosmew/security';
+import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {
   isPublicAddress,
   parseFetchUrl,
@@ -43,6 +46,32 @@ test('SSRF address checks reject non-public IPv4, IPv6 and alternate URL spellin
   ])
     expect(() => parseFetchUrl(url)).toThrow();
   expect(parseFetchUrl('https://example.com/search?q=bun').href).toBe('https://example.com/search?q=bun');
+});
+
+test('fetch approval keeps the origin as its scope and shows the redacted request URL', async () => {
+  const requests: ApprovalRequest[] = [];
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(process.cwd()),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: 'default', readOnly: false}),
+    redact: value => value.replaceAll('registered secret', '[REDACTED]'),
+    approve: async request => {
+      requests.push(request);
+      return 'deny';
+    },
+  });
+  const result = await dispatcher.invoke({
+    id: 'review-fetch',
+    name: 'web_fetch',
+    input: {url: 'https://public.example/docs?query=parser&access_token=fixture-token&note=registered%20secret'},
+  });
+  expect(result.status).toBe('denied');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    target: 'https://public.example',
+    scopeKey: 'https://public.example',
+    review: {target: 'https://public.example/docs?query=parser&access_token=[REDACTED]&note=[REDACTED]'},
+  });
 });
 
 test('DNS answers are checked in full before a request; a redirect gets new policy and DNS checks', async () => {

@@ -373,7 +373,7 @@ for (const width of [40, 80, 120])
       await settle();
       expect(solid.frame()).toMatchSnapshot();
       expect(solid.frame()).toContain('❯ Accept');
-      expect(solid.frame()).toContain('Esc to close');
+      expect(solid.frame()).toContain('Esc close');
       expect(solid.frame()).not.toContain('Body row 20');
       await solid.press('\x1b[B');
       await solid.press('\r');

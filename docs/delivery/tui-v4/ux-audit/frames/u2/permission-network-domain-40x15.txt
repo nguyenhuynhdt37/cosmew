@@ -1,0 +1,15 @@
+
+
+────────────────────────────────────────
+ Network access
+ net.example.test:443
+ Allow domain: net.example.test
+ sandbox.network.allowedDomains:
+ net.example.test
+ A sandboxed command is connecting to
+ this host.
+ ❯ 1. Yes
+   2. Yes, for this session
+   3. Yes, always allow this domain
+   4. No
+ Esc to cancel · Tab to amend

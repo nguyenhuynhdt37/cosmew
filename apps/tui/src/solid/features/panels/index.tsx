@@ -5,7 +5,19 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {Box, Panel, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {
+  Box,
+  DialogBody,
+  DialogFrame,
+  KeyHint,
+  Panel,
+  Text,
+  TextLine,
+  safeText,
+  useDialogRows,
+  useUiTheme,
+  wrapText,
+} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {McpManagerDialog} from '../mcp-manager';
@@ -532,74 +544,112 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
   const first = () => Math.max(0, Math.min(at() - room() + 1, max() - room()));
   const visibleRows = createMemo(() => rows().slice(first(), first() + room()));
 
+  const checkpointRows = () =>
+    wrapText(safeText(checkpoint()?.text || checkpoint()?.prompt || ''), size.width - 2).map(line => line.trimEnd());
+
   return (
-    <Panel width={size.width}>
-      <Text bold color={ui.color('rule')}>
-        Rewind
-      </Text>
-      <TextLine>Restore the code and/or conversation to the point before…</TextLine>
-      <Switch
-        fallback={
-          <Box
-            flexDirection="column"
-            onMouseScroll={event => {
-              if (!task.busy() && !confirm() && !summaryFocus() && event.scroll) {
-                const delta = event.scroll.direction === 'up' ? -1 : 1;
-                setCursor(n => Math.max(0, Math.min(rows().length, n + delta)));
-              }
-            }}
-          >
-            <For each={visibleRows()}>
-              {(row, index) => (
+    <Show
+      when={confirm() && !summaryFocus()}
+      fallback={
+        <Panel width={size.width} title="Rewind">
+          <TextLine>Restore the code and/or conversation to the point before…</TextLine>
+          <Switch
+            fallback={
+              <Box
+                flexDirection="column"
+                onMouseScroll={event => {
+                  if (!task.busy() && !confirm() && !summaryFocus() && event.scroll) {
+                    const delta = event.scroll.direction === 'up' ? -1 : 1;
+                    setCursor(n => Math.max(0, Math.min(rows().length, n + delta)));
+                  }
+                }}
+              >
+                <For each={visibleRows()}>
+                  {(row, index) => (
+                    <Box
+                      flexDirection="column"
+                      onMouseOver={() => {
+                        if (!task.busy()) setCursor(first() + index());
+                      }}
+                    >
+                      <Text wrap="truncate-end" color={first() + index() === at() ? ui.color('selected') : undefined}>
+                        {`${first() + index() === at() ? '❯' : ' '} ${row.prompt}`}
+                      </Text>
+                      <Text wrap="truncate-end" color={muted()}>{`    ${row.detail}`}</Text>
+                    </Box>
+                  )}
+                </For>
                 <Box
-                  flexDirection="column"
                   onMouseOver={() => {
-                    if (!task.busy()) setCursor(first() + index());
+                    if (!task.busy()) setCursor(max());
                   }}
                 >
-                  <Text wrap="truncate-end" color={first() + index() === at() ? ui.color('selected') : undefined}>
-                    {`${first() + index() === at() ? '❯' : ' '} ${row.prompt}`}
-                  </Text>
-                  <Text wrap="truncate-end" color={muted()}>{`    ${row.detail}`}</Text>
+                  <OptionList
+                    width={size.width - 4}
+                    cursor={at() === max() ? 0 : -1}
+                    items={[{id: 'current', label: 'Current state', numbered: false}]}
+                  />
                 </Box>
-              )}
-            </For>
-            <Box
-              onMouseOver={() => {
-                if (!task.busy()) setCursor(max());
-              }}
-            >
-              <OptionList
-                width={size.width - 4}
-                cursor={at() === max() ? 0 : -1}
-                items={[{id: 'current', label: '(current)', numbered: false}]}
-              />
-            </Box>
-          </Box>
+              </Box>
+            }
+          >
+            <Match when={summaryFocus()}>
+              <TextLine>Summarize from this checkpoint onward into a new conversation.</TextLine>
+              <TextLine color={muted()}>Optional focus (leave blank for a general handoff):</TextLine>
+              <TextLine>{`${instructions()}▏`}</TextLine>
+            </Match>
+          </Switch>
+          <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
+          <Show when={task.busy()}>
+            <TextLine color={muted()}>{summaryFocus() ? 'Summarizing…' : 'Restoring…'}</TextLine>
+          </Show>
+          <KeyHint
+            keys="Enter"
+            label={summaryFocus() ? 'summarize · Esc back' : 'review restore options · Esc cancel'}
+          />
+        </Panel>
+      }
+    >
+      <DialogFrame
+        width={size.width}
+        header={{title: 'Rewind · Restore options'}}
+        subject={<TextLine bold>{checkpointRows()[0] || '(checkpoint)'}</TextLine>}
+        body={
+          <DialogBody>
+            {checkpointRows().length > 1 ? <TextLine>{checkpointRows().slice(1).join('\n')}</TextLine> : null}
+            <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
+          </DialogBody>
         }
-      >
-        <Match when={summaryFocus()}>
-          <TextLine>Summarize from this checkpoint onward into a new conversation.</TextLine>
-          <TextLine color={muted()}>Optional focus (leave blank for a general handoff):</TextLine>
-          <TextLine>{`${instructions()}▏`}</TextLine>
-        </Match>
-        <Match when={confirm()}>
-          <TextLine>{checkpoint()?.text || checkpoint()?.prompt || ''}</TextLine>
-          <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
+        options={
           <OptionList
-            width={size.width - 4}
+            width={size.width - 2}
             cursor={scopeCursor()}
             onCursorChange={setScopeCursor}
             isActive={!task.busy()}
-            items={scopes().map(item => ({id: item.scope, label: item.label, muted: item.disabled}))}
+            items={scopes().map(item => ({
+              id: item.scope,
+              label:
+                size.width < 60 && item.disabled
+                  ? item.scope === 'both'
+                    ? 'Code & chat (unavailable)'
+                    : 'Code only (unavailable)'
+                  : item.label,
+              muted: item.disabled,
+            }))}
           />
-        </Match>
-      </Switch>
-      <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
-      <Show when={task.busy()}>
-        <TextLine color={muted()}>{summaryFocus() ? 'Summarizing…' : 'Restoring…'}</TextLine>
-      </Show>
-      <TextLine color={muted()}>Enter to continue · Esc to cancel</TextLine>
-    </Panel>
+        }
+        footer={
+          <>
+            {task.message() ? (
+              <TextLine color={theme.color('warning')} wrap="truncate-end">
+                {task.message()}
+              </TextLine>
+            ) : null}
+            {task.busy() ? <TextLine color={muted()}>Restoring…</TextLine> : null}
+            <KeyHint keys="Enter" label="select · Esc back" />
+          </>
+        }
+      />
+    </Show>
   );
 }

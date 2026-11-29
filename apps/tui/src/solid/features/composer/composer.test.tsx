@@ -873,8 +873,8 @@ test('double Esc and exit confirmation remain local and empty rewind reports una
     expect(controller.content).toBe('');
     expect(controller.confirmExit()).toBe(false);
     await view.flush();
-    expect(controller.notice).toBe('Press Ctrl-C again to exit');
-    expect(view.frame()).toContain('  Press Ctrl-C again to exit');
+    expect(controller.notice).toBe('Ctrl+C again to exit');
+    expect(view.frame()).toContain('  Ctrl+C again to exit');
     expect(controller.confirmExit()).toBe(true);
     expect(notices).toEqual([]);
     controller.interrupt();
@@ -939,7 +939,7 @@ test('advertised effort shortcuts update SDK preferences and reject during a liv
     width: 60,
   });
   try {
-    expect(view.frame()).toContain('◐ default · /effort');
+    expect(view.frame()).toContain('◐ default');
     await key(view, '\x1b[1;2A');
     expect(fixture.client.status().reasoningEffort).toBe('low');
     await key(view, '\x1b[1;2A');

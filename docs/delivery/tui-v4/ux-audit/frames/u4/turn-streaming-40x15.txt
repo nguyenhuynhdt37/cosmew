@@ -1,0 +1,15 @@
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+❯ Review the parser limit
+
+⏺ Checking parser limits…
+
+✻ Weaving…
+  ⎿  Tip: Type @ to mention a file
+                   ◐ default · /effort
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  enter queue · ctrl+j new line
+  ⏸ manual mode on · esc to i… ~0/100k

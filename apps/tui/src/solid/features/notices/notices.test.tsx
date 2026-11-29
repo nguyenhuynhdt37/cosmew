@@ -68,10 +68,10 @@ test('background completion, failure and hanging hook connectors keep exact text
   );
   try {
     expect(view.frame().split('\n')).toEqual([
-      '⏺ Background command "Sleep for 40 seconds" completed (exit code 0)',
-      '⏺ Background command "Run tests" failed with exit code 2',
-      '  ⎿  Context compacted',
-      '  ⎿  Setup says: ready',
+      '✓ Background command "Sleep for 40 seconds" completed (exit code 0)',
+      '✕ Background command "Run tests" failed with exit code 2',
+      'ℹ Context compacted',
+      'ℹ Setup says: ready',
     ]);
     expect(backgroundCommandNotice('x\x1b[31m', 0).text).not.toContain('\x1b');
   } finally {

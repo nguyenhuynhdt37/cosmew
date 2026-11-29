@@ -1,0 +1,15 @@
+ █▄   ▄█  Cosmew v0.2.0
+▄███████▄ sample-model · Personal
+██▄███▄██ /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings
+  Status Config [Usage] Stats
+  No usage yet in this session.
+  Provider quota
+  Quota not reported
+  Sample API / Personal
+  ←/→ switch · Esc to close
+  ↑/↓ scroll · r refresh quota · d
+  details

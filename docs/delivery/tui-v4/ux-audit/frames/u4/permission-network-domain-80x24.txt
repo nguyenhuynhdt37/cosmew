@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Network access
+ net.example.test:443
+ sandbox.network.allowedDomains: net.example.test
+ A sandboxed command is connecting to this host.
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. Yes, always allow this domain
+   4. No
+ Esc to cancel · Tab to amend

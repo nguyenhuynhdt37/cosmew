@@ -5,7 +5,21 @@ import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {ThemePreviewScope, useTheme} from '../../contexts/theme';
 import {useOverlay} from '../../contexts/overlay';
-import {Box, Text, DiffView, ListPicker, Panel, Rule, TextLine, useUiTheme, useDialogRows} from '../../ui';
+import {
+  Box,
+  Text,
+  DiffView,
+  DialogFrame,
+  DialogBody,
+  KeyHint,
+  ListPicker,
+  LiveDialog,
+  Panel,
+  Rule,
+  TextLine,
+  useUiTheme,
+  useDialogRows,
+} from '../../ui';
 import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {firstChordLabel, initialTab, sideListWidth, slotMode, stepTab, themeLayout, type ThemeTab} from './logic';
 import {SAMPLE_DIFF, ThemePreview} from './preview';
@@ -13,7 +27,9 @@ import {SAMPLE_DIFF, ThemePreview} from './preview';
 const SYNTAX_OPTION = 'syntax-highlighting';
 
 /** Browsing themes changes only the nested preview scope. Enter alone commits to ThemeEngine. */
-export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project'; onOnboardingSelect?: () => void}) {
+export function ThemesDialog(
+  props: DialogProps & {scope?: 'global' | 'project'; onboardingStep?: string; onOnboardingSelect?: () => void},
+) {
   const theme = useTheme();
   const {engine, color} = theme;
   const client = useClient();
@@ -76,23 +92,19 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
         ];
   });
   const visibleRows = () =>
-    Math.min(
-      size.visibleRows,
-      onboarding ? items().length : compact() ? (dialogRows() <= 10 ? 1 : 2) : side() ? 10 : 5,
-    );
+    Math.min(size.visibleRows, onboarding ? (compact() ? 4 : 10) : compact() ? 2 : side() ? 10 : 5);
   const previewLines = () =>
     tight()
-      ? dialogRows() -
-        (1 +
-          1 +
-          1 +
-          (tab() === 'single' ? 0 : 2) +
-          Math.min(visibleRows(), items().length) +
-          2 +
-          1 +
-          1 +
-          (task.message() ? 1 : 0))
+      ? Math.max(
+          1,
+          Math.min(4, dialogRows() - (5 + (tab() === 'single' ? 0 : 2) + visibleRows() + Number(!!task.message()))),
+        )
       : undefined;
+  const capability = engine.colorCapability;
+  const title = () =>
+    tight()
+      ? `Theme · Code colors ${appearance().syntaxHighlighting ? 'On' : 'Off'} · ${capability === 'none' ? 'No color' : capability === 'truecolor' ? 'Truecolor' : `${capability} colors`}`
+      : 'Theme';
   const select = (item: {id: string}) =>
     void task.run(async signal => {
       if (item.id === SYNTAX_OPTION) {
@@ -132,7 +144,13 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
   const preview = () => (
     <ThemePreviewScope themeId={highlighted()}>
       {onboarding ? (
-        <DiffView diff={SAMPLE_DIFF} width={Math.max(8, width())} language="javascript" />
+        <DiffView
+          diff={SAMPLE_DIFF}
+          width={Math.max(8, width())}
+          language="javascript"
+          offset={compact() ? 1 : 0}
+          viewportRows={compact() ? 2 : undefined}
+        />
       ) : (
         <ThemePreview width={previewWidth()} compact={compact()} maxLines={previewLines()} />
       )}
@@ -143,17 +161,39 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
       {`${tab() === which ? '❯' : ' '} ${which === 'day' ? 'Day' : 'Night'} theme: ${engine.getTheme(slotTheme(which))?.name ?? slotTheme(which)}${(which === 'night') === systemDark ? ' (active)' : ''}`}
     </Text>
   );
+  if (onboarding)
+    return (
+      <LiveDialog rows={dialogRows()}>
+        <DialogFrame
+          width={size.width}
+          header={{title: 'Choose a theme', subtitle: props.onboardingStep}}
+          subject={
+            <>
+              <TextLine>Preview the terminal colors.</TextLine>
+              {picker()}
+            </>
+          }
+          body={<DialogBody active={false}>{preview()}</DialogBody>}
+          footer={
+            <>
+              <Show when={task.message()}>
+                <TextLine color={color('warning')}>{task.message()}</TextLine>
+              </Show>
+              <KeyHint keys="" label="To change this later, run /theme" />
+              <KeyHint keys="Enter" label="to select" essential />
+            </>
+          }
+        />
+      </LiveDialog>
+    );
   return (
-    <Panel width={size.width}>
-      <Text bold color={ui.color('rule')}>
-        {onboarding ? "Let's get started." : 'Theme'}
-      </Text>
-      <Show when={!tight()}>
-        <Box height={1} />
-        <TextLine bold>Choose the text style that looks best with your terminal</TextLine>
-        <Box height={1} />
-      </Show>
-      <Show when={!onboarding}>
+    <LiveDialog rows={dialogRows()}>
+      <Panel width={size.width} title={title()}>
+        <Show when={!compact()}>
+          <Box height={1} />
+          <TextLine bold>Choose the text style that looks best with your terminal</TextLine>
+          <Box height={1} />
+        </Show>
         <Text wrap="truncate-end">
           <Text color={tab() === 'single' ? ui.color('selected') : color('foregroundMuted')}>
             {tab() === 'single' ? '◉' : '○'} Single theme
@@ -170,52 +210,42 @@ export function ThemesDialog(props: DialogProps & {scope?: 'global' | 'project';
         <Show when={!tight()}>
           <Box height={1} />
         </Show>
-      </Show>
-      <Show
-        when={side()}
-        fallback={
-          <>
-            {picker()}
-            <Show when={!tight()}>
-              <Box height={1} />
-            </Show>
-            <Show when={!tight() || dialogRows() > 10}>
-              <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />
-            </Show>
+        <Show
+          when={side()}
+          fallback={
+            <>
+              {picker()}
+              <Show when={!compact()}>
+                <Box height={1} />
+              </Show>
+              <Show when={!compact()}>
+                <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />
+              </Show>
+              {preview()}
+            </>
+          }
+        >
+          <Box flexDirection="row" width={width()}>
+            <Box flexDirection="column" width={listWidth()} flexShrink={0}>
+              {picker()}
+            </Box>
+            <Box width={2} flexShrink={0} />
             {preview()}
-            <Show when={onboarding}>
-              <Rule glyph="╌" color={color('foregroundMuted')} width={width()} />
-              <TextLine
-                color={color('foregroundMuted')}
-              >{` Syntax highlighting: ${appearance().syntaxHighlighting ? 'on' : 'off'}`}</TextLine>
-            </Show>
-          </>
-        }
-      >
-        <Box flexDirection="row" width={width()}>
-          <Box flexDirection="column" width={listWidth()} flexShrink={0}>
-            {picker()}
           </Box>
-          <Box width={2} flexShrink={0} />
-          {preview()}
-        </Box>
-      </Show>
-      <Show when={task.message()}>
-        <TextLine color={color('warning')}>{task.message()}</TextLine>
-      </Show>
-      <Show when={!tight()}>
-        <Box height={1} />
-      </Show>
-      <TextLine color={color('foregroundMuted')} wrap={tight() ? 'truncate-end' : undefined}>
-        {onboarding
-          ? 'To change this later, run /theme'
-          : tight()
-            ? `${tabKey() ? `${tabKey()} · ` : ''}↑/↓ · Enter · Esc`
-            : `${tabKey() ? `${tabKey()} Single / Day / Night · ` : ''}↑/↓ preview · Enter select · Esc cancel`}
-      </TextLine>
-      <Show when={onboarding}>
-        <TextLine color={color('foregroundMuted')}>Enter to select</TextLine>
-      </Show>
-    </Panel>
+        </Show>
+        <Show when={task.message()}>
+          <TextLine color={color('warning')}>{task.message()}</TextLine>
+        </Show>
+        <Show when={!tight()}>
+          <Box height={1} />
+        </Show>
+        <Show
+          when={tight()}
+          fallback={<KeyHint keys={tabKey()} label="Single / Day / Night · ↑/↓ preview · Enter select · Esc cancel" />}
+        >
+          <KeyHint keys="Enter" label={`select · Esc cancel${tabKey() ? ` · ${tabKey()} ↑/↓` : ''}`} />
+        </Show>
+      </Panel>
+    </LiveDialog>
   );
 }

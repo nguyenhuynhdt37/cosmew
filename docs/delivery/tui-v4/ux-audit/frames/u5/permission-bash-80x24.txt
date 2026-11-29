@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Sandbox off · /sandbox to enable
+ bun test apps/tui
+ Cwd: /fixture
+ Allow: Bash(bun test apps/tui)
+ Verify the parser tests
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for this scope during this session
+   3. Yes, and save this rule in project settings
+   4. No
+ Esc to cancel · Tab to amend

@@ -17,16 +17,29 @@ import {
 import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
 import {createKeybindings as useKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
+import {useTerminalSize} from '../../contexts/terminal-size';
 import {useOverlay} from '../../contexts/overlay';
-import {ListPicker, Panel, Rule, TextLine, DiffView, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {
+  DialogBody,
+  DialogFrame,
+  DiffView,
+  KeyHint,
+  ListPicker,
+  Panel,
+  TextLine,
+  safeText,
+  truncatePath,
+  truncateText,
+  useDialogRows,
+  useUiTheme,
+  wrapText,
+} from '../../ui';
 import {Dialog, PickerDialog, TextEntry, useDialogSize, useDialogTask, usePicker, type DialogProps} from '../picker';
 import {
   createsFile,
-  previewTarget,
   COMPACT_LABELS,
   permissionChoices,
   isEscalation,
-  permissionQuestion,
   permissionTitle,
   type PermissionChoiceId,
 } from '../../../core/features/permissions/logic';
@@ -77,47 +90,6 @@ export function PermissionsDialog(props: PermissionsDialogProps) {
     </Show>
   );
 }
-/** Rows of the edit preview: `Edit file` shows `1 -old` / `1 +new`, `Create file` plain numbered lines. */
-function EditPreview({request, width, maxLines}: {request: PermissionPromptRequest; width: number; maxLines: number}) {
-  const {color} = useTheme();
-  const [rowCount, setRowCount] = createSignal(0);
-  const create = createsFile(request);
-  const limit = Math.max(1, Math.floor(maxLines));
-  const [offset, setOffset] = createSignal(0);
-  const maxOffset = () => Math.max(0, rowCount() - limit);
-  const start = () => Math.min(offset(), maxOffset());
-  const scroll = (delta: number) => void setOffset(value => Math.max(0, Math.min(maxOffset(), value + delta)));
-  useKeybindings({
-    Select: {
-      'select:pageUp': () => scroll(-limit),
-      'select:pageDown': () => scroll(limit),
-    },
-  });
-  return (
-    <Box
-      onMouseScroll={event => {
-        if (event.scroll) scroll((event.scroll.direction === 'up' ? -1 : 1) * 3);
-      }}
-      flexDirection="column"
-      width={width}
-      minWidth={0}
-    >
-      <DiffView
-        diff={request.diffPreview ?? ''}
-        width={width}
-        variant={create ? 'new' : 'update'}
-        offset={start()}
-        viewportRows={limit}
-        onRowCount={setRowCount}
-      />
-      {rowCount() > limit ? (
-        <Text
-          color={color('foregroundMuted')}
-        >{` ${start() + 1}–${Math.min(rowCount(), start() + limit)}/${rowCount()} lines · PgUp/PgDn scroll`}</Text>
-      ) : null}
-    </Box>
-  );
-}
 export function PermissionRequestDialog({
   request,
   toolName,
@@ -136,7 +108,8 @@ export function PermissionRequestDialog({
   const ui = useUiTheme();
   const title = permissionTitle(request, toolName);
   const dialogRows = useDialogRows();
-  const compact = () => dialogRows() !== undefined && dialogRows()! <= 12;
+  const terminal = useTerminalSize();
+  const compact = () => (dialogRows() ?? terminal().rows) < 18;
   const mode = client.permissionMode();
   const items = permissionChoices(request, mode);
   // Short and narrow: wrapped labels would push choices off the screen.
@@ -204,12 +177,80 @@ export function PermissionRequestDialog({
   const muted = color('foregroundMuted');
   const kind = request.capability;
   const edit = kind === 'fs.write';
-  const width = () => size.width;
+  const command = kind === 'process.execute';
+  const trust = kind === 'settings.trust';
+  const path = edit || kind === 'fs.read' || trust;
+  const outside =
+    request.review?.outsideWorkspace ??
+    /outside (?:the )?working directories/i.test(`${request.action} ${request.reason}`);
+  const width = () => size.width - 2;
+  const veryShort = () => (dialogRows() ?? terminal().rows) < 10;
+  const target = safeText(request.review?.target ?? request.target);
+  const cwd =
+    request.review?.cwd ??
+    /^(?:Run in |Run WITHOUT SANDBOX in )(.+?)(?: · | \(outside the working directories\)|$)/.exec(
+      request.action,
+    )?.[1] ??
+    /^Run from (.+)/.exec(request.reason)?.[1] ??
+    client.workspace();
+  const reason = safeText(request.reason);
+  const justification = escalation
+    ? safeText(
+        request.review?.justification ??
+          reason.split(" Model's reason: ")[1] ??
+          (request.commandSandbox === 'excluded'
+            ? 'sandbox.excludedCommands'
+            : reason.startsWith('WITHOUT THE SANDBOX:')
+              ? 'The model gave no reason.'
+              : reason),
+      )
+    : undefined;
+  const sandbox = () =>
+    escalation
+      ? 'NO SANDBOX · Full user permissions'
+      : request.commandSandbox === 'disabled'
+        ? 'Sandbox off · /sandbox to enable'
+        : request.commandSandbox === 'sandboxed'
+          ? 'Sandbox on'
+          : undefined;
+  const identity = kind === 'mcp.call' ? /^mcp__(.+?)__(.+)$/.exec(target) : null;
+  const targetRows = createMemo(() => wrapText(target, width()).map(line => line.trimEnd()));
+  const pathLabel = () => truncatePath(target.replace(/\n/g, ' '), width());
+  const cwdLabel = () => truncatePath(safeText(cwd).replace(/\n/g, ' '), width() - 5);
+  const justificationRows = createMemo(() =>
+    justification === undefined || (veryShort() && justification === 'NO SANDBOX')
+      ? []
+      : wrapText(`Reason: ${justification}`, width()).map(line => line.trimEnd()),
+  );
+  const argumentsRows = () => request.review?.arguments?.split('\n');
+  const argumentLabel = trust ? 'Grants' : kind === 'network.search' ? 'Query' : 'Arguments';
+  const firstArgument = () => {
+    const raw = request.review?.arguments;
+    if (raw === undefined) return undefined;
+    const preview = raw.startsWith('{\n') ? raw.split('\n')[1]?.trim() || raw : raw.split('\n')[0];
+    return truncateText(`${argumentLabel}: ${preview}`, width());
+  };
+  const alwaysRule = items.find(item => item.id === 'always')?.description;
+  const compactRule = () =>
+    !terse() || !alwaysRule
+      ? undefined
+      : request.alwaysRule?.startsWith('domain:')
+        ? truncateText(`Allow domain: ${request.alwaysRule.slice(7)}`, width(), 'middle')
+        : truncateText(safeText(alwaysRule), width(), 'middle');
+  const extraTarget = () =>
+    path ? (pathLabel() === target ? '' : target) : identity ? '' : targetRows().slice(1).join('\n');
   const optionItems = createMemo<OptionItem[]>(() =>
     items.map(item => ({
       id: item.id,
-      label: terse() ? (COMPACT_LABELS[item.id] ?? item.label) : item.label,
-      description: compact() ? undefined : item.description,
+      label: terse()
+        ? trust && item.id === 'session'
+          ? 'Yes, trust for this session'
+          : trust && item.id === 'always'
+            ? 'Yes, always trust this content'
+            : request.alwaysRule?.startsWith('domain:') && item.id === 'always'
+              ? 'Yes, always allow this domain'
+              : (COMPACT_LABELS[item.id] ?? item.label)
+        : item.label,
       content:
         item.id === 'acceptEdits' && !terse()
           ? () => (
@@ -223,80 +264,99 @@ export function PermissionRequestDialog({
           : undefined,
     })),
   );
-  const footer = ['Esc to cancel', 'Tab to amend'];
-  if (client.listToolGrants().length) footer.push('Ctrl+X revoke grants');
   return (
-    <Panel width={width()} ruleStyle="dialog" padding={0}>
-      <Box paddingX={1} flexDirection="column" minWidth={0}>
-        <Text bold color={ui.color('rule')}>
-          {safeText(title)}
-        </Text>
-        {escalation ? (
-          <TextLine bold color={color('error')}>
-            {compact() ? 'NO SANDBOX · Full user permissions' : 'NO SANDBOX · This command runs outside the sandbox.'}
-          </TextLine>
-        ) : null}
-        {request.subagent && !compact() ? (
-          <TextLine
-            color={muted}
-          >{`Subagent: ${request.subagent.agentType} · ${request.subagent.description}`}</TextLine>
-        ) : null}
-        {edit || kind === 'fs.read' ? null : <Box height={compact() ? 0 : 1} />}
-        {edit || kind === 'fs.read' ? (
-          <TextLine color={ui.color('path')}>{request.target}</TextLine>
-        ) : (
-          <Box paddingLeft={2} flexDirection="column" minWidth={0}>
-            <TextLine color={kind === 'process.execute' ? ui.color('command') : undefined}>
-              {previewTarget(request.target, compact() ? 1 : Math.max(1, Math.min(8, size.visibleRows)))}
-            </TextLine>
-            {kind === 'process.execute' && request.action.endsWith(' (outside the working directories)') ? (
-              <TextLine color={ui.color('path')}>{request.action}</TextLine>
-            ) : null}
-            {!compact() ? <TextLine color={muted}>{request.reason}</TextLine> : null}
-          </Box>
-        )}
-        {(edit || kind === 'fs.read') && !compact() && request.riskLevel === 'high' ? (
-          <TextLine color={color('error')}>{`High risk · ${request.reason}`}</TextLine>
-        ) : null}
-      </Box>
-      {edit && request.diffPreview && !compact() ? (
+    <DialogFrame
+      width={size.width}
+      accent={ui.color('rule')}
+      ruleGlyph={veryShort() ? false : undefined}
+      header={{title, status: outside ? {role: 'warning', label: 'Outside working directories'} : undefined}}
+      subject={
         <>
-          <Rule glyph="╌" color={muted} width={width()} />
-          <EditPreview request={request} width={width()} maxLines={size.visibleRows} />
-          <Rule glyph="╌" color={muted} width={width()} />
+          {sandbox() ? (
+            <TextLine bold={escalation} color={escalation ? color('error') : muted}>
+              {sandbox()!}
+            </TextLine>
+          ) : null}
+          {identity ? (
+            <>
+              <TextLine wrap="truncate-middle">{`Server: ${identity[1]}`}</TextLine>
+              <TextLine wrap="truncate-middle">{`Tool: ${identity[2]}`}</TextLine>
+            </>
+          ) : (
+            <TextLine bold color={command ? ui.color('command') : path ? ui.color('path') : undefined}>
+              {path ? pathLabel() : targetRows()[0] || '(empty)'}
+            </TextLine>
+          )}
+          {command ? <TextLine color={ui.color('path')}>{`Cwd: ${cwdLabel()}`}</TextLine> : null}
+          {justificationRows().length ? <TextLine bold>{justificationRows()[0]!}</TextLine> : null}
+          {firstArgument() ? <TextLine>{firstArgument()!}</TextLine> : null}
+          {trust ? <TextLine bold>Trust only this settings content.</TextLine> : null}
+          {compactRule() ? <TextLine color={muted}>{compactRule()!}</TextLine> : null}
         </>
-      ) : null}
-      <Box paddingX={1} flexDirection="column" minWidth={0}>
-        {compact() || edit || kind === 'fs.read' ? null : <Box height={1} />}
-        {compact() ? null : <TextLine bold>{permissionQuestion(request, title)}</TextLine>}
-        {amending() ? (
+      }
+      body={
+        <DialogBody
+          maxRows={Math.max(3, size.visibleRows + 1)}
+          wheelStep={edit ? 3 : 1}
+          active={!task.busy() && !amending()}
+        >
+          {edit && request.diffPreview ? (
+            <DiffView diff={request.diffPreview} width={width()} variant={createsFile(request) ? 'new' : 'update'} />
+          ) : null}
+          {extraTarget() ? <TextLine>{extraTarget()}</TextLine> : null}
+          {command && cwdLabel() !== cwd ? <TextLine>{`Cwd: ${safeText(cwd)}`}</TextLine> : null}
+          {justificationRows().length > 1 ? <TextLine>{justificationRows().slice(1).join('\n')}</TextLine> : null}
+          {argumentsRows() &&
+          (argumentsRows()!.length > 1 || firstArgument() !== `${argumentLabel}: ${request.review?.arguments}`) ? (
+            <TextLine>{`${argumentLabel}: ${request.review?.arguments}`}</TextLine>
+          ) : null}
+          {identity ? <TextLine color={muted}>{target}</TextLine> : null}
+          {request.subagent ? (
+            <TextLine
+              color={muted}
+            >{`Subagent: ${request.subagent.agentType} · ${request.subagent.description}`}</TextLine>
+          ) : null}
+          {trust && reason && !request.review?.arguments ? <TextLine color={muted}>{reason}</TextLine> : null}
+          {alwaysRule && compactRule() !== alwaysRule ? <TextLine color={muted}>{alwaysRule}</TextLine> : null}
+          {!trust && reason && justification !== reason ? (
+            <TextLine color={muted}>
+              {request.riskLevel === 'high' && !outside && !escalation ? `High risk · ${reason}` : reason}
+            </TextLine>
+          ) : null}
+        </DialogBody>
+      }
+      options={
+        amending() ? (
           <TextEntry
             label="Tell Cosmew what to do differently (optional)"
             allowEmpty
             onSubmit={reason => resolve('deny', reason)}
           />
         ) : (
-          <>
-            <OptionList
-              items={optionItems()}
-              cursor={cursor()}
-              onCursorChange={setCursor}
-              isActive={!task.busy()}
-              indent={0}
-              width={width() - 2}
-            />
-            {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-            {compact() ? null : <Box height={1} />}
-            <TextLine color={muted}>{footer.join(' · ')}</TextLine>
-            {request.commandSandbox === 'disabled' ? (
-              <TextLine color={muted} wrap="truncate-end">
-                {width() < 38 ? 'sandbox off · /sandbox to enable' : 'sandbox off · /sandbox to turn it on'}
-              </TextLine>
-            ) : null}
-          </>
-        )}
-      </Box>
-    </Panel>
+          <OptionList
+            items={optionItems()}
+            cursor={cursor()}
+            onCursorChange={setCursor}
+            isActive={!task.busy()}
+            singleLine={terse()}
+            width={width()}
+          />
+        )
+      }
+      footer={
+        <>
+          {task.message() ? (
+            <TextLine color={color('warning')} wrap="truncate-end">
+              {task.message()}
+            </TextLine>
+          ) : null}
+          {!amending() ? <KeyHint keys="Esc" label="to cancel · Tab to amend" essential /> : null}
+          {client.listToolGrants().length && !amending() && !compact() ? (
+            <KeyHint keys="Ctrl+X" label="revoke grants" />
+          ) : null}
+        </>
+      }
+    />
   );
 }
 export type PermissionRulesDialogProps = DialogProps;
@@ -317,6 +377,8 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const size = useDialogSize(props);
   const {color} = useTheme();
   const [tab, setTab] = createSignal<RuleTab>('Allow');
+  const [highlight, setHighlight] = createSignal('add');
+  const narrow = () => size.width < 64;
   const [adding, setAdding] = createSignal<PermissionSettingsScope | 'scope' | false>(false);
   const [remove, setRemove] = createSignal<{scope: PermissionSettingsScope; rule: string} | null>(null);
   const effect = () =>
@@ -459,15 +521,16 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
               ];
     const muted = color('foregroundMuted');
     return (
-      <Panel width={size.width}>
+      <Panel width={size.width} title="Permissions">
         <PanelTabs
-          title="Permissions"
+          compact={narrow()}
+          labels={narrow() ? {'Recently blocked': 'Blocked', Workspace: 'Dirs'} : undefined}
           tabs={RULE_TABS}
           selected={tab()}
           onSelect={value => setTab(value as RuleTab)}
           isActive={!adding() && !remove()}
         />
-        <Box height={1} />
+        {!narrow() ? <Box height={1} /> : null}
         <TextLine>{TAB_NOTE[tab()]}</TextLine>
         {client.permissionMode() === 'bypassPermissions' ? (
           <TextLine color={color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
@@ -480,9 +543,11 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {snapshot.diagnostics.slice(0, 2).map(line => (
           <TextLine color={muted}>{line}</TextLine>
         ))}
-        <Box height={1} />
+        {!narrow() ? <Box height={1} /> : null}
         <ListPicker
           items={items}
+          empty={effect() ? 'No rules' : undefined}
+          onHighlight={item => setHighlight(item.id)}
           visibleRows={size.visibleRows}
           placeholder="Search…"
           filterable={tab() !== 'Workspace' && tab() !== 'Mode'}
@@ -505,12 +570,13 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           }
         />
         {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-        <Box height={1} />
-        <TextLine color={muted}>
-          {tab() === 'Allow' || tab() === 'Ask' || tab() === 'Deny'
-            ? '↓ to navigate · ←/→ to switch · type to search · Enter to remove a rule · Esc to close'
-            : '↓ to navigate · ←/→ to switch · Esc to close'}
-        </TextLine>
+        {effect() || tab() === 'Mode' ? (
+          <KeyHint
+            keys="Enter"
+            label={effect() ? (highlight() === 'add' ? 'add rule' : 'remove rule') : 'select mode or trust'}
+          />
+        ) : null}
+        <KeyHint keys="↑/↓" label="move · ←/→ switch · Esc close" />
       </Panel>
     );
   };

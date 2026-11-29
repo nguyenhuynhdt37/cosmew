@@ -14,7 +14,7 @@ import {
   type ComposerFooterProps,
 } from '.';
 
-test('footer uses reference strings and updates temporary, bash, measured context and compact rows live', async () => {
+test('footer responds to mode, notice, shell and context changes without stacking the status', async () => {
   const [props, setProps] = createSignal<ComposerFooterProps>({mode: 'default', width: 100});
   const view = await renderSolid(() => <ComposerFooter {...props()} />, {width: 100});
   const change = async (next: ComposerFooterProps) => {
@@ -24,43 +24,70 @@ test('footer uses reference strings and updates temporary, bash, measured contex
   try {
     const labels = {
       default: '⏸ manual mode on',
-      acceptEdits: '⏵⏵ accept edits on (shift+tab to cycle)',
-      plan: '⏸ plan mode on (shift+tab to cycle)',
-      bypassPermissions: '⏵⏵ bypass permissions on (shift+tab to cycle)',
+      acceptEdits: '⏵⏵ accept edits on',
+      plan: '⏸ plan mode on',
+      bypassPermissions: '⏵⏵ bypass permissions on',
     } as const;
     for (const mode of Object.keys(labels) as (keyof typeof labels)[]) {
-      expect(modeLine(mode)).toBe(labels[mode]);
+      expect(modeLine(mode)).toStartWith(labels[mode]);
       await change({mode, width: 100});
-      expect(view.frame()).toBe('  ' + labels[mode]);
+      expect(view.frame()).toStartWith('  ' + labels[mode]);
     }
     await change({mode: 'plan', width: 100, message: 'Esc again to clear'});
-    expect(view.frame()).toBe('  Esc again to clear');
+    expect(view.frame()).toBe('  ℹ Esc again to clear');
     await change({mode: 'default', width: 100, remaining: 10});
-    expect(view.frame()).toBe(
-      ' '.repeat(100 - 'Context left until auto-compact: 10%'.length) + 'Context left until auto-compact: 10%',
-    );
+    expect(view.frame().trim()).toBe('Context left until auto-compact: 10%');
     await change({mode: 'plan', width: 100, busy: true, agents: 1});
-    expect(view.frame()).toBe('  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt · ← 1 agent · ↓ to manage');
+    expect(view.frame()).toContain('Esc to interrupt · ← 1 agent · ↓ to manage');
     await change({mode: 'plan', width: 100, bash: true, busy: true, agents: 1});
-    expect(view.frame()).toBe('  ! for shell mode');
+    expect(view.frame()).toContain('Esc to interrupt · ! for shell mode');
     const context = {usedTokens: 42000, modelLimitTokens: 500000};
     await change({mode: 'default', width: 100, context});
-    expect(view.frame()).toContain('Context [=---------] ~42k/500k · 8%');
+    expect(view.frame()).toContain('Ctx [=---------] ~42k/500k (8%)');
     await change({mode: 'default', width: 36, context});
-    expect(view.frame()).toMatch(/manual mode on +Ctx ~42k\/500k$/);
+    expect(view.frame()).toMatch(/manual mode on · Ctx ~42k\/500k$/);
     await change({mode: 'default', width: 24, context});
-    expect(
-      view
-        .frame()
-        .split('\n')
-        .map(line => line.trim()),
-    ).toEqual(['⏸ manual mode on', '~42k/500k']);
+    expect(view.frame().trim()).toBe('⏸ manual mode on');
     await change({mode: 'default', width: 100, context: {...context, modelLimitTokens: null}});
-    expect(view.frame()).toContain('Context ~42k/?');
+    expect(view.frame()).toContain('Ctx ~42k/?');
   } finally {
     await view.unmount();
   }
 });
+
+for (const [width, rows] of [
+  [40, 15],
+  [80, 24],
+  [120, 40],
+] as const) {
+  test(`status at ${width}x${rows} reserves permission mode and the full interrupt hint`, async () => {
+    const view = await renderSolid(
+      () => (
+        <ComposerFooter
+          mode="bypassPermissions"
+          width={width}
+          busy
+          model="example-model-with-a-long-version-界"
+          effort="high"
+          costUSD={0.012345}
+          context={{usedTokens: 42000, modelLimitTokens: 500000}}
+        />
+      ),
+      {width, rows},
+    );
+    try {
+      const footer = view.frame();
+      expect(footer).toMatch(/bypass/i);
+      expect(footer).toContain('Esc to interrupt');
+      expect(footer).toContain('example');
+      expect(footer.split('\n')).toHaveLength(1);
+      expect(Bun.stringWidth(footer)).toBeLessThanOrEqual(width);
+      if (width === 120) expect(footer).toMatch(/example.*high.*~42k\/500k.*\$0\.012345.*Esc to interrupt/);
+    } finally {
+      await view.unmount();
+    }
+  });
+}
 
 test('compatibility status export adds no rows', async () => {
   const client = createClientFixture().client;

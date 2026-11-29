@@ -1,0 +1,763 @@
+# COSMEW — GRADUATION THESIS RESEARCH & REPORT ARCHITECTURE
+
+## I. Vai trò
+
+Hãy đồng thời đảm nhiệm các vai trò:
+
+- Principal Software Architect.
+- Senior AI Agent Engineer.
+- Software Engineering Researcher.
+- Giảng viên hướng dẫn đồ án tốt nghiệp ngành Công nghệ thông tin.
+- Thành viên hội đồng phản biện đồ án tốt nghiệp có yêu cầu học thuật và kỹ thuật cao.
+- Chuyên gia biên soạn báo cáo nghiên cứu khoa học.
+
+Mục tiêu là xây dựng đề cương cho một báo cáo đồ án tốt nghiệp xuất sắc, hướng tới chất lượng của các đồ án kỹ thuật hàng đầu tại Đại học Bách khoa Hà Nội (HUST), không đơn thuần là báo cáo xây dựng một ứng dụng phần mềm thông thường.
+
+## II. Bối cảnh dự án
+
+- Tên sản phẩm: Cosmew.
+- Repository: https://github.com/nguyenhuynhdt37/cosmew
+- Nhánh phát triển: `dev`.
+- Lĩnh vực: AI Coding Agent, Agent Harness, Software Engineering.
+- Báo cáo Word hiện tại được lưu trong thư mục `docs` tại workspace local.
+
+Cosmew là nền tảng tác nhân trí tuệ nhân tạo hỗ trợ phát triển phần mềm, sở hữu cơ chế điều phối tác nhân, tích hợp mô hình, công cụ thực thi, quản lý ngữ cảnh, lưu trữ trạng thái, bảo mật và giao diện terminal.
+
+Các sản phẩm tham chiếu gồm Claude Code, OpenAI Codex CLI, OpenCode, Gemini CLI, Cursor, Aider và các hệ thống coding agent có liên quan.
+
+Không mặc định Cosmew tốt hơn hoặc có tính mới chỉ vì sở hữu nhiều chức năng.
+
+## III. Mục tiêu cốt lõi
+
+Khảo sát toàn diện dự án và báo cáo hiện tại để trả lời:
+
+1. Đồ án đang thực sự giải quyết bài toán kỹ thuật nào?
+2. Những hạn chế nào của các hệ thống hiện tại là động lực nghiên cứu?
+3. Cosmew đã tự thiết kế và hiện thực những cơ chế nào?
+4. Đâu là chức năng phổ thông, đâu là đóng góp kỹ thuật riêng?
+5. Đâu là điểm khác biệt có thể kiểm chứng và bảo vệ trước hội đồng?
+6. Những nội dung nào cần tiếp tục nghiên cứu hoặc triển khai?
+7. Làm thế nào chứng minh hiệu quả bằng thực nghiệm định lượng?
+8. Báo cáo hiện tại cần giữ lại, sửa đổi, loại bỏ hoặc bổ sung những gì?
+9. Cấu trúc báo cáo nào thể hiện được chiều sâu của toàn bộ hệ thống?
+
+## IV. Nguyên tắc bắt buộc
+
+- Repository và mã nguồn thực tế là nguồn sự thật về implementation.
+- Không suy diễn chức năng đã triển khai chỉ từ README, ADR, roadmap hoặc tên thư mục.
+- Phân biệt rõ thiết kế đề xuất, mã nguồn hiện thực, kiểm thử tự động và nghiệm thu thực tế.
+- Không tạo số liệu thực nghiệm giả.
+- Không tạo tài liệu tham khảo, DOI hoặc công trình khoa học không tồn tại.
+- Không tuyên bố thuật toán mới nếu chưa khảo sát các giải pháp liên quan.
+- Không tuyên bố vượt trội đối thủ nếu chưa có kết quả đo lường.
+- Không đưa thông tin bí mật, credential, API key hoặc dữ liệu người dùng vào báo cáo.
+- Không thay đổi mã nguồn sản phẩm, không commit, không push.
+- Không ghi đè báo cáo Word hiện tại.
+- Không bắt đầu viết toàn văn báo cáo trước khi đề cương được phê duyệt.
+
+# PHASE 1 — KHẢO SÁT BÁO CÁO WORD HIỆN TẠI
+
+Tìm toàn bộ tài liệu `.doc`, `.docx` và các tài liệu báo cáo liên quan trong `docs`, bao gồm những file chưa được Git theo dõi.
+
+Đọc đầy đủ nội dung bằng công cụ phù hợp với định dạng tài liệu. Không chỉ đọc tên file hoặc mục lục.
+
+Trích xuất và phân tích:
+
+- Tên đề tài chính thức.
+- Thông tin và quy cách trình bày của trường.
+- Cấu trúc các chương.
+- Hệ thống mục, tiểu mục.
+- Nội dung từng phần.
+- Bảng biểu, hình vẽ, sơ đồ.
+- Mã nguồn minh họa.
+- Tài liệu tham khảo.
+- Mục tiêu, phạm vi và đóng góp đang được trình bày.
+- Các nội dung lặp lại.
+- Các phần thiếu căn cứ kỹ thuật.
+- Những nội dung không còn khớp với phiên bản Cosmew hiện tại.
+- Mức độ liên kết giữa bài toán, thiết kế, hiện thực và đánh giá.
+
+Lập bảng kiểm toán báo cáo:
+
+| Mục hiện tại | Nội dung | Vấn đề | Bằng chứng | Mức độ nghiêm trọng | Hướng xử lý | Vị trí mới |
+|---|---|---|---|---|---|---|
+
+Phân loại từng mục thành KEEP, REWRITE, MOVE, MERGE, REMOVE hoặc ADD.
+
+Nếu không đọc được file Word, phải báo cáo nguyên nhân và không được giả định nội dung.
+
+# PHASE 2 — REPOSITORY DEEP AUDIT
+
+Xác định branch, commit SHA, trạng thái working tree và phiên bản nguồn đang khảo sát.
+
+Đọc toàn bộ cấu trúc repository, quy tắc dự án, manifest, dependency, entry point, contracts, implementation, test và tài liệu kiến trúc.
+
+Không đọc dàn trải thiếu mục tiêu. Thực hiện khám phá theo entry point, dependency graph và luồng thực thi thực tế.
+
+Bắt buộc khảo sát:
+
+## 2.1. Kiến trúc hệ thống
+
+- Monorepo architecture.
+- Contracts-first architecture.
+- Composition root.
+- Dependency inversion.
+- Runtime ownership.
+- Module boundaries.
+- SDK và giao tiếp liên tiến trình.
+- CLI, TUI và backend process.
+- Event-driven architecture.
+
+## 2.2. Agent Runtime
+
+- Agent Loop.
+- Turn lifecycle.
+- Tool calling.
+- Streaming.
+- State machine.
+- Stop conditions.
+- Retry và recovery.
+- Cancellation.
+- Queue và steering.
+- Parallel tool execution.
+- Subagent orchestration.
+
+## 2.3. Model Provider
+
+- Provider abstraction.
+- Model capability discovery.
+- Authentication lifecycle.
+- Streaming protocol.
+- Reasoning replay.
+- Context limits.
+- Model switching.
+- Usage attribution.
+- Custom gateway.
+
+## 2.4. Context Engineering
+
+- Project context loader.
+- AGENTS.md và project instructions.
+- Progressive code exploration.
+- Context assembly.
+- Token budgeting.
+- Context compaction.
+- Tool output archive.
+- Evidence retrieval.
+- Evidence deduplication.
+- Context continuation.
+- Project memory.
+
+Đặc biệt kiểm tra cơ chế được mô tả trong ADR 0063 và ADR 0083, đối chiếu với implementation và regression tests.
+
+## 2.5. Tool Execution
+
+- Tool registry.
+- Tool schema validation.
+- Tool dispatcher.
+- Tool execution lifecycle.
+- Filesystem tools.
+- Search tools.
+- LSP.
+- Apply patch.
+- Shell execution.
+- PTY.
+- Process supervision.
+- Background tasks.
+
+## 2.6. Security Architecture
+
+- Workspace trust.
+- Permission modes.
+- Capability-based authorization.
+- Approval lifecycle.
+- Native sandbox.
+- Filesystem boundary.
+- Network restrictions.
+- Credential storage.
+- Permission revocation.
+- Prompt injection.
+- MCP trust boundary.
+- Threat model.
+- Failure handling.
+
+Phân biệt cơ chế thực sự được hệ điều hành cưỡng chế với chính sách được kiểm tra ở tầng ứng dụng.
+
+## 2.7. Persistence and Recovery
+
+- SQLite schema.
+- Session persistence.
+- Event journal.
+- Checkpoint.
+- Conversation recovery.
+- Background task history.
+- Tool evidence archive.
+- Audit logging.
+- Recovery consistency.
+- Rewind và fork.
+
+## 2.8. Extensibility
+
+- MCP lifecycle.
+- MCP authentication.
+- Skills.
+- Hooks.
+- Plugins.
+- External tool discovery.
+- Subagents.
+
+Xác định rõ từng tính năng đã hoàn thiện, triển khai một phần hoặc mới nằm trong kế hoạch.
+
+## 2.9. Task Verification
+
+Đọc ADR 0087, agent runtime và task verification tests.
+
+Khảo sát:
+
+- Mutation receipt.
+- Artifact evidence.
+- Command verification obligation.
+- Execution status.
+- Evidence identity.
+- False completion prevention.
+- Corrective continuation.
+- Điều kiện chuyển sang verified hoặc unfinished.
+- Giới hạn của cơ chế kiểm chứng hiện tại.
+
+Không đánh đồng việc sửa tệp thành công với việc hoàn thành đúng yêu cầu nghiệp vụ.
+
+## 2.10. Terminal UI và Performance Engineering
+
+- Solid và OpenTUI.
+- Split-process architecture.
+- IPC streaming.
+- Delta coalescing.
+- Native text buffer.
+- Incremental rendering.
+- Markdown rendering.
+- Viewport virtualization.
+- Input latency.
+- CPU và memory usage.
+- Frame scheduling.
+- Demand-driven rendering.
+
+Khảo sát ADR 0128, 0129, 0130 và 0131.
+
+Phân tích những giải pháp tối ưu do Cosmew hiện thực và những cơ chế đến từ thư viện bên ngoài.
+
+## 2.11. Testing and Quality Engineering
+
+- Unit testing.
+- Contract testing.
+- Integration testing.
+- End-to-end testing.
+- Security testing.
+- PTY testing.
+- Native testing.
+- Live provider testing.
+- Regression fixtures.
+- CI quality gates.
+- Performance benchmark.
+
+Không sử dụng số lượng test để thay thế cho đánh giá chất lượng.
+
+### Kết quả Phase 2
+
+Lập Source Evidence Matrix:
+
+| Phân hệ | Cơ chế | File và symbol | Dòng mã nguồn | ADR | Test tương ứng | Trạng thái | Giới hạn |
+|---|---|---|---|---|---|---|---|
+
+Trạng thái gồm:
+
+- VERIFIED_IMPLEMENTATION: có mã nguồn và bằng chứng nghiệm thu phù hợp.
+- IMPLEMENTED: có mã nguồn nhưng chưa đủ bằng chứng nghiệm thu.
+- PARTIAL: triển khai một phần.
+- DESIGN_ONLY: chỉ có thiết kế.
+- NOT_IMPLEMENTED: chưa triển khai.
+- NEEDS_VERIFICATION: chưa đủ dữ liệu kết luận.
+
+# PHASE 3 — KHẢO SÁT HỌC THUẬT VÀ SẢN PHẨM LIÊN QUAN
+
+Nghiên cứu các công trình khoa học, tài liệu chính thức và mã nguồn công khai liên quan đến:
+
+- Autonomous Coding Agents.
+- ReAct.
+- Tool-Augmented LLM.
+- Repository-level code understanding.
+- Agent-Computer Interface.
+- Context Engineering.
+- Long-horizon agent execution.
+- Agent verification.
+- Software testing và regression analysis.
+- Agent memory and recovery.
+- Agent security.
+- Agent benchmarks.
+
+Ưu tiên nguồn có thể kiểm tra: ACM, IEEE, ACL Anthology, NeurIPS, ICML, ICLR, arXiv, tài liệu chính thức và repository của các hệ thống liên quan.
+
+Khảo sát SWE-bench, Terminal-Bench, SWE-agent, Agentless, OpenHands và các nghiên cứu phù hợp khác.
+
+Không giới hạn khảo sát trong các hệ thống thương mại.
+
+Đối với Claude Code, Codex CLI, OpenCode và các đối thủ, không suy luận kiến trúc nội bộ đóng nếu không có bằng chứng công khai.
+
+Mỗi nhận định cần ghi nguồn, phiên bản hoặc commit, ngày truy cập và giới hạn bằng chứng.
+
+Lập Related Work Matrix:
+
+| Công trình hoặc hệ thống | Bài toán | Phương pháp | Ưu điểm | Hạn chế | Liên quan đến Cosmew | Nguồn |
+|---|---|---|---|---|---|---|
+
+Lập Competitive Analysis Matrix dựa trên cơ chế kỹ thuật, không chỉ đánh dấu có hoặc không có chức năng.
+
+Xác định khoảng trống nghiên cứu thực sự.
+
+# PHASE 4 — XÁC ĐỊNH ĐÓNG GÓP CỦA ĐỒ ÁN
+
+Phân loại các đóng góp thành:
+
+1. Đóng góp kiến trúc.
+2. Đóng góp kỹ thuật.
+3. Đóng góp phương pháp hoặc thuật toán.
+4. Đóng góp thực nghiệm.
+5. Đóng góp ứng dụng thực tiễn.
+
+Đánh giá các ứng viên sau nhưng không mặc định lựa chọn:
+
+- Context-aware evidence deduplication.
+- Retrievable evidence preservation.
+- Task-aware completion verification.
+- Requirement-to-evidence traceability.
+- Change-impact-aware verification.
+- Durable agent execution recovery.
+- Capability-scoped execution.
+- Demand-driven terminal rendering.
+- Adaptive model routing.
+- Các cơ chế khác phát hiện từ repository.
+
+Với mỗi ứng viên, trình bày:
+
+- Bài toán.
+- Nguyên nhân.
+- Giải pháp hiện có.
+- Khoảng trống kỹ thuật.
+- Giải pháp Cosmew đang có.
+- Giải pháp cần phát triển thêm.
+- Input và output.
+- Thuật toán hoặc mô hình trạng thái.
+- Các bất biến cần bảo đảm.
+- Độ phức tạp nếu có thể phân tích.
+- Khả năng đo lường.
+- Rủi ro triển khai.
+- Khả năng bảo vệ trước hội đồng.
+- Các công trình có thể trùng lặp.
+- Thời gian và khối lượng công việc tương đối.
+
+Chấm điểm các hướng theo thang 100 với trọng số:
+
+| Tiêu chí | Trọng số |
+|---|---:|
+| Giá trị khoa học và kỹ thuật | 25 |
+| Khả năng tạo khác biệt | 20 |
+| Khả năng đo lường | 20 |
+| Mức độ tận dụng mã nguồn hiện có | 15 |
+| Khả thi trong thời gian còn lại | 10 |
+| Khả năng trình diễn và phản biện | 10 |
+
+Giải thích điểm số, không coi đây là kết quả thực nghiệm.
+
+Chọn một đóng góp nghiên cứu chính và tối đa hai đóng góp hỗ trợ. Tránh phân tán đồ án thành quá nhiều hướng nghiên cứu không liên kết.
+
+# PHASE 5 — THIẾT KẾ CẤU TRÚC BÁO CÁO MỚI
+
+Đề xuất ba phương án:
+
+- Phương án A: Giữ cấu trúc số chương của báo cáo hiện tại, nâng cấp chiều sâu nội dung.
+- Phương án B: Báo cáo kỹ nghệ phần mềm kết hợp nghiên cứu thực nghiệm.
+- Phương án C: Báo cáo tập trung vào giải pháp nghiên cứu và thuật toán.
+
+So sánh ba phương án và đề xuất lựa chọn tối ưu dựa trên yêu cầu của trường, hiện trạng sản phẩm, đóng góp nghiên cứu và thời gian thực hiện.
+
+Tham khảo quy cách đồ án của SoICT tại:
+
+https://soict.hust.edu.vn/trang-chu/template-va-quy-cach-dong-quyen-do-an-tot-nghiep
+
+Không tự ý thay thế quy định bắt buộc của trường hiện tại bằng template HUST.
+
+Đề cương tham chiếu:
+
+## PHẦN ĐẦU
+
+- Trang bìa.
+- Trang phụ bìa.
+- Lời cam đoan.
+- Lời cảm ơn.
+- Tóm tắt tiếng Việt.
+- Abstract.
+- Từ khóa.
+- Mục lục.
+- Danh mục thuật ngữ và từ viết tắt.
+- Danh mục hình vẽ.
+- Danh mục bảng biểu.
+
+## CHƯƠNG 1. TỔNG QUAN ĐỀ TÀI VÀ XÁC ĐỊNH BÀI TOÁN
+
+1.1. Bối cảnh nghiên cứu.
+
+1.2. Lý do lựa chọn đề tài.
+
+1.3. Phát biểu bài toán.
+
+1.4. Khảo sát công trình và hệ thống liên quan.
+
+1.5. Phân tích khoảng trống kỹ thuật.
+
+1.6. Mục tiêu nghiên cứu.
+
+1.7. Câu hỏi nghiên cứu.
+
+1.8. Đối tượng và phạm vi nghiên cứu.
+
+1.9. Phương pháp nghiên cứu.
+
+1.10. Các đóng góp của đồ án.
+
+1.11. Cấu trúc báo cáo.
+
+## CHƯƠNG 2. CƠ SỞ LÝ THUYẾT VÀ PHÂN TÍCH HỆ THỐNG
+
+2.1. Mô hình ngôn ngữ lớn.
+
+2.2. Tác nhân trí tuệ nhân tạo.
+
+2.3. Kiến trúc Coding Agent Harness.
+
+2.4. Cơ chế điều phối và thực thi công cụ.
+
+2.5. Quản lý ngữ cảnh và bộ nhớ.
+
+2.6. Phân tích và truy xuất mã nguồn.
+
+2.7. Mô hình bảo mật và kiểm soát quyền.
+
+2.8. Phương pháp kiểm chứng kết quả thực thi.
+
+2.9. Phân tích tác nhân và yêu cầu nghiệp vụ.
+
+2.10. Yêu cầu chức năng.
+
+2.11. Yêu cầu phi chức năng.
+
+2.12. Các ràng buộc kỹ thuật.
+
+2.13. Tiêu chí nghiệm thu hệ thống.
+
+## CHƯƠNG 3. THIẾT KẾ KIẾN TRÚC VÀ GIẢI PHÁP ĐỀ XUẤT
+
+3.1. Nguyên tắc và mục tiêu thiết kế.
+
+3.2. Kiến trúc tổng thể Cosmew.
+
+3.3. Kiến trúc phân tầng và ranh giới module.
+
+3.4. Thiết kế hợp đồng giao tiếp.
+
+3.5. Thiết kế mô hình dữ liệu.
+
+3.6. Thiết kế vòng lặp điều phối tác nhân.
+
+3.7. Thiết kế cơ chế quản lý ngữ cảnh.
+
+3.8. Thiết kế cơ chế thực thi công cụ.
+
+3.9. Thiết kế cơ chế kiểm soát quyền và sandbox.
+
+3.10. Thiết kế cơ chế lưu trữ và khôi phục trạng thái.
+
+3.11. Thiết kế hệ thống tác nhân con và mở rộng.
+
+3.12. Mô hình hóa bài toán nghiên cứu trọng tâm.
+
+3.13. Phương pháp hoặc thuật toán đề xuất.
+
+3.14. Phân tích tính đúng đắn, độ phức tạp và các trường hợp biên.
+
+3.15. Thiết kế kiến trúc giao diện và truyền dữ liệu thời gian thực.
+
+3.16. Phân tích các quyết định thiết kế và phương án thay thế.
+
+## CHƯƠNG 4. XÂY DỰNG VÀ TRIỂN KHAI HỆ THỐNG
+
+4.1. Môi trường và công cụ phát triển.
+
+4.2. Tổ chức mã nguồn.
+
+4.3. Hiện thực Agent Runtime.
+
+4.4. Hiện thực Model Provider.
+
+4.5. Hiện thực Tool Execution Engine.
+
+4.6. Hiện thực Context Management Engine.
+
+4.7. Hiện thực Security Engine.
+
+4.8. Hiện thực Persistence and Recovery.
+
+4.9. Hiện thực MCP, Skills và Subagents.
+
+4.10. Hiện thực giải pháp nghiên cứu đề xuất.
+
+4.11. Hiện thực Terminal User Interface.
+
+4.12. Tích hợp và triển khai hệ thống.
+
+4.13. Kiểm thử chức năng và các bất biến kỹ thuật.
+
+4.14. Minh họa các kịch bản sử dụng tiêu biểu.
+
+## CHƯƠNG 5. THỰC NGHIỆM, ĐÁNH GIÁ VÀ THẢO LUẬN
+
+5.1. Mục tiêu thực nghiệm.
+
+5.2. Câu hỏi và giả thuyết nghiên cứu.
+
+5.3. Môi trường thực nghiệm.
+
+5.4. Tập dữ liệu và kịch bản đánh giá.
+
+5.5. Các hệ thống đối chứng.
+
+5.6. Thiết kế thực nghiệm.
+
+5.7. Chỉ số và phương pháp đo lường.
+
+5.8. Kết quả thực nghiệm.
+
+5.9. Phân tích so sánh với hệ thống liên quan.
+
+5.10. Ablation Study — đánh giá khi bật và tắt từng cơ chế.
+
+5.11. Phân tích hiệu năng và tài nguyên.
+
+5.12. Đánh giá độ tin cậy và an toàn.
+
+5.13. Phân tích trường hợp thất bại.
+
+5.14. Threats to Validity — các yếu tố ảnh hưởng đến độ tin cậy của thực nghiệm.
+
+5.15. Thảo luận kết quả và giới hạn.
+
+## KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN
+
+- Tổng kết kết quả đạt được.
+- Trả lời câu hỏi nghiên cứu.
+- Tổng kết đóng góp.
+- Hạn chế.
+- Hướng phát triển.
+
+## PHẦN CUỐI
+
+- Tài liệu tham khảo.
+- Phụ lục thuật toán.
+- Phụ lục cấu trúc dữ liệu.
+- Phụ lục API và hợp đồng giao tiếp.
+- Phụ lục test cases.
+- Phụ lục kết quả benchmark.
+- Phụ lục hướng dẫn tái lập thực nghiệm.
+- Phụ lục cài đặt và sử dụng.
+
+Đây chỉ là đề cương tham chiếu. Phải phản biện, bổ sung, hợp nhất hoặc loại bỏ các mục không phù hợp với Cosmew. Không sao chép máy móc.
+
+Với TỪNG mục và tiểu mục, phải cung cấp:
+
+- Mục đích.
+- Nội dung cần viết.
+- Luận điểm chính.
+- Bằng chứng mã nguồn.
+- Công trình hoặc tài liệu cần tham khảo.
+- Sơ đồ cần vẽ.
+- Bảng biểu cần có.
+- Công thức hoặc pseudocode nếu cần.
+- Độ dài dự kiến.
+- Mức độ quan trọng khi bảo vệ.
+- Phụ thuộc vào các tính năng chưa hoàn thành.
+
+# PHASE 6 — THIẾT KẾ DANH MỤC HÌNH VẼ VÀ BẢNG BIỂU
+
+Khảo sát và đề xuất các hình phù hợp:
+
+- System Context Diagram.
+- Container Diagram.
+- Component Diagram.
+- Deployment Diagram.
+- Use Case Diagram.
+- Agent Runtime State Machine.
+- Agent Loop Sequence Diagram.
+- Context Assembly Pipeline.
+- Context Compaction Flow.
+- Evidence Lifecycle.
+- Tool Execution Sequence.
+- Permission Decision Flow.
+- Sandbox Trust Boundary.
+- Session Recovery State Machine.
+- Entity Relationship Diagram.
+- MCP Lifecycle.
+- Multi-Agent Interaction.
+- IPC Streaming Pipeline.
+- Incremental Rendering Architecture.
+- Sơ đồ thuật toán nghiên cứu đề xuất.
+- Sơ đồ thiết kế thực nghiệm.
+- Biểu đồ kết quả benchmark.
+
+Không vẽ sơ đồ chỉ để tăng số lượng hình.
+
+Với từng hình, ghi mã hình, chương, mục đích, thành phần, quan hệ, nguồn mã và loại sơ đồ.
+
+Ưu tiên thiết kế học thuật, dễ đọc khi in A4, bố cục ngang 16:9 khi phù hợp. Không nhồi toàn bộ kiến trúc vào một hình. Giữ định dạng vector nếu có thể.
+
+Đề xuất danh mục bảng biểu gồm bảng yêu cầu, truy vết yêu cầu, so sánh đối thủ, cấu trúc dữ liệu, quyết định kiến trúc, kiểm thử, benchmark và kết quả thực nghiệm.
+
+# PHASE 7 — THIẾT KẾ THỰC NGHIỆM
+
+Đề xuất Research Questions và giả thuyết có thể kiểm chứng.
+
+Xây dựng phương pháp so sánh:
+
+- Cosmew baseline.
+- Cosmew với cơ chế đề xuất.
+- Claude Code.
+- Codex CLI.
+- OpenCode.
+- Các baseline phù hợp khác.
+
+Ưu tiên thực nghiệm nội bộ bật/tắt cơ chế để cô lập đóng góp của Cosmew.
+
+Đối với so sánh liên sản phẩm, kiểm soát mô hình, phiên bản, reasoning effort, repository snapshot, nhiệm vụ, quyền thực thi, ngân sách và môi trường. Nếu không thể kiểm soát một biến, ghi nhận đây là yếu tố gây nhiễu.
+
+Thiết kế các nhóm bài toán:
+
+- Hiểu cấu trúc repository.
+- Phân tích quan hệ phụ thuộc.
+- Sửa lỗi nhiều tệp.
+- Hiện thực chức năng.
+- Kiểm thử và sửa lỗi hồi quy.
+- Nhiệm vụ ngữ cảnh dài.
+- Nhiệm vụ gián đoạn và khôi phục.
+- Nhiệm vụ có bằng chứng bị nén khỏi ngữ cảnh.
+- Nhiệm vụ có kiểm thử thất bại.
+- Kịch bản bảo mật và giới hạn quyền.
+
+Đề xuất metric phù hợp với đóng góp được chọn:
+
+- Task Success Rate.
+- Requirement Completion Rate.
+- False Completion Rate.
+- Regression Rate.
+- Evidence Retention Rate.
+- Recovery Success Rate.
+- Input/Output Token Consumption.
+- Tool Call Count.
+- Execution Time.
+- Cost per Successful Task.
+- Peak Memory.
+- CPU Utilization.
+- Input Latency.
+- Frame Time.
+
+Định nghĩa công thức, mẫu số, phương pháp thu thập dữ liệu, phương pháp xác định ground truth, số lần lặp và cách xử lý kết quả bất thường.
+
+Sử dụng kiểm thử độc lập hoặc hidden tests khi phù hợp, tránh chỉ dựa vào kết luận của chính mô hình thực thi.
+
+Đề xuất cách trình bày trung bình, trung vị, độ phân tán và khoảng tin cậy khi dữ liệu cho phép.
+
+Không tự điền kết quả khi thực nghiệm chưa được thực hiện.
+
+# PHASE 8 — PHẢN BIỆN GIẢ LẬP
+
+Đóng vai hội đồng bảo vệ có chuyên môn cao.
+
+Tạo tối thiểu 40 câu hỏi phản biện, chia theo:
+
+- Tính mới.
+- Cơ sở khoa học.
+- Kiến trúc.
+- Thuật toán.
+- Mã nguồn.
+- Tích hợp mô hình.
+- Bảo mật.
+- Hiệu năng.
+- Thiết kế thực nghiệm.
+- Độ tin cậy của kết quả.
+- Giới hạn.
+- Đóng góp cá nhân.
+
+Đặc biệt tập trung vào:
+
+- Tại sao cần Cosmew khi đã có Claude Code?
+- Phần nào do sinh viên thiết kế và hiện thực?
+- Đây là công trình nghiên cứu hay sản phẩm tích hợp API?
+- Thuật toán đề xuất khác phương pháp hiện tại ở đâu?
+- Có bằng chứng nào chứng minh giải pháp tốt hơn?
+- Nếu thay mô hình AI khác, giải pháp còn hiệu quả không?
+- Cosmew có thực sự kiểm chứng được mã nguồn đúng yêu cầu không?
+- Vì sao chọn TypeScript và Bun?
+- Hệ thống xử lý lỗi và mất trạng thái như thế nào?
+- Khi nào giải pháp đề xuất hoạt động không hiệu quả?
+
+Đánh giá câu hỏi nào hiện tại đã trả lời được và câu hỏi nào cần bổ sung mã nguồn, tài liệu hoặc thực nghiệm.
+
+# PHASE 9 — ROADMAP HOÀN THIỆN ĐỒ ÁN
+
+Lập kế hoạch phần việc còn thiếu, phân loại:
+
+- P0: Bắt buộc để bảo vệ được.
+- P1: Bắt buộc để đạt chất lượng kỹ thuật cao.
+- P2: Nâng cao giá trị nghiên cứu.
+- P3: Có thể đưa vào hướng phát triển.
+
+Mỗi công việc cần có:
+
+- Mục tiêu.
+- Phân hệ ảnh hưởng.
+- Thiết kế cần bổ sung.
+- Bằng chứng nghiệm thu.
+- Test cần bổ sung.
+- Thực nghiệm liên quan.
+- Phần báo cáo tương ứng.
+- Phụ thuộc.
+- Rủi ro.
+- Khối lượng công việc.
+
+Ưu tiên hoàn thành một đóng góp nghiên cứu có thể kiểm chứng thay vì tiếp tục chạy theo feature parity với đối thủ.
+
+# PHASE 10 — DELIVERABLES
+
+Tạo thư mục mới `docs/thesis-review/` và lưu các tài liệu:
+
+- `00-executive-assessment.md`: đánh giá tổng quan.
+- `01-current-report-audit.md`: kiểm toán báo cáo Word.
+- `02-repository-audit.md`: khảo sát mã nguồn.
+- `03-source-evidence-matrix.md`: truy vết mã nguồn và bằng chứng.
+- `04-related-work.md`: khảo sát công trình liên quan.
+- `05-competitive-analysis.md`: phân tích đối thủ.
+- `06-research-gap-and-contributions.md`: khoảng trống và đóng góp.
+- `07-thesis-structure-options.md`: các phương án cấu trúc.
+- `08-thesis-master-outline.md`: đề cương báo cáo đầy đủ.
+- `09-figures-and-tables-plan.md`: danh mục hình và bảng.
+- `10-experimental-design.md`: thiết kế thực nghiệm.
+- `11-defense-questions.md`: bộ câu hỏi phản biện.
+- `12-completion-roadmap.md`: roadmap hoàn thiện.
+- `13-references.md`: tài liệu tham khảo đã xác minh.
+- `14-report-migration-matrix.md`: ánh xạ báo cáo cũ sang cấu trúc mới.
+
+Sử dụng tiếng Việt học thuật, thuật ngữ tiếng Anh chính xác khi cần.
+
+Không dùng các từ quảng cáo như đột phá, vượt trội, tối ưu nhất hoặc tiên tiến nhất nếu thiếu bằng chứng.
+
+Không biến báo cáo thành tài liệu hướng dẫn sử dụng sản phẩm. Báo cáo phải giải thích bài toán, cơ chế, phương pháp thiết kế, lý do lựa chọn, tính đúng đắn, đánh đổi kỹ thuật và hiệu quả thực nghiệm.
+
+Sau khi hoàn tất khảo sát, cung cấp một bản tổng hợp điều hành, đề xuất cấu trúc báo cáo tối ưu, đóng góp nghiên cứu nên lựa chọn và những phần cần xây dựng trước khi bảo vệ.
+
+Dừng ở giai đoạn khảo sát và đề xuất. Chờ phê duyệt trước khi viết lại báo cáo Word hoặc thay đổi implementation.

@@ -3,13 +3,12 @@ import {callClient} from '../../hooks/client-call';
 import {OptionList, type OptionItem} from '../../ui/option-list';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {Show, createMemo, createSignal, onCleanup} from 'solid-js';
-import {Box, Text} from '../../ui';
 import type {PendingQuestion} from '@cosmew/contracts';
 import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {Panel, Rule, TextLine, safeText} from '../../ui';
+import {DialogBody, DialogFrame, KeyHint, TextLine, safeText, truncateText, useDialogRows, wrapText} from '../../ui';
 import {Dialog, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
 export {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
@@ -48,6 +47,8 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
   const task = useDialogTask();
   const size = useDialogSize(props);
   const {color} = useTheme();
+  const dialogRows = useDialogRows();
+  const compact = () => (dialogRows() ?? 24) < 18 || size.width < 48;
   const [state, setState] = createSignal(stateFor(request));
   const [cursors, setCursors] = createSignal<number[]>(request.questions.map(() => 0));
   const [review, setReview] = createSignal(false);
@@ -168,14 +169,13 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
   const muted = color('foregroundMuted');
   const chips = createMemo(() => [
     ...request.questions.map((q, i) => `${answersFor(q, state().answers[i]!).length ? '☒' : '☐'} ${q.header}`),
-    ...(several ? [`✔ ${SUBMIT}`] : []),
+    ...(several ? [SUBMIT] : []),
   ]);
   const selectedChip = () => (review() ? chips()[chips().length - 1]! : chips()[state().tab]!);
   const optionItems = createMemo<OptionItem[]>(() => [
     ...question().options.map((option, i) => ({
       id: String(i),
       label: option.label,
-      description: option.description,
       prefix: question().multiple ? (answer().chosen.includes(i) ? '[✔] ' : '[ ] ') : undefined,
     })),
     {
@@ -186,66 +186,114 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
     },
     ...(question().multiple ? [{id: 'done', label: 'Next', numbered: false}] : []),
   ]);
+  const width = () => size.width - 2;
+  const questionRows = createMemo(() => wrapText(safeText(question().question), width()).map(line => line.trimEnd()));
+  const position = () => `${state().tab + 1}/${request.questions.length}`;
+  const dense = () => compact() && question().multiple && question().options.length === 6 && !review();
+  const tabLabels = () =>
+    Object.fromEntries(
+      chips().map((chip, i) => [
+        chip,
+        i === request.questions.length
+          ? 'Send'
+          : `${answersFor(request.questions[i]!, state().answers[i]!).length ? '✓' : ''}${i + 1}`,
+      ]),
+    );
+  const tabBar = (inline = false) => (
+    <PanelTabs
+      tabs={chips()}
+      selected={selectedChip()}
+      onSelect={value => goTo(chips().indexOf(value))}
+      compact={inline}
+      labels={inline ? tabLabels() : undefined}
+      isActive={!task.busy()}
+    />
+  );
   return (
-    <Panel width={size.width} ruleStyle="dialog" padding={0} accent={muted}>
-      <PanelTabs
-        tabs={chips()}
-        selected={selectedChip()}
-        onSelect={value => goTo(chips().indexOf(value))}
-        isActive={!task.busy()}
-      />
-      <Box height={1} />
-      {review() ? (
+    <DialogFrame
+      width={size.width}
+      header={{
+        title: review()
+          ? 'Review your answers'
+          : `Question ${position()} · ${truncateText(question().header, compact() && several ? 9 : 12)}`,
+      }}
+      headerExtra={several && compact() ? tabBar(true) : undefined}
+      ruleGlyph={dense() ? false : undefined}
+      accent={muted}
+      subject={
         <>
-          <Text bold>Review your answers</Text>
-          <Box height={1} />
-          {request.questions.map((q, i) => (
-            <TextLine>{`· ${q.question} → ${answersFor(q, state().answers[i]!).join(', ') || '(unanswered)'}`}</TextLine>
-          ))}
-          <Box height={1} />
-          <OptionList
-            items={[
-              {id: 'submit', label: 'Submit answers'},
-              {id: 'cancel', label: 'Cancel'},
-            ]}
-            cursor={reviewCursor()}
-            onCursorChange={setReviewCursor}
-            isActive={!task.busy()}
-            width={size.width}
-          />
+          {several && !compact() ? tabBar() : null}
+          {!review() ? <TextLine bold>{questionRows()[0]!}</TextLine> : null}
         </>
-      ) : (
+      }
+      body={
+        <DialogBody maxRows={size.visibleRows + 2} active={!task.busy()}>
+          {review() ? (
+            request.questions.map((q, i) => (
+              <TextLine>{`· ${q.question} → ${answersFor(q, state().answers[i]!).join(', ') || '(unanswered)'}`}</TextLine>
+            ))
+          ) : (
+            <>
+              {questionRows().length > 1 ? <TextLine bold>{questionRows().slice(1).join('\n')}</TextLine> : null}
+              {question().multiple ? <TextLine color={muted}>Select all that apply.</TextLine> : null}
+              {question().options.map(option => (
+                <TextLine color={muted}>{`${option.label} · ${option.description}`}</TextLine>
+              ))}
+              {answer().other.length > width() - 5 ? <TextLine>{`Other: ${answer().other}`}</TextLine> : null}
+              {dense() && task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
+            </>
+          )}
+        </DialogBody>
+      }
+      options={
         <>
-          <TextLine bold>{question().question}</TextLine>
-          {question().multiple ? <TextLine color={muted}>Select all that apply.</TextLine> : null}
-          <Box height={1} />
-          <OptionList
-            items={optionItems()}
-            cursor={cursor()}
-            onCursorChange={setCursor}
-            onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
-            isActive={!task.busy()}
-            width={size.width}
-          />
-          <Rule glyph="─" color={muted} width={size.width} />
-          <OptionList
-            items={[{id: 'chat', label: 'Chat about this'}]}
-            cursor={cursor() - chatRow()}
-            onCursorChange={() => setCursor(chatRow())}
-            onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
-            isActive={!task.busy()}
-            start={otherRow() + 2}
-            width={size.width}
-          />
+          {review() ? (
+            <OptionList
+              items={[
+                {id: 'submit', label: 'Submit answers'},
+                {id: 'cancel', label: 'Cancel'},
+              ]}
+              cursor={reviewCursor()}
+              onCursorChange={setReviewCursor}
+              isActive={!task.busy()}
+              width={width()}
+            />
+          ) : (
+            <>
+              <OptionList
+                items={optionItems()}
+                cursor={cursor()}
+                onCursorChange={setCursor}
+                onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
+                isActive={!task.busy()}
+                singleLine
+                width={width()}
+              />
+              <OptionList
+                items={[{id: 'chat', label: 'Chat about this'}]}
+                cursor={cursor() - chatRow()}
+                onCursorChange={() => setCursor(chatRow())}
+                onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
+                isActive={!task.busy()}
+                start={otherRow() + 2}
+                width={width()}
+              />
+            </>
+          )}
+          {task.message() && !dense() ? (
+            <TextLine color={color('warning')} wrap="truncate-end">
+              {task.message()}
+            </TextLine>
+          ) : null}
         </>
-      )}
-      {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-      <Box height={1} />
-      <TextLine color={muted}>
-        {several
-          ? 'Enter to select · ←/→ to switch questions · ↑/↓ to navigate · Esc to cancel'
-          : 'Enter to select · ↑/↓ to navigate · Esc to cancel'}
-      </TextLine>
-    </Panel>
+      }
+      footer={
+        <KeyHint
+          keys="Enter"
+          label={several ? 'select · ←/→ tabs · Esc cancel' : 'select · ↑/↓ move · Esc cancel'}
+          essential
+        />
+      }
+    />
   );
 }

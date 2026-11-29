@@ -93,6 +93,7 @@ export function PickerDialog<T extends PickerItem>(
     showSearch?: boolean;
     onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
     placeholder?: string;
+    empty?: string;
     numbered?: boolean;
     cursor?: number;
     onCursorChange?: (index: number) => void;
@@ -118,6 +119,7 @@ export function PickerDialog<T extends PickerItem>(
             showSearch={props.showSearch}
             onTextKey={props.onTextKey}
             placeholder={props.placeholder}
+            empty={props.empty}
             numbered={props.numbered}
             cursor={props.cursor}
             onCursorChange={props.onCursorChange}

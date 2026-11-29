@@ -1,0 +1,40 @@
+                                                                  │                                                   ✕
+ █▄   ▄█   Cosmew v0.2.0                                          │1 file changed +1 -1           source: Uncommitted ▾
+▄███████▄  sample-model · Personal                                │
+██▄███▄██  /fixture                                               │❯ M src/parser.ts                              +1 -1
+ ▀██▄██▀                                                          │
+                                                                  │────────────────────────────────────────────────────
+                                                                  │1/1 src/parser.ts                            [ ask ]
+                                                                  │────────────────────────────────────────────────────
+                                                                  │@@ -7,1 +7,1 @@
+                                                                  │ 7 -const limit = 3;
+                                                                  │ 7 +const limit = 5;
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │tab focus · ↓/j files · PgDn
+                                                                  │ctrl+x b source · PgDn scroll
+                                                                                                   ◐ default · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Explain this codebase
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · ? shortcuts · shift+tab permissions · / commands · @ files · ctrl+r history
+  ⏸ manual mode on                                                                   Context [----------] ~0/100k · 0%

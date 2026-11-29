@@ -1,0 +1,15 @@
+
+
+────────────────────────────────────────
+ Question 1/2 · Mode         [1] 2 Send
+ How should the parser handle invalid
+ input?
+ Reject input · Return a validation
+ error
+ Use the default · Keep parsing with a
+ safe limit
+ ❯ 1. Reject input
+   2. Use the default
+   3. Type something.
+   4. Chat about this
+ Enter select · ←/→ tabs · Esc cancel

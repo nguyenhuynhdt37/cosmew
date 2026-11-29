@@ -5,7 +5,6 @@ export const REGIONS = [
   'streaming tail',
   'spinner/tip',
   'footer',
-  'effort',
   'borders/backgrounds',
   'control',
 ] as const;
@@ -13,15 +12,13 @@ export type Region = (typeof REGIONS)[number];
 export const frameRegion = (row: number): Region =>
   row < 29
     ? 'transcript'
-    : row < 32
+    : row < 34
       ? 'streaming tail'
-      : row < 34
+      : row === 34
         ? 'spinner/tip'
-        : row === 34
-          ? 'effort'
-          : row >= 38
-            ? 'footer'
-            : 'borders/backgrounds';
+        : row >= 38
+          ? 'footer'
+          : 'borders/backgrounds';
 export const counts = () => Object.fromEntries(REGIONS.map(region => [region, 0])) as Record<Region, number>;
 
 /** Actual native cell changes, including attributes and blank background cells. */

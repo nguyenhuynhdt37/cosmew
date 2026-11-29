@@ -1,0 +1,6 @@
+Cosmew backend process exited.
+BACKEND_EXITED · exit 23 · signal none
+Resume this session:
+cosmew --resume \
+22222222-2222-4222-8222-222222222222
+Diagnostic logs: terminal stderr.

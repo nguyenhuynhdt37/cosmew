@@ -254,12 +254,10 @@ test('chrome retains semantic theme colours for mascot, modes, warnings and fail
     colored('accept edits on', tokens.warning);
     colored('plan mode on', '#8abeb7');
     colored('bypass permissions on', tokens.error);
-    colored('Warning:', tokens.warning);
+    colored('⚠', tokens.warning);
     colored('Context ~', tokens.error);
-    expect(spans.filter(span => span.text === '⏺ ').map(span => span.fg.toInts())).toEqual([
-      rgb(tokens.error),
-      rgb(tokens.success),
-    ]);
+    colored('✕', tokens.error);
+    colored('✓', tokens.success);
   } finally {
     await view.unmount();
   }

@@ -518,23 +518,27 @@ test('/agents lists types and children, shows a transcript and stops a running b
     },
   });
   const tui = await openSolid(h.client, {width: 120});
-  cleanup.push(() => tui.shutdown());
+  cleanup.push(() => tui.shutdown(), release);
   await tui.submitPrompt('Start a slow child');
   const [child] = h.client.subagents();
   expect(child!.status).toBe('running');
 
   await tui.executeSlashCommand('/agents');
-  await tui.waitFor('Agents · types & children');
+  await tui.waitFor('running · slow scan', 1500);
   const frame = tui.frame();
   expect(frame).toContain('reader');
   expect(frame).toContain('explore');
-  expect(frame).toContain('[explore] slow scan · running · bg');
+  expect(frame).toContain('Child runs');
+  expect(frame).toContain(`explore · ${child!.id.slice(0, 8)}`);
 
   // Move the cursor to the child row and open its menu.
   for (let i = 0; i < 12 && !/❯ +.*slow scan/.test(tui.frame()); i++) await tui.handleKey('Down');
   expect(tui.frame()).toMatch(/❯ +.*slow scan/);
   await tui.handleKey('Enter');
-  await tui.waitFor('Stop agent');
+  await tui.waitFor('Stop agent', 1500);
+  expect(tui.frame()).toMatch(/❯ +View transcript/);
+  expect(tui.frame()).toContain('running · bg');
+  expect(tui.frame()).not.toContain('Stop agent (unavailable)');
   await tui.handleKey('Enter'); // View transcript
   const transcriptHeader = '← Main chat / Agent · explore · running';
   await tui.waitFor(transcriptHeader);
@@ -557,5 +561,4 @@ test('/agents lists types and children, shows a transcript and stops a running b
   );
   await tui.handleKey('Escape');
   expect(tui.frames()).toContain('slow scan');
-  release();
 });

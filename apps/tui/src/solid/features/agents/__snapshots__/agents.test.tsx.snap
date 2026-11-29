@@ -2,9 +2,13 @@
 
 exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents · types & children
+  Agents
+  No child agents in this session.
+  Ask Cosmew to delegate a task.
+    Actions
   ❯ Refresh
-    explore (built-in) [read] Read fi…
+    Types
+    explore  Built-in · Read files
 
   ↑/↓ to navigate · Enter to select ·
   Esc to close"
@@ -12,18 +16,26 @@ exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
 
 exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents · types & children
+  Agents
+  No child agents in this session.
+  Ask Cosmew to delegate a task.
+    Actions
   ❯ Refresh
-    explore (built-in) [read] Read files
+    Types
+    explore  Built-in · Read files
 
   ↑/↓ to navigate · Enter to select · Esc to close"
 `;
 
 exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents · types & children
+  Agents
+  No child agents in this session.
+  Ask Cosmew to delegate a task.
+    Actions
   ❯ Refresh
-    explore (built-in) [read] Read files
+    Types
+    explore  Built-in · Read files
 
   ↑/↓ to navigate · Enter to select · Esc to close"
 `;

@@ -30,20 +30,23 @@ export function Overview(props: {servers: McpManagedServer[]}) {
   });
   return (
     <Box flexDirection="column" minWidth={0}>
-      <TextLine>{`${props.servers.length} ${props.servers.length === 1 ? 'server' : 'servers'}`}</TextLine>
       <Text wrap="wrap">
+        {`${props.servers.length} ${props.servers.length === 1 ? 'server' : 'servers'}`}
         <For each={visible()}>
-          {(item, index) => (
+          {item => (
             <Text>
-              {index() ? <Text color={theme.color('foregroundMuted')}> · </Text> : null}
+              <Text color={theme.color('foregroundMuted')}> · </Text>
               <Text color={theme.color(item.tone)}>{`${item.count} ${item.label}`}</Text>
             </Text>
           )}
         </For>
       </Text>
-      <TextLine color={theme.color('foregroundMuted')}>
-        {props.servers.length ? 'User MCP servers' : 'No MCP servers yet. Add a URL or browse the registry.'}
-      </TextLine>
+      {!props.servers.length ? (
+        <Box flexDirection="column">
+          <TextLine>MCP servers provide extra tools.</TextLine>
+          <TextLine>Choose Add server… to connect one.</TextLine>
+        </Box>
+      ) : null}
     </Box>
   );
 }

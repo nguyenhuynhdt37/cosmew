@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  No account connected
+██▄███▄██  /fixture
+ ▀██▄██▀   /login to connect an account
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Suggestion · Explain this codebase
+────────────────────────────────────────────────────────────────────────────────
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files
+  ⏸ manual mode on · ? help

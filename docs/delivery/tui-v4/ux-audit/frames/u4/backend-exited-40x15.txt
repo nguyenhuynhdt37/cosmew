@@ -1,0 +1,3 @@
+Cosmew backend process exited unexpected
+ly. Restart Cosmew to resume your sessio
+n.

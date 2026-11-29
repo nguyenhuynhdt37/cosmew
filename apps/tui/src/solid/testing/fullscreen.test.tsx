@@ -337,16 +337,15 @@ for (const [columns, rows, rule] of [
     try {
       const frame = view.rows();
       expect(frame).toHaveLength(rows);
-      // Reference idle-100x30/01-ready: banner at rows 1-3, effort row, rule, prompt, rule, blank row, footer last.
+      // Welcome at the top, prompt bounded by two rules and one status line at the bottom.
       expect(frame[0]!.trim()).toBe('');
       expect(frame[1]).toContain('Cosmew v');
       expect(frame[2]).toContain('sample-model');
-      expect(frame[rule - 1]).toContain('/effort');
       expect(isRule(frame[rule]), frame.join('\n')).toBe(true);
-      expect(frame[rule + 1]).toContain('❯ ');
+      expect(frame[rule + 1]).toContain('❯ Suggestion · Explain this codebase');
       expect(isRule(frame[rule + 2])).toBe(true);
-      expect(frame[rule + 3]).toContain('tab/→ accept suggestion · ? shortcuts · shift+tab permissions');
-      expect(frame.at(-1)).toContain('manual mode on');
+      expect(frame[rule + 3]).toContain('tab/→ accept suggestion');
+      expect(frame.at(-1)).toMatch(/manual mode on · sample-model · ◐ .*Ctx.*\? help/);
       expect(frame.at(-1)).toBe(frame[rule + 4]);
     } finally {
       await view.unmount();
@@ -370,6 +369,22 @@ test('ready interface fills the terminal after enlarging and shrinking the windo
       expect(frame.at(-1)).toContain('manual mode on');
       for (const line of frame) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
     }
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('exit confirmation takes precedence over the deleted-text hint at 20x8', async () => {
+  const view = await openReady(80, 24);
+  try {
+    await view.resize(20, 8);
+    view.stdin.write('draft');
+    await waitFor(view.fullFrame, 'draft');
+    view.stdin.write('\x03');
+    await waitFor(() => view.fullFrame().replace(/\s+/g, ' '), 'ctrl+y to paste deleted text');
+    view.stdin.write('\x03');
+    await waitFor(view.fullFrame, 'Press Ctrl-C again');
+    expect(view.fullFrame()).not.toContain('ctrl+y');
   } finally {
     await view.unmount();
   }
@@ -485,7 +500,7 @@ test('permission dialog opens with a ─ rule, replaces the composer and keeps e
   }
 });
 
-test('a running turn puts the spinner and tip directly above the effort row', async () => {
+test('a running turn puts the spinner and tip together immediately above the composer', async () => {
   const view = await openReady(100, 30, true, 2, true);
   try {
     view.stdin.write('go');
@@ -493,11 +508,10 @@ test('a running turn puts the spinner and tip directly above the effort row', as
     view.stdin.write('\r');
     await waitFor(view.fullFrame, 'Tip:');
     const frame = view.rows();
-    const tip = frame.findIndex(line => line.includes('⎿  Tip:'));
-    expect(frame[tip - 1]).toMatch(/^[·✢✳✶✻✽] \S+…/);
-    expect(frame.at(-1)).toContain('esc to interrupt');
-    expect(frame[tip + 1]).toContain('/effort');
-    expect(isRule(frame[tip + 2])).toBe(true);
+    const tip = frame.findIndex(line => line.includes('Tip:'));
+    expect(frame[tip]).toMatch(/^[·✢✳✶✻✽] (Responding|Working)… .*Tip:/);
+    expect(frame.at(-1)).toContain('Esc to interrupt');
+    expect(isRule(frame[tip + 1])).toBe(true);
     expect(frame).toHaveLength(30);
   } finally {
     await view.unmount();
@@ -640,7 +654,8 @@ test('welcome shows effort only when supplied and labels a missing account', asy
     'sample-model with high effort · Personal',
   );
   const absent = await frame({...fixture.client.status(), activeAccount: null, reasoningEffort: null});
-  expect(absent).toContain('no account');
+  expect(absent).toContain('No account connected');
+  expect(absent).toContain('/login to connect an account');
   expect(absent).not.toContain('with');
 });
 
@@ -831,7 +846,7 @@ for (const [family, up, down, distance] of [
       await settle();
       expect(answerPosition(view)).toBe(before);
       expect(view.fullFrame()).toContain('Showing detailed transcript');
-      expect(view.fullFrame()).not.toContain('Press Ctrl-D');
+      expect(view.fullFrame()).not.toContain('Ctrl+D again to exit');
       view.stdin.write('q');
       await waitFor(view.fullFrame, 'manual mode on');
       view.stdin.write('unchanged');

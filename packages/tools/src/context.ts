@@ -45,6 +45,8 @@ export interface ApprovalRequest {
   sandbox?: string;
   /** Why a shell launch has its effective sandbox. Absent for terminal input. */
   commandSandbox?: PermissionPromptRequest['commandSandbox'];
+  /** Display-only details, separate from permission targets, rules and grants. */
+  review?: PermissionPromptRequest['review'];
   scopeKey?: string;
   diffPreview?: string;
   /** The command asks to run once WITHOUT the sandbox (`dangerouslyDisableSandbox`, ADR 0061). */

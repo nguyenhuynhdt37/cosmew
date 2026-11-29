@@ -37,7 +37,7 @@ function chain() {
   const dispatcher = new ToolDispatcher({
     workspace: new WorkspaceRoot(workspace),
     grants,
-    redact: text => text,
+    redact: text => text.replaceAll('registered-fixture-secret', '[redacted]'),
     audit: record => audits.push(record),
     sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: client.permissionMode()}),
     approve: (request, signal) => client.requestPermission(toolPermissionRequest(request), signal),
@@ -65,6 +65,24 @@ function chain() {
   };
   return {client, grants, workspace, call, prompt, audits, mcpCalls: () => mcpCalls};
 }
+
+test('MCP approval reviews redacted arguments while the grant target stays on the tool', async () => {
+  const f = chain();
+  const pending = f.call('mcp__fixture__read', {
+    query: 'parser limits registered-fixture-secret',
+    nested: {password: 'example-password'},
+  });
+  const request = await f.prompt();
+  expect(request.target).toBe('mcp__fixture__read');
+  expect(JSON.parse(request.review?.arguments ?? '')).toEqual({
+    query: 'parser limits [redacted]',
+    nested: {password: '[redacted]'},
+  });
+  expect(f.mcpCalls()).toBe(0);
+  f.client.resolvePermission(request.approvalId, request.scopeHash, 'deny');
+  expect((await pending).status).toBe('denied');
+  expect(f.mcpCalls()).toBe(0);
+});
 
 test('MCP mutation leaves an unrelated file approval pending until the user approves once', async () => {
   const f = chain();

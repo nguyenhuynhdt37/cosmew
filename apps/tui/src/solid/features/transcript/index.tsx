@@ -752,13 +752,44 @@ export function TranscriptItem(props: TranscriptItemProps) {
                       animate={props.animate !== false}
                     />
                   </Show>
-                  <Show when={entry().kind === 'error'}>
-                    <TextLine width={width()} color={color('error')}>
-                      {item().errorText!}
-                    </TextLine>
+                  <Show when={entry().kind === 'error' && item().errorText}>
+                    {error => {
+                      const reported = createMemo(() => /^(.*)\n(Request failed \[[A-Z_]+\]\.)$/s.exec(error()));
+                      const lines = () => reported()?.[1]?.split('\n') ?? [error()];
+                      return (
+                        <>
+                          <TextLine width={width()} color={color('error')}>
+                            {lines()[0] ?? ''}
+                          </TextLine>
+                          <For each={lines().slice(1)}>{line => <TextLine width={width()}>{line}</TextLine>}</For>
+                          <Show when={reported()?.[2]}>
+                            {code => (
+                              <TextLine width={width()} color={color('foregroundMuted')}>
+                                {code()}
+                              </TextLine>
+                            )}
+                          </Show>
+                        </>
+                      );
+                    }}
                   </Show>
                   <Show when={entry().kind === 'notices'}>
-                    <Notices notices={item().notices!.map((text, at) => ({id: `${at}`, text}))} width={width()} />
+                    <Show
+                      when={item().role === 'user'}
+                      fallback={
+                        <Notices notices={item().notices!.map((text, at) => ({id: `${at}`, text}))} width={width()} />
+                      }
+                    >
+                      <For each={item().notices}>
+                        {line => (
+                          <ResultLine width={width()}>
+                            <Text wrap="wrap" color={color('foregroundMuted')}>
+                              {safeText(line)}
+                            </Text>
+                          </ResultLine>
+                        )}
+                      </For>
+                    </Show>
                   </Show>
                   <Show when={entry().kind === 'done'}>
                     <Text

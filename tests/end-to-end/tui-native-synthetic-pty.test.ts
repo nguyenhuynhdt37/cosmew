@@ -120,7 +120,7 @@ test.skipIf(process.platform === 'win32')(
       await send('\x03'); // text in the prompt: Ctrl+C clears it
       await wait('ctrl+y to paste deleted text');
       await send('\x03');
-      await wait('Press Ctrl-C again to exit');
+      await wait('Ctrl+C again to exit');
       expect(child.exitCode).toBeNull();
       await send('\x03');
       expect(await child.exited).toBe(0);

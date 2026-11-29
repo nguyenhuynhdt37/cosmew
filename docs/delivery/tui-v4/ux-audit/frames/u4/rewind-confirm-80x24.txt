@@ -1,0 +1,24 @@
+
+ █▄   ▄█   Cosmew v0.2.0
+▄███████▄  sample-model · Personal
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Rewind · Restore options
+ Review the parser limit
+ Shell, MCP and subagent changes are not restored.
+ ❯ 1. Restore code and conversation
+   2. Restore conversation only
+   3. Restore code only
+   4. Summarize from here
+   5. Never mind
+ Enter select · Esc back

@@ -1,0 +1,15 @@
+██▄███▄██  /fixture
+ ▀██▄██▀
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings
+  Status [Config] Usage Stats
+  Appearance scope: global
+  ⌕ Search settings…
+  ❯ Auto-compact        ON
+    Verbose             OFF
+    Show turn duration  ON
+    Workspace           /fixture
+      ↓ 48 more
+  ↑/↓ move · Esc to go back · / search
+  Ctrl+G appearance scope · Tab switch

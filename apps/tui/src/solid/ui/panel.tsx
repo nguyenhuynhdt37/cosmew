@@ -1,13 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import {children, createMemo, createSignal} from 'solid-js';
 import type {JSX} from '@opentui/solid';
-import {Box, Text} from './primitives';
+import {Box} from './primitives';
 import {useTheme} from '../contexts/theme';
-import {safeText} from './text-line';
 import {Rule} from './rule';
 import {useUiTheme} from './ui-theme';
 import {useDialogRows} from './dialog-layout';
 import {isPanelControl} from './panel-controls';
+import {SectionHeader} from './section-header';
 export interface PanelProps {
   children: JSX.Element;
   title?: string;
@@ -37,14 +37,12 @@ export function Panel(props: PanelProps) {
       <Rule width={props.width} color={props.accent} glyph={props.ruleStyle === 'dialog' ? '─' : '▔'} />
       <Box flexDirection="column" paddingX={props.padding ?? (props.ruleStyle === 'dialog' ? 1 : 2)} minWidth={0}>
         {props.title ? (
-          <Text
-            bold
-            color={
+          <SectionHeader
+            title={props.title}
+            accent={
               props.accent ?? ui.color('rule') ?? theme.color(props.focused ? (props.tone ?? 'accent') : 'foreground')
             }
-          >
-            {safeText(props.title)}
-          </Text>
+          />
         ) : null}
         {rows() ? (
           <>

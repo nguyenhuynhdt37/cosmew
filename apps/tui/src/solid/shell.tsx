@@ -24,7 +24,7 @@ import {TranscriptViewport} from './features/transcript/viewport';
 import {Welcome} from './features/welcome';
 import {ComposerView, useComposer, editorName} from './features/composer';
 import {createPasteState} from './features/paste';
-import {Notices, useNotices} from './features/notices';
+import {NoticeLine, Notices, useNotices} from './features/notices';
 import {DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE, changeReceipt} from './features/diff';
 import {TaskNotifications} from '../core/features/background-tasks/notifications';
 import {contextBlock} from './features/usage';
@@ -419,7 +419,6 @@ export function SolidShell(props: SolidShellProps) {
     onOpenAgents: id => open('background-tasks', id),
     onOpenBackgroundTasks: id => open('background-tasks', id),
     onReadClipboardImage: () => readClipboardImage(),
-    onNotice: notices.addNotice,
 
     onRemember: async content => {
       const result = await client.writeMemory({
@@ -551,7 +550,10 @@ export function SolidShell(props: SolidShellProps) {
   onCleanup(
     client.observeScheduledJobs(event => {
       if (mounted && (event.type === 'scheduled.completed' || event.type === 'scheduled.failed'))
-        notices.addNotice(`${event.job.id}: ${event.message ?? event.job.stopReason ?? event.job.status}`);
+        notices.addNotice({
+          text: `${(event.message ?? event.job.stopReason ?? event.job.status).replace(/^Warning:\s*/i, '')} · ${event.job.id}`,
+          severity: event.type === 'scheduled.failed' ? 'warning' : 'success',
+        });
     }),
   );
   const closeOverlay = () => {
@@ -707,9 +709,11 @@ export function SolidShell(props: SolidShellProps) {
     show();
     onCleanup(keymapStore.subscribe(show));
   });
+  const toastInTranscript = () => !scrollBack() && !composer.search && !props.slots?.transcript;
   const activity = () =>
     submission.busy() || composer.busy || shellCall() ? transcript.items.findLast(item => item.streaming) : undefined;
   const activityVisible = createMemo(() => !!activity() && !detail.detailed && !overlay.active);
+  const activityPhase = createMemo(() => status().phase);
   createEffect(() => {
     if (!activityVisible()) return;
     activityActive = true;
@@ -814,7 +818,14 @@ export function SolidShell(props: SolidShellProps) {
                       if (success) notices.addNotice('Conversation written to the terminal scrollback.');
                     });
                   }}
-                  trailing={<Notices notices={notices.notices()} width={layout().mainWidth} />}
+                  trailing={
+                    <>
+                      <Notices notices={notices.notices()} width={layout().mainWidth} />
+                      <Show when={toastInTranscript() && !composer.exitKey && composer.toast}>
+                        {message => <NoticeLine text={message()} width={layout().mainWidth} />}
+                      </Show>
+                    </>
+                  }
                 >
                   <Box marginTop={1}>
                     <Welcome status={status()} width={layout().mainWidth} animate={false} />
@@ -862,6 +873,7 @@ export function SolidShell(props: SolidShellProps) {
               {props.slots?.composer ?? (
                 <ComposerView
                   controller={composer}
+                  toastInTranscript={toastInTranscript()}
                   width={terminal().columns}
                   maxRows={fullscreen() && terminal().rows < 16 ? 1 : 6}
                   showHints={!fullscreen() || terminal().rows >= 12}
@@ -884,7 +896,16 @@ export function SolidShell(props: SolidShellProps) {
                               animationTime={activityTick}
                               tokens={item().usage?.outputTokens ?? undefined}
                               effort={status().reasoningEffort ?? undefined}
-                              thinking={isThinking(item())}
+                              thinking={activityPhase() === 'reasoning' || isThinking(item())}
+                              verb={
+                                activityPhase() === 'streaming'
+                                  ? 'Responding'
+                                  : activityPhase() === 'reasoning' || isThinking(item())
+                                    ? 'Thinking'
+                                    : activityPhase() === 'tool'
+                                      ? 'Running tools'
+                                      : 'Working'
+                              }
                               tip={spinnerTip(transcript.items.filter(item => item.role === 'user').length)}
                               width={terminal().columns}
                             />
