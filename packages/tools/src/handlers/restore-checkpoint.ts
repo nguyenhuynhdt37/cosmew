@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {WriteBoundaryError} from '@cosmew/workspace';
 import type {ToolHandler} from './types';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {ApplyPatchRuntime} from '../runtimes/apply-patch';
@@ -18,10 +19,23 @@ export function restoreCheckpointHandler(options: ToolDispatcherOptions): ToolHa
       const parsed = z.strictObject({id: z.string().uuid()}).safeParse(input);
       if (!parsed.success) return {status: 'error', code: 'INVALID_INPUT', content: 'A checkpoint id is required.'};
       try {
-        const changes = options.checkpoints!.restore(parsed.data.id);
-        const plan = runtime.verifyRestore(changes);
-        return {kind: 'patch', runtime, plan, execute: signal => runtime.apply(plan, signal)};
+        const restore = options.checkpoints!.restore(parsed.data.id);
+        const plan = runtime.verifyRestore(restore.changes, restore.trustedRootsOnly);
+        return {
+          kind: 'patch',
+          runtime,
+          plan,
+          execute: signal => {
+            const output = runtime.apply(plan, signal, {
+              beforeWrite: restore.beforeWrite ? () => restore.beforeWrite!(runtime.inverse(plan)) : undefined,
+            });
+            restore.afterWrite?.(output);
+            return output;
+          },
+        };
       } catch (error) {
+        if (error instanceof WriteBoundaryError && ['PROTECTED_PATH', 'OUTSIDE_WORKSPACE'].includes(error.code))
+          return {status: 'denied', code: 'DENIED', content: 'Restore target denied by workspace policy.'};
         return {
           status: 'error',
           code: 'CHECKPOINT_CONFLICT',

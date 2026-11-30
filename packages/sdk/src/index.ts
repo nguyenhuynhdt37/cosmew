@@ -16,7 +16,14 @@ export type {
   McpServersSnapshot,
 } from '@cosmew/contracts';
 
-export type {CheckpointView, RewindScope, RewindOutcome} from '@cosmew/contracts';
+export type {
+  CheckpointView,
+  RewindScope,
+  RewindOutcome,
+  UndoInput,
+  UndoPreview,
+  UndoRedoOutcome,
+} from '@cosmew/contracts';
 
 export type {WorkspaceDiffBase, WorkspaceDiffOptions, WorkspaceDiffReport} from '@cosmew/contracts';
 

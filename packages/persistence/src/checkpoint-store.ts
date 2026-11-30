@@ -6,17 +6,44 @@ import {
   type CheckpointView,
   type Message,
 } from '@cosmew/contracts';
+import {isProcessAlive} from './event-store';
 
 const MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024;
+const MAX_SESSION_BYTES = 64 * 1024 * 1024;
+const MAX_CHECKPOINTS = 100;
+
+type TurnCheckpoint = CheckpointRecord & {
+  startRevision?: number;
+  completed?: boolean;
+  untrackedEffects?: boolean;
+};
+
+export interface RedoSnapshot {
+  id: string;
+  checkpointId: string;
+  sourceSessionId: string;
+  sourceRevision: number;
+  targetSessionId: string;
+  targetRevision: number;
+  changes: CheckpointFile[];
+}
+
+type RedoPayload = Pick<RedoSnapshot, 'checkpointId' | 'sourceSessionId' | 'sourceRevision' | 'changes'> & {
+  targetRevision?: number;
+  ownerPid?: number;
+};
+
+type RedoRow = {id: string; target_session_id: string | null; state: string; data: string; owner_pid: number | null};
 /** Turn checkpoint metadata and preimages; durable writes belong exclusively to persistence. */
 export class CheckpointStore {
   constructor(
     private readonly db: Database,
     private readonly redact: (text: string) => string = text => text,
   ) {}
-  begin(sessionId: string, workspace: string, prompt: string, messages: Message[]): string {
+  begin(sessionId: string, workspace: string, prompt: string, messages: Message[], startRevision?: number): string {
     const id = crypto.randomUUID();
-    const record: CheckpointRecord & {sessionDiffBaselineVersion: 1} = {
+    const record: TurnCheckpoint & {sessionDiffBaselineVersion: 1} = {
+      ...(startRevision === undefined ? {} : {startRevision, completed: false}),
       sessionDiffBaselineVersion: 1,
       id,
       sessionId,
@@ -83,7 +110,7 @@ export class CheckpointStore {
     let pruned = false;
     rows.forEach((row, index) => {
       bytes += row.bytes;
-      if (index >= 100 || bytes > 64 * 1024 * 1024) {
+      if (index >= MAX_CHECKPOINTS || bytes > MAX_SESSION_BYTES) {
         this.db.query('DELETE FROM turn_checkpoints WHERE id=?').run(row.id);
         pruned = true;
       }
@@ -98,9 +125,9 @@ export class CheckpointStore {
           .run(JSON.stringify({...JSON.parse(first.data), sessionDiffIncomplete: true}), first.id);
     }
   }
-  get(id: string): CheckpointRecord | undefined {
+  get(id: string): TurnCheckpoint | undefined {
     const row = this.db.query('SELECT data FROM turn_checkpoints WHERE id=?').get(id) as {data: string} | null;
-    return row ? (JSON.parse(row.data) as CheckpointRecord) : undefined;
+    return row ? (JSON.parse(row.data) as TurnCheckpoint) : undefined;
   }
   list(sessionId: string, workspace: string): CheckpointView[] {
     return this.records(sessionId, workspace).map(
@@ -118,12 +145,12 @@ export class CheckpointStore {
       }),
     );
   }
-  private records(sessionId: string, workspace: string): CheckpointRecord[] {
+  private records(sessionId: string, workspace: string): TurnCheckpoint[] {
     return (
       this.db
         .query('SELECT data FROM turn_checkpoints WHERE session_id=? AND workspace=? ORDER BY rowid')
         .all(sessionId, workspace) as {data: string}[]
-    ).map(row => JSON.parse(row.data) as CheckpointRecord);
+    ).map(row => JSON.parse(row.data) as TurnCheckpoint);
   }
   /** Earliest retained preimages; omitted checkpoints fail closed rather than silently changing the base. */
   sessionDiffBaseline(
@@ -182,6 +209,7 @@ export class CheckpointStore {
     for (const change of changes) {
       const previous = record.changes.find(c => c.path === change.path);
       if (previous) {
+        if (previous.root !== change.root) record.untrackedEffects = true;
         previous.afterHash = change.afterHash;
         previous.afterMode = change.afterMode;
         previous.additions += change.additions;
@@ -194,6 +222,7 @@ export class CheckpointStore {
       additions,
       deletions,
     }));
+    if (!record.restorable) record.untrackedEffects = true;
     const saved = record as CheckpointRecord & {
       workspaceDiffSnapshot?: {files: {path: string; before: string | null}[]; reason?: string};
     };
@@ -208,9 +237,7 @@ export class CheckpointStore {
       message.providerReplay?.parts.some(part => part.type !== 'tool-call' && this.redact(part.text) !== part.text),
     );
     if (
-      record.changes.some(
-        c => this.redact(c.path) !== c.path || (c.before !== null && this.redact(c.before) !== c.before),
-      ) ||
+      record.changes.some(c => this.hasSecret(c)) ||
       this.redact(plainData) !== plainData ||
       replayHasSecret ||
       Buffer.byteLength(data) > MAX_CHECKPOINT_BYTES
@@ -221,6 +248,196 @@ export class CheckpointStore {
     this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(JSON.stringify(record), id);
     this.prune(record.sessionId);
   }
+  complete(id: string): void {
+    this.mark(id, 'completed');
+  }
+  markUntrackedEffects(id: string): void {
+    this.mark(id, 'untrackedEffects');
+  }
+  private mark(id: string, field: 'completed' | 'untrackedEffects'): void {
+    this.db.query("UPDATE turn_checkpoints SET data=json_set(data, ?, json('true')) WHERE id=?").run('$.' + field, id);
+  }
+
+  /** A fork inherits only checkpoints before the turn that created it. */
+  undoTarget(
+    sessionId: string,
+    workspace: string,
+    completedLegacy: (record: TurnCheckpoint) => boolean,
+  ): TurnCheckpoint | undefined {
+    const branches: TurnCheckpoint[][] = [];
+    const seen = new Set<string>();
+    let before: string | undefined;
+    while (!seen.has(sessionId)) {
+      seen.add(sessionId);
+      const records = this.records(sessionId, workspace);
+      const cutoff = before ? records.findIndex(record => record.id === before) : records.length;
+      const lastAtRevision = new Map(records.map(record => [record.startRevision, record.id]));
+      branches.push(
+        records.slice(0, Math.max(0, cutoff)).map(record => {
+          if (
+            record.completed !== false ||
+            record.startRevision === undefined ||
+            lastAtRevision.get(record.startRevision) !== record.id
+          )
+            return record;
+          const completed = this.db
+            .query("SELECT 1 FROM execution_turns WHERE conversation=? AND user_revision=? AND state='completed'")
+            .get(record.sessionId, record.startRevision + 1);
+          return completed ? {...record, completed: true} : record;
+        }),
+      );
+      const fork = this.db
+        .query(
+          'SELECT checkpoint_id FROM rewind_events WHERE target_session_id=? AND scope LIKE ? ORDER BY position DESC LIMIT 1',
+        )
+        .get(sessionId, 'undo:%') as {checkpoint_id: string} | null;
+      const anchor = fork && this.get(fork.checkpoint_id);
+      if (!anchor || anchor.workspace !== workspace) break;
+      sessionId = anchor.sessionId;
+      before = anchor.id;
+    }
+    const candidates = branches.reverse().flat();
+    const index = candidates.findLastIndex(record => record.completed ?? completedLegacy(record));
+    if (index < 0) return undefined;
+    const target = candidates[index]!;
+    const untrackedEffects =
+      target.untrackedEffects ||
+      candidates.slice(index + 1).some(record => record.files > 0 || !record.restorable || record.untrackedEffects);
+    return {...target, untrackedEffects};
+  }
+
+  acceptsRedo(changes: CheckpointFile[]): boolean {
+    return !this.hasSecret(changes) && Buffer.byteLength(JSON.stringify(changes)) <= MAX_CHECKPOINT_BYTES - 1024;
+  }
+
+  /** Binaries sharing this private workspace database must wait for in-flight restores. */
+  assertNoLiveRestore(workspace: string): void {
+    const head = this.redoHead(workspace);
+    if (
+      (head?.state === 'undoing' || head?.state === 'redoing') &&
+      head.owner_pid !== null &&
+      isProcessAlive(head.owner_pid)
+    )
+      throw new FutrynError('POLICY');
+  }
+  private assertNoLiveTurn(workspace: string): void {
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT t.owner_pid FROM execution_turns t JOIN conversations c ON c.id=t.conversation
+       WHERE c.workspace=? AND t.state IN ('pending','running')`,
+      )
+      .all(workspace) as {owner_pid: number}[];
+    if (rows.some(row => isProcessAlive(row.owner_pid))) throw new FutrynError('POLICY');
+  }
+  clearRedo(workspace: string): void {
+    this.db
+      .transaction(() => {
+        this.assertNoLiveRestore(workspace);
+        this.db.query('DELETE FROM redo_snapshots WHERE workspace=?').run(workspace);
+      })
+      .immediate();
+  }
+  private clearSnapshotRows(workspace: string): void {
+    this.db.query('DELETE FROM redo_snapshots WHERE workspace=?').run(workspace);
+  }
+  invalidateRedo(workspace: string): void {
+    this.db
+      .transaction(() => {
+        this.assertNoLiveRestore(workspace);
+        const head = this.redoHead(workspace);
+        if (!head || head.state === 'invalidated') return;
+        if (head.state !== 'ready') {
+          this.clearSnapshotRows(workspace);
+          return;
+        }
+        this.db.query("UPDATE redo_snapshots SET state='invalidated',data='{}' WHERE id=?").run(head.id);
+        this.db.query('DELETE FROM redo_snapshots WHERE workspace=? AND id<>?').run(workspace, head.id);
+      })
+      .immediate();
+  }
+  redoInvalidated(workspace: string, sessionId: string): boolean {
+    const head = this.redoHead(workspace);
+    return head?.state === 'invalidated' && head.target_session_id === sessionId;
+  }
+  private redoHead(workspace: string): RedoRow | null {
+    return this.db
+      .query(
+        "SELECT id,target_session_id,state,data,json_extract(data,'$.ownerPid') AS owner_pid FROM redo_snapshots WHERE workspace=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(workspace) as RedoRow | null;
+  }
+  redoSnapshot(workspace: string, sessionId: string): RedoSnapshot | undefined {
+    const row = this.redoHead(workspace);
+    if (row?.state !== 'ready' || row.target_session_id !== sessionId) return;
+    const data = JSON.parse(row.data) as RedoPayload;
+    return {...data, targetRevision: data.targetRevision!, id: row.id, targetSessionId: sessionId};
+  }
+
+  /** Persist inverse preimages before any file is restored. Incomplete intents are never replayable. */
+  stageUndo(workspace: string, payload: RedoPayload): string {
+    if (!this.acceptsRedo(payload.changes)) throw new FutrynError('STORAGE');
+    const data = JSON.stringify({...payload, ownerPid: process.pid});
+    if (Buffer.byteLength(data) > MAX_CHECKPOINT_BYTES) throw new FutrynError('STORAGE');
+    const id = crypto.randomUUID();
+    this.db
+      .transaction(() => {
+        this.assertNoLiveRestore(workspace);
+        this.assertNoLiveTurn(workspace);
+        const head = this.redoHead(workspace);
+        if (head?.state !== 'ready' || head.target_session_id !== payload.sourceSessionId)
+          this.clearSnapshotRows(workspace);
+        this.db
+          .query("INSERT INTO redo_snapshots (id,workspace,state,data) VALUES (?,?,'undoing',?)")
+          .run(id, workspace, data);
+        const rows = this.db
+          .query(
+            'SELECT id,length(CAST(data AS BLOB)) AS bytes FROM redo_snapshots WHERE workspace=? ORDER BY rowid DESC',
+          )
+          .all(workspace) as {id: string; bytes: number}[];
+        let bytes = 0;
+        rows.forEach((row, index) => {
+          bytes += row.bytes;
+          if (index >= MAX_CHECKPOINTS || bytes > MAX_SESSION_BYTES) this.dropRedo(row.id);
+        });
+      })
+      .immediate();
+    return id;
+  }
+  publishUndo(id: string, sessionId: string, revision: number): void {
+    const {changes} = this.db
+      .query(
+        "UPDATE redo_snapshots SET state='ready',target_session_id=?,data=json_set(json_remove(data,'$.ownerPid'),'$.targetRevision',?) WHERE id=? AND state='undoing'",
+      )
+      .run(sessionId, revision, id);
+    if (changes !== 1) throw new FutrynError('STORAGE');
+  }
+  stageRedo(workspace: string, sessionId: string, id: string): boolean {
+    return this.db
+      .transaction(() => {
+        this.assertNoLiveTurn(workspace);
+        const head = this.redoHead(workspace);
+        if (head?.id !== id || head.state !== 'ready' || head.target_session_id !== sessionId) return false;
+        this.db
+          .query("UPDATE redo_snapshots SET state='redoing',data=json_set(data,'$.ownerPid',?) WHERE id=?")
+          .run(process.pid, id);
+        return true;
+      })
+      .immediate();
+  }
+  dropRedo(id: string): void {
+    this.db.query('DELETE FROM redo_snapshots WHERE id=?').run(id);
+  }
+  abandonRestore(id: string): void {
+    this.db.query("UPDATE redo_snapshots SET data='{}' WHERE id=? AND state IN ('undoing','redoing')").run(id);
+  }
+  releaseRedo(id: string): void {
+    this.db
+      .query(
+        "UPDATE redo_snapshots SET state='ready',data=json_remove(data,'$.ownerPid') WHERE id=? AND state='redoing'",
+      )
+      .run(id);
+  }
+
   /** Undo this checkpoint and every later turn of the same session, comparing the latest poststate. */
   restoration(id: string, sessionId: string, workspace: string): CheckpointRecord {
     const records = this.records(sessionId, workspace);

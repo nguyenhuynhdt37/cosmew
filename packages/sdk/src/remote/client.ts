@@ -1139,6 +1139,18 @@ export class RemoteCosmewClient implements CosmewClient {
   renameCurrentSession(name?: string, signal?: AbortSignal): Promise<string> {
     return this.invokeRpc('renameCurrentSession', [name, signal]) as Promise<string>;
   }
+  previewUndo(...args: Parameters<FutrynClient['previewUndo']>): ReturnType<FutrynClient['previewUndo']> {
+    return this.invokeRpc('previewUndo', args) as ReturnType<FutrynClient['previewUndo']>;
+  }
+
+  undoLast(...args: Parameters<FutrynClient['undoLast']>): ReturnType<FutrynClient['undoLast']> {
+    return this.invokeRpc('undoLast', args) as ReturnType<FutrynClient['undoLast']>;
+  }
+
+  redo(...args: Parameters<FutrynClient['redo']>): ReturnType<FutrynClient['redo']> {
+    return this.invokeRpc('redo', args) as ReturnType<FutrynClient['redo']>;
+  }
+
   rewind(...args: Parameters<FutrynClient['rewind']>): ReturnType<FutrynClient['rewind']> {
     return this.invokeRpc('rewind', args) as ReturnType<FutrynClient['rewind']>;
   }

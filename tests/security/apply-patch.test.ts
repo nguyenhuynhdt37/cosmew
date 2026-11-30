@@ -253,7 +253,7 @@ test('absolute case-only moves use the requested spelling and their checkpoints 
     approve: async () => 'once',
     sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false}),
     redact: text => text,
-    checkpoints: {capture: changes => (entries = changes), restore: () => entries},
+    checkpoints: {capture: changes => (entries = changes), restore: () => ({changes: entries})},
   });
   const plan = runtime.verify(
     parsePatch(patch(`*** Update File: ${original}`, `*** Move to: ${destination}`, '@@', '-old', '+new')),

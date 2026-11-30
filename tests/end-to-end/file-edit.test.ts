@@ -134,12 +134,18 @@ test('/copy 2 lets the user save only the selected code block through file appro
   expect(readFileSync(join(c.root, filename), 'utf8')).toBe('const earlier = 1;\n');
 });
 
-test('/undo opens the rewind picker without modifying the current conversation', async () => {
+test('/undo asks before changing anything and /rewind still opens the picker', async () => {
   const c = await make(() => ({text: 'Original response.'}));
   await c.tui.submit('Original question');
   await c.tui.waitFor('Original response.');
   const source = c.client.activeSession()!.id;
+  // One-step undo (ADR 0141): a confirmation first; the conversation is untouched until confirmed.
   await c.tui.submit('/undo');
+  await c.tui.waitFor('Undo your last message?');
+  expect(c.client.activeSession()?.id).toBe(source);
+  await c.tui.press('\x1b');
+  expect(c.client.activeSession()?.id).toBe(source);
+  await c.tui.submit('/rewind');
   await c.tui.waitFor('Rewind');
   expect(c.client.activeSession()?.id).toBe(source);
 });

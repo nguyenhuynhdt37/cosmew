@@ -3,6 +3,7 @@ export {
   commandGrantTarget,
   type ApprovalDecision,
   type ApprovalRequest,
+  type CheckpointRestore,
   type ToolAuditRecord,
   type ToolDispatcherOptions,
 } from './dispatcher';

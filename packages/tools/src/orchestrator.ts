@@ -75,6 +75,7 @@ export class ToolOrchestrator {
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
     userSkill = false,
+    checkpointRestore?: 'rewind' | 'one-step',
   ): Promise<ToolResult> {
     signal?.throwIfAborted();
     const audit: Audit = record =>
@@ -159,6 +160,8 @@ export class ToolOrchestrator {
         code: 'DUPLICATE_CALL',
         content: 'A tool call with this ID is already in progress.',
       });
+    if (call.name === 'restore_checkpoint' && !checkpointRestore)
+      return finish({status: 'denied', code: 'DENIED', content: 'Checkpoint restore is a host operation.'});
     this.active.add(call.id);
     try {
       const resolved = this.router.resolve(call.name);
@@ -186,7 +189,7 @@ export class ToolOrchestrator {
         return finish(prepared);
       }
       let preHookContext: string | undefined;
-      if (this.options.hooks && !userSkill) {
+      if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const preOutcome = await this.options.hooks.run(
           {
             event: 'PreToolUse',
@@ -217,6 +220,8 @@ export class ToolOrchestrator {
           return 'handler' in route && route.handler === resolved.handler;
         };
       }
+      const restorePolicy =
+        checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
       const authorization =
         prepared.kind === 'output'
           ? await this.authorizeOutput(prepared, audit, signal)
@@ -322,6 +327,15 @@ export class ToolOrchestrator {
             code: 'DENIED',
             content: 'Patch approval was revoked. No changes were made.',
           });
+        if (restorePolicy) {
+          const currentPolicy = this.checkpointWritePolicy(prepared.plan);
+          if (
+            restorePolicy.mode !== currentPolicy.mode ||
+            restorePolicy.roots !== currentPolicy.roots ||
+            currentPolicy.effects.some((effect, index) => effect !== 'allow' && effect !== restorePolicy.effects[index])
+          )
+            return finish({status: 'denied', code: 'DENIED', content: 'Restore permissions changed before execution.'});
+        }
         prepared.runtime.revalidate(prepared.plan);
       }
       // Redact the cumulative prefix before emitting a delta: registered secrets split across chunks cannot leak.
@@ -329,7 +343,8 @@ export class ToolOrchestrator {
         sent = {stdout: 0, stderr: 0};
       let streamed = 0;
       // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
-      const before = prepared.kind === 'patch' ? this.knownErrors(prepared.plan) : undefined;
+      const before =
+        prepared.kind === 'patch' && checkpointRestore !== 'one-step' ? this.knownErrors(prepared.plan) : undefined;
       if (
         this.options.outputArchive &&
         ['read', 'search', 'command', 'web-fetch', 'web-search', 'mcp'].includes(prepared.kind)
@@ -366,6 +381,7 @@ export class ToolOrchestrator {
         if (urlCred) end = Math.min(end, end - (tail.length - urlCred.index));
         return text.slice(0, end);
       };
+      if (['command', 'mcp', 'agent'].includes(prepared.kind)) this.options.checkpoints?.untrackedEffect?.();
       const output = await prepared.execute(
         signal,
         onOutput
@@ -389,7 +405,7 @@ export class ToolOrchestrator {
       const executedOutput =
         prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal) : output;
       let postHookContext: string | undefined;
-      if (this.options.hooks && !userSkill) {
+      if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const postOutcome = await this.options.hooks.run(
           {
             event: 'PostToolUse',
@@ -1123,6 +1139,23 @@ export class ToolOrchestrator {
     return {gate: null, viaSession: false, readDecision: decision};
   }
 
+  private checkpointWritePolicy(plan: Extract<PreparedTool, {kind: 'patch'}>['plan']) {
+    const config = sandboxConfig(this.options);
+    return {
+      mode: config.permissionMode,
+      roots: JSON.stringify(config.additionalDirectories),
+      effects: [
+        this.options.toolPolicy?.('restore_checkpoint'),
+        ...plan.changes.map(({snapshot}) =>
+          this.options.writePolicy?.(
+            snapshot.identity ?? snapshot.path,
+            join(snapshot.base ?? this.options.workspace.root, snapshot.path),
+          ),
+        ),
+      ],
+    };
+  }
+
   private async authorizePatch(
     tool: string,
     prepared: Extract<PreparedTool, {kind: 'patch'}>,
@@ -1153,6 +1186,10 @@ export class ToolOrchestrator {
       if (decision.effect === 'deny') return decision;
       return rule ? {effect: rule, reason: 'project-write-rule'} : decision;
     });
+    if (tool === 'restore_checkpoint') {
+      const effect = this.options.toolPolicy?.(tool);
+      if (effect) decisions.push({effect, reason: 'project-write-rule'});
+    }
     const denied = decisions.find(d => d.effect === 'deny');
     const decision = denied ??
       decisions.find(d => d.effect === 'ask' && d.reason === 'outside-writable-roots') ??

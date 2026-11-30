@@ -105,6 +105,8 @@ function dismissalResult(route: string, raw: string) {
       return cancelledResult(raw, 'Theme picker');
     case 'rewind':
       return cancelledResult(raw, 'Rewind');
+    case 'undo':
+      return cancelledResult(raw, 'Undo');
     case 'connect':
     case 'accounts':
     case 'logout':
@@ -368,6 +370,7 @@ export function SolidShell(props: SolidShellProps) {
       void command(raw);
     },
     changed,
+    restoreDraft: text => composer.setDraft(createPasteState(safeText(text)), false),
     cancelTurn: submission.cancel,
     closePanel: () => closeOverlay(),
     edit: editPlan,

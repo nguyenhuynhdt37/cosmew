@@ -73,7 +73,7 @@ test('Claude command aliases and canonical review name share one parser', () => 
   expect(parseSlashCommand('/checkup').definition?.command).toBe('/doctor');
   expect(parseSlashCommand('/allowed-tools').definition?.command).toBe('/permissions');
   expect(parseSlashCommand('/checkpoint').definition?.command).toBe('/rewind');
-  expect(parseSlashCommand('/undo').definition?.command).toBe('/rewind');
+  expect(parseSlashCommand('/undo').definition?.command).toBe('/undo');
   expect(parseSlashCommand('/bg').definition?.command).toBe('/background');
   expect(parseSlashCommand('/share').definition?.command).toBe('/bug');
   expect(parseSlashCommand('/clear release-notes').args).toBe('release-notes');
@@ -101,9 +101,9 @@ test('project and session commands are discoverable and resolve to their real ha
   }
 });
 
-test('Claude uses editor shortcuts and the rewind picker instead of /editor and /redo', () => {
+test('redo is a session command and editor shortcuts remain local', () => {
   expect(parseSlashCommand('/editor').error).toBeDefined();
-  expect(parseSlashCommand('/redo').error).toBeDefined();
+  expect(parseSlashCommand('/redo').definition?.handler).toBe('redo');
   expect(parseSlashCommand('/copy 2').args).toBe('2');
 });
 
@@ -112,7 +112,7 @@ test('implemented MCP and rewind panels expose usable canonical overlay routes',
     ['/mcp', 'mcp'],
     ['/rewind', 'rewind'],
     ['/checkpoint', 'rewind'],
-    ['/undo', 'rewind'],
+    ['/undo', 'undo'],
   ]) {
     const parsed = parseSlashCommand(command!);
     expect(parsed.error).toBeUndefined();

@@ -16,6 +16,8 @@ export interface CheckpointView {
 /** Private contents cross only injected host/store/tool ports, never SDK views or tool results. */
 export interface CheckpointFile {
   path: string;
+  /** Canonical working root that authorized the original patch. */
+  root?: string;
   before: string | null;
   beforeMode: number;
   afterHash: string | null;
@@ -36,4 +38,26 @@ export interface RewindOutcome {
   code?: string;
   strategy?: 'model' | 'excerpt';
   fallback?: boolean;
+}
+
+/** Metadata for the confirmation dialog. Snapshot contents stay in the backend. */
+export interface UndoPreview {
+  checkpointId: string;
+  files: string[];
+  canRestoreFiles: boolean;
+}
+
+export interface UndoInput {
+  /** Binds the confirmation to the displayed turn. Omit for a direct one-step call. */
+  checkpointId?: string;
+  scope?: 'both' | 'conversation';
+}
+
+export interface UndoRedoOutcome {
+  restored: boolean;
+  sessionId?: string;
+  /** Redacted text of the undone user message. */
+  draft?: string;
+  code?: string;
+  message?: string;
 }

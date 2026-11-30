@@ -78,6 +78,13 @@ export interface ToolAuditRecord {
   scopeHash?: string;
 }
 
+export interface CheckpointRestore {
+  changes: import('@cosmew/contracts').CheckpointFile[];
+  trustedRootsOnly?: boolean;
+  beforeWrite?: (inverse: import('@cosmew/contracts').CheckpointFile[]) => boolean;
+  afterWrite?: (output: ToolOutput) => void;
+}
+
 export interface ToolDispatcherOptions {
   /** Only safe, bounded host projections. Never supplies a raw settings document. */
   settingsView?: (section: SettingsViewSection) => object;
@@ -85,7 +92,8 @@ export interface ToolDispatcherOptions {
   sessionId?: () => string | undefined;
   checkpoints?: {
     capture(changes: import('@cosmew/contracts').CheckpointFile[]): void;
-    restore(id: string): import('@cosmew/contracts').CheckpointFile[];
+    restore(id: string): CheckpointRestore;
+    untrackedEffect?(): void;
   };
   workspace: WorkspaceRoot;
   outputArchive?: {

@@ -18,7 +18,7 @@ import {
 import {groupEvents, reconstructConversation, type EventRow, type TurnRow} from './journal-reconstruction';
 const owner = crypto.randomUUID();
 const MAX_JOURNAL_CACHE_ENTRIES = 16;
-const alive = (pid: number) => {
+export const isProcessAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -178,7 +178,7 @@ export class ExecutionJournal {
       .query("SELECT * FROM execution_turns WHERE conversation=? AND state IN ('pending','running')")
       .all(id) as TurnRow[];
     for (const row of rows)
-      if (row.owner !== owner && !alive(row.owner_pid)) {
+      if (row.owner !== owner && !isProcessAlive(row.owner_pid)) {
         this.finish(id, row.user_revision, 'interrupted', 'PROCESS_EXIT');
         this.db
           .query("UPDATE messages SET state='interrupted' WHERE conversation=? AND revision=? AND state='pending'")

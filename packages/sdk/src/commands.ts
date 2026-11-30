@@ -17,9 +17,11 @@ export type CommandOverlay =
   | 'mcp'
   | 'hooks'
   | 'plugins'
-  | 'rewind';
+  | 'rewind'
+  | 'undo';
 export type CommandHandler =
   | 'overlay'
+  | 'redo'
   | 'effort'
   | 'sandbox'
   | 'permissions'
@@ -326,9 +328,26 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     command: '/rewind',
     handler: 'overlay',
     overlay: 'rewind',
-    aliases: ['/checkpoint', '/undo'],
+    aliases: ['/checkpoint'],
     title: 'Rewind',
     description: 'Restore conversation and/or tracked text edits from a checkpoint',
+    category: 'Sessions',
+  },
+  {
+    command: '/undo',
+    handler: 'overlay',
+    overlay: 'undo',
+    aliases: [],
+    title: 'Undo Last Message',
+    description: 'Undo your last message and its file changes',
+    category: 'Sessions',
+  },
+  {
+    command: '/redo',
+    handler: 'redo',
+    aliases: [],
+    title: 'Redo Last Undo',
+    description: 'Restore the message and files from your last undo',
     category: 'Sessions',
   },
   {

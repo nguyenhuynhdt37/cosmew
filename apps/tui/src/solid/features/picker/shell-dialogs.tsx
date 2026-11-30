@@ -19,6 +19,7 @@ import {AgentsDialog} from '../agents';
 import {MemoryDialog} from '../memory';
 import {SkillsDialog} from '../skills';
 import {McpDialog, HooksDialog, PluginsDialog, RewindDialog} from '../panels';
+import {UndoDialog} from '../undo';
 import {Usage, useUsage} from '../usage';
 import type {SettingsSection} from '../../../core/features/settings/logic';
 
@@ -36,6 +37,7 @@ export function useFeatureDialogs(options: {
   notice(text: string): void;
   command(text: string): void;
   changed(): void;
+  restoreDraft(text: string): void;
   cancelTurn(): void;
   closePanel?(): void;
   edit?: (text: string) => Promise<string | undefined>;
@@ -119,6 +121,18 @@ export function useFeatureDialogs(options: {
         ));
       case 'context':
         return show(route, () => <ContextDialog width={options.width()} />);
+      case 'undo':
+        return show(route, () => (
+          <UndoDialog
+            width={options.width()}
+            onCancel={() => (options.closePanel ? options.closePanel() : overlay.close())}
+            onUndone={draft => {
+              overlay.close();
+              options.changed();
+              options.restoreDraft(draft);
+            }}
+          />
+        ));
       case 'rewind':
         return show(route, () => (
           <RewindDialog

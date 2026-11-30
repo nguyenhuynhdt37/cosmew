@@ -5,13 +5,14 @@ import {
   WorkspaceDenied,
   WriteBoundaryError,
   contentHash,
+  locateWriteTarget,
   writePath,
   type FileSnapshot,
   type WriteTarget,
 } from '@cosmew/workspace';
 import {evaluateWrite} from '@cosmew/security';
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
-import {locateWorkspaceWriteTarget} from '../working-roots';
+import {additionalDirectories, locateWorkspaceWriteTarget} from '../working-roots';
 import {PatchError, unifiedDiff, updateFile, type PatchOperation} from '../patch/parser';
 export interface PatchChange {
   snapshot: FileSnapshot;
@@ -27,6 +28,7 @@ export interface PatchPlan {
   changes: PatchChange[];
   diff: string;
   scopeKey: string;
+  trustedRootsOnly?: boolean;
 }
 const changeId = (snapshot: FileSnapshot): string => snapshot.identity ?? snapshot.path;
 const caseOnlyNames = (source: string, destination: string): boolean =>
@@ -183,8 +185,14 @@ export class ApplyPatchRuntime {
   }
 
   /** Trusted preimages use the same protected path checks, snapshot and approval as every edit. */
-  verifyRestore(entries: CheckpointFile[]): PatchPlan {
-    const targets = entries.map(entry => this.locate(entry.path));
+  verifyRestore(entries: CheckpointFile[], trustedRootsOnly = false): PatchPlan {
+    const targets = entries.map(entry => {
+      if (!trustedRootsOnly) return this.locate(entry.path);
+      const target = locateWriteTarget(this.options.workspace, entry.path, additionalDirectories(this.options));
+      if (target.key !== entry.path || target.base !== (entry.root ?? this.options.workspace.root))
+        throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
+      return target;
+    });
     const caseMoves = new Map<string, string>();
     for (const [index, entry] of entries.entries()) {
       if (entry.before === null || entry.afterHash !== null) continue;
@@ -195,6 +203,8 @@ export class ApplyPatchRuntime {
       const source = targets[sourceIndex]!;
       const destination = this.locateMove(source, entries[sourceIndex]!.path, entry.path);
       if (!caseOnlyMove(source, destination)) continue;
+      if (trustedRootsOnly && destination.base !== targets[index]!.base)
+        throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
       targets[index] = destination;
       caseMoves.set(destination.key, source.key);
     }
@@ -228,7 +238,27 @@ export class ApplyPatchRuntime {
         changes.splice(sourceAt, 0, destination);
       }
     }
-    return this.plan(files, changes);
+    return {...this.plan(files, changes), trustedRootsOnly};
+  }
+
+  private changedFiles(plan: PatchPlan): PatchChange[] {
+    return plan.changes.filter(
+      c => c.snapshot.content !== c.after || (c.after !== null && c.mode !== undefined && c.snapshot.mode !== c.mode),
+    );
+  }
+
+  /** Reverse only the actual writes, using the exact snapshots that the dispatcher approved. */
+  inverse(plan: PatchPlan): CheckpointFile[] {
+    return this.changedFiles(plan).map(c => ({
+      path: changeId(c.snapshot),
+      root: c.snapshot.base ?? this.options.workspace.root,
+      before: c.snapshot.content,
+      beforeMode: c.snapshot.mode,
+      afterHash: c.after === null ? null : contentHash(c.after),
+      afterMode: c.after === null ? null : (c.mode ?? c.snapshot.mode),
+      additions: 0,
+      deletions: 0,
+    }));
   }
 
   /** Normalize a write target; external targets still require dispatcher authorization. */
@@ -307,6 +337,11 @@ export class ApplyPatchRuntime {
     for (const change of plan.changes) {
       const path = change.snapshot.path;
       const base = change.snapshot.base ?? this.options.workspace.root;
+      if (
+        plan.trustedRootsOnly &&
+        locateWriteTarget(this.options.workspace, join(base, path), additionalDirectories(this.options)).base !== base
+      )
+        throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
       if (evaluateWrite(path, join(base, path), {stateDirectory: this.options.stateDirectory}).effect === 'deny')
         throw new WriteBoundaryError('PROTECTED_PATH');
       if (this.options.writePolicy?.(change.snapshot.identity ?? path, join(base, path)) === 'deny')
@@ -314,7 +349,7 @@ export class ApplyPatchRuntime {
       plan.files.revalidate(change.snapshot);
     }
   }
-  apply(plan: PatchPlan, signal?: AbortSignal): ToolOutput {
+  apply(plan: PatchPlan, signal?: AbortSignal, restore?: {beforeWrite?: () => boolean}): ToolOutput {
     const applied: Record<string, unknown>[] = [];
     const completed = new Set<string>();
     const record = (change: PatchChange) => {
@@ -332,19 +367,26 @@ export class ApplyPatchRuntime {
     let code: string | undefined;
     try {
       this.revalidate(plan);
-      this.options.checkpoints?.capture(
-        plan.changes
-          .filter(c => c.snapshot.content !== c.after)
-          .map(c => ({
-            path: c.snapshot.identity ?? c.snapshot.path,
-            before: c.snapshot.content,
-            beforeMode: c.snapshot.mode,
-            afterHash: c.after === null ? null : contentHash(c.after),
-            afterMode: c.after === null ? null : (c.mode ?? c.snapshot.mode),
-            additions: c.diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
-            deletions: c.diff.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).length,
-          })),
-      );
+      if (restore) {
+        if (restore.beforeWrite && !restore.beforeWrite())
+          throw new PatchError('CHECKPOINT_CONFLICT', 'The history position or snapshot changed.');
+        this.revalidate(plan);
+      } else {
+        const changes = this.changedFiles(plan);
+        if (changes.length)
+          this.options.checkpoints?.capture(
+            changes.map(c => ({
+              path: changeId(c.snapshot),
+              root: c.snapshot.base ?? this.options.workspace.root,
+              before: c.snapshot.content,
+              beforeMode: c.snapshot.mode,
+              afterHash: c.after === null ? null : contentHash(c.after),
+              afterMode: c.after === null ? null : (c.mode ?? c.snapshot.mode),
+              additions: c.diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
+              deletions: c.diff.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).length,
+            })),
+          );
+      }
       for (const change of plan.changes) {
         const id = changeId(change.snapshot);
         if (completed.has(id)) continue;

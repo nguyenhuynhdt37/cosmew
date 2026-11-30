@@ -1,5 +1,12 @@
-import type {CommandOutputChunk, HookRanEvent, SubagentEvent, ToolCall, ToolPort} from '@cosmew/contracts';
-import type {ToolDispatcherOptions} from './context';
+import type {
+  CheckpointFile,
+  CommandOutputChunk,
+  HookRanEvent,
+  SubagentEvent,
+  ToolCall,
+  ToolPort,
+} from '@cosmew/contracts';
+import {sandboxConfig, type ToolDispatcherOptions} from './context';
 import {createHandlers} from './handlers';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
@@ -8,11 +15,13 @@ import {toolSearchHandler} from './handlers/tool-search';
 import {ToolRegistry} from './registry';
 import {ToolRouter} from './router';
 import {ToolOrchestrator} from './orchestrator';
+import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
 export {
   commandGrantTarget,
   type ApprovalDecision,
   type ApprovalRequest,
+  type CheckpointRestore,
   type ToolAuditRecord,
   type ToolDispatcherOptions,
 } from './context';
@@ -50,6 +59,38 @@ export class ToolDispatcher implements ToolPort {
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
   ) {
     return this.orchestrator.invoke(call, signal, onOutput, onEvent);
+  }
+  previewCheckpointRestore(
+    changes: CheckpointFile[],
+    acceptsInverse: (changes: CheckpointFile[]) => boolean,
+  ): string[] | undefined {
+    const runtime = new ApplyPatchRuntime(this.options);
+    const config = sandboxConfig(this.options);
+    if (
+      !runtime.available() ||
+      config.readOnly ||
+      config.permissionMode === 'plan' ||
+      this.options.analysisOnly?.() ||
+      this.options.toolPolicy?.('restore_checkpoint') === 'deny'
+    )
+      return;
+    try {
+      const inverse = runtime.inverse(runtime.verifyRestore(changes, true));
+      return acceptsInverse(inverse) ? inverse.map(file => this.options.redact(file.path)) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  invokeCheckpointRestore(id: string, mode: 'rewind' | 'one-step', signal?: AbortSignal) {
+    return this.orchestrator.invoke(
+      {id: crypto.randomUUID(), name: 'restore_checkpoint', input: {id}},
+      signal,
+      undefined,
+      undefined,
+      false,
+      mode,
+    );
   }
   invokeUserSkill(name: string, signal?: AbortSignal) {
     return this.orchestrator.invoke(

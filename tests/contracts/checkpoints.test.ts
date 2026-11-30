@@ -6,9 +6,23 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 import {providerSchema, type CheckpointFile} from '@cosmew/contracts';
 import {CheckpointStore} from '@cosmew/persistence';
+import {
+  CosmewIpcHost,
+  RemoteCosmewClient,
+  type FutrynClient,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+} from '@cosmew/sdk';
 
-async function harness() {
+async function harness(hook?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-checkpoint-')));
+  if (hook) {
+    mkdirSync(join(root, 'state'), {mode: 0o700});
+    writeFileSync(
+      join(root, 'state', 'settings.json'),
+      JSON.stringify({hooks: {UserPromptSubmit: [{hooks: [{type: 'command', command: hook}]}]}}),
+    );
+  }
   let nextPatch: string | undefined;
   let summarize: ((body: Record<string, unknown>) => 'ok' | 'fail') | undefined;
   const summaries: Record<string, unknown>[] = [];
@@ -77,6 +91,13 @@ async function harness() {
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
   client.setPermissionMode('acceptEdits');
+  let backendClosed = false;
+  const closeBackend = async () => {
+    if (backendClosed) return;
+    await app.shutdownCommands();
+    app.db.close();
+    backendClosed = true;
+  };
   return {
     root,
     app,
@@ -91,13 +112,39 @@ async function harness() {
         /* consume */
       }
     },
+    closeBackend,
     async cleanup() {
-      await app.shutdownCommands();
-      app.db.close();
+      await closeBackend();
       rmSync(root, {recursive: true, force: true});
     },
   };
 }
+async function withRemote<T>(client: FutrynClient, run: (remote: RemoteCosmewClient) => Promise<T>): Promise<T> {
+  const toHost = new Set<(message: RemoteClientMessage) => void>();
+  const toClient = new Set<(message: RemoteBackendMessage) => void>();
+  const host = new CosmewIpcHost(client, {
+    send: message => toClient.forEach(listener => listener(message)),
+    onMessage(listener) {
+      toHost.add(listener);
+      return () => toHost.delete(listener);
+    },
+  });
+  try {
+    const remote = await RemoteCosmewClient.connect({
+      send: message => toHost.forEach(listener => listener(message)),
+      onMessage(listener) {
+        toClient.add(listener);
+        return () => toClient.delete(listener);
+      },
+      onExit: () => () => {},
+      close: () => toClient.clear(),
+    });
+    return await run(remote);
+  } finally {
+    await host.dispose();
+  }
+}
+
 const update = (before: string, after: string) =>
   `*** Begin Patch\n*** Update File: note.txt\n@@\n-${before}\n+${after}\n*** End Patch`;
 
@@ -303,6 +350,241 @@ test('cancelling summarize rewind during the model call changes no sessions, che
     expect(h.client.checkpoints()).toEqual(checkpoints);
     expect(h.app.db.query('SELECT * FROM rewind_events').all()).toEqual([]);
     await h.send('still usable after abort');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('one-step undo restores bytes and prompt, and a fresh process can redo it', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('edit my note', update('original', 'changed'));
+    const source = h.client.activeSession()!.id;
+    const undone = await withRemote(h.client, async remote => {
+      const preview = await remote.previewUndo();
+      expect(preview).toMatchObject({files: ['note.txt'], canRestoreFiles: true});
+      expect(readFileSync(file, 'utf8')).toBe('changed\n');
+      expect(remote.activeSession()?.id).toBe(source);
+      const outcome = await remote.undoLast(
+        {checkpointId: preview!.checkpointId, scope: 'both'},
+        new AbortController().signal,
+      );
+      expect(remote.activeSession()?.id).toBe(outcome.sessionId);
+      return outcome;
+    });
+    expect(undone).toMatchObject({restored: true, draft: 'edit my note'});
+    expect(h.client.activeSession()!.messages).toEqual([]);
+    expect(readFileSync(file)).toEqual(Buffer.from('original\n'));
+
+    await h.closeBackend();
+    const backend = Bun.spawn(
+      [
+        process.execPath,
+        '--eval',
+        `
+        import {startup} from './apps/cli/src/bootstrap/startup';
+        import {memoryVault} from './tests/fixtures';
+        const [root, fork] = Bun.argv.slice(-2);
+        const app = startup(root + '/state', {vault: memoryVault(), skillsHome: root, memoriesHome: root});
+        try {
+          const client = app.createFutrynClient(root);
+          client.resumeSession(fork);
+          client.setToolsEnabled(true);
+          client.setPermissionMode('acceptEdits');
+          console.log(JSON.stringify({outcome: await client.redo(), session: client.activeSession()}));
+        } finally {
+          await app.shutdownCommands();
+          app.db.close();
+        }
+      `,
+        h.root,
+        undone.sessionId!,
+      ],
+      {stdout: 'pipe', stderr: 'pipe'},
+    );
+    const [output, errors, exitCode] = await Promise.all([
+      new Response(backend.stdout).text(),
+      new Response(backend.stderr).text(),
+      backend.exited,
+    ]);
+    expect(exitCode, errors).toBe(0);
+    const replay = JSON.parse(output);
+    expect(replay).toMatchObject({outcome: {restored: true}, session: {id: source}});
+    expect(replay.session.messages[0]).toMatchObject({role: 'user', content: 'edit my note'});
+    expect(replay.session.messages.at(-1)).toMatchObject({role: 'assistant', content: 'Done'});
+    expect(readFileSync(file)).toEqual(Buffer.from('changed\n'));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('one-step undo and redo traverse two turns in order on the same file', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('first edit', update('original', 'first'));
+    await h.send('second edit', update('first', 'second'));
+    expect((await h.client.undoLast()).draft).toBe('second edit');
+    expect(readFileSync(file, 'utf8')).toBe('first\n');
+    expect((await h.client.undoLast()).draft).toBe('first edit');
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+    expect((await h.client.redo()).restored).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('first\n');
+    expect((await h.client.redo()).restored).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('second\n');
+    expect((await h.client.redo()).restored).toBe(false);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('redo refuses drift and denied writes and drops the stack when a turn starts', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('edit', update('original', 'changed'));
+    expect((await h.client.undoLast()).restored).toBe(true);
+    const fork = h.client.activeSession()!.id;
+    h.client.setPermissionMode('plan');
+    expect((await h.client.redo()).restored).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+    expect(h.client.activeSession()!.id).toBe(fork);
+    h.client.setPermissionMode('acceptEdits');
+    writeFileSync(file, 'manual edit\n');
+    expect(await h.client.redo()).toMatchObject({restored: false, code: 'FILES_CHANGED'});
+    expect(readFileSync(file, 'utf8')).toBe('manual edit\n');
+    writeFileSync(file, 'original\n');
+    await h.send('new turn');
+    expect((await h.client.redo()).restored).toBe(false);
+    h.client.resumeSession(fork);
+    expect((await h.client.redo()).restored).toBe(false);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('undo preview offers conversation-only when a changed file has become binary', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('edit', update('original', 'changed'));
+    const binary = Buffer.from([0, 255, 1]);
+    writeFileSync(file, binary);
+    const preview = await h.client.previewUndo();
+    expect(preview).toMatchObject({files: ['note.txt'], canRestoreFiles: false});
+    expect((await h.client.undoLast()).restored).toBe(false);
+    expect((await h.client.undoLast({checkpointId: preview!.checkpointId, scope: 'conversation'})).restored).toBe(true);
+    expect(h.client.activeSession()!.messages).toEqual([]);
+    expect((await h.client.redo()).restored).toBe(true);
+    expect(readFileSync(file)).toEqual(binary);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a separate Cosmew file edit invalidates redo even while undone files still match', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('edit the note', update('original', 'changed'));
+    expect((await h.client.undoLast()).restored).toBe(true);
+    expect((await h.client.createCommandFile('helper.md', 'A separate write')).status).toBe('ok');
+    expect(await h.client.redo()).toMatchObject({
+      restored: false,
+      message: "Can't redo: files changed since the undo.",
+    });
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a newly completed turn after undo can itself be undone and inherits the earlier history', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('first', update('original', 'first'));
+    await h.send('second', update('first', 'second'));
+    expect((await h.client.undoLast()).draft).toBe('second');
+    await h.send('different second', update('first', 'new'));
+    expect((await h.client.undoLast()).draft).toBe('different second');
+    expect((await h.client.undoLast()).draft).toBe('first');
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('redo checks all file permissions before writing any of a multi-file restore', async () => {
+  const h = await harness();
+  try {
+    const note = join(h.root, 'note.txt');
+    const other = join(h.root, 'other.txt');
+    writeFileSync(note, 'original\n');
+    await h.send(
+      'edit two files',
+      update('original', 'changed').replace('*** End Patch', '*** Add File: other.txt\n+new file\n*** End Patch'),
+    );
+    expect((await h.client.undoLast()).restored).toBe(true);
+    const fork = h.client.activeSession()?.id;
+    h.client.addPermissionRule('deny', 'Edit(./other.txt)');
+    expect((await h.client.redo()).restored).toBe(false);
+    expect(readFileSync(note, 'utf8')).toBe('original\n');
+    expect(existsSync(other)).toBe(false);
+    expect(h.client.activeSession()?.id).toBe(fork);
+    h.client.removePermissionRule('deny', 'Edit(./other.txt)');
+    expect((await h.client.redo()).restored).toBe(true);
+    expect(readFileSync(other, 'utf8')).toBe('new file\n');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('redo revalidates the post-undo state after a permission prompt', async () => {
+  const h = await harness();
+  try {
+    const note = join(h.root, 'note.txt');
+    writeFileSync(note, 'original\n');
+    await h.send('edit the note', update('original', 'changed'));
+    expect((await h.client.undoLast()).restored).toBe(true);
+    h.client.setPermissionMode('default');
+    h.client.setPromptsAvailable(true);
+    let prompted = false;
+    const unsubscribe = h.client.onInteractionEvent(event => {
+      if (event.type !== 'permission.requested' || event.request.capability !== 'fs.write') return;
+      prompted = true;
+      writeFileSync(note, 'edited during approval\n');
+      h.client.resolvePermission(event.request.approvalId, event.request.scopeHash, 'once');
+    });
+    try {
+      expect(await h.client.redo()).toMatchObject({restored: false, code: 'FILES_CHANGED'});
+      expect(prompted).toBe(true);
+      expect(readFileSync(note, 'utf8')).toBe('edited during approval\n');
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('a hook that writes an untracked binary file makes the turn conversation-only', async () => {
+  const h = await harness("printf '\\000\\377' > opaque.bin");
+  try {
+    const file = join(h.root, 'opaque.bin');
+    await h.send('allow the hook to run');
+    expect(readFileSync(file)).toEqual(Buffer.from([0, 255]));
+    const preview = await h.client.previewUndo();
+    expect(preview).toMatchObject({files: [], canRestoreFiles: false});
+    expect((await h.client.undoLast({scope: 'conversation'})).restored).toBe(true);
+    expect(readFileSync(file)).toEqual(Buffer.from([0, 255]));
   } finally {
     await h.cleanup();
   }

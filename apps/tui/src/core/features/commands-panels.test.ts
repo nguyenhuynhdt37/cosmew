@@ -17,7 +17,7 @@ test('canonical panels route aliases, reject unsupported MCP args and respect ac
     exit() {},
   };
   for (const raw of ['/mcp', '/rewind', '/checkpoint', '/undo']) await routeCommand(host, raw);
-  expect(opened).toEqual(['mcp', 'rewind', 'rewind', 'rewind']);
+  expect(opened).toEqual(['mcp', 'rewind', 'rewind', 'undo']);
   await routeCommand(host, '/mcp reconnect');
   expect(opened).toHaveLength(4);
   expect(notices.at(-1)).toContain('cosmew mcp --help');
@@ -26,4 +26,36 @@ test('canonical panels route aliases, reject unsupported MCP args and respect ac
   await routeCommand(host, '/mcp');
   expect(opened).toHaveLength(4);
   expect(notices.at(-1)).toContain('Cancel the active response');
+});
+
+test('/redo reports file drift in plain language and keeps the active conversation', async () => {
+  const {client} = createClientFixture({
+    startSession: () => ({id: 'session', selection: {accountId: 'account', modelId: 'model'}, messages: []}),
+    redo: async () => ({
+      restored: false,
+      code: 'FILES_CHANGED',
+      message: "Can't redo: files changed since the undo.",
+    }),
+  });
+  client.createSession();
+  const id = client.activeSession()?.id;
+  const notices: string[] = [];
+  await routeCommand(
+    {
+      client,
+      busy: () => false,
+      open: () => {
+        throw new Error('Redo should run directly');
+      },
+      notice: text => notices.push(text),
+      reset: () => {
+        throw new Error('A refused redo must keep the transcript');
+      },
+      submit: () => false,
+      exit() {},
+    },
+    '/redo',
+  );
+  expect(notices).toEqual(["Can't redo: files changed since the undo."]);
+  expect(client.activeSession()?.id).toBe(id);
 });

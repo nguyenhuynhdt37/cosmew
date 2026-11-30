@@ -41,6 +41,9 @@ import {
   type CheckpointView,
   type RewindScope,
   type RewindOutcome,
+  type UndoInput,
+  type UndoPreview,
+  type UndoRedoOutcome,
   type Attachment,
   type CommandOutputChunk,
   type ToolResult,
@@ -291,6 +294,9 @@ export interface FutrynBackendPorts {
   renameSession?(id: string, title: string): boolean;
   generateSessionTitle?(id: string, signal?: AbortSignal): Promise<string>;
   checkpoints?(sessionId: string): CheckpointView[];
+  previewUndo?(sessionId: string): UndoPreview | null;
+  undoLast?(sessionId: string, input: UndoInput, signal?: AbortSignal): Promise<UndoRedoOutcome>;
+  redo?(sessionId: string, signal?: AbortSignal): Promise<UndoRedoOutcome>;
   rewindCheckpoint?(
     sessionId: string,
     id: string,
@@ -2764,6 +2770,35 @@ export class FutrynClient {
     return title;
   }
 
+  async previewUndo(): Promise<UndoPreview | null> {
+    if (this.sending) throw new FutrynError('POLICY');
+    return this.currentSession ? (this.ports.previewUndo?.(this.currentSession.id) ?? null) : null;
+  }
+
+  async undoLast(input: UndoInput = {}, signal?: AbortSignal): Promise<UndoRedoOutcome> {
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      (input.checkpointId !== undefined &&
+        (typeof input.checkpointId !== 'string' || input.checkpointId.length < 1 || input.checkpointId.length > 128)) ||
+      (input.scope !== undefined && !['both', 'conversation'].includes(input.scope))
+    )
+      throw new FutrynError('INVALID_INPUT');
+    if (!this.currentSession) return {restored: false, code: 'NOTHING_TO_UNDO', message: 'Nothing to undo yet.'};
+    const undo = this.ports.undoLast;
+    if (!undo) throw new FutrynError('UNSUPPORTED');
+    const outcome = await this.changeHistory(sessionId => undo.call(this.ports, sessionId, input, signal), true);
+    return outcome.draft === undefined ? outcome : {...outcome, draft: this.ports.sanitizeText(outcome.draft)};
+  }
+
+  async redo(signal?: AbortSignal): Promise<UndoRedoOutcome> {
+    if (!this.currentSession) return {restored: false, code: 'NOTHING_TO_REDO', message: 'Nothing to redo yet.'};
+    const redo = this.ports.redo;
+    if (!redo) throw new FutrynError('UNSUPPORTED');
+    return this.changeHistory(sessionId => redo.call(this.ports, sessionId, signal), true);
+  }
+
   async rewind(
     input: {checkpointId: string; scope: RewindScope; instructions?: string},
     signal?: AbortSignal,
@@ -2780,21 +2815,34 @@ export class FutrynClient {
       !this.ports.rewindCheckpoint
     )
       throw new FutrynError('INVALID_INPUT');
-    if (this.sending) throw new FutrynError('POLICY');
-    if (this.backgroundTasks().some(t => t.status === 'running')) throw new FutrynError('POLICY');
-    const session = this.currentSession;
-    this.sending = true;
-    try {
-      const outcome = await this.ports.rewindCheckpoint(
-        session.id,
+    const rewind = this.ports.rewindCheckpoint;
+    return this.changeHistory(sessionId =>
+      rewind.call(
+        this.ports,
+        sessionId,
         id,
         scope,
         signal,
         input.instructions === undefined ? undefined : this.ports.sanitizeText(input.instructions.trim()),
-      );
+      ),
+    );
+  }
+
+  private async changeHistory<T extends {restored: boolean; sessionId?: string}>(
+    change: (sessionId: string) => Promise<T>,
+    keepPermissionMode = false,
+  ): Promise<T> {
+    if (this.sending || this.backgroundTasks().some(task => task.status === 'running')) throw new FutrynError('POLICY');
+    const session = this.currentSession;
+    if (!session) throw new FutrynError('NOT_FOUND');
+    this.sending = true;
+    try {
+      const outcome = await change(session.id);
       if (outcome.restored && outcome.sessionId && outcome.sessionId !== session.id) {
         const next = this.ports.resumeSession(outcome.sessionId);
+        const mode = this.permissionModeValue;
         this.clearSessionAuthorization();
+        if (keepPermissionMode) this.permissionModeValue = mode;
         this.currentSession = next;
         this.lastUsage = null;
         this.rememberSessionMode(next.id, this.currentMode);

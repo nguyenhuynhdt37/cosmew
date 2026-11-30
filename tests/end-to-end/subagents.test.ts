@@ -824,7 +824,7 @@ test('subagent events emit in order (started -> progress -> finished), render in
   expect(resumedFrame).toContain('Task(check entrypoint)');
   expect(resumedFrame).toContain('read src/index.ts [ok]');
 
-  // Headless `cosmew exec --json` emits subagent.started, subagent.progress, subagent.finished with contractVersion 1.38.
+  // Headless `cosmew exec --json` emits subagent.started, subagent.progress, subagent.finished with the current contract version.
   const lines: string[] = [];
   const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(chunk => {
     lines.push(String(chunk));
@@ -851,7 +851,7 @@ test('subagent events emit in order (started -> progress -> finished), render in
   expect(subTypes[0]).toBe('subagent.started');
   expect(subTypes.at(-1)).toBe('subagent.finished');
   expect(subTypes).toContain('subagent.progress');
-  expect(headlessEvents.every(e => e.contractVersion === '1.79')).toBe(true);
+  expect(headlessEvents.every(e => e.contractVersion === '1.80')).toBe(true);
 });
 
 test('S5c: isolation worktree edits stay out of the main checkout; unchanged worktrees vanish; non-git is refused', async () => {

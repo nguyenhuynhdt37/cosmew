@@ -7,6 +7,7 @@ import {fetchModelsDev} from '@cosmew/security';
 import {BackgroundTasks} from './background-tasks';
 import {accountModelUsage} from './usage-model';
 import {runUserShellCommand} from './user-shell';
+import {oneStepHistory} from './one-step-history';
 import {realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -68,6 +69,7 @@ import {
   validateImageAttachment,
   SandboxProxy,
   ToolDispatcher,
+  type CheckpointRestore,
   type CommandRuntime,
   type SandboxConfig,
 } from '@cosmew/tools';
@@ -329,6 +331,8 @@ export function startup(
   const subagentShutdowns = new Set<() => Promise<void>>();
   const conversations = new SqliteConversations(db, value => redactor.text(value));
   const checkpointStore = new CheckpointStore(db, value => redactor.text(value));
+  const historyTransitions = new Set<string>();
+  const workspaceTurns = new Map<string, number>();
   const toolAudit = new ToolAuditStore(db);
   const outputArchive = new SqliteToolOutputArchive(db);
   const customThemes = new FileCustomThemeStore(directory);
@@ -552,15 +556,19 @@ export function startup(
     };
   };
 
+  const requireSessionSelection = (selection: Selection) => {
+    const account = accounts.get(selection.accountId);
+    if (account.status === 'logged-out') throw new FutrynError('AUTH');
+    const info = cachedModel(account, selection.modelId);
+    if (!info) throw new FutrynError('NOT_FOUND');
+    return {account, info};
+  };
   const createConversationForSelection = (
     selection: Selection,
     existingSession?: {id: string; messages: Message[]},
     wiring: ConversationWiring = {},
   ) => {
-    const account = accounts.get(selection.accountId);
-    if (account.status === 'logged-out') throw new FutrynError('AUTH');
-    const info = cachedModel(account, selection.modelId);
-    if (!info) throw new FutrynError('NOT_FOUND');
+    const {account, info} = requireSessionSelection(selection);
     const baseModel: ModelPort = modelPort(account, selection, info);
     const prepare = (request: ModelRequest): ModelRequest => {
       const instructions = requestInstructions(request.instructions, wiring.modeInstructions?.());
@@ -848,6 +856,7 @@ export function startup(
     contextOptions: ProjectContextOptions = {},
     clientOptions: {
       deferWorkspaceDiscovery?: boolean;
+      migrateLegacyRules?: 'overlay';
       waitForMcp?: (signal?: AbortSignal) => Promise<void>;
     } = {},
   ): FutrynClient => {
@@ -880,6 +889,7 @@ export function startup(
       workspace: canonicalWorkspace,
       stateDirectory,
       store: settings,
+      migrateLegacyRules: clientOptions.migrateLegacyRules,
       launch: {allow: services.permissions?.allow, deny: services.permissions?.deny},
     });
     const sandboxConfigNow = (): SandboxConfig =>
@@ -909,7 +919,11 @@ export function startup(
     const activeConversations = new Map<string, Conversation>();
     let currentTurnConversation: Conversation | undefined;
     let activeCheckpoint: string | undefined;
-    let restoringCheckpoint = false;
+    let checkpointRestore: {id: string; request: CheckpointRestore} | undefined;
+    const untrackedEffect = () => {
+      if (activeCheckpoint) checkpointStore.markUntrackedEffects(activeCheckpoint);
+      checkpointStore.invalidateRedo(canonicalWorkspace);
+    };
     let client: FutrynClient | undefined;
     let projectReport: ProjectContextReport | null = null;
     let contextLoader: ProjectContextLoader | undefined;
@@ -1374,6 +1388,13 @@ export function startup(
             },
             subagents: nestedSubagents,
             redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
+            checkpoints: {
+              capture: untrackedEffect,
+              restore: () => {
+                throw new FutrynError('POLICY');
+              },
+              untrackedEffect,
+            },
             audit: record => toolAudit.append(record),
             approve: (request, signal) =>
               client
@@ -1489,6 +1510,7 @@ export function startup(
       redact: text => terminalText(redactor.text(text)),
       commands: () => (commandRuntimes.closed ? undefined : commands()),
       getSandboxConfig: sandboxConfigNow,
+      beforeCommand: untrackedEffect,
       extraHooks: () => pluginManager.activeHooks(),
       extraUntrustedHooksCount: () => pluginManager.untrustedHooksCount(),
     });
@@ -1549,13 +1571,14 @@ export function startup(
           : undefined,
         checkpoints: {
           capture: changes => {
-            if (activeCheckpoint && !restoringCheckpoint) checkpointStore.capture(activeCheckpoint, changes);
+            checkpointStore.invalidateRedo(canonicalWorkspace);
+            if (activeCheckpoint) checkpointStore.capture(activeCheckpoint, changes);
           },
           restore: id => {
-            const sessionId = client?.activeSession()?.id;
-            if (!restoringCheckpoint || !sessionId) throw new FutrynError('POLICY');
-            return checkpointStore.restoration(id, sessionId, canonicalWorkspace).changes;
+            if (checkpointRestore?.id !== id) throw new FutrynError('POLICY');
+            return checkpointRestore.request;
           },
+          untrackedEffect,
         },
         grants,
         analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
@@ -1928,6 +1951,51 @@ export function startup(
       return {conv: openConversation(record.selection, {id: record.id, messages}), record, messages};
     };
 
+    const assertHistoryIdle = (sessionId: string) => {
+      assertSessionWorkspace(sessionId, canonicalWorkspace);
+      if (
+        workspaceTurns.has(canonicalWorkspace) ||
+        backgroundTasks.list(sessionId).some(task => task.status === 'running') ||
+        rootSubagents.listSubagents(sessionId).some(agent => agent.status === 'running')
+      )
+        throw new FutrynError('POLICY');
+    };
+    const historyTransition = async <T>(action: () => Promise<T>): Promise<T> => {
+      if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
+      historyTransitions.add(canonicalWorkspace);
+      try {
+        return await action();
+      } finally {
+        historyTransitions.delete(canonicalWorkspace);
+      }
+    };
+    const restoreFiles = async (id: string, request: CheckpointRestore, signal?: AbortSignal) => {
+      if (checkpointRestore) throw new FutrynError('POLICY');
+      checkpointRestore = {
+        id,
+        request: {
+          ...request,
+          beforeWrite: inverse => toolsEnabled() && (request.beforeWrite?.(inverse) ?? true),
+        },
+      };
+      try {
+        return await tools().invokeCheckpointRestore(id, request.trustedRootsOnly ? 'one-step' : 'rewind', signal);
+      } finally {
+        checkpointRestore = undefined;
+      }
+    };
+    const oneStep = oneStepHistory({
+      db,
+      workspace: canonicalWorkspace,
+      checkpoints: checkpointStore,
+      conversations,
+      dispatcher: tools,
+      filesEnabled: toolsEnabled,
+      restore: restoreFiles,
+      assertIdle: assertHistoryIdle,
+      validateSelection: requireSessionSelection,
+    });
+
     client = new FutrynClient({
       prepareImage: async input => {
         if (
@@ -2002,7 +2070,11 @@ export function startup(
       stopScheduledJob: (idOrAll, sessionId, reason) => sessionScheduler.stop(idOrAll, sessionId, reason),
       observeScheduledJobs: listener => sessionScheduler.observe(listener),
       notifyScheduledIdle: sessionId => sessionScheduler.notifyIdle(sessionId),
-      runBatch: (request, options) => batchRunner.run(request, options),
+      runBatch: (request, options) => {
+        if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
+        untrackedEffect();
+        return batchRunner.run(request, options);
+      },
       askSideQuestion: async ({selection, messages, question}, signal) => {
         const account = accounts.get(selection.accountId);
         if (account.status === 'logged-out') throw new FutrynError('AUTH');
@@ -2234,6 +2306,8 @@ export function startup(
       },
       runShellCommand: async (command, signal, onOutput, context) => {
         if (!context) throw new FutrynError('INVALID_INPUT');
+        if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
+        checkpointStore.assertNoLiveRestore(canonicalWorkspace);
         assertSessionWorkspace(context.sessionId, canonicalWorkspace);
         const stored = conversations.get(context.sessionId);
         if (!stored) throw new FutrynError('NOT_FOUND');
@@ -2580,6 +2654,7 @@ export function startup(
         return title;
       },
       createCommandFile: (filename, content, signal) => {
+        if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
         const body = content
           .replace(/\r\n/g, '\n')
           .replace(/\n$/, '')
@@ -2655,26 +2730,32 @@ export function startup(
         queuedInputId,
         attachments,
       ) {
+        if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
         discoveryReady = true;
-        const conv = activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv;
         const previousTurnConversation = currentTurnConversation;
-        if (toolsEnabled() && !sessionDiffSnapshots.has(sessionId) && !conversations.get(sessionId)?.messages.length)
-          sessionDiffSnapshots.set(
-            sessionId,
-            captureWorkspaceDiffSnapshot(canonicalWorkspace, diffAllowed, text => redactor.text(text)),
-          );
-        activeCheckpoint = checkpointStore.begin(
-          sessionId,
-          canonicalWorkspace,
-          content,
-          conversations.get(sessionId)?.recovery?.messages ?? conversations.get(sessionId)?.messages ?? [],
-        );
-        const snapshot = sessionDiffSnapshots.get(sessionId);
-        if (snapshot && !checkpointStore.workspaceDiffSnapshot(sessionId, canonicalWorkspace))
-          checkpointStore.saveWorkspaceDiffSnapshot(activeCheckpoint, snapshot);
-        currentTurnConversation = conv;
+        workspaceTurns.set(canonicalWorkspace, (workspaceTurns.get(canonicalWorkspace) ?? 0) + 1);
         try {
-          yield* conv.send(
+          checkpointStore.clearRedo(canonicalWorkspace);
+          const stored = conversations.get(sessionId);
+          const conv = activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv;
+          if (toolsEnabled() && !sessionDiffSnapshots.has(sessionId) && !stored?.messages.length)
+            sessionDiffSnapshots.set(
+              sessionId,
+              captureWorkspaceDiffSnapshot(canonicalWorkspace, diffAllowed, text => redactor.text(text)),
+            );
+          const checkpoint = checkpointStore.begin(
+            sessionId,
+            canonicalWorkspace,
+            content,
+            stored ? committedMessages(stored) : [],
+            stored?.revision ?? 0,
+          );
+          activeCheckpoint = checkpoint;
+          const snapshot = sessionDiffSnapshots.get(sessionId);
+          if (snapshot && !checkpointStore.workspaceDiffSnapshot(sessionId, canonicalWorkspace))
+            checkpointStore.saveWorkspaceDiffSnapshot(checkpoint, snapshot);
+          currentTurnConversation = conv;
+          for await (const event of conv.send(
             content,
             signal,
             maxOutputTokens,
@@ -2682,98 +2763,117 @@ export function startup(
             reasoningEffort,
             queuedInputId,
             attachments,
-          );
+          )) {
+            if (event.type === 'completed') {
+              try {
+                checkpointStore.complete(checkpoint);
+              } catch {
+                // The committed journal receipt independently proves completion after a storage failure.
+              }
+            }
+            yield event;
+          }
         } finally {
+          const remaining = (workspaceTurns.get(canonicalWorkspace) ?? 1) - 1;
+          if (remaining) workspaceTurns.set(canonicalWorkspace, remaining);
+          else workspaceTurns.delete(canonicalWorkspace);
           activeCheckpoint = undefined;
           currentTurnConversation = previousTurnConversation;
         }
       },
       checkpoints: sessionId => withSession(sessionId, () => checkpointStore.list(sessionId, canonicalWorkspace)),
-      rewindCheckpoint: async (sessionId, id, scope, signal, instructions) => {
-        assertSessionWorkspace(sessionId, canonicalWorkspace);
-        if (
-          currentTurnConversation ||
-          backgroundTasks.list(sessionId).some(t => t.status === 'running') ||
-          rootSubagents.listSubagents(sessionId).some(a => a.status === 'running')
-        )
-          throw new FutrynError('POLICY');
-        const target = checkpointStore.get(id);
-        if (!target || target.sessionId !== sessionId || target.workspace !== canonicalWorkspace)
-          throw new FutrynError('NOT_FOUND');
-        signal?.throwIfAborted();
-        if (scope === 'summarize') {
-          const previous = conversations.get(sessionId);
-          if (!previous) throw new FutrynError('NOT_FOUND');
-          const messages = committedMessages(previous);
-          if (target.conversationIndex < 0 || target.conversationIndex >= messages.length)
-            return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_UNAVAILABLE'};
-          const account = accounts.get(previous.selection.accountId);
-          const info = cachedModel(account, previous.selection.modelId);
-          if (!info) throw new FutrynError('NOT_FOUND');
-          if (account.status === 'logged-out') throw new FutrynError('AUTH');
-          const summary = await summarizeCheckpointSpan({
-            model: accountModelUsage(redactModel(modelPort(account, previous.selection, info), redactor), usage =>
-              conversations.addUsage(sessionId, attributeUsage(usage, {sessionId})),
-            ),
-            selection: previous.selection,
-            messages: messages.slice(target.conversationIndex),
-            instructions,
-            window: info.contextLimit ?? SAFETY_LIMITS.unknownContextTokens,
-            plan: conversations.loadPlan(sessionId),
-            signal,
-          });
-          // Billing has already been recorded. Cancellation must still prevent publishing the fork.
+      previewUndo: sessionId => oneStep.preview(sessionId),
+      undoLast: (sessionId, input, signal) => historyTransition(() => oneStep.undo(sessionId, input, signal)),
+      redo: (sessionId, signal) => historyTransition(() => oneStep.redo(sessionId, signal)),
+      rewindCheckpoint: (sessionId, id, scope, signal, instructions) =>
+        historyTransition(async () => {
+          assertHistoryIdle(sessionId);
+          const target = checkpointStore.get(id);
+          if (!target || target.sessionId !== sessionId || target.workspace !== canonicalWorkspace)
+            throw new FutrynError('NOT_FOUND');
           signal?.throwIfAborted();
-          return db
-            .transaction(() => {
-              signal?.throwIfAborted();
-              const next = conversations.create(previous.selection);
-              conversations.bindWorkspace(next, canonicalWorkspace);
-              for (const message of messages.slice(0, target.conversationIndex))
-                conversations.appendContext(next, message);
-              conversations.appendContext(next, summary.message);
-              checkpointStore.recordRewind(id, sessionId, next, scope);
-              return {
-                checkpointId: id,
-                scope,
-                restored: true,
-                sessionId: next,
-                strategy: summary.strategy,
-                fallback: summary.fallback,
-              };
-            })
-            .immediate();
-        }
-        if (!target.restorable) return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_UNAVAILABLE'};
-        if (scope !== 'conversation') {
-          restoringCheckpoint = true;
-          try {
-            const result = await toolPort.invoke(
-              {id: crypto.randomUUID(), name: 'restore_checkpoint', input: {id}},
+          if (scope === 'summarize') {
+            const previous = conversations.get(sessionId);
+            if (!previous) throw new FutrynError('NOT_FOUND');
+            const messages = committedMessages(previous);
+            if (target.conversationIndex < 0 || target.conversationIndex >= messages.length)
+              return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_UNAVAILABLE'};
+            const account = accounts.get(previous.selection.accountId);
+            const info = cachedModel(account, previous.selection.modelId);
+            if (!info) throw new FutrynError('NOT_FOUND');
+            if (account.status === 'logged-out') throw new FutrynError('AUTH');
+            const summary = await summarizeCheckpointSpan({
+              model: accountModelUsage(redactModel(modelPort(account, previous.selection, info), redactor), usage =>
+                conversations.addUsage(sessionId, attributeUsage(usage, {sessionId})),
+              ),
+              selection: previous.selection,
+              messages: messages.slice(target.conversationIndex),
+              instructions,
+              window: info.contextLimit ?? SAFETY_LIMITS.unknownContextTokens,
+              plan: conversations.loadPlan(sessionId),
+              signal,
+            });
+            // Billing has already been recorded. Cancellation must still prevent publishing the fork.
+            signal?.throwIfAborted();
+            return db
+              .transaction(() => {
+                signal?.throwIfAborted();
+                const next = conversations.create(previous.selection);
+                conversations.bindWorkspace(next, canonicalWorkspace);
+                for (const message of messages.slice(0, target.conversationIndex))
+                  conversations.appendContext(next, message);
+                conversations.appendContext(next, summary.message);
+                checkpointStore.recordRewind(id, sessionId, next, scope);
+                return {
+                  checkpointId: id,
+                  scope,
+                  restored: true,
+                  sessionId: next,
+                  strategy: summary.strategy,
+                  fallback: summary.fallback,
+                };
+              })
+              .immediate();
+          }
+          if (!target.restorable) return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_UNAVAILABLE'};
+          if (scope !== 'conversation') {
+            if (!toolsEnabled()) return {checkpointId: id, scope, restored: false, code: 'TOOLS_DISABLED'};
+            let changes: CheckpointRestore['changes'];
+            try {
+              changes = checkpointStore.restoration(id, sessionId, canonicalWorkspace).changes;
+            } catch {
+              return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_CONFLICT'};
+            }
+            const result = await restoreFiles(
+              id,
+              {
+                changes,
+                beforeWrite: () => {
+                  checkpointStore.invalidateRedo(canonicalWorkspace);
+                  return true;
+                },
+              },
               signal,
             );
             if (result.status !== 'ok')
               return {checkpointId: id, scope, restored: false, code: result.code ?? 'RESTORE_FAILED'};
-          } finally {
-            restoringCheckpoint = false;
           }
-        }
-        if (scope !== 'code') {
-          const previous = conversations.get(sessionId);
-          if (!previous) throw new FutrynError('NOT_FOUND');
-          const next = conversations.create(previous.selection);
-          conversations.bindWorkspace(next, canonicalWorkspace);
-          for (const message of target.messages) conversations.appendContext(next, message);
-          conversations.appendContext(next, {
-            role: 'user',
-            content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
-          });
-          checkpointStore.recordRewind(id, sessionId, next, scope);
-          return {checkpointId: id, scope, restored: true, sessionId: next};
-        }
-        checkpointStore.recordRewind(id, sessionId, sessionId, scope);
-        return {checkpointId: id, scope, restored: true, sessionId};
-      },
+          if (scope !== 'code') {
+            const previous = conversations.get(sessionId);
+            if (!previous) throw new FutrynError('NOT_FOUND');
+            const next = conversations.create(previous.selection);
+            conversations.bindWorkspace(next, canonicalWorkspace);
+            for (const message of target.messages) conversations.appendContext(next, message);
+            conversations.appendContext(next, {
+              role: 'user',
+              content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
+            });
+            checkpointStore.recordRewind(id, sessionId, next, scope);
+            return {checkpointId: id, scope, restored: true, sessionId: next};
+          }
+          checkpointStore.recordRewind(id, sessionId, sessionId, scope);
+          return {checkpointId: id, scope, restored: true, sessionId};
+        }),
       compactSession: (sessionId, instructions, signal) =>
         (activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv).compact(instructions, signal),
       // Steering reaches only the conversation that owns the running turn; there is nothing to steer otherwise.

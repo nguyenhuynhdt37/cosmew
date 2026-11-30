@@ -10,6 +10,11 @@ SDK contract 1.76 adds `responseContext` and `totalTokens` to the existing sessi
 
 SDK contract 1.77 adds `OUTPUT_LIMIT` to the existing turn error envelope. Shell evidence capture stays inside the backend and uses the existing tool-output reference. [ADR 0137](../adr/0137-agent-turn-and-tool-reliability.md)
 
+SDK contract 1.80 adds RPC methods `previewUndo`, `undoLast` and `redo`.
+The first returns only metadata. The latter two take the standard remote AbortSignal
+and send the new session snapshot on success. File snapshots remain in the backend.
+The IPC envelope is unchanged. [ADR 0141](../adr/0141-one-step-undo-redo.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).

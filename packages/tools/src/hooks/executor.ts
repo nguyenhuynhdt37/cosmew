@@ -57,6 +57,7 @@ export interface HookExecutorOptions {
   getSettings(): PermissionSettingsSnapshot;
   getPermissionMode(): PermissionMode;
   redact(text: string): string;
+  beforeCommand?(): void;
   /** Optional OS sandbox runtime (or lazy getter) used when `sandbox.enabled` is true (never silently bypassed). */
   commands?: CommandRuntime | (() => CommandRuntime | undefined);
   getSandboxConfig?(): SandboxConfig;
@@ -263,6 +264,7 @@ export class HookExecutor implements HookPort {
     for (const hook of matched) {
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       const name = this.options.redact(hookDisplayName(hook));
+      this.options.beforeCommand?.();
       const raw = settings.sandbox.enabled
         ? await this.runSandboxed(hook, payloadJson, signal)
         : await this.runDirect(hook, input, payloadJson, signal);

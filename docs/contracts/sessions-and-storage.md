@@ -60,3 +60,13 @@ and raw parser messages. A rejected stored row stays intact.
 ## Command sessions (contract 1.13, SQLite unchanged at 4)
 
 Retained command sessions are ephemeral runtime objects, not durable conversation turns. A stored sessionId is evidence only; restart cannot reconstruct a live process or approval. Running results retain task pending work; actual final outputs/status are paired and journaled. No execution is replayed from history. Older strict contract readers may reject new fields; downgrade after new events is unsupported. See ADR0032.
+
+## One-step undo and redo (contract 1.80)
+
+The additive `redo_snapshots` table is owned by `CheckpointStore`. It saves an inverse
+patch and the source session revision before undo writes. Publishing the undo fork
+and its ready snapshot shares one SQLite transaction. Redo binds authorization and
+expected file state to the active fork and records a receipt before retiring the
+snapshot in the same transaction. A crash with an unfinished intent leaves the
+snapshot ineligible for replay. The existing checkpoint file and session size
+bounds apply to redo at workspace scope. [ADR 0141](../adr/0141-one-step-undo-redo.md)

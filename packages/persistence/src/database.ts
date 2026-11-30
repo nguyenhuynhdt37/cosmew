@@ -136,6 +136,12 @@ export function openPrivateDatabase(directory: string): Database {
       db.exec(
         `CREATE TABLE IF NOT EXISTS rewind_events (position INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL, session_id TEXT NOT NULL, target_session_id TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL);`,
       );
+      // ADR 0141: additive history for mediated one-step undo and redo.
+      db.exec(`CREATE TABLE IF NOT EXISTS redo_snapshots (
+        id TEXT PRIMARY KEY, workspace TEXT NOT NULL, target_session_id TEXT REFERENCES conversations(id),
+        state TEXT NOT NULL CHECK(state IN ('undoing','ready','redoing','invalidated')), data TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS redo_snapshots_workspace ON redo_snapshots(workspace);
+        CREATE INDEX IF NOT EXISTS rewind_events_target ON rewind_events(target_session_id,scope);`);
       // v10 (ADR 0074): explicit workspace identity and prompt time; unknown legacy data stays NULL.
       const conversationColumns = db.query('PRAGMA table_info(conversations)').all() as {name: string}[];
       if (!conversationColumns.some(c => c.name === 'workspace'))

@@ -227,6 +227,14 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
         }
         break;
       }
+      case 'redo': {
+        const result = await client.redo(host.signal);
+        if (result.restored) host.reset();
+        host.notice(
+          result.restored ? 'Restored your message and any files undone with it.' : (result.message ?? 'Redo failed.'),
+        );
+        break;
+      }
       case 'overlay':
         if (def.overlay === 'mcp' && args) {
           if (args === 'add') host.open('mcp', args);
