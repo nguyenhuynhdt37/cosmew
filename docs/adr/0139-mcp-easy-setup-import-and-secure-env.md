@@ -47,3 +47,13 @@ Mốc tham chiếu 2026-11-30. Trang tài liệu rolling không có revision c�
 ### Needs verification
 
 Cần kiểm chứng đường dẫn và hành vi filesystem trên Windows/Linux, biến thể VS Code lưu trong `settings.json`, các trường tương thích ngoài tài liệu và kết nối với server thật. Fixture kiểm tra parser, tệp user, dữ liệu ghi sau xác nhận, dọn vault, chặn startup khi thiếu bí mật và hành vi khi keyring lỗi. Vault fixture không chứng minh tương thích keyring hệ điều hành.
+
+### Bằng chứng PTY và keychain thật (2026-12-01)
+
+TUI thật trong PTY 100×34: `/mcp` → Import từ config Codex giả (`CODEX_HOME`) → Confirm →
+Connect → Advanced → Remove, và Paste JSON README qua bracketed paste. Keychain macOS thật
+(`SecureVault`): `mcp.json` chỉ giữ `cosmew-keyring:<id>`, server fixture nhận giá trị từ
+`${VAR}` và giá trị thường, Remove để lại 0 giá trị (đọc lại qua `FileMcpAuthStore`). Lần chạy
+phát hiện và đã sửa: nút Confirm mặc định là "Back to review" (Enter lặp vô hạn), nhãn
+"stdio/HTTP", "Disabled" cho server vừa thêm, câu xoá khó hiểu. `HOME` giả làm keychain macOS
+không truy cập được: đây là giới hạn của môi trường test, không phải của sản phẩm.

@@ -97,3 +97,12 @@ Cosmew cho `command`.
   dùng luồng in-memory và provider fixture không qua socket để kiểm tra SDK, dispatcher,
   quyền, cancellation và lịch sử. Zed, JetBrains, Neovim, provider live và cách client hiển
   thị hộp thoại folder consent ngay sau `session/new` **Needs verification**.
+
+## Bằng chứng live (2026-12-01)
+
+Driver stdio (như editor) chạy `cosmew acp` với xai/grok-4.7 trên bản sao `~/.cosmew`:
+`initialize` → v1, `session/new` → modes default/acceptEdits/plan, folder consent hỏi đúng
+đường dẫn workspace, `read` chạy qua dispatcher, hai `session/prompt` kết thúc `end_turn` với câu
+trả lời đúng, stdout chỉ có JSON-RPC (0 dòng khác), 7 giây. `usage_update` không được gửi trong
+lượt này vì event context không có đủ used/limit cho model đó: **Needs verification**. Zed thật
+vẫn **Needs verification**.

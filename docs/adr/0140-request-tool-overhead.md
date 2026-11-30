@@ -33,3 +33,13 @@ chúng. Mảng tool trên wire giảm từ 3.910,75 xuống 2.874,75 token ướ
 2.900. Fixture chứng minh kích thước payload và contract test so sánh byte qua nhiều vòng và lượt.
 Ký tự chia 4 chỉ là ước tính, không phải token tính phí. Hit rate và hành vi của provider thật:
 **Needs verification**.
+
+## Bằng chứng live (2026-12-01)
+
+`cosmew exec` thật trên xai/grok-4.7 (bản sao `~/.cosmew`, workspace tạm, 2 lượt: đọc
+`src/tax.ts` rồi sửa `rate`), số do provider trả về, cộng dồn 4 request: input 33.832 token,
+cache read 33.152 (**98,0%**), mỗi request 8,3–8,6k token với 111–233 token không cache, chi phí
+ước tính USD 0,018. Lượt đọc→sửa→trả lời giữ prefix ổn định qua cả hai lượt. Input thật lớn hơn
+bench (8,3k so với 3,7k) vì state người dùng có thêm catalog skill, plugin và hướng dẫn. Chưa có
+phép đo live OpenCode cùng tài khoản (không chép credential sang công cụ khác): so sánh hai
+công cụ chỉ dựa trên bench fake provider ở trên.
