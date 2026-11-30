@@ -25,5 +25,6 @@ export * from './hooks';
 export * from './checkpoints';
 
 export * from './mcp-management';
+export * from './mcp-names';
 export * from './plugins';
 export * from './automation';

@@ -29,6 +29,10 @@ export type {
   McpServerConfiguration,
   McpCatalogRecipe,
   McpCatalogItem,
+  McpImportCandidate,
+  McpImportSource,
+  McpImportSourceId,
+  McpManagedValue,
   McpManagedServer,
   McpManagerSnapshot,
   McpManagementAction,
@@ -37,3 +41,5 @@ export type {
   McpPromptView,
   McpPromptResolution,
 } from '@cosmew/contracts';
+
+export {suggestedServerName} from '@cosmew/contracts';

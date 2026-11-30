@@ -65,3 +65,18 @@ export {
   type McpCatalogRecipe,
   type McpCatalogPage,
 } from './catalog';
+
+export {parseMcpEntry} from './config';
+export {parseMcpSnippet, parseMcpImportFile, MAX_MCP_SNIPPET_BYTES, MAX_MCP_IMPORT_FILE_BYTES} from './snippet';
+export type {McpImportCandidate} from '@cosmew/contracts';
+export {
+  hasMcpHostReference,
+  mcpKeyringId,
+  mcpValueLooksSecret,
+  mcpValueNeedsInput,
+  mcpValueNeedsVault,
+  MCP_IMPORT_PREFIX,
+  MCP_KEYRING_PREFIX,
+  MissingMcpValue,
+  resolveMcpValues,
+} from './config-values';

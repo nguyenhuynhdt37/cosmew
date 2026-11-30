@@ -4,6 +4,27 @@ export type McpConnectionState =
 export type McpServerConfiguration =
   | {transport: 'http'; url: string; headers?: Record<string, string>; enabled?: boolean}
   | {transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; enabled?: boolean};
+export interface McpImportCandidate {
+  name: string;
+  config: McpServerConfiguration;
+  needsValue: string[];
+  secretKeys: string[];
+  origin?: string;
+}
+export type McpImportSourceId =
+  'claude-code' | 'claude-desktop' | 'cursor' | 'codex' | 'vscode' | 'gemini' | 'opencode';
+export interface McpImportSource {
+  id: McpImportSourceId;
+  label: string;
+  path: string;
+  candidates: (McpImportCandidate & {alreadyConfigured: boolean})[];
+  problems: string[];
+}
+export interface McpManagedValue {
+  key: string;
+  kind: 'plain' | 'keyring' | 'host-env' | 'missing';
+  value?: string;
+}
 export type McpCatalogRecipe =
   | {kind: 'remote'; url: string}
   | {kind: 'npm'; packageName: string; version: string; integrity?: string; bin?: string}
@@ -80,6 +101,8 @@ export interface McpManagedServer {
   endpoint?: string;
   diagnostic?: string;
   catalogId?: string;
+  env?: McpManagedValue[];
+  headers?: McpManagedValue[];
 }
 export interface McpManagerSnapshot {
   supported: boolean;
@@ -88,14 +111,20 @@ export interface McpManagerSnapshot {
   problems: string[];
 }
 export type McpManagementAction =
+  | {type: 'parse'; text: string}
+  | {type: 'import-scan'}
+  | {type: 'set-env'; name: string; env: Record<string, string | null>; secrets?: Record<string, string>}
+  | {type: 'set-headers'; name: string; headers: Record<string, string | null>; secrets?: Record<string, string>}
+  | {type: 'secure-env'; name: string}
   | {
       type: 'add';
       name: string;
       config: McpServerConfiguration;
+      secrets?: Record<string, string>;
       source?: 'manual' | 'registry' | 'recommended';
       catalogId?: string;
     }
-  | {type: 'edit'; name: string; config: McpServerConfiguration}
+  | {type: 'edit'; name: string; config: McpServerConfiguration; secrets?: Record<string, string>}
   | {type: 'remove'; name: string}
   | {type: 'enable' | 'disable' | 'logout' | 'reconnect' | 'doctor'; name: string}
   /** A supplied PAT is accepted only for the official GitHub MCP endpoint. */
@@ -125,6 +154,9 @@ export type McpManagementAction =
 export interface McpManagementResult {
   snapshot: McpManagerSnapshot;
   message?: string;
+  candidates?: McpImportCandidate[];
+  problems?: string[];
+  importSources?: McpImportSource[];
   entries?: McpCatalogItem[];
   nextCursor?: string;
   logout?: {

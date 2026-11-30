@@ -1,9 +1,11 @@
-/** One server from the user file `~/.cosmew/mcp.json` (or `COSMEW_HOME/mcp.json`; legacy roots remain supported). */
-export type McpServerSpec =
-  | {name: string; transport: 'stdio'; command: string; args: string[]; env: Record<string, string>; enabled?: boolean}
-  | {name: string; transport: 'http'; url: string; headers: Record<string, string>; enabled?: boolean};
+import {validMcpServerName} from '@cosmew/contracts';
 
-const SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/;
+/** One server from the user file `~/.cosmew/mcp.json` (or `COSMEW_HOME/mcp.json`; legacy roots remain supported). */
+export type McpServerSpec = {configurationOrigin?: 'plugin'} & (
+  | {name: string; transport: 'stdio'; command: string; args: string[]; env: Record<string, string>; enabled?: boolean}
+  | {name: string; transport: 'http'; url: string; headers: Record<string, string>; enabled?: boolean}
+);
+
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,64}$/;
 /** Shell metacharacters never belong in the executable. Arguments stay separate argv entries. */
@@ -16,14 +18,14 @@ export interface McpConfigParse {
 
 /** `mcp__server__tool`, or null when the pair cannot be a permission-rule target of at most 100 characters. */
 export function qualifiedMcpName(server: string, tool: string): string | null {
-  if (!SERVER_NAME.test(server) || server.includes('__') || !TOOL_NAME.test(tool)) return null;
+  if (!validMcpServerName(server) || !TOOL_NAME.test(tool)) return null;
   const name = `mcp__${server}__${tool}`;
   return name.length <= 100 ? name : null;
 }
 
 /**
  * Claude-style `mcpServers` object. Stdio is `{command, args?, env?}`. HTTP is `{url, headers?}`
- * (`type` `http` or absent). `sse` is rejected. Values are literal: nothing is shell-expanded.
+ * (`type` `http` or absent). `sse` is rejected. Values are parsed verbatim. The host may resolve references before connecting.
  * This function does not read a file and does not start a process.
  */
 export function parseMcpConfig(text: string): McpConfigParse {
@@ -47,33 +49,35 @@ export function parseMcpConfig(text: string): McpConfigParse {
   if (entries.length > 16) problems.push('Only the first 16 MCP servers are loaded.');
   const seen = new Set<string>();
   for (const [name, value] of entries.slice(0, 16)) {
-    if (!SERVER_NAME.test(name) || name.includes('__')) {
-      problems.push('One server name was skipped (use letters, digits, "_" and "-", no "__", at most 32).');
-      continue;
-    }
     if (seen.has(name)) continue;
     seen.add(name);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      problems.push(`${name}: server entry must be an object.`);
-      continue;
-    }
-    const entry = value as Record<string, unknown>;
-    const type = typeof entry.type === 'string' ? entry.type : undefined;
-    if (type === 'sse' || type === 'websocket') {
-      problems.push(`${name}: ${type} transport is not supported.`);
-      continue;
-    }
-    const spec = entry.url !== undefined ? httpServer(name, entry, problems) : stdioServer(name, entry, problems);
-    if (spec) {
-      if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
-        problems.push(`${name}: enabled must be boolean.`);
-        continue;
-      }
-      if (typeof entry.enabled === 'boolean') spec.enabled = entry.enabled;
-      servers.push(spec);
-    }
+    const spec = parseMcpEntry(name, value, problems);
+    if (spec) servers.push(spec);
   }
   return {servers, problems};
+}
+
+export function parseMcpEntry(name: string, value: unknown, problems: string[]): McpServerSpec | undefined {
+  if (!validMcpServerName(name)) {
+    problems.push('One server name was skipped (use letters, digits, "_" and "-", no "__", at most 32).');
+    return;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    problems.push(`${name}: server entry must be an object.`);
+    return;
+  }
+  const entry = value as Record<string, unknown>;
+  if (entry.type === 'sse' || entry.type === 'websocket') {
+    problems.push(`${name}: ${entry.type} transport is not supported.`);
+    return;
+  }
+  if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
+    problems.push(`${name}: enabled must be boolean.`);
+    return;
+  }
+  const spec = entry.url !== undefined ? httpServer(name, entry, problems) : stdioServer(name, entry, problems);
+  if (spec && typeof entry.enabled === 'boolean') spec.enabled = entry.enabled;
+  return spec;
 }
 
 function stdioServer(name: string, entry: Record<string, unknown>, problems: string[]): McpServerSpec | undefined {
@@ -92,7 +96,7 @@ function stdioServer(name: string, entry: Record<string, unknown>, problems: str
   }
   const args: string[] = [];
   for (const arg of (entry.args ?? []).slice(0, 64)) {
-    if (typeof arg !== 'string' || SHELL_META.test(arg) || arg.length > 1024) {
+    if (typeof arg !== 'string' || /[\n\r\0]/.test(arg) || arg.length > 1024) {
       problems.push(`${name}: an argument was rejected.`);
       return;
     }
@@ -106,9 +110,16 @@ function stdioServer(name: string, entry: Record<string, unknown>, problems: str
       problems.push(`${name}: env must be an object of strings.`);
       return;
     }
-    const pairs = Object.entries(entry.env as Record<string, unknown>).slice(0, 32);
-    for (const [key, value] of pairs) {
-      if (!ENV_KEY.test(key) || typeof value !== 'string' || value.length > 4096 || SHELL_META.test(value)) {
+    const pairs = Object.entries(entry.env as Record<string, unknown>);
+    if (pairs.length > 32) problems.push(`${name}: only the first 32 env entries are used.`);
+    for (const [key, value] of pairs.slice(0, 32)) {
+      if (
+        key === '__proto__' ||
+        !ENV_KEY.test(key) ||
+        typeof value !== 'string' ||
+        value.length > 4096 ||
+        /[\n\r\0]/.test(value)
+      ) {
         problems.push(`${name}: one env entry was rejected.`);
         continue;
       }
@@ -140,8 +151,16 @@ function httpServer(name: string, entry: Record<string, unknown>, problems: stri
       problems.push(`${name}: headers must be an object of strings.`);
       return;
     }
-    for (const [key, value] of Object.entries(entry.headers as Record<string, unknown>).slice(0, 16)) {
-      if (!/^[\w-]{1,64}$/.test(key) || typeof value !== 'string' || value.length > 4096 || /[\n\r\0]/.test(value)) {
+    const pairs = Object.entries(entry.headers as Record<string, unknown>);
+    if (pairs.length > 16) problems.push(`${name}: only the first 16 headers are used.`);
+    for (const [key, value] of pairs.slice(0, 16)) {
+      if (
+        key === '__proto__' ||
+        !/^[\w-]{1,64}$/.test(key) ||
+        typeof value !== 'string' ||
+        value.length > 4096 ||
+        /[\n\r\0]/.test(value)
+      ) {
         problems.push(`${name}: one header was rejected.`);
         continue;
       }

@@ -26,6 +26,8 @@ Fullscreen wheel/trackpad navigation and terminal input lifecycle: [ADR 0079](ad
 
 Reliable turn recovery and tool evidence. [ADR 0137](adr/0137-agent-turn-and-tool-reliability.md)
 
+User MCP snippet parsing, import discovery and keyring-backed environment values. [ADR 0139](adr/0139-mcp-easy-setup-import-and-secure-env.md)
+
 Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew

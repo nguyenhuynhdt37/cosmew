@@ -1300,7 +1300,7 @@ export class FutrynClient {
   async manageMcp(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult> {
     if (!this.ports.manageMcp) throw new FutrynError('UNSUPPORTED');
     if (signal?.aborted) throw new FutrynError('CANCELLED');
-    const mutating = !['search', 'recommended', 'doctor'].includes(action.type);
+    const mutating = !['search', 'recommended', 'doctor', 'parse', 'import-scan'].includes(action.type);
     if (mutating) this.invalidateMcpPermissions();
     try {
       return structuredClone(await this.ports.manageMcp(action, signal));

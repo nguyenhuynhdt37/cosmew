@@ -1,16 +1,24 @@
-import {constants, closeSync, existsSync, fstatSync, openSync, readSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {FutrynError, type McpManagementAction} from '@cosmew/contracts';
 import {terminalText} from '@cosmew/security';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {readSecretStdin, secretInput} from './input';
+import {readBoundedMcpFile} from './bootstrap/mcp-import';
+import {runMcpImport} from './mcp-cli-import';
 
 export const MCP_HELP = `  mcp [list] [--managed] [--json]
   mcp get NAME | search QUERY [--cursor CURSOR] | recommended
   mcp add|edit NAME --url URL
   mcp add NAME --command EXE [--args '["arg"]']
   mcp add NAME -- EXE [ARG...]
+  mcp add --from-stdin [--yes] [--json]
+  mcp import [--from ID] [--all] [--yes] [--json]
+  mcp env NAME [KEY=VALUE | KEY= | KEY --secret]
+    KEY= deletes the variable. Use --secret for hidden entry of a credential.
+    Import IDs: claude-code, claude-desktop, cursor, codex, vscode, gemini, opencode.
+    Without --yes, imports require terminal confirmation.
   mcp install NAME --package PACKAGE --version EXACT [--integrity SHA512] [--lockfile FILE] [--bin NAME]
   mcp update NAME --version EXACT [--integrity SHA512] [--lockfile FILE] [--bin NAME]
   mcp rollback NAME
@@ -27,22 +35,7 @@ function invalid(): never {
 
 /** Read one bounded regular file without following a final-component symlink. */
 export function readMcpLockfile(path: string): unknown {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 512 * 1024) invalid();
-    const buffer = Buffer.alloc(512 * 1024 + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const read = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!read) break;
-      length += read;
-    }
-    if (length > 512 * 1024) invalid();
-    return JSON.parse(buffer.subarray(0, length).toString('utf8'));
-  } finally {
-    closeSync(fd);
-  }
+  return JSON.parse(readBoundedMcpFile(path, 512 * 1024));
 }
 
 export function parseMcpCli(argv: string[]) {
@@ -68,6 +61,11 @@ export function parseMcpCli(argv: string[]) {
         lockfile: {type: 'string'},
         bin: {type: 'string'},
         cursor: {type: 'string'},
+        from: {type: 'string'},
+        all: {type: 'boolean'},
+        yes: {type: 'boolean'},
+        'from-stdin': {type: 'boolean'},
+        secret: {type: 'boolean'},
       },
     });
   } catch {
@@ -82,6 +80,7 @@ export function parseMcpCli(argv: string[]) {
   const allowed = new Set(['json', 'help']);
   const permit = (...keys: string[]) => keys.forEach(key => allowed.add(key));
   let action: McpManagementAction | undefined;
+  let envKey: string | undefined;
   if (command === 'list') {
     permit('managed');
     if (positionals.length > 1) invalid();
@@ -94,6 +93,34 @@ export function parseMcpCli(argv: string[]) {
   } else if (command === 'recommended') {
     if (positionals.length !== 1) invalid();
     action = {type: 'recommended'};
+  } else if (command === 'import') {
+    permit('from', 'all', 'yes');
+    if (
+      positionals.length !== 1 ||
+      (values.from !== undefined &&
+        !['claude-code', 'claude-desktop', 'cursor', 'codex', 'vscode', 'gemini', 'opencode'].includes(values.from))
+    )
+      invalid();
+  } else if (command === 'add' && values['from-stdin']) {
+    permit('from-stdin', 'yes');
+    if (positionals.length !== 1) invalid();
+  } else if (command === 'env') {
+    permit('secret');
+    if (!name || positionals.length > 3) invalid();
+    const assignment = positionals[2];
+    if (assignment === undefined) {
+      if (values.secret) invalid();
+    } else {
+      const separator = assignment.indexOf('=');
+      envKey = separator < 0 ? assignment : assignment.slice(0, separator);
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,64}$/.test(envKey) || envKey === '__proto__') invalid();
+      if (values.secret) {
+        if (separator >= 0) invalid();
+      } else {
+        if (separator < 0) invalid();
+        action = {type: 'set-env', name, env: {[envKey]: assignment.slice(separator + 1) || null}};
+      }
+    }
   } else if (command === 'add' || command === 'edit') {
     permit('url', 'command', 'args');
     if (!name) invalid();
@@ -154,7 +181,7 @@ export function parseMcpCli(argv: string[]) {
     };
   } else invalid();
   if (Object.keys(values).some(key => !allowed.has(key))) invalid();
-  return {command, name, values, action};
+  return {command, name, values, action, envKey};
 }
 
 /** Redact strings before serialization so quotes/backslashes in credentials cannot corrupt JSON. */
@@ -203,6 +230,35 @@ export async function mcpCli(argv: string[]): Promise<void> {
       const snapshot = await app.mcpManager.snapshot();
       value = parsed.command === 'get' ? snapshot.servers.find(server => server.name === parsed.name) : snapshot;
       if (!value) throw new FutrynError('NOT_FOUND');
+    } else if (parsed.command === 'import' || parsed.values['from-stdin']) {
+      const report = await runMcpImport(
+        action => app.mcpManager.perform(action, controller.signal),
+        {
+          stdin: Boolean(parsed.values['from-stdin']),
+          all: parsed.values.all,
+          yes: parsed.values.yes,
+          source: parsed.values.from,
+        },
+        line => process.stderr.write(terminalText(app.redactor.text(line)) + '\n'),
+      );
+      if (report.failures.length) process.exitCode = 1;
+      value = report;
+    } else if (parsed.command === 'env' && !parsed.action) {
+      const server = (await app.mcpManager.snapshot()).servers.find(item => item.name === parsed.name);
+      if (!server) throw new FutrynError('NOT_FOUND');
+      if (server.transport !== 'stdio') throw new FutrynError('UNSUPPORTED');
+      if (parsed.values.secret && parsed.envKey) {
+        const secret = await secretInput(parsed.envKey);
+        controller.signal.throwIfAborted();
+        if (!secret.trim()) invalid();
+        app.redactor.register(secret);
+        value = await app.mcpManager.perform(
+          {type: 'set-env', name: server.name, env: {[parsed.envKey]: ''}, secrets: {[parsed.envKey]: secret}},
+          controller.signal,
+        );
+      } else {
+        value = {name: server.name, env: server.env ?? []};
+      }
     } else {
       let action = parsed.action;
       const server =

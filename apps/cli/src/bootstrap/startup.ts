@@ -2197,7 +2197,7 @@ export function startup(
         : {}),
       mcpStatus: () => mcpHub.snapshot(),
       mcpManagerSnapshot: () => mcpManager.snapshot(),
-      manageMcp: (action, signal) => mcpManager.perform(action, signal),
+      manageMcp: (action, signal) => mcpManager.perform(action, signal, canonicalWorkspace),
       searchMcpStatus: () => webSearch.status(),
       mcpPrompts: () =>
         mcpHub.prompts().map(prompt => ({

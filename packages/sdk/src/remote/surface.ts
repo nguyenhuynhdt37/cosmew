@@ -206,7 +206,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   isMcpPromptCommand: snap('Checks whether raw input matches an MCP prompt slash command in snapshot'),
   resolveMcpPrompt: rpc('Expands an MCP prompt via prompts/get on backend'),
   mcpManager: rpc('Reads full MCP manager snapshot asynchronously from backend'),
-  manageMcp: rpc('Executes an MCP management action on backend', true),
+  manageMcp: rpc('Executes MCP management, snippet parsing, and user import discovery on backend', true),
   invalidateMcpPermissions: unsupported('invalidateMcpPermissions', 'Revokes MCP permission grants on backend'),
   notifyMcpStatusChanged: unsupported('notifyMcpStatusChanged', 'Triggers MCP status refresh notification on backend'),
 

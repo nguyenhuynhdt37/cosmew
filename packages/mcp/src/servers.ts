@@ -25,6 +25,7 @@ import {
   readRemoteResource,
   normalizeResult,
 } from './client';
+import {MissingMcpValue} from './config-values';
 import {qualifiedMcpName, type McpServerSpec} from './config';
 
 export type McpToolCallResult = string | {text: string; isError?: boolean; attachments?: Attachment[]};
@@ -88,6 +89,7 @@ export interface McpHubOptions {
   problems?: string[];
   timeoutMs?: number;
   fetch?: typeof fetch;
+  resolveSpec?(spec: McpServerSpec): Promise<McpServerSpec>;
   authProvider?(spec: Extract<McpServerSpec, {transport: 'http'}>): OAuthClientProvider | undefined;
   onDisconnect?(): void;
   onStatusChange?(): void;
@@ -405,10 +407,12 @@ export class McpHub {
       try {
         if (priorStopping) await priorStopping;
         if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
+        const spec = options.resolveSpec ? await options.resolveSpec(entry.spec) : entry.spec;
+        if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
         live =
-          entry.spec.transport === 'stdio'
-            ? await connectStdio(entry.spec, options, startup, lifetime.signal)
-            : await connectHttp(entry.spec, options, startup, lifetime.signal);
+          spec.transport === 'stdio'
+            ? await connectStdio(spec, options, startup, lifetime.signal)
+            : await connectHttp(spec, options, startup, lifetime.signal);
         if (!current() || startup.aborted) {
           await live.close();
           throw new FutrynError('CANCELLED');
@@ -423,15 +427,17 @@ export class McpHub {
             state: error instanceof FutrynError && error.code === 'AUTH' ? 'needs-auth' : 'failed',
             tools: 0,
             error:
-              error instanceof FutrynError && error.code === 'AUTH'
-                ? 'authentication required'
-                : error instanceof FutrynError && error.code === 'TIMEOUT'
-                  ? 'timed out'
-                  : error instanceof FutrynError && error.code === 'PROTOCOL'
-                    ? 'protocol error'
-                    : signal?.aborted || this.closed
-                      ? 'cancelled'
-                      : 'failed to start',
+              error instanceof MissingMcpValue
+                ? this.options.redact(error.message)
+                : error instanceof FutrynError && error.code === 'AUTH'
+                  ? 'authentication required'
+                  : error instanceof FutrynError && error.code === 'TIMEOUT'
+                    ? 'timed out'
+                    : error instanceof FutrynError && error.code === 'PROTOCOL'
+                      ? 'protocol error'
+                      : signal?.aborted || this.closed
+                        ? 'cancelled'
+                        : 'failed to start',
           };
           this.options.onStatusChange?.();
         }

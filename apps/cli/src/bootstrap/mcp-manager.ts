@@ -3,6 +3,7 @@ import {lstatSync} from 'node:fs';
 import {
   FutrynError,
   MCP_OAUTH_ISSUES,
+  validMcpServerName,
   type CredentialVault,
   type McpManagedServer,
   type McpManagerSnapshot,
@@ -17,24 +18,18 @@ import {
   McpOAuthError,
   McpOAuthService,
   parseMcpConfig,
+  parseMcpEntry,
+  parseMcpSnippet,
+  mcpValueLooksSecret,
+  resolveMcpValues,
   recommendedMcpRecipes,
   type McpServerSpec,
 } from '@cosmew/mcp';
 import {createManagedMcpInstaller, type ManagedMcpInstallerOptions} from './mcp-install';
 
-const nameSchema = {
-  parse(name: unknown): string {
-    if (
-      typeof name !== 'string' ||
-      !/^[A-Za-z0-9_-]{1,32}$/.test(name) ||
-      ['__proto__', 'prototype', 'constructor'].includes(name)
-    )
-      throw new FutrynError('INVALID_INPUT');
-    return name;
-  },
-};
-const object = (input: unknown): Record<string, unknown> =>
-  input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+import {discoverMcpImports, mcpImportIdentity} from './mcp-import';
+import {McpConfigValues, mcpEntries as object, mcpValueView} from './mcp-values';
+
 /** GitHub Remote MCP needs a host-registered app for browser OAuth. */
 function usesGitHubPat(spec: McpServerSpec): boolean {
   if (spec.transport !== 'http') return false;
@@ -113,6 +108,8 @@ export class McpManager {
   readonly hub: McpHub;
   readonly auth: McpOAuthService;
   private readonly store: FileMcpSettings;
+  private readonly authStore: FileMcpAuthStore;
+  private readonly values: McpConfigValues;
   private readonly catalog: McpCatalog;
   private readonly installer: ReturnType<typeof createManagedMcpInstaller>;
   private readonly oauthRequired = new Set<string>();
@@ -127,8 +124,10 @@ export class McpManager {
       fetcher: options.fetch,
       runner: options.installRunner,
     });
+    this.authStore = new FileMcpAuthStore(options.directory, options.vault);
+    this.values = new McpConfigValues(this.authStore, options.registerSecret);
     this.auth = new McpOAuthService({
-      store: new FileMcpAuthStore(options.directory, options.vault),
+      store: this.authStore,
       openURL: options.openURL,
       fetch: options.fetch,
       registerSecret: options.registerSecret,
@@ -151,6 +150,7 @@ export class McpManager {
       fetch: options.fetch,
       onStatusChange: options.onStatusChange,
       onToolsChanged: options.onChange,
+      resolveSpec: spec => this.resolveSpec(spec),
       authProvider: spec => {
         if (usesGitHubPat(spec)) return undefined;
         const url = new URL(spec.url);
@@ -161,8 +161,12 @@ export class McpManager {
     });
   }
   private register(specs: McpServerSpec[]) {
-    for (const spec of specs)
-      registerConfigSecrets(spec.transport === 'http' ? spec.headers : spec.env, this.options.registerSecret);
+    for (const spec of specs) {
+      const values = spec.transport === 'http' ? spec.headers : spec.env;
+      registerConfigSecrets(values, this.options.registerSecret);
+      for (const [key, value] of Object.entries(values))
+        if (mcpValueLooksSecret(key, value)) this.options.registerSecret(value);
+    }
   }
   private mergeExtraSpecs(userSpecs: McpServerSpec[]): McpServerSpec[] {
     const extras = this.options.extraSpecs?.() ?? [];
@@ -172,7 +176,7 @@ export class McpManager {
     for (const extra of extras) {
       if (existing.has(extra.name)) continue;
       existing.add(extra.name);
-      merged.push({...extra});
+      merged.push({...extra, configurationOrigin: 'plugin'});
     }
     return merged;
   }
@@ -183,22 +187,30 @@ export class McpManager {
     this.register(merged);
     return {...saved, ...parsed, servers: merged};
   }
-  private async specs(): Promise<McpServerSpec[]> {
-    const specs = this.read().servers;
-    for (const spec of specs) if (spec.transport === 'http' && this.loggedOut.has(spec.url)) spec.enabled = false;
-    for (const spec of specs)
-      if (spec.transport === 'http') {
-        try {
-          const bearer = await this.auth.bearer(spec.url);
-          if (bearer) spec.headers = {...spec.headers, Authorization: `Bearer ${bearer}`};
-        } catch {
-          /* Non-OAuth transports remain valid; errors are visible in auth status. */
-        }
-      }
-    return specs;
+  private async resolveSpec(spec: McpServerSpec): Promise<McpServerSpec> {
+    const field = spec.transport === 'stdio' ? 'env' : 'headers';
+    const entries = spec.transport === 'stdio' ? spec.env : spec.headers;
+    const values =
+      spec.configurationOrigin === 'plugin'
+        ? entries
+        : await resolveMcpValues(
+            entries,
+            process.env,
+            (key, id) => this.authStore.readServerValue(spec.name, field, key, id),
+            this.options.registerSecret,
+          );
+    if (spec.transport === 'stdio') return {...spec, env: values};
+    try {
+      const bearer = await this.auth.bearer(spec.url);
+      if (bearer) return {...spec, headers: {...values, Authorization: `Bearer ${bearer}`}};
+    } catch {
+      /* Non-OAuth transports remain valid; errors are visible in auth status. */
+    }
+    return {...spec, headers: values};
   }
   async connect(signal?: AbortSignal) {
-    const specs = await this.specs();
+    const specs = this.read().servers;
+    for (const spec of specs) if (spec.transport === 'http' && this.loggedOut.has(spec.url)) spec.enabled = false;
     const identity = JSON.stringify(specs);
     if (identity !== this.lastIdentity) {
       this.options.onChange?.();
@@ -206,7 +218,7 @@ export class McpManager {
     }
     return this.hub.replaceSpecs(specs, signal);
   }
-  async snapshot(): Promise<McpManagerSnapshot> {
+  async snapshot(includeAuth = true): Promise<McpManagerSnapshot> {
     const configPath = join(this.options.directory, 'mcp.json');
     try {
       const saved = this.read(),
@@ -225,23 +237,25 @@ export class McpManager {
               : (observed?.state ?? 'stopped');
         let auth: McpManagedServer['auth'] = {state: 'not-required'};
         if (spec.transport === 'http') {
-          try {
-            const status = await this.auth.status(spec.url);
-            auth =
-              status.status === 'needs-login'
-                ? {
-                    state:
-                      connection === 'needs-auth' || this.oauthRequired.has(spec.url) || status.issue
-                        ? 'needs-login'
-                        : connection === 'connected'
-                          ? 'not-required'
-                          : 'unknown',
-                  }
-                : {state: status.status, ...(status.scopes ? {scopes: status.scopes} : {})};
-            if (status.issue) auth = {...auth, issue: status.issue};
-          } catch {
-            auth = {state: 'unknown'};
-          }
+          auth = {state: 'unknown'};
+          if (includeAuth)
+            try {
+              const status = await this.auth.status(spec.url);
+              auth =
+                status.status === 'needs-login'
+                  ? {
+                      state:
+                        connection === 'needs-auth' || this.oauthRequired.has(spec.url) || status.issue
+                          ? 'needs-login'
+                          : connection === 'connected'
+                            ? 'not-required'
+                            : 'unknown',
+                    }
+                  : {state: status.status, ...(status.scopes ? {scopes: status.scopes} : {})};
+              if (status.issue) auth = {...auth, issue: status.issue};
+            } catch {
+              auth = {state: 'unknown'};
+            }
           if (Object.keys(spec.headers).some(key => key.toLowerCase() === 'authorization'))
             auth = {state: 'authorized'};
           if (usesGitHubPat(spec)) {
@@ -311,9 +325,15 @@ export class McpManager {
           installation,
           toolCount: observed?.tools ?? 0,
           ...(promptCount ? {promptCount} : {}),
+          ...(spec.transport === 'stdio' && Object.keys(spec.env).length
+            ? {env: mcpValueView(spec.env, text => terminalText(this.options.redact(text)))}
+            : {}),
+          ...(spec.transport === 'http' && Object.keys(spec.headers).length
+            ? {headers: mcpValueView(spec.headers, text => terminalText(this.options.redact(text)))}
+            : {}),
           tools: tools
             .filter(tool => tool.server === spec.name)
-            .map(tool => ({name: tool.name, description: this.options.redact(tool.description)})),
+            .map(tool => ({name: this.options.redact(tool.name), description: this.options.redact(tool.description)})),
           ...(endpoint ? {endpoint: this.options.redact(endpoint)} : {}),
           ...(observed?.error ? {diagnostic: this.options.redact(observed.error)} : {}),
           ...(meta.catalogId ? {catalogId: this.options.redact(meta.catalogId)} : {}),
@@ -412,67 +432,126 @@ export class McpManager {
       }
     }
   }
-  private clearInlineAuthorization(name: string) {
+  private async removeValues(name: string) {
+    let previous: Record<string, unknown> | undefined;
     this.change(name, entry => {
-      const headers = Object.fromEntries(
-        Object.entries(object(entry?.headers)).filter(([key]) => key.toLowerCase() !== 'authorization'),
-      );
-      return {...entry!, headers};
+      previous = entry;
+      return undefined;
     });
+    await this.values.cleanup(name, previous);
   }
-  async perform(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult> {
+
+  private async clearInlineAuthorization(name: string) {
+    let previous: Record<string, unknown> | undefined;
+    let next: Record<string, unknown> | undefined;
+    this.change(name, entry => {
+      if (!entry) throw new FutrynError('NOT_FOUND');
+      previous = entry;
+      next = {
+        ...entry,
+        headers: Object.fromEntries(
+          Object.entries(object(entry.headers)).filter(([key]) => key.toLowerCase() !== 'authorization'),
+        ),
+      };
+      return next;
+    });
+    await this.values.cleanup(name, previous, next);
+  }
+
+  private async saveValues(
+    name: string,
+    next: Record<string, unknown>,
+    saved: ReturnType<McpManager['read']>,
+    secrets: Record<string, string> | undefined,
+    signal?: AbortSignal,
+  ) {
+    const problems: string[] = [];
+    const spec = parseMcpEntry(name, next, problems);
+    if (!spec || problems.length) throw new FutrynError('INVALID_INPUT');
+    const field = spec.transport === 'http' ? 'headers' : 'env';
+    const entries = spec.transport === 'http' ? spec.headers : spec.env;
+    const previous = Object.hasOwn(saved.document.mcpServers, name)
+      ? object(saved.document.mcpServers[name])
+      : undefined;
+    let committed = false;
+    try {
+      await this.values.publish(name, field, mcpImportIdentity(spec), entries, previous, secrets, values => {
+        signal?.throwIfAborted();
+        this.options.onChange?.();
+        this.store.update(saved.revision, document => {
+          document.mcpServers[name] = {...next, [field]: values};
+        });
+        committed = true;
+      });
+    } finally {
+      if (committed) await this.connect(signal?.aborted ? undefined : signal);
+    }
+  }
+
+  async perform(
+    action: McpManagementAction,
+    signal?: AbortSignal,
+    workspace = process.cwd(),
+  ): Promise<McpManagementResult> {
     if (signal?.aborted) throw new FutrynError('CANCELLED');
+    if (action.type === 'parse') {
+      if (typeof action.text !== 'string') throw new FutrynError('INVALID_INPUT');
+      const {candidates, problems} = parseMcpSnippet(action.text);
+      return {snapshot: await this.snapshot(false), candidates: candidates.map(this.values.preview('parse')), problems};
+    }
+    if (action.type === 'import-scan') {
+      const sources = discoverMcpImports(this.read().servers, workspace);
+      const preview = this.values.preview('import-scan');
+      const importSources = sources.map(source => ({
+        ...source,
+        candidates: source.candidates.map(candidate => ({
+          ...preview(candidate),
+          alreadyConfigured: candidate.alreadyConfigured,
+        })),
+      }));
+      return {snapshot: await this.snapshot(false), importSources};
+    }
     if (action.type === 'search') {
       const page = await this.catalog.search(action.query, {cursor: action.cursor, signal});
       return {snapshot: await this.snapshot(), ...page};
     }
     if (action.type === 'recommended') return {snapshot: await this.snapshot(), entries: recommendedMcpRecipes()};
-    const name = nameSchema.parse(action.name);
+    const name = action.name;
+    if (!validMcpServerName(name)) throw new FutrynError('INVALID_INPUT');
     if (this.changing.has(name)) throw new FutrynError('RUNTIME_UNAVAILABLE');
     this.changing.add(name);
     try {
       let message: string | undefined, logout: McpManagementResult['logout'];
       if (action.type === 'add' || action.type === 'edit') {
         const config = action.config;
+        if (config.transport !== 'http' && config.transport !== 'stdio') throw new FutrynError('INVALID_INPUT');
+        const saved = this.read();
+        const exists = Object.hasOwn(saved.document.mcpServers, name);
+        if (action.type === 'add' && (exists || saved.servers.some(server => server.name === name)))
+          throw new FutrynError('INVALID_INPUT');
+        if (action.type === 'edit' && !exists) throw new FutrynError('NOT_FOUND');
+        const previous = object(saved.document.mcpServers[name]);
+        const previousMeta = object(previous.cosmew);
+        if (action.type === 'edit' && previousMeta.installationId) throw new FutrynError('UNSUPPORTED');
         const baseRaw =
           config.transport === 'http'
-            ? {url: config.url, headers: config.headers ?? {}}
-            : {
-                command: config.command,
-                args: config.args ?? [],
-                env: config.env ?? {},
-              };
-        const checked = parseMcpConfig(
-          JSON.stringify({mcpServers: {[name]: {...baseRaw, enabled: config.enabled ?? true}}}),
-        );
-        if (checked.servers.length !== 1 || checked.problems.length) throw new FutrynError('INVALID_INPUT');
-        this.change(name, previous => {
-          if (action.type === 'add' && previous) throw new FutrynError('INVALID_INPUT');
-          if (action.type === 'edit' && !previous) throw new FutrynError('NOT_FOUND');
-          if (action.type === 'edit' && object(previous?.cosmew).installationId) throw new FutrynError('UNSUPPORTED');
-          const previousMeta = object(previous?.cosmew);
-          const enabled =
-            config.enabled !== undefined
-              ? config.enabled
-              : action.type === 'edit' && typeof previous?.enabled === 'boolean'
-                ? previous.enabled
-                : true;
-          const catalogId =
-            action.type === 'add'
-              ? action.catalogId
-              : typeof previousMeta.catalogId === 'string'
-                ? previousMeta.catalogId
-                : undefined;
-          return {
+            ? {url: config.url, headers: config.headers ?? (config.url === previous.url ? previous.headers : undefined)}
+            : {command: config.command, args: config.args ?? [], env: config.env ?? previous.env};
+        const catalogId = action.type === 'add' ? action.catalogId : previousMeta.catalogId;
+        await this.saveValues(
+          name,
+          {
             ...baseRaw,
-            enabled,
+            enabled: config.enabled ?? previous.enabled ?? true,
             cosmew: {
               source: action.type === 'add' ? (action.source ?? 'manual') : (previousMeta.source ?? 'manual'),
-              ...(catalogId ? {catalogId: catalogId.slice(0, 256)} : {}),
+              ...(typeof catalogId === 'string' ? {catalogId: catalogId.slice(0, 256)} : {}),
             },
-          };
-        });
-        await this.connect(signal);
+          },
+          saved,
+          action.secrets,
+          signal,
+        );
         message =
           action.type === 'add'
             ? 'Server added. Connection and authentication are shown separately.'
@@ -521,13 +600,33 @@ export class McpManager {
       } else {
         const saved = this.read();
         const spec = saved.servers.find(server => server.name === name);
+        const previous = object(saved.document.mcpServers[name]);
         if (!spec) {
           if (action.type === 'remove' && Object.hasOwn(saved.document.mcpServers, name)) {
-            this.change(name, () => undefined);
+            await this.removeValues(name);
             await this.connect(signal);
             return {snapshot: await this.snapshot(), message: 'Invalid server entry removed.'};
           }
           throw new FutrynError('NOT_FOUND');
+        }
+        if (action.type === 'set-env' || action.type === 'set-headers' || action.type === 'secure-env') {
+          if (!Object.hasOwn(saved.document.mcpServers, name)) throw new FutrynError('UNSUPPORTED');
+          const field = spec.transport === 'http' ? 'headers' : 'env';
+          const entries = spec.transport === 'http' ? spec.headers : spec.env;
+          const update = action.type === 'set-env' ? action.env : action.type === 'set-headers' ? action.headers : {};
+          const secrets = action.type === 'secure-env' ? undefined : action.secrets;
+          if (
+            (action.type === 'set-env' && field !== 'env') ||
+            (action.type === 'set-headers' && field !== 'headers') ||
+            object(update) !== update ||
+            Object.keys(secrets ?? {}).some(key => !Object.hasOwn(update, key) || update[key] === null)
+          )
+            throw new FutrynError('INVALID_INPUT');
+          const values = Object.fromEntries(
+            Object.entries({...entries, ...update}).filter(([, value]) => value !== null),
+          );
+          await this.saveValues(name, {...previous, [field]: values}, saved, secrets, signal);
+          return {snapshot: await this.snapshot(), message: 'MCP configuration values saved.'};
         }
         if (action.type === 'login') {
           const github = usesGitHubPat(spec);
@@ -665,7 +764,7 @@ export class McpManager {
           )
             logout = await this.auth.logout(spec.url);
           ensureCurrent();
-          this.change(name, () => undefined);
+          await this.removeValues(name);
           await this.connect(signal);
           const candidates = [
             ...(meta.installationId ? [meta.installationId] : []),
@@ -691,7 +790,8 @@ export class McpManager {
           logout = await this.auth.logout(spec.url);
           ensureCurrent();
           for (const peer of saved.servers)
-            if (peer.transport === 'http' && peer.url === spec.url) this.clearInlineAuthorization(peer.name);
+            if (peer.transport === 'http' && peer.url === spec.url && peer.configurationOrigin !== 'plugin')
+              await this.clearInlineAuthorization(peer.name);
           this.loggedOut.add(spec.url);
           this.oauthRequired.add(spec.url);
           this.options.onChange?.();
@@ -714,7 +814,7 @@ export class McpManager {
           else await this.auth.setBearer(spec.url, bearer);
           this.loggedOut.delete(spec.url);
           ensureCurrent();
-          this.clearInlineAuthorization(name);
+          if (spec.configurationOrigin !== 'plugin') await this.clearInlineAuthorization(name);
           this.options.onChange?.();
           await this.connect(signal);
           await this.hub.setEnabled(name, spec.enabled !== false, signal);

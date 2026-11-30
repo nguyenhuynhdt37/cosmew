@@ -169,3 +169,5 @@ See [ADR 0097](../adr/0097-worktree-review-handoff.md).
 ## MCP manager (contract 1.54, ADR0102)
 
 Human CLI/TUI management uses SDK host ports; no model install/login tool is registered. File settings mutation is user-scoped, locked and compare-and-swap. Model tools continue through ToolDispatcher. Exposed MCP registrations include an opaque connection identity generation in handler/approval keys, invalidating stale routes when the same display name/schema points to a new endpoint. Login/logout/credentials and configuration changes revoke session grants and pending approvals. Tool annotations never grant permission; plan/read-only still deny MCP calls.
+
+Contract 1.79 adds user-scoped MCP import and vault-backed env/header values. The host resolves references before opening stdio or HTTP and registers their values with the redactor. Import discovery and preview do not start a transport. [ADR 0139](../adr/0139-mcp-easy-setup-import-and-secure-env.md)

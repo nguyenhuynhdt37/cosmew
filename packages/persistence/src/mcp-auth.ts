@@ -24,6 +24,37 @@ export class FileMcpAuthStore {
   ) {
     this.root = resolve(directory);
   }
+  private serverValueKey(server: string, field: 'env' | 'headers', key: string, id: string) {
+    const hash = createHash('sha256')
+      .update(JSON.stringify(['cosmew-mcp-server-value-v1', this.root, server, field, key, id]))
+      .digest('hex');
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  }
+
+  async readServerValue(server: string, field: 'env' | 'headers', key: string, id: string) {
+    const encoded = await this.vault.get({kind: 'keyring', key: this.serverValueKey(server, field, key, id)});
+    if (!encoded || !/^[01][A-Za-z0-9_-]+$/.test(encoded)) return undefined;
+    return {value: Buffer.from(encoded.slice(1), 'base64url').toString('utf8'), expand: encoded[0] === '1'};
+  }
+
+  async writeServerValue(server: string, field: 'env' | 'headers', key: string, value: string, expand: boolean) {
+    const id = randomUUID();
+    const encoded = (expand ? '1' : '0') + Buffer.from(value).toString('base64url');
+    if (encoded.length > 8192) throw new FutrynError('INVALID_INPUT');
+    const vaultKey = this.serverValueKey(server, field, key, id);
+    try {
+      await this.vault.set(vaultKey, encoded);
+    } catch (error) {
+      await this.vault.delete({kind: 'keyring', key: vaultKey}).catch(() => undefined);
+      throw error;
+    }
+    return id;
+  }
+
+  async deleteServerValue(server: string, field: 'env' | 'headers', key: string, id: string) {
+    await this.vault.delete({kind: 'keyring', key: this.serverValueKey(server, field, key, id)});
+  }
+
   private paths(endpoint: string) {
     const url = new URL(endpoint);
     if (url.username || url.password || url.hash) throw new FutrynError('INVALID_INPUT');

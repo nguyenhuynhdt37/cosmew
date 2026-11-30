@@ -25,26 +25,7 @@ export function serverRow(server: McpManagedServer): string {
   return `${status.icon} ${server.name}   ${detail}`;
 }
 
-export function suggestedServerName(endpoint: string, existing: readonly string[]): string {
-  let base: string;
-  try {
-    base = new URL(endpoint).hostname;
-  } catch {
-    base = 'mcp-server';
-  }
-  base =
-    base
-      .replace(/[^a-zA-Z0-9_-]/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 32) || 'mcp-server';
-  let name = base;
-  let suffix = 2;
-  while (existing.includes(name)) {
-    const ending = `-${suffix++}`;
-    name = base.slice(0, 32 - ending.length) + ending;
-  }
-  return name;
-}
+export {suggestedServerName} from '@cosmew/sdk';
 
 export function remoteUrlError(value: string): string | undefined {
   try {
