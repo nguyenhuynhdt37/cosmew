@@ -1,0 +1,481 @@
+import {realpathSync, statSync} from 'node:fs';
+import {isAbsolute} from 'node:path';
+import type {Readable, Writable} from 'node:stream';
+import {FutrynError, type PermissionPromptRequest, type PermissionResolutionScope} from '@cosmew/contracts';
+import {parseSlashCommand, SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
+import {version} from '../../package.json';
+import {verifyHeadlessSelection} from '../bootstrap/headless';
+import type {Application} from '../bootstrap/startup';
+import {promptContent} from './prompt';
+import {AcpConnection, invalidParams, object, RpcError} from './rpc';
+import {chunks, planUpdate, textBlock, textContent, TurnUpdates} from './updates';
+
+const MODES = [
+  {id: 'default', name: 'Default', description: 'Ask before file edits and commands when required by policy'},
+  {id: 'acceptEdits', name: 'Accept edits', description: 'Allow ordinary edits in trusted working directories'},
+  {id: 'plan', name: 'Plan', description: 'Read-only mode for investigation and planning'},
+] as const;
+const METHODS = new Set([
+  'authenticate',
+  'session/new',
+  'session/load',
+  'session/prompt',
+  'session/set_mode',
+  'session/cancel',
+]);
+const AVAILABLE_COMMANDS = SLASH_COMMANDS.filter(
+  command => command.command === '/help' || command.command === '/compact',
+).map(command => ({
+  name: command.command.slice(1),
+  description: command.command === '/help' ? 'Show commands available in this editor session' : command.description,
+  ...(command.arguments ? {input: {hint: 'What to preserve'}} : {}),
+}));
+
+type Turn = {
+  controller: AbortController;
+  updates: TurnUpdates;
+  approvals: Set<Promise<void>>;
+};
+
+type Session = {
+  id: string;
+  client: FutrynClient;
+  consent?: Promise<void>;
+  consentController?: AbortController;
+  permissions: AbortController;
+  stopObserving?: () => void;
+  turn?: Turn;
+};
+
+const option = (kind: 'allow_once' | 'allow_always' | 'reject_once', name: string) => ({optionId: kind, kind, name});
+const REJECT = option('reject_once', 'Deny');
+const unknownSession = () => new RpcError(-32002, 'Unknown ACP session');
+
+function workspacePath(cwd: unknown): string {
+  if (typeof cwd !== 'string' || !isAbsolute(cwd) || cwd.length > 4096) throw invalidParams('cwd must be absolute');
+  try {
+    const path = realpathSync.native(cwd);
+    if (path.length <= 4096 && statSync(path).isDirectory()) return path;
+  } catch {
+    // Report a fixed diagnostic without echoing the supplied path.
+  }
+  throw invalidParams('cwd must be an existing directory');
+}
+
+function launchMode(client: FutrynClient) {
+  if (client.permissionMode() === 'bypassPermissions') client.setPermissionMode('default');
+}
+
+function stopReason(error: unknown) {
+  if (!(error instanceof FutrynError)) return;
+  switch (error.code) {
+    case 'OUTPUT_LIMIT':
+    case 'CONTEXT_LIMIT':
+      return 'max_tokens';
+    case 'BUDGET':
+    case 'STALLED':
+      return 'max_turn_requests';
+    case 'CANCELLED':
+      return 'cancelled';
+  }
+}
+
+function completedReason(finishReason: string, budgetStop: string | undefined) {
+  if (
+    ['length', 'max_tokens', 'max_output_tokens'].includes(finishReason) ||
+    budgetStop === 'budget_tokens' ||
+    budgetStop === 'context_window'
+  )
+    return 'max_tokens';
+  if (
+    budgetStop &&
+    ['budget_steps', 'budget_tool_calls', 'budget_time', 'budget_cost', 'safety_limit'].includes(budgetStop)
+  )
+    return 'max_turn_requests';
+  if (['content_filter', 'refusal', 'safety', 'blocked'].includes(finishReason)) return 'refusal';
+  return 'end_turn';
+}
+
+export function serveAcp(app: Application, input: Readable, output: Writable, signal?: AbortSignal): Promise<void> {
+  const rpc = new AcpConnection(input, output, value => app.redactor.text(value));
+  const sessions = new Map<string, Session>();
+  const loading = new Set<string>();
+  const permissionTasks = new Set<Promise<void>>();
+  let initialized = false;
+  let clientNotices = false;
+
+  const send = (sessionId: string, update: object) => rpc.notify('session/update', {sessionId, update});
+  const notice = (sessionId: string, title: string, description: string) => {
+    if (clientNotices) send(sessionId, {sessionUpdate: 'notice', title, description, severity: 'warning'});
+    else send(sessionId, {sessionUpdate: 'agent_message_chunk', content: textBlock(title + '\n\n' + description)});
+  };
+  const modeState = (client: FutrynClient) => ({currentModeId: client.permissionMode(), availableModes: MODES});
+
+  async function selectedOption(
+    sessionId: string,
+    toolCall: {toolCallId: string} & Record<string, unknown>,
+    options: ReturnType<typeof option>[],
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const result = await rpc.request('session/request_permission', {sessionId, toolCall, options}, signal);
+    const outcome = object(object(result)?.outcome);
+    if (signal.aborted || outcome?.outcome !== 'selected') return;
+    return options.find(option => option.optionId === outcome.optionId)?.optionId;
+  }
+
+  async function workspaceConsent(session: Session, signal: AbortSignal): Promise<void> {
+    const {id, client} = session;
+    const cwd = client.workspace();
+    const toolCall = {
+      toolCallId: crypto.randomUUID(),
+      title: `Allow Cosmew to work in ${cwd}?`,
+      kind: 'other',
+      status: 'pending',
+      content: [
+        textContent(
+          'Allowing remembers folder consent. Individual tools follow Cosmew permissions. Denying keeps this session chat-only.',
+        ),
+      ],
+    };
+    send(id, {sessionUpdate: 'tool_call', ...toolCall});
+    const answer = await selectedOption(
+      id,
+      toolCall,
+      [option('allow_once', 'Allow and remember this folder'), REJECT],
+      signal,
+    );
+    let allowed = false;
+    if (answer === 'allow_once' && !signal.aborted) {
+      try {
+        if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
+        client.trustWorkspace();
+        allowed = true;
+      } catch {
+        notice(id, 'Workspace consent could not be saved', 'This session will continue in chat-only mode.');
+      }
+    }
+    send(id, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: toolCall.toolCallId,
+      status: allowed ? 'completed' : 'failed',
+    });
+  }
+
+  async function toolPermission(session: Session, request: PermissionPromptRequest, turnSignal?: AbortSignal) {
+    const {client, id} = session;
+    const expires = AbortSignal.timeout(Math.max(1, Date.parse(request.expiresAt) - Date.now()));
+    const signal = AbortSignal.any([
+      rpc.signal,
+      session.permissions.signal,
+      expires,
+      ...(turnSignal ? [turnSignal] : []),
+    ]);
+    if (signal.aborted || request.capability === 'settings.trust') {
+      client.dismissPermissionDialog(request.approvalId);
+      return;
+    }
+    const options = [
+      ...(request.decisions.includes('once') ? [option('allow_once', 'Allow once')] : []),
+      ...(request.decisions.includes('session') ? [option('allow_always', 'Allow for this Cosmew session')] : []),
+      REJECT,
+    ];
+    const review = request.review;
+    const details = [
+      request.reason.split(' "Always" saves ', 1)[0],
+      review?.target && `Target: ${review.target}`,
+      request.commandSandbox && `Command sandbox: ${request.commandSandbox}`,
+      review?.outsideWorkspace && 'Target is outside the working directories.',
+      review?.cwd && `Working directory: ${review.cwd}`,
+      review?.arguments && `Arguments: ${review.arguments}`,
+      review?.justification && `Justification: ${review.justification}`,
+      request.subagent && `Subagent: ${request.subagent.agentType} (${request.subagent.description})`,
+      request.diffPreview,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const kind = {
+      'fs.read': 'read',
+      'fs.write': 'edit',
+      'agent.state.write': 'edit',
+      'process.execute': 'execute',
+      'network.connect': 'fetch',
+      'network.search': 'fetch',
+      'settings.read': 'read',
+    } as const;
+    const toolCall = {
+      toolCallId: crypto.randomUUID(),
+      title: `${request.commandSandbox === 'escape' ? 'NO SANDBOX · ' : ''}${request.action} → ${request.target}`,
+      status: 'pending',
+      kind: Object.hasOwn(kind, request.capability) ? kind[request.capability as keyof typeof kind] : 'other',
+      content: [textContent(details)],
+    };
+    send(id, {sessionUpdate: 'tool_call', ...toolCall});
+    let allowed = false;
+    try {
+      const answer = await selectedOption(id, toolCall, options, signal);
+      const decision: PermissionResolutionScope =
+        answer === 'allow_once' ? 'once' : answer === 'allow_always' ? 'session' : 'deny';
+      client.resolvePermission(request.approvalId, request.scopeHash, signal.aborted ? 'deny' : decision);
+      allowed = !signal.aborted && decision !== 'deny';
+    } catch {
+      // Expired, rejected or revoked requests cannot authorize a tool.
+      try {
+        client.dismissPermissionDialog(request.approvalId);
+      } catch {}
+    } finally {
+      send(id, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: toolCall.toolCallId,
+        status: allowed ? 'completed' : 'failed',
+      });
+    }
+  }
+
+  async function open(params: Record<string, unknown>, afterReply: (callback: () => void) => void, load: boolean) {
+    const cwd = workspacePath(params.cwd);
+    const {mcpServers, additionalDirectories} = params;
+    if (!Array.isArray(mcpServers)) throw invalidParams('Expected mcpServers array');
+    if (
+      additionalDirectories !== undefined &&
+      (!Array.isArray(additionalDirectories) ||
+        additionalDirectories.some(dir => typeof dir !== 'string' || !isAbsolute(dir)))
+    )
+      throw invalidParams('additionalDirectories must contain absolute paths');
+
+    const existingId = load ? params.sessionId : undefined;
+    if (load && (typeof existingId !== 'string' || !existingId)) throw invalidParams('Expected sessionId');
+    const resumeId = typeof existingId === 'string' ? existingId : undefined;
+    if (resumeId && loading.has(resumeId)) throw invalidParams('Session is already loading');
+    if (resumeId) loading.add(resumeId);
+    let session: Session | undefined;
+    const existing = resumeId ? sessions.get(resumeId) : undefined;
+    try {
+      if (existing && (existing.client.workspace() !== cwd || existing.turn))
+        throw existing.turn ? invalidParams('Session has an active turn') : unknownSession();
+      const client: FutrynClient =
+        existing?.client ??
+        app.createFutrynClient(
+          cwd,
+          {},
+          {
+            deferWorkspaceDiscovery: true,
+            migrateLegacyRules: 'overlay',
+            waitForMcp: async () => {
+              try {
+                await app.connectMcp(rpc.signal);
+              } catch {
+                if (session)
+                  notice(session.id, 'Cosmew MCP startup failed', 'Check the user MCP configuration with cosmew mcp.');
+              }
+            },
+          },
+        );
+      client.setSettingsTrustPrompts(false);
+      client.setUserInputAvailable(false);
+      client.setPromptsAvailable(true);
+      launchMode(client);
+      if (!existing && resumeId) {
+        try {
+          client.resumeSession(resumeId);
+        } catch {
+          throw unknownSession();
+        }
+      }
+      const verification = await verifyHeadlessSelection(client, rpc.signal);
+      if (rpc.signal.aborted) throw new RpcError(-32603, 'ACP connection closed');
+      if (verification) {
+        if (verification.error.code === 'AUTH')
+          throw new RpcError(-32000, 'Run cosmew and /login first, then select an active model.');
+        throw new RpcError(-32603, new FutrynError(verification.error.code).message);
+      }
+      if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
+      const id = resumeId ?? client.createSession().id;
+      launchMode(client); // Session creation resets the SDK mode to its settings default.
+      session = existing ?? {id, client, permissions: new AbortController()};
+      sessions.set(id, session);
+      if (load) {
+        for (const message of client.activeSession()?.messages ?? []) {
+          if (message.role === 'tool') continue;
+          const kind = message.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk';
+          for (const update of chunks(kind, app.redactor.text(message.content), crypto.randomUUID())) {
+            if (rpc.signal.aborted) throw new RpcError(-32603, 'ACP connection closed');
+            send(id, update);
+            await rpc.drain();
+          }
+        }
+      }
+      const opened = session;
+      afterReply(() => {
+        if (!existing) {
+          opened.stopObserving = client.onInteractionEvent(event => {
+            if (event.type !== 'permission.requested') return;
+            const turn = opened.turn;
+            turn?.updates.flush();
+            const task = toolPermission(opened, event.request, turn?.controller.signal)
+              .catch(() => {
+                try {
+                  client.dismissPermissionDialog(event.request.approvalId);
+                } catch {}
+              })
+              .finally(() => {
+                permissionTasks.delete(task);
+                turn?.approvals.delete(task);
+              });
+            permissionTasks.add(task);
+            turn?.approvals.add(task);
+          });
+          if (client.workspaceTrusted()) client.setToolsEnabled(true);
+          else {
+            const controller = new AbortController();
+            opened.consentController = controller;
+            const consentSignal = AbortSignal.any([controller.signal, rpc.signal, AbortSignal.timeout(120_000)]);
+            opened.consent = workspaceConsent(opened, consentSignal).finally(() => {
+              opened.consent = undefined;
+              opened.consentController = undefined;
+            });
+          }
+        }
+        if (mcpServers.length)
+          notice(
+            id,
+            'Editor MCP servers ignored',
+            'Cosmew uses user-configured MCP servers. Add servers with /mcp or cosmew mcp import.',
+          );
+        if (Array.isArray(additionalDirectories) && additionalDirectories.length)
+          notice(
+            id,
+            'Editor additional directories ignored',
+            'Cosmew uses additional directories from trusted permission settings.',
+          );
+        if (client.permissionSettings().pendingTrust.length)
+          notice(
+            id,
+            'Repository settings need approval',
+            'Loosening settings require approval of the exact file in the Cosmew TUI.',
+          );
+        send(id, {sessionUpdate: 'available_commands_update', availableCommands: AVAILABLE_COMMANDS});
+      });
+      return {...(load ? {} : {sessionId: id}), modes: modeState(client)};
+    } finally {
+      if (resumeId) loading.delete(resumeId);
+    }
+  }
+
+  async function prompt(session: Session, value: unknown) {
+    if (session.turn) throw invalidParams('Session already has an active prompt');
+    const {text, images, plainText} = promptContent(value);
+    const {client, id} = session;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, rpc.signal]);
+    const updates = new TurnUpdates(client.workspace(), update => send(id, update));
+    const approvals = new Set<Promise<void>>();
+    session.turn = {controller, updates, approvals};
+    const offPlan = client.onReactiveEvent(event => {
+      if (event.kind === 'plan.updated') {
+        updates.flush();
+        send(id, planUpdate(client.plan()));
+      }
+    });
+    const attached: string[] = [];
+    try {
+      await session.consent;
+      if (signal.aborted) return {stopReason: 'cancelled'};
+      const command = plainText ? parseSlashCommand(text) : undefined;
+      if (command?.definition?.command === '/help' || command?.definition?.command === '/compact') {
+        if (command.error) throw invalidParams(command.error);
+        const message =
+          command.definition.command === '/help'
+            ? AVAILABLE_COMMANDS.map(entry => `/${entry.name} — ${entry.description}`).join('\n')
+            : (await client.compact(command.args, {signal})).compacted
+              ? 'Context compacted.'
+              : 'No older context to compact.';
+        if (signal.aborted) return {stopReason: 'cancelled'};
+        send(id, {sessionUpdate: 'agent_message_chunk', content: textBlock(message)});
+        return {stopReason: 'end_turn'};
+      }
+      for (const image of images) attached.push((await client.attachImage(image)).id);
+      if (signal.aborted) return {stopReason: 'cancelled'};
+      let finishReason = '';
+      for await (const event of client.sendMessage(text, {signal})) {
+        updates.event(event);
+        if (event.type === 'completed') finishReason = event.finishReason;
+      }
+      if (signal.aborted) return {stopReason: 'cancelled'};
+      return {stopReason: completedReason(finishReason, client.getSession(id)?.turns?.at(-1)?.stopReason)};
+    } catch (error) {
+      const reason = signal.aborted ? 'cancelled' : stopReason(error);
+      if (reason) return {stopReason: reason};
+      if (error instanceof FutrynError) {
+        if (error.code === 'INVALID_INPUT') throw invalidParams();
+        throw new RpcError(-32603, new FutrynError(error.code).message);
+      }
+      throw error;
+    } finally {
+      controller.abort();
+      offPlan();
+      for (const id of attached) client.removeImageAttachment(id);
+      await Promise.allSettled(approvals);
+      updates.finish();
+      session.turn = undefined;
+    }
+  }
+
+  return rpc
+    .run((method, params, afterReply) => {
+      const args = object(params ?? {});
+      if (method === 'session/cancel') {
+        const session = typeof args?.sessionId === 'string' ? sessions.get(args.sessionId) : undefined;
+        if (session) {
+          session.consentController?.abort();
+          session.turn?.controller.abort();
+          session.permissions.abort();
+          session.permissions = new AbortController();
+        }
+        return {};
+      }
+      if (method === 'initialize') {
+        if (!Number.isInteger(args?.protocolVersion) || Number(args?.protocolVersion) < 1)
+          throw invalidParams('Expected positive integer protocolVersion');
+        initialized = true;
+        clientNotices = object(object(object(args?.clientCapabilities)?.session)?.notices) !== undefined;
+        return {
+          protocolVersion: 1,
+          agentInfo: {name: 'cosmew', version},
+          authMethods: [],
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: {image: true, audio: false, embeddedContext: true},
+            mcpCapabilities: {http: false, sse: false},
+          },
+        };
+      }
+      if (!METHODS.has(method)) throw new RpcError(-32601, 'Method not found');
+      if (!initialized) throw new RpcError(-32600, 'Initialize ACP first');
+      if (!args) throw invalidParams();
+      if (method === 'authenticate') return {};
+      if (method === 'session/new' || method === 'session/load')
+        return open(args, afterReply, method === 'session/load');
+      if (typeof args.sessionId !== 'string') throw invalidParams('Expected sessionId');
+      const session = sessions.get(args.sessionId);
+      if (!session) throw unknownSession();
+      if (loading.has(session.id)) throw invalidParams('Session is already loading');
+      if (method === 'session/prompt') return prompt(session, args.prompt);
+      const mode = MODES.find(mode => mode.id === args.modeId);
+      if (!mode) throw invalidParams('Unsupported Cosmew permission mode');
+      const previousModeId = session.client.permissionMode();
+      const currentModeId = session.client.setPermissionMode(mode.id);
+      if (currentModeId !== previousModeId) {
+        session.permissions.abort();
+        session.permissions = new AbortController();
+      }
+      send(session.id, {sessionUpdate: 'current_mode_update', currentModeId});
+      return {};
+    }, signal)
+    .finally(async () => {
+      for (const session of sessions.values()) {
+        session.stopObserving?.();
+        session.client.setToolsEnabled(false);
+      }
+      await Promise.allSettled([...permissionTasks, ...[...sessions.values()].map(session => session.consent)]);
+    });
+}

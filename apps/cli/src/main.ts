@@ -69,6 +69,7 @@ ${PLUGIN_HELP.trimEnd()}
     [--allowedTools <rules>] [--disallowedTools <rules>]
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
+  cosmew acp                     Serve the Agent Client Protocol over stdio
   cosmew exec <prompt|-> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
     [--output-last-message|-o <file>] [--account <id>] [--model <id>]
@@ -880,6 +881,11 @@ async function main() {
   }
   if (process.argv[2] === 'plugin') {
     await pluginCli(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === 'acp') {
+    const {acpCli} = await import('./acp/cli');
+    process.exitCode = await acpCli(process.argv.slice(3));
     return;
   }
   if (process.argv[2] === 'exec') {

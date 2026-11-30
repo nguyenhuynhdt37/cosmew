@@ -54,8 +54,8 @@ export interface FilePermissionSettingsOptions {
   stateDirectory: string;
   store: SettingsStore;
   home?: string;
-  /** Startup notice inspection must not migrate workspace rules. */
-  migrateLegacyRules?: boolean;
+  /** ACP keeps legacy rules as a trusted overlay. Startup notice inspection skips them entirely. */
+  migrateLegacyRules?: boolean | 'overlay';
   /** `--allowedTools` / `--disallowedTools` of this launch: a trusted, unstored overlay. */
   launch?: {allow?: readonly string[]; ask?: readonly string[]; deny?: readonly string[]};
 }
@@ -431,6 +431,11 @@ export class FilePermissionSettings implements PermissionSettingsPort {
           notes.push(`dropped legacy allow rule ${rule.slice(0, 80)} (no equivalent: it always asks now)`);
         } else converted[effect].push(match[3] === undefined ? 'Bash' : `Bash(${match[3]})`);
       }
+    }
+    if (this.options.migrateLegacyRules === 'overlay') {
+      this.legacyOverlay = converted;
+      this.migration = notes;
+      return;
     }
     try {
       this.mutate('local', raw => {

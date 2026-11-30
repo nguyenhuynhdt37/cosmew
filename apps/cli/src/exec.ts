@@ -1,13 +1,7 @@
 import {closeSync, constants, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {
-  BYPASS_PERMISSIONS_WARNING,
-  CONTRACT_VERSION,
-  FutrynError,
-  ProviderBillingError,
-  type HeadlessEvent,
-} from '@cosmew/contracts';
+import {BYPASS_PERMISSIONS_WARNING, CONTRACT_VERSION, FutrynError, type HeadlessEvent} from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {
   PERMISSION_CLI_OPTIONS,
@@ -16,8 +10,11 @@ import {
   type Application,
   type LaunchPermissionFlags,
 } from './bootstrap/startup';
+import {redactJsonValue, verifyHeadlessSelection} from './bootstrap/headless';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {ChatInput} from './input';
+
+export {redactJsonValue} from './bootstrap/headless';
 
 type WithoutEnvelope<T> = T extends unknown ? Omit<T, 'seq' | 'contractVersion'> : never;
 
@@ -211,24 +208,6 @@ export async function execCli(args: string[]): Promise<number> {
   }
 }
 
-/**
- * Normalize JSON-serializable values (invoking `toJSON()` and stripping non-JSON fields)
- * before redacting every key and leaf string so escaped quotes or backslashes cannot corrupt JSON.
- */
-export function redactJsonValue(value: unknown, redact: (text: string) => string): unknown {
-  const serialized = JSON.stringify(value);
-  if (serialized === undefined) return undefined;
-  const walk = (node: unknown): unknown => {
-    if (typeof node === 'string') return redact(node);
-    if (Array.isArray(node)) return node.map(walk);
-    if (node && typeof node === 'object') {
-      return Object.fromEntries(Object.entries(node).map(([key, entry]) => [redact(key), walk(entry)]));
-    }
-    return node;
-  };
-  return walk(JSON.parse(serialized));
-}
-
 /** Runs the SDK agent loop; filesystem/process/network tools remain owned by ToolDispatcher. */
 export async function runExec(
   app: Application,
@@ -314,40 +293,10 @@ export async function runExec(
       return 64;
     }
   }
-  const status = client.status();
-  if (!status.activeAccount || status.activeAccount.status === 'logged-out' || !status.selection) {
-    failed(new FutrynError('AUTH'));
-    return 2;
-  }
-  const verification = await client.verifyAccount(signal);
-  if (signal?.aborted) {
-    failed(new FutrynError('CANCELLED'));
-    return 1;
-  }
-  if (!verification.ok) {
-    if (verification.reason === 'billing') {
-      failed(new ProviderBillingError(verification.providerHint));
-      return 3;
-    }
-    const codes = {auth: 'AUTH', 'no-account': 'AUTH', network: 'TRANSPORT', model: 'NOT_FOUND'} as const;
-    failed(new FutrynError(codes[verification.reason]));
-    return verification.reason === 'no-account' || verification.reason === 'model' ? 2 : 1;
-  }
-  const metadata = client.refreshModelMetadata({effortOnly: true});
-  if (metadata) {
-    let cancel: () => void = () => {};
-    try {
-      await Promise.race([
-        metadata,
-        new Promise<void>(resolve => {
-          cancel = resolve;
-          signal?.addEventListener('abort', cancel, {once: true});
-          if (signal?.aborted) resolve();
-        }),
-      ]);
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-    }
+  const verified = await verifyHeadlessSelection(client, signal);
+  if (verified) {
+    failed(verified.error);
+    return verified.exitCode;
   }
   client.setToolsEnabled(true);
   client.setUserInputAvailable(false);
