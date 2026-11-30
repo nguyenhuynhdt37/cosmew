@@ -13,12 +13,13 @@ export const globInput = z.strictObject({
 
 export const globDescriptor = {
   name: 'glob',
-  description: 'Find workspace files by glob (default "**/*"), newest first; skips .git/.gitignore, max 100.',
+  description:
+    'Glob files (**/* by default), newest first. Skips .git and ignored paths; max 100. Path defaults to "."; external prompts.',
   inputSchema: {
     type: 'object',
     properties: {
       pattern: {type: 'string'},
-      path: {type: 'string', description: 'Dir (default "."; external prompts).'},
+      path: {type: 'string'},
     },
     additionalProperties: false,
   },
@@ -47,14 +48,14 @@ export const grepInput = z.strictObject({
 export const grepDescriptor = {
   name: 'grep',
   description:
-    'Ripgrep Rust-regex search; respects .gitignore, skips binary/secret/protected files. output_mode: content (default, path:line:text)|files_with_matches|count; context/before/after; head_limit (default 100)/offset.',
+    'Ripgrep Rust regex. Honors .gitignore; skips binary, secret and protected files. Defaults: path ".", content as path:line:text, head_limit 100. type uses rg file types.',
   inputSchema: {
     type: 'object',
     properties: {
       pattern: {type: 'string'},
-      path: {type: 'string', description: 'Dir/file (default ".").'},
-      glob: {type: 'string', description: 'File glob.'},
-      type: {type: 'string', description: 'rg file type.'},
+      path: {type: 'string'},
+      glob: {type: 'string'},
+      type: {type: 'string'},
       ignoreCase: {type: 'boolean'},
       output_mode: {type: 'string', enum: ['content', 'files_with_matches', 'count']},
       context: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext},

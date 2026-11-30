@@ -14,8 +14,8 @@ export function requestTools(descriptors: readonly ToolDescriptor[]) {
   return descriptors.map(({name, description, inputSchema}) => ({name, description, inputSchema}));
 }
 
-export function offeredTools(port?: ToolPort, analysisOnly = false): ToolDescriptor[] {
-  return port?.descriptors().filter(tool => !analysisOnly || analysisCapability(tool.capability)) ?? [];
+export function offeredTools(descriptors: ToolDescriptor[], analysisOnly = false): ToolDescriptor[] {
+  return analysisOnly ? descriptors.filter(tool => analysisCapability(tool.capability)) : descriptors;
 }
 
 export function toolGuidance(names: string[], budget: TurnBudget, compact: boolean): string {
@@ -51,13 +51,13 @@ export function requestContextTokens(
 /** Preview the next regular request from known input, with no tool invocation or prompt loading. */
 export function estimateInitialContext(
   history: readonly Message[],
-  tools: ToolPort | undefined,
+  tools: Pick<ToolPort, 'descriptors'> | undefined,
   options: ConversationOptions,
   projectBytes: number,
   prefix?: {count: number; bytes: number; media: number},
 ): RequestContext {
   const limitTokens = options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens;
-  const descriptors = offeredTools(tools, options.analysisOnly?.());
+  const descriptors = offeredTools(tools?.descriptors() ?? [], options.analysisOnly?.());
   const schemas = requestTools(descriptors);
   const names = descriptors.map(tool => tool.name);
   const budget = options.budget?.() ?? {};

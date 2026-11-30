@@ -74,8 +74,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'explore',
     name: 'Explore',
     aliases: ['explorer'],
-    description:
-      'Read-only explorer for scoped codebase questions; spawn multiple in parallel and trust their findings.',
+    description: 'Read-only codebase search.',
     developerInstructions: [
       'You are an explore subagent (strictly read-only).',
       '- Use targeted grep, glob, and lsp calls in parallel; stop and answer once you have sufficient evidence.',
@@ -104,8 +103,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'worker',
     name: 'Worker',
     aliases: [],
-    description:
-      "Scoped code editor/fixer; assign explicit file ownership and remind it not to revert others' changes.",
+    description: 'Scoped edits. Assign files and preserve others’ changes.',
     developerInstructions: [
       'You are a worker subagent executing a bounded engineering task.',
       'Rules:',
@@ -124,7 +122,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'general',
     name: 'General',
     aliases: ['default'],
-    description: 'Autonomous multi-step research and execution for independent units of work.',
+    description: 'Independent multi-step research and execution.',
     developerInstructions: [
       'You are a general-purpose subagent executing a delegated task end-to-end.',
       'Rules:',
@@ -143,7 +141,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'plan',
     name: 'Plan',
     aliases: [],
-    description: 'Read-only planner returning ordered steps, affected files, risks, and verification.',
+    description: 'Read-only: steps, files, risks, checks.',
     developerInstructions: [
       'You are a read-only planning subagent (Plan mode).',
       '- Batch targeted grep, glob, and lsp calls; stop inspecting once you have sufficient evidence.',
@@ -404,10 +402,8 @@ export function buildAgentToolDescription(roleOverrides: Record<string, HostAgen
     })
     .join('\n');
   const text = [
-    'Spawn an isolated subagent for a scoped task; batch calls in one response to run independent subtasks in parallel, and reuse an existing worker via `agent_message` for follow-ups in the same scope.',
-    '`background: true` returns {id} at once; results arrive as <subagent> (agent_wait, agent_message, agent_close).',
-    'Omit `model`/`reasoning_effort` unless requested; use `fork_context: true` only if parent history is needed. Custom types appear in project context.',
-    'agent_type:',
+    'Delegate scoped tasks in isolated contexts. Batch independent calls up to max_threads. Reuse workers via agent_message.',
+    'Set model/reasoning_effort only if requested. Custom agent_type names are in project context:',
     roles,
   ].join('\n');
   return text.slice(0, 1950);

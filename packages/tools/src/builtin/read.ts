@@ -29,12 +29,12 @@ export const readInput = z.strictObject({
 export const readDescriptor = {
   name: 'read',
   description:
-    'Read file/dir. Text: numbered lines (max 2000 lines/50 KiB; negative offset = last N lines). Dir: entries (dirs "/"). PNG/JPEG/GIF/WebP & PDF <=20 MiB attach; .ipynb renders cells/outputs.',
+    'Read file/dir (external paths prompt). Text: numbered lines, max 50 KiB; offset 1-based, -N returns last N lines. Dirs end in /. PNG/JPEG/GIF/WebP/PDF attach up to 20 MiB; .ipynb shows cells/outputs.',
   inputSchema: {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Workspace or external path (prompts).'},
-      offset: {type: 'integer', description: '1-based; negative = tail.'},
+      path: {type: 'string'},
+      offset: {type: 'integer'},
       limit: {type: 'integer', minimum: 1, maximum: LIMITS.readLines},
     },
     required: ['path'],

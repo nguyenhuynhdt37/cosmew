@@ -50,6 +50,56 @@ function createStore() {
   return {dir, db, store: new SqliteConversations(db)};
 }
 
+test('regular tool schemas stay byte-identical across rounds and turns of the same model session', async () => {
+  const {store} = createStore();
+  const seen: string[] = [];
+  const read: ToolDescriptor = {
+    name: 'read',
+    description: 'Read file',
+    capability: 'fs.read',
+    inputSchema: {type: 'object', properties: {path: {type: 'string'}}},
+  };
+  const tools: ToolPort = {
+    descriptors: () => [
+      read,
+      ...(seen.length
+        ? [{name: 'lsp', description: 'Inspect code', capability: 'code.intel' as const, inputSchema: {}}]
+        : []),
+    ],
+    invoke: async call => {
+      read.description = 'Changed discovery metadata';
+      return {callId: call.id, name: call.name, status: 'ok', content: 'export const x = 1;'};
+    },
+  };
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const round = seen.push(JSON.stringify(request.tools));
+      if (round === 1) {
+        yield {type: 'toolCallComplete', call: {id: 'read-1', name: 'read', input: {path: 'app.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+      } else {
+        yield {type: 'textDelta', text: 'The value is 1.'};
+        yield {type: 'completed', finishReason: 'stop', usage};
+      }
+    },
+  };
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  for await (const _ of conv.send('Read app.ts')) {
+    /* drain */
+  }
+  for await (const _ of conv.send('What value did it export?')) {
+    /* drain */
+  }
+
+  expect(seen).toHaveLength(3);
+  expect(seen[0]).toContain('"name":"read"');
+  expect(seen[1]).toBe(seen[0]!);
+  expect(seen[2]).toBe(seen[0]!);
+});
+
 test('frozen recovery checkpoint keeps instructions and message prefix byte-identical across 3 rounds after interruption', async () => {
   const {store} = createStore();
   const seen: ModelRequest[] = [];

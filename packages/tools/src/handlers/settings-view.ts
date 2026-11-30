@@ -11,7 +11,7 @@ export function settingsViewHandler(read: (section: SettingsViewSection) => obje
       capability: 'agent.state',
       parallel: true,
       description:
-        'Read a safe summary of effective Cosmew settings. Use section "mcp" to check server names, local executables and connection state. Tell the user to use /mcp to manage servers or /mcp add to open setup. Does not read raw configuration or contact a server.',
+        'Read safe effective settings without raw config or server calls. mcp shows names, executables and status; direct users to /mcp to manage or /mcp add to set up.',
       inputSchema: {
         type: 'object',
         properties: {section: {type: 'string', enum: [...SETTINGS_VIEW_SECTIONS]}},

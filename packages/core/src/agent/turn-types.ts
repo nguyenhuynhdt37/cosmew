@@ -8,6 +8,7 @@ import type {
   ProjectContextPort,
   RequestContext,
   Selection,
+  ToolDescriptor,
   ToolPort,
   TurnBudget,
   SkillsPort,
@@ -121,6 +122,7 @@ export interface TurnHost {
   model: ModelPort;
   store: ConversationStore;
   tools?: ToolPort;
+  requestToolDescriptors(): ToolDescriptor[];
   projectContext?: ProjectContextPort;
   options: ConversationOptions;
   /** Called when the provider rejects the tool definitions themselves (ADR 0017). */

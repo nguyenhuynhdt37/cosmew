@@ -13,6 +13,7 @@ import {
   type ProjectContextPort,
   type Selection,
   type SteerOutcome,
+  type ToolDescriptor,
   type ToolPort,
   type Usage,
 } from '@cosmew/contracts';
@@ -27,6 +28,18 @@ export {SAFETY_LIMITS, estimateTokens, type ConversationOptions, type TurnLimits
 
 const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
 
+function liveToolOffer({name}: ToolDescriptor): boolean {
+  // MCP, skill discovery and interactive UI state retain their existing live availability.
+  return (
+    name.startsWith('mcp__') ||
+    name === 'tool_search' ||
+    name === 'mcp_resource' ||
+    name === 'skill' ||
+    name === 'request_user_input' ||
+    name === 'exit_plan_mode'
+  );
+}
+
 /**
  * Conversation runtime (Codex `Session`). Tools run only through the injected ToolPort; no provider
  * SDK enters core. `send` runs one turn at a time (see `TurnRun`); while it runs, `steer` queues user
@@ -40,6 +53,7 @@ export class Conversation {
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
+  private builtinToolOffers?: ToolDescriptor[];
   private previewHistory?: {
     source: readonly Message[];
     length: number;
@@ -89,11 +103,19 @@ export class Conversation {
     const queued = this.state.pendingInput.map(input => input.message);
     return estimateInitialContext(
       [...queued, ...(draft ? [draft] : [])],
-      this.tools,
+      {descriptors: () => this.requestToolDescriptors(false)},
       this.options,
       projectBytes,
       prefix,
     );
+  }
+
+  private requestToolDescriptors(capture: boolean): ToolDescriptor[] {
+    const live = this.tools?.descriptors() ?? [];
+    // A disabled workspace or a tools-unsupported model must still get no tools.
+    if (!live.length) return live;
+    if (capture) this.builtinToolOffers ??= structuredClone(live.filter(tool => !liveToolOffer(tool)));
+    return this.builtinToolOffers ? [...this.builtinToolOffers, ...live.filter(liveToolOffer)] : live;
   }
 
   /** Accepted instructions that no turn processed yet; the next `send` delivers them first. */
@@ -250,6 +272,7 @@ export class Conversation {
       model: this.model,
       store: this.store,
       tools: this.tools,
+      requestToolDescriptors: () => this.requestToolDescriptors(true),
       projectContext: this.projectContext,
       options: this.options,
       onToolsRejected: this.onToolsRejected,

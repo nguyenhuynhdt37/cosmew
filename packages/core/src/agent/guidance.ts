@@ -38,13 +38,17 @@ export function explorationGuidance(
       : []),
     ...(has('exec_command')
       ? [
-          'exec_command follows permissions and the configured sandbox (disabled by default; plan refuses commands). When enabled, it limits writes to the workspace and trusted additional directories, protects .git/Cosmew state, hides credentials (e.g. ~/.ssh), and proxies HTTP(S) to allowed domains (localhost direct). autoAllowBashIfSandboxed is false by default; when on, it skips prompts for sandboxed commands, while deny/ask rules still apply. dangerouslyDisableSandbox needs justification, always prompts, and fails if allowUnsandboxedCommands is false. Collect final exit status/output before claiming checks passed; if <task-notification> already delivered them, do not call write_stdin unless truncated output is needed. Nonzero exit is evidence, not a cue to retry blindly.',
+          'exec_command follows permissions and the configured sandbox (disabled by default; plan refuses commands). When enabled, it limits writes to the workspace and trusted additional directories, protects .git/Cosmew state, hides credentials (e.g. ~/.ssh), and proxies HTTP(S) to allowed domains (localhost direct). autoAllowBashIfSandboxed is false by default; when on, it skips prompts for sandboxed commands, while deny/ask rules still apply. dangerouslyDisableSandbox needs justification, always prompts, and fails if allowUnsandboxedCommands is false. Collect final exit status/output before claiming checks passed.' +
+            (has('write_stdin')
+              ? ' If <task-notification> already delivered them, do not call write_stdin unless truncated output is needed.'
+              : '') +
+            ' Nonzero exit is evidence, not a cue to retry blindly.',
         ]
       : []),
     ...(has('memory') ? [MEMORY_READ_GUIDANCE] : []),
     ...(has('update_plan')
       ? [
-          'Use update_plan only for 3+ step tasks (at most one in_progress); skip for 1–2 step tasks, and batch it with read/edit/exec calls in the same response instead of a standalone round.',
+          'Use update_plan only for 3+ step tasks (at most one in_progress), batching it with other calls in the same response.',
         ]
       : []),
     ...(has('request_user_input')
@@ -62,7 +66,10 @@ export function explorationGuidance(
       : []),
     ...(has('agent')
       ? [
-          "Use agent for bounded delegation: explore (parallel read-only lookups), worker (scoped edits; remind not to revert others' changes), general (multi-step), plan (read-only). Reuse an existing worker via agent_message for follow-ups in the same scope instead of spawning a new one.",
+          "Use agent for bounded delegation: explore (parallel read-only lookups), worker (scoped edits; remind not to revert others' changes), general (multi-step), plan (read-only)." +
+            (has('agent_message')
+              ? ' Reuse an existing worker via agent_message for follow-ups in the same scope instead of spawning a new one.'
+              : ''),
         ]
       : []),
     ...(has('tool_search')

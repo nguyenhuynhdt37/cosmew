@@ -36,6 +36,8 @@ test('wave 1 guidance describes only offered capabilities and actual configured 
   expect(full).not.toContain('in a read-only, network-less sandbox');
   expect(full).toContain('configured sandbox');
   expect(full).toContain('untrusted');
+  expect(full).not.toContain('write_stdin');
+  expect(explorationGuidance(['agent'])).not.toContain('agent_message');
 });
 
 test('repair guidance distinguishes correctable errors, denials, unknown mutations and optional sandboxing', () => {
@@ -66,6 +68,7 @@ test('guidance and agent tool description stay within prompt size budgets', () =
     'request_user_input',
     'tool_output',
     'agent',
+    'agent_message',
     'tool_search',
     'mcp_resource',
   ];

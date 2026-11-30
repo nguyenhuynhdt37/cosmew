@@ -1,14 +1,14 @@
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerPresets} from '@cosmew/models';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const fn of cleanups.splice(0).reverse()) fn();
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
 async function direct(toolsCapability: 'supported' | 'unsupported' | 'unknown') {
@@ -48,6 +48,75 @@ test('a model that cannot call tools gets no tool list and toolsEnabled false, e
   client.setToolsEnabled(true);
   expect(client.status()).toMatchObject({toolsEnabled: false, workspaceReadStatus: 'unavailable'});
   expect(client.availableTools()).toEqual([]);
+});
+
+test('model requests select edit tools by model ID while host command-file creation still uses apply_patch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-edit-tools-'));
+  const workspace = join(dir, 'workspace');
+  mkdirSync(workspace);
+  const seen: {model: string; tools: {function: {name: string}}[]; messages: {role: string; content: string}[]}[] = [];
+  const fetchFixture = (async (_input, init) => {
+    if (init?.body) {
+      const body = JSON.parse(String(init.body)) as (typeof seen)[number];
+      if (body.tools?.length) seen.push(body);
+    }
+    return new Response(
+      'data: {"id":"edit-tools","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      {headers: {'content-type': 'text/event-stream'}},
+    );
+  }) as typeof fetch;
+  const app = startup(join(dir, 'state'), {offline: true, vault: memoryVault(), fetch: fetchFixture});
+  cleanups.push(async () => {
+    await app.shutdownCommands();
+    app.db.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+  app.registry.add({
+    id: 'fixture',
+    name: 'Fixture',
+    protocol: 'chat',
+    baseURL: 'https://fixture.invalid/v1',
+    auth: 'none',
+    catalog: 'openai',
+    metadataVersion: 1,
+  });
+  const account = await app.accounts.add('fixture', 'Fixture', {kind: 'none'});
+  const client = app.createFutrynClient(workspace);
+  client.setToolsEnabled(true);
+  const cases = [
+    ['gpt-5.2', true],
+    ['openai/o3-mini', true],
+    ['codex-mini-latest', true],
+    ['gemini-2.5-pro', false],
+    ['deepseek/deepseek-chat', false],
+    ['bedrock/us.anthropic.claude-sonnet-4-5-v1:0', false],
+    ['example/opaque-model', true],
+    ['claude-sonnet-4-5', false],
+  ] as const;
+  for (const [id, patchOffered] of cases) {
+    client.addManualModel(id, account.id);
+    client.selectModel(id);
+    for await (const _ of client.sendMessage('Reply OK.')) {
+      /* drain */
+    }
+    const request = seen.at(-1)!;
+    expect(request.model).toBe(id);
+    const names = request.tools.map(tool => tool.function.name);
+    expect(names).toEqual(expect.arrayContaining(['edit', 'multiedit', 'write']));
+    expect(names.includes('apply_patch')).toBe(patchOffered);
+    expect(client.availableTools().includes('apply_patch')).toBe(patchOffered);
+    expect(request.messages.filter(m => m.role === 'system').some(m => m.content.includes('apply_patch'))).toBe(
+      patchOffered,
+    );
+  }
+
+  client.setPermissionMode('acceptEdits');
+  const content = 'Write a short changelog.\n';
+  expect(await client.createCommandFile('changelog.md', content)).toMatchObject({
+    name: 'apply_patch',
+    status: 'ok',
+  });
+  expect(readFileSync(join(workspace, 'changelog.md'), 'utf8')).toBe(content);
 });
 
 test('hooks report active support with empty default list and MCP exposes management capability flags', async () => {

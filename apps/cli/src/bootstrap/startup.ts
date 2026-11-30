@@ -517,14 +517,25 @@ export function startup(
     return accounts.get(selected);
   };
 
+  /** A compatible wire protocol does not identify the upstream model. Unknown aliases keep apply_patch. */
+  const offersApplyPatch = (modelId: string) => {
+    const name = modelId
+      .slice(modelId.lastIndexOf('/') + 1)
+      .replace(/^(?:(?:us|eu|apac|global)\.)?(?:anthropic|amazon|meta|mistral|deepseek|cohere)\./i, '');
+    return !/^(?:claude|gemini|gemma\d*|deepseek|qwen\d*|qwq|llama\d*|grok|mistral|mixtral|ministral|codestral|devstral|glm|kimi|moonshot|abab|minimax|nova|command-[ra]|nemotron|phi\d*)(?:[-.:]|$)/i.test(
+      name,
+    );
+  };
+
   /** Tools the model may see. Cosmew runs every one of them; a provider only answers API requests (ADR 0049). */
   const modelTools = (account: Account, modelId: string, wiring: ConversationWiring): ToolPort | undefined => {
     const {tools} = wiring;
     if (!tools) return undefined;
+    const withPatch = offersApplyPatch(modelId);
     return {
       descriptors: () => {
         if (cachedModel(account, modelId)?.capabilities.tools === 'unsupported') return [];
-        return tools.descriptors();
+        return tools.descriptors().filter(tool => withPatch || tool.name !== 'apply_patch');
       },
       invoke: (call, signal, onOutput, onEvent) => tools.invoke(call, signal, onOutput, onEvent),
     };
@@ -2121,12 +2132,15 @@ export function startup(
           }
           if (!Object.keys(overrides).length) delete byWorkspace[canonicalWorkspace];
         }),
-      availableTools: () =>
-        toolsEnabled() && discoveryReady
-          ? tools()
-              .descriptors()
-              .map(d => d.name)
-          : [],
+      availableTools: () => {
+        if (!toolsEnabled() || !discoveryReady) return [];
+        const selection = client?.status().selection;
+        return selection
+          ? (modelTools(accounts.get(selection.accountId), selection.modelId, wiring)
+              ?.descriptors()
+              .map(d => d.name) ?? [])
+          : [];
+      },
       ...(clientOptions.deferWorkspaceDiscovery || clientOptions.waitForMcp
         ? {
             prepareWorkspace: (signal?: AbortSignal, onUpdate?: () => void) => {

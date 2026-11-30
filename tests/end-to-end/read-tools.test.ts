@@ -76,13 +76,14 @@ test('model reads a workspace file through the tool loop; result returns to the 
     'multiedit',
     'write',
     'update_plan',
-    'request_user_input',
     'web_search',
     'web_fetch',
     'agent',
     'agent_message',
     'agent_wait',
     'agent_close',
+    // Live, UI-dependent tools follow the session's fixed built-in offer so the prefix stays cacheable.
+    'request_user_input',
   ]);
   // Resume: the stored turn keeps the tool call and result, and the transcript folds them into one card.
   const resumed = c.app.createFutrynClient(c.ws);

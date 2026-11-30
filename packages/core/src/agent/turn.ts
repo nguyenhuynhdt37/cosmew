@@ -586,20 +586,12 @@ export class TurnRun {
     let source = compose();
     let history = this.modelVisibleHistory(source);
 
-    const offered = this.stop ? [] : offeredTools(host.tools, host.options.analysisOnly?.());
-    const guidanceNames =
-      offered.length > 0
-        ? offered.map(d => d.name)
-        : this.steps.length || this.stop
-          ? (host.tools?.descriptors().map(d => d.name) ?? [])
-          : [];
+    const offered = this.stop ? [] : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
+    const guidanceNames = offered.map(d => d.name);
     const offeredSchemas = requestTools(offered);
     const additionalInstructions = host.options.additionalInstructions?.();
     const guidance = () =>
-      requestInstructions(
-        this.instructions(guidanceNames, offered.length > 0, taskMessage.length > 0),
-        additionalInstructions,
-      );
+      requestInstructions(this.instructions(guidanceNames, taskMessage.length > 0), additionalInstructions);
     let messageTokens = estimateTokens(history);
     const pruning = pruneOldToolOutputs(history);
     if (pruning.pruned.size > 0) {
@@ -721,7 +713,6 @@ export class TurnRun {
     const offerTools = tools.length > 0;
     const instructions = this.instructions(
       tools.map(t => t.name),
-      offerTools,
       taskMessage.length > 0,
     );
     this.tools.retainVisibleEvidence(history);
@@ -838,17 +829,11 @@ export class TurnRun {
   }
 
   /** Host guidance travels with the tools; once tools are withdrawn mid-turn the model is told why. */
-  private instructions(offeredNames: string[], offerTools: boolean, recovering: boolean): string {
-    const {host, budget, stop} = this;
-    const toolsUsed = this.steps.length > 0;
-    let names: string[] = [];
-    if (offerTools) names = offeredNames;
-    else if (toolsUsed || stop) names = host.tools?.descriptors().map(d => d.name) ?? [];
-    const guidance = toolGuidance(names, budget, this.compactGuidance);
-
-    let base: string | undefined;
-    if (offerTools) base = guidance;
-    else if (stop || toolsUsed) base = [guidance, budgetExhaustedNotice(stop)].filter(Boolean).join('\n');
+  private instructions(offeredNames: string[], recovering: boolean): string {
+    const {budget, stop} = this;
+    let base: string;
+    if (offeredNames.length) base = toolGuidance(offeredNames, budget, this.compactGuidance);
+    else if (stop || this.steps.length) base = budgetExhaustedNotice(stop);
     else
       base =
         'No project tools are available in this request. You can answer questions, but cannot inspect files, run commands, install MCP servers, or start background work. State this limitation for action requests; do not claim work is running or promise to continue after this response ends.';

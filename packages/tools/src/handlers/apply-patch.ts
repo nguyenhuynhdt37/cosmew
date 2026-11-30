@@ -8,22 +8,21 @@ import type {ToolHandler, PreparedTool} from './types';
 export const applyPatchDescriptor = {
   name: 'apply_patch',
   description:
-    'Apply a Codex-format patch to UTF-8 files after approval. Provide the entire *** Begin Patch / *** End Patch text in patch. Supports Add File, Update File with @@ contextual hunks, Delete File and Update File with Move to. Protected paths are denied; stale files are not overwritten. Results report actual changes and any partial failure. No shell or native runtime writes.',
+    'Approved UTF-8 edits. Send *** Begin Patch through *** End Patch: Add File, Update File (@@ context, optional Move to), Delete File. Refuses protected/stale targets; reports changes and partial failures. No shell or native command runtime writes.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
     properties: {
-      patch: {type: 'string', description: 'The complete Codex patch text.'},
+      patch: {type: 'string'},
       expected_files: {
         type: 'object',
         description:
-          'Optional exact preimage guard: canonical target path to lowercase SHA-256 of current UTF-8 bytes, or null for an absent file. Must cover every source and destination exactly. Conflicts refuse the entire patch before approval.',
+          'Guard all source/destination canonical paths with UTF-8 SHA-256 or null (absent). Any conflict refuses the patch before approval.',
         additionalProperties: {anyOf: [{type: 'string', pattern: '^[a-f0-9]{64}$'}, {type: 'null'}]},
       },
       expected_modes: {
         type: 'object',
-        description:
-          'Optional mode guard accompanying expected_files, with the same exact target key set. Values are permission bits (0..511), or null for an absent file.',
+        description: 'Permission bits or null (absent). Requires the same keys as expected_files.',
         additionalProperties: {anyOf: [{type: 'integer', minimum: 0, maximum: 511}, {type: 'null'}]},
       },
     },

@@ -27,21 +27,18 @@ const descriptor = {
   name: 'write_stdin',
   capability: 'process.execute' as const,
   description:
-    'Writes characters to an existing exec_command session and returns recent output. Empty chars polls without writing. ' +
-    'On a PTY session "\\u0003" is Ctrl-C; signal "SIGINT" interrupts the session\'s foreground job and "SIGTERM" ends the whole session. ' +
-    "Input keeps the session's launch sandbox; sessions end at their original deadline and are never restored after restart.",
+    'Write to an exec_command session and get output (empty chars polls). PTY \\u0003 = Ctrl-C; SIGINT interrupts the foreground job, SIGTERM ends the session. Launch sandbox and deadline persist; restart drops sessions.',
   inputSchema: {
     type: 'object',
     properties: {
-      session_id: {type: 'string', description: 'Session ID returned by exec_command.'},
+      session_id: {type: 'string'},
       chars: {
         type: 'string',
         maxLength: 8000,
-        description: 'Bytes to write to stdin. Defaults to empty, which polls without writing.',
       },
       yield_time_ms: {
         type: 'integer',
-        description: `Wait before yielding output. Non-empty writes default to ${EXEC_LIMITS.stdinDefaultYieldMs} ms, polls to ${EXEC_LIMITS.pollDefaultYieldMs} ms; effective range ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs} ms.`,
+        description: `Default ms: write ${EXEC_LIMITS.stdinDefaultYieldMs}, poll ${EXEC_LIMITS.pollDefaultYieldMs}; clamped ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}.`,
       },
       signal: {type: 'string', enum: ['SIGINT', 'SIGTERM']},
     },

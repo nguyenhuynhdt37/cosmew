@@ -58,7 +58,7 @@ export const shellOf = (value: string | undefined) => (value === undefined ? ('b
 export const execDescriptor = {
   name: 'exec_command',
   description:
-    'Run shell command (PTY if tty:true, else pipes); returns output or session ID for write_stdin. Sandbox disabled by default; normal shell permissions apply (autoAllowBashIfSandboxed defaults to false). Enabled sandbox restricts writes, protects credentials/.git, filters HTTP(S). Never bypass denied paths/domains.',
+    'Run shell; get output or session ID for write_stdin. Permissions apply. Sandbox is disabled by default; autoAllowBashIfSandboxed defaults to false. Sandbox limits writes, protects credentials/.git and filters HTTP(S). Respect path/domain denials.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -69,7 +69,7 @@ export const execDescriptor = {
       login: {type: 'boolean', description: 'Login shell.'},
       yield_time_ms: {
         type: 'integer',
-        description: `Wait ms (default ${EXEC_LIMITS.defaultYieldMs}, ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}). Omit for normal cmds; set 2000-5000 only for servers/interactive.`,
+        description: `Wait ms: ${EXEC_LIMITS.defaultYieldMs} default, ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}; 2000-5000 for interactive/server only.`,
       },
       max_output_tokens: {
         type: 'integer',
@@ -86,9 +86,9 @@ export const execDescriptor = {
       dangerouslyDisableSandbox: {
         type: 'boolean',
         description:
-          'When the sandbox is enabled, request one unsandboxed run (needs justification; always prompts; refused if allowUnsandboxedCommands is false).',
+          'When the sandbox is enabled, run this one command outside it. Needs justification, always prompts; denied if allowUnsandboxedCommands=false.',
       },
-      justification: {type: 'string', description: 'Reason if disabling sandbox.'},
+      justification: {type: 'string'},
     },
     required: ['cmd'],
     additionalProperties: false,

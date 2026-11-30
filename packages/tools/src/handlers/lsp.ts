@@ -48,19 +48,15 @@ export const lspDescriptor: ToolDescriptor = {
   name: 'lsp',
   capability: 'code.intel',
   description:
-    'Ask the project language server (TypeScript/JavaScript, Python, Go, Rust) about code. Operations: goToDefinition, findReferences, hover, goToImplementation, prepareCallHierarchy, incomingCalls, outgoingCalls (need path, line and character, 1-based as shown by read), documentSymbol (path) and workspaceSymbol (query; path picks the language). Prefer it over grep for definitions, references and types: it is exact and cheaper. Results list path:line:column with the code line.',
+    'Query the language server; prefer it to grep for definitions, references and types. Use 1-based read positions except documentSymbol (path only) and workspaceSymbol (query; path selects language). Returns references as path:line:column with source. External paths require permission.',
   inputSchema: {
     type: 'object',
     properties: {
       operation: {type: 'string', enum: [...LSP_OPERATIONS]},
-      path: {
-        type: 'string',
-        description:
-          'File path relative to the workspace, or an absolute path outside the working directories (requires permission).',
-      },
-      line: {type: 'integer', minimum: 1, description: '1-based line.'},
-      character: {type: 'integer', minimum: 1, description: '1-based column (characters, as in read output).'},
-      query: {type: 'string', description: 'Symbol name for workspaceSymbol.'},
+      path: {type: 'string'},
+      line: {type: 'integer', minimum: 1},
+      character: {type: 'integer', minimum: 1},
+      query: {type: 'string'},
     },
     required: ['operation', 'path'],
     additionalProperties: false,
@@ -78,8 +74,7 @@ const renameInput = z.strictObject({
 export const lspRenameDescriptor: ToolDescriptor = {
   name: 'lsp_rename',
   capability: 'fs.write',
-  description:
-    'Rename a symbol everywhere with the project language server. Give the symbol position (1-based line and column) and newName. The edit across files is shown and approved like any other patch.',
+  description: 'Rename a symbol via LSP at a 1-based line and column. Shows multi-file diff for approval.',
   inputSchema: {
     type: 'object',
     properties: {

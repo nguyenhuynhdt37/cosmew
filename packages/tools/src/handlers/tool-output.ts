@@ -21,7 +21,7 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
       capability: 'agent.state',
       parallel: true,
       description:
-        'Retrieve redacted captured evidence by output_id without repeating the original tool. Optional literal query searches from offset. Offsets count Unicode code points; limit is UTF-8 bytes (max 10000). Coverage and next_offset describe the captured output only; missing/expired artifacts cannot be recovered.',
+        'Page redacted evidence without rerunning. Literal query starts at offset (Unicode code points); limit in UTF-8 bytes. Coverage and next_offset refer to capture only. Missing/expired output is unavailable.',
       inputSchema: {
         type: 'object',
         properties: {

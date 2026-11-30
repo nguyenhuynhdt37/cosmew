@@ -20,15 +20,15 @@ const path = z.string().min(1).max(1024);
 export const editDescriptor = {
   name: 'edit',
   description:
-    'Replace text in an existing UTF-8 file after reading it first. Omit read line numbers; use LF (CRLF preserved). Matches uniquely unless replace_all is true, with whitespace/block fallback.',
+    'Read before editing UTF-8. Omit line numbers; use LF (preserves CRLF). Unique match unless replace_all; whitespace/block fallback. External paths prompt.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Workspace or external path (prompts).'},
-      old_string: {type: 'string', description: 'Text to replace.'},
-      new_string: {type: 'string', description: 'Replacement text.'},
-      replace_all: {type: 'boolean', description: 'Replace every match (default false).'},
+      path: {type: 'string'},
+      old_string: {type: 'string'},
+      new_string: {type: 'string'},
+      replace_all: {type: 'boolean'},
     },
     required: ['path', 'old_string', 'new_string'],
     additionalProperties: false,
@@ -37,13 +37,12 @@ export const editDescriptor = {
 
 export const multieditDescriptor = {
   name: 'multiedit',
-  description:
-    'Apply 1-32 ordered edits to one UTF-8 file atomically after reading it first; if any edit fails, nothing is written.',
+  description: 'Read the UTF-8 file first. Apply ordered edits atomically. External paths prompt.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Workspace or external path (prompts).'},
+      path: {type: 'string'},
       edits: {
         type: 'array',
         minItems: 1,
@@ -68,13 +67,13 @@ export const multieditDescriptor = {
 export const writeDescriptor = {
   name: 'write',
   description:
-    'Create or overwrite a UTF-8 file (creates parent dirs). Read existing files first; prefer edit for partial changes.',
+    'Write full UTF-8 file, creating parents. Read existing files first; prefer edit for partial changes. External paths prompt.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Workspace or external path (prompts).'},
-      content: {type: 'string', description: 'Complete file content.'},
+      path: {type: 'string'},
+      content: {type: 'string'},
     },
     required: ['path', 'content'],
     additionalProperties: false,

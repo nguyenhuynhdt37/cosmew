@@ -10,11 +10,9 @@ import {
 import type {ToolDispatcherOptions} from '../context';
 import type {ToolHandler} from './types';
 
-const DEFAULT_AGENT_DESCRIPTION = [
-  'Spawn a specialized subagent with its own isolated context window to handle a focused task.',
-  'Built-in agent_type values: "explore" (fast read-only codebase search), "worker" (focused implementation on assigned files), "general" (multi-step research and execution), "plan" (read-only architecture and step-by-step plan).',
-  'Multiple independent agent calls in one response run in parallel (up to max_threads).',
-].join(' ');
+const DEFAULT_AGENT_DESCRIPTION =
+  'Delegate scoped tasks in isolated contexts. Batch independent calls up to max_threads. ' +
+  'Set model/reasoning_effort only if requested. Types: explore (read-only search), worker (assigned edits), general (multi-step work), plan (read-only planning), or custom types in project context.';
 
 const agentTarget = (value: unknown, key: string): string => {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
@@ -71,13 +69,12 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_message',
       method: 'message',
-      description:
-        'Send a follow-up to a subagent by id: a running child gets it at its next step; an idle child starts a new turn with its earlier context. Closed children cannot be messaged.',
+      description: 'Follow up by agent ID. Running: next step. Idle: new turn with prior context. Closed: refused.',
       inputSchema: {
         type: 'object',
         properties: {
-          id: {type: 'string', description: 'Subagent id returned by agent.'},
-          message: {type: 'string', description: 'The follow-up instruction or question for the subagent.'},
+          id: {type: 'string'},
+          message: {type: 'string'},
         },
         required: ['id', 'message'],
         additionalProperties: false,
@@ -90,16 +87,15 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_wait',
       method: 'wait',
-      description: `Wait until any listed background subagent (default: all) is final; returns statuses and summaries or {timed_out: true}. timeout_ms default 30000, clamped to ${AGENT_WAIT_MIN_MS}..${AGENT_WAIT_MAX_MS}.`,
+      description: `Wait for any listed background agent to finish (omit ids for all). Returns statuses and summaries or {timed_out:true}. timeout_ms: 30000, clamped ${AGENT_WAIT_MIN_MS}..${AGENT_WAIT_MAX_MS}.`,
       inputSchema: {
         type: 'object',
         properties: {
           ids: {
             type: 'array',
             items: {type: 'string'},
-            description: 'Subagent ids to wait for (default: all background children).',
           },
-          timeout_ms: {type: 'integer', description: 'Maximum time to wait in milliseconds.'},
+          timeout_ms: {type: 'integer'},
         },
         additionalProperties: false,
       },
@@ -111,10 +107,10 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_close',
       method: 'close',
-      description: 'Stop a subagent and release it for good. Returns its previous status.',
+      description: 'Close a subagent permanently by ID. Returns its prior status.',
       inputSchema: {
         type: 'object',
-        properties: {id: {type: 'string', description: 'Subagent id returned by agent.'}},
+        properties: {id: {type: 'string'}},
         required: ['id'],
         additionalProperties: false,
       },
@@ -136,41 +132,35 @@ export function agentHandler(options: ToolDispatcherOptions): ToolHandler {
       inputSchema: {
         type: 'object',
         properties: {
-          agent_type: {
-            type: 'string',
-            description:
-              'Subagent type to spawn: "explore" (read-only codebase search), "worker" (implementation on assigned files), "general" (multi-step research and execution), "plan" (read-only step-by-step plan), or the name of a custom agent listed in the project context.',
-          },
+          agent_type: {type: 'string'},
           description: {
             type: 'string',
-            description: 'Short (3-5 words) summary of the delegated task shown in the UI.',
+            description: '3-5 word UI label.',
           },
           prompt: {
             type: 'string',
-            description: 'Detailed, self-contained instructions and context for the subagent.',
+            description: 'Self-contained task and context.',
           },
           model: {
             type: 'string',
-            description: 'Optional model ID override for this subagent.',
           },
           reasoning_effort: {
             type: 'string',
             enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
-            description: 'Optional reasoning effort override for this subagent.',
           },
           background: {
             type: 'boolean',
             description:
-              'When false (default), wait for the subagent and return its final summary. When true, return {id} immediately and keep working; the result arrives later as a <subagent id=... status=...> message (or use agent_wait).',
+              'Default false: wait for summary. True: return {id} now, continue working; results via <subagent> or agent_wait.',
           },
           fork_context: {
             type: 'boolean',
-            description: 'When true, fork the current conversation history into the subagent before its prompt.',
+            description: 'Include parent history only if needed.',
           },
           isolation: {
             type: 'string',
             enum: ['worktree'],
-            description: 'Run in an isolated Git worktree (Git repos only).',
+            description: 'Git repos only.',
           },
         },
         required: ['agent_type', 'description', 'prompt'],
