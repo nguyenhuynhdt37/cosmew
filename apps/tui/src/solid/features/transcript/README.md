@@ -8,7 +8,10 @@ feature's shared pure modules.
 
 `TranscriptViewport` adds native sticky scrolling, measured item offsets and
 logical placeholders. More than twelve items use a viewport range with six rows
-of overscan. Height caches are keyed by item identity and separated by compact
+of overscan. While reading history, the first visible row anchors this range.
+Changes to the range from native size notifications are applied after the frame,
+once the scrollbox has finished measuring. Task notification height estimates
+use the displayed summary. Height caches are keyed by item identity and separated by compact
 and detailed mode; width and duration-preference changes invalidate them.
 `ui/windowed-rows` also bounds expanded output, Markdown, code fences and diff rows while
 retaining their logical height. Standalone views render every requested row.

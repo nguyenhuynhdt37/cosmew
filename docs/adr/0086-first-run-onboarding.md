@@ -24,20 +24,20 @@ and uses its Connect feature instead of Claude's provider-specific steps. `/term
 reports “Not implemented”. Upstream offers Esc to “continue without logging in” (offset 330434288).
 Cosmew uses an explicit “Skip for now” row as requested.
 
-## Verification on first send
+## First interactive message
 
-The interactive startup gate does not run a model probe or start advisory model metadata
-refresh. The first submitted prompt verifies the selected account and model with the existing
-small generation probe, which may be billable. With no account there is no provider request.
-The TUI keeps the draft and attachments until verification succeeds. Failures use a bounded
-reason (missing account, rejected credentials, network, model or billing) and give the user the
-account picker or Connect flow. For billing, the TUI names the affected account, explains that it
-needs credits or a subscription, and displays a redacted provider hint when available. The SDK
-caches successful and failed checks on its client by account ID,
-credential generation and model. A cancelled check can be retried. Changes to the active account
-or model during a probe prevent the draft from going out under the changed selection.
+Amended 2026-11-30. After folder consent, Enter uses the locally selected account and model
+to start the real TUI turn. The former first-send generation probe has been removed.
+When an account or selection is missing, the TUI opens `/login` or `/model` and keeps the
+draft and attachments. Provider authentication, model and billing failures from the real
+turn appear in the transcript with recovery guidance. Billing can include a redacted provider
+hint. The submitted text remains available in prompt history. Esc cancels the actual turn.
 
-`fyn exec` still requires explicit folder consent and a usable selection. It verifies before
-starting the turn and returns a structured failure on error. Provider billing is non-retryable.
+OpenCode source inspected on 2026-11-30 at revision `9268e29823012e527d1b5ed98e3201cbedaafb4c`.
+The integration dialog syncs provider and model metadata after connecting. The composer checks
+local model availability, admits the user's prompt to the session, and the runner handles provider
+errors from that prompt's stream. [Integration dialog](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/component/dialog-integration.tsx) · [Composer](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/component/prompt/index.tsx) · [Runner step](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/core/src/session/runner/step.ts)
+
+`cosmew exec` verifies the account and selection before starting its turn. Provider billing is non-retryable.
 Headless verification emits `PROVIDER_BILLING` in the existing failure format and exits with
-status 3. `fyn model doctor --generate` reports the same billing code and optional safe hint.
+status 3. `cosmew model doctor --generate` reports the same billing code and optional safe hint.

@@ -664,6 +664,18 @@ export interface ParsedSlashCommand {
   input: string;
   error?: string;
 }
+
+/**
+ * A leading slash starts a command when the first token has no further slash or backslash.
+ * This allows paths in command arguments and sends path-like input and `//` comments to chat.
+ */
+export function isSlashCommandInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/')) return false;
+  const head = trimmed.split(/\s/, 1)[0]!;
+  return !/[/\\]/.test(head.slice(1));
+}
+
 export function parseSlashCommand(raw: string): ParsedSlashCommand {
   const input = raw.trim();
   const lower = input.toLowerCase();

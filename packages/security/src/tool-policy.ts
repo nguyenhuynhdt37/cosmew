@@ -87,6 +87,8 @@ export interface ReadPolicyContext {
   stateDirectory?: string;
 }
 
+export const PROTECTED_STATE_READ_REASON = 'hannes-state';
+
 /** Decide one workspace-relative path (`/` separators) whose canonical absolute path is known. */
 export function evaluateRead(
   relativePath: string,
@@ -101,7 +103,7 @@ export function evaluateRead(
   const state = context.stateDirectory?.replace(/\\/g, '/').toLowerCase();
   // deny
   if (state && (absolute === state || absolute.startsWith(state + '/'))) {
-    return {effect: 'deny', reason: 'hannes-state'};
+    return {effect: 'deny', reason: PROTECTED_STATE_READ_REASON};
   }
   if (segments.includes('.git') || absolute.split('/').includes('.git'))
     return {effect: 'deny', reason: 'git-internals'};
@@ -195,8 +197,8 @@ export class ChildSessionGrants extends SessionGrants {
   }
 }
 
-/** Longest command string accepted by the execution policy (ADR 0022). */
-export const MAX_COMMAND_CHARS = 1024;
+/** Maximum shell command length, below the shell parser's 64 KiB limit. */
+export const MAX_COMMAND_CHARS = 32 * 1024;
 
 /**
  * Policy for one command (ADR 0022, 0061). A command is never allowed here: the decision names

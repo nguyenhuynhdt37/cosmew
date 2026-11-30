@@ -6,6 +6,7 @@ import {settle} from '../../../solid/testing/wait';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
+import {openSolid} from '../../testing/solid-session';
 import {Text} from '../../ui';
 import {McpManagerDialog} from '.';
 
@@ -367,6 +368,41 @@ test('manual remote setup and removal each show the concrete target before mutat
     expect(actions[1]).toEqual({type: 'remove', name: 'remote'});
   } finally {
     await view.unmount();
+  }
+});
+
+test('/mcp add opens local setup and waits for confirmation before changing configuration', async () => {
+  const actions: McpManagementAction[] = [];
+  const {client} = dialogFixture({
+    mcpManagerSnapshot: async () => snapshot,
+    manageMcp: async action => {
+      actions.push(action);
+      return {snapshot};
+    },
+  });
+  const ui = await openSolid(client, {width: 100, rows: 28});
+  try {
+    await ui.executeSlashCommand('/mcp add');
+    await ui.waitFor('Local server (stdio executable)');
+    await ui.press(down);
+    await ui.press(enter);
+    await ui.waitFor('Server name');
+    await ui.type('peekaboo');
+    await ui.press(enter);
+    await ui.type('/fixture/bin/peekaboo');
+    await ui.press(enter);
+    await ui.type('["mcp"]');
+    await ui.press(enter);
+    await ui.waitFor('Connecting starts this executable.');
+    expect(actions).toEqual([]);
+    await ui.press(down);
+    await ui.press(enter);
+    await ui.waitFor('Done.');
+    expect(actions).toEqual([
+      {type: 'add', name: 'peekaboo', config: {transport: 'stdio', command: '/fixture/bin/peekaboo', args: ['mcp']}},
+    ]);
+  } finally {
+    await ui.close();
   }
 });
 

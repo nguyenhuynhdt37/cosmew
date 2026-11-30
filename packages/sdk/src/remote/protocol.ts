@@ -140,6 +140,7 @@ const COSMEW_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'BUDGET',
   'RUNTIME_UNAVAILABLE',
   'CONTEXT_LIMIT',
+  'OUTPUT_LIMIT',
   'STALLED',
 ]);
 

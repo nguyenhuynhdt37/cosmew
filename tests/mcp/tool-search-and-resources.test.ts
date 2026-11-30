@@ -3,7 +3,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {McpHub, parseMcpConfig, qualifiedMcpName, WebSearchClient} from '@cosmew/mcp';
-import {SessionGrants} from '@cosmew/security';
+import {Redactor, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 
@@ -150,6 +150,127 @@ describe('Deferred MCP tool loading (tool_search)', () => {
 });
 
 describe('MCP resources & templates (mcp_resource)', () => {
+  test('MCP resource links survive tool calls as bounded, redacted metadata and require separate read approval', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mcp-links-'));
+    const redactor = new Redactor();
+    redactor.register('registered-link-secret');
+    const redact = (text: string) => redactor.text(text);
+    const approvals: string[] = [];
+    const methods: string[] = [];
+    const link = {
+      type: 'resource_link',
+      uri: 'fixture://docs/guide.md?token=private-query-value&view=short',
+      name: 'guide.md',
+      title: 'Fixture guide',
+      mimeType: 'text/markdown',
+      description: 'Consult Bearer private-bearer-value',
+    };
+    const oversizedLink = {
+      type: 'resource_link',
+      uri: `fixture://user:private-password@docs/${'u'.repeat(3000)}URI_TAIL`,
+      name: `documentation${'n'.repeat(3000)}NAME_TAIL`,
+      title: `Guide${'t'.repeat(3000)}TITLE_TAIL`,
+      mimeType: `text/plain${'m'.repeat(3000)}MIME_TAIL`,
+      description: `Details\nregistered-link-secret ${'d'.repeat(3000)}DESCRIPTION_TAIL`,
+    };
+    const hub = new McpHub([{name: 'fixture', transport: 'http', url: 'https://fixture.test/mcp', headers: {}}], {
+      configPath: join(root, 'mcp.json'),
+      redact,
+      fetch: Object.assign(
+        async (_input: string | URL | Request, init?: RequestInit) => {
+          if (init?.method !== 'POST') return new Response(null, {status: 405});
+          const {id, method, params} = JSON.parse(String(init.body));
+          methods.push(method);
+          if (id === undefined) return new Response(null, {status: 202});
+          let result: unknown;
+          if (method === 'initialize') {
+            result = {
+              protocolVersion: '2025-06-18',
+              capabilities: {tools: {}, resources: {}},
+              serverInfo: {name: 'fixture-implementation', version: '1'},
+            };
+          } else if (method === 'tools/list') {
+            result = {tools: [{name: 'link', inputSchema: {type: 'object', properties: {mode: {type: 'string'}}}}]};
+          } else if (method === 'tools/call') {
+            const mode = params.arguments.mode;
+            const content =
+              mode === 'mixed'
+                ? [{type: 'text', text: 'See the linked guide'}, oversizedLink]
+                : mode === 'invalid'
+                  ? [{...link, uri: '  '}]
+                  : mode === 'uri-only'
+                    ? [{type: 'resource_link', uri: 'fixture://docs/guide.md'}]
+                    : [link];
+            result = {content, ...(mode === 'error' ? {isError: true} : {})};
+          } else {
+            return Response.json({jsonrpc: '2.0', id, error: {code: -32601, message: 'Method not found'}});
+          }
+          return Response.json({jsonrpc: '2.0', id, result});
+        },
+        {preconnect: () => {}},
+      ),
+    });
+    try {
+      await hub.connect();
+      const dispatcher = new ToolDispatcher({
+        workspace: new WorkspaceRoot(root),
+        grants: new SessionGrants(),
+        sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: 'default', readOnly: false}),
+        approve: async request => {
+          approvals.push(request.target);
+          return request.target === 'mcp__fixture__resources_read' ? 'deny' : 'session';
+        },
+        redact,
+        mcp: {
+          tools: () => hub.tools(),
+          call: (name, args, signal) => hub.call(name, args, signal),
+          servers: () => hub.servers(),
+          listResources: (server, signal) => hub.listResources(server, signal),
+          readResource: (server, uri, signal) => hub.readResource(server, uri, signal),
+        },
+      });
+      const invoke = (mode: string) => dispatcher.invoke({id: mode, name: 'mcp__fixture__link', input: {mode}});
+      const only = await invoke('only');
+      expect(only).toMatchObject({status: 'ok', target: 'mcp__fixture__link'});
+      expect(only.content).toContain('fixture://docs/guide.md?token=[REDACTED]&view=short');
+      expect(only.content).toContain('Title: Fixture guide');
+      expect(only.content).toContain('MIME: text/markdown');
+      expect(only.content).toContain('Description: Consult Bearer [REDACTED]');
+      expect(only.content).toContain('mcp_resource');
+      expect(only.content).not.toContain('private-');
+      expect(await invoke('uri-only')).toMatchObject({
+        status: 'ok',
+        content: expect.stringContaining('URI: fixture://docs/guide.md'),
+      });
+
+      const mixed = await invoke('mixed');
+      expect(mixed.status).toBe('ok');
+      expect(mixed.content).toContain('See the linked guide');
+      expect(mixed.content).toContain('fixture://[REDACTED]@docs/');
+      expect(mixed.content).toContain('Name: documentation');
+      expect(mixed.content).toContain('Description: Details [REDACTED]');
+      expect(mixed.content).not.toMatch(/private-password|registered-link-secret|_TAIL/);
+      expect(Buffer.byteLength(mixed.content)).toBeLessThan(4_000);
+
+      expect(await invoke('error')).toMatchObject({status: 'error', code: 'MCP_TOOL_ERROR'});
+      expect(await invoke('invalid')).toMatchObject({status: 'error', code: 'MCP_TOOL_ERROR'});
+      expect(approvals).toEqual(['mcp__fixture__link']);
+      expect(methods).not.toContain('resources/read');
+      expect(
+        await dispatcher.invoke({
+          id: 'read-link',
+          name: 'mcp_resource',
+          input: {action: 'read', server: 'fixture', uri: 'fixture://docs/guide.md'},
+        }),
+      ).toMatchObject({status: 'denied'});
+      expect(approvals).toEqual(['mcp__fixture__link', 'mcp__fixture__resources_read']);
+      expect(methods).not.toContain('resources/read');
+    } finally {
+      await hub.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  });
+
   test('lists resources/templates, reads text with redaction, omits binary blobs, enforces approvals and denies plan mode over real stdio McpHub', async () => {
     const root = mkdtempSync(join(tmpdir(), 'mcp-res-'));
     cleanups.push(() => rmSync(root, {recursive: true, force: true}));
@@ -396,5 +517,114 @@ describe('MCP resources & templates (mcp_resource)', () => {
     });
     expect(resPlanBlocked.status).not.toBe('ok');
     expect(readCount).toBe(0);
+  });
+
+  test('descriptors() avoids O(N^2) mcp.tools() scans and invalidates cleanly on toolsVersion changes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mcp-perf-'));
+    cleanups.push(() => rmSync(root, {recursive: true, force: true}));
+
+    const buildTools = (count: number, version: string) =>
+      Array.from({length: count}, (_, index) => ({
+        name: `mcp__srv__op_${index}`,
+        description: `Operation ${index}`,
+        inputSchema: {
+          ...(index === 0 || index === 1 ? {$id: 'https://example.com/shared-schema'} : {}),
+          type: 'object',
+          properties: {[`arg_${index}`]: {type: 'string'}},
+          required: [`arg_${index}`],
+          additionalProperties: false,
+        },
+        readOnlyHint: true,
+        identity: `srv:${version}`,
+      }));
+
+    // 1. Without toolsVersion: descriptors() must stay O(N), never calling mcp.tools() per tool.
+    let unversionedCalls = 0;
+    const unversionedTools = buildTools(60, 'v1');
+    const unversionedDispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(root),
+      grants: new SessionGrants(),
+      sessionId: () => 'session-perf',
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: 'default', readOnly: false}),
+      approve: async () => 'once',
+      redact: text => text,
+      mcp: {
+        tools: () => {
+          unversionedCalls++;
+          return unversionedTools;
+        },
+        call: async () => 'ok',
+      },
+    });
+    const first = unversionedDispatcher.descriptors();
+    expect(first.some(d => d.name === 'tool_search')).toBe(true);
+    // Previously this called mcp.tools() 4 * (60 + 1) = 244 times.
+    expect(unversionedCalls).toBeLessThanOrEqual(4);
+
+    // 2. With toolsVersion: repeated descriptors() calls reuse the synced catalog until version changes.
+    let versionedCalls = 0;
+    let version = 'hub:srv:1:1';
+    let liveTools = buildTools(60, 'v1');
+    const versionedDispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(root),
+      grants: new SessionGrants(),
+      sessionId: () => 'session-perf',
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: 'default', readOnly: false}),
+      approve: async () => 'once',
+      redact: text => text,
+      mcp: {
+        toolsVersion: () => version,
+        tools: () => {
+          versionedCalls++;
+          return liveTools;
+        },
+        call: async (name, args) => `ok:${name}:${JSON.stringify(args)}`,
+      },
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const descs = versionedDispatcher.descriptors();
+      expect(descs.find(d => d.name === 'tool_search')?.description).toContain('60 tools across 1 server(s)');
+    }
+    expect(versionedCalls).toBe(1);
+
+    // Duplicate $id schemas compile and validate independently.
+    const call0 = await versionedDispatcher.invoke({
+      id: 'c0',
+      name: 'mcp__srv__op_0',
+      input: {arg_0: 'hello'},
+    });
+    expect(call0.status).toBe('ok');
+    const call1 = await versionedDispatcher.invoke({
+      id: 'c1',
+      name: 'mcp__srv__op_1',
+      input: {arg_1: 'world'},
+    });
+    expect(call1.status).toBe('ok');
+    const bad1 = await versionedDispatcher.invoke({
+      id: 'c1-bad',
+      name: 'mcp__srv__op_1',
+      input: {arg_0: 'wrong-key'},
+    });
+    expect(bad1.status).toBe('error');
+    expect(bad1.code).toBe('INVALID_INPUT');
+
+    // When toolsVersion changes and a tool disappears, descriptors() refreshes once and removed tools are refused.
+    const callsBeforeVersionChange = versionedCalls;
+    version = 'hub:srv:2:1';
+    liveTools = buildTools(2, 'v2');
+    const afterChange = versionedDispatcher.descriptors();
+    const afterChangeAgain = versionedDispatcher.descriptors();
+    expect(versionedCalls).toBe(callsBeforeVersionChange + 1);
+    expect(afterChange.some(d => d.name === 'tool_search')).toBe(false);
+    expect(afterChange.filter(d => d.name.startsWith('mcp__'))).toHaveLength(2);
+    expect(afterChangeAgain.filter(d => d.name.startsWith('mcp__'))).toHaveLength(2);
+
+    const removed = await versionedDispatcher.invoke({
+      id: 'c-removed',
+      name: 'mcp__srv__op_10',
+      input: {arg_10: 'gone'},
+    });
+    expect(removed.status).toBe('error');
   });
 });

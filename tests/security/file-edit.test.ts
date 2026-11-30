@@ -82,6 +82,18 @@ test('replace_all, consecutive edits without rereading, and CRLF files keep thei
   expect(f.file('a.txt')).toBe('1\r\n2\r\n1\r\n');
 });
 
+test('edit finds ambiguous and replace-all matches across mixed line endings without rewriting their bytes', async () => {
+  const f = fixture();
+  const before = 'one\r\ntwo\nthree\r\none\ntwo\r\nthree\n';
+  writeFileSync(join(f.root, 'a.txt'), before);
+  await f.call('read', {path: 'a.txt'});
+  const input = {path: 'a.txt', old_string: 'one\ntwo\nthree', new_string: 'first\nsecond\nlast'};
+  expect((await f.call('edit', input)).code).toBe('EDIT_AMBIGUOUS');
+  expect(f.requests).toHaveLength(0);
+  expect((await f.call('edit', {...input, replace_all: true})).status).toBe('ok');
+  expect(f.file('a.txt')).toBe('first\r\nsecond\nlast\r\nfirst\nsecond\r\nlast\n');
+});
+
 test('write creates files and directories, but overwrites only the version the model read', async () => {
   const f = fixture();
   expect((await f.call('write', {path: 'src/new/file.ts', content: 'export {};\n'})).status).toBe('ok');

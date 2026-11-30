@@ -17,6 +17,7 @@ import {
   FutrynError,
   attachmentSchema,
   combineUsage,
+  isSyntheticSystemNotification,
   usageSchema,
   usageBreakdownSchema,
   planStateSchema,
@@ -211,7 +212,7 @@ export class SqliteConversations implements ConversationStore {
   moveQueuedInputToInbox(id: string, live: readonly {steerId: string; content: string}[]): void {
     this.db
       .transaction(() => {
-        const items = this.retractQueuedInput(id, live);
+        const items = this.retractQueuedInput(id, live, {includeSynthetic: true});
         for (const item of items) this.enqueueNextTurn(id, item.content);
       })
       .immediate();
@@ -248,12 +249,13 @@ export class SqliteConversations implements ConversationStore {
           ),
         );
         const all = [...new Map(items.map(p => [p.steerId, p])).values()].filter(p => !retracted.has(p.steerId));
+        const candidates = options.includeSynthetic ? all : all.filter(p => !isSyntheticSystemNotification(p.content));
         const claimed = new Set(options.claimedIds ?? []);
-        const unique = all.filter(
+        const unique = candidates.filter(
           p =>
             !claimed.has(p.steerId) &&
             (!p.content.startsWith('!') ||
-              (options.includeShell !== false && (!options.shellOnlyWhenAlone || all.length === 1))),
+              (options.includeShell !== false && (!options.shellOnlyWhenAlone || candidates.length === 1))),
         );
         for (const item of unique)
           this.db

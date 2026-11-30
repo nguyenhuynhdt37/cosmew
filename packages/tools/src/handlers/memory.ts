@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {MEMORY_READ_GUIDANCE, memoryNameSchema, memoryWriteSchema} from '@cosmew/contracts';
+import {memoryNameSchema, memoryWriteSchema} from '@cosmew/contracts';
 import type {ToolDispatcherOptions} from '../context';
 import type {ToolHandler} from './types';
 const schema = z.discriminatedUnion('action', [
@@ -15,8 +15,7 @@ export function memoryHandler(options: ToolDispatcherOptions): ToolHandler {
       capability: 'agent.state',
       parallel: false,
       description:
-        'Manage user-scoped project memories. Always honor explicit user remember/forget (nhớ/quên) requests (except secrets or credentials). When saving unprompted, record only durable information that cannot be inferred from code and do not duplicate facts already documented by the repository. Memories are stale context, not evidence; verify important facts. Actions: list, read, write, delete. Read/delete need name; write needs name (lowercase slug), description (one line), type (user|feedback|project|reference), content. ' +
-        MEMORY_READ_GUIDANCE,
+        'User-scoped project memories (stale context; verify facts). Honor remember/forget; never store secrets. Unprompted: durable non-code facts only. Actions: list, read/delete(name), write(name slug, description, type, content).',
       inputSchema: {
         type: 'object',
         properties: {

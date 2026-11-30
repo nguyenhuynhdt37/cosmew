@@ -19,20 +19,19 @@ export const planDescriptor: ToolDescriptor = {
   name: 'update_plan',
   capability: 'agent.state',
   description:
-    'Updates the task plan shown to the user. Provide an optional explanation and a list of plan items, each with a step and status (pending, in_progress, completed, cancelled). At most one step can be in_progress at a time. Use it for multi-step work: create the plan early, mark a step in_progress before starting it and completed as soon as it is done. activeForm is the present-continuous label shown while a step runs (e.g. "Running tests"). Skip it for simple one-step tasks.',
+    'Update multi-step checklist (skip 1-2 step tasks). Batch with other calls, not a lone round. Max 1 in_progress.',
   inputSchema: {
     type: 'object',
     properties: {
       explanation: {type: 'string'},
       plan: {
         type: 'array',
-        description: 'The list of steps',
         items: {
           type: 'object',
           properties: {
             step: {type: 'string'},
             status: {type: 'string', enum: ['pending', 'in_progress', 'completed', 'cancelled']},
-            activeForm: {type: 'string', description: 'Present-continuous label shown while the step runs.'},
+            activeForm: {type: 'string', description: 'Running label.'},
           },
           required: ['step', 'status'],
           additionalProperties: false,

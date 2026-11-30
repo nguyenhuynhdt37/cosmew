@@ -40,10 +40,10 @@ function agentControlHandler(
       description: spec.description,
       inputSchema: spec.inputSchema,
     },
-    available: () =>
-      !!options.subagents?.[spec.method] &&
-      options.subagents.available?.() !== false &&
-      options.subagents.hasChildren?.() !== false,
+    // Keep subagent control tools registered whenever subagents are enabled instead of toggling
+    // them on `hasChildren()`. Toggling tools mid-turn mutates `tools[]` and `instructions`,
+    // invalidating the entire prompt cache on the first subagent spawn.
+    available: () => !!options.subagents?.[spec.method] && options.subagents.available?.() !== false,
     unavailable: {
       status: 'error',
       code: 'AGENT_UNAVAILABLE',

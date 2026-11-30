@@ -13,17 +13,12 @@ export const globInput = z.strictObject({
 
 export const globDescriptor = {
   name: 'glob',
-  description:
-    'List workspace files matching a glob pattern such as "**/*.ts" (default "**/*"), most recently modified first. Skips .git and files ignored by .gitignore. At most 100 paths.',
+  description: 'Find workspace files by glob (default "**/*"), newest first; skips .git/.gitignore, max 100.',
   inputSchema: {
     type: 'object',
     properties: {
-      pattern: {type: 'string', description: 'Glob pattern relative to path, e.g. "src/**/*.ts".'},
-      path: {
-        type: 'string',
-        description:
-          'Directory to search, relative to the workspace or an absolute path outside the working directories (requires permission) (default ".").',
-      },
+      pattern: {type: 'string'},
+      path: {type: 'string', description: 'Dir (default "."; external prompts).'},
     },
     additionalProperties: false,
   },
@@ -52,40 +47,22 @@ export const grepInput = z.strictObject({
 export const grepDescriptor = {
   name: 'grep',
   description:
-    'Search file contents with ripgrep (Rust regex syntax; escape literal braces/parentheses). Respects .gitignore and skips binary, secret-looking and protected files (read those explicitly). output_mode: "content" (default) prints matching lines as path:line:text with context lines as path-line-text; "files_with_matches" lists matching files; "count" prints path:count. Use glob ("**/*.ts") or type ("ts", "py", "rust") to narrow, context/before/after for surrounding lines, multiline for patterns spanning lines, and head_limit/offset to page through long results (default 100 entries).',
+    'Ripgrep Rust-regex search; respects .gitignore, skips binary/secret/protected files. output_mode: content (default, path:line:text)|files_with_matches|count; context/before/after; head_limit (default 100)/offset.',
   inputSchema: {
     type: 'object',
     properties: {
-      pattern: {type: 'string', description: 'Regular expression to search for.'},
-      path: {
-        type: 'string',
-        description:
-          'Directory to search, relative to the workspace or an absolute path outside the working directories (requires permission) (default ".").',
-      },
-      glob: {type: 'string', description: 'Only search files matching this glob, e.g. "**/*.ts" or "*.{ts,tsx}".'},
-      type: {type: 'string', description: 'ripgrep file type, e.g. "ts", "js", "py", "rust", "go".'},
-      ignoreCase: {type: 'boolean', description: 'Case-insensitive match.'},
-      output_mode: {
-        type: 'string',
-        enum: ['content', 'files_with_matches', 'count'],
-        description: 'What to return (default "content").',
-      },
-      context: {
-        type: 'integer',
-        minimum: 0,
-        maximum: LIMITS.grepContext,
-        description: 'Lines before and after each match.',
-      },
-      before: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext, description: 'Lines before each match.'},
-      after: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext, description: 'Lines after each match.'},
-      multiline: {type: 'boolean', description: 'Let the pattern span lines ("." also matches newlines).'},
-      head_limit: {
-        type: 'integer',
-        minimum: 1,
-        maximum: LIMITS.grepEntries,
-        description: 'Maximum lines/files/counts to return (default 100).',
-      },
-      offset: {type: 'integer', minimum: 0, description: 'Skip this many entries first (to page).'},
+      pattern: {type: 'string'},
+      path: {type: 'string', description: 'Dir/file (default ".").'},
+      glob: {type: 'string', description: 'File glob.'},
+      type: {type: 'string', description: 'rg file type.'},
+      ignoreCase: {type: 'boolean'},
+      output_mode: {type: 'string', enum: ['content', 'files_with_matches', 'count']},
+      context: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext},
+      before: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext},
+      after: {type: 'integer', minimum: 0, maximum: LIMITS.grepContext},
+      multiline: {type: 'boolean'},
+      head_limit: {type: 'integer', minimum: 1, maximum: LIMITS.grepEntries},
+      offset: {type: 'integer', minimum: 0},
     },
     required: ['pattern'],
     additionalProperties: false,
@@ -108,6 +85,37 @@ export function grepQuery(input: z.infer<typeof grepInput>): GrepQuery {
   };
 }
 
+/** Clip a long grep line while keeping its first match and nearby context visible. */
+export function clipLineAroundMatch(
+  text: string,
+  maxChars: number,
+  submatch?: {start: number; end: number},
+): {text: string; clipped: boolean} {
+  if (text.length <= maxChars) return {text, clipped: false};
+  if (maxChars === 0) return {text: '…', clipped: true};
+
+  const validMatch =
+    submatch &&
+    Number.isInteger(submatch.start) &&
+    Number.isInteger(submatch.end) &&
+    submatch.start >= 0 &&
+    submatch.start <= submatch.end &&
+    submatch.end <= text.length;
+  let start = 0;
+  if (validMatch && submatch.end > maxChars) {
+    const matchLength = submatch.end - submatch.start;
+    const leading = matchLength > maxChars ? Math.floor(maxChars / 4) : Math.floor((maxChars - matchLength) / 2);
+    start = Math.max(0, Math.min(submatch.start - leading, text.length - maxChars));
+  }
+  let end = start + maxChars;
+
+  // A supplementary code point at the preceding index means the boundary splits its surrogate pair.
+  if ((text.codePointAt(start - 1) ?? 0) > 0xffff) start += validMatch && start === submatch.start ? -1 : 1;
+  if ((text.codePointAt(end - 1) ?? 0) > 0xffff) end += validMatch && end <= submatch.end ? 1 : -1;
+
+  return {text: (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''), clipped: true};
+}
+
 /** Render backend hits as model text, paged by head_limit/offset and bounded in bytes. */
 export function formatGrep(
   hits: FileHits[],
@@ -117,22 +125,24 @@ export function formatGrep(
 ): {status: 'ok'; content: string; target: string; truncated?: true} {
   const mode = input.output_mode ?? 'content';
   const entries: string[] = [];
+  const offset = input.offset ?? 0;
+  const limit = input.head_limit ?? LIMITS.results;
+  let lineClipped = false;
   if (mode === 'files_with_matches') for (const hit of hits) entries.push(hit.path);
   else if (mode === 'count') for (const hit of hits) entries.push(`${hit.path}:${hit.count}`);
   else
     for (const hit of hits) {
       let previous = -1;
-      for (const line of hit.lines) {
-        if (entries.length && previous !== -1 && line.line > previous + 1) entries.push('--');
+      for (const entry of hit.lines) {
+        if (entries.length && previous !== -1 && entry.line > previous + 1) entries.push('--');
         else if (entries.length && previous === -1) entries.push('--');
-        const text =
-          line.text.length > LIMITS.lineChars ? line.text.slice(0, LIMITS.lineChars) + '… [line truncated]' : line.text;
-        entries.push(`${hit.path}${line.match ? ':' : '-'}${line.line}${line.match ? ':' : '-'}${text}`);
-        previous = line.line;
+        const {text, clipped} = clipLineAroundMatch(entry.text, LIMITS.lineChars, entry.submatch);
+        if (clipped && entries.length >= offset && entries.length < offset + limit) lineClipped = true;
+        const marker = entry.match ? ':' : '-';
+        entries.push(`${hit.path}${marker}${entry.line}${marker}${text}${clipped ? ' [line truncated]' : ''}`);
+        previous = entry.line;
       }
     }
-  const offset = input.offset ?? 0;
-  const limit = input.head_limit ?? LIMITS.results;
   const page = entries.slice(offset, offset + limit);
   const clipped = clipBytes(page.join('\n'), LIMITS.readOutputBytes);
   const lastNewline = clipped.clipped ? clipped.text.lastIndexOf('\n') : -1;
@@ -163,7 +173,7 @@ export function formatGrep(
     status: 'ok',
     content: body + (all.length ? `\n\n[${all.join('; ')}]` : ''),
     target: base,
-    ...(more || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
+    ...(more || lineClipped || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
   };
 }
 
@@ -213,7 +223,7 @@ export function candidateFiles(
     });
     return {files, incomplete: listing.incomplete};
   }
-  const listing = listWorkspaceFiles(workspace, {deadline});
+  const listing = listWorkspaceFiles(workspace, {directory: base.relative, deadline});
   const prefix = base.relative === '.' ? '' : base.relative + '/';
   const glob = pattern ? new Bun.Glob(pattern) : null;
   const files = listing.files.filter(
@@ -239,7 +249,13 @@ export function runGlob(
   );
   const shown = visible.slice(0, LIMITS.results);
   const truncated = visible.length > shown.length || incomplete;
-  if (!shown.length) return {content: 'No files matched.', truncated: false};
+  if (!shown.length)
+    return {
+      content: incomplete
+        ? 'No files matched in the scanned paths. Listing cut short; narrow the path.'
+        : 'No files matched.',
+      truncated: incomplete,
+    };
   return {
     content:
       shown.join('\n') +

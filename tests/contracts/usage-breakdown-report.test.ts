@@ -9,7 +9,7 @@ import {
   usageBreakdownRows,
   reportRows,
 } from '../../apps/tui/src/core/features/usage/logic';
-import {usageMeters} from '../../apps/tui/src/core/features/settings/logic';
+import {quotaAccounts} from '../../apps/tui/src/core/features/settings/logic';
 
 const accountA = crypto.randomUUID();
 const accountB = crypto.randomUUID();
@@ -133,13 +133,16 @@ test('quota rows distinguish rate windows, subscription allowances, credits and 
   expect(limitSnapshotText(limits({stale: true}), Date.parse('2026-11-22T00:30:00Z'))).toContain('30m old · STALE');
 });
 
-test('usage meters retain provider/account identity and snapshot metadata', () => {
+test('usage groups retain provider/account identity and suppress historical meters', () => {
   const account = limits({stale: true, items: [{label: 'requests', kind: 'rate-limit', unit: '%', usedPercent: 25}]});
-  const meters = usageMeters({limits: () => [account]} as FutrynClient);
-  expect(meters[0]?.label).toBe('Provider A / work');
-  expect(meters[0]?.text).toContain('Rate limit');
-  expect(meters[0]?.reset).toContain('source last-turn');
-  expect(meters[0]?.reset).toContain('STALE');
+  const groups = quotaAccounts({limits: () => [account]});
+  expect(groups).toMatchObject([
+    {
+      provider: 'Provider A',
+      alias: 'work',
+      windows: [{kind: 'Rate limit', percent: null, historical: true}],
+    },
+  ]);
 });
 
 test('a rate limit without a reset is shown as a historical observation, never a current meter', () => {
@@ -156,10 +159,10 @@ test('a rate limit without a reset is shown as a historical observation, never a
       },
     ],
   });
-  const meter = usageMeters({limits: () => [account]} as FutrynClient)[0]!;
+  const meter = quotaAccounts({limits: () => [account]})[0]!.windows[0]!;
   expect(meter.percent).toBeNull();
-  expect(meter.text).toContain('1.3% used');
-  expect(meter.reset).toContain('Current quota unknown');
+  expect(meter.value).toBe('1.3% used');
+  expect(meter.historical).toBe(true);
 });
 
 test('missing usage and partial source counters keep coverage explicitly incomplete', () => {
@@ -213,9 +216,9 @@ test('mixed snapshots display each item observation and source without making ol
   const rows = limitRows([account]);
   expect(rows.find(row => row.startsWith('API credits'))).toContain(`source live · observed ${old}`);
   expect(rows.find(row => row.startsWith('Rate limit'))).toContain(`source last-turn · observed ${fresh}`);
-  const meters = usageMeters({limits: () => [account]});
-  expect(meters[0]?.reset).toContain(`source live · observed ${old}`);
-  expect(meters[1]?.reset).toContain(`source last-turn · observed ${fresh}`);
+  const windows = quotaAccounts({limits: () => [account]})[0]!.windows;
+  expect(windows[0]?.historical).toBe(false);
+  expect(windows[1]?.historical).toBe(true);
 });
 
 test('subscription windows show their provider-reported duration', () => {

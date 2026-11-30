@@ -4,15 +4,16 @@ import {plainTerminalText} from './output';
 import type {CommandOutcome} from '@cosmew/contracts';
 
 /**
- * Bounds for one exec_command call. Yield bounds and the 10 000-token default are Codex's
- * (`unified_exec/mod.rs`, pinned 75fc67e8). `timeout_ms` is Cosmew's hard lease: Codex keeps
- * terminals until exit or eviction, Cosmew's PID1 deadline bounds an orphan after an owner crash.
- * Output tokens are approximated as 4 bytes each.
+ * Bounds for one exec_command call. Yield bounds default to synchronous-first waits (60 s default,
+ * 120 s max, matching OpenCode's `bash` default timeout) with a 4 000-token default output budget
+ * (up to 14 000 tokens via `max_output_tokens`; overflow is archived in `tool_output`). `timeout_ms`
+ * is Cosmew's hard lease: Codex keeps terminals until exit or eviction, Cosmew's PID1 deadline
+ * bounds an orphan after an owner crash. Output tokens are approximated as 4 bytes each.
  */
 export const EXEC_LIMITS = {
-  defaultYieldMs: 10_000,
+  defaultYieldMs: 60_000,
   minYieldMs: 250,
-  maxYieldMs: 30_000,
+  maxYieldMs: 120_000,
   stdinDefaultYieldMs: 250,
   pollDefaultYieldMs: 5_000,
   /** Lease for commands that may become sessions; one-shot runtimes keep the old 10 s default. */
@@ -20,7 +21,7 @@ export const EXEC_LIMITS = {
   defaultTimeoutMs: 10_000,
   minTimeoutMs: 1_000,
   maxTimeoutMs: 1_800_000,
-  defaultOutputTokens: 10_000,
+  defaultOutputTokens: 4_000,
   minOutputTokens: 100,
   maxOutputTokens: 14_000,
   bytesPerToken: 4,
@@ -57,44 +58,37 @@ export const shellOf = (value: string | undefined) => (value === undefined ? ('b
 export const execDescriptor = {
   name: 'exec_command',
   description:
-    'Runs a command (a PTY when tty is true, plain pipes otherwise), returning output or a session ID for write_stdin. Changes in the live workspace are real and visible to other tools and git. The sandbox is disabled by default; ordinary shell permission checks still apply, and default/acceptEdits ask unless a rule allows the command. When enabled, the sandbox limits writes to working directories, protects credential/state paths and .git writes, and routes HTTP(S) through a domain-filtering proxy; these protections do not apply to unsandboxed commands. autoAllowBashIfSandboxed defaults to false; when explicitly enabled it skips the ordinary Bash prompt for sandboxed commands, while deny/ask rules still apply. Settings may exclude commands from the sandbox under normal shell permissions. If an enabled sandbox blocks a legitimate operation, dangerouslyDisableSandbox with a justification requests one separately approved unsandboxed attempt; never use it to bypass a denied domain or path.',
+    'Run shell command (PTY if tty:true, else pipes); returns output or session ID for write_stdin. Sandbox disabled by default; normal shell permissions apply (autoAllowBashIfSandboxed defaults to false). Enabled sandbox restricts writes, protects credentials/.git, filters HTTP(S). Never bypass denied paths/domains.',
   inputSchema: {
     type: 'object',
     properties: {
-      cmd: {type: 'string', description: 'Shell command to execute.'},
-      workdir: {type: 'string', description: 'Working directory relative to the project root (default ".").'},
-      tty: {type: 'boolean', description: 'True allocates a PTY for the command; false or omitted uses plain pipes.'},
-      shell: {type: 'string', description: 'Shell binary: bash (default) or sh.'},
-      login: {
-        type: 'boolean',
-        description:
-          'Request login-shell startup, which may read shell profile files under the effective launch permissions. Omit for a non-login shell.',
-      },
+      cmd: {type: 'string'},
+      workdir: {type: 'string', description: 'Cwd (default ".").'},
+      tty: {type: 'boolean', description: 'PTY (else pipes).'},
+      shell: {type: 'string', description: 'bash (default) or sh.'},
+      login: {type: 'boolean', description: 'Login shell.'},
       yield_time_ms: {
         type: 'integer',
-        description: `Wait before yielding output. Defaults to ${EXEC_LIMITS.defaultYieldMs} ms; effective range is ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs} ms. A command still running then returns a session ID; that is not a timeout.`,
+        description: `Wait ms (default ${EXEC_LIMITS.defaultYieldMs}, ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}). Omit for normal cmds; set 2000-5000 only for servers/interactive.`,
       },
       max_output_tokens: {
         type: 'integer',
         minimum: EXEC_LIMITS.minOutputTokens,
         maximum: EXEC_LIMITS.maxOutputTokens,
-        description: `Output token budget (default ${EXEC_LIMITS.defaultOutputTokens}); the middle of longer output is omitted.`,
+        description: `Default ${EXEC_LIMITS.defaultOutputTokens}; middle omitted.`,
       },
       timeout_ms: {
         type: 'integer',
         minimum: EXEC_LIMITS.minTimeoutMs,
         maximum: EXEC_LIMITS.maxTimeoutMs,
-        description: `Hard lease for the command and its session (default ${EXEC_LIMITS.defaultLeaseMs} ms). The whole process tree is terminated at this deadline.`,
+        description: `Hard lease ms (default ${EXEC_LIMITS.defaultLeaseMs}).`,
       },
       dangerouslyDisableSandbox: {
         type: 'boolean',
         description:
-          'When the sandbox is enabled, request this one command WITHOUT it: requires a justification, always asks separately, and is refused if allowUnsandboxedCommands is false. When the sandbox is disabled, this flag adds no escalation; ordinary shell permissions apply.',
+          'When the sandbox is enabled, request one unsandboxed run (needs justification; always prompts; refused if allowUnsandboxedCommands is false).',
       },
-      justification: {
-        type: 'string',
-        description: 'User-facing reason for dangerouslyDisableSandbox; omit otherwise.',
-      },
+      justification: {type: 'string', description: 'Reason if disabling sandbox.'},
     },
     required: ['cmd'],
     additionalProperties: false,

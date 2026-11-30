@@ -10,7 +10,7 @@ import type {
 } from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
 import type {PatchPlan, ApplyPatchRuntime} from '../runtimes/apply-patch';
-import type {ToolOutput} from '../context';
+import type {SettingsViewSection, ToolOutput} from '../context';
 
 /** Only the execution shapes needed by the registered built-ins. No plugin or arbitrary runtime port. */
 export type PreparedTool = {
@@ -25,6 +25,7 @@ export type PreparedTool = {
   | {kind: 'read'; file: ResolvedPath; revalidate?: () => ResolvedPath; readDecision?: PermissionDecision}
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
+  | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
   /** Durable memory mutation; authorized as an edit, never as a workspace path. */
   | {kind: 'state-write'; target: string}

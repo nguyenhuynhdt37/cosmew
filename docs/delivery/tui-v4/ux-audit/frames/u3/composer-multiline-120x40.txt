@@ -1,29 +1,29 @@
 
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀
 
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+               ╭────────────────────────────────────────────────────────────────────────────────────────╮
+               │                                                                                        │
+               │               █▄   ▄█     ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██             │
+               │              ▄███████▄   ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██             │
+               │              ██▄███▄██   ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███             │
+               │               ▀██▄██▀     ▀████▀  ▀████▀  ▀█████▀ ██    ██ ██████ ▀█▀  ▀█▀             │
+               │                                                                                        │
+               │                                 Cosmew v0.2.0 · ● Ready                                │
+               │  ────────────────────────────────────────────────────────────────────────────────────  │
+               │  WORKSPACE                                 │ QUICK START                               │
+               │  Model   sample-model                      │ /model    Switch model & effort           │
+               │  Account Personal                          │ /resume   Continue a session              │
+               │  Mode    Manual · sandbox off              │ /sandbox  Toggle OS sandbox               │
+               │  Tools   1 skill                           │ @file     Attach file context             │
+               │  Path    /fixture                          │ Shift+Tab Cycle permission mode           │
+               │  ────────────────────────────────────────────────────────────────────────────────────  │
+               │  RECENT SESSIONS                                                              /resume  │
+               │  › Fix parser validation                                                  1d ago · 1m  │
+               │  › Review test coverage                                                            3m  │
+               │                                                                                        │
+               ╰────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -37,4 +37,4 @@
   Check the tests
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ default · Ctx [----------] ~0/100k (0%) · /effort
+  ⏸ manual mode on · sample-model · ◐ default · /effort

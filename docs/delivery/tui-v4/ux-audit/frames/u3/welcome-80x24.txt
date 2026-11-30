@@ -1,17 +1,17 @@
 
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  No account connected
-██▄███▄██  /fixture
- ▀██▄██▀   /login to connect an account
-
-
-
-
-
-
-
-
-
+    ╭──────────────────────────────────────────────────────────────────────╮
+    │                                                                      │
+    │                █▄   ▄█                                               │
+    │               ▄███████▄   Cosmew v0.2.0                              │
+    │               ██▄███▄██   ○ No account connected                     │
+    │                ▀██▄██▀    /login to connect an account               │
+    │  ──────────────────────────────────────────────────────────────────  │
+    │  Model   No model selected                                           │
+    │  Mode    Manual · sandbox off                                        │
+    │  Path    /fixture                                                    │
+    │  /model · /resume · /sandbox · @file · Shift+Tab                     │
+    │                                                                      │
+    ╰──────────────────────────────────────────────────────────────────────╯
 
 
 

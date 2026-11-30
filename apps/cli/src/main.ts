@@ -11,7 +11,7 @@ import {
   type ModelInfo,
   type ThemeMode,
 } from '@cosmew/contracts';
-import {parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
+import {isSlashCommandInput, parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
 import {loadHostConfig, providerPresets, reservedProviderIds} from '@cosmew/models';
 import {fetchModelsDev, terminalText} from '@cosmew/security';
 import type {ThemePickerTab} from '@cosmew/tui';
@@ -678,7 +678,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
       const line = await input.line('cosmew> ');
       if (signal.aborted) throw new FutrynError('CANCELLED');
       if (line === undefined) break;
-      const parsedCommand = line.trim().startsWith('/') ? parseSlashCommand(line) : null;
+      const parsedCommand = isSlashCommandInput(line) ? parseSlashCommand(line) : null;
       // Legacy scripted /connect provider alias ENV model remains supported.
       const legacyConnect = line.trim().startsWith('/connect ');
       if (parsedCommand?.error && !legacyConnect) {
@@ -852,7 +852,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
         } else if (parsedCommand?.definition?.command === '/clear') {
           resetConversation();
           output(app, conversation ? 'Started a fresh conversation.' : 'Gõ /login để bắt đầu.');
-        } else if (text.startsWith('/')) {
+        } else if (isSlashCommandInput(text)) {
           fail();
         } else {
           await send(line);

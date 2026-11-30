@@ -628,6 +628,57 @@ export interface CompiledMcpSchema {
   schema: Record<string, unknown>;
 }
 
+const AJV_OPTIONS = {
+  strict: true,
+  strictTypes: false,
+  strictTuples: false,
+  strictRequired: false,
+  allErrors: false,
+  coerceTypes: false,
+  useDefaults: false,
+  removeAdditional: false,
+  validateFormats: false,
+  loopRequired: 32,
+  loopEnum: 32,
+  addUsedSchema: false,
+} as const;
+
+const MAX_SHARED_AJV_COMPILATIONS = 64;
+const sharedAjv: Partial<Record<'draft7' | 'draft2020', {instance: Ajv | Ajv2020; compilations: number}>> = {};
+
+function hasSchemaIdentityKeyword(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (
+    Object.hasOwn(value, '$id') ||
+    Object.hasOwn(value, 'id') ||
+    Object.hasOwn(value, '$anchor') ||
+    Object.hasOwn(value, '$dynamicAnchor')
+  ) {
+    return true;
+  }
+  let found = false;
+  forEachChildSchema(value, child => {
+    if (!found && hasSchemaIdentityKeyword(child)) found = true;
+  });
+  return found;
+}
+
+function ajvFor(schema: SchemaMap, is2020: boolean): Ajv | Ajv2020 {
+  const Dialect = is2020 ? Ajv2020 : Ajv;
+  // Keep schema IDs and anchors isolated from meta-schemas and other tools.
+  if (hasSchemaIdentityKeyword(schema)) return new Dialect(AJV_OPTIONS);
+
+  const draft = is2020 ? 'draft2020' : 'draft7';
+  let shared = sharedAjv[draft];
+  // Ajv also keeps generated functions and schema objects in its code-generation scope.
+  // removeSchema does not clear that scope, so rotate the shared instance to bound retention.
+  if (!shared || shared.compilations >= MAX_SHARED_AJV_COMPILATIONS) {
+    shared = sharedAjv[draft] = {instance: new Dialect(AJV_OPTIONS), compilations: 0};
+  }
+  shared.compilations++;
+  return shared.instance;
+}
+
 /** Remote schemas are untrusted. Bound compilation, sanitize vendor `x-*` keywords, and refuse costly/recursive features. */
 export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSchema | undefined {
   try {
@@ -654,19 +705,21 @@ export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSc
     checkSchema(inlined, {allowLocalRef: false});
 
     // Preserve dialect semantics: never strip $schema to compile newer schemas as draft-07.
-    const Validator = is2020 ? Ajv2020 : Ajv;
-    const ajv = new Validator({
-      strict: true,
-      allowUnionTypes: true,
-      allErrors: false,
-      coerceTypes: false,
-      useDefaults: false,
-      removeAdditional: false,
-      validateFormats: false,
-      loopRequired: 32,
-      loopEnum: 32,
-    });
-    return {validate: ajv.compile(inlined), schema: inlined};
+    const dialect = inlined.$schema;
+    const validationSchema =
+      dialect === 'https://json-schema.org/draft-07/schema' || dialect === 'https://json-schema.org/draft-07/schema#'
+        ? {...inlined, $schema: 'http://json-schema.org/draft-07/schema#'}
+        : inlined;
+    const ajv = ajvFor(validationSchema, is2020);
+    try {
+      return {validate: ajv.compile(validationSchema), schema: inlined};
+    } finally {
+      // Even with addUsedSchema disabled, Ajv caches by object identity before compilation finishes.
+      ajv.removeSchema(validationSchema);
+      for (const id of [validationSchema.$id, validationSchema.id]) {
+        if (typeof id === 'string' && id) ajv.removeSchema(id);
+      }
+    }
   } catch {
     return;
   }

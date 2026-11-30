@@ -48,3 +48,5 @@ export function Welcome(props: WelcomeProps) {
     </Box>
   );
 }
+
+export {WelcomeHero} from './hero';

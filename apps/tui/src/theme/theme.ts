@@ -53,6 +53,23 @@ const GITHUB_IDS = new Set<string>(GITHUB_THEME_IDS);
 export function paintsCanvas(id: string, capability: TerminalColorCapability): boolean {
   return GITHUB_IDS.has(id) && capability !== '16' && capability !== 'none';
 }
+
+/** Derive harmonious same-hue surfaces from the measured OSC 11 terminal background for `auto`. */
+function adaptTokensToBackground(base: ThemeTokens, bg: string, mode: 'dark' | 'light'): ThemeTokens {
+  const isLight = mode === 'light';
+  const fg = base.foreground;
+  return {
+    ...base,
+    background: bg,
+    backgroundPanel: mixHex(bg, fg, isLight ? 0.045 : 0.06),
+    backgroundElevated: mixHex(bg, fg, isLight ? 0.08 : 0.1),
+    composerBackground: mixHex(bg, fg, isLight ? 0.06 : 0.085),
+    sidebarBackground: mixHex(bg, fg, isLight ? 0.03 : 0.04),
+    overlayBackground: mixHex(bg, fg, isLight ? 0.04 : 0.05),
+    selection: mixHex(bg, base.accent, isLight ? 0.2 : 0.24),
+    scrollbar: mixHex(bg, fg, 0.22),
+  };
+}
 const MODE_THEME_IDS: Record<ThemeMode, string> = {system: 'auto', dark: 'dark', light: 'light'};
 const THEME_MODES: Record<string, ThemeMode> = {
   auto: 'system',
@@ -279,6 +296,7 @@ export class ThemeEngine {
   private previewAnimations: AnimationConfig | null = null;
   private readonly warnings: string[] = [];
   private readonly listeners = new Set<ThemeChangeListener>();
+  private terminalBackground: string | null = null;
   public readonly wallpaperEngine = new WallpaperEngine(() => this.getActiveTokens());
   public readonly colorCapability: TerminalColorCapability;
 
@@ -488,7 +506,20 @@ export class ThemeEngine {
   /** An answer from the terminal (OSC 11) wins over COLORFGBG and COSMEW_THEME_MODE for `auto`. */
   public applyTerminalBackground(rgb: Rgb | undefined): void {
     if (!rgb || this.fixedSystemPreference) return;
-    this.setSystemDarkPreference(isDarkBackground(rgb));
+    const nextBackground = formatRgbHex([rgb[0], rgb[1], rgb[2]]).toLowerCase();
+    const nextDark = isDarkBackground(rgb);
+    const changed = this.terminalBackground !== nextBackground || this.systemDarkPreference !== nextDark;
+    this.terminalBackground = nextBackground;
+    this.systemDarkPreference = nextDark;
+    if (changed) this.notify();
+  }
+
+  public hasTerminalBackground(): boolean {
+    return this.terminalBackground !== null;
+  }
+
+  public getTerminalBackground(): string | null {
+    return this.terminalBackground;
   }
 
   public setSystemDarkPreference(isDark: boolean): void {
@@ -529,7 +560,17 @@ export class ThemeEngine {
     ) {
       return this.builtInMap.get(`${mode}-ansi`)?.[mode] ?? manifest[mode];
     }
-    return manifest[mode];
+    const base = manifest[mode];
+    if (
+      manifest.id === 'auto' &&
+      this.terminalBackground &&
+      this.colorCapability !== 'none' &&
+      !this.isPreviewing() &&
+      (this.systemDarkPreference ? 'dark' : 'light') === mode
+    ) {
+      return adaptTokensToBackground(base, this.terminalBackground, mode);
+    }
+    return base;
   }
 
   public getActiveWallpaperPresetId(): string | null {

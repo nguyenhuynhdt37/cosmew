@@ -66,6 +66,41 @@ export class HeadTailBuffer {
   }
 }
 
+/** Bounded per-call archive capture. The live head/tail buffer keeps its own smaller budget. */
+export class CommandOutputCapture {
+  private static readonly limit = 1024 * 1024;
+  private readonly streams = {
+    stdout: {bytes: Buffer.alloc(0), length: 0},
+    stderr: {bytes: Buffer.alloc(0), length: 0},
+  };
+  private used = 0;
+  private omitted = 0;
+
+  push(chunk: Buffer, stream: 'stdout' | 'stderr' = 'stdout'): void {
+    const size = Math.min(chunk.length, CommandOutputCapture.limit - this.used);
+    this.omitted += chunk.length - size;
+    if (!size) return;
+    const target = this.streams[stream];
+    const required = target.length + size;
+    if (required > target.bytes.length) {
+      const capacity = Math.min(CommandOutputCapture.limit, Math.max(8192, required, target.bytes.length * 2));
+      const grown = Buffer.allocUnsafe(capacity);
+      target.bytes.copy(grown, 0, 0, target.length);
+      target.bytes = grown;
+    }
+    chunk.copy(target.bytes, target.length, 0, size);
+    target.length = required;
+    this.used += size;
+  }
+
+  result(): {stdout: string; stderr: string; omittedBytes: number} {
+    const decode = ({bytes, length}: {bytes: Buffer; length: number}) =>
+      new TextDecoder().decode(bytes.subarray(0, length), {stream: this.omitted > 0});
+    const {stdout, stderr} = this.streams;
+    return {stdout: decode(stdout), stderr: decode(stderr), omittedBytes: this.omitted};
+  }
+}
+
 /**
  * Terminal output to plain text: CSI/OSC/other escape sequences removed, CR/CRLF normalised, and
  * every remaining control byte except newline and tab dropped, so neither the model nor the TUI

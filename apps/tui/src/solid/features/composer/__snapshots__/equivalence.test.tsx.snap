@@ -118,7 +118,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns idle with startup su
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────
   tab/→ accept suggestion · shift+tab permissions · / commands · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ low · Ctx ~0/100k · /effort · ? help"
+  ⏸ manual mode on · sample-model · ◐ low · /effort · ? help"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns bash mode prompt and footer 1`] = `
@@ -128,7 +128,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns bash mode prompt and
 ! git status
 ────────────────────────────────────────────────────────────────────────────────
   enter run shell · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx ~0/100k · ! for shell mode"
+  ⏸ manual mode on · sample-model · ◐ low · ! for shell mode · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns multiline prompt with editor hint 1`] = `
@@ -140,7 +140,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns multiline prompt wit
   line two
 ────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns slash autocomplete menu 1`] = `
@@ -156,7 +156,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns slash autocomplete m
 ❯ /he
 ────────────────────────────────────────────────────────────────────────────────
   enter run · tab complete · ↑/↓ select · esc dismiss
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns file @ autocomplete menu 1`] = `
@@ -169,7 +169,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns file @ autocomplete 
 ❯ @src
 ────────────────────────────────────────────────────────────────────────────────
   enter insert · tab complete · ↑/↓ select · esc dismiss
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns busy with queued input and shells 1`] = `
@@ -189,7 +189,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns acceptEdits permissi
 ❯ edit file
 ────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏵⏵ accept edits on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏵⏵ accept edits on · sample-model · ◐ low · /effort · shift+tab to cycle"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns plan permission mode 1`] = `
@@ -199,7 +199,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns plan permission mode
 ❯ inspect code
 ────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏸ plan mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏸ plan mode on · sample-model · ◐ low · /effort · shift+tab to cycle"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns bypassPermissions mode 1`] = `
@@ -209,7 +209,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns bypassPermissions mo
 ❯ Custom placeholder
 ────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions · / commands
-  ⏵⏵ bypass permissions on · sample-model · ◐ low · Ctx ~0/100k · ? help"
+  ⏵⏵ bypass permissions on · sample-model · ◐ low · /effort · ? help"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 80 columns vim INSERT mode 1`] = `
@@ -219,7 +219,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns vim INSERT mode 1`] 
 ❯ vim draft
 ────────────────────────────────────────────────────────────────────────────────
   -- INSERT -- · enter send · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%)"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns idle with startup suggestion and effort 1`] = `
@@ -229,7 +229,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns idle with startup s
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   tab/→ accept suggestion · shift+tab permissions · / commands · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort · ? help"
+  ⏸ manual mode on · sample-model · ◐ low · /effort · ? help"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns bash mode prompt and footer 1`] = `
@@ -239,7 +239,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns bash mode prompt an
 ! git status
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter run shell · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · ! for shell mode · /effort"
+  ⏸ manual mode on · sample-model · ◐ low · ! for shell mode · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns multiline prompt with editor hint 1`] = `
@@ -251,7 +251,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns multiline prompt wi
   line two
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns slash autocomplete menu 1`] = `
@@ -267,7 +267,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns slash autocomplete 
 ❯ /he
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter run · tab complete · ↑/↓ select · esc dismiss
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns file @ autocomplete menu 1`] = `
@@ -280,7 +280,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns file @ autocomplete
 ❯ @src
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter insert · tab complete · ↑/↓ select · esc dismiss
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns busy with queued input and shells 1`] = `
@@ -290,7 +290,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns busy with queued in
 ❯ ↑ edit queued messages
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter queue · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · Esc to interrupt · 2 shells · ↓ to manage"
+  ⏸ manual mode on · sample-model · ◐ low · Esc to interrupt · /effort · 2 shells · ↓ to manage"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns acceptEdits permission mode 1`] = `
@@ -300,7 +300,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns acceptEdits permiss
 ❯ edit file
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏵⏵ accept edits on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort · shift+tab to cycle"
+  ⏵⏵ accept edits on · sample-model · ◐ low · /effort · shift+tab to cycle"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns plan permission mode 1`] = `
@@ -310,7 +310,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns plan permission mod
 ❯ inspect code
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions
-  ⏸ plan mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort · shift+tab to cycle"
+  ⏸ plan mode on · sample-model · ◐ low · /effort · shift+tab to cycle"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns bypassPermissions mode 1`] = `
@@ -320,7 +320,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns bypassPermissions m
 ❯ Custom placeholder
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions · / commands · ctrl+r history
-  ⏵⏵ bypass permissions on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort · ? help"
+  ⏵⏵ bypass permissions on · sample-model · ◐ low · /effort · ? help · shift+tab to cycle"
 `;
 
 exports[`Composer Ink/Solid frame equivalence at 120 columns vim INSERT mode 1`] = `
@@ -330,5 +330,5 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns vim INSERT mode 1`]
 ❯ vim draft
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   -- INSERT -- · enter send · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ low · Ctx [----------] ~0/100k (0%) · /effort"
+  ⏸ manual mode on · sample-model · ◐ low · /effort"
 `;

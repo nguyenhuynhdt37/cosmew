@@ -37,4 +37,4 @@
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   tab/→ accept suggestion · shift+tab permissions · / commands · @ files · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ default · Ctx [----------] ~0/100k (0%) · /effort · ? help
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help

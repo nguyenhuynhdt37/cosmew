@@ -25,6 +25,8 @@ import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
  * exactly this call, like `once`.
  */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
+export const SETTINGS_VIEW_SECTIONS = ['mcp', 'model', 'appearance', 'permissions'] as const;
+export type SettingsViewSection = (typeof SETTINGS_VIEW_SECTIONS)[number];
 
 export interface ApprovalRequest {
   tool: string;
@@ -36,7 +38,8 @@ export interface ApprovalRequest {
     | 'process.execute'
     | 'network.connect'
     | 'network.search'
-    | 'mcp.call';
+    | 'mcp.call'
+    | 'settings.read';
   /** Workspace-relative target, or the exact command for `process.execute`. */
   target: string;
   reason: string;
@@ -76,6 +79,8 @@ export interface ToolAuditRecord {
 }
 
 export interface ToolDispatcherOptions {
+  /** Only safe, bounded host projections. Never supplies a raw settings document. */
+  settingsView?: (section: SettingsViewSection) => object;
   /** Owning conversation captured at command launch, including subagents. */
   sessionId?: () => string | undefined;
   checkpoints?: {
@@ -141,6 +146,8 @@ export interface ToolDispatcherOptions {
    * root. Names are `mcp__server__tool`. The dispatcher authorizes each call before `call`.
    */
   mcp?: {
+    /** Optional cheap version token that changes whenever the live MCP tool catalog changes. */
+    toolsVersion?(): string;
     tools(): readonly {
       name: string;
       description: string;
@@ -254,7 +261,10 @@ export function commandGrantTarget(
   });
 }
 
-export type ToolOutput = Omit<ToolResult, 'callId' | 'name'>;
+export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
+  /** Private to the dispatcher. The raw streams cannot pass the public ToolResult schema. */
+  commandCapture?: NonNullable<import('@cosmew/contracts').CommandOutcome['capturedOutput']> & {incomplete: boolean};
+};
 export type Audit = (record: Omit<ToolAuditRecord, 'at' | 'callId' | 'tool'>) => void;
 
 /**

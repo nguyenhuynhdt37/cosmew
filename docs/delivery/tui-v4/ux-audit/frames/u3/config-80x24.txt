@@ -1,24 +1,24 @@
 
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
-
-  Appearance scope: global
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search settings…                                                       │
-  ╰──────────────────────────────────────────────────────────────────────────╯
-  ❯ Auto-compact        ON
-    Verbose             OFF
-    Show turn duration  ON
-    Workspace           /fixture
-    Active directory    /fixture
-    Shell               Runtime-selected shell
-    Notifications       Unavailable
-    Language            English interface
-    Terminal shortcuts  Defaults plus ~/.cosmew/keybindings.json (run /keybin…
-    Editor mode         normal
-    Provider            Sample API
-      ↓ 41 more
-  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
-  Tab/Shift+Tab pages · Ctrl+G appearance scope
+ Settings
+ Status [Config] Usage Stats
+ General                                               Appearance scope: global
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ Search settings…                                                         │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ❯ Auto-compact        ON
+   Verbose             OFF
+   Show turn duration  ON
+   Workspace           /fixture
+   Active directory    /fixture
+   Shell               Runtime-selected shell
+   Notifications       Unavailable
+   Language            English interface
+   Terminal shortcuts  Defaults plus ~/.cosmew/keybindings.json (run /keybindi…
+   Editor mode         normal
+   Provider            Sample API
+   Account             Personal
+     ↓ 40 more
+ ↑/↓ move · ←/→/Enter change · / search
+ Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

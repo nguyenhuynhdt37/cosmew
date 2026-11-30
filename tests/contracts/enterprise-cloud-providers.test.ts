@@ -18,6 +18,7 @@ import {
   ProviderTransport,
   canonicalAwsUri,
   loadHostConfig,
+  normalizeModel,
   renderProviderToml,
   resolveAwsCredentials,
   signAwsSigV4,
@@ -749,6 +750,57 @@ describe('Enterprise Cloud Providers end-to-end wire integration (local mock HTT
     expect(seen.claudeBody?.anthropic_version).toBe('vertex-2023-10-16');
     expect(seen.claudeBody?.model).toBeUndefined();
     expect(JSON.stringify(seen.claudeBody)).toContain('"cache_control":{"type":"ephemeral"}');
+  });
+
+  test('AWS Bedrock includes thinking inside the caller and model output ceilings', async () => {
+    const modelId = 'us.anthropic.claude-sonnet-4-5-20250929-v1:0';
+    const bodies: unknown[] = [];
+    const baseURL = startServer(async req => {
+      bodies.push(await req.json());
+      return Response.json({
+        output: {message: {role: 'assistant', content: [{text: 'ok'}]}},
+        stopReason: 'end_turn',
+        usage: {inputTokens: 10, outputTokens: 1, totalTokens: 11},
+      });
+    });
+    const provider: Provider = {
+      id: 'bedrock-key',
+      name: 'Bedrock Key',
+      protocol: 'bedrock',
+      baseURL,
+      auth: 'api-key',
+      catalog: 'manual',
+      metadataVersion: 1,
+      timeoutMs: 10000,
+      reasoning: {efforts: ['high'], budgets: {high: 1024}},
+      aws: {region: 'us-east-1'},
+    };
+    const keyId = crypto.randomUUID();
+    const transport = new ProviderTransport(
+      provider,
+      makeAccount(provider, {kind: 'keyring', key: keyId}),
+      memoryVault({[keyId]: 'fixture-key'}),
+      new ConfiguredNetworkPolicy(),
+    );
+    const info = normalizeModel(modelId, provider.id);
+    info.outputLimit = 2048;
+    info.capabilities.reasoning = 'supported';
+    info.reasoningEfforts = ['high'];
+    const adapter = new ProviderAdapter(transport, modelId, info);
+    await adapter.generate({...makeRequest(modelId), reasoningEffort: 'high', maxOutputTokens: 1536});
+    await adapter.generate({...makeRequest(modelId), reasoningEffort: 'high'});
+    expect(bodies).toEqual(
+      [1536, 2048].map(maxTokens =>
+        expect.objectContaining({
+          inferenceConfig: {maxTokens},
+          additionalModelRequestFields: expect.objectContaining({thinking: {type: 'enabled', budget_tokens: 1024}}),
+        }),
+      ),
+    );
+    await expect(
+      adapter.generate({...makeRequest(modelId), reasoningEffort: 'high', maxOutputTokens: 1024}),
+    ).rejects.toMatchObject({code: 'UNSUPPORTED'});
+    expect(bodies).toHaveLength(2);
   });
 
   test('AWS Bedrock Converse (SigV4 + cachePoint fallback), ConverseStream EventStream (Bearer API key), and Catalog', async () => {

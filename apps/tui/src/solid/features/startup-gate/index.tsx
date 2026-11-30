@@ -7,7 +7,6 @@ import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
 import {DialogBody, DialogFrame, KeyHint, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
 import {Onboarding, useOnboarding} from '../onboarding';
-export {verificationMessage} from '../../../core/features/startup-gate/logic';
 export interface StartupGateOptions {
   onReady(): void;
   onExit(): void;

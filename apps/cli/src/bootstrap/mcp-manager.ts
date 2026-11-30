@@ -1,4 +1,4 @@
-import {join, resolve} from 'node:path';
+import {basename, join, resolve} from 'node:path';
 import {lstatSync} from 'node:fs';
 import {
   FutrynError,
@@ -10,7 +10,7 @@ import {
   type McpManagementResult,
 } from '@cosmew/contracts';
 import {FileMcpSettings, FileMcpAuthStore} from '@cosmew/persistence';
-import {registerConfigSecrets} from '@cosmew/security';
+import {registerConfigSecrets, terminalText} from '@cosmew/security';
 import {
   McpHub,
   McpCatalog,
@@ -348,6 +348,40 @@ export class McpManager {
         servers: [],
         problems: ['MCP user configuration could not be read. Fix the file before making changes.'],
       };
+    }
+  }
+
+  /** Model-facing projection. Reads local metadata without authenticating, starting or contacting a server. */
+  settingsView() {
+    const management = '/mcp';
+    try {
+      const {servers, problems} = this.read();
+      const live = new Map(this.hub.snapshot().servers.map(server => [server.name, server]));
+      const visible = (value: string) => terminalText(this.options.redact(value)).slice(0, 128);
+      return {
+        management,
+        addServer: '/mcp add',
+        servers: servers.slice(0, 16).map(spec => {
+          const observed = live.get(spec.name);
+          const executable = spec.transport === 'stdio' ? basename(spec.command.replaceAll('\\', '/')) : undefined;
+          return {
+            name: visible(spec.name),
+            transport: spec.transport,
+            connection:
+              spec.enabled === false
+                ? 'disabled'
+                : spec.transport === 'http' && this.loggedOut.has(spec.url)
+                  ? 'needs-auth'
+                  : (observed?.state ?? 'stopped'),
+            toolCount: observed?.tools ?? 0,
+            ...(executable ? {executable: visible(executable)} : {}),
+          };
+        }),
+        ...(servers.length > 16 ? {omittedServers: servers.length - 16} : {}),
+        ...(problems.length ? {configurationIssues: problems.length} : {}),
+      };
+    } catch {
+      return {management, available: false, message: 'MCP user configuration could not be read.'};
     }
   }
   private change(

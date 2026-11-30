@@ -832,7 +832,20 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.snapshotValue(this.snapshot.backgroundTasks);
   }
   backgroundCurrentTask(): BackgroundTask | undefined {
-    return this.snapshotValue(this.snapshot.backgroundCurrentTask);
+    if (this.closed) return undefined;
+    const active =
+      this.snapshot.isSending ||
+      (this.snapshot.statusDefault?.phase !== undefined && this.snapshot.statusDefault.phase !== 'idle');
+    if (!active) return undefined;
+    void this.invokeRpc('backgroundCurrentTask', []).catch(() => undefined);
+    return {
+      id: 'foreground',
+      kind: 'shell',
+      description: 'foreground task',
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      outputTail: '',
+    };
   }
   inspectSubagent(agentId: string): SubagentSummaryView | undefined {
     const found = this.snapshot.subagents.find(item => item.id === agentId);

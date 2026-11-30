@@ -21,6 +21,8 @@ export function createTranscriptBatcher(
 ) {
   let state = initial;
   let pending: DeltaAction[] = [];
+  let pendingUsage: DeltaAction | undefined;
+  let publishRequested = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduledAt = 0;
   let firstPendingAt = 0;
@@ -42,14 +44,18 @@ export function createTranscriptBatcher(
   const publish = (action?: TranscriptAction, forceMetadata = false) => {
     cancelTimer();
     if (disposed) return;
-    if (!pending.length && !action) {
+    if (!pending.length && !pendingUsage && !publishRequested && !action) {
       if (forceMetadata) commitMetadata();
       return;
     }
-    if (pending.length) lastDeltaPaintAt = Date.now();
+    if (pending.length || pendingUsage || publishRequested) lastDeltaPaintAt = Date.now();
     for (const delta of pending) state = reduceTranscript(state, delta);
     pending = [];
     firstLineBreakAt = undefined;
+    const updateMetadata = !!pendingUsage;
+    if (pendingUsage) state = reduceTranscript(state, pendingUsage);
+    pendingUsage = undefined;
+    publishRequested = false;
     if (action) state = reduceTranscript(state, action);
     // Only an existing part can bypass the store. New parts mount their own
     // view and semantic transitions settle previous parts in the same batch.
@@ -58,6 +64,7 @@ export function createTranscriptBatcher(
     const painted =
       !forceMetadata &&
       !action &&
+      !updateMetadata &&
       paintTail &&
       item?.streaming &&
       part !== undefined &&
@@ -66,11 +73,33 @@ export function createTranscriptBatcher(
     if (!painted) commitMetadata();
     onPublish?.();
   };
+  const schedule = (deadline: number) => {
+    const now = Date.now();
+    if (deadline <= now) publish();
+    else if (timer === undefined || deadline < scheduledAt) {
+      cancelTimer();
+      scheduledAt = deadline;
+      timer = setTimeout(publish, deadline - now);
+    }
+  };
+  const requestPublish = () => {
+    if (disposed || publishRequested) return;
+    publishRequested = true;
+    if (timer === undefined) {
+      const start = lastDeltaPaintAt === -Infinity ? Date.now() : lastDeltaPaintAt;
+      schedule(start + STREAM_PAINT_INTERVAL_MS);
+    }
+  };
   return {
     apply(action: TranscriptAction) {
       if (disposed) return;
+      if (action.type === 'event' && action.event.type === 'usage') {
+        pendingUsage = action;
+        requestPublish();
+        return;
+      }
       if (action.type !== 'event' || (action.event.type !== 'textDelta' && action.event.type !== 'reasoningDelta')) {
-        // Usage and other observer events can arrive in the middle of a row.
+        // Observer events can arrive in the middle of a row.
         // Only boundaries that change the active transcript part reset it.
         if (
           action.type !== 'event' ||
@@ -112,13 +141,10 @@ export function createTranscriptBatcher(
         firstLineBreakAt === undefined
           ? Math.max(lastDeltaPaintAt, firstPendingAt) + STREAM_PAINT_INTERVAL_MS
           : Math.min(lastDeltaPaintAt + STREAM_PAINT_INTERVAL_MS, firstLineBreakAt + LINE_PUBLISH_DEADLINE_MS);
-      if (boundary || deadline <= now) publish();
-      else if (timer === undefined || deadline < scheduledAt) {
-        cancelTimer();
-        scheduledAt = deadline;
-        timer = setTimeout(publish, deadline - now);
-      }
+      if (boundary) publish();
+      else schedule(deadline);
     },
+    requestPublish,
     flush: () => publish(),
     sync: () => publish(undefined, true),
     uncommittedTail: () => (state !== committed ? state.items.findLast(item => item.id === state.activeId) : undefined),
@@ -130,6 +156,7 @@ export function createTranscriptBatcher(
       disposed = true;
       cancelTimer();
       pending = [];
+      pendingUsage = undefined;
     },
   };
 }

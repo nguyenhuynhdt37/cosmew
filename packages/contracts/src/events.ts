@@ -15,6 +15,7 @@ export type ErrorCode =
   | 'BUDGET'
   | 'RUNTIME_UNAVAILABLE'
   | 'CONTEXT_LIMIT'
+  | 'OUTPUT_LIMIT'
   | 'STALLED';
 const safeMessages: Record<ErrorCode, string> = {
   INVALID_INPUT: 'Invalid configuration or request. Check help and field formats.',
@@ -36,6 +37,7 @@ const safeMessages: Record<ErrorCode, string> = {
   STALLED: 'No safe progress after bounded recovery. Review the unfinished task and tool evidence before continuing.',
   CONTEXT_LIMIT:
     'The conversation plus the output reserve no longer fits the model context window. Critical user constraints and recent execution evidence cannot be safely compacted further. Reduce output reserve, explicitly narrow the task, or choose a larger context window.',
+  OUTPUT_LIMIT: 'The response reached the model output limit. The completed work and partial response are available.',
   BUDGET:
     'Estimated cost guard denied the request: pricing is unknown or the estimate exceeds your limit. Refresh metadata or explicitly change the limit; this is not a billing guarantee.',
 };

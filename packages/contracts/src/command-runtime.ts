@@ -53,6 +53,8 @@ export interface CommandRequest {
   /** Hard lease: the runtime terminates the whole process tree at this deadline. */
   timeoutMs: number;
   maxOutputBytes: number;
+  /** Host requests a separate bounded capture for authorized evidence archival. */
+  captureOutput?: boolean;
   /** Wait before returning a running session (Codex yield_time_ms). Omitted: wait for exit or lease. */
   yieldTimeMs?: number;
   /** Defaults to `{mode:'read-only',network:false}` for runtimes that predate ADR 0034. */
@@ -81,6 +83,8 @@ export interface CommandOutcome {
   signal: string | null;
   output: string;
   omittedBytes: number;
+  /** Internal capture for the dispatcher to sanitize and archive. Never emitted as live or tool result output. */
+  capturedOutput?: {stdout: string; stderr: string; omittedBytes: number};
   durationMs: number;
   lifecycle?: CommandLifecycle;
   /** The sandbox wrapper itself failed (bad profile, missing binary); the command never ran. */

@@ -83,7 +83,7 @@ test('host gates initial command, streams tool and session approval, history foc
   await key(view, '\r');
   await settle();
   expect(f.prompts).toEqual(['hello']);
-  expect(f.checks()).toBe(1);
+  expect(f.checks()).toBe(0);
   expect(view.lastFrame()).toContain('2. Yes, and');
   await key(view, '2');
   await settle();
@@ -108,26 +108,27 @@ test('host gates initial command, streams tool and session approval, history foc
   expect(f.client.toolsEnabled()).toBe(false);
   expect(f.client.listPendingPermissions()).toEqual([]);
 });
-test('cancelling a pending first-send check keeps the draft and sends no prompt', async () => {
+test('Escape cancels the actual first turn', async () => {
   const f = fixture();
   let request: AbortSignal | undefined;
-  f.ports.validateAccount = async (_account, signal) => {
+  f.ports.sendTurn = async function* (_id, content, signal) {
+    f.prompts.push(content);
     request = signal;
-    await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), {once: true}));
+    yield {type: 'started', requestId: 'fixture-first-turn'};
+    if (!signal?.aborted)
+      await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), {once: true}));
     throw new FutrynError('CANCELLED');
   };
   f.client.trustWorkspace();
   const view = await renderSessionView(() => <SessionApp client={f.client} width={80} />);
   await untilReady(view);
-  await key(view, 'kept input');
+  await key(view, 'cancel this turn');
   await key(view, '\r');
   expect(request).toBeDefined();
-  expect(view.lastFrame()).toContain('Checking account…');
   await key(view, '\x1b');
   expect(request?.aborted).toBe(true);
-  expect(view.lastFrame()).toContain('kept input');
-  expect(view.lastFrame()).not.toContain('Checking account…');
-  expect(f.prompts).toEqual([]);
+  expect(f.prompts).toEqual(['cancel this turn']);
+  expect(f.checks()).toBe(0);
 });
 
 test('compact echoes in the transcript before its backend completes and updates the same row', async () => {
@@ -277,6 +278,32 @@ test('/config applies Claude-style multiple key=value arguments', async () => {
   );
   expect(f.client.getAppearance()).toMatchObject({mode: 'dark', syntaxHighlighting: false, sidebar: true});
   expect(notices).toEqual(['Updated mode.', 'Updated syntaxHighlighting.', 'Updated sidebar.']);
+});
+
+test.each([
+  ['397-line document', ['# Task brief', ...Array.from({length: 396}, (_, i) => `Requirement ${i + 1}`)].join('\n')],
+  ['two-line document', '# Task brief\nRead the requirements.'],
+  ['long single-line paste', '# ' + 'requirement '.repeat(100).trimEnd()],
+])('Enter sends a pasted %s to the model once without saving memory', async (_label, prompt) => {
+  const {client, ports, prompts} = fixture();
+  let writes = 0;
+  ports.sendTurn = async function* (_id, content) {
+    prompts.push(content);
+    yield {type: 'textDelta', text: 'Received the brief'};
+  };
+  ports.memoryAction = async () => {
+    writes++;
+    return {name: 'memory', callId: 'm', status: 'ok', content: 'Memory saved.'};
+  };
+  client.trustWorkspace();
+  const view = await renderSessionView(() => <SessionApp client={client} width={90} />);
+  await untilReady(view);
+  await view.mockInput.pasteBracketedText(prompt);
+  await view.flush();
+  await key(view, '\r');
+  expect(writes).toBe(0);
+  await waitForFrame(view, frame => frame.includes('Received the brief'));
+  expect(prompts).toEqual([prompt]);
 });
 
 test('host routes quick memory to public API and shell output/escape to transcript and shutdown', async () => {
@@ -465,7 +492,7 @@ test('unsupported backend commands say Not implemented and effort status preserv
   expect(f.client.status().reasoningEffort).toBe(before);
 });
 
-test('the signed-out composer can open Connect and choose a model', async () => {
+test('the signed-out composer can connect, choose a model, and send without another check', async () => {
   const f = fixture();
   let connected = false;
   f.settings.accounts = [];
@@ -503,6 +530,13 @@ test('the signed-out composer can open Connect and choose a model', async () => 
   await settle();
   expect(f.checks()).toBe(1);
   expect(view.lastFrame()).toContain('manual mode on');
+  await key(view, 'first message after login');
+  await key(view, '\r');
+  await waitForFrame(view, frame => frame.includes('2. Yes, and'), 4000);
+  expect(f.prompts).toEqual(['first message after login']);
+  expect(f.checks()).toBe(1);
+  await key(view, '2');
+  await waitForFrame(view, frame => frame.includes('Integrated answer'), 4000);
   await view.unmount();
   expect(f.client.toolsEnabled()).toBe(false);
 });

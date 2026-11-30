@@ -65,6 +65,7 @@ test('registry rejects duplicate identities, owns descriptor snapshots and route
     'exec_command',
     'apply_patch',
     'edit',
+    'multiedit',
     'write',
     'web_fetch',
   ]);

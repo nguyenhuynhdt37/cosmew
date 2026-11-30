@@ -103,10 +103,10 @@ test('settings search treats Space as text, Escape clears search, and list navig
 
 test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and details retain their footer', async () => {
   const view = await render(() => <SettingsDialog />);
-  expect(view.frame()).toContain('Status   Config   Usage   Stats');
+  expect(view.frame()).toContain('Status [Config] Usage Stats');
   expect(view.frame()).toContain('⌕ Search settings…');
-  expect(view.frame()).toContain('↑/↓ move · ←/→/Enter change · Esc to go back · / search');
-  expect(view.frame()).toContain('Tab/Shift+Tab pages · Ctrl+G appearance scope');
+  expect(view.frame()).toContain('↑/↓ move · ←/→/Enter change · / search');
+  expect(view.frame()).toContain('Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close');
   // Even after Up from the first Config row, ←/→ must never switch tabs.
   await key(view, up);
   await key(view, right);
@@ -114,7 +114,8 @@ test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and de
   expect(view.frame()).toMatch(/Auto-compact +OFF/);
   // Tab switches Config -> Usage -> Stats -> Status -> Config.
   await key(view, tab);
-  expect(view.frame()).toContain('Tab/Shift+Tab pages · Esc to close · d details');
+  expect(view.frame()).toContain('Tab/Shift+Tab pages · Esc to close');
+  expect(view.frame()).toContain('d details · r refresh quota');
   // Arrows on Usage must not switch tabs.
   await key(view, right);
   await key(view, left);
@@ -448,6 +449,72 @@ test('Usage retains historical quota and unknown accounts without rereading quot
   const before = reads;
   await key(view, down);
   expect(reads).toBe(before);
+});
+
+test('Usage groups quota windows and can reach accounts with no reported quota in a short terminal', async () => {
+  const fixture = dialogFixture();
+  const usage = fixture.client.usage();
+  fixture.client.usage = () => ({
+    ...usage,
+    turns: 2,
+    inputTokens: 24540800,
+    outputTokens: 179700,
+    estimatedCostUSD: 15.226356,
+  });
+  const future = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+  const expired = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+  fixture.client.limits = () => [
+    {
+      accountId: 'other',
+      providerId: 'other',
+      providerName: 'Other provider',
+      alias: 'work',
+      source: 'unavailable',
+      observedAt: null,
+      items: [],
+    },
+    {
+      accountId: 'test',
+      providerId: 'test',
+      providerName: 'Local gateway',
+      alias: 'personal',
+      source: 'last-turn',
+      observedAt: null,
+      items: [
+        {label: 'Primary', kind: 'subscription-quota', windowMinutes: 300, unit: '%', usedPercent: 85, resetAt: future},
+        {
+          label: 'Weekly',
+          kind: 'subscription-quota',
+          windowMinutes: 10080,
+          unit: '%',
+          usedPercent: 40,
+          resetAt: expired,
+        },
+      ],
+    },
+  ];
+  const view = await render(() => <SettingsDialog initialTab="Usage" />, fixture, {width: 80, rows: 24});
+  const wide = view.frame();
+  expect(wide).toMatch(/24\.54M +179\.7k +\$15\.23/);
+  expect(wide.match(/Local gateway \/ personal/g)).toHaveLength(1);
+  expect(wide).toMatch(/Primary · 5h window +[█░]+ 85% used +Reset /);
+  expect(wide).toMatch(/Weekly · 7d window +Last reported 40% used/);
+  expect(wide.match(/█+/g)).toHaveLength(1);
+  expect(wide).not.toContain(future);
+  expect(wide).toContain('Current quota unknown');
+  await view.resize(40, 15);
+  expect(view.frame()).toContain('Esc to close');
+  expect(view.frame()).toContain('PgUp/PgDn');
+  const top = view.frame();
+  await key(view, down);
+  expect(view.frame()).not.toBe(top);
+  await key(view, '\x1b[6~');
+  expect(view.frame()).toContain('Other provider / work');
+  expect(view.frame()).toContain('Quota not reported');
+  expect(view.frame()).toContain('Esc to close');
+  await key(view, '\x1b[5~');
+  await key(view, '\x1b[5~');
+  expect(view.frame()).toContain('Session usage');
 });
 
 test('Config preferences switch the live transcript and persist when the Solid shell reopens', async () => {

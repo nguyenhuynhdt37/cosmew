@@ -21,4 +21,4 @@
 ❯ Type to queue
 ────────────────────────────────────────────────────────────────────────────────
   enter queue · ctrl+j new line · shift+tab permissions
-  ⏸ manual mode on · sample-model · ◐ default · Ctx ~0/100k · Esc to interrupt
+  ⏸ manual mode on · sample-model · ◐ default · Esc to interrupt · /effort

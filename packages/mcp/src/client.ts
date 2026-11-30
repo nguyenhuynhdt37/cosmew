@@ -2,10 +2,13 @@ import {pinnedMcpOAuthFetch, validateMcpOAuthFetchTarget, type McpOAuthLookup} f
 import {UnauthorizedError} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import {
+  CallToolResultSchema,
+  ContentBlockSchema,
   GetPromptResultSchema,
   PromptListChangedNotificationSchema,
   PromptSchema,
   ReadResourceResultSchema,
+  ResourceLinkSchema,
   ResourceListChangedNotificationSchema,
   ResourceSchema,
   ResourceTemplateSchema,
@@ -23,6 +26,14 @@ export const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const MAX_MCP_OUTPUT_BYTES = 64 * 1024;
 export const MAX_MCP_RESOURCES = 128;
 export const MAX_MCP_PROMPTS = 64;
+
+// The SDK types callTool with its built-in result schema. Defaulting the optional wire name
+// to an empty string preserves that parsed result type while accepting URI-only links.
+const toolResultSchema = CallToolResultSchema.extend({
+  content: ContentBlockSchema.or(ResourceLinkSchema.extend({name: ResourceLinkSchema.shape.name.default('')}))
+    .array()
+    .default([]),
+}) as unknown as typeof CallToolResultSchema;
 
 export interface McpClientOptions {
   endpoint: URL;
@@ -72,6 +83,7 @@ export interface McpPromptGetResult {
 
 interface ClientSession {
   client: Client;
+  transport: StreamableHTTPClientTransport;
   oversize?: FutrynError;
 }
 
@@ -86,9 +98,9 @@ export class McpClient {
   private pendingClient?: Client;
   private attempt?: AbortController;
   private activeCalls = 0;
-  private transport?: StreamableHTTPClientTransport;
   private connecting?: Promise<ClientSession>;
   private closed = false;
+  private closing?: Promise<void>;
   private readonly lifetime = new AbortController();
   constructor(private readonly options: McpClientOptions) {
     const endpoint = options.endpoint;
@@ -113,7 +125,6 @@ export class McpClient {
         this.options.onResourcesListChanged?.();
       });
       this.pendingClient = client;
-      const session: ClientSession = {client};
       const fetchImpl = this.options.fetch ?? fetch;
       const maxResponseBytes = this.options.maxResponseBytes ?? MAX_MCP_RESPONSE_BYTES;
       const failOversize = () => {
@@ -121,7 +132,7 @@ export class McpClient {
         session.oversize ??= error;
         attempt.abort(error);
         // Close the transport so SSE-backed requests reject immediately instead of idling until MCP_TIMEOUT_MS.
-        void this.transport?.close().catch(() => undefined);
+        void transport.close().catch(() => undefined);
         return error;
       };
       const boundedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -182,12 +193,13 @@ export class McpClient {
           headers: response.headers,
         });
       };
-      this.transport = new StreamableHTTPClientTransport(this.options.endpoint, {
+      const transport = new StreamableHTTPClientTransport(this.options.endpoint, {
         fetch: boundedFetch,
         authProvider: this.options.authProvider,
       });
+      const session: ClientSession = {client, transport};
       try {
-        await client.connect(this.transport, {
+        await client.connect(transport, {
           timeout: this.options.timeoutMs ?? MCP_TIMEOUT_MS,
           signal: AbortSignal.any([this.lifetime.signal, attempt.signal]),
         });
@@ -234,6 +246,20 @@ export class McpClient {
       if (deadline.aborted || (error instanceof Error && /timed out/i.test(error.message)))
         throw new FutrynError('TIMEOUT');
       if (error instanceof FutrynError) throw error;
+      // Session-bearing HTTP 404 means the server no longer recognizes this session.
+      // Discard it before any later request; the current operation is never replayed.
+      if (
+        session &&
+        session === this.session &&
+        session.transport.sessionId &&
+        error instanceof StreamableHTTPError &&
+        error.code === 404
+      ) {
+        this.session = undefined;
+        void session.client.close().catch(() => undefined);
+        this.options.onDisconnect?.();
+        throw new FutrynError('TRANSPORT');
+      }
       if (error instanceof UnauthorizedError || (error instanceof StreamableHTTPError && error.code === 401))
         throw new FutrynError('AUTH');
       // SDK errors may embed endpoint query credentials or remote response bodies. Never return them.
@@ -246,7 +272,7 @@ export class McpClient {
 
   async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpTextResult> {
     return this.run(signal, async (client, combined) => {
-      const result = await client.callTool({name, arguments: args}, undefined, {
+      const result = await client.callTool({name, arguments: args}, toolResultSchema, {
         signal: combined,
         timeout: this.options.timeoutMs ?? MCP_TIMEOUT_MS,
       });
@@ -300,10 +326,14 @@ export class McpClient {
   }
 
   async close(): Promise<void> {
+    if (this.closing) return this.closing;
     this.closed = true;
     this.lifetime.abort();
     this.attempt?.abort();
-    await Promise.allSettled([this.session?.client.close(), this.pendingClient?.close()]);
+    this.closing = Promise.allSettled([this.session?.client.close(), this.pendingClient?.close()]).then(
+      () => undefined,
+    );
+    return this.closing;
   }
 }
 
@@ -753,6 +783,36 @@ function safeText(value: string, redact: (text: string) => string): string {
   return redact(value);
 }
 
+function formatResourceLink(uri: string, item: Record<string, unknown>, redact: (text: string) => string): string {
+  const clean = (value: string, max: number) =>
+    clip(
+      safeText(value, redact)
+        .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ')
+        .trim(),
+      max,
+    );
+  const safeUri = uri
+    .trim()
+    .replace(/^([a-z][a-z\d+.-]*:\/\/)[^/?#]*@/i, '$1[REDACTED]@')
+    .replace(/([?&#](?:access[_-]?token|api[_-]?key|auth|password|secret|signature|token)=)[^&#]*/gi, '$1[REDACTED]');
+  const lines = [
+    'Untrusted MCP resource link. To read it, use mcp_resource with action="read" and the server from mcp__<server>__<tool>.',
+    `URI: ${clean(safeUri, 2048)}`,
+  ];
+  for (const [key, label, max] of [
+    ['name', 'Name', 256],
+    ['title', 'Title', 256],
+    ['mimeType', 'MIME', 128],
+    ['description', 'Description', 500],
+  ] as const) {
+    const value = item[key];
+    if (typeof value !== 'string') continue;
+    const text = clean(value, max);
+    if (text) lines.push(`${label}: ${text}`);
+  }
+  return lines.join('\n');
+}
+
 export function normalizeResult(result: Record<string, unknown>, redact: (text: string) => string): McpTextResult {
   const blocks = Array.isArray(result.content) ? result.content : [];
   const textParts: string[] = [];
@@ -766,6 +826,10 @@ export function normalizeResult(result: Record<string, unknown>, redact: (text: 
     const item = block as Record<string, unknown>;
     if (item.type === 'text' && typeof item.text === 'string') {
       textParts.push(safeText(item.text, redact));
+      continue;
+    }
+    if (item.type === 'resource_link' && typeof item.uri === 'string' && item.uri.trim()) {
+      textParts.push(formatResourceLink(item.uri, item, redact));
       continue;
     }
     if (item.type === 'image') {
@@ -836,7 +900,7 @@ export function normalizeResult(result: Record<string, unknown>, redact: (text: 
       text + (unsupported ? '\n[MCP nontext content is unsupported; content was omitted.]' : ''),
       MAX_MCP_OUTPUT_BYTES,
     ),
-    ...(result.isError || onlyUnsupported ? {isError: true} : {}),
+    isError: result.isError === true || onlyUnsupported,
     ...(result.structuredContent !== undefined
       ? {structuredContent: redactJson(result.structuredContent, redact)}
       : {}),

@@ -1,4 +1,7 @@
 import {z} from 'zod';
+import {isAbsolute} from 'node:path';
+import type {CommandRuntime} from '@cosmew/contracts';
+import type {ResolvedPath} from '@cosmew/workspace';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {outsideWorkingDirectories, resolveWorkspacePath} from '../working-roots';
 import {EXEC_LIMITS, clampYield} from '../exec/command';
@@ -49,6 +52,25 @@ const descriptor = {
 
 const refuse = (code: string, content: string): ToolOutput => ({status: 'error', code, content});
 
+export function ownedStdinSession(options: ToolDispatcherOptions, runtime: CommandRuntime, id: string) {
+  const session = runtime.session?.(id);
+  if (!session || ('ownerSessionId' in session && session.ownerSessionId !== options.sessionId?.())) return undefined;
+  return session;
+}
+
+/** Transport targets the running process and uses its canonical launch path for policy. */
+function transportFile(options: ToolDispatcherOptions, cwd: string): ResolvedPath {
+  if (!isAbsolute(cwd)) throw new Error('Expected a canonical session cwd');
+  const relative = options.workspace.relativeOf(cwd);
+  const inProject = relative !== '..' && !relative.startsWith('../') && !isAbsolute(relative);
+  return {
+    absolute: cwd,
+    relative: inProject ? relative : cwd.replace(/\\/g, '/'),
+    kind: 'directory',
+    root: inProject ? options.workspace.root : cwd,
+  };
+}
+
 export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
   return {
     descriptor,
@@ -74,7 +96,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
       const data = parsed.data;
       const runtime = options.commands!;
 
-      const session = runtime.session?.(data.session_id);
+      const session = ownedStdinSession(options, runtime, data.session_id);
       if (!session) return refuse('SESSION_NOT_FOUND', 'No owned session with this ID; nothing was replayed.');
       if (data.signal && data.chars) return refuse('INVALID_INPUT', 'Send input or a signal, not both.');
       // Consent covers exactly what is sent: input the approval prompt cannot show in full is refused.
@@ -89,7 +111,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         data.yield_time_ms,
         isWrite ? EXEC_LIMITS.stdinDefaultYieldMs : EXEC_LIMITS.pollDefaultYieldMs,
       );
-      const file = resolveWorkspacePath(options, session.cwd);
+      const file = data.chars ? resolveWorkspacePath(options, session.cwd) : transportFile(options, session.cwd);
       const command = `stdin ${data.session_id}: ${data.signal ?? JSON.stringify(data.chars)}`;
       const launch = session.sandbox ?? {mode: 'read-only' as const, network: false};
 
@@ -97,7 +119,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         kind: 'command',
         toolName: 'write_stdin',
         file,
-        workdir: file.relative,
+        workdir: session.cwd,
         outsideCwd: outsideWorkingDirectories(options, file.absolute),
         command,
         label: options.redact(command).slice(0, 1024),

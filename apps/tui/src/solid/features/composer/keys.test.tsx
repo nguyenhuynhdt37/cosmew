@@ -362,7 +362,7 @@ test('Ctrl+G, Ctrl+X Ctrl+E and Ctrl+Z call the host bridges; unsupported clipbo
     await key(view, '\x1bo');
     expect(view.frame()).toContain('Not implemented: fast mode');
     await key(view, '\x1bt');
-    expect(view.frame()).toContain('Not implemented: extended-thinking');
+    expect(view.frame()).toContain('Active model does not advertise reasoning effort');
     await key(view, '\x02');
     expect(controller.notice).toContain('No foreground task can be moved to background.');
     expect(controller.content).toBe('draft');
@@ -803,6 +803,11 @@ test('image clipboard uses SDK metadata chips, supports image-only submission an
     expect(view.frame()).not.toContain('AAAA');
     await key(view, '\r');
     expect(sent).toEqual(['']);
+    const caption = '# Diagram\nExplain the labels.';
+    await view.mockInput.pasteBracketedText(caption);
+    await view.flush();
+    await key(view, '\r');
+    expect(sent).toEqual(['', caption]);
     await key(view, ARROW.left);
     expect(controller.selectedImage).toBe(0);
     await key(view, '\x7f');

@@ -245,7 +245,7 @@ test('partial created HTML receives a useful repair and complete-document inspec
         ? {id: 'create-html', name: 'write', input: {path: 'helo.html', content: '<!doctype html>'}}
         : round === 2
           ? {id: 'partial-html', name: 'read', input: {path: 'helo.html', limit: 1}}
-          : round === 4 && request.instructions?.includes('missing document ranges')
+          : round === 4 && request.messages.at(-1)?.content.includes('missing document ranges')
             ? {id: 'repair-html', name: 'write', input: {path: 'helo.html', content: full}}
             : round === 5
               ? {id: 'whole-html', name: 'read', input: {path: 'helo.html'}}

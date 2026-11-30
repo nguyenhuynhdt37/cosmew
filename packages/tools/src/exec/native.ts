@@ -28,10 +28,12 @@ import {
   type RuntimeAvailability,
   type ServiceProcess,
 } from '@cosmew/contracts';
+import {MAX_COMMAND_CHARS} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {BWRAP_PROXY_URL, BubblewrapSandbox} from './bubblewrap';
+import {EXEC_LIMITS} from './command';
 import type {NativeSandbox} from './native-sandbox';
-import {HeadTailBuffer} from './output';
+import {CommandOutputCapture, HeadTailBuffer} from './output';
 import {proxyEnvironment} from './proxy';
 import {likelySandboxDenied} from './sandbox-denial';
 import {SeatbeltSandbox, secretPatterns} from './seatbelt-profile';
@@ -112,6 +114,8 @@ interface NativeSession {
   observer?: (chunk: CommandOutputChunk) => void;
   /** Output since the previous call, bounded per stream. */
   buffers: Record<Stream, HeadTailBuffer>;
+  capture?: CommandOutputCapture;
+  yielded?: boolean;
   budgets: Record<Stream, number>;
   streamed: Record<Stream, number>;
   outputClosed: boolean;
@@ -637,7 +641,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     const execPath = execOs === this.os ? this.path : (process.env.PATH ?? '');
     const baseArgv = shellArgvForPlatform(request, execOs, execPath);
     const argv = sandbox.unsandboxed === true ? baseArgv : this.sandbox!.wrap(baseArgv, sandbox, cwd.absolute);
-    const session = createSession(request, sandbox);
+    const session = createSession({...request, cwd: cwd.absolute}, sandbox);
 
     try {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
@@ -776,6 +780,7 @@ export class NativeCommandRuntime implements CommandRuntime {
 
       if (!session.ended) this.moveToBackground(session);
       const result = this.outcome(session);
+      if (!session.ended) session.yielded = true;
       resetOutputWindow(session);
       if (session.ended) {
         session.releaseAbort?.();
@@ -796,6 +801,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     const stdout = session.buffers.stdout,
       stderr = session.buffers.stderr;
     const output = stdout.text() + (stderr.totalBytes ? '\n[stderr]\n' + stderr.text() : '');
+    const omittedBytes = stdout.omittedBytes + stderr.omittedBytes;
     const exitCode = kind === 'exited' ? session.exitCode : null;
     // Seatbelt cannot prove that a setsid descendant died; bubblewrap's PID namespace can.
     const descendants = session.ended && this.sandbox?.containsDescendants ? 'terminated' : 'unconfirmed';
@@ -810,7 +816,11 @@ export class NativeCommandRuntime implements CommandRuntime {
       exitCode,
       signal: kind === 'exited' ? session.signal : session.stop ? 'SIGTERM' : null,
       output,
-      omittedBytes: stdout.omittedBytes + stderr.omittedBytes,
+      omittedBytes,
+      // Once a shell yields, even a short or empty window participates in archive redaction.
+      ...(session.capture && (omittedBytes || !session.ended || session.yielded)
+        ? {capturedOutput: session.capture.result()}
+        : {}),
       durationMs: Date.now() - session.start,
       lifecycle: {
         leader: session.spawnFailed ? 'not-started' : session.exitObserved ? 'exited' : 'unconfirmed',
@@ -821,11 +831,12 @@ export class NativeCommandRuntime implements CommandRuntime {
     };
   }
 
-  session(id: string): CommandSessionInfo | undefined {
+  session(id: string): (CommandSessionInfo & {ownerSessionId: string | undefined}) | undefined {
     const session = this.sessions.get(id);
     if (!session) return undefined;
     return {
       cwd: session.request.cwd,
+      ownerSessionId: session.request.taskSessionId,
       command: session.request.command,
       tty: session.tty,
       sandbox: {...session.sandbox},
@@ -855,7 +866,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   ): Promise<CommandOutcome> {
     const session = this.sessions.get(id);
     const validInput = chars.length <= NATIVE_LIMITS.maxStdinChars && !chars.includes('\u0000');
-    const validYield = Number.isInteger(yieldTimeMs) && yieldTimeMs >= 0 && yieldTimeMs <= 30_000;
+    const validYield = Number.isInteger(yieldTimeMs) && yieldTimeMs >= 0 && yieldTimeMs <= EXEC_LIMITS.maxYieldMs;
     if (!session || session.busy || this.closed || !validInput || !validYield) throw new FutrynError('POLICY');
     if (session.ended && (chars || interrupt)) throw new FutrynError('POLICY');
 
@@ -975,6 +986,7 @@ function createSession(request: CommandRequest, sandbox: CommandSandbox): Native
     observer: request.onOutput,
     budgets: {stdout: stdoutBudget, stderr: stderrBudget},
     buffers: {stdout: new HeadTailBuffer(stdoutBudget), stderr: new HeadTailBuffer(stderrBudget)},
+    capture: request.captureOutput ? new CommandOutputCapture() : undefined,
     streamed: {stdout: 0, stderr: 0},
     outputClosed: false,
   };
@@ -983,6 +995,7 @@ function createSession(request: CommandRequest, sandbox: CommandSandbox): Native
 /** Keep bounded output for the result and stream a bounded prefix live to the observer. */
 function recordOutput(session: NativeSession, stream: Stream, bytes: Buffer): void {
   session.buffers[stream].push(bytes);
+  session.capture?.push(bytes, stream);
   session.taskTail = (
     session.taskTail + new TextDecoder().decode(bytes.subarray(Math.max(0, bytes.length - 8192)))
   ).slice(-8192);
@@ -1005,6 +1018,7 @@ function resetOutputWindow(session: NativeSession): void {
     stdout: new HeadTailBuffer(session.budgets.stdout),
     stderr: new HeadTailBuffer(session.budgets.stderr),
   };
+  if (session.capture) session.capture = session.ended ? undefined : new CommandOutputCapture();
   session.streamed = {stdout: 0, stderr: 0};
 }
 
@@ -1101,7 +1115,7 @@ function validateRequest(request: CommandRequest): void {
     Number.isInteger(request.timeoutMs) &&
     request.timeoutMs >= NATIVE_LIMITS.minLeaseMs &&
     request.timeoutMs <= NATIVE_LIMITS.maxLeaseMs;
-  const validCommand = request.command.length <= 1024 && !request.command.includes('\u0000');
+  const validCommand = request.command.length <= MAX_COMMAND_CHARS && !request.command.includes('\u0000');
   const validOutput =
     Number.isInteger(request.maxOutputBytes) && request.maxOutputBytes >= 1 && request.maxOutputBytes <= 60_000;
   if (!validLease || !validCommand || !validOutput || !['bash', 'sh'].includes(shell))

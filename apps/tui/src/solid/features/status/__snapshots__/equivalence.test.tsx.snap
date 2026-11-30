@@ -111,12 +111,12 @@ Plan · Esc to interrupt"
 
 exports[`footer 8 matches Ink at 24 columns 1`] = `
 "frame
-  ⏸ manual mode on"
+  ⏸ manual mode on · 42K"
 `;
 
 exports[`footer 9 matches Ink at 24 columns 1`] = `
 "frame
-  ⏸ manual mode on"
+  ⏸ manual mode on · 42K"
 `;
 
 exports[`footer 10 matches Ink at 24 columns 1`] = `
@@ -231,12 +231,12 @@ Plan · Esc to interrupt · ↓ to manage"
 
 exports[`footer 8 matches Ink at 40 columns 1`] = `
 "frame
-  manual mode on · Ctx ~42k/500k"
+  manual mode on · 42K  8%"
 `;
 
 exports[`footer 9 matches Ink at 40 columns 1`] = `
 "frame
-  manual mode on · Ctx ~42k/?"
+  manual mode on · 42K"
 `;
 
 exports[`footer 10 matches Ink at 40 columns 1`] = `
@@ -344,12 +344,12 @@ exports[`footer 7 matches Ink at 80 columns 1`] = `
 
 exports[`footer 8 matches Ink at 80 columns 1`] = `
 "frame
-  ⏸ manual mode on · Ctx [=---------] ~42k/500k (8%)"
+  ⏸ manual mode on · 42K  8%"
 `;
 
 exports[`footer 9 matches Ink at 80 columns 1`] = `
 "frame
-  ⏸ manual mode on · Ctx ~42k/?"
+  ⏸ manual mode on · 42K"
 `;
 
 exports[`footer 10 matches Ink at 80 columns 1`] = `
@@ -456,12 +456,12 @@ exports[`footer 7 matches Ink at 120 columns 1`] = `
 
 exports[`footer 8 matches Ink at 120 columns 1`] = `
 "frame
-  ⏸ manual mode on · Ctx [=---------] ~42k/500k (8%)"
+  ⏸ manual mode on · 42K  8%"
 `;
 
 exports[`footer 9 matches Ink at 120 columns 1`] = `
 "frame
-  ⏸ manual mode on · Ctx ~42k/?"
+  ⏸ manual mode on · 42K"
 `;
 
 exports[`footer 10 matches Ink at 120 columns 1`] = `

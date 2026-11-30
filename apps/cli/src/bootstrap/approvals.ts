@@ -77,8 +77,8 @@ function commandRule(tool: PermissionRuleTool, request: ApprovalRequest): string
 /** The dialog request for a Cosmew tool call (read of a secret, patch, command or terminal input). */
 export function toolPermissionRequest(request: ApprovalRequest, subagent?: SubagentPromptAttribution): PermissionInput {
   const withSubagent = (input: PermissionInput): PermissionInput => ({
-    ...input,
     ...(request.review ? {review: request.review} : {}),
+    ...input,
     ...(subagent ? {subagent} : {}),
   });
   // One approval table for every tool (ADR 0040): the policy reason names the permission kind.
@@ -106,6 +106,18 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       riskLevel: 'medium',
       scopeKey: request.scopeKey,
       ...offer('Tool(agent_message)'),
+    });
+  if (request.capability === 'settings.read')
+    return withSubagent({
+      capability: 'settings.read',
+      kind: 'read',
+      ruleTool: 'Tool',
+      ruleTarget: request.tool,
+      requiresApproval: true,
+      action: 'View Cosmew settings summary',
+      target: request.target,
+      reason: 'Shows selected configuration details with sensitive values omitted.',
+      riskLevel: 'low',
     });
   if (request.capability === 'agent.state.write')
     return withSubagent({
@@ -172,6 +184,8 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
     const outsideCwd = request.reason === 'outside-working-directories';
     const workdir = request.workdir ?? '.';
     const displayDir = workdir.length > 159 ? `${workdir.slice(0, 79)}…${workdir.slice(-79)}` : workdir;
+    const longCommand = request.target.length > 1024;
+    const displayTarget = longCommand ? `${request.target.slice(0, 1023)}…` : request.target;
     const justification = request.justification
       ? ` Model's reason: ${request.justification}`
       : request.unsandboxed
@@ -193,13 +207,17 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       // Rules judge Codex's parsed sub-commands; an unparsed script never matches an allow rule.
       ...(request.commands !== undefined ? {ruleSegments: request.commands} : {}),
       ruleTool: 'Bash',
+      ruleTarget: request.target,
       ...(outsideCwd || request.unsandboxed ? {ignoreAllowRules: true} : {}),
       action: outsideCwd
         ? `Run in ${displayDir} (outside the working directories)`
         : request.unsandboxed
           ? `Run WITHOUT SANDBOX in ${workdir.slice(0, 60)}`
           : `Run in ${workdir.slice(0, 80)} · ${request.sandbox ?? 'sandbox'}`,
-      target: request.target,
+      target: displayTarget,
+      ...(longCommand && request.review?.target === undefined
+        ? {review: {...request.review, target: request.target}}
+        : {}),
       reason: withAlwaysRule(reason + justification, rule),
       ...(request.commandSandbox ? {commandSandbox: request.commandSandbox} : {}),
       riskLevel: request.unsandboxed || request.excluded ? 'high' : 'medium',
@@ -244,7 +262,8 @@ function commandGrantLabel(target: string, workspace: WorkspaceRoot): string {
   try {
     const {exec, cwd} = JSON.parse(target) as {exec: string; cwd: string};
     const dir = workspace.relativeOf(cwd);
-    return `$ ${exec}${dir === '.' ? '' : ` (in ${dir})`}`;
+    const displayExec = exec.length > 200 ? `${exec.slice(0, 199)}…` : exec;
+    return `$ ${displayExec}${dir === '.' ? '' : ` (in ${dir})`}`;
   } catch {
     return '$ (command)';
   }

@@ -129,7 +129,11 @@ export function updateFile(content: string, chunks: Chunk[]): string {
     }
     let old = chunk.old,
       next = chunk.next,
-      at = old.length ? seek(lines, old, cursor, chunk.eof, budget) : lines.length;
+      at = old.length
+        ? seek(lines, old, cursor, chunk.eof, budget)
+        : chunk.context !== undefined && !chunk.eof
+          ? cursor
+          : lines.length;
     if (at < 0 && old.at(-1) === '') {
       old = old.slice(0, -1);
       if (next.at(-1) === '') next = next.slice(0, -1);

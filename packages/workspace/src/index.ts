@@ -7,6 +7,12 @@ export {
   type WriteTarget,
 } from './paths';
 export {
+  parseFileLineMentions,
+  resolveFileLineMentions,
+  type FileLineMention,
+  type ResolveFileMentionsOptions,
+} from './file-mentions';
+export {
   ignoredDirectories,
   ignoredDirectory,
   listWorkspaceFiles,

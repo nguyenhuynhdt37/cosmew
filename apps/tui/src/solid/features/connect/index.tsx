@@ -316,7 +316,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
       const modelsCount = client.cachedModels(account.id).length;
       const summary = shouldValidate
         ? `✓ Checked ${s.providerLabel ?? s.providerId} (${modelsCount} model${modelsCount === 1 ? '' : 's'})`
-        : `✓ Saved ${s.providerLabel ?? s.providerId} · Verification deferred`;
+        : `✓ Saved ${s.providerLabel ?? s.providerId}`;
       replaceStep('done', {
         history: ['provider'],
         connectedAccountId: account.id,
@@ -498,7 +498,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
       const summary =
         modelsSource === 'fetch'
           ? `✓ Saved ${provider.name} · GET /models succeeded · ${count} saved`
-          : `✓ Saved ${provider.name} · ${count} manual model${count === 1 ? '' : 's'} · Verification deferred`;
+          : `✓ Saved ${provider.name} · ${count} manual model${count === 1 ? '' : 's'}`;
       replaceStep('done', {
         history: ['provider'],
         providerId: provider.id,

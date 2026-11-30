@@ -29,8 +29,8 @@ function normalizedErrorFields(error: unknown): {message: string; markers: strin
   const markers: string[] = [];
   const collect = (source: unknown) => {
     const fields = errorFields(source);
-    if (fields.message) messages.push(fields.message);
-    for (const marker of fields.markers) if (marker) markers.push(marker);
+    if (fields.message && !messages.includes(fields.message)) messages.push(fields.message);
+    for (const marker of fields.markers) if (marker && !markers.includes(marker)) markers.push(marker);
   };
   collect(value);
   if (value.data && typeof value.data === 'object') collect(value.data);
@@ -44,7 +44,11 @@ function normalizedErrorFields(error: unknown): {message: string; markers: strin
   return {message: messages.join(' '), markers};
 }
 
-export function normalizeError(error: unknown, signal?: AbortSignal): FutrynError {
+export function normalizeError(
+  error: unknown,
+  signal?: AbortSignal,
+  sanitizeErrorText?: (text: string) => string,
+): FutrynError {
   if (signal?.aborted) return new FutrynError(signal.reason?.name === 'TimeoutError' ? 'TIMEOUT' : 'CANCELLED');
   const wrapped = unwrapCosmewError(error);
   if (wrapped) {
@@ -69,7 +73,7 @@ export function normalizeError(error: unknown, signal?: AbortSignal): FutrynErro
   const fields = normalizedErrorFields(error);
   if (fields.markers.some(marker => contextErrorCodes.has(marker))) return new FutrynError('CONTEXT_LIMIT');
   if ([...fields.markers, fields.message].some(text => billingMarker.test(text.replaceAll('_', ' ')))) {
-    return new ProviderBillingError();
+    return new ProviderBillingError(sanitizeErrorText && billingHint(fields.message, sanitizeErrorText));
   }
   const status = (() => {
     if (!error || typeof error !== 'object') return undefined;
@@ -118,7 +122,7 @@ export function statusError(status: number, retry: string | null): FutrynError {
 }
 
 const billingMarker =
-  /\b(?:insufficient[ -](?:quota|credits|balance)|credit[ -]balance|out of credits|spending[ -]limit|billing|payment[ -]required|subscription (?:is )?required|needs? a [\w -]*subscription)\b/i;
+  /\b(?:insufficient[ -](?:quota|credits|balance)|credit[ -]balance|out of credits|spending[ -]limit|usage[ -]limit(?:[ -](?:exceeded|reached))?|billing|payment[ -]required|subscription (?:is )?required|needs? a [\w -]*subscription)\b/i;
 const contextErrorCodes = new Set(['context_length_exceeded', 'context_window_exceeded']);
 
 export const encryptedHistoryMarker = /\b(?:encrypted history|reasoning\.encrypted_content|original account)\b/i;
@@ -299,7 +303,7 @@ export class ProviderTransport {
     private readonly policy: NetworkPolicy,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly tokenSource?: TokenSource,
-    private readonly sanitizeErrorText?: (text: string) => string,
+    readonly sanitizeErrorText?: (text: string) => string,
     private readonly cloudOptions?: CloudTransportOptions,
   ) {}
   async credential(signal?: AbortSignal): Promise<string | undefined> {
@@ -418,7 +422,8 @@ export class ProviderTransport {
     onActivity?.();
     if (!response.ok) {
       const contextStatus = response.status === 400 || response.status === 413;
-      if (contextStatus || [402, 403, 429].includes(response.status)) {
+      let providerDetail: string | undefined;
+      if (contextStatus || [402, 403, 422, 429].includes(response.status)) {
         const {message, markers} = await readErrorFields(response, onActivity);
         if (init.signal?.aborted) throw normalizeError(null, init.signal);
         if (contextStatus) {
@@ -435,6 +440,9 @@ export class ProviderTransport {
             (err as unknown as {cacheControlRejected?: boolean}).cacheControlRejected = true;
             throw err;
           }
+          providerDetail = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
+        } else if (response.status === 422) {
+          providerDetail = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
         } else if (
           response.status === 402 ||
           [...markers, message].some(text => billingMarker.test(text.replaceAll('_', ' ')))
@@ -445,7 +453,16 @@ export class ProviderTransport {
       } else {
         await response.body?.cancel();
       }
-      throw statusError(response.status, response.headers.get('retry-after'));
+      const retryMsHeader = response.headers.get('retry-after-ms');
+      const retryMs = retryMsHeader && /^\d+(?:\.\d+)?$/.test(retryMsHeader) ? Number(retryMsHeader) : NaN;
+      const retry = Number.isFinite(retryMs)
+        ? String(Math.min(30000, retryMs) / 1000)
+        : response.headers.get('retry-after');
+      const err = statusError(response.status, retry);
+      if (err.code === 'INVALID_INPUT' && providerDetail) {
+        err.message = `${err.message} Provider says: ${providerDetail}`;
+      }
+      throw err;
     }
     if (!response.body) throw new FutrynError('PROTOCOL');
     const reader = response.body.getReader();

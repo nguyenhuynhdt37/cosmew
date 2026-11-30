@@ -1,4 +1,4 @@
-import {readdirSync} from 'node:fs';
+import {readdirSync, readSync} from 'node:fs';
 import {basename, dirname, extname, join} from 'node:path';
 import {z} from 'zod';
 import type {Attachment} from '@cosmew/contracts';
@@ -29,25 +29,13 @@ export const readInput = z.strictObject({
 export const readDescriptor = {
   name: 'read',
   description:
-    'Read a file or directory in the workspace. Text files return numbered lines (at most 2000 lines or 50 KiB per call; use offset/limit to page, a negative offset reads the last N lines). A directory returns its entries one per line, directories ending in "/", paged with offset/limit. Images (PNG, JPEG, GIF, WebP) and PDFs up to 20 MiB are attached for the model to view. Jupyter notebooks (.ipynb) return every cell with its outputs. Prefer one larger read over many small slices; use grep to find specific content first.',
+    'Read file/dir. Text: numbered lines (max 2000 lines/50 KiB; negative offset = last N lines). Dir: entries (dirs "/"). PNG/JPEG/GIF/WebP & PDF <=20 MiB attach; .ipynb renders cells/outputs.',
   inputSchema: {
     type: 'object',
     properties: {
-      path: {
-        type: 'string',
-        description:
-          'File or directory path relative to the workspace, or an absolute path outside the working directories (requires permission).',
-      },
-      offset: {
-        type: 'integer',
-        description: 'First line or entry to return (1-based). A negative value returns the last N lines.',
-      },
-      limit: {
-        type: 'integer',
-        minimum: 1,
-        maximum: LIMITS.readLines,
-        description: 'Maximum number of lines or entries.',
-      },
+      path: {type: 'string', description: 'Workspace or external path (prompts).'},
+      offset: {type: 'integer', description: '1-based; negative = tail.'},
+      limit: {type: 'integer', minimum: 1, maximum: LIMITS.readLines},
     },
     required: ['path'],
     additionalProperties: false,
@@ -60,10 +48,18 @@ export type ReadOutcome =
   | {ok: true; content: string; truncated: boolean; bytes?: Uint8Array; attachments?: Attachment[]}
   | {ok: false; code: 'BINARY_FILE' | 'FILE_TOO_LARGE' | 'INVALID_INPUT' | 'SECRET_IN_MEDIA'; message?: string};
 
+type ReadInput = z.infer<typeof readInput>;
+
+const READ_CHUNK_BYTES = 64 * 1024;
+const MAX_LARGE_FILE_SCAN_BYTES = 128 * 1024 * 1024;
+const MAX_TAIL_SCAN_BYTES = 8 * 1024 * 1024;
+// Up to three UTF-8 bytes per UTF-16 code unit, with room for a BOM and a split code point.
+const LINE_PREFIX_BYTES = (LIMITS.lineChars + 2) * 3 + 3;
+
 export function runRead(
   workspace: WorkspaceRoot,
   file: ResolvedPath,
-  input: z.infer<typeof readInput>,
+  input: ReadInput,
   stateDirectory?: string,
   redact: (text: string) => string = text => text,
   readPolicy?: ToolDispatcherOptions['readPolicy'],
@@ -93,11 +89,15 @@ export function runRead(
       ],
     };
   }
+  const notebookFile = extname(file.relative).toLowerCase() === '.ipynb';
+  if (!notebookFile && head.size > LIMITS.readFileBytes) return readLargeText(workspace, file, input);
   const {bytes, size} = workspace.readBytes(file, LIMITS.readFileBytes);
-  if (size > LIMITS.readFileBytes) return {ok: false, code: 'FILE_TOO_LARGE'};
+  // The size can change between the media sniff and the full read.
+  if (size > LIMITS.readFileBytes)
+    return notebookFile ? {ok: false, code: 'FILE_TOO_LARGE'} : readLargeText(workspace, file, input);
   if (looksBinary(bytes)) return {ok: false, code: 'BINARY_FILE'};
   const decoded = new TextDecoder().decode(bytes);
-  if (extname(file.relative).toLowerCase() === '.ipynb') {
+  if (notebookFile) {
     const notebook = renderNotebook(decoded, file.relative, (data, mime) => {
       const raw = Buffer.from(data, 'base64');
       return validMedia(raw, mime) && !containsRegisteredSecret(raw, redact);
@@ -107,10 +107,24 @@ export function runRead(
       return {...page, bytes, ...(notebook.attachments.length ? {attachments: notebook.attachments} : {})};
     }
   }
-  return {...pageLines(decoded, input), bytes};
+  return {...pageLines(decoded, input, !notebookFile), bytes};
 }
 
-function pageLines(text: string, input: z.infer<typeof readInput>): {ok: true; content: string; truncated: boolean} {
+function clipLine(line: string): string {
+  return line.length > LIMITS.lineChars
+    ? line.slice(0, LIMITS.lineChars).replace(/[\uD800-\uDBFF]$/, '') + '… [line truncated]'
+    : line;
+}
+
+function pastEnd(total: number, offset: number): {ok: true; content: string; truncated: false} {
+  return {ok: true, content: `[file has ${total} lines; offset ${offset} is past the end]`, truncated: false};
+}
+
+function pageLines(
+  text: string,
+  input: ReadInput,
+  reportLineClipping = false,
+): {ok: true; content: string; truncated: boolean} {
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   const limit = input.limit ?? LIMITS.readLines;
@@ -118,18 +132,12 @@ function pageLines(text: string, input: z.infer<typeof readInput>): {ok: true; c
   const start =
     input.offset !== undefined && input.offset < 0 ? Math.max(0, lines.length + input.offset) : (input.offset ?? 1) - 1;
   const count = input.offset !== undefined && input.offset < 0 ? Math.min(limit, -input.offset) : limit;
-  if (start >= lines.length)
-    return {
-      ok: true,
-      content: `[file has ${lines.length} lines; offset ${start + 1} is past the end]`,
-      truncated: false,
-    };
+  if (start >= lines.length) return pastEnd(lines.length, start + 1);
   const width = String(Math.min(lines.length, start + count)).length;
+  let lineClipped = false;
   const shown = lines.slice(start, start + count).map((line, i) => {
-    const text =
-      line.length > LIMITS.lineChars
-        ? line.slice(0, LIMITS.lineChars).replace(/[\uD800-\uDBFF]$/, '') + '… [line truncated]'
-        : line;
+    const text = clipLine(line);
+    lineClipped ||= text !== line;
     return `${String(start + i + 1).padStart(width)}\t${text}`;
   });
   // Page on whole numbered lines: a partial last line cannot be resumed by a line offset.
@@ -145,7 +153,176 @@ function pageLines(text: string, input: z.infer<typeof readInput>): {ok: true; c
   const nextLine = start + page.length + 1;
   const more = start + page.length < lines.length;
   const footer = more ? `\n\n[${lines.length} lines total; continue with offset ${nextLine}]` : '';
-  return {ok: true, content: page.join('\n') + footer, truncated: more};
+  return {ok: true, content: page.join('\n') + footer, truncated: more || (reportLineClipping && lineClipped)};
+}
+
+/** Fill a bounded positional read, including when readSync returns fewer bytes than requested. */
+function readAt(fd: number, buffer: Buffer, length: number, position: number): number {
+  let filled = 0;
+  while (filled < length) {
+    const read = readSync(fd, buffer, filled, length - filled, position + filled);
+    if (!read) break;
+    filled += read;
+  }
+  return filled;
+}
+
+function readLargeText(workspace: WorkspaceRoot, file: ResolvedPath, input: ReadInput): ReadOutcome {
+  return workspace.openReadVerified(file, (fd, {size}) => {
+    const head = Buffer.allocUnsafe(8192);
+    if (looksBinary(head.subarray(0, readAt(fd, head, head.length, 0)))) return {ok: false, code: 'BINARY_FILE'};
+    const offset = input.offset ?? 1;
+    const limit = input.limit ?? LIMITS.readLines;
+    if (offset > 0) return streamTextPage(fd, size, 0, offset, limit);
+
+    const tail = findTail(fd, size, -offset);
+    if (!tail)
+      return {ok: false, code: 'INVALID_INPUT', message: 'The file changed while reading its tail. Retry the read.'};
+    if (tail.lines === 0) {
+      if (size === 0) return pastEnd(0, 1);
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        message: 'The final line exceeds the 8 MiB tail scan limit. Use a positive offset to read from the start.',
+      };
+    }
+    return streamTextPage(fd, size, tail.position, -tail.lines, Math.min(limit, tail.lines), tail.limited);
+  });
+}
+
+/** Find the first complete line of a suffix without retaining the scanned chunks. */
+function findTail(
+  fd: number,
+  size: number,
+  count: number,
+): {position: number; lines: number; limited: boolean} | undefined {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const floor = Math.max(0, size - MAX_TAIL_SCAN_BYTES);
+  let lines = 0;
+  let start = size;
+  for (let end = size; end > floor;) {
+    const position = Math.max(floor, end - chunk.length);
+    const length = end - position;
+    if (readAt(fd, chunk, length, position) !== length) return undefined;
+    const bytes = chunk.subarray(0, length);
+    // A terminal LF ends the last line. Only earlier LFs mark the start of a following line.
+    let cursor = length - 1;
+    if (end === size && bytes[cursor] === 0x0a) cursor--;
+    while (cursor >= 0) {
+      const newline = bytes.lastIndexOf(0x0a, cursor);
+      if (newline < 0) break;
+      start = position + newline + 1;
+      if (++lines === count) return {position: start, lines, limited: false};
+      cursor = newline - 1;
+    }
+    end = position;
+  }
+  if (floor === 0) return {position: 0, lines: size ? lines + 1 : 0, limited: false};
+  // A window starting mid-line may also start mid-code-point. Only emit complete lines.
+  return {position: start, lines, limited: true};
+}
+
+function streamTextPage(
+  fd: number,
+  size: number,
+  position: number,
+  offset: number,
+  limit: number,
+  tailLimited = false,
+): ReadOutcome {
+  const scanEnd = Math.min(size, position + MAX_LARGE_FILE_SCAN_BYTES);
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const prefix = Buffer.allocUnsafe(LINE_PREFIX_BYTES);
+  const decoder = new TextDecoder('utf-8', {ignoreBOM: true});
+  let bytes = chunk.subarray(0, 0);
+  let cursor = 0;
+  let nextChunk = position;
+  let eof = false;
+  const scanLimited = () => !eof && nextChunk === scanEnd && scanEnd < size && cursor === bytes.length;
+  const hasByte = (): boolean => {
+    if (cursor < bytes.length) return true;
+    if (eof || nextChunk >= scanEnd) return false;
+    const read = readSync(fd, chunk, 0, Math.min(chunk.length, scanEnd - nextChunk), nextChunk);
+    bytes = chunk.subarray(0, read);
+    cursor = 0;
+    nextChunk += read;
+    eof = read === 0;
+    return !eof;
+  };
+  const takeLine = (keep: boolean): string => {
+    const first = nextChunk - bytes.length + cursor === 0;
+    let used = 0;
+    let completePrefix = true;
+    let newline = -1;
+    while (hasByte()) {
+      newline = bytes.indexOf(0x0a, cursor);
+      const end = newline < 0 ? bytes.length : newline;
+      if (keep) {
+        const copy = Math.min(prefix.length - used, end - cursor);
+        bytes.copy(prefix, used, cursor, cursor + copy);
+        used += copy;
+        completePrefix &&= copy === end - cursor;
+      }
+      cursor = newline < 0 ? end : newline + 1;
+      if (newline >= 0) break;
+    }
+    if (!keep) return '';
+    if (newline >= 0 && completePrefix && prefix[used - 1] === 0x0d) used--;
+    // A scan cut can land inside a code point. At real EOF, preserve the normal decoder's behavior.
+    const text = decoder.decode(prefix.subarray(0, used), {stream: newline < 0 && scanLimited() && completePrefix});
+    return first ? text.replace(/^\uFEFF/, '') : text;
+  };
+
+  let line = 1;
+  while (line < offset && hasByte()) {
+    takeLine(false);
+    line++;
+  }
+  if (!hasByte()) {
+    if (scanLimited())
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        message: `Offset ${offset} exceeds the 128 MiB streaming scan limit. Use a negative offset or grep to locate lines.`,
+      };
+    return pastEnd(line - 1, offset);
+  }
+
+  const rows: string[] = [];
+  let width = 0;
+  let textBytes = 0;
+  let lineClipped = false;
+  let budgetReached = false;
+  while (rows.length < limit && hasByte()) {
+    const nextWidth = Math.max(width, String(offset + rows.length).length);
+    const overhead = nextWidth * (rows.length + 1) + 1 + (rows.length ? 1 : 0);
+    if (textBytes + overhead > LIMITS.readOutputBytes) {
+      budgetReached = true;
+      break;
+    }
+    const line = takeLine(true);
+    const text = clipLine(line);
+    const cost = Buffer.byteLength(text, 'utf8') + 1 + (rows.length ? 1 : 0);
+    if (textBytes + nextWidth * (rows.length + 1) + cost > LIMITS.readOutputBytes) {
+      budgetReached = true;
+      break;
+    }
+    rows.push(text);
+    width = nextWidth;
+    textBytes += cost;
+    lineClipped ||= text !== line;
+  }
+  const more = budgetReached || hasByte();
+  const limited = scanLimited();
+  const notes = [];
+  if (offset < 0) notes.push('line numbers relative to EOF');
+  if (tailLimited) notes.push('tail scan limited to 8 MiB');
+  if (limited) notes.push('forward scan limited to 128 MiB');
+  else if (more) notes.push(`continue with offset ${offset + rows.length}`);
+  const footer = notes.length ? `\n\n[${notes.join('; ')}]` : '';
+  const content = rows.map((text, index) => `${String(offset + index).padStart(width)}\t${text}`).join('\n');
+  // A partial read provides no whole-file bytes for the edit freshness ledger.
+  return {ok: true, content: content + footer, truncated: more || lineClipped || limited || tailLimited};
 }
 
 /**

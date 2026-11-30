@@ -76,6 +76,7 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
     },
     sync: batcher.sync,
     flush: batcher.flush,
+    requestPublish: batcher.requestPublish,
     snapshot: () => batcher.snapshot().items,
     begin(prompt: string, id: string = crypto.randomUUID(), model?: string) {
       generation++;

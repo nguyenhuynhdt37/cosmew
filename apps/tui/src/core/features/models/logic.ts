@@ -136,10 +136,22 @@ function syntheticModel(id: string): ModelInfo {
   };
 }
 
+function modelPriceLabel(pricing: ModelInfo['pricing']): string | undefined {
+  if (!pricing) return undefined;
+  const {inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion} = pricing;
+  if ([inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion].every(rate => !rate))
+    return 'Free';
+  const dollars = (rate: number) => (rate > 0 && rate < 0.01 ? String(rate) : String(Number(rate.toFixed(2))));
+  return `$${dollars(inputPerMillion)}/$${dollars(outputPerMillion)} per 1M`;
+}
+
 function modelDescription(model: ModelInfo, prefix?: string): string {
   const limits = modelLimitsLabel(model);
   const efforts = levelsFor(model).join(' · ');
-  return [prefix, limits, efforts || undefined].filter(Boolean).join(' · ') || 'provider default';
+  return (
+    [prefix, modelPriceLabel(model.pricing), limits, efforts || undefined].filter(Boolean).join(' · ') ||
+    'provider default'
+  );
 }
 
 /**

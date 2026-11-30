@@ -42,7 +42,7 @@ export class BackgroundTasks {
       event.type === 'task.finished'
         ? this.options.deliver(
             parentSessionId,
-            `<task-notification>\nBackground command ${JSON.stringify(task.description)} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\n${JSON.stringify(task)}\n</task-notification>`,
+            `<task-notification>\nBackground command ${JSON.stringify(task.description)} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\nThis background command has already exited; do not call write_stdin on this session if the output below is sufficient.\n${JSON.stringify(task)}\n</task-notification>`,
           )
         : undefined;
     if (event.type === 'task.finished') {

@@ -37,7 +37,8 @@ Ký hiệu: `⏺` là glyph thật (terminal vẽ thành `●`). "Ref" = file tr
   `esc to interrupt` khi đang chạy, `← N agent(s)`/`N shell` khi có tác vụ nền. Thứ tự Shift+Tab: manual → accept edits → plan →
   auto/bypass → manual. Ref `idle/05-mode-1..4`, `live/L01-bash-spinner1`.
 - `!` ở đầu: prompt thành `!` (màu bash), footer `! for shell mode` (Ref `idle/06-bash-mode`). `#` không còn là chế độ riêng
-  (Ref `06b-hash`) — Cosmew giữ `#` memory nếu đã có nhưng dùng prompt `❯`.
+  (Ref `06b-hash`). Trong ô `❯`, ghi chú một dòng bắt đầu bằng `#` (ví dụ `#Ưu tiên tiếng Việt`) được lưu vào bộ nhớ.
+  Enter gửi văn bản nhiều dòng có tiêu đề Markdown vào hội thoại. Dấu `#` nằm bên trong khối dán thu gọn cũng là nội dung của tin nhắn.
 - `?` khi rỗng: bảng 3 cột (Ref `idle/02-shortcuts`) thay footer.
 - `/` ở đầu prompt lọc lệnh và skill. Tiền tố khớp tên hoặc alias được chọn sẵn. Mục gần đúng vẫn hiện khi gõ sai và cần Tab hoặc phím mũi tên để chọn. Enter chạy mục đã chọn hoặc gửi nguyên văn khi chưa chọn. Tab điền vào draft, Esc đóng menu. Alias đầy đủ giữ nguyên.
 - `/` giữa prompt gợi ý lệnh khớp tiền tố. Enter gửi nguyên văn khi chưa chọn. Tab hoặc Enter trên mục đã chọn điền tên vào draft. Với dấu `/` đứng một mình giữa prompt, Tab mở danh sách trước khi điền.
@@ -86,7 +87,9 @@ Ký hiệu: `⏺` là glyph thật (terminal vẽ thành `●`). "Ref" = file tr
 ## 7. Panel lệnh (rule `▔▔▔` trên, đáy màn hình, transcript vẫn hiện phía trên)
 
 - `/config` `/status` `/cost`/`/usage`: một panel tab `Settings  Status   Config   Usage   Stats` (Ref `idle/20-cmd-config`, `-status`, `-cost`).
-  Config: ô `⌕ Search settings…` bo tròn + danh sách `❯ Tên    giá trị`; chuyển trang bằng `Tab`/`Shift+Tab`, `←/→` chỉ đổi giá trị dòng đang chọn (không chuyển trang), `Ctrl+G` đổi phạm vi giao diện; toggle lạc quan cùng khung hình và lưu nền.
+  Config hiện tên nhóm của dòng đang chọn phía trên danh sách tìm kiếm. Dùng `Tab`/`Shift+Tab` để đổi trang, `←/→` để đổi giá trị dòng đang chọn và `Ctrl+G` để đổi phạm vi giao diện. Thay đổi hiện ngay và được lưu nền.
+  Status nhóm thông tin theo workspace và quyền, kết nối model và runtime. Stats tách tổng phiên với cache của lượt cuối. Usage tách chỉ số phiên khỏi quota và gom cửa sổ theo tài khoản. Cửa sổ còn hiệu lực hiện phần trăm và giờ reset theo giờ máy. Dữ liệu quá hạn giữ số liệu lần cuối và báo quota hiện tại chưa rõ. Phím `d` mở chi tiết nguồn số liệu. `↑/↓`, `PgUp/PgDn` và cuộn chuột lướt phần nội dung dài.
+  Tham chiếu mã nguồn OpenCode ngày 2026-11-30, revision `9268e29823012e527d1b5ed98e3201cbedaafb4c`. [Nhóm Settings](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/app/src/settings/pages.ts) · [Tổng quan và chi tiết Usage](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/component/usage.tsx) · [Định dạng mốc reset](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/util/usage-limits.ts)
 - `/help`: tab `Help  General   Commands   Custom commands`, footer `←/→ to switch · Esc to close` (Ref `20-cmd-help`).
 - `/permissions`: tab `Permissions  Recently blocked   Allow   Ask   Deny   Auto mode   Workspace` + ô tìm (Ref `20-cmd-permissions`).
 - `/resume`: `Resume session`, ô tìm, nhóm theo project, footer `Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to close`.
@@ -161,6 +164,7 @@ Panel diff chiếm 54 cột gồm separator và padding (52 cột body); transcr
 Chỉ nguồn Current có SDK. Ctrl+X B và ←/→ khi focus báo lý do thiếu base session/branch, không đổi nguồn giả.
 `/diff` và auto-open sau receipt sửa file đầu tiên đều giữ focus ở composer: nhập/sửa/gửi prompt và cuộn transcript bên trái vẫn hoạt động.
 Panel: Tab chuyển focus vào diff; ↑/↓, j/k chọn file, Enter detail (↑/↓, j/k cuộn), Esc về list rồi prompt; ←/→ đổi nguồn, PgUp/PgDn cuộn. Ctrl+↑/↓ hoặc Meta+↑/↓ và Ctrl+X B vẫn dùng từ prompt. Click file chọn, source đổi nguồn, ✕ đóng; wheel trong panel chỉ cuộn diff. Footer đọc keymap remap; `/diff` lần nữa đóng panel. Xem [interaction audit](diff-interaction-parity.md).
+Khi đang nhập lệnh slash hoặc có gợi ý điền, Tab dành cho ô nhập. Dán văn bản khi panel Diff đang giữ focus sẽ đưa focus về ô nhập và chèn bản dán vào draft.
 Dưới 110 cột từ chối mở với đúng câu trong §2. Nền panel lấy token `panel` (#f5f5f5 / #262626).
 
 Kiểm tra giao diện: plan và rewind choices 80×12, auto diff 120×36, narrow 80/109; màu FORCE_COLOR=3 của plan so dark reference

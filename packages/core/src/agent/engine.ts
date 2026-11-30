@@ -20,10 +20,12 @@ import {contextSize, normalizeHistory} from '../context/builder';
 import {useContextSnapshot} from '../context/compaction';
 import {compactConversation} from './compact';
 import {estimateInitialContext} from './request-context';
-import {TurnRun} from './turn';
+import {TurnRun, markNonPreemptivePending} from './turn';
 import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
 
 export {SAFETY_LIMITS, estimateTokens, type ConversationOptions, type TurnLimitsSnapshot} from './turn-types';
+
+const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
 
 /**
  * Conversation runtime (Codex `Session`). Tools run only through the injected ToolPort; no provider
@@ -36,6 +38,7 @@ export class Conversation {
   private readonly state: ConversationState = {messages: [], pendingInput: []};
   private running = false;
   private active?: ActiveTurn;
+  private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
   private previewHistory?: {
     source: readonly Message[];
@@ -116,6 +119,7 @@ export class Conversation {
       const kept = this.active.pending.filter(p => !removed.has(p.steerId));
       this.active.pending.splice(0, this.active.pending.length, ...kept);
     }
+    if (this.lastSteer && removed.has(this.lastSteer.steerId)) this.lastSteer = undefined;
     return items.map(p => ({id: p.steerId, type: p.content.startsWith('!') ? 'shell' : 'text', content: p.content}));
   }
 
@@ -124,6 +128,7 @@ export class Conversation {
     this.store.moveQueuedInputToInbox(this.id, this.queuedInput());
     this.state.pendingInput = [];
     this.active?.pending.splice(0);
+    this.lastSteer = undefined;
   }
 
   /** Identity of the turn that currently accepts steering, if any. */
@@ -158,7 +163,7 @@ export class Conversation {
    * journaled before acceptance is reported, and becomes model-visible before the next model request.
    * Steering never changes policy.
    */
-  steer(content: string, expectedTurnId?: string): SteerOutcome {
+  steer(content: string, expectedTurnId?: string, options?: {preempt?: boolean; dedupWindowMs?: number}): SteerOutcome {
     const turn = this.active;
     if (!turn?.accepting) return {accepted: false, reason: 'no_active_turn'};
     if (expectedTurnId !== undefined && expectedTurnId !== turn.id) return {accepted: false, reason: 'turn_mismatch'};
@@ -169,10 +174,25 @@ export class Conversation {
     } catch {
       return {accepted: false, reason: 'empty_input'};
     }
+    const now = Date.now();
+    const dedupWindowMs = options?.dedupWindowMs ?? DEFAULT_STEER_DEDUP_WINDOW_MS;
+    if (
+      dedupWindowMs > 0 &&
+      this.lastSteer &&
+      this.lastSteer.turnId === turn.id &&
+      this.lastSteer.content === message.content &&
+      now - this.lastSteer.at < dedupWindowMs
+    ) {
+      return {accepted: true, turnId: turn.id, steerId: this.lastSteer.steerId};
+    }
     const steerId = crypto.randomUUID();
     this.store.recordExecution(this.id, turn.id, {type: 'user.steered', steerId, message});
-    turn.pending.push({steerId, message});
-    turn.wake?.(); // Codex watch_user_input: arriving input preempts the response being sampled.
+    const entry = {steerId, message};
+    const preempt = options?.preempt !== false;
+    if (!preempt) markNonPreemptivePending(entry);
+    turn.pending.push(entry);
+    this.lastSteer = {turnId: turn.id, content: message.content, steerId, at: now};
+    if (preempt) turn.wake?.(); // Codex watch_user_input: arriving input preempts the response being sampled.
     return {accepted: true, turnId: turn.id, steerId};
   }
 
@@ -238,7 +258,10 @@ export class Conversation {
         this.active = turn;
       },
       release: turn => {
-        if (this.active === turn) this.active = undefined;
+        if (this.active === turn) {
+          this.active = undefined;
+          this.lastSteer = undefined;
+        }
       },
       claimSessionStartHooks: () => {
         if (this.sessionStartHooksClaimed) return false;

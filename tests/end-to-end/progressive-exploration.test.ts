@@ -56,14 +56,19 @@ const OFFERED = [
   'glob',
   'grep',
   'memory',
+  'inspect_settings',
   'tool_output',
   'apply_patch',
   'edit',
+  'multiedit',
   'write',
   'update_plan',
   'web_search',
   'web_fetch',
   'agent',
+  'agent_message',
+  'agent_wait',
+  'agent_close',
 ];
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -372,20 +377,7 @@ for (const protocol of ['chat', 'anthropic'] as const)
     expect(results.map(r => r.name)).toEqual(calls.map(c => c.name));
     expect(results.every(r => r.status === 'ok')).toBe(true);
     for (const view of c.views()) {
-      expect(view.tools).toEqual([
-        'read',
-        'glob',
-        'grep',
-        'memory',
-        'tool_output',
-        'apply_patch',
-        'edit',
-        'write',
-        'update_plan',
-        'web_search',
-        'web_fetch',
-        'agent',
-      ]);
+      expect(view.tools).toEqual(OFFERED);
       expect(view.orphanResults).toBe(0);
       expect(view.unansweredCalls).toBe(0);
     }

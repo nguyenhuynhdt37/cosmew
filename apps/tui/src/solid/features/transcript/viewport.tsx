@@ -10,6 +10,7 @@ import {
   PromptAnchors,
   SearchAnchors,
   TranscriptMeasurements,
+  taskNotificationSummary,
   type TranscriptProps,
   type TranscriptItem,
 } from '.';
@@ -44,7 +45,8 @@ export function useTranscriptViewport(input: {
   detailed: Accessor<boolean>;
   verbose?: Accessor<boolean>;
   rows: Accessor<number | undefined>;
-  back: Accessor<number>;
+  /** First visible transcript row, or undefined while following the tail. */
+  scrollTop: Accessor<number | undefined>;
   anchors: ReadonlyMap<string, Renderable>;
   highlightedId?: Accessor<string | undefined>;
   showTurnDuration?: Accessor<boolean>;
@@ -78,8 +80,12 @@ export function useTranscriptViewport(input: {
   const range = createMemo(() => {
     const values = offsets();
     const total = values.at(-1) ?? 0;
-    const bottom = Math.max(1, total - input.back());
-    const first = enabled() ? itemAt(values, Math.max(0, bottom - (input.rows() ?? 0) - OVERSCAN_ROWS)) : 0;
+    const rows = input.rows() ?? 0;
+    // Away from the sticky tail, scrollTop is the native viewport anchor. The
+    // measured scroll height can change as estimated placeholders are replaced.
+    const top = input.scrollTop();
+    const bottom = top === undefined ? total : top + rows;
+    const first = enabled() ? itemAt(values, Math.max(0, bottom - rows - OVERSCAN_ROWS)) : 0;
     const end = enabled() ? itemAt(values, bottom + OVERSCAN_ROWS - 1) + 1 : input.items().length;
     return {
       first,
@@ -231,13 +237,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     width,
     detailed: () => !!props.detailed,
     verbose: () => !!props.verbose,
-    rows: () => (props.inline ? undefined : rows()),
-    back,
+    rows: () => (props.inline ? undefined : viewRows()),
+    scrollTop: () => (back() > 0 ? top() - leadingRows() : undefined),
     anchors,
     highlightedId: () => highlight()?.id,
     showTurnDuration: () => props.showTurnDuration !== false,
   });
   let wheelBatch = false;
+  let syncQueued = false;
   let lastTop: number | undefined;
   let lastRows: number | undefined;
   let lastBehind: number | undefined;
@@ -288,6 +295,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       for (const update of packedWindows) update(nextTop, nextRows, composing);
     }
     if (nextTop === lastTop && nextRows === lastRows && behind === lastBehind) return;
+    if (composing && window.enabled()) {
+      // Replacing placeholders inside a size notification can alternate two
+      // item ranges before either has delivered its measured heights.
+      if (!syncQueued) {
+        syncQueued = true;
+        queueMicrotask(() => {
+          syncQueued = false;
+          if (!disposed) sync();
+        });
+      }
+      return;
+    }
     if (lastTop !== undefined && nextTop !== lastTop) notifyViewportShift(renderer, nextTop - lastTop);
     batch(() => {
       if (lastTop !== nextTop) setTop((lastTop = nextTop));
@@ -354,7 +373,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     scroll()?.afterLayout(reveal);
   };
   const prompt = (delta: number) => {
-    const positions = sourceItems().flatMap((item, at) => (item.role === 'user' ? [at] : []));
+    const positions = sourceItems().flatMap((item, at) =>
+      item.role === 'user' && !taskNotificationSummary(item.content) ? [at] : [],
+    );
     const y = (at: number) => {
       const node = prompts.get(sourceItems()[at]!.id);
       const root = scroll()?.content;

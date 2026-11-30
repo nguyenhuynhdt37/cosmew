@@ -1,0 +1,7 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`measured usage reaches the native composer while the provider is still streaming 1`] = `
+[
+  "  ⏸ manual mode on · sample-model · 12.3K  8%  $0.04 · Esc to interrupt",
+]
+`;

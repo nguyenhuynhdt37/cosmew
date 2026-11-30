@@ -32,6 +32,7 @@ export function LiveDialog(props: {rows?: number; children: JSX.Element}) {
 }
 
 const BodyRows = createContext<Accessor<number>>(() => 1);
+export const useDialogBodyRows = () => useContext(BodyRows);
 
 /** Only the body gives up rows on resize. Pinned regions measure their actual terminal rows. */
 export function DialogFrame(
@@ -100,8 +101,14 @@ export function DialogFrame(
 }
 
 /** Page keys review details while Up/Down keep moving the selection. */
-export function DialogBody(props: {children: JSX.Element; maxRows?: number; active?: boolean; wheelStep?: number}) {
-  const available = useContext(BodyRows);
+export function DialogBody(props: {
+  children: JSX.Element;
+  maxRows?: number;
+  active?: boolean;
+  wheelStep?: number;
+  arrowKeys?: boolean;
+}) {
+  const available = useDialogBodyRows();
   const [height, setHeight] = createSignal(0);
   const [offset, setOffset] = createSignal(0);
   const budget = () => Math.min(available(), props.maxRows ?? Infinity);
@@ -115,6 +122,14 @@ export function DialogBody(props: {children: JSX.Element; maxRows?: number; acti
       Select: {
         'select:pageUp': () => scroll(-Math.max(1, visible())),
         'select:pageDown': () => scroll(Math.max(1, visible())),
+        ...(props.arrowKeys
+          ? {
+              'select:previous': () => scroll(-1),
+              'select:next': () => scroll(1),
+              'select:first': () => void setOffset(0),
+              'select:last': () => void setOffset(max()),
+            }
+          : {}),
       },
     },
     {isActive: () => props.active !== false && clipped()},
@@ -145,7 +160,16 @@ export function DialogBody(props: {children: JSX.Element; maxRows?: number; acti
           {props.children}
         </Box>
       </Box>
-      {clipped() ? <KeyHint keys="" label={`+${height() - visible()} more lines · PgUp/PgDn`} /> : null}
+      {clipped() ? (
+        <KeyHint
+          keys=""
+          label={
+            props.arrowKeys
+              ? `${start() + 1}–${start() + visible()} of ${height()} · ↑/↓ · PgUp/PgDn`
+              : `+${height() - visible()} more lines · PgUp/PgDn`
+          }
+        />
+      ) : null}
     </Box>
   );
 }

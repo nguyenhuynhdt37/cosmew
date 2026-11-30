@@ -49,13 +49,16 @@ export function formatClock(ms: number): string {
 export function promptRuns(text: string): WrapRun[] {
   const slash = leadingSlashCommand(text);
   const runs: WrapRun[] = slash ? [{text: slash[1]!}, {text: slash[2]!, style: 'command'}] : [];
-  return runs.concat(
-    text
-      .slice(slash?.[0].length ?? 0)
-      .split(/(`[^`\n]+`)/)
-      .filter(part => part !== '')
-      .map(part => (/^`[^`\n]+`$/.test(part) ? {text: part.slice(1, -1), style: 'code' as const} : {text: part})),
-  );
+  const rest = text.slice(slash?.[0].length ?? 0);
+  const styled = /`[^`\n]+`|(?<![^\s(\[])@[^\s@#:`\0]+(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+)?)(?=[,.;]*(?:$|[\s)\]]))/gi;
+  let cursor = 0;
+  for (const {0: token, index} of rest.matchAll(styled)) {
+    if (index > cursor) runs.push({text: rest.slice(cursor, index)});
+    runs.push({text: token.startsWith('`') ? token.slice(1, -1) : token, style: 'code'});
+    cursor = index + token.length;
+  }
+  if (cursor < rest.length) runs.push({text: rest.slice(cursor)});
+  return runs;
 }
 /** Calls the user started with `!command` keep their own entry and output, as in Claude Code's bash mode. */
 export const isUserShell = (callId: string) => callId.startsWith('shell-');

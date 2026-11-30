@@ -28,7 +28,13 @@ export interface GrepQuery {
 /** One file's results in rg order: match and context lines, or a match count. */
 export interface FileHits {
   path: string;
-  lines: {line: number; text: string; match: boolean}[];
+  lines: {
+    line: number;
+    text: string;
+    match: boolean;
+    /** UTF-16 code-unit offsets within text, with an exclusive end. */
+    submatch?: {start: number; end: number};
+  }[];
   count: number;
 }
 
@@ -130,8 +136,21 @@ async function runRg(
 }
 
 type RgJson =
-  | {type: 'match' | 'context'; data: {path: {text?: string}; lines: {text?: string}; line_number: number | null}}
+  | {
+      type: 'match' | 'context';
+      data: {
+        path: {text?: string};
+        lines: {text?: string};
+        line_number: number | null;
+        submatches?: {start: number; end: number}[];
+      };
+    }
   | {type: 'begin' | 'end' | 'summary'; data: unknown};
+
+function utf8ByteOffsetToCharIndex(bytes: Buffer, byteOffset: number): number {
+  const clamped = Math.max(0, Math.min(byteOffset, bytes.length));
+  return bytes.subarray(0, clamped).toString('utf8').length;
+}
 
 function parseHits(stdout: string, mode: GrepMode): FileHits[] {
   const files = new Map<string, FileHits>();
@@ -161,9 +180,33 @@ function parseHits(stdout: string, mode: GrepMode): FileHits[] {
       const {path, lines, line_number: first} = event.data;
       if (path.text === undefined || lines.text === undefined || first === null) continue;
       const hits = entry(path.text);
-      const texts = lines.text.replace(/\r?\n$/, '').split(/\r?\n/);
-      texts.forEach((text, i) => hits.lines.push({line: first + i, text, match: event.type === 'match'}));
-      if (event.type === 'match') hits.count++;
+      const match = event.type === 'match';
+      const firstMatch = match ? event.data.submatches?.[0] : undefined;
+      let submatch: FileHits['lines'][number]['submatch'];
+      if (firstMatch) {
+        const bytes = Buffer.from(lines.text, 'utf8');
+        submatch = {
+          start: utf8ByteOffsetToCharIndex(bytes, firstMatch.start),
+          end: utf8ByteOffsetToCharIndex(bytes, firstMatch.end),
+        };
+      }
+      const texts = lines.text.replace(/\n$/, '').split('\n');
+      let lineStart = 0;
+      for (const [i, rawLine] of texts.entries()) {
+        const nextLineStart = lineStart + rawLine.length + 1;
+        const text = rawLine.replace(/\r$/, '');
+        const line: FileHits['lines'][number] = {line: first + i, text, match};
+        // Newline bytes belong to the preceding line. Clip their span to the displayed text.
+        if (submatch && submatch.start < nextLineStart && (submatch.end > lineStart || submatch.start === lineStart)) {
+          line.submatch = {
+            start: Math.min(text.length, Math.max(0, submatch.start - lineStart)),
+            end: Math.min(text.length, submatch.end - lineStart),
+          };
+        }
+        hits.lines.push(line);
+        lineStart = nextLineStart;
+      }
+      if (match) hits.count++;
     }
   }
   return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

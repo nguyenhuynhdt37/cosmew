@@ -337,15 +337,16 @@ for (const [columns, rows, rule] of [
     try {
       const frame = view.rows();
       expect(frame).toHaveLength(rows);
-      // Welcome at the top, prompt bounded by two rules and one status line at the bottom.
+      // Welcome above the prompt, bounded by two rules and one status line at the bottom.
       expect(frame[0]!.trim()).toBe('');
-      expect(frame[1]).toContain('Cosmew v');
-      expect(frame[2]).toContain('sample-model');
+      const viewport = frame.slice(0, rule).join('\n');
+      expect(viewport).toContain('Cosmew v');
+      expect(viewport).toContain('sample-model');
       expect(isRule(frame[rule]), frame.join('\n')).toBe(true);
       expect(frame[rule + 1]).toContain('❯ Suggestion · Explain this codebase');
       expect(isRule(frame[rule + 2])).toBe(true);
       expect(frame[rule + 3]).toContain('tab/→ accept suggestion');
-      expect(frame.at(-1)).toMatch(/manual mode on · sample-model · ◐ .*Ctx.*\? help/);
+      expect(frame.at(-1)).toMatch(/manual mode on · sample-model · ◐ .*\? help/);
       expect(frame.at(-1)).toBe(frame[rule + 4]);
     } finally {
       await view.unmount();

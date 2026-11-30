@@ -73,6 +73,23 @@ test('normalizeError unwraps nested cause chains safely, classifies context/bill
     responseBody: JSON.stringify({error: {message: 'Your credit balance is too low to access the API.'}}),
   });
   expect(billingFromBody).toBeInstanceOf(ProviderBillingError);
+  const billingFromUsageLimit = normalizeError(
+    {
+      statusCode: 400,
+      data: {
+        error: {
+          code: 'subscription_sharing_usage_limit_exceeded',
+          type: 'invalid_request_error',
+          message: 'The ChatGPT user has reached their Subscription Sharing usage limit.',
+        },
+      },
+    },
+    undefined,
+    text => text,
+  );
+  expect(billingFromUsageLimit).toBeInstanceOf(ProviderBillingError);
+  expect(billingFromUsageLimit.code).toBe('PROVIDER_BILLING');
+  expect(billingFromUsageLimit.message).toContain('Subscription Sharing usage limit');
 
   // 2xx stream wrappers from @ai-sdk/provider-utils never call statusError(200) -> INVALID_INPUT.
   const retryable200 = normalizeError({statusCode: 200, isRetryable: true, message: 'stream interrupted'});
@@ -210,6 +227,32 @@ for (const protocol of ['chat', 'responses', 'anthropic', 'gemini'] as const) {
 }
 
 for (const protocol of ['chat', 'responses'] as const) {
+  test(`${protocol}: independent MCP schemas may share an id and use valid draft-07 assertions`, async () => {
+    const x = setup(protocol);
+    try {
+      const base = {
+        $id: 'https://example.invalid/shared-tool-schema',
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+      };
+      const tools = [
+        {name: 'mcp__first__lookup', description: '', inputSchema: {...base, properties: {query: {type: 'string'}}}},
+        {
+          name: 'mcp__second__lookup',
+          description: '',
+          inputSchema: {...base, $schema: 'https://json-schema.org/draft-07/schema#', required: ['query']},
+        },
+      ];
+      await new ProviderAdapter(x.transport, x.request.modelId).generate({...x.request, tools});
+      expect(x.f.requests).toHaveLength(1);
+      expect(x.f.requests[0]!.body.tools.map((tool: any) => tool.function?.parameters ?? tool.parameters)).toEqual(
+        tools.map(tool => tool.inputSchema),
+      );
+    } finally {
+      x.db.close();
+    }
+  });
+
   for (const suffix of ['', '#']) {
     test(`${protocol}: OpenAI Docs JSON Schema 2020-12${suffix} reaches HTTP unchanged`, async () => {
       const x = setup(protocol);
@@ -322,11 +365,60 @@ test('stream idle timeout and caller cancellation propagate', async () => {
   x.provider.streamIdleTimeoutMs = 100;
   const adapter = new ProviderAdapter(x.transport, 'fixture-model');
   await expect(adapter.generate(x.request)).rejects.toMatchObject({code: 'TIMEOUT'});
+  await expect(Array.fromAsync(adapter.stream(x.request))).rejects.toMatchObject({code: 'TIMEOUT', retryable: true});
   const controller = new AbortController();
   const result = adapter.generate(x.request, controller.signal);
   setTimeout(() => controller.abort(), 10);
   await expect(result).rejects.toMatchObject({code: 'CANCELLED'});
   x.db.close();
+});
+
+test('clean provider EOF without a terminal SSE chunk is retryable but malformed JSON is not', async () => {
+  const x = setup('responses');
+  try {
+    let body = 'data: [DONE]\n\n';
+    const fixture = (async () =>
+      new Response(body, {headers: {'content-type': 'text/event-stream'}})) as unknown as typeof fetch;
+    const transport = new ProviderTransport(x.provider, x.account, x.vault, new ConfiguredNetworkPolicy(), fixture);
+    const adapter = new ProviderAdapter(transport, x.request.modelId);
+    await expect(Array.fromAsync(adapter.stream(x.request))).rejects.toMatchObject({
+      code: 'PROTOCOL',
+      retryable: true,
+    });
+    body = 'data: {broken json}\n\n';
+    await expect(Array.fromAsync(adapter.stream(x.request))).rejects.toMatchObject({
+      code: 'PROTOCOL',
+      retryable: false,
+    });
+  } finally {
+    x.db.close();
+  }
+});
+
+test('honors bounded retry-after-ms before retry-after on provider errors', async () => {
+  const x = setup('chat');
+  try {
+    let retryMs = '150';
+    const fixture = (async () =>
+      Response.json(
+        {error: 'Too many requests'},
+        {status: 429, headers: {'retry-after-ms': retryMs, 'retry-after': '2'}},
+      )) as unknown as typeof fetch;
+    const adapter = new ProviderAdapter(
+      new ProviderTransport(x.provider, x.account, x.vault, new ConfiguredNetworkPolicy(), fixture),
+      x.request.modelId,
+    );
+    for (const [header, expected] of [
+      ['150', 150],
+      ['999999', 30000],
+      ['invalid', 2000],
+    ] as const) {
+      retryMs = header;
+      await expect(adapter.generate(x.request)).rejects.toMatchObject({code: 'RATE_LIMIT', retryAfterMs: expected});
+    }
+  } finally {
+    x.db.close();
+  }
 });
 test('malformed responses reject and unavailable usage stays null', async () => {
   const x = setup();
@@ -411,6 +503,70 @@ test('OpenAI-compatible chat sends an advertised reasoning effort through its na
     const adapter = new ProviderAdapter(x.transport, x.request.modelId, info);
     await adapter.generate({...x.request, reasoningEffort: 'high'});
     expect(x.f.requests.at(-1)?.body?.reasoning_effort).toBe('high');
+  } finally {
+    x.db.close();
+  }
+});
+
+test('Responses API falls back to reasoningOptions.efforts when legacy reasoningEfforts is absent', async () => {
+  const levelsMessage = new FutrynError('UNSUPPORTED', false, null, 'levels').message;
+  for (const providerId of ['openai', 'chatgpt-api'] as const) {
+    const x = setup('responses');
+    try {
+      const provider = x.f.provider('responses', {id: providerId});
+      const account = {...x.account, providerId};
+      const transport = new ProviderTransport(provider, account, x.vault, new ConfiguredNetworkPolicy());
+      const info = normalizeModel('fixture-model', 'fixture');
+      info.capabilities.reasoning = 'supported';
+      info.reasoningOptions = {efforts: ['low', 'medium', 'high']};
+      expect(info.reasoningEfforts).toBeUndefined();
+
+      const adapter = new ProviderAdapter(transport, x.request.modelId, info);
+      await adapter.generate({...x.request, reasoningEffort: 'medium'});
+      expect(x.f.requests).toHaveLength(1);
+      expect(x.f.requests[0]?.body?.reasoning).toEqual({effort: 'medium'});
+
+      let caught: unknown;
+      try {
+        await adapter.generate({...x.request, reasoningEffort: 'ultra'});
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(FutrynError);
+      expect(caught).toMatchObject({code: 'UNSUPPORTED', message: levelsMessage});
+      expect(x.f.requests).toHaveLength(1);
+    } finally {
+      x.db.close();
+    }
+  }
+});
+
+test('OpenAI-compatible chat falls back to reasoningOptions.efforts when legacy reasoningEfforts is absent', async () => {
+  const levelsMessage = new FutrynError('UNSUPPORTED', false, null, 'levels').message;
+  const x = setup('chat');
+  try {
+    const provider = x.f.provider('chat', {id: 'openrouter'});
+    const account = {...x.account, providerId: provider.id};
+    const transport = new ProviderTransport(provider, account, x.vault, new ConfiguredNetworkPolicy());
+    const info = normalizeModel('fixture-model', 'fixture');
+    info.capabilities.reasoning = 'supported';
+    info.reasoningOptions = {efforts: ['low', 'high']};
+    expect(info.reasoningEfforts).toBeUndefined();
+
+    const adapter = new ProviderAdapter(transport, x.request.modelId, info);
+    await adapter.generate({...x.request, reasoningEffort: 'high'});
+    expect(x.f.requests).toHaveLength(1);
+    expect(x.f.requests[0]?.body?.reasoning_effort).toBe('high');
+
+    let caught: unknown;
+    try {
+      await adapter.generate({...x.request, reasoningEffort: 'ultra'});
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FutrynError);
+    expect(caught).toMatchObject({code: 'UNSUPPORTED', message: levelsMessage});
+    expect(x.f.requests).toHaveLength(1);
   } finally {
     x.db.close();
   }
@@ -678,9 +834,7 @@ test('chat HTTP usage preserves explicit zero breakdowns without inventing missi
       reported = {};
       expect(await read()).toMatchObject({inputTokens: null, outputTokens: null});
     }
-    // Cache counters are a breakdown of the reported input total. They must not make the
-    // aggregate cost disappear: without cache-specific prices this remains an explicitly marked
-    // estimate at the model's normal input rate.
+    // A populated cache bucket requires its own known rate.
     const info = normalizeModel('fixture-model', 'fixture');
     info.pricing = {inputPerMillion: 1, outputPerMillion: 2, currency: 'USD'};
     reported = {
@@ -696,15 +850,13 @@ test('chat HTTP usage preserves explicit zero breakdowns without inventing missi
       cacheReadTokens: 6,
       cacheWriteTokens: 2,
       reasoningTokens: 1,
-      costUSD: 0.000018,
-      costEstimated: true,
+      costUSD: null,
     });
-    // A broken provider counter cannot create a negative usage value or fail an otherwise valid
-    // response; the cache detail stays visible while the non-cached remainder is clamped.
+    // Inconsistent token buckets preserve raw counters and leave billing unknown.
     reported = {prompt_tokens: 4, completion_tokens: 2, prompt_tokens_details: {cached_tokens: 8}};
     const malformedBreakdown = await new ProviderAdapter(transport, x.request.modelId, info).generate(x.request);
     expect(malformedBreakdown.usage.cacheReadTokens).toBe(8);
-    expect(malformedBreakdown.usage.costUSD).toBe(0.000008);
+    expect(malformedBreakdown.usage.costUSD).toBeNull();
   } finally {
     server.stop(true);
     x.db.close();
@@ -1075,3 +1227,64 @@ for (const protocol of ['chat', 'responses'] as const) {
     }
   });
 }
+
+test('HTTP 400/422 attaches redacted bounded provider detail to INVALID_INPUT and suppresses header/payload dumps', async () => {
+  const x = setup('responses');
+  try {
+    let nextResponse: {status: number; body: string} = {status: 400, body: '{}'};
+    const mockFetch = (async () =>
+      new Response(nextResponse.body, {
+        status: nextResponse.status,
+        headers: {'content-type': 'application/json'},
+      })) as unknown as typeof fetch;
+    const sanitizedTransport = new ProviderTransport(
+      x.f.provider('responses'),
+      x.account,
+      x.vault,
+      new ConfiguredNetworkPolicy(),
+      mockFetch,
+      undefined,
+      text => text.replaceAll('SECRET_TOKEN', '[REDACTED]'),
+    );
+
+    // 1) Normal HTTP 400 preserves a redacted one-line reason.
+    nextResponse = {
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'Unsupported parameter value near SECRET_TOKEN on https://api.example.test/v1?key=leak\nsecond line',
+        },
+      }),
+    };
+    let caught: unknown;
+    try {
+      await new ProviderAdapter(sanitizedTransport, x.request.modelId).generate(x.request);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(FutrynError);
+    expect((caught as FutrynError).code).toBe('INVALID_INPUT');
+    expect((caught as FutrynError).message).toContain('Provider says: Unsupported parameter value near [REDACTED]');
+    expect((caught as FutrynError).message).not.toContain('SECRET_TOKEN');
+    expect((caught as FutrynError).message).not.toContain('key=leak');
+    expect((caught as FutrynError).message).not.toContain('second line');
+
+    // 2) Diagnostic dumps containing Authorization/headers/JSON braces are omitted.
+    nextResponse = {
+      status: 422,
+      body: JSON.stringify({error: {message: 'Authorization: Bearer SECRET_TOKEN {"raw":"dump"}'}}),
+    };
+    caught = undefined;
+    try {
+      await new ProviderAdapter(sanitizedTransport, x.request.modelId).generate(x.request);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(FutrynError);
+    expect((caught as FutrynError).code).toBe('INVALID_INPUT');
+    expect((caught as FutrynError).message).not.toContain('Provider says:');
+    expect((caught as FutrynError).message).not.toContain('Bearer');
+  } finally {
+    x.db.close();
+  }
+});

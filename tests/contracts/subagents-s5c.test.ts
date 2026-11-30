@@ -129,6 +129,7 @@ function manager(options: {
   redact?: (text: string) => string;
   models?: Record<string, string>;
   modelEfforts?: Record<string, string[]>;
+  modelReasoningOptions?: Record<string, {efforts?: string[]}>;
   run?: (context: ChildRunContext, signal: AbortSignal) => Promise<string>;
   runEvents?: (context: ChildRunContext, signal: AbortSignal) => AsyncIterable<ModelEvent>;
   onParentUsage?: (usage: Usage) => void;
@@ -160,12 +161,14 @@ function manager(options: {
         options.models?.[ref] ?? options.models?.[bare] ?? (bare === 'parent-model' ? 'parent-model' : undefined);
       if (!id) return undefined;
       const reasoningEfforts = options.modelEfforts?.[id];
+      const reasoningOptions = options.modelReasoningOptions?.[id];
       return {
         selection: {...selection, modelId: id},
         model: {
           id,
           capabilities: {tools: 'supported'},
           ...(reasoningEfforts ? {reasoningEfforts} : {}),
+          ...(reasoningOptions ? {reasoningOptions} : {}),
         } as unknown as ModelInfo,
       };
     },
@@ -957,4 +960,26 @@ test('scheduler.shutdown awaits synchronous worktree/DB cleanup and preserves to
   const outcome = await runPromise;
   expect(outcome.status).toBe('error');
   expect(outcome.code).toBe('CANCELLED');
+});
+
+test('agent_message falls back to model.reasoningOptions.efforts when reasoningEfforts is omitted', async () => {
+  const m = manager({
+    config: {
+      defaultReasoningEffort: 'high',
+      roles: {explore: {reasoningEffort: 'low'}},
+    },
+    modelReasoningOptions: {'parent-model': {efforts: ['low', 'high']}},
+  });
+
+  const started = await spawn(m, {agent_type: 'explore', background: true, prompt: 'scan'});
+  const id = JSON.parse(started.content).id as string;
+  await m.subagents.scheduler.getTask(id)!.done;
+  expect(m.contexts[0]!.reasoningEffort).toBe('low');
+
+  // Evict in-memory task too so resume exercises the full lookup + reasoningOptions.efforts fallback path.
+  m.subagents.scheduler.removeTask(id);
+  const resumed = await m.subagents.message({id, message: 'follow up'});
+  expect(JSON.parse(resumed.content).delivery).toBe('resumed');
+  await m.subagents.scheduler.getTask(id)!.done;
+  expect(m.contexts[1]!.reasoningEffort).toBe('low');
 });

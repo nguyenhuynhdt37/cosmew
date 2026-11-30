@@ -26,6 +26,8 @@ Type `/login` or `/connect` to search providers. Popular providers appear first,
 
 `/model` searches recent selections, connected accounts, and models available after sign-in. Choose a dimmed entry to connect its provider. When changing accounts with a conversation open, confirm whether to start fresh or continue with committed history. Use `Ctrl+R` to refresh the highlighted account's catalog, `Ctrl+A` to add a manual model ID, and `Ctrl+E` or `/effort` to set reasoning effort.
 
+Once a model is selected, the first generation request from the TUI uses your message. Provider errors appear in the transcript, and Up recalls the submitted text. [ADR 0086](../adr/0086-first-run-onboarding.md#first-interactive-message)
+
 ### Custom endpoints
 
 Choose **Custom provider (OpenAI-compatible)** in `/login`. Enter a display name, slug, base URL, and protocol (OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages). Choose a keyring API key, environment variable name, or no authentication. Select an ID from the non-billable `GET {base}/models` result, save the fetched list, or enter comma-separated IDs. Manual IDs defer verification. Remote bases require HTTPS. HTTP is allowed on `localhost`, `127.0.0.1`, and `[::1]`. URL credentials, queries, fragments, and discovery redirects are rejected.

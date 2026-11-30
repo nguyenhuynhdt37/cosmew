@@ -13,15 +13,25 @@ export interface CompletionContext {
   start: number;
   query: string;
   prefix: '/' | '@' | '$' | ':';
+  fileLineSuffix?: string;
   midPrompt?: boolean;
   previousSkills?: string[];
 }
+
+const FILE_LINE_SUFFIX = /^([^#:]+)(#L?\d*(?:-L?\d*)?|:\d*(?:-\d*)?)$/i;
+
 export function completionContext(value: string, cursor: number): CompletionContext | null {
   const before = value.slice(0, cursor);
   if (/^\s*[!#]/.test(before)) return null;
   const mention = /(?:^|\s)([@$])([^\s@$]*)$/.exec(before);
-  if (mention)
-    return {start: before.length - mention[2]!.length - 1, query: mention[2]!, prefix: mention[1] as '@' | '$'};
+  if (mention) {
+    const prefix = mention[1] as '@' | '$';
+    const query = mention[2]!;
+    const start = before.length - query.length - 1;
+    // The composer uses query for both local and remote file lookups before generating completions.
+    const range = prefix === '@' ? FILE_LINE_SUFFIX.exec(query) : null;
+    return range ? {start, query: range[1]!, prefix, fileLineSuffix: range[2]!} : {start, query, prefix};
+  }
   const emoji = /(?:^|\s):([a-z0-9_+-]{2,})$/i.exec(before);
   if (emoji) return {start: before.length - emoji[1]!.length - 1, query: emoji[1]!, prefix: ':'};
   const slash = /^\s*((?:\/[\w-]+[ \t]+)*)\/([^\s/]*)$/.exec(before);
@@ -51,10 +61,17 @@ export function getCompletions(
     return Object.entries(EMOJI).flatMap(([name, emoji]) =>
       name.startsWith(q) ? [{label: `:${name}:`, description: emoji, replacement: emoji, kind: 'emoji'}] : [],
     );
-  if (context.prefix === '@')
+  if (context.prefix === '@') {
+    const range = FILE_LINE_SUFFIX.exec(context.query);
+    const pathQuery = range?.[1]?.toLowerCase() ?? q;
+    const suffix = context.fileLineSuffix ?? range?.[2] ?? '';
     return files
-      .filter(file => file.toLowerCase().includes(q))
-      .map(file => ({label: `@${file}`, description: 'Workspace file', replacement: `@${file} `, kind: 'file'}));
+      .filter(file => file.toLowerCase().includes(pathQuery))
+      .map(file => {
+        const label = `@${file}${suffix}`;
+        return {label, description: 'Workspace file', replacement: label + ' ', kind: 'file'};
+      });
+  }
   const reserved = (label: string) =>
     SLASH_COMMANDS.some(command => command.command === label || command.aliases.includes(label));
   const skillItems: Completion[] = skills

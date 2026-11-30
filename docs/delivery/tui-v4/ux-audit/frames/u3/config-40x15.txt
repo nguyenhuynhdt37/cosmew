@@ -2,14 +2,14 @@
  ▀██▄██▀
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-  Status [Config] Usage Stats
-  Appearance scope: global
-  ⌕ Search settings…
-  ❯ Auto-compact        ON
-    Verbose             OFF
-    Show turn duration  ON
-    Workspace           /fixture
-      ↓ 48 more
-  ↑/↓ move · ←/→ change · Esc · /
-  Tab pages · Ctrl+G scope
+ Settings
+ Status [Config] Usage Stats
+ General       Appearance scope: global
+ ⌕ Search settings…
+ ❯ Auto-compact        ON
+   Verbose             OFF
+   Show turn duration  ON
+   Workspace           /fixture
+     ↓ 48 more
+ ↑/↓ move · ←/→ change · / search
+ Tab pages · Ctrl+G scope · Esc

@@ -17,6 +17,27 @@ export const compactTokens = (value: number) =>
       ? `${+(value / 1000).toFixed(1)}k`
       : String(value);
 
+const terminalMoney = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+
+export interface SessionUsageDisplay {
+  context?: {usedTokens: number; modelLimitTokens: number | null} | null;
+  costUSD?: number | null;
+}
+
+export function compactUsage(context: SessionUsageDisplay['context'], costUSD: number | null | undefined): string {
+  const parts: string[] = [];
+  if (context && context.usedTokens > 0) {
+    parts.push(compactTokens(context.usedTokens).toUpperCase());
+    if (context.modelLimitTokens) parts.push(`${Math.round((context.usedTokens / context.modelLimitTokens) * 100)}%`);
+  }
+  if (costUSD != null && costUSD > 0 && Number.isFinite(costUSD)) parts.push(terminalMoney.format(costUSD));
+  return parts.join('  ');
+}
+
+export function sessionDisplayCost(usage: ReturnType<CosmewClient['usage']> | null | undefined) {
+  return usage?.unknownCostSources === 0 && usage.historicalTurns === 0 ? usage.costUSD : null;
+}
+
 const usd = (value: number | null | undefined) => (value == null ? '—' : `$${value.toFixed(2)}`);
 
 /** Local time for today's resets, otherwise the date; the raw value if it does not parse. */
@@ -37,22 +58,26 @@ export function limitKindLabel(item: LimitItem): string {
 }
 
 export function limitItemText(item: LimitItem): string {
+  return `${[limitKindLabel(item), item.label, limitWindowLabel(item)].filter(Boolean).join(' · ')}: ${limitValueLabel(item)} · resets ${item.resetAt ?? 'unknown'}`;
+}
+
+export function limitWindowLabel(item: LimitItem): string {
   const minutes = item.windowMinutes;
-  const window = minutes
+  return minutes
     ? `${minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`} window`
     : '';
-  const label = `${limitKindLabel(item)} · ${item.label}${window ? ` · ${window}` : ''}`;
-  const value =
-    item.unit === 'USD'
-      ? item.unlimited
-        ? `${usd(item.used)} used · no spending cap`
-        : `${usd(item.used)} of ${usd(item.limit)} · ${usd(item.remaining)} left`
-      : item.unlimited
-        ? 'provider reports no limit'
-        : item.usedPercent == null
-          ? 'usage unknown'
-          : `${Math.round(item.usedPercent * 10) / 10}% used`;
-  return `${label}: ${value} · resets ${item.resetAt ?? 'unknown'}`;
+}
+
+export function limitValueLabel(item: LimitItem): string {
+  return item.unit === 'USD'
+    ? item.unlimited
+      ? `${usd(item.used)} used · no spending cap`
+      : `${usd(item.used)} of ${usd(item.limit)} · ${usd(item.remaining)} left`
+    : item.unlimited
+      ? 'provider reports no limit'
+      : item.usedPercent == null
+        ? 'usage unknown'
+        : `${Math.round(item.usedPercent * 10) / 10}% used`;
 }
 
 export function limitSnapshotText(account: AccountLimits, now = Date.now()): string {
@@ -155,15 +180,6 @@ const field = (label: string, value: string) => label.padEnd(16) + value;
 const tokens = (input: number | null | undefined, output: number | null | undefined) =>
   input == null && output == null ? 'Not reported' : `${short(input)} in · ${short(output)} out`;
 
-export function usageSummaryRows(usage: ReturnType<CosmewClient['usage']>): string[] {
-  if (!usage.turns && !usage.historicalTurns) return ['No usage yet in this session.'];
-  return [
-    field('Session tokens', tokens(usage.inputTokens, usage.outputTokens)),
-    field('API estimate', money(usage.estimatedCostUSD)),
-    ...(usage.reportedCostUSD == null ? [] : [field('Reported USD', money(usage.reportedCostUSD))]),
-  ];
-}
-
 function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: string[], details: boolean): string[] {
   if (!details) {
     if (!usage.turns && !usage.historicalTurns)
@@ -171,6 +187,7 @@ function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: strin
     return [
       field('Input total', short(usage.inputTokens)),
       field('Output total', short(usage.outputTokens)),
+      field('Token subtotal', short(usage.totalTokens)),
       field('API estimate', money(usage.estimatedCostUSD)),
       field('Reported USD', money(usage.reportedCostUSD)),
       'API estimates and reported USD are not subscription bills.',
@@ -197,7 +214,7 @@ function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: strin
     'These totals are not context occupancy; /context shows the current window.',
     `Coverage: ${usage.reportedTurns}/${usage.turns + usage.historicalTurns} turns with input/output counts`,
     `Unknown or historical turns: ${usage.unknownTurns}`,
-    `Input subtotal: ${count(usage.inputTokens)} · Output subtotal: ${count(usage.outputTokens)}`,
+    `Input subtotal: ${count(usage.inputTokens)} · Output subtotal: ${count(usage.outputTokens)} · Token subtotal: ${count(usage.totalTokens)}`,
     `API estimate subtotal: ${money(usage.estimatedCostUSD)} · Provider-reported USD subtotal: ${money(usage.reportedCostUSD)} · priced turns ${usage.pricedTurns}/${usage.turns + usage.historicalTurns}`,
     'Missing prices/usage are excluded, never counted as free.',
     `Premium request units: ${count(usage.premiumRequests)} (not USD)`,

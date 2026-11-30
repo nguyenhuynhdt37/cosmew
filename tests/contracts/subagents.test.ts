@@ -54,7 +54,7 @@ const SAMPLE_DESCRIPTORS: ToolDescriptor[] = [
 ];
 
 test('contract version is bumped to 1.68 and Codex defaults are preserved', () => {
-  expect(CONTRACT_VERSION).toBe('1.75');
+  expect(CONTRACT_VERSION).toBe('1.78');
   expect(DEFAULT_AGENT_MAX_THREADS).toBe(6);
   expect(DEFAULT_AGENT_MAX_DEPTH).toBe(1);
   expect(
@@ -267,6 +267,46 @@ test('formatSubagentResultContent and parseSubagentResultContent round-trip acti
     {kind: 'tool', toolName: 'read', target: 'src/auth.ts', status: 'ok'},
     {kind: 'text', text: 'verifyToken is in src/auth.ts:12.'},
   ]);
+
+  // Summaries up to 16,000 chars stay intact; oversized summaries keep head (12,000) + tail (3,500) and round-trip cleanly.
+  const exactLimit = 'x'.repeat(16_000);
+  const exactFormatted = formatSubagentResultContent({
+    agentId: '00000000-0000-4000-8000-000000000002',
+    agentType: 'explore',
+    description: 'exact boundary',
+    toolCount: 1,
+    usage: null,
+    steps: [],
+    summary: exactLimit,
+  });
+  expect(parseSubagentResultContent(exactFormatted).summary).toBe(exactLimit);
+
+  const head = `HEAD-${'a'.repeat(11_995)}`;
+  const middle = 'm'.repeat(5_000);
+  const tail = `${'z'.repeat(3_495)}-TAIL`;
+  const oversizedFormatted = formatSubagentResultContent({
+    agentId: '00000000-0000-4000-8000-000000000003',
+    agentType: 'explore',
+    description: 'oversized summary',
+    toolCount: 3,
+    usage: {inputTokens: 200, outputTokens: 100, costUSD: null},
+    steps: [{kind: 'tool', toolName: 'read', target: 'src/big.ts', status: 'ok'}],
+    summary: `${head}${middle}${tail}`,
+  });
+  const oversizedParsed = parseSubagentResultContent(oversizedFormatted);
+  expect(oversizedParsed.agentId).toBe('00000000-0000-4000-8000-000000000003');
+  expect(oversizedParsed.agentType).toBe('explore');
+  expect(oversizedParsed.description).toBe('oversized summary');
+  expect(oversizedParsed.toolCount).toBe(3);
+  expect(oversizedParsed.totalTokens).toBe(300);
+  expect(oversizedParsed.summary.length).toBeLessThanOrEqual(16_000);
+  expect(oversizedParsed.summary.startsWith(head)).toBe(true);
+  expect(oversizedParsed.summary.endsWith(tail)).toBe(true);
+  expect(oversizedParsed.summary).toContain('\n\n[... truncated ...]\n\n');
+  expect(oversizedParsed.steps).toEqual([
+    {kind: 'tool', toolName: 'read', target: 'src/big.ts', status: 'ok'},
+    {kind: 'text', text: oversizedParsed.summary},
+  ]);
 });
 
 test('subagent persistence hides child sessions from list() and recovers interrupted children on restart', () => {
@@ -376,6 +416,167 @@ test('depth and model resolution helpers follow Codex and OpenCode precedence', 
     availableModelIds: () => Object.keys(models),
   });
   expect(byExplicit.ok && byExplicit.value.selection.modelId).toBe('explicit-model');
+
+  // Falls back to `reasoningOptions.efforts` when `reasoningEfforts` is omitted on ModelInfo.
+  const optionsOnlyLookup = (ref: string, accountId: string) =>
+    ref === 'options-only'
+      ? {
+          selection: {accountId, modelId: 'options-only'},
+          model: {
+            id: 'options-only',
+            name: 'options-only',
+            providerId: 'fixture',
+            capabilities: {streaming: 'supported', tools: 'supported', vision: 'unknown', reasoning: 'supported'},
+            reasoningOptions: {efforts: ['low', 'high']},
+          } as any,
+        }
+      : undefined;
+  const fromReasoningOptions = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'options-only'},
+    parentReasoningEffort: 'high',
+    profile: BUILTIN_AGENT_PROFILES.worker,
+    config: normalizeAgentsConfig({}),
+    requestedModel: 'options-only',
+    requestedEffort: 'high',
+    lookupModel: optionsOnlyLookup,
+    availableModelIds: () => ['options-only'],
+  });
+  expect(fromReasoningOptions.ok && fromReasoningOptions.value.reasoningEffort).toBe('high');
+
+  const rejectedEffort = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'options-only'},
+    profile: BUILTIN_AGENT_PROFILES.worker,
+    config: normalizeAgentsConfig({}),
+    requestedModel: 'options-only',
+    requestedEffort: 'medium',
+    lookupModel: optionsOnlyLookup,
+    availableModelIds: () => ['options-only'],
+  });
+  expect(rejectedEffort).toMatchObject({ok: false, code: 'INVALID_INPUT'});
+});
+
+test('explore defaults to low reasoning effort, honors overrides, and falls back safely across model effort sets', () => {
+  expect(BUILTIN_AGENT_PROFILES.explore.reasoningEffort).toBe('low');
+
+  const catalog: Record<string, {id: string; reasoningEfforts?: string[]; defaultReasoningEffort?: string}> = {
+    'full-model': {id: 'full-model', reasoningEfforts: ['low', 'medium', 'high', 'xhigh']},
+    'no-low-model': {id: 'no-low-model', reasoningEfforts: ['none', 'high', 'medium']},
+    'supported-default-model': {
+      id: 'supported-default-model',
+      reasoningEfforts: ['none', 'high', 'medium'],
+      defaultReasoningEffort: 'high',
+    },
+    'unsupported-default-model': {
+      id: 'unsupported-default-model',
+      reasoningEfforts: ['none', 'standard'],
+      defaultReasoningEffort: 'high',
+    },
+    'none-only-model': {id: 'none-only-model', reasoningEfforts: ['none']},
+    'non-reasoning-model': {id: 'non-reasoning-model'},
+  };
+  const lookup = (ref: string, accountId: string) => {
+    const m = catalog[ref];
+    if (!m) return undefined;
+    return {
+      selection: {accountId, modelId: m.id},
+      model: {
+        id: m.id,
+        name: m.id,
+        providerId: 'fixture',
+        capabilities: {
+          streaming: 'supported',
+          tools: 'supported',
+          vision: 'unknown',
+          reasoning: m.reasoningEfforts ? 'supported' : 'unsupported',
+        },
+        ...(m.reasoningEfforts ? {reasoningEfforts: m.reasoningEfforts} : {}),
+        ...(m.defaultReasoningEffort ? {defaultReasoningEffort: m.defaultReasoningEffort} : {}),
+      } as any,
+    };
+  };
+  const emptyConfig = normalizeAgentsConfig({});
+
+  // Built-in explore defaults to 'low' even when parent runs at 'high' or 'xhigh'.
+  for (const parentEffort of ['high', 'xhigh']) {
+    const resolved = resolveSubagentModelAndEffort({
+      parentSelection: {accountId: 'acc', modelId: 'full-model'},
+      parentReasoningEffort: parentEffort,
+      profile: BUILTIN_AGENT_PROFILES.explore,
+      config: emptyConfig,
+      lookupModel: lookup,
+      availableModelIds: () => Object.keys(catalog),
+    });
+    expect(resolved.ok && resolved.value.reasoningEffort).toBe('low');
+  }
+
+  // Explicit tool-call requestedEffort overrides the built-in 'low' default.
+  const explicitOverride = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'full-model'},
+    parentReasoningEffort: 'high',
+    profile: BUILTIN_AGENT_PROFILES.explore,
+    config: emptyConfig,
+    requestedEffort: 'high',
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(explicitOverride.ok && explicitOverride.value.reasoningEffort).toBe('high');
+
+  // Role-level host config ([agents.explore] reasoning_effort = "medium") overrides the built-in 'low' default.
+  const roleCfg = normalizeAgentsConfig({
+    defaultReasoningEffort: 'xhigh',
+    roles: {explore: {reasoningEffort: 'medium'}},
+  });
+  const roleProfile = resolveAgentProfile('explore', roleCfg.roles)!;
+  const roleOverride = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'full-model'},
+    parentReasoningEffort: 'high',
+    profile: roleProfile,
+    config: roleCfg,
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(roleOverride.ok && roleOverride.value.reasoningEffort).toBe('medium');
+
+  // A supported model default comes first. Otherwise, use the ranked or provider-specific fallback.
+  const fallbackCases = [
+    {modelId: 'no-low-model', expectedEffort: 'medium'},
+    {modelId: 'supported-default-model', expectedEffort: 'high'},
+    {modelId: 'unsupported-default-model', expectedEffort: 'standard'},
+  ];
+  for (const {modelId, expectedEffort} of fallbackCases) {
+    const resolved = resolveSubagentModelAndEffort({
+      parentSelection: {accountId: 'acc', modelId},
+      parentReasoningEffort: 'high',
+      profile: BUILTIN_AGENT_PROFILES.explore,
+      config: emptyConfig,
+      lookupModel: lookup,
+      availableModelIds: () => Object.keys(catalog),
+    });
+    expect(resolved).toMatchObject({ok: true, value: {reasoningEffort: expectedEffort}});
+  }
+
+  // Model advertising only ['none'] does not force 'none' and resolves to undefined.
+  const noneOnly = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'none-only-model'},
+    profile: BUILTIN_AGENT_PROFILES.explore,
+    config: emptyConfig,
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(noneOnly.ok).toBe(true);
+  expect(noneOnly.ok && noneOnly.value.reasoningEffort).toBeUndefined();
+
+  // Model without reasoning efforts never receives a reasoningEffort.
+  const nonReasoning = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'non-reasoning-model'},
+    parentReasoningEffort: 'high',
+    profile: BUILTIN_AGENT_PROFILES.explore,
+    config: emptyConfig,
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(nonReasoning.ok).toBe(true);
+  expect(nonReasoning.ok && nonReasoning.value.reasoningEffort).toBeUndefined();
 });
 
 test('read-only explorers and planners can retrieve their own bounded evidence without receiving write tools', () => {

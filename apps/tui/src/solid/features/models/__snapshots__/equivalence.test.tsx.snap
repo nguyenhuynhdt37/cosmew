@@ -72,90 +72,106 @@ exports[`accounts matches Ink at 40 columns 1`] = `
 
 exports[`settings Config matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-  Status [Config] Usage Stats
-  Appearance scope: global
-  ╭──────────────────────────────────╮
-  │ ⌕ Search settings…               │
-  ╰──────────────────────────────────╯
-  ❯ Auto-compact          ON
-    Verbose               OFF
-    Show turn duration    ON
-    Workspace             /fixture
-    Active directory      /fixture
-    Shell                 Runtime-sel…
-    Notifications         Unavailable
-    Language              English int…
-    Terminal shortcuts    Defaults pl…
-    Editor mode           normal
-    Provider              Sample API
-    Account               Personal
-    Default model         sample-model
-    Reasoning effort      Provider de…
-    Endpoint / sign-in    Use secure …
-    Tools capability      supported
-    Mode                  chat
-    Available tools       None
-    Execution owner       Cosmew agen…
-    Request rounds        Unlimited
-    Tool calls            Unlimited
-    Token budget          Unlimited
-    Time budget           Unlimited
-    Estimated cost budg…  Unlimited
-    Context / output li…  Model limit…
-    Runtime ownership     hannes
-    Terminal availabili…  exec_comman…
-    Permission mode       default · s…
-    Workspace rules       Inspect eff…
-      ↓ 23 more
-  ↑/↓ move · ←/→ change · Esc · /
-  Tab pages · Ctrl+G scope"
+ Settings
+ Status [Config] Usage Stats
+ General       Appearance scope: global
+ ╭────────────────────────────────────╮
+ │ ⌕ Search settings…                 │
+ ╰────────────────────────────────────╯
+ ❯ Auto-compact            ON
+   Verbose                 OFF
+   Show turn duration      ON
+   Workspace               /fixture
+   Active directory        /fixture
+   Shell                   Runtime-sel…
+   Notifications           Unavailable
+   Language                English int…
+   Terminal shortcuts      Defaults pl…
+   Editor mode             normal
+   Provider                Sample API
+   Account                 Personal
+   Default model           sample-model
+   Reasoning effort        Provider de…
+   Endpoint / sign-in      Use secure …
+   Tools capability        supported
+   Mode                    chat
+   Available tools         None
+   Execution owner         Cosmew agen…
+   Request rounds          Unlimited
+   Tool calls              Unlimited
+   Token budget            Unlimited
+   Time budget             Unlimited
+   Estimated cost budget   Unlimited
+   Context / output limi…  Model limit…
+   Runtime ownership       hannes
+   Terminal availability   exec_comman…
+   Permission mode         default · s…
+   Workspace rules         Inspect eff…
+   Pending approvals       0
+     ↓ 22 more
+ ↑/↓ move · ←/→ change · / search
+ Tab pages · Ctrl+G scope · Esc"
 `;
 
 exports[`settings Status matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-  [Status] Config Usage Stats
-  Workspace: /fixture
-  Permissions: default · 0 pending
-  Sandbox: OFF
-  Model: sample-model
-  Provider: Sample API
-  Account: Personal
-  Login method: none
-  Session ID: Not started
-  Backend: Cosmew agent · Cosmew tools
-  MCP servers: None · /mcp
-  Setting sources: User settings, Sha…
-  Tab pages · Esc to close"
+ Settings
+ [Status] Config Usage Stats
+ Workspace & access
+ Workspace:         /fixture
+ Permissions:       default · 0 pending
+ Sandbox:           OFF
+
+ Model connection
+ Model:             sample-model
+ Provider:          Sample API
+ Account:           Personal
+ Login method:      none
+
+ Session runtime
+ Session ID:        Not started
+ Backend:           Cosmew agent ·
+                    Cosmew tools
+ MCP servers:       None · /mcp
+ Setting sources:   User settings,
+                    Shared project
+                    settings, Project
+                    local settings
+ Tab pages · Esc to close
+ d details"
 `;
 
 exports[`settings Usage matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-  Status Config [Usage] Stats
-  No usage yet in this session.
-  Provider quota
-  Quota not reported
-  Sample API / Personal
-  Tab pages · Esc to close
-  ↑/↓ scroll · r refresh quota · d
-  details"
+ Settings
+ Status Config [Usage] Stats
+ Session usage
+ No usage yet in this session.
+
+ Provider quota
+ Sample API / Personal
+   Quota not reported
+ Tab pages · Esc to close
+ d details · r refresh quota"
 `;
 
 exports[`settings Stats matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-  Status Config Usage [Stats]
-  Session:
-  API estimate: Not reported
-  Provider-reported USD: Not reported
-  Billing: API estimates and reported…
-  Total duration (API): Not reported
-  Total duration (wall): Not reported
-  Total code changes: Not reported
-  Usage: — input, — output, — cache r…
-  Tab pages · Esc to close"
+ Settings
+ Status Config Usage [Stats]
+ Session totals
+ API estimate:          Not reported
+ Provider-reported USD: Not reported
+ Input tokens:          —
+ Output tokens:         —
+ API duration:          Not reported
+ Wall-clock duration:   Not reported
+ Code changes:          Not reported
+
+ Last turn cache
+ Cache read:        —
+ Cache write:       —
+ Tab pages · Esc to close"
 `;
 
 exports[`models matches Ink at 80 columns 1`] = `
@@ -224,90 +240,101 @@ exports[`accounts matches Ink at 80 columns 1`] = `
 
 exports[`settings Config matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
-
-  Appearance scope: global
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search settings…                                                       │
-  ╰──────────────────────────────────────────────────────────────────────────╯
-  ❯ Auto-compact             ON
-    Verbose                  OFF
-    Show turn duration       ON
-    Workspace                /fixture
-    Active directory         /fixture
-    Shell                    Runtime-selected shell
-    Notifications            Unavailable
-    Language                 English interface
-    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /k…
-    Editor mode              normal
-    Provider                 Sample API
-    Account                  Personal
-    Default model            sample-model
-    Reasoning effort         Provider default
-    Endpoint / sign-in       Use secure provider connection flow
-    Tools capability         supported
-    Mode                     chat
-    Available tools          None
-    Execution owner          Cosmew agent · Cosmew tools
-    Request rounds           Unlimited
-    Tool calls               Unlimited
-    Token budget             Unlimited
-    Time budget              Unlimited
-    Estimated cost budget    Unlimited
-    Context / output limits  Model limits and automatic context management
-    Runtime ownership        hannes
-    Terminal availability    exec_command unavailable for this session
-      ↓ 25 more
-  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
-  Tab/Shift+Tab pages · Ctrl+G appearance scope"
+ Settings
+ Status [Config] Usage Stats
+ General                                               Appearance scope: global
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ Search settings…                                                         │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ❯ Auto-compact             ON
+   Verbose                  OFF
+   Show turn duration       ON
+   Workspace                /fixture
+   Active directory         /fixture
+   Shell                    Runtime-selected shell
+   Notifications            Unavailable
+   Language                 English interface
+   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
+   Editor mode              normal
+   Provider                 Sample API
+   Account                  Personal
+   Default model            sample-model
+   Reasoning effort         Provider default
+   Endpoint / sign-in       Use secure provider connection flow
+   Tools capability         supported
+   Mode                     chat
+   Available tools          None
+   Execution owner          Cosmew agent · Cosmew tools
+   Request rounds           Unlimited
+   Tool calls               Unlimited
+   Token budget             Unlimited
+   Time budget              Unlimited
+   Estimated cost budget    Unlimited
+   Context / output limits  Model limits and automatic context management
+   Runtime ownership        hannes
+   Terminal availability    exec_command unavailable for this session
+   Permission mode          default · sandbox off
+   Workspace rules          Inspect effective allow / ask / deny rules
+     ↓ 23 more
+ ↑/↓ move · ←/→/Enter change · / search
+ Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;
 
 exports[`settings Status matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ [Status] Config Usage Stats
+ Workspace & access
+ Workspace:         /fixture
+ Permissions:       default · 0 pending
+ Sandbox:           OFF
 
-  Workspace:         /fixture
-  Permissions:       default · 0 pending
-  Sandbox:           OFF
-  Model:             sample-model
-  Provider:          Sample API
-  Account:           Personal
-  Login method:      none
-  Session ID:        Not started
-  Backend:           Cosmew agent · Cosmew tools
-  MCP servers:       None · /mcp
-  Setting sources:   User settings, Shared project settings, Project local se…
-  Tab/Shift+Tab pages · Esc to close"
+ Model connection
+ Model:             sample-model
+ Provider:          Sample API
+ Account:           Personal
+ Login method:      none
+
+ Session runtime
+ Session ID:        Not started
+ Backend:           Cosmew agent · Cosmew tools
+ MCP servers:       None · /mcp
+ Setting sources:   User settings, Shared project settings, Project local
+                    settings
+ Tab/Shift+Tab pages · Esc to close
+ d details"
 `;
 
 exports[`settings Usage matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ Status Config [Usage] Stats
+ Session usage
+ No usage yet in this session.
 
-  No usage yet in this session.
-  Provider quota
-  Sample API / Personal · Quota not reported
-  Tab/Shift+Tab pages · Esc to close · d details
-  ↑/↓ scroll · r refresh quota"
+ Provider quota
+ Sample API / Personal · Quota not reported
+ Tab/Shift+Tab pages · Esc to close
+ d details · r refresh quota"
 `;
 
 exports[`settings Stats matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ Status Config Usage [Stats]
+ Session totals
+ API estimate:          Not reported
+ Provider-reported USD: Not reported
+ Input tokens:          —
+ Output tokens:         —
+ API duration:          Not reported
+ Wall-clock duration:   Not reported
+ Code changes:          Not reported
 
-  Session:
-  API estimate:           Not reported
-  Provider-reported USD:  Not reported
-  Billing:                API estimates and reported USD are not subscription…
-  Total duration (API):   Not reported
-  Total duration (wall):  Not reported
-  Total code changes:     Not reported
-  Usage:                  — input, — output, — cache read, — cache write (las…
-  Tab/Shift+Tab pages · Esc to close"
+ Last turn cache
+ Cache read:        —
+ Cache write:       —
+ Tab/Shift+Tab pages · Esc to close"
 `;
 
 exports[`models matches Ink at 120 columns 1`] = `
@@ -375,88 +402,98 @@ exports[`accounts matches Ink at 120 columns 1`] = `
 
 exports[`settings Config matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
-
-  Appearance scope: global
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search settings…                                                                                               │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  ❯ Auto-compact             ON
-    Verbose                  OFF
-    Show turn duration       ON
-    Workspace                /fixture
-    Active directory         /fixture
-    Shell                    Runtime-selected shell
-    Notifications            Unavailable
-    Language                 English interface
-    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
-    Editor mode              normal
-    Provider                 Sample API
-    Account                  Personal
-    Default model            sample-model
-    Reasoning effort         Provider default
-    Endpoint / sign-in       Use secure provider connection flow
-    Tools capability         supported
-    Mode                     chat
-    Available tools          None
-    Execution owner          Cosmew agent · Cosmew tools
-    Request rounds           Unlimited
-    Tool calls               Unlimited
-    Token budget             Unlimited
-    Time budget              Unlimited
-    Estimated cost budget    Unlimited
-    Context / output limits  Model limits and automatic context management
-    Runtime ownership        hannes
-    Terminal availability    exec_command unavailable for this session
-      ↓ 25 more
-  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
-  Tab/Shift+Tab pages · Ctrl+G appearance scope"
+ Settings
+ Status [Config] Usage Stats
+ General                                                                                       Appearance scope: global
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ Search settings…                                                                                                 │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ❯ Auto-compact             ON
+   Verbose                  OFF
+   Show turn duration       ON
+   Workspace                /fixture
+   Active directory         /fixture
+   Shell                    Runtime-selected shell
+   Notifications            Unavailable
+   Language                 English interface
+   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
+   Editor mode              normal
+   Provider                 Sample API
+   Account                  Personal
+   Default model            sample-model
+   Reasoning effort         Provider default
+   Endpoint / sign-in       Use secure provider connection flow
+   Tools capability         supported
+   Mode                     chat
+   Available tools          None
+   Execution owner          Cosmew agent · Cosmew tools
+   Request rounds           Unlimited
+   Tool calls               Unlimited
+   Token budget             Unlimited
+   Time budget              Unlimited
+   Estimated cost budget    Unlimited
+   Context / output limits  Model limits and automatic context management
+   Runtime ownership        hannes
+   Terminal availability    exec_command unavailable for this session
+   Permission mode          default · sandbox off
+   Workspace rules          Inspect effective allow / ask / deny rules
+     ↓ 23 more
+ ↑/↓ move · ←/→/Enter change · / search
+ Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;
 
 exports[`settings Status matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ [Status] Config Usage Stats
+ Workspace & access
+ Workspace:         /fixture
+ Permissions:       default · 0 pending
+ Sandbox:           OFF
 
-  Workspace:         /fixture
-  Permissions:       default · 0 pending
-  Sandbox:           OFF
-  Model:             sample-model
-  Provider:          Sample API
-  Account:           Personal
-  Login method:      none
-  Session ID:        Not started
-  Backend:           Cosmew agent · Cosmew tools
-  MCP servers:       None · /mcp
-  Setting sources:   User settings, Shared project settings, Project local settings
-  Tab/Shift+Tab pages · Esc to close"
+ Model connection
+ Model:             sample-model
+ Provider:          Sample API
+ Account:           Personal
+ Login method:      none
+
+ Session runtime
+ Session ID:        Not started
+ Backend:           Cosmew agent · Cosmew tools
+ MCP servers:       None · /mcp
+ Setting sources:   User settings, Shared project settings, Project local settings
+ Tab/Shift+Tab pages · Esc to close
+ d details"
 `;
 
 exports[`settings Usage matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ Status Config [Usage] Stats
+ Session usage
+ No usage yet in this session.
 
-  No usage yet in this session.
-  Provider quota
-  Sample API / Personal · Quota not reported
-  Tab/Shift+Tab pages · Esc to close · d details
-  ↑/↓ scroll · r refresh quota"
+ Provider quota
+ Sample API / Personal · Quota not reported
+ Tab/Shift+Tab pages · Esc to close
+ d details · r refresh quota"
 `;
 
 exports[`settings Stats matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ Status Config Usage [Stats]
+ Session totals
+ API estimate:          Not reported
+ Provider-reported USD: Not reported
+ Input tokens:          —
+ Output tokens:         —
+ API duration:          Not reported
+ Wall-clock duration:   Not reported
+ Code changes:          Not reported
 
-  Session:
-  API estimate:           Not reported
-  Provider-reported USD:  Not reported
-  Billing:                API estimates and reported USD are not subscription bills.
-  Total duration (API):   Not reported
-  Total duration (wall):  Not reported
-  Total code changes:     Not reported
-  Usage:                  — input, — output, — cache read, — cache write (last turn)
-  Tab/Shift+Tab pages · Esc to close"
+ Last turn cache
+ Cache read:        —
+ Cache write:       —
+ Tab/Shift+Tab pages · Esc to close"
 `;

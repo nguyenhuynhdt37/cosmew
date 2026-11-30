@@ -120,9 +120,24 @@ test.skipIf(process.platform === 'win32')(
       await wait('18 files changed +176 -18');
       await wait('A_CHANGE_00');
       await wait('tab focus');
+      await send('/di');
+      await send('\t');
+      await wait('❯ /diff');
+      await send('\t');
+      expect(screen.text()).not.toContain('Diff · Focused');
+      await send('\x15');
       await send('draft beside diff');
       await wait('draft beside diff');
       await send('\x03'); // Clear the draft before moving focus.
+      await send('\t');
+      await wait('esc prompt');
+      const prompt = ['# Test plan', ...Array.from({length: 396}, (_, index) => `Check ${index}`)].join('\n');
+      await send(`\x1b[200~${prompt}\x1b[201~`);
+      await wait('❯ [Pasted text #1 +396 lines]');
+      await send(' edited');
+      await wait('[Pasted text #1 +396 lines] edited');
+      expect(screen.text()).not.toContain('Diff · Focused');
+      await send('\x15');
       await send('\t');
       await wait('esc prompt');
       await send('\x1b[B');
@@ -269,8 +284,15 @@ test.skipIf(process.platform === 'win32')(
       terminal.write('inspect note');
       await wait('inspect note');
       expect(performance.now() - start).toBeLessThan(250);
+      const beforeSend = server.requests.length;
       await send('\r');
       await wait('2. Yes, and');
+      const generations = server.requests
+        .slice(beforeSend)
+        .filter(request => request.path.endsWith('/chat/completions'));
+      expect(generations).toHaveLength(1);
+      expect(generations[0]?.body).toMatchObject({stream: true});
+      expect(generations[0]?.body.messages.at(-1)).toMatchObject({role: 'user', content: 'inspect note'});
       await send('2');
       await wait('INK_TURN_DONE');
       await wait('Inspect Ink integration');
@@ -964,11 +986,11 @@ globalThis.fetch = async (input, init) => {
       write('/config');
       await waitForPaint(['/config']);
       write('\r');
-      await waitForPaint(['Settings', 'Search settings…', 'Esc to go back']);
+      await waitForPaint(['Settings', 'Search settings…', 'Esc to close']);
       write('Theme');
-      await waitForPaint(['Theme', '(Enter to choose)', 'Esc to go back']);
+      await waitForPaint(['Theme', '(Enter to choose)', 'Esc to close']);
       write('\x1b');
-      await waitForPaint(['Workspace', 'Esc to go back']);
+      await waitForPaint(['Workspace', 'Esc to close']);
       write('\x1b');
       await waitForPaint(['manual mode on']);
       write('/sandbox');

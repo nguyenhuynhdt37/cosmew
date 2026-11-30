@@ -99,6 +99,8 @@ export interface RetractQueuedOptions {
   includeShell?: boolean;
   /** Shell is eligible only when it is the sole queued entry (checked atomically). */
   shellOnlyWhenAlone?: boolean;
+  /** Include host-generated synthetic notifications (`<subagent>`, `<task-notification>`); false for user retraction. */
+  includeSynthetic?: boolean;
 }
 export interface QueuedInputEntry {
   id: string;

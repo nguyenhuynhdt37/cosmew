@@ -52,7 +52,7 @@ test('a signed-out user reaches the composer and a send keeps the draft without 
   expect(probes).toBe(0);
 });
 
-test('trusted launch makes no probe and the first submitted prompt verifies before sending', async () => {
+test('a connected account sends the first real prompt without a validation request', async () => {
   const calls: string[] = [];
   const {client} = dialogFixture({
     validateAccount: async (_account, _signal, generate) => {
@@ -75,31 +75,21 @@ test('trusted launch makes no probe and the first submitted prompt verifies befo
     await view.press('\r');
     await waitForFrame(view, frame => calls.includes(prompt) && frame.includes('Fixture reply'));
   }
-  expect(calls).toEqual(['verify', 'first prompt', 'second prompt']);
+  expect(calls).toEqual(['first prompt', 'second prompt']);
 });
 
-test('rejected credentials show a safe reason and the account picker while retaining the draft', async () => {
-  let probes = 0;
-  const {client} = dialogFixture({
-    validateAccount: async () => {
-      probes++;
-      throw new FutrynError('AUTH');
-    },
-  });
+test('a connected account without a selected model opens the model picker and keeps the draft', async () => {
+  const {client} = dialogFixture({resolveSelection: () => null});
   client.trustWorkspace();
   const view = await render(() => <SolidShell client={client} />, client);
   await ready(view);
   await view.press('save this draft');
   await waitForFrame(view, frame => frame.includes('save this draft'));
   await view.press('\r');
-  await waitForFrame(
-    view,
-    frame => frame.includes('Account access was rejected') && frame.includes('Connected accounts'),
-  );
+  await waitForFrame(view, frame => frame.includes('Select a model to send') && frame.includes('Select model'));
   await view.press('\x1b');
-  await waitForFrame(view, frame => frame.includes('save this draft') && !frame.includes('Connected accounts'));
-  expect(await client.verifyAccount()).toEqual({ok: false, reason: 'auth'});
-  expect(probes).toBe(1);
+  await waitForFrame(view, frame => frame.includes('save this draft') && !frame.includes('Select model'));
+  expect(client.activeSession()).toBeNull();
 });
 
 test('verification shares in-flight work and scopes results by model and credential generation', async () => {
@@ -128,9 +118,47 @@ test('verification shares in-flight work and scopes results by model and credent
   ]);
 });
 
-test('first-send billing failure shows the provider hint and account actions while keeping the draft', async () => {
+test('explicit SDK verification retries a failed model check without changing the selection', async () => {
+  let probes = 0;
   const {client} = dialogFixture({
     validateAccount: async () => {
+      if (++probes === 1) throw new FutrynError('INVALID_INPUT');
+      return {models: 1, validation: 'fixture'};
+    },
+  });
+  expect(await client.verifyAccount()).toEqual({ok: false, reason: 'model'});
+  expect(await client.verifyAccount()).toEqual({ok: true});
+  expect(probes).toBe(2);
+});
+
+test('a failed first turn gives sign-in guidance and remains available in prompt history', async () => {
+  const prompts: string[] = [];
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'fixture-session', selection, messages: []}),
+    async *sendTurn(_id, content) {
+      prompts.push(content);
+      if (prompts.length === 1) throw new FutrynError('AUTH');
+      yield {type: 'textDelta', text: 'Recovered reply'};
+    },
+  });
+  client.trustWorkspace();
+  const view = await render(() => <SolidShell client={client} />, client);
+  await ready(view);
+  await view.press('preserved prompt');
+  await view.press('\r');
+  const failure = await waitForFrame(view, frame => frame.includes('Request failed [AUTH]'));
+  expect(failure).toContain('Use /login or /model.');
+  expect(prompts).toEqual(['preserved prompt']);
+  await view.press('\x1b[A');
+  await view.press('\r');
+  await waitForFrame(view, frame => frame.includes('Recovered reply'));
+  expect(prompts).toEqual(['preserved prompt', 'preserved prompt']);
+});
+
+test('first-turn billing failure shows the provider hint and billing guidance in the transcript', async () => {
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'fixture-session', selection, messages: []}),
+    async *sendTurn() {
       throw new ProviderBillingError('Add credits at https://grok.com/');
     },
   });
@@ -140,10 +168,8 @@ test('first-send billing failure shows the provider hint and account actions whi
   await view.press('billing draft');
   await waitForFrame(view, frame => frame.includes('billing draft'));
   await view.press('\r');
-  const frame = await waitForFrame(view, frame => frame.includes('Connected accounts'));
-  expect(frame.replace(/\s+/g, ' ')).toContain('Personal is out of credits or needs a subscription.');
+  const frame = await waitForFrame(view, frame => frame.includes('Request failed [PROVIDER_BILLING]'));
+  expect(frame.replace(/\s+/g, ' ')).toContain('Provider credits or quota ran out.');
   expect(frame.replace(/\s+/g, ' ')).toContain('Provider says: Add credits at https://grok.com/');
-  expect(frame.replace(/\s+/g, ' ')).toContain('Your draft is still here.');
-  await view.press('\x1b');
-  await waitForFrame(view, frame => frame.includes('billing draft') && !frame.includes('Connected accounts'));
+  expect(frame.replace(/\s+/g, ' ')).toContain('Check billing or use /model.');
 });

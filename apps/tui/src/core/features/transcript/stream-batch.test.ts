@@ -40,6 +40,26 @@ test('forty evenly spaced in-line deltas publish ten times per second', () => {
   expect(commits.at(-1)?.items.at(-1)?.content).toBe('x'.repeat(40));
   batch.dispose();
 });
+test('streaming usage and chrome refreshes share the existing ten in-line publications per second', () => {
+  const {batch, commits, delta} = setup();
+  for (let n = 1; n <= 40; n++) {
+    delta('x');
+    batch.apply({
+      type: 'event',
+      event: {type: 'usage', usage: {inputTokens: 12000, outputTokens: n, costUSD: null}},
+      now: n * 25,
+    });
+    batch.requestPublish();
+    jest.advanceTimersByTime(25);
+  }
+  expect(commits).toHaveLength(10);
+  expect(commits.at(-1)?.items.at(-1)).toMatchObject({
+    content: 'x'.repeat(40),
+    usage: {inputTokens: 12000, outputTokens: 40, costUSD: null},
+  });
+  batch.dispose();
+});
+
 test('completion flushes the tail immediately in the same commit', () => {
   const {batch, commits, delta} = setup();
   delta('answer');

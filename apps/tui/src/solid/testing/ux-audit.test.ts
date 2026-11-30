@@ -250,6 +250,9 @@ for (const [width, rows] of sizes) {
         .replace(/(?<= · done )(\d{1,2}:\d{2} [AP]M)( +)(?=│)/g, (_, time: string, gap: string) =>
           '10:00 AM'.padEnd(time.length + gap.length),
         )
+        .replace(/( +)(just now|\d+[mhd] ago)(?= · \d+m {2}│)/g, (_, gap: string, age: string) =>
+          '1d ago'.padStart(gap.length + age.length),
+        )
         .replace(/(?<= · done )\d{1,2}:\d{2} [AP]M$/gm, '10:00 AM') + '\n';
     if (update) {
       await mkdir(directory, {recursive: true});

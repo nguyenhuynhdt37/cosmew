@@ -43,13 +43,14 @@ test('footer responds to mode, notice, shell and context changes without stackin
     expect(view.frame()).toContain('Esc to interrupt · ! for shell mode');
     const context = {usedTokens: 42000, modelLimitTokens: 500000};
     await change({mode: 'default', width: 100, context});
-    expect(view.frame()).toContain('Ctx [=---------] ~42k/500k (8%)');
+    expect(view.frame()).toContain('42K  8%');
     await change({mode: 'default', width: 36, context});
-    expect(view.frame()).toMatch(/manual mode on · Ctx ~42k\/500k$/);
+    expect(view.frame()).toMatch(/manual mode on · 42K  8%$/);
     await change({mode: 'default', width: 24, context});
-    expect(view.frame().trim()).toBe('⏸ manual mode on');
+    expect(view.frame()).toContain('42K');
     await change({mode: 'default', width: 100, context: {...context, modelLimitTokens: null}});
-    expect(view.frame()).toContain('Ctx ~42k/?');
+    expect(view.frame()).toContain('42K');
+    expect(view.frame()).not.toContain('%');
   } finally {
     await view.unmount();
   }
@@ -82,7 +83,7 @@ for (const [width, rows] of [
       expect(footer).toContain('example');
       expect(footer.split('\n')).toHaveLength(1);
       expect(Bun.stringWidth(footer)).toBeLessThanOrEqual(width);
-      if (width === 120) expect(footer).toMatch(/example.*high.*~42k\/500k.*\$0\.012345.*Esc to interrupt/);
+      if (width === 120) expect(footer).toMatch(/example.*high.*42K  8%  \$0\.01.*Esc to interrupt/);
     } finally {
       await view.unmount();
     }

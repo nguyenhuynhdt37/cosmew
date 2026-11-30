@@ -242,7 +242,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   onSubagentNotice: sub('Subscribes to background subagent notices in order'),
   backgroundTasks: snap('Reads background tasks for active session from snapshot'),
   stopBackgroundTask: rpc('Stops a background task on backend', true),
-  backgroundCurrentTask: snap('Reads currently foregrounded/active background task from snapshot'),
+  backgroundCurrentTask: rpc('Moves the active foreground task to the background on backend', true),
   onBackgroundTaskEvent: sub('Subscribes to background task lifecycle events in order'),
 
   // --- Providers, accounts & models ---

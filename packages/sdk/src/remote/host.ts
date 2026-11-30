@@ -96,7 +96,9 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     subagents: client.subagents(),
     agentTypes: client.agentTypes(),
     backgroundTasks: client.backgroundTasks(),
-    backgroundCurrentTask: client.backgroundCurrentTask(),
+    // Never call `client.backgroundCurrentTask()` here: it is a mutator (Ctrl+B) that moves the
+    // active foreground command to the background, not a read-only getter.
+    backgroundCurrentTask: undefined,
     scheduledJobs: client.scheduledJobs(),
     hooks: client.hooks(),
     plugins: client.plugins(),

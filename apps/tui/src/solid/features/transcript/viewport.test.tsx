@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {createRoot, createSignal} from 'solid-js';
-import {ScrollBoxRenderable, type Renderable} from '@opentui/core';
+import {CliRenderEvents, ScrollBoxRenderable, type Renderable} from '@opentui/core';
 import {renderSolid} from '../../testing/render-solid';
 import {Box, Text} from '../../ui';
 import {TranscriptViewport, useTranscriptViewport} from './viewport';
@@ -25,11 +25,11 @@ const scrollOf = (view: Awaited<ReturnType<typeof renderSolid>>) => {
 test('logical virtualization starts above 12 items, bounds a 1500 item range, and replaces estimates with measured heights', () => {
   createRoot(dispose => {
     const [list, setList] = createSignal<readonly TranscriptItem[]>(items(12));
-    const [back, setBack] = createSignal(0),
+    const [scrollTop, setScrollTop] = createSignal<number>(),
       [width, setWidth] = createSignal(80),
       [detailed, setDetailed] = createSignal(false);
     const anchors = new Map<string, Renderable>();
-    const state = useTranscriptViewport({items: list, width, detailed, rows: () => 12, back, anchors});
+    const state = useTranscriptViewport({items: list, width, detailed, rows: () => 12, scrollTop, anchors});
     expect(state.enabled()).toBe(false);
     expect(state.range().shown).toHaveLength(12);
     setList(items(1500));
@@ -55,10 +55,13 @@ test('logical virtualization starts above 12 items, bounds a 1500 item range, an
     expect(unchangedReads).toBe(0);
     expect(state.offsets()[at + 1]! - state.offsets()[at]!).toBe(10);
     expect(before).toBe(2);
-    setBack(1500);
+    setScrollTop(1500);
     expect(state.range().first).toBeLessThan(1000);
     expect(state.range().after).toBeGreaterThan(1000);
     expect(state.range().shown.length).toBeLessThan(20);
+    const anchored = state.range().shown[0];
+    setList(previous => [...previous, {id: 'appended', role: 'assistant', content: 'more output\n'.repeat(100)}]);
+    expect(state.range().shown[0]).toBe(anchored);
     setDetailed(true);
     expect(state.offsets()[at + 1]! - state.offsets()[at]!).toBe(2);
     setDetailed(false);
@@ -67,6 +70,42 @@ test('logical virtualization starts above 12 items, bounds a 1500 item range, an
     expect(state.offsets()[at + 1]! - state.offsets()[at]!).toBe(2);
     dispose();
   });
+});
+
+test('scrolling through compact task notifications settles with the composer below the transcript', async () => {
+  const history: TranscriptItem[] = Array.from({length: 36}, (_, index) => ({
+    id: `task-${index}`,
+    role: 'user',
+    content: `<task-notification>\nTask ${index} finished\n${'output '.repeat(500)}\n</task-notification>`,
+  }));
+  const view = await renderSolid(
+    () => (
+      <box flexDirection="column" height={24}>
+        <TranscriptViewport items={history} width={80} rows={22} animate={false} />
+        <text height={2}>FIXED_COMPOSER</text>
+      </box>
+    ),
+    {width: 80, rows: 24},
+  );
+  const errors: Error[] = [];
+  view.renderer.on(CliRenderEvents.RENDER_ERROR, ({error}) => errors.push(error));
+  try {
+    expect(view.frame()).toContain('Task 35 finished');
+    await view.mockMouse.scroll(12, 8, 'up');
+    await view.flush();
+    expect(view.frame()).toContain('Jump to bottom');
+    for (let page = 0; page < 12; page++) {
+      await view.press('\x1b[5~');
+      expect(errors).toHaveLength(0);
+      expect(view.frame().split('\n')[22]).toBe('FIXED_COMPOSER');
+    }
+    expect(view.frame()).toContain('Task 0 finished');
+    await view.press('\x1b[1;5F');
+    expect(view.frame()).toContain('Task 35 finished');
+    expect(errors).toHaveLength(0);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test('WindowedRows keeps logical placeholders while mounting only nearby rows', async () => {

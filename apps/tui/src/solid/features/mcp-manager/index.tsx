@@ -27,7 +27,7 @@ type Form = {
 type View = 'Configured' | 'Discover' | 'Recommended';
 
 /** Presentation only: all operations use the injected SDK manager, never a process launcher. */
-export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element}) {
+export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; initialAdd?: boolean}) {
   const client = useClient();
   const theme = useTheme();
   const router = useOverlay();
@@ -44,7 +44,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element}) 
   const [catalog, setCatalog] = createSignal<McpCatalogItem>();
   const [toolsView, setToolsView] = createSignal(false);
   const [advanced, setAdvanced] = createSignal(false);
-  const [adding, setAdding] = createSignal(false);
+  const [adding, setAdding] = createSignal(props.initialAdd === true);
   const [problemsView, setProblemsView] = createSignal(false);
   const [cursor, setCursor] = createSignal(0);
   const [form, setForm] = createSignal<Form>();

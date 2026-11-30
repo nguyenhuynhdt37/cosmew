@@ -2,12 +2,13 @@ import {callClient, isRemoteClient} from '../../hooks/client-call';
 import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
 import {createEffect, createMemo, createResource, createSignal, on, onCleanup} from 'solid-js';
 import {usePaste} from '@opentui/solid';
-import {FutrynError} from '@cosmew/contracts';
-import {parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
+import {FutrynError, isSyntheticSystemNotification} from '@cosmew/contracts';
+import {isSlashCommandInput, parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
 import {VIM_COMMANDS} from '../../../core/hooks/keymap/defaults';
 import {isPrintable, type Keystroke} from '../../../core/hooks/keymap/keystroke';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {sessionTasks} from '../../../core/features/background-tasks/tasks';
+import {looksLikeImageDrop} from '../../../image-drop';
 import {useClientEvents, useClientState, type CosmewClient} from '../../contexts/client';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';
@@ -53,8 +54,15 @@ export interface ComposerOptions {
   /** Ctrl+G, Ctrl+Z and Ctrl+V need a host bridge; without one they report "Not implemented" and change nothing. */
   onEditor?: () => void;
   onSuspend?: () => void;
+  /** A visible sibling panel can yield focus to the draft on bracketed paste. */
+  onPasteFocus?: () => boolean;
   onPasteImage?: () => void;
   onReadClipboardImage?: () => Promise<Parameters<FutrynClient['attachImage']>[0] | undefined>;
+  onReadDroppedImages?: (text: string) => Promise<{
+    images: Parameters<FutrynClient['attachImage']>[0][];
+    remainingText: string;
+    rejected?: string;
+  } | null>;
   onBackgroundTask?: () => void;
   onOpenBackgroundTasks?: (taskId?: string) => void;
   /** Ctrl+X Ctrl+S: the host transfers/interrupts the turn through SDK sendQueuedNow and drains the inbox. */
@@ -90,7 +98,7 @@ function sessionHistory(client: CosmewClient): string[] {
   return (
     client
       .activeSession()
-      ?.messages.filter(message => message.role === 'user')
+      ?.messages.filter(message => message.role === 'user' && !isSyntheticSystemNotification(message.content))
       .map(message => message.content) ?? []
   );
 }
@@ -177,6 +185,17 @@ export function useComposer(options: ComposerOptions) {
   let pendingInput: Promise<void> = Promise.resolve();
   let mounted = true;
   let sessionId = status().activeSessionId ?? undefined;
+  let imagePasteGeneration = 0;
+  const imagePasteOwner = () => {
+    const {activeSessionId, activeAccount, activeModel} = client.status();
+    return JSON.stringify([imagePasteGeneration, activeSessionId, activeAccount?.id, activeModel?.id]);
+  };
+  const ownsImagePaste = (owner: string) => {
+    if (!mounted) return false;
+    if (owner === imagePasteOwner()) return true;
+    report('Image paste cancelled because the session changed.');
+    return false;
+  };
   const menu = useAutocomplete();
   const busy = createMemo(() => !!options.busy || shellBusy());
   // Refresh when the request ends. Editing or scrolling does not change the context already in use.
@@ -200,6 +219,7 @@ export function useComposer(options: ComposerOptions) {
       const id = client.status().activeSessionId ?? undefined;
       if (id !== sessionId) {
         sessionId = id;
+        imagePasteGeneration++;
         // Keep the draft when moving sessions, but never navigate a stale history index.
         history.setEntries(items => sessionHistory(client).reduce((all, text) => recordHistory(all, text), items));
         navigation = null;
@@ -358,6 +378,45 @@ export function useComposer(options: ComposerOptions) {
       false,
     );
   };
+  const pasteDroppedImages = (text: string) => {
+    const read = options.onReadDroppedImages;
+    if (!read || busy() || attaching || searchRef || !looksLikeImageDrop(text)) {
+      paste(text);
+      return;
+    }
+    attaching = true;
+    const owner = imagePasteOwner();
+    void (async () => {
+      let attached = 0;
+      let remaining = text;
+      let notice = '';
+      try {
+        const dropped = await read(text);
+        if (!ownsImagePaste(owner)) return;
+        if (dropped) {
+          for (const image of dropped.images) {
+            if (busy()) break;
+            await client.attachImage(image);
+            if (!ownsImagePaste(owner)) return;
+            attached++;
+            rerender();
+          }
+          if (attached && attached === dropped.images.length) remaining = dropped.remainingText;
+          notice = dropped.rejected ?? '';
+        }
+      } catch (error) {
+        if (!ownsImagePaste(owner)) return;
+        const code = error instanceof FutrynError ? error.code : 'ERROR';
+        notice = `Image drop failed [${code}]; pasted text kept.`;
+      } finally {
+        attaching = false;
+      }
+      if (remaining) paste(remaining);
+      if (attached)
+        notice = `Attached ${attached} ${attached === 1 ? 'image' : 'images'}.${notice ? ` ${notice}` : ''}`;
+      if (notice) report(notice);
+    })();
+  };
   const searchEntries = () => searchRef?.entries ?? [];
   const matchesFor = (query: string) =>
     searchEntries()
@@ -467,17 +526,21 @@ export function useComposer(options: ComposerOptions) {
   };
   const submitInternal = async (override?: string) => {
     const snapshot = draftRef;
-    const content = (override ?? expandPastes(snapshot)).trim();
-    if (!content && !client.imageAttachments().length) return;
+    const expanded = override ?? expandPastes(snapshot);
+    const content = expanded.trim();
+    // The quick-note prefix must be visible in the draft, and the note must fit on one logical line.
+    const quickMemory = (override ?? snapshot.value).trimStart().startsWith('#') && !/[\r\n]/.test(expanded);
     if (attaching) {
       report('Image paste is still being prepared; draft kept.');
       return;
     }
-    if (client.imageAttachments().length && (busy() || /^[/!#]/.test(content))) {
+    if (!content && !client.imageAttachments().length) return;
+    const slashCommand = isSlashCommandInput(content);
+    if (client.imageAttachments().length && (busy() || content.startsWith('!') || slashCommand || quickMemory)) {
       report('Images need an idle chat message; draft kept.');
       return;
     }
-    if (content.startsWith('/') && !client.isSkillCommand(content)) {
+    if (slashCommand && !client.isSkillCommand(content)) {
       if (!options.onCommand) {
         report('Slash command routing is not connected; draft kept.');
         return;
@@ -495,7 +558,7 @@ export function useComposer(options: ComposerOptions) {
       return;
     }
     if (busy()) {
-      if (content.startsWith('!') || content.startsWith('#')) {
+      if (content.startsWith('!') || quickMemory) {
         report('Shell and memory input cannot steer; draft kept. Wait or press Esc.');
         return;
       }
@@ -549,7 +612,7 @@ export function useComposer(options: ComposerOptions) {
             ? ''
             : `Shell ${result.status}${result.code ? ` [${result.code}]` : ''}${result.sessionId ? ` · running session ${result.sessionId}` : ''}.`,
         );
-      } else if (content.startsWith('#')) {
+      } else if (quickMemory) {
         const memory = content.slice(1).trim();
         if (!memory) {
           report('Memory mode: type a note after #.');
@@ -617,7 +680,10 @@ export function useComposer(options: ComposerOptions) {
   const queued = () => {
     tick();
     reactiveRevision();
-    return client.queuedInput().map(input => input.content);
+    return client
+      .queuedInput()
+      .map(input => input.content)
+      .filter(content => !isSyntheticSystemNotification(content));
   };
   const navigate = (direction: -1 | 1, historyOnly = false) => {
     const current = draftRef;
@@ -638,7 +704,10 @@ export function useComposer(options: ComposerOptions) {
             shellOnlyWhenAlone: true,
           });
           if (!mounted) return;
-          const reclaimed = entries.map(e => e.content).join('\n');
+          const reclaimed = entries
+            .map(e => e.content)
+            .filter(content => !isSyntheticSystemNotification(content))
+            .join('\n');
           if (reclaimed)
             change(createPasteState([reclaimed, expandPastes(draftRef)].filter(Boolean).join('\n')), false);
           else {
@@ -775,7 +844,8 @@ export function useComposer(options: ComposerOptions) {
   };
   const cycleEffort = (up: boolean) => {
     const currentStatus = status();
-    const efforts = currentStatus.activeModel?.reasoningEfforts ?? [];
+    const efforts =
+      currentStatus.activeModel?.reasoningEfforts ?? currentStatus.activeModel?.reasoningOptions?.efforts ?? [];
     if (!efforts.length) return false;
     const at = efforts.indexOf(currentStatus.reasoningEffort ?? '');
     const next = Math.max(0, Math.min(efforts.length - 1, at + (up ? 1 : -1)));
@@ -787,6 +857,44 @@ export function useComposer(options: ComposerOptions) {
       report('Effort change rejected; current effort kept.');
     }
     return true;
+  };
+  let lastNonNoneEffort: string | undefined;
+  const toggleThinking = async () => {
+    const currentStatus = status();
+    const model = currentStatus.activeModel;
+    const efforts = model?.reasoningEfforts ?? model?.reasoningOptions?.efforts ?? [];
+    if (!efforts.length) {
+      flashSlot('Active model does not advertise reasoning effort controls.');
+      return;
+    }
+
+    const current = currentStatus.reasoningEffort;
+    let target: string | undefined;
+    if (efforts.includes('none')) {
+      if (current && current !== 'none') {
+        lastNonNoneEffort = current;
+        target = 'none';
+      } else {
+        target =
+          [lastNonNoneEffort, model?.defaultReasoningEffort, 'medium'].find(
+            effort => effort && effort !== 'none' && efforts.includes(effort),
+          ) ?? efforts.find(effort => effort !== 'none');
+      }
+    } else {
+      const at = efforts.indexOf(current ?? '');
+      target = efforts[(at + 1) % efforts.length]!;
+    }
+    if (!target) {
+      flashSlot('Active model has no toggleable reasoning effort levels.');
+      return;
+    }
+
+    try {
+      await callClient(client, 'setReasoningEffort', target);
+      if (mounted) flashSlot(`Reasoning effort: ${target}`);
+    } catch {
+      report('Effort change rejected; current effort kept.');
+    }
   };
   const activeTasks = createMemo(() => {
     tick();
@@ -1054,9 +1162,7 @@ export function useComposer(options: ComposerOptions) {
           } else report('Not implemented: model picker is not connected.');
         }),
         'chat:fastMode': guarded(() => flashSlot('Not implemented: fast mode (no provider API for it)')),
-        'chat:thinkingToggle': guarded(() =>
-          flashSlot('Not implemented: extended-thinking toggle (use /effort for the reasoning effort)'),
-        ),
+        'chat:thinkingToggle': guarded(() => void toggleThinking()),
         'chat:clearInput': guarded(() => bridge(options.onRedraw, 'screen redraw bridge')),
         'chat:undo': guarded(() => undoEdit()),
         'chat:externalEditor': guarded(() => bridge(options.onEditor, '$EDITOR bridge')),
@@ -1072,25 +1178,13 @@ export function useComposer(options: ComposerOptions) {
             return;
           }
           attaching = true;
-          const owner = [
-            client.activeSession()?.id,
-            client.status().activeAccount?.id,
-            client.status().activeModel?.id,
-          ].join(':');
+          const owner = imagePasteOwner();
           void (async () => {
             try {
               const image = options.onReadClipboardImage ? await options.onReadClipboardImage() : undefined;
               if (!options.onReadClipboardImage) options.onPasteImage?.();
               if (image) {
-                const currentOwner = [
-                  client.activeSession()?.id,
-                  client.status().activeAccount?.id,
-                  client.status().activeModel?.id,
-                ].join(':');
-                if (!mounted || owner !== currentOwner) {
-                  report('Image paste cancelled because the session changed.');
-                  return;
-                }
+                if (!ownsImagePaste(owner)) return;
                 await client.attachImage(image);
                 rerender();
               }
@@ -1182,12 +1276,13 @@ export function useComposer(options: ComposerOptions) {
     {isActive: () => options.isActive !== false, onKey},
   );
   // OpenTUI separates bracketed paste from keystrokes. Respect the input scope.
-  const pasteEnabled = useInputEnabled(() => options.isActive !== false);
+  const pasteEnabled = useInputEnabled();
   usePaste(event => {
     if (!pasteEnabled() || event.defaultPrevented || event.propagationStopped) return;
+    if (options.isActive === false && !options.onPasteFocus?.()) return;
     event.preventDefault();
     event.stopPropagation();
-    paste(pasteDecoder.decode(event.bytes));
+    pasteDroppedImages(pasteDecoder.decode(event.bytes));
   });
   const remember = (state: PasteState) => {
     pushKill(expandPastes(state));

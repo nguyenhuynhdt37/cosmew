@@ -229,7 +229,11 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
       }
       case 'overlay':
         if (def.overlay === 'mcp' && args) {
-          host.notice('Use /mcp to manage servers in the interactive panel, or cosmew mcp --help for CLI subcommands.');
+          if (args === 'add') host.open('mcp', args);
+          else
+            host.notice(
+              'Use /mcp to manage servers, /mcp add to open setup, or cosmew mcp --help for CLI subcommands.',
+            );
           break;
         }
         // `/cost` and `/stats` are the Stats tab of the usage panel.

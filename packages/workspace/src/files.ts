@@ -101,12 +101,25 @@ export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly
  */
 export function listWorkspaceFiles(
   workspace: WorkspaceRoot,
-  options: {maxEntries?: number; deadline?: number} = {},
+  options: {directory?: string; maxEntries?: number; deadline?: number} = {},
 ): FileListing {
   const maxEntries = options.maxEntries ?? 50000;
   const deadline = options.deadline ?? Date.now() + 30000;
+  const directory = options.directory === undefined ? undefined : workspace.resolve(options.directory);
+  if (directory && directory.kind !== 'directory') return {files: [], incomplete: false};
+  const prefix = directory && directory.relative !== '.' ? directory.relative : '';
   const git = Bun.spawnSync(
-    ['git', ...SAFE_GIT_OPTIONS, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    [
+      'git',
+      ...SAFE_GIT_OPTIONS,
+      '--literal-pathspecs',
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      ...(prefix ? ['--', prefix + '/'] : []),
+    ],
     {
       cwd: workspace.root,
       env: safeGitEnvironment(),
@@ -140,6 +153,6 @@ export function listWorkspaceFiles(
       else if (entry.isFile()) files.push(rel);
     }
   };
-  walk(workspace.root, '');
+  walk(directory?.absolute ?? workspace.root, prefix);
   return {files: files.sort(), incomplete};
 }

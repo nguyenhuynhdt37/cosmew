@@ -6,7 +6,14 @@ export {
   type ToolAuditRecord,
   type ToolDispatcherOptions,
 } from './dispatcher';
-export {editDescriptor, globDescriptor, grepDescriptor, readDescriptor, writeDescriptor} from './registry';
+export {
+  editDescriptor,
+  globDescriptor,
+  grepDescriptor,
+  multieditDescriptor,
+  readDescriptor,
+  writeDescriptor,
+} from './registry';
 export {LIMITS} from './limits';
 export {execDescriptor, EXEC_LIMITS} from './exec/command';
 export {HeadTailBuffer, plainTerminalText} from './exec/output';

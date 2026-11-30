@@ -14,11 +14,12 @@ import {
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
 import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
-import {parseMemoryCitations} from '@cosmew/sdk';
+import {parseMemoryCitations, parseSlashCommand} from '@cosmew/sdk';
 import {useStatus, useClientState, useClientEvents, type CosmewClient} from './contexts/client';
 import {InputScope} from './contexts/input-scope';
 import {routeCommand, type CommandHost, type CommandChoice} from '../core/features/commands';
 import {useFeatureDialogs} from './features/picker/shell-dialogs';
+import {CommandPaletteDialog} from './features/palette';
 import {StartupGate, useStartupGate} from './features/startup-gate';
 import {useSubmission} from './features/startup-gate/submission';
 import {Plan, usePlan} from './features/plan';
@@ -30,18 +31,27 @@ import {useTheme} from './contexts/theme';
 import {Box, TextLine, safeText, LiveDialog, Spinner, spinnerTip} from './ui';
 import {keymapStore} from '../core/hooks/keymap/store';
 import {ensureKeybindingsFile, keybindingsPath, loadKeybindings} from '../core/hooks/keymap/user-config';
-import {useTranscript, useDetailedTranscript, isThinking, transcriptPlainText} from './features/transcript';
+import {
+  useTranscript,
+  useDetailedTranscript,
+  isThinking,
+  taskNotificationSummary,
+  transcriptPlainText,
+} from './features/transcript';
 import {TranscriptViewport} from './features/transcript/viewport';
-import {Welcome} from './features/welcome';
+import {Welcome, WelcomeHero} from './features/welcome';
+import {heroLayout, selectRecentSessions} from '../core/features/welcome/hero-logic';
 import {ComposerView, useComposer, editorName} from './features/composer';
 import {createPasteState} from './features/paste';
 import {NoticeLine, Notices, useNotices} from './features/notices';
 import {DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE, changeReceipt} from './features/diff';
 import {TaskNotifications} from '../core/features/background-tasks/notifications';
 import {contextBlock} from './features/usage';
+import {sessionDisplayCost} from './features/usage/logic';
 import {cancelledResult, closedResult, commandResult, RESULT_PREFIX} from './features/panels';
 import {PickerDialog} from './features/picker';
 import {copyToClipboard, readClipboardImage} from '../clipboard';
+import {readDroppedImages} from '../image-drop';
 import {paintsCanvas} from '../theme/theme';
 import {callClient} from '../client-call';
 import {createExternalEditor} from './editor';
@@ -167,7 +177,37 @@ export function SolidShell(props: SolidShellProps) {
     // stream needs its own wakeup, and it only mutates the activity label.
     heartbeat = setTimeout(pulseActivity, interval);
   };
-  const transcript = useTranscript(() => Math.max(1, layout().mainWidth - 2), pulseActivity);
+  const nextUsage = createMemo(
+    () => {
+      const usage = status().usage;
+      return {context: usage?.responseContext, costUSD: sessionDisplayCost(usage)};
+    },
+    undefined,
+    {
+      equals: (a, b) =>
+        a.costUSD === b.costUSD &&
+        a.context?.usedTokens === b.context?.usedTokens &&
+        a.context?.modelLimitTokens === b.context?.modelLimitTokens,
+    },
+  );
+  const [sessionUsage, setSessionUsage] = createSignal(untrack(nextUsage));
+  const transcript = useTranscript(
+    () => Math.max(1, layout().mainWidth - 2),
+    () => {
+      setSessionUsage(untrack(nextUsage));
+      pulseActivity();
+    },
+  );
+  createComputed(
+    on(
+      nextUsage,
+      usage => {
+        if (client.isSending()) transcript.requestPublish();
+        else setSessionUsage(usage);
+      },
+      {defer: true},
+    ),
+  );
   // The router can stop propagation after consuming a key. Flush before it so
   // the received tail and the key's visual change share the next frame.
   renderer.keyInput.prependListener('keypress', transcript.flush);
@@ -223,6 +263,41 @@ export function SolidShell(props: SolidShellProps) {
   const permissions = usePermissions();
   const hostReady = props.client === undefined;
   const [ready, setReady] = createSignal(hostReady);
+  const showHero = createMemo(() => fullscreen() && !detail.detailed && transcript.items.length === 0);
+  const heroRows = () => Math.max(1, terminal().rows - 6 - (status().sessionTitle ? 1 : 0));
+  const heroContext = createMemo(
+    () => {
+      if (!showHero() || !ready()) return;
+      const {activeSessionId, messageCount, activeAccount, workspace} = status();
+      return [activeSessionId, messageCount, activeAccount?.id, workspace] as const;
+    },
+    undefined,
+    {
+      equals: (previous, next) =>
+        previous === next || (!!previous && !!next && previous.every((value, index) => value === next[index])),
+    },
+  );
+  const heroMetadata = createMemo(
+    on(heroContext, context => {
+      if (!context) return;
+      const read = <T,>(report: () => T): T | undefined => {
+        try {
+          return report();
+        } catch {
+          return undefined;
+        }
+      };
+      const [activeSessionId, , , workspace] = context;
+      const sessions = read(() => client.listSessions?.()) ?? [];
+      const servers = read(() => client.mcpServers?.()?.servers) ?? [];
+      return {
+        recentSessions: selectRecentSessions(sessions, activeSessionId, workspace),
+        skillCount: read(() => client.skills?.()?.skills.length) ?? 0,
+        mcpConnected: servers.filter(server => server.status === 'connected').length,
+        mcpTotal: servers.length,
+      };
+    }),
+  );
   const [diffOpen, setDiffOpen] = createSignal(false);
   const [diffFocused, setDiffFocused] = createSignal(false);
   const [session, setSession] = createSignal(client.status().activeSessionId ?? undefined);
@@ -265,7 +340,6 @@ export function SolidShell(props: SolidShellProps) {
     transcript,
     notice: notices.addNotice,
     open: route => dialogs.open(route),
-    accepted: () => {},
     event: event => {
       if (event.type === 'toolResult' && changeReceipt(event.result).changes.length) {
         if (terminal().columns >= 110 && !autoDiffOpened) {
@@ -304,8 +378,7 @@ export function SolidShell(props: SolidShellProps) {
     },
   });
   const commandNotice = (text: string) => {
-    if (routing && !submission.busy() && !submission.checking() && !shellCall())
-      transcript.addCommand(routing, safeText(text));
+    if (routing && !submission.busy() && !shellCall()) transcript.addCommand(routing, safeText(text));
     else notices.addNotice(text);
   };
   const open = (route: string, args?: string) => {
@@ -342,6 +415,7 @@ export function SolidShell(props: SolidShellProps) {
     }
     if (!dialogs.open(route, args)) commandNotice(`Not implemented: ${safeText(route)}`);
   };
+  const commandBusy = () => submission.busy() || composer.busy;
   const command = async (raw: string) => {
     if (!ready() || closing) return false;
     const abort = new AbortController();
@@ -349,17 +423,22 @@ export function SolidShell(props: SolidShellProps) {
     routing = value.trim();
     let id: string | undefined;
     let commandSession: string | undefined;
+    let resetToHero = false;
     const lines: string[] = [];
     const host: CommandHost = {
       client,
       signal: abort.signal,
-      busy: () => submission.busy() || submission.checking() || composer.busy,
+      busy: commandBusy,
       open,
       notice: text => {
-        if (id) lines.push(safeText(text));
+        if (resetToHero) notices.addNotice(text);
+        else if (id) lines.push(safeText(text));
         else commandNotice(text);
       },
-      reset,
+      reset: () => {
+        reset();
+        resetToHero = showHero() && parseSlashCommand(value).definition?.handler === 'clear';
+      },
       setTheme: id => theme.engine.setTheme(id),
       submit: submission.submit,
       exit: requestExit,
@@ -478,7 +557,13 @@ export function SolidShell(props: SolidShellProps) {
     },
     onOpenAgents: id => open('background-tasks', id),
     onOpenBackgroundTasks: id => open('background-tasks', id),
+    onPasteFocus: () => {
+      if (!ready() || !diffHasFocus()) return false;
+      setDiffFocused(false);
+      return true;
+    },
     onReadClipboardImage: () => readClipboardImage(),
+    onReadDroppedImages: readDroppedImages,
 
     onRemember: async content => {
       const result = await client.writeMemory({
@@ -636,6 +721,28 @@ export function SolidShell(props: SolidShellProps) {
     }
     void dialogs.close();
   };
+  const canOpenPalette = () => ready() && !closing && !overlay.active && !detail.detailed;
+  const canUseHero = () => canOpenPalette() && !commandBusy();
+  createKeybindings(
+    {
+      Global: {
+        'app:commandPalette': () => {
+          overlay.open('palette', () => (
+            <CommandPaletteDialog
+              width={terminal().columns}
+              busy={commandBusy()}
+              onClose={closeOverlay}
+              onSelect={selected => {
+                closeOverlay();
+                void command(selected);
+              }}
+            />
+          ));
+        },
+      },
+    },
+    {isActive: canOpenPalette},
+  );
   let dialogPress: {key: string; at: number} | undefined;
   const dialogExit = (key: 'Ctrl-C' | 'Ctrl-D') => {
     const now = Date.now();
@@ -662,7 +769,6 @@ export function SolidShell(props: SolidShellProps) {
         if (overlay.active) dialogExit('Ctrl-C');
         else if (!ready()) gate?.exit();
         else if (detail.detailed) queueMicrotask(() => detail.setDetailed(false));
-        else if (submission.checking()) submission.cancel();
         else if (submission.busy() || shellCall() || composer.busy || commands.size) stopWork();
         else if (composer.confirmExit()) requestExit();
       },
@@ -690,7 +796,6 @@ export function SolidShell(props: SolidShellProps) {
         if (overlay.active) closeOverlay();
         else if (!ready()) gate?.exit();
         else if (detail.detailed) queueMicrotask(() => detail.setDetailed(false));
-        else if (submission.checking()) submission.cancel();
         else stopWork();
       },
       'chat:cycleMode': () => {
@@ -699,8 +804,10 @@ export function SolidShell(props: SolidShellProps) {
       },
     },
     DiffPanel: {
-      'diff:focus': () => {
+      'diff:focus': stroke => {
         if (!layout().visible || overlay.active || detail.detailed) return false;
+        const plainTab = stroke.key === 'tab' && !stroke.ctrl && !stroke.alt && !stroke.shift && !stroke.super;
+        if (plainTab && (composer.items.length || /^\s*\//.test(composer.draft.value))) return false;
         setDiffFocused(true);
       },
       'diff:blur': () => {
@@ -894,9 +1001,31 @@ export function SolidShell(props: SolidShellProps) {
                     </>
                   }
                 >
-                  <Box marginTop={1}>
-                    <Welcome status={status()} width={layout().mainWidth} animate={false} />
-                  </Box>
+                  <Show
+                    when={
+                      showHero() && !overlay.active && !composer.shortcuts && !composer.search && !composer.items.length
+                    }
+                    fallback={
+                      <Box marginTop={1}>
+                        <Welcome status={status()} width={layout().mainWidth} animate={false} />
+                      </Box>
+                    }
+                  >
+                    <Box marginTop={heroLayout(layout().mainWidth, heroRows()) === 'minimal' ? 1 : 0}>
+                      <WelcomeHero
+                        status={status()}
+                        width={layout().mainWidth}
+                        availableRows={heroRows()}
+                        animate={false}
+                        recentSessions={heroMetadata()?.recentSessions}
+                        skillCount={heroMetadata()?.skillCount}
+                        mcpConnected={heroMetadata()?.mcpConnected}
+                        mcpTotal={heroMetadata()?.mcpTotal}
+                        onCommand={canUseHero() ? raw => void command(raw) : undefined}
+                        onResumeSession={canUseHero() ? sessionId => void command(`/resume ${sessionId}`) : undefined}
+                      />
+                    </Box>
+                  </Show>
                 </TranscriptViewport>
               </Show>
               <Show when={!ready() && !overlay.active}>
@@ -940,6 +1069,7 @@ export function SolidShell(props: SolidShellProps) {
               {props.slots?.composer ?? (
                 <ComposerView
                   controller={composer}
+                  usage={sessionUsage()}
                   toastInTranscript={toastInTranscript()}
                   width={terminal().columns}
                   maxRows={fullscreen() && terminal().rows < 16 ? 1 : 6}
@@ -952,37 +1082,37 @@ export function SolidShell(props: SolidShellProps) {
                   }
                   warning={warning()}
                   activity={
-                    submission.checking() ? (
-                      <TextLine color={theme.color('foregroundMuted')}>Checking account… · Esc to cancel</TextLine>
-                    ) : (
-                      <Show when={activity()}>
-                        {item => (
-                          <Box flexDirection="column">
-                            <Spinner
-                              startedAt={item().startedAt}
-                              animationTime={activityTick}
-                              tokens={item().usage?.outputTokens ?? undefined}
-                              effort={status().reasoningEffort ?? undefined}
-                              thinking={activityPhase() === 'reasoning' || isThinking(item())}
-                              verb={
-                                activityPhase() === 'streaming'
-                                  ? 'Responding'
-                                  : activityPhase() === 'reasoning' || isThinking(item())
-                                    ? 'Thinking'
-                                    : activityPhase() === 'tool'
-                                      ? 'Running tools'
-                                      : 'Working'
-                              }
-                              tip={spinnerTip(transcript.items.filter(item => item.role === 'user').length)}
-                              width={terminal().columns}
-                            />
-                            <Show when={!props.slots?.plan && submission.busy() && plan.todosVisible}>
-                              <Plan plan={plan.plan} width={terminal().columns} />
-                            </Show>
-                          </Box>
-                        )}
-                      </Show>
-                    )
+                    <Show when={activity()}>
+                      {item => (
+                        <Box flexDirection="column">
+                          <Spinner
+                            startedAt={item().startedAt}
+                            animationTime={activityTick}
+                            tokens={item().usage?.outputTokens ?? undefined}
+                            effort={status().reasoningEffort ?? undefined}
+                            thinking={activityPhase() === 'reasoning' || isThinking(item())}
+                            verb={
+                              activityPhase() === 'streaming'
+                                ? 'Responding'
+                                : activityPhase() === 'reasoning' || isThinking(item())
+                                  ? 'Thinking'
+                                  : activityPhase() === 'tool'
+                                    ? 'Running tools'
+                                    : 'Working'
+                            }
+                            tip={spinnerTip(
+                              transcript.items.filter(
+                                item => item.role === 'user' && !taskNotificationSummary(item.content),
+                              ).length,
+                            )}
+                            width={terminal().columns}
+                          />
+                          <Show when={!props.slots?.plan && submission.busy() && plan.todosVisible}>
+                            <Plan plan={plan.plan} width={terminal().columns} />
+                          </Show>
+                        </Box>
+                      )}
+                    </Show>
                   }
                 />
               )}

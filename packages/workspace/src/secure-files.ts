@@ -9,8 +9,10 @@ import {
   fsyncSync,
   fchmodSync,
   openSync,
+  realpathSync,
 } from 'node:fs';
 import {createHash, randomUUID} from 'node:crypto';
+import {basename, dirname, join} from 'node:path';
 import type {WorkspaceRoot} from './paths';
 
 /** Trusted system libc only. No shell, user-selected library or native helper. */
@@ -34,7 +36,10 @@ const load = () => {
       renameat: {args: ['i32', 'buffer', 'i32', 'buffer'], returns: 'i32'},
       linkat: {args: ['i32', 'buffer', 'i32', 'buffer', 'i32'], returns: 'i32'},
       ...(process.platform === 'darwin'
-        ? {__error: {args: [], returns: 'ptr'} as const}
+        ? {
+            __error: {args: [], returns: 'ptr'} as const,
+            renameatx_np: {args: ['i32', 'buffer', 'i32', 'buffer', 'u32'], returns: 'i32'} as const,
+          }
         : {__errno_location: {args: [], returns: 'ptr'} as const}),
     });
   } catch {
@@ -68,6 +73,8 @@ export interface FileSnapshot {
   base?: string;
   /** Ledger and resolve key when it differs from `path` (a granted file's absolute path). */
   identity?: string;
+  /** A case-only move distinguishes an absent directory entry from its existing alias. */
+  exactName?: true;
 }
 export const contentHash = (s: string) => createHash('sha256').update(s).digest('hex');
 export function writePath(path: string): string {
@@ -195,7 +202,7 @@ export class SecureFiles {
       else closeSync(parent.fd);
     }
   }
-  snapshot(path: string, base = this.workspace.root): FileSnapshot {
+  snapshot(path: string, base = this.workspace.root, exactName?: true): FileSnapshot {
     const parent = this.parent(path, false, undefined, base);
     const located = base !== this.workspace.root ? {base} : {};
     try {
@@ -208,6 +215,7 @@ export class SecureFiles {
         mode: 0o644 & ~process.umask(),
         parents: parent.parents,
         ...located,
+        ...(exactName ? {exactName} : {}),
       };
       if (parent.missing) return empty;
       const fd = native!.symbols.openat(
@@ -223,6 +231,8 @@ export class SecureFiles {
       try {
         const st = fstatSync(fd);
         if (!st.isFile() || st.nlink !== 1) fail();
+        if (exactName && basename(realpathSync.native(join(base, path))).normalize('NFC') !== basename(path))
+          return empty;
         if (st.size > 1024 * 1024) fail('FILE_TOO_LARGE');
         const buffer = Buffer.alloc(Math.min(st.size + 1, 1024 * 1024 + 1));
         let length = 0;
@@ -251,6 +261,7 @@ export class SecureFiles {
           mode: st.mode & 0o777,
           parents: parent.parents,
           ...located,
+          ...(exactName ? {exactName} : {}),
         };
       } finally {
         closeSync(fd);
@@ -261,7 +272,7 @@ export class SecureFiles {
   }
   revalidate(snapshot: FileSnapshot): void {
     const base = snapshot.base ?? this.workspace.root;
-    const now = this.snapshot(snapshot.path, base);
+    const now = this.snapshot(snapshot.path, base, snapshot.exactName);
     if (
       (now.base ?? '') !== (snapshot.base ?? '') ||
       now.hash !== snapshot.hash ||
@@ -271,6 +282,43 @@ export class SecureFiles {
       snapshot.parents.some(p => !now.parents.some(n => p.path === n.path && p.dev === n.dev && p.ino === n.ino))
     )
       fail('STALE_CONTENT');
+  }
+
+  /** Darwin can rename the same directory entry to a different case without clobbering a separate file. */
+  recase(source: FileSnapshot, destination: FileSnapshot): FileSnapshot {
+    const symbols = native?.symbols;
+    if (!symbols || !('renameatx_np' in symbols)) throw new WriteBoundaryError('WRITE_UNAVAILABLE');
+    if (
+      !source.exactName ||
+      !destination.exactName ||
+      source.base !== destination.base ||
+      source.path === destination.path ||
+      source.path.toLowerCase() !== destination.path.toLowerCase() ||
+      dirname(source.path) !== dirname(destination.path) ||
+      source.content === null ||
+      destination.content !== null
+    )
+      fail('STALE_CONTENT');
+    this.revalidate(source);
+    this.revalidate(destination);
+    const parent = this.parent(source.path, false, source);
+    try {
+      if (parent.missing) fail('STALE_CONTENT');
+      const name = c(basename(destination.path));
+      const renameExclusive = 0x00000004; // Darwin RENAME_EXCL
+      if (symbols.renameatx_np(parent.fd, parent.name, parent.fd, name, renameExclusive) !== 0)
+        fail(errno() === 17 || errno() === 2 ? 'STALE_CONTENT' : 'WRITE_FAILED');
+      return {
+        ...destination,
+        content: source.content,
+        hash: source.hash,
+        dev: source.dev,
+        ino: source.ino,
+        mode: source.mode,
+      };
+    } finally {
+      closeSync(parent.fd);
+    }
   }
   apply(snapshot: FileSnapshot, content: string | null, mode = snapshot.mode): void {
     this.revalidate(snapshot);

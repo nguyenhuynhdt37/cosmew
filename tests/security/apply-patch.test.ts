@@ -9,13 +9,19 @@ import {
   symlinkSync,
   linkSync,
   mkdirSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  chmodSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ToolDispatcher, DEFAULT_SANDBOX_CONFIG, type ApprovalRequest, type ApprovalDecision} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {SessionGrants} from '@cosmew/security';
+import type {CheckpointFile} from '@cosmew/contracts';
 import {parsePatch, updateFile} from '../../packages/tools/src/patch/parser';
+import {ApplyPatchRuntime} from '../../packages/tools/src/runtimes/apply-patch';
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const f of cleanup.splice(0).reverse()) f();
@@ -206,6 +212,77 @@ test('parser preserves untouched context, rejects overlapping paths and supports
   expect(f.requests).toHaveLength(0);
 });
 
+test('plus-only patch hunks insert after their anchor and unanchored hunks still append', async () => {
+  const f = fixture();
+  writeFileSync(join(f.root, 'notes'), 'one\r\ntwo\r\nthree');
+  const result = await f.run(
+    patch('*** Update File: notes', '@@ one', '+between', '@@ two', '+another', '@@', '+last'),
+  );
+  expect(result.status).toBe('ok');
+  expect(readFileSync(join(f.root, 'notes'), 'utf8')).toBe('one\r\nbetween\r\ntwo\r\nanother\r\nthree\r\nlast');
+});
+
+test('case-only patch moves preserve file mode, update content and change the directory entry spelling', async () => {
+  const f = fixture();
+  writeFileSync(join(f.root, 'Widget.ts'), 'old\n');
+  chmodSync(join(f.root, 'Widget.ts'), 0o755);
+  const result = await f.run(patch('*** Update File: Widget.ts', '*** Move to: widget.ts', '@@', '-old', '+new'));
+  expect(result.status).toBe('ok');
+  expect(f.requests).toHaveLength(1);
+  expect(f.requests[0]!.target).toContain('Widget.ts');
+  expect(f.requests[0]!.target).toContain('widget.ts');
+  expect(readdirSync(f.root)).toEqual(['widget.ts']);
+  expect(readFileSync(join(f.root, 'widget.ts'), 'utf8')).toBe('new\n');
+  expect(statSync(join(f.root, 'widget.ts')).mode & 0o777).toBe(0o755);
+  expect(JSON.parse(result.content).changes).toEqual([
+    expect.objectContaining({path: 'widget.ts', action: 'add'}),
+    expect.objectContaining({path: 'Widget.ts', action: 'delete'}),
+  ]);
+});
+
+test('absolute case-only moves use the requested spelling and their checkpoints can reverse the rename', () => {
+  const f = fixture();
+  const original = join(new WorkspaceRoot(f.root).root, 'Widget.ts');
+  const destination = join(new WorkspaceRoot(f.root).root, 'widget.ts');
+  writeFileSync(original, 'old\n');
+  chmodSync(original, 0o755);
+  let entries: CheckpointFile[] = [];
+  const runtime = new ApplyPatchRuntime({
+    workspace: new WorkspaceRoot(f.root),
+    grants: f.grants,
+    approve: async () => 'once',
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false}),
+    redact: text => text,
+    checkpoints: {capture: changes => (entries = changes), restore: () => entries},
+  });
+  const plan = runtime.verify(
+    parsePatch(patch(`*** Update File: ${original}`, `*** Move to: ${destination}`, '@@', '-old', '+new')),
+  );
+  expect(runtime.apply(plan).status).toBe('ok');
+  expect(readdirSync(f.root)).toEqual(['widget.ts']);
+  expect(entries.map(({path, before, afterHash}) => [path, before, afterHash === null])).toEqual([
+    ['widget.ts', null, false],
+    ['Widget.ts', 'old\n', true],
+  ]);
+  expect(runtime.apply(runtime.verifyRestore(entries)).status).toBe('ok');
+  expect(readdirSync(f.root)).toEqual(['Widget.ts']);
+  expect(readFileSync(original, 'utf8')).toBe('old\n');
+  expect(statSync(original).mode & 0o777).toBe(0o755);
+});
+
+test('case-only rename aborts if its paths change while awaiting approval', async () => {
+  const f = fixture(async () => {
+    renameSync(join(f.root, 'Widget.ts'), join(f.root, 'widget.ts'));
+    writeFileSync(join(f.root, 'widget.ts'), 'external\n');
+    return 'once';
+  });
+  writeFileSync(join(f.root, 'Widget.ts'), 'old\n');
+  const result = await f.run(patch('*** Update File: Widget.ts', '*** Move to: widget.ts', '@@', '-old', '+new'));
+  expect(result).toMatchObject({status: 'error', code: 'STALE_CONTENT'});
+  expect(readdirSync(f.root)).toEqual(['widget.ts']);
+  expect(readFileSync(join(f.root, 'widget.ts'), 'utf8')).toBe('external\n');
+});
+
 test('BOM and mixed line endings retain truthful hashes and preserved context bytes', async () => {
   const f = fixture();
   const before = '\uFEFFfirst\r\nold\ncontext\r\n';
@@ -246,7 +323,6 @@ test('read grants do not authorize writes, and revoking an exact patch grant bef
   expect(existsSync(join(f.root, 'new'))).toBe(false);
 });
 test('a failed Move source deletion reports the created destination without claiming the source was removed', async () => {
-  const {ApplyPatchRuntime} = await import('../../packages/tools/src/runtimes/apply-patch');
   const f = fixture();
   writeFileSync(join(f.root, 'source'), 'old\n');
   const runtime = new ApplyPatchRuntime({

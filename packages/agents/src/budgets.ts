@@ -66,10 +66,19 @@ export interface ResolvedSubagentModel {
   reasoningEffort?: string;
 }
 
+const LIGHTEST_EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+function pickLightestReasoningEffort(supportedEfforts: readonly string[]): string | undefined {
+  for (const candidate of LIGHTEST_EFFORT_ORDER) {
+    if (supportedEfforts.includes(candidate)) return candidate;
+  }
+  return supportedEfforts.find(effort => effort !== 'none');
+}
+
 /**
  * Precedence for child model and reasoning effort (Codex `child_config.rs` + OpenCode `subagent.ts`):
  * 1. Explicit tool call argument (`requestedModel` / `requestedEffort`)
- * 2. Role-specific host config (`[agents.<role>] model` / `reasoning_effort`)
+ * 2. Role-specific host config (`[agents.<role>] model` / `reasoning_effort`) or built-in role default
  * 3. Global subagent host config (`[agents] default_model` / `default_reasoning_effort`)
  * 4. Parent session's current model and reasoning effort.
  */
@@ -123,7 +132,7 @@ export function resolveSubagentModelAndEffort(options: {
     config.defaultReasoningEffort ??
     (sameModelAsParent ? parentReasoningEffort : found.model.defaultReasoningEffort);
 
-  const supportedEfforts = found.model.reasoningEfforts ?? [];
+  const supportedEfforts = found.model.reasoningEfforts ?? found.model.reasoningOptions?.efforts ?? [];
   if (cleanEffort && supportedEfforts.length > 0 && !supportedEfforts.includes(cleanEffort)) {
     return {
       ok: false,
@@ -136,7 +145,9 @@ export function resolveSubagentModelAndEffort(options: {
       ? desiredEffort
       : found.model.defaultReasoningEffort && supportedEfforts.includes(found.model.defaultReasoningEffort)
         ? found.model.defaultReasoningEffort
-        : undefined;
+        : !cleanEffort && desiredEffort === 'low' && supportedEfforts.length > 0
+          ? pickLightestReasoningEffort(supportedEfforts)
+          : undefined;
 
   return {
     ok: true,

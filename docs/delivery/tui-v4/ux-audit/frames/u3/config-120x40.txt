@@ -1,40 +1,40 @@
 
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
-
-  Appearance scope: global
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search settings…                                                                                               │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  ❯ Auto-compact             ON
-    Verbose                  OFF
-    Show turn duration       ON
-    Workspace                /fixture
-    Active directory         /fixture
-    Shell                    Runtime-selected shell
-    Notifications            Unavailable
-    Language                 English interface
-    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
-    Editor mode              normal
-    Provider                 Sample API
-    Account                  Personal
-    Default model            sample-model
-    Reasoning effort         Provider default
-    Endpoint / sign-in       Use secure provider connection flow
-    Tools capability         supported
-    Mode                     chat
-    Available tools          None
-    Execution owner          Cosmew agent · Cosmew tools
-    Request rounds           Unlimited
-    Tool calls               Unlimited
-    Token budget             Unlimited
-    Time budget              Unlimited
-    Estimated cost budget    Unlimited
-    Context / output limits  Model limits and automatic context management
-    Runtime ownership        hannes
-    Terminal availability    exec_command unavailable for this session
-      ↓ 25 more
-  ↑/↓ move · ←/→/Enter change · Esc to go back · / search
-  Tab/Shift+Tab pages · Ctrl+G appearance scope
+ Settings
+ Status [Config] Usage Stats
+ General                                                                                       Appearance scope: global
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ ⌕ Search settings…                                                                                                 │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ❯ Auto-compact             ON
+   Verbose                  OFF
+   Show turn duration       ON
+   Workspace                /fixture
+   Active directory         /fixture
+   Shell                    Runtime-selected shell
+   Notifications            Unavailable
+   Language                 English interface
+   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
+   Editor mode              normal
+   Provider                 Sample API
+   Account                  Personal
+   Default model            sample-model
+   Reasoning effort         Provider default
+   Endpoint / sign-in       Use secure provider connection flow
+   Tools capability         supported
+   Mode                     chat
+   Available tools          None
+   Execution owner          Cosmew agent · Cosmew tools
+   Request rounds           Unlimited
+   Tool calls               Unlimited
+   Token budget             Unlimited
+   Time budget              Unlimited
+   Estimated cost budget    Unlimited
+   Context / output limits  Model limits and automatic context management
+   Runtime ownership        hannes
+   Terminal availability    exec_command unavailable for this session
+   Permission mode          default · sandbox off
+     ↓ 24 more
+ ↑/↓ move · ←/→/Enter change · / search
+ Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

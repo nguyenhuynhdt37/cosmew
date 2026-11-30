@@ -1,4 +1,5 @@
-import {isHistoricalLimit, limitItemText, limitItemSnapshotText} from '../usage/logic';
+import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
+import {isHistoricalLimit, limitKindLabel, limitValueLabel, limitWindowLabel} from '../usage/logic';
 import {PERMISSION_MODE_LABELS, type AppearanceConfig} from '@cosmew/contracts';
 
 export interface SettingRow {
@@ -414,6 +415,10 @@ export const SETTINGS_TABS = ['Status', 'Config', 'Usage', 'Stats'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 type Fields = readonly (readonly [string, string])[];
+export interface SettingsFieldGroup {
+  title: string;
+  fields: Fields;
+}
 const NOT_REPORTED = 'Not reported';
 
 /** Empty user config is "None", never a fake connected row. */
@@ -454,32 +459,47 @@ function settingsSourcesField(
 /** `Status` tab: connection and session facts straight from the SDK (no request is sent). */
 export function statusFields(
   client: Pick<import('@cosmew/sdk').CosmewClient, keyof import('@cosmew/sdk').FutrynClient>,
-): Fields {
+): SettingsFieldGroup[] {
   const status = client.status();
   const settings = settingsSourcesField(client);
   return [
-    ['Workspace', status.workspace],
-    ['Permissions', `${PERMISSION_MODE_LABELS[status.permissionMode]} · ${status.pendingPermissions} pending`],
-    ['Sandbox', status.sandbox.enabled ? 'ON' : 'OFF'],
-    ['Model', status.selection?.modelId ?? 'Not selected'],
-    ['Provider', status.activeProvider?.name ?? 'Not connected'],
-    ['Account', status.activeAccount?.alias ?? 'Not connected'],
-    [
-      'Login method',
-      status.activeProvider?.auth === 'oauth' ? 'oauth' : (status.activeAccount?.credential.kind ?? 'None'),
-    ],
-    ['Session ID', status.activeSessionId ?? 'Not started'],
-    ['Backend', status.executionBackend?.label ?? 'No model selected'],
-    ['MCP servers', mcpServersField(client)],
-    ['Setting sources', settings.sources],
-    ...(settings.diagnostics.length ? [['Settings diagnostics', settings.diagnostics.join(' · ')] as const] : []),
+    {
+      title: 'Workspace & access',
+      fields: [
+        ['Workspace', status.workspace],
+        ['Permissions', `${PERMISSION_MODE_LABELS[status.permissionMode]} · ${status.pendingPermissions} pending`],
+        ['Sandbox', status.sandbox.enabled ? 'ON' : 'OFF'],
+      ],
+    },
+    {
+      title: 'Model connection',
+      fields: [
+        ['Model', status.selection?.modelId ?? 'Not selected'],
+        ['Provider', status.activeProvider?.name ?? 'Not connected'],
+        ['Account', status.activeAccount?.alias ?? 'Not connected'],
+        [
+          'Login method',
+          status.activeProvider?.auth === 'oauth' ? 'oauth' : (status.activeAccount?.credential.kind ?? 'None'),
+        ],
+      ],
+    },
+    {
+      title: 'Session runtime',
+      fields: [
+        ['Session ID', status.activeSessionId ?? 'Not started'],
+        ['Backend', status.executionBackend?.label ?? 'No model selected'],
+        ['MCP servers', mcpServersField(client)],
+        ['Setting sources', settings.sources],
+        ...(settings.diagnostics.length ? [['Settings diagnostics', settings.diagnostics.join(' · ')] as const] : []),
+      ],
+    },
   ];
 }
 
 /** `Stats` tab: session totals the SDK actually measured. */
 export function statsFields(
   client: Pick<import('@cosmew/sdk').CosmewClient, keyof import('@cosmew/sdk').FutrynClient>,
-): Fields {
+): SettingsFieldGroup[] {
   const usage = client.usage();
   let diff: ReturnType<typeof client.getWorkspaceDiff> | null = null;
   try {
@@ -491,58 +511,89 @@ export function statsFields(
   const n = (value: number | null | undefined) => (value == null ? '—' : value.toLocaleString('en-US'));
   const last = usage.last?.usage;
   return [
-    ['Session', ''],
-    ['API estimate', usage.estimatedCostUSD == null ? NOT_REPORTED : `$${usage.estimatedCostUSD.toFixed(4)}`],
-    ['Provider-reported USD', usage.reportedCostUSD == null ? NOT_REPORTED : `$${usage.reportedCostUSD.toFixed(4)}`],
-    ['Billing', 'API estimates and reported USD are not subscription bills.'],
-    ['Total duration (API)', NOT_REPORTED],
-    ['Total duration (wall)', NOT_REPORTED],
-    [
-      'Total code changes',
-      diff?.state === 'ready'
-        ? `${diff.totalAdditions} lines added, ${diff.totalDeletions} lines removed`
-        : NOT_REPORTED,
-    ],
-    [
-      'Usage',
-      `${n(usage.inputTokens)} input, ${n(usage.outputTokens)} output, ${n(last?.cacheReadTokens)} cache read, ${n(last?.cacheWriteTokens)} cache write (last turn)`,
-    ],
+    {
+      title: 'Session totals',
+      fields: [
+        ['API estimate', usage.estimatedCostUSD == null ? NOT_REPORTED : `$${usage.estimatedCostUSD.toFixed(4)}`],
+        [
+          'Provider-reported USD',
+          usage.reportedCostUSD == null ? NOT_REPORTED : `$${usage.reportedCostUSD.toFixed(4)}`,
+        ],
+        ['Input tokens', n(usage.inputTokens)],
+        ['Output tokens', n(usage.outputTokens)],
+        ['API duration', NOT_REPORTED],
+        ['Wall-clock duration', NOT_REPORTED],
+        [
+          'Code changes',
+          diff?.state === 'ready'
+            ? `+${n(diff.totalAdditions)} added / −${n(diff.totalDeletions)} removed`
+            : NOT_REPORTED,
+        ],
+      ],
+    },
+    {
+      title: 'Last turn cache',
+      fields: [
+        ['Cache read', n(last?.cacheReadTokens)],
+        ['Cache write', n(last?.cacheWriteTokens)],
+      ],
+    },
   ];
 }
 
-export interface UsageMeter {
-  label: string;
+interface QuotaWindow {
+  title: string;
+  kind: string;
+  value: string;
   percent: number | null;
-  text: string;
-  reset?: string;
-  historical?: boolean;
+  reset: string | null;
+  historical: boolean;
 }
-/** Show every connected account, including those with no quota evidence. */
-export function usageMeters(client: Pick<import('@cosmew/sdk').CosmewClient, 'limits'>): UsageMeter[] {
-  const now = Date.now();
-  return client.limits().flatMap<UsageMeter>(account => {
-    const provider = `${account.providerName} / ${account.alias}`;
-    if (!account.items.length)
-      return [
-        {
-          label: provider,
-          percent: null,
-          text: account.checking
-            ? 'Checking quota…'
-            : account.error
-              ? `Quota check failed (${account.error})`
-              : 'Quota not reported',
-        },
-      ];
-    return account.items.map(item => {
-      const historical = isHistoricalLimit(account, item, now);
-      return {
-        label: provider,
-        percent: item.unlimited || historical ? null : (item.usedPercent ?? null),
-        text: limitItemText(item),
-        reset: limitItemSnapshotText(account, item, now),
-        historical,
-      };
-    });
+export interface QuotaAccount {
+  provider: string;
+  alias: string;
+  status: string | null;
+  windows: QuotaWindow[];
+}
+
+function localReset(item: LimitItem, now: Date): string | null {
+  const at = new Date(item.resetAt ?? '');
+  if (!Number.isFinite(at.getTime())) return null;
+  const time = at.toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  if (at.toDateString() === now.toDateString()) return `${time} today`;
+  const day = at.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(at.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'}),
   });
+  return `${day}, ${time}`;
+}
+
+function quotaStatus(account: AccountLimits): string | null {
+  if (account.checking) return 'Refreshing quota…';
+  if (account.error) return `Quota check failed (${account.error})`;
+  return account.items.length ? null : 'Quota not reported';
+}
+
+/** Put reported windows first and keep each provider's observations together by account. */
+export function quotaAccounts(client: Pick<CosmewClient, 'limits'>, now = new Date()): QuotaAccount[] {
+  return client
+    .limits()
+    .map(account => ({
+      provider: account.providerName,
+      alias: account.alias,
+      status: quotaStatus(account),
+      windows: account.items.map(item => {
+        const historical = isHistoricalLimit(account, item, now.getTime());
+        return {
+          title: [item.label, limitWindowLabel(item)].filter(Boolean).join(' · '),
+          kind: limitKindLabel(item),
+          value: limitValueLabel(item),
+          percent: item.unlimited || historical || item.unit === 'USD' ? null : (item.usedPercent ?? null),
+          reset: localReset(item, now),
+          historical,
+        };
+      }),
+    }))
+    .sort((a, b) => Number(b.windows.length > 0) - Number(a.windows.length > 0));
 }

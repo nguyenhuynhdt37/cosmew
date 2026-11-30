@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import {buildAgentToolDescription} from '@cosmew/agents';
 import {explorationGuidance} from '@cosmew/core';
 
 test('wave 1 guidance describes only offered capabilities and actual configured approval boundaries', () => {
@@ -44,4 +45,36 @@ test('repair guidance distinguishes correctable errors, denials, unknown mutatio
   expect(guidance).not.toContain('then read it to verify');
   for (const boundary of ['disabled by default', 'autoAllowBashIfSandboxed', 'deny/ask', 'unknown', 'correct'])
     expect(guidance).toContain(boundary);
+});
+
+test('guidance and agent tool description stay within prompt size budgets', () => {
+  const allTools = [
+    'read',
+    'glob',
+    'grep',
+    'edit',
+    'write',
+    'apply_patch',
+    'exec_command',
+    'write_stdin',
+    'lsp',
+    'lsp_rename',
+    'web_search',
+    'web_fetch',
+    'memory',
+    'update_plan',
+    'request_user_input',
+    'tool_output',
+    'agent',
+    'tool_search',
+    'mcp_resource',
+  ];
+  const fullGuidance = explorationGuidance(allTools);
+  expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(4800);
+  expect(fullGuidance).toContain('agent_message');
+
+  const agentDesc = buildAgentToolDescription();
+  expect(Buffer.byteLength(agentDesc)).toBeLessThanOrEqual(1050);
+  expect(agentDesc).toContain('agent_message');
+  for (const role of ['explore', 'worker', 'general', 'plan']) expect(agentDesc).toContain(`- ${role}:`);
 });

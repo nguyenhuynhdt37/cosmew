@@ -27,6 +27,13 @@ const nonNegativeNumber = (value: unknown): number | null => {
   }
   return null;
 };
+const firstNonNegativeNumber = (...values: unknown[]): number | null => {
+  for (const value of values) {
+    const parsed = nonNegativeNumber(value);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+};
 const capability = (value: unknown): ModelInfo['capabilities'][keyof ModelInfo['capabilities']] | null => {
   if (value === true || value === 'supported') return 'supported';
   if (value === false || value === 'unsupported') return 'unsupported';
@@ -146,13 +153,55 @@ export function applyCatalogMetadata(
     if (promptPerToken !== null && completionPerToken !== null) {
       const inputPerMillion = promptPerToken * 1_000_000;
       const outputPerMillion = completionPerToken * 1_000_000;
-      if (Number.isFinite(inputPerMillion) && Number.isFinite(outputPerMillion))
-        model.pricing = {inputPerMillion, outputPerMillion, currency: 'USD'};
+      if (Number.isFinite(inputPerMillion) && Number.isFinite(outputPerMillion)) {
+        const cacheReadPerToken = firstNonNegativeNumber(
+          pricing.input_cache_read,
+          pricing.cache_read,
+          pricing.cached_input,
+        );
+        const cacheWritePerToken = firstNonNegativeNumber(
+          pricing.input_cache_write,
+          pricing.cache_write,
+          pricing.cache_creation,
+        );
+        const cacheReadPerMillion =
+          cacheReadPerToken !== null && Number.isFinite(cacheReadPerToken * 1_000_000)
+            ? cacheReadPerToken * 1_000_000
+            : undefined;
+        const cacheWritePerMillion =
+          cacheWritePerToken !== null && Number.isFinite(cacheWritePerToken * 1_000_000)
+            ? cacheWritePerToken * 1_000_000
+            : undefined;
+        model.pricing = {
+          inputPerMillion,
+          outputPerMillion,
+          ...(cacheReadPerMillion !== undefined ? {cacheReadPerMillion} : {}),
+          ...(cacheWritePerMillion !== undefined ? {cacheWritePerMillion} : {}),
+          currency: 'USD',
+        };
+      }
     } else {
       const inputPerMillion = nonNegativeNumber(pricing.input);
       const outputPerMillion = nonNegativeNumber(pricing.output);
-      if (inputPerMillion !== null && outputPerMillion !== null)
-        model.pricing = {inputPerMillion, outputPerMillion, currency: 'USD'};
+      if (inputPerMillion !== null && outputPerMillion !== null) {
+        const cacheReadPerMillion = firstNonNegativeNumber(
+          pricing.cache_read,
+          pricing.cached_input,
+          pricing.input_cache_read,
+        );
+        const cacheWritePerMillion = firstNonNegativeNumber(
+          pricing.cache_write,
+          pricing.cache_creation,
+          pricing.input_cache_write,
+        );
+        model.pricing = {
+          inputPerMillion,
+          outputPerMillion,
+          ...(cacheReadPerMillion !== null ? {cacheReadPerMillion} : {}),
+          ...(cacheWritePerMillion !== null ? {cacheWritePerMillion} : {}),
+          currency: 'USD',
+        };
+      }
     }
   }
 
@@ -537,16 +586,36 @@ export class ModelCatalog {
           typeof cost.input === 'number' && Number.isFinite(cost.input) && cost.input >= 0 ? cost.input : null;
         const output =
           typeof cost.output === 'number' && Number.isFinite(cost.output) && cost.output >= 0 ? cost.output : null;
+        const cacheRead = firstNonNegativeNumber(cost.cache_read, cost.cached_input, cost.input_cache_read);
+        const cacheWrite = firstNonNegativeNumber(cost.cache_write, cost.cache_creation, cost.input_cache_write);
         return modelSchema.parse({
           ...enriched,
           // Advisory metadata fills gaps but never erases provider-reported values.
           contextLimit: model.contextLimit ?? positive(limit.context),
           outputLimit: model.outputLimit ?? positive(limit.output),
-          pricing:
-            model.pricing ??
-            (input !== null && output !== null
-              ? {inputPerMillion: input, outputPerMillion: output, currency: 'USD'}
-              : null),
+          pricing: model.pricing
+            ? // Provider rates win; advisory cache rates only fill missing buckets when the base input
+              // rate agrees, so both sources describe the same price list.
+              input === model.pricing.inputPerMillion
+              ? {
+                  ...model.pricing,
+                  ...(model.pricing.cacheReadPerMillion === undefined && cacheRead !== null
+                    ? {cacheReadPerMillion: cacheRead}
+                    : {}),
+                  ...(model.pricing.cacheWritePerMillion === undefined && cacheWrite !== null
+                    ? {cacheWritePerMillion: cacheWrite}
+                    : {}),
+                }
+              : model.pricing
+            : input !== null && output !== null
+              ? {
+                  inputPerMillion: input,
+                  outputPerMillion: output,
+                  ...(cacheRead !== null ? {cacheReadPerMillion: cacheRead} : {}),
+                  ...(cacheWrite !== null ? {cacheWritePerMillion: cacheWrite} : {}),
+                  currency: 'USD',
+                }
+              : null,
           metadataSource: model.metadataSource ?? 'https://models.dev/api.json',
           metadataFetchedAt: model.metadataFetchedAt ?? new Date().toISOString(),
         });

@@ -21,4 +21,4 @@
 ❯ Type a message
 ────────────────────────────────────────────────────────────────────────────────
   enter send · ctrl+j new line · shift+tab permissions · / commands · @ files
-  ⏸ manual mode on · sample-model · ◐ default · Ctx ~130/100k · /effort · ? help
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help

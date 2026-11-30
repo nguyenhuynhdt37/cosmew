@@ -17,24 +17,24 @@
 
 
 
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ [Status] Config Usage Stats
+ Workspace & access
+ Workspace:         /fixture
+ Permissions:       default · 0 pending
+ Sandbox:           OFF
 
-  Workspace:         /fixture
-  Permissions:       default · 0 pending
-  Sandbox:           OFF
-  Model:             sample-model
-  Provider:          Sample API
-  Account:           Personal
-  Login method:      none
-  Session ID:        Not started
-  Backend:           Cosmew agent · Cosmew tools
-  MCP servers:       None · /mcp
-  Setting sources:   User settings, Shared project settings, Project local settings
-  Tab/Shift+Tab pages · Esc to close
+ Model connection
+ Model:             sample-model
+ Provider:          Sample API
+ Account:           Personal
+ Login method:      none
+
+ Session runtime
+ Session ID:        Not started
+ Backend:           Cosmew agent · Cosmew tools
+ MCP servers:       None · /mcp
+ Setting sources:   User settings, Shared project settings, Project local settings
+ Tab/Shift+Tab pages · Esc to close
+ d details

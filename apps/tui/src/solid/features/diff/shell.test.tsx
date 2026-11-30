@@ -125,6 +125,47 @@ test('Tab focuses the panel, detail Escape returns to its list, and a second Esc
   }
 });
 
+test('Tab completes /di and keeps the slash draft editable when the diff panel is open', async () => {
+  const {client} = fixture();
+  const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 36});
+  try {
+    await view.press('/di');
+    expect(view.frame()).toContain('❯ /di');
+    await view.press('\t');
+    expect(view.frame()).toContain('❯ /diff');
+    expect(view.frame()).not.toContain('Diff · Focused');
+    await view.press('\t');
+    expect(view.frame()).not.toContain('Diff · Focused');
+    await view.press('\r');
+    expect(view.frame()).not.toContain('source: Uncommitted');
+    await view.press('editable draft');
+    expect(view.frame()).toContain('❯ editable draft');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('pasting Markdown while the diff panel is focused returns focus to the editable prompt', async () => {
+  const {client} = fixture();
+  const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 36});
+  try {
+    await view.press('\t');
+    expect(view.frame()).toContain('Diff · Focused');
+    const prompt = ['# Test plan', ...Array.from({length: 396}, (_, index) => `Check ${index}`)].join('\n');
+    await view.mockInput.pasteBracketedText(prompt);
+    await view.flush();
+    expect(view.frame()).not.toContain('Diff · Focused');
+    expect(view.frame()).toContain('❯ [Pasted text #1 +396 lines]');
+    await view.press(' edit');
+    expect(view.frame()).toContain('[Pasted text #1 +396 lines] edit');
+    await view.press('\x7f');
+    expect(view.frame()).toContain('[Pasted text #1 +396 lines] edi');
+    expect(view.frame()).toContain('source: Uncommitted');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('resizing an open side panel below 110 columns closes it and reports the resize requirement', async () => {
   const {client} = fixture();
   const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 36});

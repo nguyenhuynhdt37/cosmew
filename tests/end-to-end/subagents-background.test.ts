@@ -307,11 +307,13 @@ test('agent_message, agent_wait and agent_close: resume an idle child, wait for 
   );
   const id = JSON.parse(results.bg1!.content).id as string;
 
-  // The control tools exist only once the session has a subagent.
+  // Keep control tools registered before and after the first subagent spawn so `tools[]`
+  // and `instructions` stay cache-stable across rounds.
   for (const name of ['agent_message', 'agent_wait', 'agent_close']) {
-    expect(toolsAt.before).not.toContain(name);
+    expect(toolsAt.before).toContain(name);
     expect(toolsAt.after).toContain(name);
   }
+  expect(toolsAt.after).toEqual(toolsAt.before);
   const w1 = JSON.parse(results.w1!.content);
   expect(w1.timed_out).toBe(false);
   expect(w1.status[id]).toMatchObject({status: 'completed', summary: 'CHILD_ONE'});

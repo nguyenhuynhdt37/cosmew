@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import type {CommandLifecycle} from '@cosmew/contracts';
-import {HeadTailBuffer} from './output';
+import {HeadTailBuffer, type CommandOutputCapture} from './output';
 
 /** Observations about one owned leader, never a certificate that every descendant is dead. */
 export interface ProcessOutcome {
@@ -18,6 +18,7 @@ export interface ProcessSpec {
   env: Record<string, string>;
   timeoutMs: number;
   maxOutputBytes: number;
+  capture?: CommandOutputCapture;
 }
 
 /**
@@ -110,8 +111,14 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     };
     const onAbort = () => stop('cancelled');
     const timeout = setTimeout(() => stop('timeout'), spec.timeoutMs);
-    child.stdout!.on('data', (chunk: Buffer) => output.push(chunk));
-    child.stderr!.on('data', (chunk: Buffer) => output.push(chunk));
+    child.stdout!.on('data', (chunk: Buffer) => {
+      output.push(chunk);
+      spec.capture?.push(chunk, 'stdout');
+    });
+    child.stderr!.on('data', (chunk: Buffer) => {
+      output.push(chunk);
+      spec.capture?.push(chunk, 'stderr');
+    });
     child.once('error', () => {
       if (!child.pid) finish('spawn-failed', true);
       // Errors from signalling an existing child are not spawn failure or observed exit.

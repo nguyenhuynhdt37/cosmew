@@ -1,0 +1,352 @@
+/** @jsxImportSource @opentui/solid */
+import {createMemo, For, Show} from 'solid-js';
+import type {MouseEvent} from '@opentui/core';
+import type {FutrynClient} from '@cosmew/sdk';
+import {version} from '../../../../package.json';
+import {
+  COSMEW_WORDMARK,
+  fitCellWidth,
+  formatExtensionsSummary,
+  formatRelativeAge,
+  heroLayout,
+  heroWordmarkColors,
+  permissionModeBadge,
+  type HeroSessionSummary,
+} from '../../../core/features/welcome/hero-logic';
+import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
+import {mixHex} from '../../../theme/presets';
+import {paintsCanvas} from '../../../theme/theme';
+import {useTheme} from '../../contexts/theme';
+import {Box, Text, useUiTheme} from '../../ui';
+import {CosmewMascot} from '../../ui/cosmew-mascot';
+import {Welcome} from './index';
+import {welcomePath} from './logic';
+
+export interface WelcomeHeroProps {
+  status: ReturnType<FutrynClient['status']>;
+  width: number;
+  availableRows?: number;
+  recentSessions?: readonly HeroSessionSummary[];
+  skillCount?: number;
+  mcpConnected?: number;
+  mcpTotal?: number;
+  animate?: boolean;
+  animationTime?: number;
+  onCommand?: (command: string) => void;
+  onResumeSession?: (sessionId: string) => void;
+}
+
+function activate(event: MouseEvent, value: string, callback?: (value: string) => void) {
+  if (!callback || event.button !== 0 || event.modifiers.shift || event.modifiers.alt || event.modifiers.ctrl) return;
+  event.stopPropagation();
+  callback(value);
+}
+
+const quickStart = [
+  ['/model', 'Switch model & effort'],
+  ['/resume', 'Continue a session'],
+  ['/sandbox', 'Toggle OS sandbox'],
+  ['@file', 'Attach file context'],
+  ['Shift+Tab', 'Cycle permission mode'],
+] as const;
+
+const versionLabel = `Cosmew v${version}`;
+const wordmarkWidth = Bun.stringWidth(COSMEW_WORDMARK[0]);
+const mascotHeight = COSMEW_WORDMARK.length;
+const paddingX = 2;
+const paddingY = 1;
+const borderCells = 2;
+const labelWidth = 8;
+
+function HeroField(props: {
+  label: string;
+  width: number;
+  value: string;
+  color?: string;
+  bold?: boolean;
+  suffix?: {label: string; color?: string};
+}) {
+  const ui = useUiTheme();
+  const valueWidth = () => props.width - labelWidth;
+  const suffix = () => (props.suffix ? fitCellWidth(` · ${props.suffix.label}`, Math.ceil(valueWidth() / 2)) : '');
+  return (
+    <Box height={1} width={props.width} flexShrink={0}>
+      <Text width={labelWidth} color={ui.color('dim')}>
+        {props.label}
+      </Text>
+      <Text width={valueWidth()} wrap="truncate-end">
+        <Text bold={props.bold} color={props.color}>
+          {fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()))}
+        </Text>
+        <Text color={props.suffix?.color}>{suffix()}</Text>
+      </Text>
+    </Box>
+  );
+}
+
+export function WelcomeHero(props: WelcomeHeroProps) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const rows = () => props.availableRows ?? 24;
+  const mode = () => heroLayout(props.width, rows());
+  const full = () => mode() === 'full';
+  const cardWidth = () => Math.min(props.width - 4, full() ? 90 : 72);
+  const innerWidth = () => cardWidth() - borderCells - paddingX * 2;
+  const leftWidth = () => Math.ceil((innerWidth() - 3) / 2);
+  const rightWidth = () => innerWidth() - leftWidth() - 3;
+  const mascotWidth = () => cosmewMascotWidth(cardWidth());
+  const account = () => props.status.activeAccount;
+  const connected = () => {
+    const active = account();
+    return !!active && active.status !== 'logged-out';
+  };
+  const model = () => props.status.selection?.modelId;
+  const action = () => (!connected() ? '/login to connect an account' : !model() ? '/model to choose a model' : '');
+  const readiness = () => (!connected() ? '○ No account connected' : !model() ? '○ Select a model' : '● Ready');
+  const readyColor = () => ui.color(action() ? 'warning' : 'success');
+  const permissions = () => permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled);
+  const recent = createMemo(() => (full() && rows() >= 25 ? (props.recentSessions?.slice(0, 3) ?? []) : []));
+  // Header, divider, body and optional two-line footer heading inside the card chrome.
+  const cardHeight = () =>
+    borderCells +
+    paddingY * 2 +
+    mascotHeight +
+    (full() ? 2 + Number(Boolean(action())) : 0) +
+    1 +
+    (full() ? 1 + quickStart.length : 4) +
+    (recent().length ? 2 + recent().length : 0);
+  const topPad = () =>
+    props.availableRows === undefined ? 1 : Math.max(0, Math.floor((rows() - cardHeight()) / 2) - 1);
+  const capability = () => (theme.manifest.id.endsWith('-ansi') ? '16' : theme.engine.colorCapability);
+  const borderColor = () =>
+    theme.colors && capability() === 'truecolor'
+      ? mixHex(theme.tokens.border, theme.tokens.accent, 0.28)
+      : ui.color('rule');
+  const cardBackground = () =>
+    paintsCanvas(theme.manifest.id, capability()) ||
+    (theme.manifest.id === 'auto' && theme.engine.hasTerminalBackground())
+      ? ui.color('panel')
+      : undefined;
+  const gradient = createMemo(() => heroWordmarkColors(theme.tokens, theme.colors, capability()));
+
+  const mascot = () => (
+    <Box width={mascotWidth()} height={mascotHeight} flexShrink={0} marginRight={3} flexDirection="column">
+      <CosmewMascot width={cardWidth()} animate={props.animate} animationTime={props.animationTime} />
+    </Box>
+  );
+  const divider = () => (
+    <Text width={innerWidth()} height={1} flexShrink={0} color={ui.color('rule')}>
+      {'─'.repeat(innerWidth())}
+    </Text>
+  );
+  const actionLine = () => (
+    <Show when={action()}>
+      {line => (
+        <Text
+          height={1}
+          color={ui.color('command')}
+          bold
+          onMouseDown={event => activate(event, connected() ? '/model' : '/login', props.onCommand)}
+        >
+          {fitCellWidth(line(), innerWidth() - (full() ? 0 : mascotWidth() + 3))}
+        </Text>
+      )}
+    </Show>
+  );
+  const workspace = (width: () => number) => (
+    <>
+      <HeroField
+        width={width()}
+        label="Model"
+        value={model() ?? 'No model selected'}
+        bold={Boolean(model())}
+        color={theme.color('foreground')}
+        suffix={
+          props.status.reasoningEffort ? {label: props.status.reasoningEffort, color: ui.color('thinking')} : undefined
+        }
+      />
+      <Show when={full()}>
+        <HeroField
+          width={width()}
+          label="Account"
+          value={connected() ? (account()?.alias ?? '') : 'No account connected'}
+          color={connected() ? theme.color('foreground') : ui.color('warning')}
+        />
+      </Show>
+      <HeroField
+        width={width()}
+        label="Mode"
+        value={permissions().label}
+        color={ui.color(permissions().role)}
+        suffix={{label: permissions().sandbox.label, color: ui.color(permissions().sandbox.role)}}
+      />
+      <Show when={full()}>
+        <HeroField
+          width={width()}
+          label="Tools"
+          value={formatExtensionsSummary(props.skillCount ?? 0, props.mcpConnected ?? 0, props.mcpTotal ?? 0)}
+          color={ui.color('dim')}
+        />
+      </Show>
+      <HeroField
+        width={width()}
+        label="Path"
+        value={welcomePath(props.status.workspace, width() - labelWidth)}
+        color={ui.color('path')}
+      />
+    </>
+  );
+
+  return (
+    <Show when={mode() !== 'minimal'} fallback={<Welcome {...props} />}>
+      <Box width={props.width} flexDirection="column" flexShrink={0} alignItems="center" paddingTop={topPad()}>
+        <Box
+          width={cardWidth()}
+          height={cardHeight()}
+          flexDirection="column"
+          flexShrink={0}
+          borderStyle="round"
+          borderColor={borderColor()}
+          backgroundColor={cardBackground()}
+          paddingX={paddingX}
+          paddingY={paddingY}
+        >
+          <Show
+            when={full()}
+            fallback={
+              <Box height={mascotHeight} justifyContent="center" flexShrink={0}>
+                {mascot()}
+                <Box flexDirection="column" justifyContent="center" flexShrink={0}>
+                  <Text color={theme.color('foreground')} bold>
+                    {versionLabel}
+                  </Text>
+                  <Text color={readyColor()}>{readiness()}</Text>
+                  {actionLine()}
+                </Box>
+              </Box>
+            }
+          >
+            <Box height={mascotHeight} justifyContent="center" flexShrink={0}>
+              {mascot()}
+              <Box width={wordmarkWidth} flexDirection="column" flexShrink={0}>
+                <For each={COSMEW_WORDMARK}>
+                  {(row, index) => (
+                    <Text height={1} color={gradient()[index()]}>
+                      {row}
+                    </Text>
+                  )}
+                </For>
+              </Box>
+            </Box>
+            <Box flexDirection="column" alignItems="center" marginTop={1} flexShrink={0}>
+              <Text height={1}>
+                <Text color={theme.color('foreground')} bold>
+                  {versionLabel}
+                </Text>
+                <Text color={ui.color('dim')}>{' · '}</Text>
+                <Text color={readyColor()}>{readiness()}</Text>
+              </Text>
+              {actionLine()}
+            </Box>
+          </Show>
+          {divider()}
+          <Show
+            when={full()}
+            fallback={
+              <>
+                {workspace(innerWidth)}
+                <Text height={1} width={innerWidth()} wrap="truncate-end">
+                  <For each={quickStart}>
+                    {([key], index) => (
+                      <>
+                        <Show when={index() > 0}>
+                          <Text color={ui.color('dim')}>{' · '}</Text>
+                        </Show>
+                        <Text color={ui.color('command')}>{key}</Text>
+                      </>
+                    )}
+                  </For>
+                </Text>
+              </>
+            }
+          >
+            <Box height={1 + quickStart.length} flexShrink={0}>
+              <Box width={leftWidth()} flexDirection="column" flexShrink={0}>
+                <Text height={1} bold color={ui.color('accent')}>
+                  WORKSPACE
+                </Text>
+                {workspace(leftWidth)}
+              </Box>
+              <Box width={3} flexDirection="column" flexShrink={0}>
+                <For each={Array.from({length: 1 + quickStart.length})}>
+                  {() => (
+                    <Text height={1} color={ui.color('rule')}>
+                      {' │ '}
+                    </Text>
+                  )}
+                </For>
+              </Box>
+              <Box width={rightWidth()} flexDirection="column" flexShrink={0}>
+                <Text height={1} bold color={ui.color('accent')}>
+                  QUICK START
+                </Text>
+                <For each={quickStart}>
+                  {([key, description]) => (
+                    <Box
+                      width={rightWidth()}
+                      height={1}
+                      flexShrink={0}
+                      onMouseDown={key.startsWith('/') ? event => activate(event, key, props.onCommand) : undefined}
+                    >
+                      <Text width={10} color={ui.color('command')}>
+                        {key}
+                      </Text>
+                      <Text width={rightWidth() - 10} color={ui.color('dim')}>
+                        {fitCellWidth(description, rightWidth() - 10)}
+                      </Text>
+                    </Box>
+                  )}
+                </For>
+              </Box>
+            </Box>
+          </Show>
+          <Show when={recent().length > 0}>
+            {divider()}
+            <Box height={1} justifyContent="space-between" flexShrink={0}>
+              <Text bold color={ui.color('accent')}>
+                RECENT SESSIONS
+              </Text>
+              <Text color={ui.color('command')} onMouseDown={event => activate(event, '/resume', props.onCommand)}>
+                /resume
+              </Text>
+            </Box>
+            <For each={recent()}>
+              {session => {
+                const age = formatRelativeAge(session.updatedAt ?? '');
+                const detail = fitCellWidth([age, `${session.messageCount}m`].filter(Boolean).join(' · '), 24);
+                const titleWidth = () => innerWidth() - 3 - Bun.stringWidth(detail);
+                return (
+                  <Box
+                    height={1}
+                    flexShrink={0}
+                    onMouseDown={event => activate(event, session.id, props.onResumeSession)}
+                  >
+                    <Text width={2} color={ui.color('accent')}>
+                      {'› '}
+                    </Text>
+                    <Text width={titleWidth()} color={theme.color('foreground')}>
+                      {fitCellWidth(session.title || session.id, titleWidth())}
+                    </Text>
+                    <Text marginLeft={1} color={ui.color('dim')}>
+                      {detail}
+                    </Text>
+                  </Box>
+                );
+              }}
+            </For>
+          </Show>
+        </Box>
+      </Box>
+    </Show>
+  );
+}

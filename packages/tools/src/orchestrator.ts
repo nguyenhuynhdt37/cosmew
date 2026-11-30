@@ -18,6 +18,7 @@ import {
   evaluateWrite,
   isSensitiveConfigKey,
   matchesExcludedCommand,
+  PROTECTED_STATE_READ_REASON,
 } from '@cosmew/security';
 import {ensureShellParser, shellParsers} from './exec/shell-parse';
 import {toCodePointColumn, type LspDiagnostic} from '@cosmew/code-intel';
@@ -32,6 +33,7 @@ import {
   type ToolOutput,
 } from './context';
 import type {PreparedTool} from './handlers/types';
+import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
 import {
   resolveWorkspacePath,
@@ -52,10 +54,16 @@ type Authorization = {
   readDecision?: PermissionDecision;
 };
 
+const ARCHIVE_TAIL_LIMIT = 8192;
+const ARCHIVE_SESSION_LIMIT = 128;
+type ArchiveTail = {text: string; skipLine: boolean};
+type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
+
 /** Shared invocation lifecycle. Discovery never replaces policy, approval or launch-time checks. */
 export class ToolOrchestrator {
   // Only in-flight duplicates are fenced. Completed calls are not cached/replayed across grants.
   private readonly active = new Set<string>();
+  private readonly archiveTails = new Map<string, ArchiveTails>();
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
@@ -81,7 +89,8 @@ export class ToolOrchestrator {
     let archiveSource: import('@cosmew/contracts').OutputArchiveSource | undefined;
     let archiveContext: string | undefined;
     let archiveScope: import('@cosmew/contracts').OutputArchiveScope | undefined;
-    const finish = (result: ToolOutput): ToolResult => {
+    let capturedEvidence: {content: string; truncated: boolean} | undefined;
+    const finish = ({commandCapture, ...result}: ToolOutput): ToolResult => {
       let content = this.options.redact(result.content);
       let pointer = '';
       let evidenceOutputId: string | undefined;
@@ -89,10 +98,19 @@ export class ToolOrchestrator {
         ...a,
         ...(a.name ? {name: this.options.redact(a.name)} : {}),
       }));
-      // Producer text (including any marker-looking text) is hashed verbatim. Only host metadata
-      // added below is excluded; never trust a remote producer's digest or archive handle.
+      const archived = capturedEvidence?.content ?? content;
+      const sourceTruncated = capturedEvidence?.truncated ?? !!result.truncated;
+      // Hash the actual evidence so two shell previews with different middle output
+      // do not share a digest. Producer-supplied handles are never authoritative.
       const evidenceDigest = createHash('sha256')
-        .update(JSON.stringify([content, attachments ?? null, !!result.truncated]))
+        .update(
+          JSON.stringify([
+            content,
+            attachments ?? null,
+            !!result.truncated,
+            ...(commandCapture ? [archived, sourceTruncated] : []),
+          ]),
+        )
         .digest('hex');
       // Best-effort evidence persistence must never turn a completed side effect into a retryable failure.
       if (
@@ -100,14 +118,14 @@ export class ToolOrchestrator {
         archiveScope?.session &&
         archiveContext &&
         result.status !== 'denied' &&
-        (Buffer.byteLength(content) > 24000 || result.truncated)
+        (commandCapture || Buffer.byteLength(content) > 24000 || result.truncated)
       ) {
         try {
           const outputId = this.options.outputArchive!.store.put(archiveScope, {
-            content,
-            source: {...archiveSource, truncated: !!result.truncated},
+            content: archived,
+            source: {...archiveSource, truncated: sourceTruncated},
             permissionContext: archiveContext,
-            sourceTruncated: !!result.truncated,
+            sourceTruncated,
           });
           evidenceOutputId = outputId;
           pointer = `\n\n[tool_output output_id=${outputId}; use tool_output to retrieve archived evidence]`;
@@ -214,20 +232,22 @@ export class ToolOrchestrator {
                     ? {gate: null, viaSession: false}
                     : prepared.kind === 'state-write'
                       ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
-                      : prepared.kind === 'state' || prepared.kind === 'question'
-                        ? this.authorizeState(audit, prepared.kind)
-                        : prepared.kind === 'agent'
-                          ? await this.authorizeAgent(call, prepared, audit, signal)
-                          : prepared.kind === 'mcp'
-                            ? await this.authorizeMcp(
-                                call.name,
-                                prepared.target,
-                                audit,
-                                signal,
-                                prepared.identity,
-                                prepared.reviewArguments,
-                              )
-                            : await this.authorizeSearch(call.name, prepared, audit, signal);
+                      : prepared.kind === 'settings-read'
+                        ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
+                        : prepared.kind === 'state' || prepared.kind === 'question'
+                          ? this.authorizeState(audit, prepared.kind)
+                          : prepared.kind === 'agent'
+                            ? await this.authorizeAgent(call, prepared, audit, signal)
+                            : prepared.kind === 'mcp'
+                              ? await this.authorizeMcp(
+                                  call.name,
+                                  prepared.target,
+                                  audit,
+                                  signal,
+                                  prepared.identity,
+                                  prepared.reviewArguments,
+                                )
+                              : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
       if (authorization.gate) return finish(authorization.gate);
       signal?.throwIfAborted();
@@ -263,6 +283,17 @@ export class ToolOrchestrator {
                   ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
                   : null;
       if (revalidation) return finish(revalidation);
+      if (prepared.kind === 'settings-read') {
+        const current = this.options.toolPolicy?.(call.name);
+        if (
+          current === 'deny' ||
+          (current === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+          (authorization.viaSession && !this.options.grants.has('settings.read', prepared.section))
+        ) {
+          audit({target: prepared.section, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+          return finish({status: 'denied', code: 'DENIED', content: 'Settings view access changed before execution.'});
+        }
+      }
       if (prepared.kind === 'output' && !prepared.valid())
         return finish({
           status: 'denied',
@@ -352,6 +383,9 @@ export class ToolOrchestrator {
         onEvent,
         call.id,
       );
+      if (prepared.kind === 'command' && archiveSource?.kind === 'command') {
+        capturedEvidence = this.sanitizeCommandCapture(output, prepared.sessionId);
+      }
       const executedOutput =
         prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal) : output;
       let postHookContext: string | undefined;
@@ -423,6 +457,60 @@ export class ToolOrchestrator {
     } finally {
       this.active.delete(call.id);
     }
+  }
+
+  private sanitizeCommandCapture(output: ToolOutput, polledSession?: string) {
+    const id = polledSession ?? output.sessionId;
+    const previous = id ? this.archiveTails.get(id) : undefined;
+    if (id) this.archiveTails.delete(id);
+    const capture = output.commandCapture;
+    if (!capture) return undefined;
+
+    const gap = capture.omittedBytes > 0;
+    const open = !!output.sessionId;
+    const incomplete = open || capture.incomplete || gap;
+    let truncated = gap || (capture.incomplete && !open);
+    const clean = (stream: keyof ArchiveTails) => {
+      const tail = previous?.[stream];
+      let chunk = capture[stream];
+      // A lost tail or capture gap is a discontinuity. Discard an orphaned line fragment.
+      let skipLine = tail?.skipLine === true || (polledSession !== undefined && (!tail || (gap && !!tail.text)));
+      if (skipLine) {
+        const newline = chunk.indexOf('\n');
+        truncated ||= chunk.length > 0;
+        chunk = newline < 0 ? '' : chunk.slice(newline + 1);
+        skipLine = newline < 0;
+      }
+      const plain = plainTerminalText((gap ? '' : (tail?.text ?? '')) + chunk).replaceAll('://***@', '://[REDACTED]@');
+      let end = plain.length;
+      if (incomplete) {
+        end = plain.lastIndexOf('\n') + 1;
+        // The redactor recognizes Bearer followed by whitespace, which can span lines.
+        const bearer = /Bearer(?:\s+[^\s"']*)?$/i.exec(plain);
+        if (bearer) end = Math.min(end, bearer.index);
+      }
+      const suffix = plain.slice(end);
+      const overflow = suffix.length > ARCHIVE_TAIL_LIMIT;
+      truncated ||= overflow;
+      return {
+        content: this.options.redact(plain.slice(0, end), incomplete),
+        tail: {
+          // Copy the suffix so keeping a short tail cannot pin a whole capture window.
+          text: open && !gap && !overflow ? Buffer.from(suffix, 'utf16le').toString('utf16le') : '',
+          skipLine: skipLine || gap || overflow,
+        },
+      };
+    };
+    const stdout = clean('stdout');
+    const stderr = clean('stderr');
+    if (output.sessionId) {
+      this.archiveTails.set(output.sessionId, {stdout: stdout.tail, stderr: stderr.tail});
+      while (this.archiveTails.size > ARCHIVE_SESSION_LIMIT) {
+        const oldest = this.archiveTails.keys().next().value;
+        if (oldest !== undefined) this.archiveTails.delete(oldest);
+      }
+    }
+    return {content: stdout.content + (stderr.content ? '\n[stderr]\n' + stderr.content : ''), truncated};
   }
 
   private async authorizeOutput(
@@ -630,12 +718,18 @@ export class ToolOrchestrator {
       file.absolute,
       file.relative,
       audit,
-      `Access denied by policy (${decision.reason}).`,
+      this.readDenialMessage(decision.reason),
       'The user denied reading this file.',
       signal,
       allowPrompt,
     );
     return {...result, readDecision: decision};
+  }
+
+  private readDenialMessage(reason: string): string {
+    return reason === PROTECTED_STATE_READ_REASON
+      ? 'Cosmew protects its internal files. Use inspect_settings to view a safe summary or /mcp to manage MCP servers.'
+      : `Access denied by policy (${reason}).`;
   }
 
   revalidateRead(
@@ -824,6 +918,26 @@ export class ToolOrchestrator {
     return {gate: null, viaSession: false};
   }
 
+  private async authorizeSettingsView(
+    tool: string,
+    section: string,
+    audit: Audit,
+    signal?: AbortSignal,
+  ): Promise<Authorization> {
+    const decision: PermissionDecision = {effect: this.options.toolPolicy?.(tool) ?? 'allow', reason: 'settings-view'};
+    const authorization = await this.permission(
+      decision,
+      {tool, capability: 'settings.read', target: section, reason: decision.reason},
+      section,
+      section,
+      audit,
+      'Settings view denied by the tool policy.',
+      'Settings view denied by the user.',
+      signal,
+    );
+    return {...authorization, readDecision: decision};
+  }
+
   /** MCP tools can change remote state. Plan mode and a read-only agent never call them. */
   private async authorizeMcp(
     tool: string,
@@ -995,7 +1109,7 @@ export class ToolOrchestrator {
         gate: {
           status: 'denied',
           code: 'DENIED',
-          content: `Access denied by policy (${decision.reason}).`,
+          content: this.readDenialMessage(decision.reason),
           target: prepared.file.relative,
         },
         viaSession: false,
@@ -1252,8 +1366,18 @@ export class ToolOrchestrator {
     audit: Audit,
   ): ToolOutput | null {
     const {file, runtime, runtimeId, label} = prepared;
+    if (prepared.sessionId) {
+      const session = ownedStdinSession(this.options, runtime, prepared.sessionId);
+      if (!session || session.cwd !== prepared.workdir)
+        return {
+          status: 'denied',
+          code: 'SESSION_EXPIRED',
+          content: 'The session expired before input approval. Nothing was sent.',
+          target: label,
+        };
+    }
     const grant = this.commandGrant(prepared);
-    const again = resolveWorkspacePath(this.options, prepared.workdir);
+    const again = prepared.stdin?.chars === '' ? file : resolveWorkspacePath(this.options, prepared.workdir);
     const current = this.commandDecision(prepared, again);
     // The configured sandbox is part of the approval: a change before launch voids it (no retrofit).
     const config = sandboxConfig(this.options);
@@ -1304,13 +1428,6 @@ export class ToolOrchestrator {
         target: label,
       };
     }
-    if (prepared.sessionId && !runtime.session?.(prepared.sessionId))
-      return {
-        status: 'denied',
-        code: 'SESSION_EXPIRED',
-        content: 'The session expired before input approval. Nothing was sent.',
-        target: label,
-      };
     if (!prepared.stdin && !prepared.sandbox?.unsandboxed && !runtime.availability().ok)
       return {
         status: 'error',

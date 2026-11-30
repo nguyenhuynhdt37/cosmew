@@ -51,6 +51,7 @@ export async function compactConversation(
       visible,
       instructions,
       window,
+      outputLimit: host.options.outputLimit?.() ?? undefined,
       signal,
       onUsage: reported => {
         usage = attributeUsage(reported, {sessionId: host.id});

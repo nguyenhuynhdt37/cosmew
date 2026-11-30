@@ -6,6 +6,7 @@ import {homedir} from 'node:os';
 import {delimiter, dirname, join} from 'node:path';
 import {SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES} from '@cosmew/security';
 import {ProcessSupervisor} from './process';
+import {CommandOutputCapture} from './output';
 import type {CommandRequest, CommandOutcome, CommandRuntime, RuntimeAvailability} from '@cosmew/contracts';
 
 /** Used on platforms without a tested sandbox: the tool is never offered and nothing runs. */
@@ -188,6 +189,7 @@ export class SeatbeltRuntime implements CommandRuntime {
   }
 
   async run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
+    const capture = request.captureOutput ? new CommandOutputCapture() : undefined;
     const outcome = await this.supervisor.run(
       {
         argv: this.argv(request.command),
@@ -195,10 +197,17 @@ export class SeatbeltRuntime implements CommandRuntime {
         env: this.env(),
         timeoutMs: request.timeoutMs,
         maxOutputBytes: request.maxOutputBytes,
+        capture,
       },
       signal,
     );
-    const result = {...outcome, output: outcome.output.text(), omittedBytes: outcome.output.omittedBytes};
+    const omittedBytes = outcome.output.omittedBytes;
+    const result = {
+      ...outcome,
+      output: outcome.output.text(),
+      omittedBytes,
+      ...(omittedBytes && capture ? {capturedOutput: capture.result()} : {}),
+    };
     // sandbox-exec reports its own failures (e.g. a rejected profile) on stderr with status 65.
     if (outcome.kind === 'exited' && outcome.exitCode === 65 && outcome.output.text().startsWith('sandbox-exec:'))
       return {...result, sandboxFailed: true};

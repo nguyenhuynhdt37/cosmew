@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {sessionDisplayCost, type SessionUsageDisplay} from '../usage/logic';
 import {createMemo, For, mergeProps, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {nextGrapheme, textWidth} from '../../../input/text';
@@ -138,6 +139,7 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
 }
 
 export interface ComposerViewProps {
+  usage?: SessionUsageDisplay;
   controller: ComposerController;
   width?: number;
   maxRows?: number;
@@ -440,7 +442,7 @@ export function ComposerView(props: ComposerViewProps) {
             interruptKey={interruptKey()}
             model={props.controller.status.selection?.modelId}
             effort={effort()}
-            costUSD={props.controller.status.usage?.costUSD}
+            costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
             showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
             agents={props.controller.agents}
             shells={props.controller.backgroundShells}
@@ -453,14 +455,7 @@ export function ComposerView(props: ComposerViewProps) {
                 : props.controller.notice) || props.controller.completionError
             }
             remaining={contextLeft(props.controller.context)}
-            context={
-              props.controller.status.selection
-                ? {
-                    usedTokens: props.controller.context.estimateTokens,
-                    modelLimitTokens: props.controller.status.activeModel?.contextLimit ?? null,
-                  }
-                : undefined
-            }
+            context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
             transcriptHint={props.transcriptHint}
           />
         </Box>

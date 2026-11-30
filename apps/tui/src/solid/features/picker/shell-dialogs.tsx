@@ -127,7 +127,7 @@ export function useFeatureDialogs(options: {
           />
         ));
       case 'mcp':
-        return show(route, () => <McpDialog width={options.width()} />);
+        return show(route, () => <McpDialog width={options.width()} initialAdd={args === 'add'} />);
       case 'hooks':
         return show(route, () => <HooksDialog width={options.width()} />);
       case 'plugins':

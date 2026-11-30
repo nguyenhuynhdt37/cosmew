@@ -22,6 +22,7 @@ export const permissionPromptRequestSchema = z.strictObject({
     'network.search',
     'mcp.call',
     'extension.service',
+    'settings.read',
     'settings.trust',
   ]),
   action: z.string().min(1).max(200),

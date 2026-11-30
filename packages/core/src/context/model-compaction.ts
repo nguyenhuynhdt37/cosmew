@@ -27,6 +27,7 @@ export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 export const AUTO_COMPACT_FRACTION = CONTEXT_COMPACTION_FRACTION;
 /** Longest summary accepted; a model that rambles past it is cut rather than refused. */
 const SUMMARY_MAX_CHARS = 60_000;
+const SUMMARY_MAX_OUTPUT_TOKENS = 4096;
 /** Per tool-result byte cap when feeding history to the summarizer (progressively tightened). */
 const SUMMARIZER_TOOL_LIMITS = [16_000, 4_000, 1_000];
 
@@ -81,10 +82,9 @@ export async function summarizeWithModel(input: {
   selection: Selection;
   visible: readonly Message[];
   instructions?: string;
-  /** Usable window in tokens; the summarizer request must fit inside it. */
+  /** Model context window, including the summarizer's own output reservation. */
   window: number;
-  /** The turn's own request caps, so a compaction call is bounded like any other request. */
-  maxOutputTokens?: number;
+  outputLimit?: number;
   maxEstimatedCostUSD?: number;
   signal?: AbortSignal;
   /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
@@ -92,13 +92,17 @@ export async function summarizeWithModel(input: {
 }): Promise<SummaryResult> {
   const {model, selection, visible, window, signal} = input;
   signal?.throwIfAborted();
+  const maxOutputTokens = Math.max(
+    1,
+    Math.min(SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(window / 8), input.outputLimit ?? Infinity),
+  );
   const prompt = [
     COMPACTION_PROMPT,
     input.instructions?.trim() ? `\nAdditional focus from the user:\n${input.instructions.trim()}` : '',
   ]
     .filter(Boolean)
     .join('\n');
-  const fits = (candidate: Message[]) => estimateContextTokens(candidate) <= window * 0.95;
+  const fits = (candidate: Message[]) => estimateContextTokens(candidate) + maxOutputTokens <= window * 0.95;
   const selectFitting = (source: readonly Message[]): Message[] | undefined => {
     const full: Message[] = [...source, {role: 'user', content: prompt}];
     if (fits(full)) return full;
@@ -109,11 +113,31 @@ export async function summarizeWithModel(input: {
     return undefined;
   };
   let messages = selectFitting(visible);
-  if (!messages && visible.some(message => message.attachments?.length)) {
-    // Media tokens can dominate history even after text truncation; drop binary attachments as a fallback.
-    messages = selectFitting(stripAttachmentsForCompaction(visible));
+  if (!messages) {
+    // Media tokens can dominate history even after text truncation.
+    const withoutMedia = stripAttachmentsForCompaction(visible);
+    if (visible.some(message => message.attachments?.length)) messages = selectFitting(withoutMedia);
+    if (!messages) {
+      const source = truncateToolResults(withoutMedia, SUMMARIZER_TOOL_LIMITS.at(-1)!);
+      const boundaries = source.flatMap((message, index) => (index > 0 && message.role === 'user' ? [index] : []));
+      const omitted: Message = {
+        role: 'user',
+        content:
+          '[Older exchanges omitted from the summary request to fit the context window. Summarize only the available evidence.]',
+      };
+      // Search from the oldest possible boundary to preserve as much recent history as fits.
+      // Every boundary starts a user exchange, so assistant tool calls and results stay paired.
+      let start = 0;
+      let end = boundaries.length;
+      while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        if (fits([omitted, ...source.slice(boundaries[middle]!), {role: 'user', content: prompt}])) end = middle;
+        else start = middle + 1;
+      }
+      if (start < boundaries.length) messages = selectFitting([omitted, ...withoutMedia.slice(boundaries[start]!)]);
+    }
   }
-  // Even with tightly truncated tool output the history does not fit: no safe model call exists.
+  // If the newest exchange alone is too large, the caller can extract a checkpoint locally.
   if (!messages) throw new FutrynError('CONTEXT_LIMIT');
 
   let text = '';
@@ -126,7 +150,7 @@ export async function summarizeWithModel(input: {
         modelId: selection.modelId,
         messages,
         tools: [],
-        ...(input.maxOutputTokens !== undefined ? {maxOutputTokens: input.maxOutputTokens} : {}),
+        maxOutputTokens,
         ...(input.maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD: input.maxEstimatedCostUSD} : {}),
       },
       signal,

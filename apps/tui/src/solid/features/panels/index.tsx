@@ -25,7 +25,7 @@ import {mcpRowText, rewindRows} from './logic';
 
 export * from './logic';
 
-export function McpDialog(props: DialogProps) {
+export function McpDialog(props: DialogProps & {initialAdd?: boolean}) {
   return <McpManagerDialog {...props} fallback={<LegacyMcpDialog {...props} />} />;
 }
 

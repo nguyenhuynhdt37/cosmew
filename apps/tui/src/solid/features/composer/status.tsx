@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
-import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
+import {type PermissionMode} from '@cosmew/contracts';
 import {textWidth} from '../../../input/text';
 import {
   contextCells,
@@ -11,7 +11,7 @@ import {
   modeParts,
   shortcutWidths,
 } from '../status/logic';
-import {money} from '../usage/logic';
+import {compactUsage} from '../usage/logic';
 import {useTheme} from '../../contexts/theme';
 import {
   Box,
@@ -55,8 +55,7 @@ const statusOrder = [
   'mode',
   'model',
   'effort',
-  'context',
-  'cost',
+  'usage',
   'interrupt',
   'shell',
   'effortCommand',
@@ -81,9 +80,11 @@ export function ComposerFooter(props: ComposerFooterProps) {
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
   const effort = createMemo(() => props.effort);
-  const cost = createMemo(() => props.costUSD);
-  const usedTokens = createMemo(() => props.context?.usedTokens);
-  const modelLimit = createMemo(() => props.context?.modelLimitTokens);
+  const usage = createMemo(() => compactUsage(props.context, props.costUSD));
+  const contextOnly = createMemo(() => compactUsage(props.context, null));
+  const tokensOnly = createMemo(() =>
+    props.context ? compactUsage({usedTokens: props.context.usedTokens, modelLimitTokens: null}, null) : '',
+  );
   const agents = createMemo(() => props.agents);
   const shells = createMemo(() => props.shells);
   const modeInfo = () => modeParts(mode());
@@ -129,6 +130,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
       add('model', [truncateText(text(modelId), Math.min(width, modelRoom))]);
     }
+    add('usage', [usage(), contextOnly(), tokensOnly()]);
     if (props.bash) add('shell', ['for shell mode', 'shell'], ui.color('bashMode'), '!');
     if (props.transcriptHint) add('transcript', [text(props.transcriptHint)]);
     const taskHints = footerSuffix({agents: agents(), shells: shells()});
@@ -137,29 +139,6 @@ export function ComposerFooter(props: ComposerFooterProps) {
 
     const effortLabel = effort();
     if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
-    const costUSD = cost();
-    if (costUSD != null && Number.isFinite(costUSD) && costUSD >= 0) add('cost', [money(costUSD)]);
-    const used = usedTokens();
-    if (used != null) {
-      const limit = modelLimit();
-      const percent = limit ? (used / limit) * 100 : null;
-      const ratio = `~${formatTokens(used)}/${formatTokens(limit)}`;
-      const meterColor =
-        percent != null && percent >= 100
-          ? theme.color('error')
-          : percent != null && percent >= CONTEXT_COMPACTION_FRACTION * 100
-            ? theme.color('warning')
-            : ui.color('dim');
-      add(
-        'context',
-        [
-          percent == null ? `Ctx ${ratio}` : `Ctx [${contextCells(percent)}] ${ratio} (${Math.round(percent)}%)`,
-          `Ctx ${ratio}`,
-          ratio,
-        ],
-        meterColor,
-      );
-    }
     if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
     if (props.width >= 80 && modeInfo().hint)
       add('cycleMode', [

@@ -89,7 +89,9 @@ test('SQLite v1 migration preserves conversations; cancelled/failed usage persis
         if (code !== 'PROTOCOL') throw new FutrynError(code);
       },
     };
-    const conv = new Conversation(selection, model, store);
+    const conv = new Conversation(selection, model, store, undefined, undefined, undefined, undefined, {
+      streamMaxRetries: () => 0,
+    });
     await expect(
       (async () => {
         for await (const event of conv.send('Private prompt')) {

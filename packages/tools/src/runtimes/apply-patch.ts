@@ -1,4 +1,4 @@
-import {join} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import type {CheckpointFile} from '@cosmew/contracts';
 import {
   SecureFiles,
@@ -19,6 +19,8 @@ export interface PatchChange {
   diff: string;
   action: 'add' | 'update' | 'delete';
   mode?: number;
+  /** Existing source of an add whose destination aliases it on a case-insensitive volume. */
+  recaseFrom?: PatchChange;
 }
 export interface PatchPlan {
   files: SecureFiles;
@@ -27,6 +29,12 @@ export interface PatchPlan {
   scopeKey: string;
 }
 const changeId = (snapshot: FileSnapshot): string => snapshot.identity ?? snapshot.path;
+const caseOnlyNames = (source: string, destination: string): boolean =>
+  source !== destination &&
+  dirname(source) === dirname(destination) &&
+  source.toLowerCase() === destination.toLowerCase();
+const caseOnlyMove = (source: WriteTarget, destination: WriteTarget): boolean =>
+  source.base === destination.base && caseOnlyNames(source.relative, destination.relative);
 
 export class ApplyPatchRuntime {
   constructor(private readonly options: ToolDispatcherOptions) {}
@@ -40,21 +48,28 @@ export class ApplyPatchRuntime {
     // duplicate path in a single patch must be rejected before an approval is
     // requested; otherwise two operations could snapshot the same file and
     // produce a plan whose writes silently overlap.
-    const paths = operations.flatMap(op => (op.kind === 'update' && op.move ? [op.path, op.move] : [op.path]));
-    const locatedTargets = paths.map(path => this.locate(path));
-    this.checkLocated(locatedTargets);
     const located = new Map<string, WriteTarget>();
-    paths.forEach((path, index) => {
-      if (!located.has(path)) located.set(path, locatedTargets[index]!);
-    });
-    const take = (path: string) => {
+    const locatedTargets: WriteTarget[] = [];
+    const caseMoves = new Map<string, string>();
+    for (const op of operations) {
+      const source = this.locate(op.path);
+      locatedTargets.push(source);
+      located.set(op.path, source);
+      if (op.kind !== 'update' || !op.move) continue;
+      const destination = this.locateMove(source, op.path, op.move);
+      locatedTargets.push(destination);
+      located.set(op.move, destination);
+      if (caseOnlyMove(source, destination)) caseMoves.set(destination.key, source.key);
+    }
+    this.checkLocated(locatedTargets, caseMoves);
+    const take = (path: string, exactName?: true) => {
       const target = located.get(path)!;
-      const snapshot = files.snapshot(target.relative, target.base);
+      const snapshot = files.snapshot(target.relative, target.base, exactName);
       if (target.key !== snapshot.path) snapshot.identity = target.key;
       return {target, snapshot};
     };
-    const change = (path: string, after: string | null, expected: 'existing' | 'new') => {
-      const {target, snapshot} = take(path);
+    const change = (path: string, after: string | null, expected: 'existing' | 'new', exactName?: true) => {
+      const {target, snapshot} = take(path, exactName);
       if ((expected === 'new') !== (snapshot.content === null))
         throw new PatchError(
           'PATCH_MISMATCH',
@@ -73,19 +88,22 @@ export class ApplyPatchRuntime {
       if (op.kind === 'add') change(op.path, op.content, 'new');
       else if (op.kind === 'delete') change(op.path, null, 'existing');
       else {
-        const {target, snapshot: before} = take(op.path);
+        const caseMove = op.move && caseOnlyMove(located.get(op.path)!, located.get(op.move)!) ? true : undefined;
+        const {target, snapshot: before} = take(op.path, caseMove);
         if (before.content === null) throw new PatchError('PATCH_MISMATCH', 'A patch source does not exist.');
         const after = updateFile(before.content, op.chunks);
         if (op.move) {
-          const destination = change(op.move, after, 'new');
+          const destination = change(op.move, after, 'new', caseMove);
           destination.mode = before.mode;
           destination.diff = `new file mode ${(0o100000 | before.mode).toString(8)}\n` + destination.diff;
-          changes.push({
+          const removal: PatchChange = {
             snapshot: before,
             after: null,
             diff: unifiedDiff(target.key, before.content, null),
             action: 'delete',
-          });
+          };
+          changes.push(removal);
+          if (caseMove) this.linkCaseMove(files, destination, removal);
         } else
           changes.push({
             snapshot: before,
@@ -96,6 +114,30 @@ export class ApplyPatchRuntime {
       }
     }
     return this.plan(files, changes);
+  }
+
+  /** An absolute alias may resolve to the old spelling. Keep the requested final component for a case move. */
+  private locateMove(source: WriteTarget, from: string, to: string): WriteTarget {
+    const destination = this.locate(to);
+    if (
+      source.key !== destination.key ||
+      !caseOnlyNames(resolve(this.options.workspace.root, from), resolve(this.options.workspace.root, to)) ||
+      basename(source.relative) !== basename(from)
+    )
+      return destination;
+    const name = basename(to);
+    const relative = join(dirname(source.relative), name);
+    const absolute = join(dirname(source.absolute), name);
+    return {base: source.base, relative, absolute, key: source.key === source.relative ? relative : absolute};
+  }
+
+  private linkCaseMove(files: SecureFiles, destination: PatchChange, source: PatchChange): void {
+    const target = destination.snapshot;
+    const alias = files.snapshot(target.path, target.base);
+    if (alias.content === null) return;
+    if (alias.dev !== source.snapshot.dev || alias.ino !== source.snapshot.ino)
+      throw new PatchError('PATCH_MISMATCH', 'A destination already exists.');
+    destination.recaseFrom = source;
   }
 
   /**
@@ -143,11 +185,26 @@ export class ApplyPatchRuntime {
   /** Trusted preimages use the same protected path checks, snapshot and approval as every edit. */
   verifyRestore(entries: CheckpointFile[]): PatchPlan {
     const targets = entries.map(entry => this.locate(entry.path));
-    this.checkLocated(targets);
+    const caseMoves = new Map<string, string>();
+    for (const [index, entry] of entries.entries()) {
+      if (entry.before === null || entry.afterHash !== null) continue;
+      const sourceIndex = entries.findIndex(
+        other => other.before === null && other.afterHash !== null && caseOnlyNames(other.path, entry.path),
+      );
+      if (sourceIndex === -1) continue;
+      const source = targets[sourceIndex]!;
+      const destination = this.locateMove(source, entries[sourceIndex]!.path, entry.path);
+      if (!caseOnlyMove(source, destination)) continue;
+      targets[index] = destination;
+      caseMoves.set(destination.key, source.key);
+    }
+    this.checkLocated(targets, caseMoves);
     const files = new SecureFiles(this.options.workspace);
+    const caseSources = new Set(caseMoves.values());
     const changes: PatchChange[] = targets.map((target, i) => {
       const entry = entries[i]!;
-      const snapshot = files.snapshot(target.relative, target.base);
+      const exactName = caseMoves.has(target.key) || caseSources.has(target.key) ? true : undefined;
+      const snapshot = files.snapshot(target.relative, target.base, exactName);
       if (target.key !== snapshot.path) snapshot.identity = target.key;
       if (snapshot.hash !== entry.afterHash || (snapshot.content !== null && snapshot.mode !== entry.afterMode))
         throw new PatchError('CHECKPOINT_CONFLICT', 'A file changed after the checkpoint.');
@@ -159,6 +216,18 @@ export class ApplyPatchRuntime {
         action: snapshot.content === null ? 'add' : entry.before === null ? 'delete' : 'update',
       };
     });
+    const byPath = new Map(changes.map(change => [changeId(change.snapshot), change]));
+    for (const [to, from] of caseMoves) {
+      const destination = byPath.get(to)!;
+      const source = byPath.get(from)!;
+      this.linkCaseMove(files, destination, source);
+      const sourceAt = changes.indexOf(source);
+      const destinationAt = changes.indexOf(destination);
+      if (sourceAt < destinationAt) {
+        changes.splice(destinationAt, 1);
+        changes.splice(sourceAt, 0, destination);
+      }
+    }
     return this.plan(files, changes);
   }
 
@@ -174,8 +243,9 @@ export class ApplyPatchRuntime {
   }
 
   /** Syntax, size, collision and protected-path checks shared by every write plan. */
-  private checkLocated(targets: WriteTarget[]): void {
-    const touched = new Set<string>();
+  private checkLocated(targets: WriteTarget[], caseMoves: ReadonlyMap<string, string> = new Map()): void {
+    const touched = new Map<string, string>();
+    const exact = new Set<string>();
     const names = targets.map(target => writePath(target.relative));
     if (Buffer.byteLength(JSON.stringify(names)) > 8192)
       throw new PatchError('PATCH_TOO_LARGE', 'Patch paths exceed the aggregate size limit.');
@@ -196,8 +266,14 @@ export class ApplyPatchRuntime {
       throw new PatchError('PATCH_TOO_LARGE', 'Patch directory paths exceed the aggregate size limit.');
     for (const target of targets) {
       const collision = target.base + '\0' + target.relative.toLowerCase();
-      if (touched.has(collision)) throw new PatchError('INVALID_PATCH', 'Patch paths overlap or collide.');
-      touched.add(collision);
+      const previous = touched.get(collision);
+      if (
+        exact.has(target.key) ||
+        (previous !== undefined && caseMoves.get(target.key) !== previous && caseMoves.get(previous) !== target.key)
+      )
+        throw new PatchError('INVALID_PATCH', 'Patch paths overlap or collide.');
+      exact.add(target.key);
+      touched.set(collision, target.key);
       if (
         evaluateWrite(target.relative, target.absolute, {stateDirectory: this.options.stateDirectory}).effect ===
           'deny' ||
@@ -215,7 +291,13 @@ export class ApplyPatchRuntime {
       contentHash(
         JSON.stringify([
           this.options.workspace.root,
-          changes.map(c => [c.snapshot, contentHash(c.after ?? ''), c.after === null, c.mode]),
+          changes.map(c => [
+            c.snapshot,
+            contentHash(c.after ?? ''),
+            c.after === null,
+            c.mode,
+            c.recaseFrom?.snapshot.path,
+          ]),
           'write-policy-v1',
         ]),
       );
@@ -235,6 +317,18 @@ export class ApplyPatchRuntime {
   apply(plan: PatchPlan, signal?: AbortSignal): ToolOutput {
     const applied: Record<string, unknown>[] = [];
     const completed = new Set<string>();
+    const record = (change: PatchChange) => {
+      const id = changeId(change.snapshot);
+      applied.push({
+        path: id,
+        action: change.action,
+        beforeMode: change.snapshot.content === null ? null : change.snapshot.mode,
+        afterMode: change.after === null ? null : (change.mode ?? change.snapshot.mode),
+        beforeHash: change.snapshot.hash,
+        afterHash: change.after === null ? null : contentHash(change.after),
+        diff: change.diff,
+      });
+    };
     let code: string | undefined;
     try {
       this.revalidate(plan);
@@ -253,7 +347,25 @@ export class ApplyPatchRuntime {
       );
       for (const change of plan.changes) {
         const id = changeId(change.snapshot);
+        if (completed.has(id)) continue;
         if (signal?.aborted) throw new PatchError('CANCELLED', 'Patch cancelled.');
+        if (change.recaseFrom) {
+          const old = change.recaseFrom;
+          const moved = plan.files.recase(old.snapshot, change.snapshot);
+          completed.add(changeId(old.snapshot));
+          try {
+            if (moved.content !== change.after || moved.mode !== (change.mode ?? moved.mode))
+              plan.files.apply(moved, change.after, change.mode ?? moved.mode);
+          } catch (error) {
+            record({...change, after: moved.content, mode: moved.mode, diff: unifiedDiff(id, null, moved.content)});
+            record(old);
+            throw error;
+          }
+          completed.add(id);
+          record(change);
+          record(old);
+          continue;
+        }
         if (
           change.snapshot.content === change.after &&
           (change.mode === undefined || change.mode === change.snapshot.mode)
@@ -263,15 +375,7 @@ export class ApplyPatchRuntime {
         }
         plan.files.apply(change.snapshot, change.after, change.mode);
         completed.add(id);
-        applied.push({
-          path: id,
-          action: change.action,
-          beforeMode: change.snapshot.content === null ? null : change.snapshot.mode,
-          afterMode: change.after === null ? null : (change.mode ?? change.snapshot.mode),
-          beforeHash: change.snapshot.hash,
-          afterHash: change.after === null ? null : contentHash(change.after),
-          diff: change.diff,
-        });
+        record(change);
       }
     } catch (error) {
       code = error instanceof WriteBoundaryError || error instanceof PatchError ? error.code : 'WRITE_FAILED';

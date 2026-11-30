@@ -25,7 +25,7 @@ This does not establish that output truncation itself is wrong or that model qua
 
 Simply increasing limits consumes more input without ensuring relevant evidence. Mandatory slow calls are not a comprehension mechanism. An unrestricted state-directory file reader violates the security boundary. The chosen archive is scoped, bounded and revocable; adapters still only translate, core still depends on contracts ports, persistence owns durable writes.
 
-This work does not change provider reasoning protocols or promise Claude/Codex parity. Provider-specific reasoning support requires separately verified wire semantics. Existing producer limits still apply: an archive can recover captured text, not bytes a process runtime already omitted.
+Producer limits determine how much can be recovered. [ADR 0137](0137-agent-turn-and-tool-reliability.md) adds a separate capture budget for shell output before inline clipping. Provider-specific reasoning support requires separately verified wire semantics.
 
 ## Verification and limits
 

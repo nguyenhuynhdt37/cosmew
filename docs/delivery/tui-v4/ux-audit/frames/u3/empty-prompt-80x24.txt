@@ -1,17 +1,17 @@
 
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀
-
-
-
-
-
-
-
-
-
+    ╭──────────────────────────────────────────────────────────────────────╮
+    │                                                                      │
+    │                        █▄   ▄█                                       │
+    │                       ▄███████▄   Cosmew v0.2.0                      │
+    │                       ██▄███▄██   ● Ready                            │
+    │                        ▀██▄██▀                                       │
+    │  ──────────────────────────────────────────────────────────────────  │
+    │  Model   sample-model                                                │
+    │  Mode    Manual · sandbox off                                        │
+    │  Path    /fixture                                                    │
+    │  /model · /resume · /sandbox · @file · Shift+Tab                     │
+    │                                                                      │
+    ╰──────────────────────────────────────────────────────────────────────╯
 
 
 
@@ -21,4 +21,4 @@
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────
   tab/→ accept suggestion · shift+tab permissions · / commands · @ files
-  ⏸ manual mode on · sample-model · ◐ default · Ctx ~0/100k · /effort · ? help
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help

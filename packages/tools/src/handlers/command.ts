@@ -101,6 +101,7 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
       const sessions = !!runtime.writeStdin;
       const label = options.redact(`${file.relative === '.' ? '' : file.relative + ': '}${input.cmd}`).slice(0, 1024);
       const request = buildRequest(input, file.absolute, sandbox, shell!, sessions);
+      if (options.outputArchive) request.captureOutput = true;
       request.taskSessionId = options.sessionId?.();
       // Seatbelt writable roots stay off an unsandboxed or read-only command. The cwd
       // roots include the exact external cwd for this invocation and are checked by the runtime.

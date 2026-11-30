@@ -84,6 +84,7 @@ import {
   expandCommandArguments,
   renderSkillCatalog,
   skillInvocations,
+  resolveFileLineMentions,
   WorkspaceDenied,
   WorkspaceRoot,
   captureWorkspaceDiffSnapshot,
@@ -313,6 +314,7 @@ export function startup(
   });
   const mcpHub = mcpManager.hub;
   const userMcp = {
+    toolsVersion: () => mcpHub.toolsVersion(),
     tools: () => mcpHub.tools(),
     call: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => mcpHub.call(name, args, signal),
     servers: () => mcpHub.servers(),
@@ -1026,7 +1028,7 @@ export function startup(
       currentSession: () => client?.activeSession()?.id ?? resolveRootConversation()?.id,
       redact: text => terminalText(redactor.text(text)),
       deliver: (parentSessionId, text) => {
-        const outcome = activeConversations.get(parentSessionId)?.steer(text);
+        const outcome = activeConversations.get(parentSessionId)?.steer(text, undefined, {preempt: false});
         if (outcome?.accepted) return 'steered';
         conversations.enqueueNextTurn(parentSessionId, text);
         return 'queued';
@@ -1253,12 +1255,17 @@ export function startup(
           },
           load: name => (toolsEnabled() ? agentDefinitions().load(name) : undefined),
         },
-        // Running children take the message as steering; the child's own turn journals it.
+        // Running children take the message as non-preemptive steering so an in-flight stream
+        // finishes its round cleanly instead of discarding partial work before receiving the follow-up.
         steerChild: (agentId, message) =>
-          activeConversations.get(agentId)?.steer(message) ?? {accepted: false, reason: 'no_active_turn'},
-        // The parent's running turn is steered; otherwise the notification is durable next-turn input.
+          activeConversations.get(agentId)?.steer(message, undefined, {preempt: false}) ?? {
+            accepted: false,
+            reason: 'no_active_turn',
+          },
+        // The parent's running turn receives background subagent completions without preempting its
+        // current model stream; otherwise the notification is durable next-turn input.
         deliverToParent: (parentId, text) => {
-          const outcome = activeConversations.get(parentId)?.steer(text);
+          const outcome = activeConversations.get(parentId)?.steer(text, undefined, {preempt: false});
           if (outcome?.accepted) return 'steered';
           conversations.enqueueNextTurn(parentId, text);
           return 'queued';
@@ -1308,6 +1315,17 @@ export function startup(
           const stopChildTaskEvents = worktree
             ? childCommands.observeBackgroundTasks?.(event => backgroundTasks.accept(event, childCommands))
             : undefined;
+          const parentSkills = skills();
+          // Subagents do not receive the full skill catalog (saves ~2k tokens per worker turn and
+          // hides the `skill` tool via ToolDispatcher.descriptors()); explicit `/skill` or `$skill`
+          // invocations in the delegated prompt still load through `childSkillPort.loadPrompt`.
+          const childSkills: SkillCatalog = new Proxy(parentSkills, {
+            get(target, prop, receiver) {
+              if (prop === 'instructions') return () => '';
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
           const childDispatcher = new ToolDispatcher({
             workspace: childWorkspace,
             outputArchive: {
@@ -1316,7 +1334,7 @@ export function startup(
               permissionContext: () => JSON.stringify(client?.permissionRules() ?? []),
               policy: () => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: 'tool_output'}),
             },
-            skills: skills(),
+            skills: childSkills,
             // Subagents never load or mutate user/project memories (Wave 2 S5a).
             memories: undefined,
             grants: childGrants,
@@ -1400,6 +1418,10 @@ export function startup(
             },
           };
 
+          const childSkillPort: SkillsPort = {
+            instructions: () => '',
+            loadPrompt: (prompt, signal) => skillPort.loadPrompt(prompt, signal),
+          };
           const storedChild = runContext.resume ? conversations.get(runContext.agentId) : undefined;
           childConv = createConversationForSelection(
             runContext.selection,
@@ -1409,7 +1431,7 @@ export function startup(
             },
             {
               tools: childToolPort,
-              skills: skillPort,
+              skills: childSkillPort,
               memories: undefined,
               contextNotes: () => runContext.contextNotes,
               workspaceRoot: worktree ? childWorkspace.root : resolve(workspaceRoot),
@@ -1527,6 +1549,44 @@ export function startup(
         grants,
         analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
         stateDirectory,
+        settingsView: section => {
+          const visible = (value: string) => terminalText(redactor.text(value)).slice(0, 128);
+          switch (section) {
+            case 'mcp':
+              return mcpManager.settingsView();
+            case 'model': {
+              const status = client?.status();
+              return {
+                model: status?.selection ? visible(status.selection.modelId) : null,
+                provider: status?.activeProvider ? visible(status.activeProvider.id) : null,
+                reasoningEffort: status?.reasoningEffort ? visible(status.reasoningEffort) : null,
+                management: '/model',
+              };
+            }
+            case 'appearance': {
+              const appearance = client?.getAppearance();
+              return appearance
+                ? {
+                    theme: visible(appearance.theme),
+                    mode: appearance.mode,
+                    syncWithSystem: appearance.syncWithSystem,
+                    management: '/config',
+                  }
+                : {available: false, management: '/config'};
+            }
+            case 'permissions': {
+              const sandbox = sandboxConfigNow();
+              return {
+                permissionMode: sandbox.permissionMode,
+                sandboxEnabled: sandbox.enabled,
+                autoAllowBashIfSandboxed: sandbox.autoAllowBash,
+                allowsUnsandboxedCommands: sandbox.allowUnsandboxed,
+                additionalDirectoryCount: sandbox.additionalDirectories.length,
+                management: '/permissions',
+              };
+            }
+          }
+        },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
@@ -1768,6 +1828,28 @@ export function startup(
             blocks.push(`Skill ${redactor.text(selected.name)} could not be parsed after reading.`);
           }
         }
+        signal?.throwIfAborted();
+        if (!prompt.includes('@') || !toolsEnabled() || !currentTurnConversation) return blocks;
+        // The delegated skill loader shares this port. During a child turn its calls are
+        // indistinguishable from root steering, so withhold automatic file context in both.
+        for (const [id, conversation] of activeConversations)
+          if (conversation.activeTurnId() && conversations.getSubagentSession(id)) return blocks;
+        const rules = client?.permissionRules();
+        const toolRule = permissionRuleDecision(rules, {tool: 'Tool', target: 'read'});
+        if (toolRule === 'ask' || toolRule === 'deny') return blocks;
+        blocks.push(
+          ...resolveFileLineMentions(prompt, {
+            workspace: workspaceTree(),
+            additionalDirectories: sandboxConfigNow().additionalDirectories,
+            authorize: (relative, absolute) => {
+              const builtin = evaluateRead(relative, absolute, {stateDirectory}).effect;
+              if (builtin === 'deny') return builtin;
+              const rule = permissionRuleDecision(rules, {tool: 'Read', target: relative});
+              return rule === 'ask' || rule === 'deny' ? rule : builtin;
+            },
+            redact: text => redactor.text(text),
+          }),
+        );
         return blocks;
       },
     };

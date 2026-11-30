@@ -1,5 +1,6 @@
-import {test, expect} from 'bun:test';
+import {test, expect, spyOn} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
+import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Database} from 'bun:sqlite';
@@ -9,6 +10,7 @@ import {DEFAULT_SANDBOX_CONFIG} from '@cosmew/tools';
 import {SessionGrants} from '@cosmew/security';
 import {SqliteToolOutputArchive} from '@cosmew/persistence';
 import {ExecutionGate} from '../../packages/core/src/agent/tool-runtime';
+import {compileMcpSchema} from '../../packages/tools/src/handlers/mcp-schema';
 
 function fixture(schema: Record<string, unknown>, readOnlyHint?: boolean, validSibling = false) {
   const root = mkdtempSync(join(tmpdir(), 'mcp-correct-'));
@@ -74,6 +76,108 @@ test('MCP advertised schema rejects malformed arguments before approval or remot
     expect(f.calls).toBe(1);
   } finally {
     f.close();
+  }
+});
+
+test('HTTPS draft-07 assertion composition is exposed and still enforced before approval', async () => {
+  const schema = {
+    $schema: 'https://json-schema.org/draft-07/schema#',
+    type: 'object',
+    required: ['query'],
+    allOf: [{properties: {query: {type: 'string', minLength: 2}}}],
+  };
+  const f = fixture(schema);
+  try {
+    expect(f.dispatcher.descriptors().find(d => d.name === 'mcp__fixture__run')?.inputSchema).toEqual(schema);
+    for (const input of [{}, {query: 'x'}, {query: false}]) {
+      expect((await f.dispatcher.invoke({id: crypto.randomUUID(), name: 'mcp__fixture__run', input})).code).toBe(
+        'INVALID_INPUT',
+      );
+    }
+    expect(f.asked).toBe(0);
+    expect(f.calls).toBe(0);
+    expect(
+      await f.dispatcher.invoke({id: 'accepted', name: 'mcp__fixture__run', input: {query: 'text'}}),
+    ).toMatchObject({
+      status: 'ok',
+    });
+    expect(f.asked).toBe(1);
+    expect(f.calls).toBe(1);
+  } finally {
+    f.close();
+  }
+});
+
+test('MCP schema revisions release Ajv cache entries and retain working local-reference validators', () => {
+  // Observe the actual Ajv instances without adding a cache-inspection API to production code.
+  type AjvInstance = {
+    _cache: Map<unknown, unknown>;
+    schemas: object;
+    refs: object;
+    scope: {get(): {schema?: unknown[]; validate?: unknown[]}};
+  };
+  const require = createRequire(import.meta.resolve('../../packages/tools/src/handlers/mcp-schema.ts'));
+  const ajvCore = Object.getPrototypeOf(require('ajv').prototype) as {
+    compile(this: AjvInstance, schema: Record<string, unknown>): unknown;
+  };
+  const snapshot = (ajv: AjvInstance) => ({
+    cache: ajv._cache.size,
+    schemas: Object.keys(ajv.schemas).sort(),
+    refs: Object.keys(ajv.refs).sort(),
+  });
+  const scopeSize = (ajv: AjvInstance) => {
+    const scope = ajv.scope.get();
+    return (scope.schema?.length ?? 0) + (scope.validate?.length ?? 0);
+  };
+  const compile = ajvCore.compile;
+  const instances = new Map<AjvInstance, {initial: ReturnType<typeof snapshot>; scopeSize: number; calls: number}>();
+  const observe = spyOn(ajvCore, 'compile').mockImplementation(function (this: AjvInstance, schema) {
+    const seen = instances.get(this);
+    if (seen) {
+      seen.calls++;
+      return compile.call(this, schema);
+    }
+    const initial = snapshot(this);
+    try {
+      return compile.call(this, schema);
+    } finally {
+      // The first compile also generates the built-in meta-schema validators.
+      instances.set(this, {initial, scopeSize: scopeSize(this), calls: 1});
+    }
+  });
+  try {
+    for (const [$schema, definitions] of [
+      ['https://json-schema.org/draft-07/schema#', 'definitions'],
+      ['https://json-schema.org/draft/2020-12/schema', '$defs'],
+    ] as const) {
+      instances.clear();
+      const validators = Array.from({length: 208}, (_, revision) => {
+        const compiled = compileMcpSchema({
+          $schema,
+          ...(revision % 16 === 0 ? {$id: `https://example.test/schema/${revision}#`} : {}),
+          type: 'object',
+          [definitions]: {revision: {const: revision}},
+          properties: {revision: {$ref: `#/${definitions}/revision`}},
+          required: ['revision'],
+        });
+        expect(compiled).toBeDefined();
+        return compiled!.validate;
+      });
+      expect(compileMcpSchema({$schema, type: 'object', unknownKeyword: true})).toBeUndefined();
+      expect(instances.size).toBeGreaterThan(0);
+      expect([...instances.values()].some(({calls}) => calls > 1)).toBe(true);
+      for (const [ajv, {initial, scopeSize: initialScopeSize}] of instances) {
+        expect(snapshot(ajv)).toEqual(initial);
+        expect(scopeSize(ajv)).toBeLessThanOrEqual(initialScopeSize + 2 * 63);
+      }
+      validators.forEach((validate, revision) => {
+        expect(validate({revision})).toBe(true);
+        expect(validate({revision: revision + 1})).toBe(false);
+        expect(validate({})).toBe(false);
+      });
+    }
+  } finally {
+    observe.mockRestore();
   }
 });
 

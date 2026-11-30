@@ -1,0 +1,485 @@
+import {afterEach, expect, test} from 'bun:test';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {
+  FutrynError,
+  type ModelEvent,
+  type ModelPort,
+  type ModelRequest,
+  type ProjectContextPort,
+  type ToolCall,
+  type ToolDescriptor,
+  type ToolPort,
+  type ToolResult,
+} from '@cosmew/contracts';
+import {Conversation, explorationGuidance} from '@cosmew/core';
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const clean of cleanups.splice(0).reverse()) clean();
+});
+
+const usage = {inputTokens: 20, outputTokens: 10, costUSD: null};
+const selection = {accountId: crypto.randomUUID(), modelId: 'fixture'};
+
+function projectContext(content: string): ProjectContextPort {
+  return {
+    load: async () => ({
+      root: '/workspace',
+      workingDirectory: '/workspace',
+      sources: [],
+      diagnostics: [],
+      budgetBytes: 4096,
+      usedBytes: Buffer.byteLength(content),
+      fingerprint: 'fixture-fingerprint',
+      loadedAt: new Date(0).toISOString(),
+      content,
+    }),
+  };
+}
+
+function createStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-prefix-cache-'));
+  const db = openPrivateDatabase(dir);
+  cleanups.push(() => {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+  return {dir, db, store: new SqliteConversations(db)};
+}
+
+test('frozen recovery checkpoint keeps instructions and message prefix byte-identical across 3 rounds after interruption', async () => {
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+  let turnPhase: 'interrupt' | 'recover' = 'interrupt';
+  let recoverRound = 0;
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      seen.push(structuredClone(request));
+      if (turnPhase === 'interrupt') {
+        if (seen.length === 1) {
+          yield {type: 'toolCallComplete', call: {id: 'r0', name: 'read', input: {path: 'app.ts'}}};
+          yield {type: 'completed', finishReason: 'tool_calls', usage};
+          return;
+        }
+        yield {type: 'textDelta', text: 'PARTIAL_BEFORE_CANCEL'};
+        yield {type: 'completed', finishReason: 'stop', usage};
+        return;
+      }
+
+      const round = recoverRound++;
+      if (round === 0) {
+        yield {type: 'toolCallComplete', call: {id: 'r1', name: 'read', input: {path: 'app.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      if (round === 1) {
+        yield {type: 'toolCallComplete', call: {id: 'e1', name: 'edit', input: {path: 'app.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Updated app.ts cleanly.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [
+      {name: 'read', description: 'Read file', capability: 'fs.read', inputSchema: {type: 'object'}},
+      {name: 'edit', description: 'Edit file', capability: 'fs.write', inputSchema: {type: 'object'}},
+    ],
+    invoke: async (call: ToolCall): Promise<ToolResult> => {
+      if (call.name === 'edit') {
+        return {
+          callId: call.id,
+          name: call.name,
+          status: 'ok',
+          content: JSON.stringify({changes: [{path: 'app.ts', action: 'update'}]}),
+        };
+      }
+      return {callId: call.id, name: call.name, status: 'ok', content: 'export const x = 1;'};
+    },
+  };
+
+  const conv = new Conversation(
+    selection,
+    model,
+    store,
+    undefined,
+    tools,
+    undefined,
+    projectContext('Project conventions: keep edits minimal.'),
+  );
+
+  // Turn 1: interrupted mid-answer so recovery checkpoint is active on Turn 2.
+  const controller = new AbortController();
+  await expect(
+    (async () => {
+      for await (const ev of conv.send('Fix app.ts', controller.signal)) {
+        if (ev.type === 'textDelta' && ev.text.includes('PARTIAL_BEFORE_CANCEL')) controller.abort();
+      }
+    })(),
+  ).rejects.toMatchObject({code: 'CANCELLED'});
+
+  // Turn 2: 3 model rounds with state.task mutated after rounds 0 and 1.
+  seen.length = 0;
+  turnPhase = 'recover';
+  for await (const _ of conv.send('continue')) {
+    /* drain */
+  }
+
+  expect(seen).toHaveLength(3);
+  const [req0, req1, req2] = seen as [ModelRequest, ModelRequest, ModelRequest];
+
+  // Instructions are byte-identical across all 3 rounds.
+  expect(req1.instructions).toBe(req0.instructions);
+  expect(req2.instructions).toBe(req0.instructions);
+
+  // Recovery checkpoint is present in the prefix and stays byte-identical despite task mutations.
+  const checkpointIdx = req0.messages.findIndex(m => m.content.includes('[Cosmew task checkpoint'));
+  expect(checkpointIdx).toBeGreaterThan(0);
+  expect(JSON.stringify(req1.messages.slice(0, req0.messages.length))).toBe(JSON.stringify(req0.messages));
+  expect(JSON.stringify(req2.messages.slice(0, req1.messages.length))).toBe(JSON.stringify(req1.messages));
+  expect(req1.messages[checkpointIdx]!.content).toBe(req0.messages[checkpointIdx]!.content);
+  expect(req2.messages[checkpointIdx]!.content).toBe(req0.messages[checkpointIdx]!.content);
+
+  // Live task tracking still persisted accurately for verification and future turns.
+  const recovered = store.recover(conv.id);
+  expect(recovered.task?.state).toBe('verified');
+  expect(recovered.task?.verifiedActions.some(a => a.status === 'changed:app.ts')).toBe(true);
+});
+
+test('steering skills are appended at the tail rather than prepended into projectMessages', async () => {
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+  let conv!: Conversation;
+  let steered = false;
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const idx = seen.push(structuredClone(request)) - 1;
+      if (idx === 0) {
+        yield {type: 'toolCallComplete', call: {id: 'r0', name: 'read', input: {path: 'a.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Applied audit skill.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [{name: 'read', description: 'Read', capability: 'fs.read', inputSchema: {type: 'object'}}],
+    invoke: async call => {
+      if (!steered) {
+        steered = true;
+        expect(conv.steer('/audit inspect invariants').accepted).toBe(true);
+      }
+      return {callId: call.id, name: call.name, status: 'ok', content: 'file body'};
+    },
+  };
+
+  conv = new Conversation(
+    selection,
+    model,
+    store,
+    undefined,
+    tools,
+    undefined,
+    projectContext('Static project context header.'),
+    {
+      skills: {
+        instructions: () => 'Skill catalog header.',
+        loadPrompt: async text => (text.includes('/audit') ? ['[SKILL:audit] Check all invariants carefully.'] : []),
+      },
+    },
+  );
+
+  for await (const _ of conv.send('Read a.ts')) {
+    /* drain */
+  }
+
+  expect(seen).toHaveLength(2);
+  const [req0, req1] = seen as [ModelRequest, ModelRequest];
+
+  // Prefix from round 0 is completely preserved byte-for-byte at the start of round 1.
+  expect(JSON.stringify(req1.messages.slice(0, req0.messages.length))).toBe(JSON.stringify(req0.messages));
+  // Steering skill and steering message appear strictly at the end of round 1 history.
+  const tail = req1.messages.slice(req0.messages.length);
+  const skillPos = tail.findIndex(m => m.content.includes('[SKILL:audit]'));
+  const steerPos = tail.findIndex(m => m.content === '/audit inspect invariants');
+  expect(skillPos).toBeGreaterThan(0);
+  expect(steerPos).toBeGreaterThan(skillPos);
+});
+
+test('activating dynamic mcp__* tools keeps explorationGuidance and turn instructions byte-identical', async () => {
+  const baseTools = ['read', 'grep', 'tool_search', 'mcp_resource'];
+  const withDynamicMcp = [...baseTools, 'mcp__github__list_issues', 'mcp__slack__post_message'];
+  expect(explorationGuidance(withDynamicMcp)).toBe(explorationGuidance(baseTools));
+
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+  let activated = false;
+
+  const baseDescriptors: ToolDescriptor[] = [
+    {name: 'read', description: 'Read file', capability: 'fs.read', inputSchema: {type: 'object'}},
+    {
+      name: 'tool_search',
+      description: 'Search deferred MCP tools',
+      capability: 'fs.read',
+      inputSchema: {type: 'object'},
+    },
+  ];
+  const dynamicDescriptor: ToolDescriptor = {
+    name: 'mcp__github__list_issues',
+    description: 'List GitHub issues',
+    capability: 'network.fetch',
+    inputSchema: {type: 'object'},
+  };
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const idx = seen.push(structuredClone(request)) - 1;
+      if (idx === 0) {
+        yield {type: 'toolCallComplete', call: {id: 'ts0', name: 'tool_search', input: {query: 'github'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Activated tool without breaking system prompt.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => (activated ? [...baseDescriptors, dynamicDescriptor] : baseDescriptors),
+    invoke: async call => {
+      if (call.name === 'tool_search') activated = true;
+      return {callId: call.id, name: call.name, status: 'ok', content: 'Activated mcp__github__list_issues'};
+    },
+  };
+
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  for await (const _ of conv.send('Find GitHub issues')) {
+    /* drain */
+  }
+
+  expect(seen).toHaveLength(2);
+  expect(seen[1]!.tools?.some(t => t.name === 'mcp__github__list_issues')).toBe(true);
+  expect(seen[1]!.instructions).toBe(seen[0]!.instructions);
+});
+
+test('non-preemptive steering does not cancel an in-flight stream and delivers on the next round', async () => {
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+  const events: ModelEvent[] = [];
+  let conv!: Conversation;
+  let notified = false;
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const idx = seen.push(structuredClone(request)) - 1;
+      if (idx === 0) {
+        yield {type: 'textDelta', text: 'part-1 '};
+        if (!notified) {
+          notified = true;
+          const outcome = conv.steer('<task-notification>exit 0</task-notification>', undefined, {preempt: false});
+          expect(outcome.accepted).toBe(true);
+        }
+        await Bun.sleep(10);
+        yield {type: 'textDelta', text: 'part-2'};
+        yield {type: 'completed', finishReason: 'stop', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Acknowledged background task notification.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  conv = new Conversation(selection, model, store);
+  for await (const ev of conv.send('Start task')) events.push(ev);
+
+  expect(events.some(e => e.type === 'responseDiscarded')).toBe(false);
+  expect(seen).toHaveLength(2);
+  const assistantTurn0 = seen[1]!.messages.find(m => m.role === 'assistant');
+  expect(assistantTurn0?.content).toBe('part-1 part-2');
+  expect(seen[1]!.messages.at(-1)?.content).toBe('<task-notification>exit 0</task-notification>');
+  expect(JSON.stringify(seen[1]!.messages.slice(0, seen[0]!.messages.length))).toBe(JSON.stringify(seen[0]!.messages));
+});
+
+test('rapid duplicate steer calls in the same turn are deduplicated within the dedup window', async () => {
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+  let conv!: Conversation;
+  const steerIds: string[] = [];
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const idx = seen.push(structuredClone(request)) - 1;
+      if (idx === 0) {
+        yield {type: 'toolCallComplete', call: {id: 'r0', name: 'read', input: {path: 'x.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Done'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [{name: 'read', description: 'Read', capability: 'fs.read', inputSchema: {type: 'object'}}],
+    invoke: async call => {
+      for (let i = 0; i < 5; i++) {
+        const out = conv.steer('  sao r  ');
+        expect(out.accepted).toBe(true);
+        if (out.accepted) steerIds.push(out.steerId);
+      }
+      const distinct = conv.steer('different follow-up');
+      expect(distinct.accepted).toBe(true);
+      if (distinct.accepted) steerIds.push(distinct.steerId);
+      return {callId: call.id, name: call.name, status: 'ok', content: 'ok'};
+    },
+  };
+
+  conv = new Conversation(selection, model, store, undefined, tools);
+  for await (const _ of conv.send('Run check')) {
+    /* drain */
+  }
+
+  // First 5 duplicate calls share a single steerId; the distinct message gets a new steerId.
+  expect(new Set(steerIds.slice(0, 5)).size).toBe(1);
+  expect(steerIds[5]).not.toBe(steerIds[0]);
+
+  const steeredContents = seen[1]!.messages.filter(m => m.role === 'user').map(m => m.content);
+  expect(steeredContents.filter(c => c === 'sao r')).toHaveLength(1);
+  expect(steeredContents.filter(c => c === 'different follow-up')).toHaveLength(1);
+
+  const journalSteers = store.recover(conv.id).turns[0]!.events.filter(e => e.data.type === 'user.steered');
+  expect(journalSteers).toHaveLength(2);
+});
+
+test('stagnation notice appends at tail without mutating instructions or durable history', async () => {
+  const {store} = createStore();
+  const seen: ModelRequest[] = [];
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(request): AsyncGenerator<ModelEvent> {
+      const idx = seen.push(structuredClone(request)) - 1;
+      if (idx < 4) {
+        yield {type: 'toolCallComplete', call: {id: `r${idx}`, name: 'read', input: {path: 'same.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Recovered using earlier read.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [{name: 'read', description: 'Read', capability: 'fs.read', inputSchema: {type: 'object'}}],
+    invoke: async call => ({callId: call.id, name: call.name, status: 'ok', content: 'const x = 1;'}),
+  };
+
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  for await (const _ of conv.send('Inspect same.ts')) {
+    /* drain */
+  }
+
+  // Round 0: ok, Rounds 1..3: [unchanged] -> stagnant reaches 3 after round 3 -> notice appended on round 4.
+  expect(seen).toHaveLength(5);
+  for (let i = 1; i < seen.length; i++) {
+    expect(seen[i]!.instructions).toBe(seen[0]!.instructions);
+    expect(seen[i]!.instructions).not.toContain('Progress correction');
+  }
+  const lastMessages = seen[4]!.messages;
+  expect(lastMessages.at(-1)?.role).toBe('user');
+  expect(lastMessages.at(-1)?.content).toContain('Progress correction');
+  // Durable history stays clean (no internal runtime notice saved to SQLite).
+  const persisted = store.recover(conv.id).messages;
+  expect(persisted.some(m => m.content.includes('Progress correction'))).toBe(false);
+});
+
+test('distinct debugging tool errors do not prematurely trigger STALLED, while repeated identical errors still stall', async () => {
+  const {store} = createStore();
+  let round = 0;
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(): AsyncGenerator<ModelEvent> {
+      const idx = round++;
+      if (idx < 7) {
+        yield {
+          type: 'toolCallComplete',
+          call: {id: `e${idx}`, name: 'exec_command', input: {cmd: `test-step-${idx}`}},
+        };
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Finished debugging after 7 distinct error checks.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [
+      {name: 'exec_command', description: 'Run command', capability: 'process.execute', inputSchema: {type: 'object'}},
+    ],
+    invoke: async call => ({
+      callId: call.id,
+      name: call.name,
+      status: 'error',
+      code: 'EXEC_ERROR',
+      content: `failed for ${String((call.input as {cmd?: string}).cmd)}`,
+    }),
+  };
+
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  let answer = '';
+  for await (const ev of conv.send('Debug failing test suite')) {
+    if (ev.type === 'textDelta') answer += ev.text;
+  }
+  expect(answer).toContain('Finished debugging');
+
+  // Repeating the exact same failing call 6+ times still terminates safely with STALLED.
+  let repeatIdx = 0;
+  const repeatModel: ModelPort = {
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+    async *stream(): AsyncGenerator<ModelEvent> {
+      const idx = repeatIdx++;
+      yield {type: 'toolCallComplete', call: {id: `dup${idx}`, name: 'exec_command', input: {cmd: 'always-same'}}};
+      yield {type: 'completed', finishReason: 'tool_calls', usage};
+    },
+  };
+  const repeatConv = new Conversation(selection, repeatModel, store, undefined, tools);
+  await expect(
+    (async () => {
+      for await (const _ of repeatConv.send('Loop same error')) {
+        /* drain */
+      }
+    })(),
+  ).rejects.toMatchObject({code: 'STALLED'});
+});

@@ -132,6 +132,34 @@ test('a delivered <task-notification> shows its one-line summary, never as a pro
   expect(frame).not.toContain('❯ ');
 });
 
+test('delivered <subagent> notifications from steered and drained turns render as task-notice, never as UserMessage', async () => {
+  const steeredSubagent =
+    '<subagent id="ag-1" status="completed" type="worker" description="Fix auth">\nSecret worker body.\n</subagent>';
+  const drainedSubagent =
+    '<subagent id="ag-2" status="failed" type="reviewer" description="Audit" error="TIMEOUT">\nSecret timeout body.\n</subagent>';
+  let state = reduceTranscript({items: []}, {type: 'begin', id: 'turn-1', prompt: 'Start work', now: 1_000});
+  state = reduceTranscript(state, {
+    type: 'event',
+    now: 2_000,
+    event: {type: 'steered', steerId: 'steer-1', content: steeredSubagent} as never,
+  });
+  state = reduceTranscript(state, {type: 'finish', now: 3_000});
+  state = reduceTranscript(state, {type: 'begin', id: 'drain-1', prompt: drainedSubagent, now: 4_000});
+  state = reduceTranscript(state, {type: 'event', now: 4_500, event: {type: 'textDelta', text: 'Handled both.'}});
+  state = reduceTranscript(state, {type: 'finish', now: 5_000});
+
+  const view = await renderTranscript(() => <Transcript items={state.items} detailed={false} animate={false} />);
+  await settle();
+  const frame = view.lastFrame()!;
+  expect(frame).toContain('❯ Start work');
+  expect(frame).toContain('⎿  Subagent worker "Fix auth" · completed');
+  expect(frame).toContain('⎿  Subagent reviewer "Audit" · failed (TIMEOUT)');
+  expect(frame).not.toContain('<subagent');
+  expect(frame).not.toContain('Secret worker body.');
+  expect(frame).not.toContain('Secret timeout body.');
+  expect(frame).not.toContain('❯ <subagent');
+});
+
 test('the done line after a steer covers the whole turn, not only the last segment', () => {
   let state = reduceTranscript({items: []}, {type: 'begin', id: 'turn', prompt: 'work', now: 1_000});
   state = reduceTranscript(state, {

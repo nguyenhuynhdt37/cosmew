@@ -20,7 +20,13 @@ Interactive workspace trust and Claude-compatible user keybindings: [ADR 0075](a
 
 Provider sign-in, the unified `/model` picker, and custom provider configuration. [ADR 0135](adr/0135-opencode-style-login-and-model-picker.md) · [User guide](subsystems/providers-and-auth.md)
 
+Measured session context, session cost and model prices in the TUI. [ADR 0136](adr/0136-opencode-usage-parity.md) · [Parity script](delivery/tui-v4/opencode-usage-parity.md)
+
 Fullscreen wheel/trackpad navigation and terminal input lifecycle: [ADR 0079](adr/0079-terminal-mouse-wheel.md).
+
+Reliable turn recovery and tool evidence. [ADR 0137](adr/0137-agent-turn-and-tool-reliability.md)
+
+Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew
 

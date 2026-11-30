@@ -137,7 +137,15 @@ describe('Remote SDK surface classification & wire protocol', () => {
       bytes: new Uint8Array([0, 1, 2, 254, 255]),
       big: 9007199254740993n,
       tuple: [1, undefined, 'x'],
-      errors: [customCosmew, billing, mcpErr, unsupportedErr, backendErr, new TypeError('bad type')],
+      errors: [
+        customCosmew,
+        billing,
+        mcpErr,
+        unsupportedErr,
+        backendErr,
+        new TypeError('bad type'),
+        new CosmewError('OUTPUT_LIMIT'),
+      ],
     };
 
     const jsonRoundTrip = JSON.parse(JSON.stringify(encodeWireValue(payload)));
@@ -154,7 +162,7 @@ describe('Remote SDK surface classification & wire protocol', () => {
     expect(decoded.big).toBe(9007199254740993n);
     expect(decoded.tuple).toEqual([1, undefined, 'x']);
 
-    const [e0, e1, e2, e3, e4, e5] = decoded.errors;
+    const [e0, e1, e2, e3, e4, e5, e6] = decoded.errors;
     expect(e0).toBeInstanceOf(CosmewError);
     expect((e0 as CosmewError).code).toBe('RATE_LIMIT');
     expect((e0 as CosmewError).retryable).toBe(true);
@@ -179,6 +187,8 @@ describe('Remote SDK surface classification & wire protocol', () => {
 
     expect(e5).toBeInstanceOf(Error);
     expect(e5!.name).toBe('TypeError');
+    expect(e6).toBeInstanceOf(CosmewError);
+    expect((e6 as CosmewError).code).toBe('OUTPUT_LIMIT');
     expect(e5!.message).toBe('bad type');
   });
 

@@ -82,6 +82,14 @@ export const turnStopReasonSchema = z.enum([
   'stalled',
 ]);
 export type TurnStopReason = z.infer<typeof turnStopReasonSchema>;
+export const responseContextSchema = z.strictObject({
+  usedTokens: z.number().int().nonnegative(),
+  modelLimitTokens: z.number().int().positive().nullable(),
+  /** Durable checkpoint active when the response was sampled. */
+  checkpoint: z.strictObject({createdAt: z.string().datetime(), sourceHash: z.string().min(1)}).optional(),
+});
+export type ResponseContext = z.infer<typeof responseContextSchema>;
+
 export const turnReceiptSchema = z.strictObject({
   kind: z.enum(['agent', 'user-shell']).optional(),
   requestId: z.string().uuid(),
@@ -92,6 +100,8 @@ export const turnReceiptSchema = z.strictObject({
   outcome: z.enum(['pending', 'completed', 'cancelled', 'failed', 'interrupted']),
   usage: usageSchema.nullable(),
   context: contextMeasurementSchema.nullable(),
+  /** Null marks a context reset during this turn. Absent denotes no observed response. */
+  responseContext: responseContextSchema.nullable().optional(),
   stopReason: turnStopReasonSchema.optional(),
   errorCode: z
     .string()

@@ -57,15 +57,77 @@ function alive(pid: number) {
   }
 }
 
-test('startup cancellation is detached after successful connection; disconnect removes tools', async () => {
-  const {hub} = fixture('exit');
+test('startup cancellation detaches and stdio reconnect never replays an ambiguous call or loops', async () => {
+  const {hub, probe} = fixture('exit');
   const abort = new AbortController();
   await hub.connect(abort.signal);
+  const initialIdentity = hub.tools()[0]!.identity;
   abort.abort();
   expect(hub.snapshot().servers[0]?.state).toBe('connected');
   await expect(hub.call('mcp__fixture__tool0', {})).rejects.toMatchObject({code: 'CANCELLED'});
+  await until(() => hub.snapshot().servers[0]?.state === 'connected' && hub.tools()[0]?.identity !== initialIdentity);
+  expect(readFileSync(probe, 'utf8')).toBe('called\n');
+  await expect(hub.call('mcp__fixture__tool0', {})).rejects.toMatchObject({code: 'CANCELLED'});
   await until(() => hub.snapshot().servers[0]?.state === 'failed');
   expect(hub.tools()).toHaveLength(0);
+  expect(readFileSync(probe, 'utf8')).toBe('called\ncalled\n');
+});
+
+test('an MCP session-bearing HTTP 404 reconnects with a new catalog without replaying the failed call', async () => {
+  let initializations = 0;
+  const toolSessions: (string | null)[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      if (req.method !== 'POST') return new Response(null, {status: 405});
+      const message = (await req.json()) as {id?: number; method: string; params: {protocolVersion: string}};
+      if (message.id === undefined) return new Response(null, {status: 202});
+      if (message.method === 'initialize') {
+        return Response.json(
+          {
+            jsonrpc: '2.0',
+            id: message.id,
+            result: {
+              protocolVersion: message.params.protocolVersion,
+              capabilities: {tools: {}},
+              serverInfo: {name: 'fixture', version: '1'},
+            },
+          },
+          {headers: {'mcp-session-id': `fixture-${++initializations}`}},
+        );
+      }
+      const session = req.headers.get('mcp-session-id');
+      if (message.method === 'tools/list') {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: {tools: [{name: 'mutate', inputSchema: {type: 'object'}}]},
+        });
+      }
+      toolSessions.push(session);
+      if (session !== 'fixture-2') return new Response(null, {status: 404});
+      return Response.json({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {content: [{type: 'text', text: 'ok'}]},
+      });
+    },
+  });
+  cleanup.push(() => server.stop(true));
+  const hub = new McpHub(
+    [{name: 'fixture', transport: 'http', url: `http://127.0.0.1:${server.port}/mcp`, headers: {}}],
+    {configPath: 'fixture', redact: t => t, timeoutMs: 1000},
+  );
+  cleanup.push(() => hub.close());
+  await hub.connect();
+  const initialIdentity = hub.tools()[0]!.identity;
+  await expect(hub.call('mcp__fixture__mutate', {})).rejects.toMatchObject({code: 'TRANSPORT'});
+  await until(() => hub.snapshot().servers[0]?.state === 'connected' && hub.tools()[0]?.identity !== initialIdentity);
+  expect(initializations).toBe(2);
+  expect(toolSessions).toEqual(['fixture-1']);
+  expect(await hub.call('mcp__fixture__mutate', {})).toBe('ok');
+  expect(toolSessions).toEqual(['fixture-1', 'fixture-2']);
 });
 
 test('failed startup can recover; per-server reconnect does not replay a call', async () => {

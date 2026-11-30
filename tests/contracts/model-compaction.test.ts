@@ -265,7 +265,7 @@ test('mid-turn compaction folds tool rounds into the handoff; tool outputs of th
   let reads = 0;
   const h = harness({
     contextLimit: 4000,
-    toolBytes: 1500,
+    toolBytes: 2100,
     brain: request => {
       if (isSummary(request)) return answer('SUMMARY-MID', SUMMARY_USAGE);
       if (reads >= 5) return answer('done');
@@ -364,7 +364,7 @@ test('/compact is a canonical slash command with an optional argument and a tran
   );
 });
 
-test('the compaction call carries the turn cost and output caps', async () => {
+test('summary generation uses its own bounded output reserve and keeps the turn cost cap', async () => {
   const {summarizeWithModel} = await import('../../packages/core/src/context/model-compaction');
   const seen: ModelRequest[] = [];
   const model = {
@@ -379,10 +379,35 @@ test('the compaction call carries the turn cost and output caps', async () => {
     selection: {accountId: 'a', modelId: 'm'} as never,
     visible: [{role: 'user', content: 'hello'}] as never,
     window: 100_000,
-    maxOutputTokens: 512,
     maxEstimatedCostUSD: 0.25,
   });
-  expect(seen[0]).toMatchObject({maxOutputTokens: 512, maxEstimatedCostUSD: 0.25, tools: []});
+  expect(seen[0]).toMatchObject({maxOutputTokens: 4096, maxEstimatedCostUSD: 0.25, tools: []});
+});
+
+test('the summarizer drops oversized older exchanges before the newest user request and tool result', async () => {
+  const {summarizeWithModel} = await import('../../packages/core/src/context/model-compaction');
+  const seen: ModelRequest[] = [];
+  const visible: Message[] = [
+    {role: 'user', content: 'retained in durable history '.repeat(20_000)},
+    {role: 'assistant', content: 'earliest response'},
+    {role: 'user', content: 'Keep the newest requirement'},
+    {role: 'assistant', content: '', toolCalls: [{id: 'read-latest', name: 'read', input: {path: 'source'}}]},
+    {role: 'tool', content: 'newest evidence', toolCallId: 'read-latest', toolName: 'read'},
+  ];
+  const model: ModelPort = {
+    async *stream(request) {
+      seen.push(request);
+      yield* answer('The latest evidence is available', SUMMARY_USAGE);
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  await summarizeWithModel({model, selection: {accountId: 'a', modelId: 'fixture'}, visible, window: 4000});
+  expect(seen).toHaveLength(1);
+  expect(seen[0]!.messages).toEqual(expect.arrayContaining(visible.slice(2)));
+  expect(seen[0]!.messages.some(message => message.content.includes('earliest response'))).toBe(false);
+  expect(visible[0]!.content).toContain('retained in durable history');
 });
 
 test('87% measured pressure compacts before withdrawing tools and continues investigation', async () => {
@@ -390,7 +415,7 @@ test('87% measured pressure compacts before withdrawing tools and continues inve
   let offered: string[] = [];
   const h = harness({
     contextLimit: 4000,
-    toolBytes: 1500,
+    toolBytes: 2100,
     brain: request => {
       if (isSummary(request)) return answer('Reduced investigation handoff', SUMMARY_USAGE);
       if (++rounds > 1) {
@@ -436,7 +461,7 @@ test.each(['failure', 'no-gain'] as const)('%s summary at 87% is attempted once 
   let rounds = 0;
   const h = harness({
     contextLimit: 4000,
-    toolBytes: 1500,
+    toolBytes: 700, // Below the truncation threshold so the measured provider count remains relevant.
     brain: request => {
       if (isSummary(request))
         return mode === 'failure' ? new FutrynError('TRANSPORT') : answer('too long '.repeat(1500), SUMMARY_USAGE);

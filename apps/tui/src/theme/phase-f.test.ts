@@ -79,3 +79,31 @@ test('changing another appearance option keeps the auto default', async () => {
   await engine.updateAppearance({syntaxHighlighting: false});
   expect(engine.getActiveAppearance().theme).toBe('auto');
 });
+
+test('auto adapts surface tokens to the measured OSC 11 terminal background without overriding canvas themes', async () => {
+  const engine = new ThemeEngine({env: {COLORTERM: 'truecolor'}});
+  await engine.setTheme('auto');
+  expect(engine.hasTerminalBackground()).toBe(false);
+  expect(engine.getActiveTokens().backgroundPanel).toBe('#262626');
+
+  // Slate-blue dark terminal background (e.g. #20242b) derives matching same-hue surfaces.
+  engine.applyTerminalBackground([32, 36, 43]);
+  expect(engine.hasTerminalBackground()).toBe(true);
+  expect(engine.getTerminalBackground()).toBe('#20242b');
+  const darkAdapted = engine.getActiveTokens();
+  expect(darkAdapted.background).toBe('#20242b');
+  expect(darkAdapted.backgroundPanel).not.toBe('#262626');
+  expect(darkAdapted.composerBackground).not.toBe('#353940');
+
+  // Light terminal background derives matching light surfaces.
+  engine.applyTerminalBackground([245, 247, 250]);
+  expect(engine.getEffectiveMode()).toBe('light');
+  const lightAdapted = engine.getActiveTokens();
+  expect(lightAdapted.background).toBe('#f5f7fa');
+  expect(lightAdapted.backgroundPanel).not.toBe('#f5f5f5');
+
+  // Explicit GitHub canvas themes retain their own fixed palettes.
+  await engine.setTheme('github-dark');
+  expect(engine.getActiveTokens().background).toBe('#0d1117');
+  expect(engine.getActiveTokens().backgroundPanel).toBe('#151b23');
+});

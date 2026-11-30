@@ -1,40 +1,69 @@
+import {join} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 
+export type ExecutionLockMode =
+  {kind: 'barrier'} | {kind: 'shared'; keys?: readonly string[]} | {kind: 'exclusive-keys'; keys: readonly string[]};
+
+type Lock = {kind: 'barrier'} | {kind: 'shared' | 'exclusive-keys'; keys: ReadonlySet<string>};
+
+function normalizeLock(mode: boolean | ExecutionLockMode): Lock {
+  if (typeof mode === 'boolean') mode = mode ? {kind: 'barrier'} : {kind: 'shared'};
+  if (mode.kind === 'barrier') return {kind: 'barrier'};
+  const keys = new Set<string>();
+  for (const key of mode.keys ?? []) {
+    if (!key || key.includes('\0')) {
+      if (mode.kind === 'exclusive-keys') return {kind: 'barrier'};
+      continue;
+    }
+    keys.add(join(key, '.'));
+  }
+  return mode.kind === 'exclusive-keys' && !keys.size ? {kind: 'barrier'} : {kind: mode.kind, keys};
+}
+
+function conflicts(a: Lock, b: Lock): boolean {
+  if (a.kind === 'barrier' || b.kind === 'barrier') return true;
+  if (a.kind === 'shared' && b.kind === 'shared') return false;
+  for (const key of a.keys) if (b.keys.has(key)) return true;
+  return false;
+}
+
+function abortError(): FutrynError {
+  const error = new FutrynError('CANCELLED');
+  error.name = 'AbortError';
+  return error;
+}
+
 /**
- * Port of Codex `tools/parallel.rs` `ToolCallRuntime::parallel_execution` (an `RwLock<()>`, pinned
- * reference openai/codex@710bee73a89385aaf2afb41d885edf82473d941f): a tool whose registration declares
- * `supports_parallel_tool_calls` takes the lock shared, every other tool takes it exclusively. Tokio's
- * RwLock is fair (FIFO), so a parallel call requested after a waiting exclusive call waits behind it;
- * this gate keeps that order. `maxShared` is Cosmew's resource bound on concurrent shared holders.
+ * Bounded tool concurrency. Each request takes all its keys atomically and waits behind earlier
+ * conflicting requests. Barriers preserve the original exclusive mode and conflict with all calls.
  *
  * The gate only orders execution. Policy, approval and path checks stay in the injected ToolPort, so a
  * call that holds the gate still passes the whole permission pipeline.
  */
 export class ExecutionGate {
-  private shared = 0;
-  private exclusive = false;
-  private readonly queue: {exclusive: boolean; grant: () => void}[] = [];
+  private readonly active = new Set<Lock>();
+  private readonly queue: {lock: Lock; grant: (release: () => void) => void}[] = [];
   constructor(private readonly maxShared: number) {}
 
-  /** Resolves with a release function; rejects with CANCELLED if `signal` aborts while queued. */
-  acquire(exclusive: boolean, signal?: AbortSignal): Promise<() => void> {
+  /** Resolves with a release function; rejects with AbortError if cancelled before grant. */
+  acquire(mode: boolean | ExecutionLockMode, signal?: AbortSignal): Promise<() => void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
-        reject(new FutrynError('CANCELLED'));
+        reject(abortError());
         return;
       }
       const abort = () => {
         const at = this.queue.indexOf(waiter);
         if (at < 0) return;
         this.queue.splice(at, 1);
-        reject(new FutrynError('CANCELLED'));
+        reject(abortError());
         this.pump();
       };
       const waiter = {
-        exclusive,
-        grant: () => {
+        lock: normalizeLock(mode),
+        grant: (release: () => void) => {
           signal?.removeEventListener('abort', abort);
-          resolve(this.releaser(exclusive));
+          resolve(release);
         },
       };
       signal?.addEventListener('abort', abort, {once: true});
@@ -43,27 +72,31 @@ export class ExecutionGate {
     });
   }
 
-  private fits(exclusive: boolean): boolean {
-    return exclusive ? !this.exclusive && this.shared === 0 : !this.exclusive && this.shared < this.maxShared;
+  private fits(lock: Lock): boolean {
+    if (lock.kind === 'barrier') return this.active.size === 0;
+    if (this.active.size >= this.maxShared) return false;
+    for (const holder of this.active) if (conflicts(holder, lock)) return false;
+    return true;
   }
 
   private pump(): void {
-    while (this.queue.length && this.fits(this.queue[0]!.exclusive)) {
-      const next = this.queue.shift()!;
-      if (next.exclusive) this.exclusive = true;
-      else this.shared++;
-      next.grant();
+    const blocked: Lock[] = [];
+    for (let i = 0; i < this.queue.length;) {
+      if (this.active.size > 0 && this.active.size >= this.maxShared) return;
+      const {lock, grant} = this.queue[i]!;
+      if (!this.fits(lock) || blocked.some(earlier => conflicts(earlier, lock))) {
+        // No later waiter can pass a queued barrier.
+        if (lock.kind === 'barrier') return;
+        blocked.push(lock);
+        i++;
+        continue;
+      }
+      this.queue.splice(i, 1);
+      this.active.add(lock);
+      grant(() => {
+        if (this.active.delete(lock)) this.pump();
+      });
+      if (lock.kind === 'barrier') return;
     }
-  }
-
-  private releaser(exclusive: boolean): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      if (exclusive) this.exclusive = false;
-      else this.shared--;
-      this.pump();
-    };
   }
 }

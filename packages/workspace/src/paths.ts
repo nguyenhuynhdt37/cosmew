@@ -1,4 +1,4 @@
-import {closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync} from 'node:fs';
+import {closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats} from 'node:fs';
 import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 
@@ -205,11 +205,11 @@ export class WorkspaceRoot {
   }
 
   /**
-   * Read at most `maxBytes` of a resolved file. The final component is opened without following
-   * symlinks, and the path must still resolve to the same inode inside its working directory after
-   * opening, so a swap between the policy check and the read is detected.
+   * Lend a verified file descriptor for the duration of a synchronous read. The final component
+   * cannot be a symlink, and the path must still resolve to the opened inode inside its working
+   * directory.
    */
-  readBytes(file: ResolvedPath, maxBytes: number): {bytes: Uint8Array; size: number} {
+  openReadVerified<T>(file: ResolvedPath, fn: (fd: number, stat: Stats) => T): T {
     let fd: number;
     try {
       fd = openSync(file.absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -236,6 +236,15 @@ export class WorkspaceRoot {
       ) {
         throw new WorkspaceDenied('outside-workspace');
       }
+      return fn(fd, opened);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Read at most `maxBytes` of a resolved file. */
+  readBytes(file: ResolvedPath, maxBytes: number): {bytes: Uint8Array; size: number} {
+    return this.openReadVerified(file, (fd, opened) => {
       const length = Math.min(opened.size, maxBytes);
       const bytes = new Uint8Array(length);
       let offset = 0;
@@ -245,9 +254,7 @@ export class WorkspaceRoot {
         offset += read;
       }
       return {bytes: bytes.subarray(0, offset), size: opened.size};
-    } finally {
-      closeSync(fd);
-    }
+    });
   }
 }
 

@@ -1,8 +1,7 @@
 import {createSignal, onCleanup, onMount, type Accessor} from 'solid-js';
-import {FutrynError, type ModelEvent} from '@cosmew/contracts';
+import {FutrynError, ProviderBillingError, type ModelEvent} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {callClient} from '../../hooks/client-call';
-import {verificationMessage} from '../../../core/features/startup-gate/logic';
 import type {useTranscript} from '../transcript';
 
 /** Shell-owned turn lifecycle. Acceptance releases the editor; completion drains the durable inbox. */
@@ -11,19 +10,17 @@ export function useSubmission(options: {
   transcript: ReturnType<typeof useTranscript>;
   notice(text: string): void;
   open(route: string): void;
-  accepted(): void;
   event?(event: ModelEvent): void;
   settled?(): void;
 }) {
   const client = useClient();
   const [busy, setBusy] = createSignal(false);
-  const [checking, setChecking] = createSignal(false);
   let active: AbortController | undefined;
   let mounted = true;
   let closing = false;
   let sendNow = false;
   let scheduled = false;
-  let pending: Promise<void> = Promise.resolve();
+  let pending: Promise<{error: unknown} | void> = Promise.resolve();
   const cancel = () => {
     active?.abort();
     options.transcript.flush();
@@ -42,100 +39,76 @@ export function useSubmission(options: {
       await release();
       return false;
     }
+    const {activeAccount, selection} = client.status();
+    const signedIn = activeAccount && activeAccount.status !== 'logged-out';
+    if (!signedIn || !selection) {
+      options.notice(
+        signedIn ? 'Select a model to send. Your draft is still here.' : 'Sign in to send. Your draft is still here.',
+      );
+      options.open(signedIn ? 'models' : 'connect');
+      await release();
+      return false;
+    }
     const controller = new AbortController();
     active = controller;
-    setChecking(true);
-    const verify = client.verifyAccount(controller.signal);
-    pending = verify.then(
-      () => {},
-      () => {},
-    );
-    let accepted = false;
-    try {
-      let result: Awaited<typeof verify>;
-      try {
-        result = await verify;
-      } catch {
-        if (!mounted || controller.signal.aborted) return false;
-        options.notice(verificationMessage('network'));
-        options.open('accounts');
-        return false;
-      }
-      if (!mounted || closing || controller.signal.aborted) return false;
-      if (!result.ok) {
-        options.notice(
-          result.reason === 'billing'
-            ? verificationMessage(result.reason, client.status().activeAccount?.alias, result.providerHint)
-            : verificationMessage(result.reason),
-        );
-        options.open(result.reason === 'no-account' ? 'connect' : 'accounts');
-        return false;
-      }
-      setChecking(false);
-      setBusy(true);
-      options.accepted();
-      accepted = true;
-      controller.signal.addEventListener('abort', options.transcript.flush, {once: true});
-      pending = (async () => {
-        let prompt: string | undefined = text;
-        while (
-          prompt !== undefined &&
-          (prompt.trim() || client.imageAttachments().length) &&
-          !closing &&
-          !controller.signal.aborted
-        ) {
-          const display = [label ?? prompt, ...client.imageAttachments().map(image => image.label)]
-            .filter(Boolean)
-            .join('\n');
-          label = undefined;
-          options.transcript.begin(display, undefined, client.status().selection?.modelId);
-          try {
-            for await (const event of client.sendMessage(prompt, {signal: controller.signal})) {
-              if (!mounted) break;
-              options.transcript.applyEvent(event);
-              options.event?.(event);
-            }
-            if (mounted) options.transcript.finish({cancelled: controller.signal.aborted || sendNow});
-          } catch (error) {
-            if (mounted)
-              options.transcript.finish(
-                controller.signal.aborted || sendNow || (error instanceof FutrynError && error.code === 'CANCELLED')
-                  ? {cancelled: true}
-                  : {error: requestFailure(error)},
-              );
+    setBusy(true);
+    controller.signal.addEventListener('abort', options.transcript.flush, {once: true});
+    pending = (async () => {
+      let prompt: string | undefined = text;
+      while (
+        prompt !== undefined &&
+        (prompt.trim() || client.imageAttachments().length) &&
+        !closing &&
+        !controller.signal.aborted
+      ) {
+        const scheduledPrompt = label !== undefined;
+        const display = [label ?? prompt, ...client.imageAttachments().map(image => image.label)]
+          .filter(Boolean)
+          .join('\n');
+        label = undefined;
+        options.transcript.begin(display, undefined, client.status().selection?.modelId);
+        try {
+          for await (const event of client.sendMessage(prompt, {signal: controller.signal})) {
+            if (!mounted) break;
+            options.transcript.applyEvent(event);
+            options.event?.(event);
           }
-          prompt = closing || controller.signal.aborted ? undefined : await callClient(client, 'takeQueuedMessage');
-          if (
-            prompt !== undefined &&
-            (closing || controller.signal.aborted || (!prompt.trim() && !client.imageAttachments().length))
-          ) {
-            if (!closing) await callClient(client, 'releaseQueuedMessage');
-            prompt = undefined;
-          }
+          if (mounted) options.transcript.finish({cancelled: controller.signal.aborted || sendNow});
+        } catch (error) {
+          if (mounted)
+            options.transcript.finish(
+              controller.signal.aborted || sendNow || (error instanceof FutrynError && error.code === 'CANCELLED')
+                ? {cancelled: true}
+                : {error: requestFailure(error)},
+            );
+          if (scheduledPrompt) return {error};
+          break; // A turn rejected before admission can leave its inbox item pending.
         }
-      })()
-        .catch(error => {
-          if (mounted && !closing) options.notice(requestFailure(error));
-        })
-        .finally(() => {
-          active = undefined;
-          if (mounted) {
-            options.settled?.();
-            setBusy(false);
-          }
-          if (sendNow) {
-            sendNow = false;
-            if (mounted && !closing) void drain();
-          }
-        });
-      return true;
-    } finally {
-      if (!accepted) {
-        if (active === controller) active = undefined;
-        await release();
+        prompt = closing || controller.signal.aborted ? undefined : await callClient(client, 'takeQueuedMessage');
+        if (
+          prompt !== undefined &&
+          (closing || controller.signal.aborted || (!prompt.trim() && !client.imageAttachments().length))
+        ) {
+          if (!closing) await callClient(client, 'releaseQueuedMessage');
+          prompt = undefined;
+        }
       }
-      if (mounted) setChecking(false);
-    }
+    })()
+      .catch(error => {
+        if (mounted && !closing) options.notice(requestFailure(error));
+      })
+      .finally(() => {
+        active = undefined;
+        if (mounted) {
+          options.settled?.();
+          setBusy(false);
+        }
+        if (sendNow) {
+          sendNow = false;
+          if (mounted && !closing) void drain();
+        }
+      });
+    return true;
   };
   const drain = async () => {
     if (closing || active || !mounted || !options.ready()) return;
@@ -161,8 +134,9 @@ export function useSubmission(options: {
       try {
         const label = `[${job.kind} ${job.id} #${iteration}/${job.maxIterations}] ${job.prompt.replace(/\s+/g, ' ').slice(0, 64)}`;
         if (!(await submit(job.prompt, label))) throw new FutrynError(signal.aborted ? 'CANCELLED' : 'POLICY');
-        await pending;
+        const failure = await pending;
         signal.throwIfAborted();
+        if (failure) throw failure.error;
         return {
           text:
             client.activeSession()?.messages.findLast(message => message.role === 'assistant' && message.content)
@@ -194,7 +168,7 @@ export function useSubmission(options: {
       client.setScheduledTurnExecutor(undefined);
     }
   };
-  return {submit, cancel, busy, checking, drain, sendQueuedNow, shutdown, completion: () => pending};
+  return {submit, cancel, busy, drain, sendQueuedNow, shutdown, completion: () => pending};
 }
 
 const recovery: Partial<Record<FutrynError['code'], {cause: string; action: string}>> = {
@@ -208,6 +182,10 @@ const recovery: Partial<Record<FutrynError['code'], {cause: string; action: stri
   UNSUPPORTED: {cause: 'Model or setting is unsupported.', action: 'Check /model and /effort.'},
   INVALID_INPUT: {cause: 'The request was rejected as invalid.', action: 'Check /effort, /model or /doctor.'},
   CONTEXT_LIMIT: {cause: 'The model context window is full.', action: 'Use /compact before retrying.'},
+  OUTPUT_LIMIT: {
+    cause: 'The response reached the model output limit.',
+    action: 'The partial response was kept. Ask to continue from the last completed section.',
+  },
   BUDGET: {cause: 'The local cost limit blocked the turn.', action: 'Use /model to review model pricing.'},
   TIMEOUT: {cause: 'The provider request timed out.', action: 'Check the connection and retry.'},
 };
@@ -224,7 +202,15 @@ function requestFailure(error: unknown): string {
         ? 'Up then Enter retries the request.'
         : undefined;
   const toolAccess = code === 'INVALID_INPUT' ? 'Tool access was not changed.' : undefined;
-  return [cause, wait > 0 ? undefined : action, retry, toolAccess, `Request failed [${code}].`]
+  const hint = error instanceof ProviderBillingError ? error.providerHint : undefined;
+  return [
+    cause,
+    hint && `Provider says: ${hint}`,
+    wait > 0 ? undefined : action,
+    retry,
+    toolAccess,
+    `Request failed [${code}].`,
+  ]
     .filter(Boolean)
     .join('\n');
 }

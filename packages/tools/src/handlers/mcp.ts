@@ -32,36 +32,36 @@ export interface McpSearchMatch {
  * ToolDispatcher authorization.
  */
 export class McpToolSource {
-  private readonly handlers = new Map<string, {handler: ToolHandler; signature: string; schemaBytes: number}>();
+  private readonly handlers = new Map<
+    string,
+    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean}
+  >();
   private readonly activatedBySession = new Map<string, Set<string>>();
+  private lastVersion: string | undefined;
+  private cachedAvailable: {handler: ToolHandler; schemaBytes: number}[] = [];
+  private cachedDeferred = false;
+  private cachedSummary: {totalTools: number; servers: {name: string; tools: number}[]} = {
+    totalTools: 0,
+    servers: [],
+  };
   constructor(private readonly options: ToolDispatcherOptions) {}
 
   resolve(name: string): ToolHandler | undefined {
-    return this.sync().find(handler => handler.descriptor.name === name);
+    this.sync();
+    return this.handlers.get(name)?.handler;
   }
 
   isDeferred(): boolean {
-    const active = this.availableHandlers();
-    if (active.length > MCP_DEFER_TOOL_THRESHOLD) return true;
-    let totalBytes = 0;
-    for (const item of active) {
-      totalBytes += item.schemaBytes;
-      if (totalBytes > MCP_DEFER_SCHEMA_BYTES) return true;
-    }
-    return false;
+    this.sync();
+    return this.cachedDeferred;
   }
 
   serverSummary(): {totalTools: number; servers: {name: string; tools: number}[]} {
-    const counts = new Map<string, number>();
-    const active = this.availableHandlers();
-    for (const item of active) {
-      const server = parseQualifiedServer(item.handler.descriptor.name);
-      if (server) counts.set(server, (counts.get(server) ?? 0) + 1);
-    }
-    const servers = [...counts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, tools]) => ({name, tools}));
-    return {totalTools: active.length, servers};
+    this.sync();
+    return {
+      totalTools: this.cachedSummary.totalTools,
+      servers: this.cachedSummary.servers.map(server => ({...server})),
+    };
   }
 
   activate(names: readonly string[]): McpSearchMatch[] {
@@ -138,8 +138,9 @@ export class McpToolSource {
   }
 
   descriptors(): ToolDescriptor[] {
-    const active = this.availableHandlers();
-    if (!this.isDeferred()) return active.map(item => structuredClone(item.handler.descriptor));
+    this.sync();
+    const active = this.cachedAvailable;
+    if (!this.cachedDeferred) return active.map(item => structuredClone(item.handler.descriptor));
     const activated = this.activatedBySession.get(this.sessionKey());
     if (!activated || activated.size === 0) return [];
     const liveNames = new Set(active.map(item => item.handler.descriptor.name));
@@ -170,39 +171,67 @@ export class McpToolSource {
     return set;
   }
 
-  private availableHandlers(): {handler: ToolHandler; schemaBytes: number}[] {
-    this.sync();
-    const out: {handler: ToolHandler; schemaBytes: number}[] = [];
-    for (const entry of this.handlers.values()) {
-      if (entry.handler.available()) out.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
+  private isLive(name: string): boolean {
+    if (this.options.mcp?.toolsVersion) {
+      this.sync();
+      return this.handlers.has(name);
     }
-    return out;
+    return (this.options.mcp?.tools() ?? []).some(tool => tool.name === name);
   }
 
-  private sync(): ToolHandler[] {
+  private availableHandlers(): {handler: ToolHandler; schemaBytes: number}[] {
+    this.sync();
+    return this.cachedAvailable;
+  }
+
+  private sync(): void {
+    const version = this.options.mcp?.toolsVersion?.();
+    if (version !== undefined && this.lastVersion === version) return;
+
     const specs = this.options.mcp?.tools() ?? [];
     const live = new Set<string>();
-    const handlers: ToolHandler[] = [];
     for (const spec of specs) {
       if (!MCP_TOOL_NAME.test(spec.name) || spec.name.length > 100) continue;
       live.add(spec.name);
       let signature: string;
       let schemaBytes = 0;
       try {
-        signature = JSON.stringify([spec.description, spec.inputSchema, spec.readOnlyHint === true, spec.identity]);
-        schemaBytes = Buffer.byteLength(JSON.stringify(spec.inputSchema)) + Buffer.byteLength(spec.description ?? '');
+        const schemaJson = JSON.stringify(spec.inputSchema);
+        signature = JSON.stringify([spec.description, schemaJson, spec.readOnlyHint === true, spec.identity]);
+        schemaBytes = Buffer.byteLength(schemaJson) + Buffer.byteLength(spec.description ?? '');
       } catch {
         signature = 'invalid-schema';
       }
       let entry = this.handlers.get(spec.name);
       if (!entry || entry.signature !== signature) {
-        entry = {handler: mcpHandler(this.options, spec), signature, schemaBytes};
+        const built = mcpHandler(this.options, spec, () => this.isLive(spec.name));
+        entry = {handler: built.handler, valid: built.valid, signature, schemaBytes};
         this.handlers.set(spec.name, entry);
       }
-      handlers.push(entry.handler);
     }
     for (const name of this.handlers.keys()) if (!live.has(name)) this.handlers.delete(name);
-    return handlers;
+
+    const available: {handler: ToolHandler; schemaBytes: number}[] = [];
+    const counts = new Map<string, number>();
+    let totalBytes = 0;
+    let deferred = false;
+    for (const entry of this.handlers.values()) {
+      if (!entry.valid) continue;
+      available.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
+      totalBytes += entry.schemaBytes;
+      if (!deferred && (available.length > MCP_DEFER_TOOL_THRESHOLD || totalBytes > MCP_DEFER_SCHEMA_BYTES)) {
+        deferred = true;
+      }
+      const server = parseQualifiedServer(entry.handler.descriptor.name);
+      if (server) counts.set(server, (counts.get(server) ?? 0) + 1);
+    }
+    const servers = [...counts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, tools]) => ({name, tools}));
+    this.cachedAvailable = available;
+    this.cachedDeferred = deferred;
+    this.cachedSummary = {totalTools: available.length, servers};
+    this.lastVersion = version;
   }
 }
 
@@ -241,7 +270,8 @@ function mcpHandler(
     readOnlyHint?: boolean;
     identity?: string;
   },
-): ToolHandler {
+  isLive: () => boolean,
+): {handler: ToolHandler; valid: boolean} {
   const compiled = compileMcpSchema(spec.inputSchema);
   const validate = compiled?.validate;
   const rawDescription = compiled
@@ -260,9 +290,9 @@ function mcpHandler(
       ? structuredClone(compiled.schema)
       : {type: 'object', properties: {}, additionalProperties: false},
   };
-  return {
+  const handler: ToolHandler = {
     descriptor,
-    available: () => !!validate && (options.mcp?.tools() ?? []).some(tool => tool.name === spec.name),
+    available: () => !!validate && isLive(),
     unavailable: validate
       ? undefined
       : {
@@ -333,6 +363,7 @@ function mcpHandler(
       };
     },
   };
+  return {handler, valid: !!validate};
 }
 
 /** Review model arguments with credential fields masked and registered secrets redacted before encoding. */

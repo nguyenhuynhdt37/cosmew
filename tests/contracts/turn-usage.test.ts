@@ -43,12 +43,15 @@ async function roundTrip(usages: Usage[]) {
       store,
       undefined,
       tools,
+      undefined,
+      undefined,
+      {contextLimit: () => 100_000},
     );
-    for await (const event of conversation.send('Read the note')) {
+    for await (const event of conversation.send('Read the note', undefined, 10_000)) {
       if (event.type === 'toolResult') expect(event.result.status).toBe('ok');
     }
     expect(round).toBe(usages.length);
-    return store.get(conversation.id)!.turns![0]!.usage!;
+    return store.get(conversation.id)!.turns![0]!;
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});
@@ -56,7 +59,7 @@ async function roundTrip(usages: Usage[]) {
 }
 
 test('multi-request turn adds every usage counter once despite repeated usage and completed snapshots', async () => {
-  const usage = await roundTrip([
+  const {usage, responseContext} = await roundTrip([
     {
       inputTokens: 100,
       outputTokens: 10,
@@ -77,6 +80,7 @@ test('multi-request turn adds every usage counter once despite repeated usage an
       premiumRequests: 2,
     },
   ]);
+  expect(responseContext).toMatchObject({usedTokens: 220, modelLimitTokens: 100_000});
   expect(usage).toMatchObject({
     inputTokens: 300,
     outputTokens: 30,
@@ -86,14 +90,15 @@ test('multi-request turn adds every usage counter once despite repeated usage an
     premiumRequests: 3,
     costEstimated: true,
   });
-  expect(usage.costUSD).toBeCloseTo(0.3);
+  expect(usage!.costUSD).toBeCloseTo(0.3);
 });
 
 test('unreported request counters remain unknown in totals rather than becoming zero or latest-round values', async () => {
-  const usage = await roundTrip([
+  const {usage, responseContext} = await roundTrip([
     {inputTokens: null, outputTokens: 10, costUSD: null},
     {inputTokens: 200, outputTokens: 20, costUSD: 0.2, cacheReadTokens: 80, cacheWriteTokens: 6, reasoningTokens: 4},
   ]);
+  expect(responseContext).toMatchObject({usedTokens: 220, modelLimitTokens: 100_000});
   expect(usage).toMatchObject({
     inputTokens: null,
     outputTokens: 30,

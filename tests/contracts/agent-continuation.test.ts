@@ -2,12 +2,13 @@
  * ADR 0030: Codex-style continuation semantics of the Futryn Conversation loop, driven by a
  * deterministic in-process model so each stop condition can be forced exactly. Fixture evidence only.
  */
-import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {afterEach, expect, spyOn, test} from 'bun:test';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
   FutrynError,
+  providerSchema,
   type ModelEvent,
   type ModelPort,
   type ModelRequest,
@@ -18,6 +19,7 @@ import {
 } from '@cosmew/contracts';
 import {Conversation, SAFETY_LIMITS} from '@cosmew/core';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {runExec} from '../../apps/cli/src/exec';
 import {memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];
@@ -44,7 +46,15 @@ const callRead = (id: string, path = 'a.txt', u = usage(10, 5)): ModelEvent[] =>
 
 function harness(
   step: Step,
-  options: {budget?: TurnBudget; contextLimit?: number; outputLimit?: number; modelCompaction?: boolean} = {},
+  options: {
+    budget?: TurnBudget;
+    contextLimit?: number;
+    outputLimit?: number;
+    modelCompaction?: boolean;
+    toolContent?: string;
+    tools?: ToolPort;
+    streamMaxRetries?: number;
+  } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'hannes-continuation-'));
   const app = startup(home, {vault: memoryVault()});
@@ -85,7 +95,7 @@ function harness(
         callId: call.id,
         name: call.name,
         status: 'ok',
-        content: `content of ${(call.input as {path: string}).path}`,
+        content: options.toolContent ?? `content of ${(call.input as {path: string}).path}`,
       };
     },
   };
@@ -94,7 +104,7 @@ function harness(
     model,
     app.conversations,
     undefined,
-    tools,
+    options.tools ?? tools,
     undefined,
     undefined,
     {
@@ -102,6 +112,7 @@ function harness(
       contextLimit: () => options.contextLimit ?? null,
       outputLimit: () => options.outputLimit ?? null,
       modelCompaction: options.modelCompaction,
+      streamMaxRetries: () => options.streamMaxRetries,
       sleep: async ms => {
         sleeps.push(ms);
       },
@@ -120,7 +131,8 @@ function harness(
           .get(conversation.id) as {data: string}
       ).data,
     );
-  return {send, requests, invoked, sleeps, receipt, conversation};
+  const task = () => app.conversations.recover(conversation.id).task!;
+  return {send, requests, invoked, sleeps, receipt, conversation, task};
 }
 
 test('no default ceiling: 50 rounds and 50 calls run until the model ends with text', async () => {
@@ -174,6 +186,406 @@ test('cancellation while waiting to retry ends the turn as cancelled', async () 
   });
   await expect(h.send('go', controller.signal)).rejects.toMatchObject({code: 'CANCELLED'});
   expect(h.receipt()).toMatchObject({outcome: 'cancelled', stopReason: 'cancelled'});
+});
+
+test('output limit continuation preserves partial text and completed tool results', async () => {
+  const u = usage(10, 5);
+  const h = harness((_, attempt) =>
+    attempt === 0
+      ? [
+          {type: 'textDelta', text: 'first part'},
+          {type: 'toolCallComplete', call: {id: 'once', name: 'read', input: {path: 'a.txt'}}},
+          {type: 'completed', finishReason: 'length', usage: u},
+        ]
+      : answer('remaining part'),
+  );
+  const events = await h.send();
+  expect(h.invoked.map(call => call.id)).toEqual(['once']);
+  expect(h.requests[1]!.messages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({role: 'assistant', content: 'first part'}),
+      expect.objectContaining({role: 'tool', toolCallId: 'once', content: 'content of a.txt'}),
+    ]),
+  );
+  expect(events.filter(event => event.type === 'textDelta').map(event => event.text)).toEqual([
+    'first part',
+    'remaining part',
+  ]);
+  expect(
+    h.conversation
+      .history()
+      .filter(message => message.role === 'assistant' && message.content)
+      .map(message => message.content),
+  ).toEqual(['first part', 'remaining part']);
+});
+
+test('output limit recovery stops with OUTPUT_LIMIT after two continuations', async () => {
+  const h = harness((_, attempt) => [
+    {type: 'textDelta', text: `part ${attempt}`},
+    {type: 'completed', finishReason: 'length', usage: usage(10, 5)},
+  ]);
+  await expect(h.send()).rejects.toMatchObject({code: 'OUTPUT_LIMIT'});
+  expect(h.requests).toHaveLength(3);
+  expect(h.receipt()).toMatchObject({outcome: 'failed', errorCode: 'OUTPUT_LIMIT'});
+  expect(
+    h.conversation
+      .history()
+      .filter(message => message.role === 'assistant')
+      .map(message => message.content),
+  ).toEqual(['part 0', 'part 1', 'part 2']);
+});
+
+async function headlessFixture(
+  replies: readonly {text: string; finishReason?: 'length' | 'stop' | 'tool_calls' | 'disconnect'}[],
+) {
+  const root = mkdtempSync(join(tmpdir(), 'cosmew-headless-continuation-'));
+  const requests: unknown[] = [];
+  const app = startup(join(root, 'state'), {
+    vault: memoryVault(),
+    fetch: (async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === 'GET') return Response.json({data: [{id: 'fixture-model'}]});
+      const body = (await request.json()) as {stream?: boolean; messages: unknown};
+      const base = {id: 'fixture', created: 123, model: 'fixture-model'};
+      if (!body.stream)
+        return Response.json({
+          ...base,
+          object: 'chat.completion',
+          choices: [{index: 0, message: {role: 'assistant', content: 'ok'}, finish_reason: 'stop'}],
+        });
+      const reply = replies[requests.length];
+      requests.push(body.messages);
+      if (!reply) return Response.json({error: {message: 'Unexpected extra request'}}, {status: 400});
+      const delta = {
+        role: 'assistant',
+        content: reply.text,
+        ...(reply.finishReason === 'tool_calls'
+          ? {
+              tool_calls: [
+                {index: 0, id: 'read-once', type: 'function', function: {name: 'read', arguments: '{"path":"."}'}},
+              ],
+            }
+          : {}),
+      };
+      const packets = [
+        {...base, choices: [{index: 0, delta, finish_reason: null}]},
+        {
+          ...base,
+          choices: [{index: 0, delta: {}, finish_reason: reply.finishReason ?? 'stop'}],
+          usage: {prompt_tokens: 10, completion_tokens: 5, total_tokens: 15},
+        },
+      ];
+      const headers = {'content-type': 'text/event-stream'};
+      const encode = (packet: (typeof packets)[number]) => `data: ${JSON.stringify(packet)}\n\n`;
+      if (reply.finishReason === 'disconnect') {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(encode(packets[0]!)));
+          },
+          pull(controller) {
+            controller.error(new Error('socket terminated'));
+          },
+        });
+        return new Response(stream, {headers});
+      }
+      return new Response(packets.map(encode).join('') + 'data: [DONE]\n\n', {headers});
+    }) as typeof fetch,
+  });
+  cleanup.push(() => {
+    app.db.close();
+    rmSync(root, {recursive: true, force: true});
+  });
+  app.registry.add(
+    providerSchema.parse({
+      id: 'fixture',
+      name: 'Fixture',
+      protocol: 'chat',
+      baseURL: 'https://fixture.invalid/v1',
+      auth: 'none',
+      catalog: 'openai',
+      metadataVersion: 1,
+    }),
+  );
+  await app.accounts.add('fixture', 'fixture', {kind: 'none'});
+  const client = app.createFutrynClient(root);
+  await client.discoverModels();
+  client.selectModel('fixture-model');
+  return {app, root, requests};
+}
+
+const answerSchema = '{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"]}';
+
+function captureStdout() {
+  let text = '';
+  const output = spyOn(process.stdout, 'write').mockImplementation(chunk => {
+    text += String(chunk);
+    return true;
+  });
+  return {text: () => text, restore: () => output.mockRestore()};
+}
+
+test.each([undefined, answerSchema])(
+  'headless exec joins output-limit text in stdout and -o (schema: %p)',
+  async jsonSchema => {
+    const {app, root, requests} = await headlessFixture([{text: '{"answer":', finishReason: 'length'}, {text: '42}'}]);
+    const stdout = captureStdout();
+    try {
+      const outputLastMessage = join(root, 'answer.json');
+      expect(
+        await runExec(app, {workspace: root, prompt: 'Give the answer', json: false, jsonSchema, outputLastMessage}),
+      ).toBe(0);
+      expect(stdout.text()).toBe('{"answer":42}\n');
+      expect(readFileSync(outputLastMessage, 'utf8')).toBe(stdout.text());
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toContainEqual(expect.objectContaining({role: 'assistant', content: '{"answer":'}));
+    } finally {
+      stdout.restore();
+    }
+  },
+);
+
+test('headless JSON repair starts with a fresh answer buffer', async () => {
+  const {app, root, requests} = await headlessFixture([{text: '{"answer":"wrong"}'}, {text: '{"answer":42}'}]);
+  const stdout = captureStdout();
+  try {
+    expect(
+      await runExec(app, {workspace: root, prompt: 'Give the answer', json: false, jsonSchema: answerSchema}),
+    ).toBe(0);
+    expect(stdout.text()).toBe('{"answer":42}\n');
+    expect(requests).toHaveLength(2);
+  } finally {
+    stdout.restore();
+  }
+});
+
+test('headless exec omits tool commentary and discards only provisional text on retry', async () => {
+  const {app, root, requests} = await headlessFixture([
+    {text: 'Inspecting the project.', finishReason: 'tool_calls'},
+    {text: '{"answer":', finishReason: 'length'},
+    {text: 'broken', finishReason: 'disconnect'},
+    {text: '42}'},
+  ]);
+  const stdout = captureStdout();
+  try {
+    expect(await runExec(app, {workspace: root, prompt: 'Give the answer', json: false})).toBe(0);
+    expect(stdout.text()).toBe('{"answer":42}\n');
+    expect(requests).toHaveLength(4);
+    expect(requests[1]).toContainEqual(expect.objectContaining({role: 'tool'}));
+    expect(requests[3]).not.toContainEqual(expect.objectContaining({role: 'assistant', content: 'broken'}));
+  } finally {
+    stdout.restore();
+  }
+});
+
+test('headless exec retains both text-only responses during artifact correction', async () => {
+  const {app, root, requests} = await headlessFixture([
+    {text: 'I attempted the work. '},
+    {text: 'The requested file was not created.'},
+  ]);
+  const stdout = captureStdout();
+  try {
+    expect(await runExec(app, {workspace: root, prompt: 'Create old.html', json: false})).toBe(0);
+    expect(stdout.text()).toBe('I attempted the work. The requested file was not created.\n');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toContainEqual(
+      expect.objectContaining({
+        role: 'user',
+        content: expect.stringContaining('Artifact progress correction'),
+      }),
+    );
+  } finally {
+    stdout.restore();
+  }
+});
+
+test.each(['eof', 'empty stop'] as const)('a recoverable %s retries inside the current turn', async failure => {
+  const h = harness(
+    (_, attempt) => {
+      if (attempt > 0) return answer('recovered');
+      return failure === 'eof'
+        ? [{type: 'toolCallComplete', call: {id: 'once', name: 'read', input: {path: 'a.txt'}}}]
+        : [{type: 'completed', finishReason: 'stop', usage: usage(10, 5)}];
+    },
+    {streamMaxRetries: 1},
+  );
+  const events = await h.send();
+  expect(h.requests).toHaveLength(2);
+  expect(h.invoked).toHaveLength(failure === 'eof' ? 1 : 0);
+  if (failure === 'eof')
+    expect(h.requests[1]!.messages).toContainEqual(expect.objectContaining({role: 'tool', toolCallId: 'once'}));
+  expect(events).toContainEqual(expect.objectContaining({type: 'responseDiscarded', reason: 'retry', attempt: 1}));
+});
+
+test.each([false, true])('provider context overflow compacts before retry (second rejection: %s)', async twice => {
+  const h = harness(
+    (request, index) => {
+      if (index === 0) return answer('earlier investigation '.repeat(500));
+      if (index === 1 || (twice && index === 3)) return new FutrynError('CONTEXT_LIMIT');
+      if (request.messages.at(-1)?.content.startsWith('CONTEXT CHECKPOINT.')) return answer('earlier evidence');
+      return answer('continued from checkpoint');
+    },
+    {contextLimit: 30_000},
+  );
+  await h.send('Find the source');
+  if (twice) await expect(h.send('Continue finding the source')).rejects.toMatchObject({code: 'CONTEXT_LIMIT'});
+  else {
+    const events = await h.send('Continue finding the source');
+    expect(events).toContainEqual(expect.objectContaining({type: 'context.compacted', strategy: 'model'}));
+    expect(events.at(-1)?.type).toBe('completed');
+  }
+  expect(h.requests).toHaveLength(4);
+  expect(h.requests[2]!.tools).toEqual([]);
+  expect(JSON.stringify(h.requests[3]!.messages).length).toBeLessThan(JSON.stringify(h.requests[1]!.messages).length);
+});
+
+test('provider context rejection after visible output does not restart the response', async () => {
+  const h = harness(() => [
+    {type: 'textDelta', text: 'partial'},
+    new FutrynError('CONTEXT_LIMIT') as unknown as ModelEvent,
+  ]);
+  await expect(h.send()).rejects.toMatchObject({code: 'CONTEXT_LIMIT'});
+  expect(h.requests).toHaveLength(1);
+});
+
+test('forced overflow truncation keeps the reduced prefix on subsequent tool rounds', async () => {
+  const original = 'first large result: ' + 'e'.repeat(21_580);
+  const h = harness(
+    (request, attempt) => {
+      if (attempt === 0) return callRead('large');
+      if (request.messages.some(m => m.toolCallId === 'large' && m.content === original))
+        return new FutrynError('CONTEXT_LIMIT');
+      if (attempt === 2) return callRead('follow-up', 'b.txt');
+      return answer('done');
+    },
+    {contextLimit: 30_000, modelCompaction: false, toolContent: original},
+  );
+  const events = await h.send();
+  expect(h.requests).toHaveLength(4);
+  const rejected = h.requests[1]!.messages;
+  const reduced = h.requests[2]!.messages;
+  const followUp = h.requests[3]!.messages;
+  expect(original).toHaveLength(21_600);
+  expect(rejected.find(m => m.toolCallId === 'large')?.content).toBe(original);
+  expect(reduced.find(m => m.toolCallId === 'large')?.content).toContain('context truncation');
+  expect(followUp.slice(0, reduced.length)).toEqual(reduced);
+  expect(followUp.find(m => m.toolCallId === 'follow-up')?.content).toBe(original);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'toolResult',
+      result: expect.objectContaining({callId: 'large', content: original}),
+    }),
+  );
+  expect(h.conversation.history().find(m => m.toolCallId === 'large')?.content).toBe(original);
+});
+
+test('steering away from an artifact keeps pending command collection', async () => {
+  const steering = 'Cancel that request. Do not create or modify anything. Only explain the design.';
+  const sessionId = crypto.randomUUID();
+  const h = harness(
+    (_, attempt) =>
+      attempt === 0
+        ? [
+            {type: 'toolCallComplete', call: {id: 'partial', name: 'write', input: {path: 'old.html'}}},
+            {type: 'toolCallComplete', call: {id: 'check', name: 'exec_command', input: {cmd: 'check design'}}},
+            {type: 'completed', finishReason: 'tool_calls', usage: usage(10, 5)},
+          ]
+        : answer('The design separates layout from content.'),
+    {
+      tools: {
+        descriptors: () => [
+          {
+            name: 'exec_command',
+            description: 'start a check',
+            capability: 'process.execute',
+            inputSchema: {type: 'object'},
+          },
+          {name: 'write', description: 'write a file', capability: 'fs.write', inputSchema: {type: 'object'}},
+        ],
+        invoke: async call => ({
+          callId: call.id,
+          name: call.name,
+          status: 'ok',
+          ...(call.name === 'write'
+            ? {content: JSON.stringify({changes: [{path: 'old.html', action: 'create'}]})}
+            : {sessionId, content: 'Running'}),
+        }),
+      },
+    },
+  );
+  for await (const event of h.conversation.send('Create old.html')) {
+    if (event.type === 'toolResult' && event.result.name === 'exec_command')
+      expect(h.conversation.steer(steering).accepted).toBe(true);
+  }
+  expect(h.requests).toHaveLength(2);
+  expect(h.requests[1]!.messages).toContainEqual(expect.objectContaining({role: 'user', content: steering}));
+  expect(h.task()).toMatchObject({
+    objective: steering,
+    latestRequest: steering,
+    artifactTargets: [],
+    state: 'unfinished',
+    verifiedActions: expect.arrayContaining([
+      expect.objectContaining({callId: 'partial', status: 'changed:old.html'}),
+      expect.objectContaining({callId: 'check', status: 'running:' + sessionId}),
+    ]),
+    pending: [
+      expect.stringContaining('Resolve command check '),
+      expect.stringContaining('Collect command session ' + sessionId),
+    ],
+  });
+});
+
+test.each([
+  ['Actually, just explain the design of old.html.', []],
+  ['Cancel that request to create old.html.', []],
+  ['Cancel that request. Write new.html instead.', ['new.html']],
+  ['Create new.html instead of old.html.', ['new.html']],
+  ['Also create new.html.', ['old.html', 'new.html']],
+  ['Do not modify the layout. Use blue buttons.', ['old.html']],
+] as const)('steering %p updates only superseded artifact obligations', async (steering, wanted) => {
+  const h = harness(() => answer('Here is the result.'), {
+    tools: {
+      descriptors: () => [
+        {name: 'write', description: 'write a file', capability: 'fs.write', inputSchema: {type: 'object'}},
+      ],
+      invoke: async () => {
+        throw new Error('No write was requested by the fixture model');
+      },
+    },
+  });
+  for await (const event of h.conversation.send('Create old.html')) {
+    if (event.type === 'textDelta' && h.requests.length === 2)
+      expect(h.conversation.steer(steering).accepted).toBe(true);
+  }
+  const lastRequest = h.requests.at(-1)!;
+  const correction = lastRequest.messages.find(m => m.content.includes('Artifact progress correction'));
+  expect(h.task().artifactTargets).toEqual([...wanted]);
+  if (wanted.length) expect(correction?.content).toContain(JSON.stringify(wanted));
+  else expect(correction).toBeUndefined();
+});
+
+const pause = (text?: string): ModelEvent[] => [
+  ...(text === undefined ? [] : [{type: 'textDelta' as const, text}]),
+  {type: 'completed', finishReason: 'pause_turn', endTurn: false, usage: usage(10, 5)},
+];
+
+test('the third consecutive empty pause fails with PROTOCOL', async () => {
+  const h = harness((_, attempt) => (attempt < 3 ? pause(attempt === 1 ? '  ' : undefined) : answer('too late')));
+  await expect(h.send()).rejects.toMatchObject({code: 'PROTOCOL'});
+  expect(h.requests).toHaveLength(3);
+  expect(h.receipt()).toMatchObject({outcome: 'failed', errorCode: 'PROTOCOL'});
+});
+
+test('a productive pause resets the empty pause count', async () => {
+  const h = harness((_, attempt) => (attempt < 5 ? pause(attempt === 2 ? 'continued' : undefined) : answer('done')));
+  await h.send();
+  expect(h.requests).toHaveLength(6);
+  expect(h.requests[5]!.messages).toContainEqual(expect.objectContaining({role: 'assistant', content: 'continued'}));
+});
+
+test('provider context rejection does not resend an irreducible first request', async () => {
+  const h = harness(() => new FutrynError('CONTEXT_LIMIT'));
+  await expect(h.send()).rejects.toMatchObject({code: 'CONTEXT_LIMIT'});
+  expect(h.requests).toHaveLength(1);
 });
 
 for (const [budget, reason, rounds] of [
@@ -234,6 +646,17 @@ test('measured provider usage counts toward the window even when the local estim
   await h.send();
   expect(h.invoked).toHaveLength(1);
   expect(h.receipt().stopReason).toBe('context_window');
+});
+
+test('a smaller request after tool truncation does not inherit measured context from the larger request', async () => {
+  const h = harness((_, index) => (index === 0 ? callRead('large', 'a.txt', usage(8100, 0)) : answer('done')), {
+    contextLimit: 4096 + 8000,
+    modelCompaction: false,
+    toolContent: 'observation '.repeat(1600),
+  });
+  await h.send();
+  expect(h.requests).toHaveLength(2);
+  expect(h.requests[1]!.messages.find(message => message.role === 'tool')?.content).toContain('context truncation');
 });
 
 test('like Codex no output cap is sent unless asked for, and an asked cap is clamped to the model limit', async () => {

@@ -28,13 +28,13 @@
 
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Settings
-   Status   Config   Usage   Stats
+ Settings
+ Status Config [Usage] Stats
+ Session usage
+ No usage yet in this session.
 
-  No usage yet in this session.
-  Provider quota
-  Sample API / Personal · Quota not reported
-  Tab/Shift+Tab pages · Esc to close · d details
-  ↑/↓ scroll · r refresh quota
+ Provider quota
+ Sample API / Personal · Quota not reported
+ Tab/Shift+Tab pages · Esc to close
+ d details · r refresh quota

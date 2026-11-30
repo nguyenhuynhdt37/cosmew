@@ -2,8 +2,8 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {type CommandRuntime, type CommandOutcome} from '@cosmew/contracts';
-import {SessionGrants, evaluateExec} from '@cosmew/security';
+import {type CommandRuntime, type CommandOutcome, type PermissionPromptRequest} from '@cosmew/contracts';
+import {MAX_COMMAND_CHARS, Redactor, SessionGrants, evaluateExec, terminalText} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {
   ToolDispatcher,
@@ -14,7 +14,10 @@ import {
   plainTerminalText,
   commandGrantTarget,
   DEFAULT_SANDBOX_CONFIG,
+  EXEC_LIMITS,
 } from '@cosmew/tools';
+import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 import {runProcess} from '../../packages/tools/src/exec/process';
 import {waitFor, observe, live, current, dispose, type Observation} from '../process-fixtures/observe';
 const cleanup: (() => void)[] = [];
@@ -102,6 +105,7 @@ test('platforms without a native sandbox are closed, without an unsafe fallback'
       ...(commands.capabilities?.().unsandboxed ? ['write_stdin'] : []),
       'apply_patch',
       'edit',
+      'multiedit',
       'write',
       'web_fetch',
     ]);
@@ -150,7 +154,7 @@ test('strict arguments and canonical cwd policy reject unsupported modes and wor
   const f = fixture();
   const c = mock(f, async () => 'once');
   symlinkSync(f.dir, join(f.root, 'escape'));
-  // yield_time_ms is clamped like Codex (250-30000 ms), so it is no longer an invalid argument.
+  // yield_time_ms is clamped (250-120000 ms), so it is no longer an invalid argument.
   for (const input of [
     {cmd: 'x', tty: true},
     {cmd: 'x', sandbox_permissions: 'require_escalated'},
@@ -162,7 +166,7 @@ test('strict arguments and canonical cwd policy reject unsupported modes and wor
     {cmd: 'x', session_id: 'fake'},
     {cmd: 'x', timeout_ms: 1},
     {cmd: 'x', max_output_tokens: 999999},
-    {cmd: 'a'.repeat(1025)},
+    {cmd: 'a'.repeat(MAX_COMMAND_CHARS + 1)},
     {cmd: 'x\0y'},
   ])
     expect((await invoke(c.dispatcher, input)).status).not.toBe('ok');
@@ -240,6 +244,56 @@ test('cwd swapped during approval is denied again before execution', async () =>
   expect(await invoke(c.dispatcher, {cmd: 'pwd', workdir: 'sub'})).toMatchObject({status: 'denied', code: 'DENIED'});
   expect(c.calls()).toBe(0);
 });
+
+test.skipIf(process.platform === 'win32')(
+  'only the owner can poll and stop a shell after its cwd is removed',
+  async () => {
+    const f = fixture();
+    const cwd = join(f.root, 'temporary');
+    mkdirSync(cwd);
+    const runtime = new NativeCommandRuntime({workspaceRoot: f.root});
+    let owner = 'launching-conversation';
+    let approvals = 0;
+    const dispatcher = new ToolDispatcher({
+      workspace: f.workspace,
+      commands: runtime,
+      grants: new SessionGrants(),
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
+      sessionId: () => owner,
+      approve: async () => {
+        approvals++;
+        return 'once';
+      },
+      redact: text => text,
+    });
+    try {
+      const launched = await invoke(dispatcher, {cmd: 'exec /bin/sleep 20', workdir: cwd, yield_time_ms: 250});
+      const sessionId = launched.sessionId!;
+      expect(sessionId).toBeDefined();
+      const stdin = (input: Record<string, unknown>) =>
+        dispatcher.invoke({
+          id: crypto.randomUUID(),
+          name: 'write_stdin',
+          input: {session_id: sessionId, yield_time_ms: 250, ...input},
+        });
+      rmSync(cwd, {recursive: true});
+      expect(await stdin({chars: ''})).toMatchObject({status: 'ok', sessionId});
+      expect((await stdin({chars: 'new input\n'})).code).toBe('NOT_FOUND');
+      owner = 'foreign-conversation';
+      expect((await stdin({})).code).toBe('SESSION_NOT_FOUND');
+      expect((await stdin({signal: 'SIGTERM'})).code).toBe('SESSION_NOT_FOUND');
+      owner = 'launching-conversation';
+      expect((await stdin({session_id: crypto.randomUUID()})).code).toBe('SESSION_NOT_FOUND');
+      const stopped = await stdin({signal: 'SIGTERM'});
+      expect(stopped.status).toBe('ok');
+      expect(stopped.sessionId).toBeUndefined();
+      expect(stopped.content).toContain('signal SIGTERM');
+      expect(approvals).toBe(1);
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
 
 test('bounded capture keeps head/tail, rejects invalid bounds, and removes terminal controls', () => {
   const buffer = new HeadTailBuffer(10);
@@ -452,12 +506,154 @@ test('a credential split by escape or control sequences is still redacted after 
   );
 });
 
-test('oversized exec_command cmd reports the exact 1024-character limit instead of generic parameter text', async () => {
+test('oversized exec_command cmd reports the exact command limit instead of generic parameter text', async () => {
   const f = fixture();
   const c = mock(f, async () => 'once');
-  const res = await invoke(c.dispatcher, {cmd: 'echo ' + 'x'.repeat(1025)});
+  const res = await invoke(c.dispatcher, {cmd: 'echo ' + 'x'.repeat(MAX_COMMAND_CHARS + 1 - 'echo '.length)});
   expect(res.status).toBe('error');
   expect(res.code).toBe('INVALID_INPUT');
-  expect(res.content).toContain('1024');
+  expect(res.content).toContain(String(MAX_COMMAND_CHARS));
   expect(c.calls()).toBe(0);
+});
+
+test.skipIf(process.platform === 'win32')('exec_command runs a 32 KiB command through the native runtime', async () => {
+  const f = fixture();
+  const runtime = new NativeCommandRuntime({workspaceRoot: f.root, stateDirectory: f.state});
+  const dispatcher = new ToolDispatcher({
+    workspace: f.workspace,
+    commands: runtime,
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
+    approve: async () => 'once',
+    redact: text => text,
+  });
+  const prefix = ": '";
+  const suffix = "'; printf long-command-ok";
+  const cmd = prefix + 'x'.repeat(32 * 1024 - prefix.length - suffix.length) + suffix;
+  try {
+    expect(await invoke(dispatcher, {cmd})).toMatchObject({
+      status: 'ok',
+      content: expect.stringContaining('long-command-ok'),
+    });
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test.each(['Bash(printf blocked)', "Bash(: * && printf 'blocked')"])(
+  'exec_command applies deny rule %s beyond the approval preview',
+  async rule => {
+    const f = fixture();
+    const {client} = createClientFixture({workspace: f.root, permissionMode: 'bypassPermissions'});
+    client.addPermissionRule('deny', rule);
+    const c = mock(f, (request, signal) => client.requestPermission(toolPermissionRequest(request), signal));
+    const cmd = `: '${'x'.repeat(2500)}' && printf 'blocked'`;
+
+    expect(await invoke(c.dispatcher, {cmd})).toMatchObject({status: 'denied', code: 'DENIED'});
+    expect(client.listPermissions()).toEqual([]);
+    expect(c.calls()).toBe(0);
+  },
+);
+
+test.each([2500, 9000])(
+  'exec_command prompts with redacted, bounded review for a %i-character command',
+  async length => {
+    const f = fixture();
+    const redactor = new Redactor();
+    const secret = 'fixture-command-secret';
+    redactor.register(secret);
+    const {client} = createClientFixture({workspace: f.root, sanitizeText: text => redactor.text(text)});
+    client.addPermissionRule('ask', 'Bash(printf review-tail)');
+    const c = mock(f, (request, signal) => client.requestPermission(toolPermissionRequest(request), signal));
+    const prefix = `: '${'x'.repeat(1012)}${secret}`;
+    const suffix = "' && printf review-tail";
+    const cmd = prefix + 'x'.repeat(length - prefix.length - suffix.length) + suffix;
+    const redactedCommand = cmd.replace(secret, '[REDACTED]');
+    const prompts: PermissionPromptRequest[] = [];
+    const unsubscribe = client.onInteractionEvent(event => {
+      if (event.type !== 'permission.requested') return;
+      prompts.push(event.request);
+      client.resolvePermission(event.request.approvalId, event.request.scopeHash, 'once');
+    });
+    try {
+      expect(await invoke(c.dispatcher, {cmd})).toMatchObject({status: 'ok'});
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({
+        target: redactedCommand.slice(0, 1023) + '…',
+        review: {cwd: f.root, target: length > 8192 ? redactedCommand.slice(0, 8191) + '…' : redactedCommand},
+      });
+      expect(c.calls()).toBe(1);
+    } finally {
+      unsubscribe();
+    }
+  },
+);
+
+test('the SDK can display a long target stripped entirely by sanitization', () => {
+  const {client} = createClientFixture({sanitizeText: terminalText});
+  const request = client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'Run a shell command',
+    target: '\x01'.repeat(2500),
+    reason: 'Review the command.',
+  });
+  expect(request.target).toBe('…');
+});
+
+test('exec_command uses synchronous-first yield defaults (60s default, 120s max) and accepts yields above 30s', async () => {
+  expect(EXEC_LIMITS.defaultYieldMs).toBe(60_000);
+  expect(EXEC_LIMITS.maxYieldMs).toBe(120_000);
+
+  const f = fixture();
+  const observedYields: (number | undefined)[] = [];
+  const runtime: CommandRuntime = {
+    id: 'test-yield',
+    label: 'fixture only',
+    availability: () => ({ok: true}),
+    run: async request => {
+      observedYields.push(request.yieldTimeMs);
+      return outcome();
+    },
+    writeStdin: async () => outcome(),
+  };
+  const dispatcher = new ToolDispatcher({
+    workspace: f.workspace,
+    grants: new SessionGrants(),
+    commands: runtime,
+    approve: async () => 'once',
+    redact: t => t,
+    stateDirectory: f.state,
+  });
+
+  for (const input of [
+    {cmd: 'echo default'},
+    {cmd: 'echo ninety', yield_time_ms: 90_000},
+    {cmd: 'echo clamp-high', yield_time_ms: 250_000},
+    {cmd: 'echo clamp-low', yield_time_ms: 50},
+  ]) {
+    expect((await invoke(dispatcher, input)).status).toBe('ok');
+  }
+  expect(observedYields).toEqual([60_000, 90_000, 120_000, EXEC_LIMITS.minYieldMs]);
+
+  const native = new NativeCommandRuntime({workspaceRoot: f.root, stateDirectory: f.state});
+  cleanup.push(() => {
+    void native.shutdown();
+  });
+  const started = await native.run({
+    command: 'sleep 0.15; echo done',
+    cwd: f.root,
+    timeoutMs: 5_000,
+    yieldTimeMs: 10,
+    maxOutputBytes: 4_000,
+    sandbox: {mode: 'workspace-write', network: false, unsandboxed: true},
+  });
+  expect(started.kind).toBe('running');
+  expect(started.sessionId).toBeDefined();
+  await expect(native.writeStdin(started.sessionId!, '', EXEC_LIMITS.maxYieldMs + 1)).rejects.toMatchObject({
+    code: 'POLICY',
+  });
+  const finished = await native.writeStdin(started.sessionId!, '', 90_000);
+  expect(finished.kind).toBe('exited');
+  expect(finished.exitCode).toBe(0);
+  expect(finished.output).toContain('done');
 });

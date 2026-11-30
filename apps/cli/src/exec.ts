@@ -404,28 +404,41 @@ export async function runExec(
       }
     });
   });
-  let finalText = '';
   let fallbackUsed = false;
   try {
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
+        let text = '';
+        let roundStart = 0;
+        let roundHadTools = false;
         for await (const event of client.sendMessage(message, {
           signal,
           ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
         })) {
-          if (event.type === 'started' || event.type === 'responseDiscarded') finalText = '';
-          if (event.type === 'toolCallComplete' || event.type === 'toolResult') sawToolActivity = true;
-          if (event.type === 'textDelta') finalText += event.text;
+          if (event.type === 'started') {
+            // Text-only continuations extend the answer, including splits inside a JSON value.
+            // A tool round is commentary leading into a fresh answer.
+            if (roundHadTools) text = '';
+            roundStart = text.length;
+            roundHadTools = false;
+          }
+          if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
+          if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
+            roundHadTools = true;
+            sawToolActivity = true;
+          }
+          if (event.type === 'textDelta') text += event.text;
           if (event.type === 'context.compacted' && !options.json)
             process.stderr.write(
               `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
             );
           emit(event);
         }
+        return text;
       };
       try {
-        await execute();
+        return await execute();
       } catch (error) {
         const retryableForFallback =
           error instanceof FutrynError && (error.code === 'RATE_LIMIT' || error.code === 'TRANSPORT');
@@ -442,14 +455,12 @@ export async function runExec(
             `Notice: primary model failed (${error.code}); retrying once with fallback model ${app.redactor.text(options.fallbackModel)}.\n`,
           );
           client.selectModel(options.fallbackModel);
-          finalText = '';
-          await execute();
-          return;
+          return await execute();
         }
         throw error;
       }
     };
-    await runTurn(options.prompt);
+    let finalText = await runTurn(options.prompt);
     // Headless runs drain the same durable inbox for background shell and subagent completions.
     // Wait for existing tasks, then give their notifications to the parent through its normal next turn.
     let noticed = false;
@@ -469,7 +480,7 @@ export async function runExec(
       while (!signal?.aborted) {
         const queued = client.takeQueuedMessage();
         if (queued !== undefined) {
-          await runTurn(queued);
+          finalText = await runTurn(queued);
           continue;
         }
         if (!client.backgroundTasks().some(task => task.status === 'running')) break;
@@ -498,7 +509,7 @@ export async function runExec(
       };
       let checked = checkOutput();
       if (!checked.ok && !signal?.aborted) {
-        await runTurn(
+        finalText = await runTurn(
           `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
         );
         checked = checkOutput();

@@ -33,7 +33,14 @@ export function commandOutcomeResult(
   }
 
   const {content, truncated} = formatOutcome(outcome, timeoutMs, canEscalate);
-  const common = {content, target, truncated: truncated || undefined, durationMs};
+  const incomplete = outcome.kind === 'running' || outcome.lifecycle?.output === 'cut-off';
+  const common = {
+    content,
+    target,
+    truncated: truncated || undefined,
+    durationMs,
+    ...(outcome.capturedOutput ? {commandCapture: {...outcome.capturedOutput, incomplete}} : {}),
+  };
   switch (outcome.kind) {
     case 'running':
       return {status: 'ok', sessionId: outcome.sessionId, ...common};

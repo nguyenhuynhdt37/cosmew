@@ -6,10 +6,22 @@ import {
   type ToolResult,
 } from '@cosmew/contracts';
 import {contextHash} from '../context/builder';
+const MAX_ARTIFACT_TARGETS = 32;
 const targets = (text: string) =>
-  [...new Set(text.match(/(?:[\w-]+\/)*[\w-]+\.(?:html?|tsx?|jsx?|css|json|md|py|rs|go)\b/gi) ?? [])].slice(0, 32);
+  [...new Set(text.match(/(?:[\w-]+\/)*[\w-]+\.(?:html?|tsx?|jsx?|css|json|md|py|rs|go)\b/gi) ?? [])].slice(
+    0,
+    MAX_ARTIFACT_TARGETS,
+  );
 const continuation = (text: string) =>
   /^(?:tiếp(?:\s+tục)?|làm\s+tiếp|continue\b|resume\b|bạn\s+không\s+nhớ)/iu.test(text.trim());
+const artifactAction = /\b(?:create|build|implement|write|edit|modify|fix|update|add)\b|(?:tạo|viết|sửa)/iu;
+const readOnlyRequest =
+  /^(?:please\s+)?(?:(?:just|only)\s+)?(?:explain|review|analy[sz]e|inspect|verify|(?:chỉ\s+)?giải thích|đánh giá|kiểm tra)(?=\W|$)/iu;
+const cancelRequest =
+  /^(?:please\s+)?(?:never\s*mind|scratch that|(?:cancel|drop|forget|ignore|stop)\s+(?:that|this|(?:the|my)\s+(?:(?:previous|earlier|original|current)\s+)?(?:request|task))|hủy yêu cầu)\b/iu;
+const noEdits = /^(?:please\s+)?(?:analysis only|read[- ]only|no (?:file )?(?:edits?|changes?))(?=\s*[,.;!?]|$)/iu;
+const negatedEdit =
+  /^(?:please\s+)?(?:(?:do not|don't|never)\s+(?:create|build|implement|write|edit|modify|change|update|touch|make (?:any )?changes)\b|không (?:sửa|tạo|chỉnh sửa))/iu;
 /** Metadata only: the current request still wins, and the model interprets all follow-ups. */
 export function taskForRequest(request: string, previous?: ActiveTaskCheckpoint): ActiveTaskCheckpoint {
   const requestedTargets = targets(request);
@@ -31,6 +43,51 @@ export function taskForRequest(request: string, previous?: ActiveTaskCheckpoint)
 /** Managed execution obligations survive model plan updates; plans cannot attest process completion. */
 export const isPendingCheck = (pending: string): boolean =>
   pending.startsWith('Collect command session ') || pending.startsWith('Resolve command check ');
+
+/** Reconcile artifact metadata when steering changes the request. Returns whether obligations changed. */
+export function steerTask(task: ActiveTaskCheckpoint, request: string): boolean {
+  task.latestRequest = request;
+  const directive = request.trim().replace(/^(?:actually|instead),\s*/iu, '');
+  const clauses = directive.split(/(?<=[.!?])\s+/u);
+  const readOnly =
+    readOnlyRequest.test(directive) ||
+    clauses.some(clause => {
+      if (noEdits.test(clause)) return true;
+      const negation = negatedEdit.exec(clause);
+      if (!negation) return false;
+      const subject = clause.slice(negation[0].length).trim();
+      return (
+        /^[.!?]*$/u.test(subject) ||
+        /\b(?:anything|any (?:files?|changes?)|the (?:files?|repository|workspace))\b/iu.test(subject) ||
+        targets(subject).some(path => task.artifactTargets.includes(path))
+      );
+    });
+  const cancelled = cancelRequest.test(directive);
+  const targetInstruction = clauses
+    .slice(cancelled ? 1 : 0)
+    .map(clause => clause.split(/\s+(?:instead of|rather than)\s+/iu, 1)[0])
+    .join(' ');
+  const requestedTargets = artifactAction.test(targetInstruction) ? targets(targetInstruction) : [];
+  const changesTargets = requestedTargets.some(path => !task.artifactTargets.includes(path));
+  if (!readOnly && !cancelled && !changesTargets) return false;
+
+  const additive =
+    !readOnly &&
+    !cancelled &&
+    !/\b(?:instead|rather than)\b/iu.test(request) &&
+    /\b(?:also|additionally|as well|too|in addition)\b|\bthêm\b/iu.test(request);
+  if (additive && artifactWork(task)) {
+    // Existing action and verification requirements still apply. latestRequest carries the refinement.
+    task.artifactTargets = [...new Set([...task.artifactTargets, ...requestedTargets])].slice(0, MAX_ARTIFACT_TARGETS);
+  } else {
+    task.objective = request;
+    task.artifactTargets = readOnly ? [] : requestedTargets;
+    task.pending = task.pending.filter(isPendingCheck);
+  }
+  task.state = 'unfinished';
+  return true;
+}
+
 function boundPendingChecks(task: ActiveTaskCheckpoint): void {
   const checks = task.pending.filter(isPendingCheck);
   if (checks.length <= 64) return;
@@ -146,13 +203,11 @@ export function observeResult(task: ActiveTaskCheckpoint, call: ToolCall, result
 export function artifactWork(task: ActiveTaskCheckpoint): boolean {
   return (
     task.artifactTargets.length > 0 &&
-    /\b(?:create|build|implement|write|modify|fix|update)\b|(?:tạo|viết|sửa)/iu.test(task.objective) &&
+    artifactAction.test(task.objective) &&
     !/(?:do not|don't|only explain|analysis only|without (?:changing|editing)|chỉ giải thích|không sửa|không tạo)/iu.test(
       task.objective,
     ) &&
-    !/^(?:please\s+)?(?:explain|review|analy[sz]e|inspect|verify|giải thích|đánh giá|kiểm tra)\b/iu.test(
-      task.objective.trim(),
-    )
+    !readOnlyRequest.test(task.objective.trim())
   );
 }
 /** Full HTML structure is relevant to creating a document, not a focused edit to an existing fragment. */

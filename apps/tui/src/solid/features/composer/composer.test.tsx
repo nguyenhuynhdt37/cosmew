@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
-import {expect, test} from 'bun:test';
+import {expect, spyOn, test} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+import {dialogFixture, model, selection} from '../../../core/features/picker/test-fixture';
 import {createClientFixture} from '../../../solid/testing';
 import {InputScope} from '../../contexts/input-scope';
 import {SolidShell} from '../../shell';
@@ -260,6 +260,51 @@ test('bracketed paste never executes embedded shell, commands or control shortcu
   }
 });
 
+test('a pasted absolute path is submitted as a prompt and slash commands are dispatched as typed', async () => {
+  const content = '/Users/huynh/Documents/report.docx phân tích';
+  const sent: string[] = [];
+  const commands: string[] = [];
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV0sAAAAASUVORK5CYII=';
+  const fixture = createClientFixture({
+    prepareImage: async () => ({mime: 'image/png', data: png, name: 'screenshot.png'}),
+  });
+  const view = await renderSolid(
+    () => (
+      <Harness
+        onSubmit={text => {
+          sent.push(text);
+        }}
+        onCommand={text => {
+          commands.push(text);
+        }}
+      />
+    ),
+    {client: fixture.client, width: 48},
+  );
+  try {
+    await view.mockInput.pasteBracketedText(content);
+    await view.flush();
+    await key(view, '\r');
+    expect(sent).toEqual([content]);
+    expect(commands).toEqual([]);
+
+    for (const command of ['/clear', '/unknown']) {
+      await key(view, command);
+      await key(view, '\r');
+    }
+    expect(sent).toEqual([content]);
+    expect(commands).toEqual(['/clear', '/unknown']);
+
+    await fixture.client.attachImage({mediaType: 'image/png', data: png});
+    await view.mockInput.pasteBracketedText(content);
+    await view.flush();
+    await key(view, '\r');
+    expect(sent).toEqual([content, content]);
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a complete alias is dispatched as typed (the host maps /cost to its Stats tab); arguments and explicit unknown commands are retained', async () => {
   const commands: string[] = [];
   const fixture = createClientFixture();
@@ -485,14 +530,16 @@ test('steering goes through the real SDK and clears only durably accepted input'
     {client: fixture.client, width: 48},
   );
   try {
-    await key(view, 'new direction');
+    const direction = '# New direction\nStart with the README.';
+    await view.mockInput.pasteBracketedText(direction);
+    await view.flush();
     await key(view, '\r');
-    expect(steered).toEqual(['new direction']);
+    expect(steered).toEqual([direction]);
     expect(controller.content).toBe('');
     await key(view, '!echo unsafe');
     await key(view, '\r');
     expect(controller.content).toBe('!echo unsafe');
-    expect(steered).toEqual(['new direction']);
+    expect(steered).toEqual([direction]);
   } finally {
     finish();
     await pending;
@@ -535,9 +582,11 @@ test('finishing-turn input uses the SDK queue, while unavailable queues preserve
     {client: fixture.client, width: 48},
   );
   try {
-    await key(view, 'later');
+    const content = '/Users/huynh/a.docx phân tích';
+    await view.mockInput.pasteBracketedText(content);
+    await view.flush();
     await key(view, '\r');
-    expect(fixture.client.queuedMessages()).toEqual(['later']);
+    expect(fixture.client.queuedMessages()).toEqual([content]);
     expect(controller.content).toBe('');
     fixture.ports.enqueueNextTurn = undefined;
     await key(view, 'retained');
@@ -923,6 +972,7 @@ test('task/model shortcuts preserve the draft and unsupported native bridges nev
 });
 
 test('advertised effort shortcuts update SDK preferences and reject during a live turn', async () => {
+  const notices: string[] = [];
   let finish = () => {};
   const held = new Promise<void>(resolve => {
     finish = resolve;
@@ -934,10 +984,10 @@ test('advertised effort shortcuts update SDK preferences and reject during a liv
       yield {type: 'textDelta', text: 'done'};
     },
   });
-  const view = await renderSolid(() => <Harness initialValue="draft" onSubmit={() => {}} />, {
-    client: fixture.client,
-    width: 60,
-  });
+  const view = await renderSolid(
+    () => <Harness initialValue="draft" onSubmit={() => {}} onNotice={notice => notices.push(notice)} />,
+    {client: fixture.client, width: 60},
+  );
   try {
     expect(view.frame()).toContain('◐ default');
     await key(view, '\x1b[1;2A');
@@ -947,14 +997,50 @@ test('advertised effort shortcuts update SDK preferences and reject during a liv
     const stream = fixture.client.sendMessage('hold')[Symbol.asyncIterator]();
     const next = stream.next();
     await view.flush();
+    await key(view, '\x1bt');
+    expect(fixture.client.status().reasoningEffort).toBe('high');
+    expect(notices).toEqual(['Effort change rejected; current effort kept.']);
     await key(view, '\x1b[1;2B');
     expect(fixture.client.status().reasoningEffort).toBe('high');
+    expect(notices).toHaveLength(2);
     expect(controller.notice).toContain('Effort change rejected');
     expect(controller.content).toBe('draft');
     finish();
     await next;
     await stream.return?.();
   } finally {
+    await view.unmount();
+  }
+});
+
+test.each([
+  ['restores the last enabled effort', ['none', 'low', 'medium', 'high'], 'high', ['none', 'high']],
+  ['cycles efforts when none is unavailable', ['low', 'medium', 'high'], 'low', ['medium', 'high', 'low']],
+] as const)('Alt+T %s', async (_description, efforts, initial, targets) => {
+  const fixture = dialogFixture({cachedModels: () => [{...model, reasoningEfforts: [...efforts]}]});
+  fixture.client.setReasoningEffort(initial);
+  const view = await renderSolid(() => <Harness onSubmit={() => {}} />, {client: fixture.client, width: 80});
+  try {
+    for (const target of targets) {
+      await key(view, '\x1bt');
+      expect(fixture.client.status().reasoningEffort).toBe(target);
+      expect(controller.slotNotice).toBe(`Reasoning effort: ${target}`);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Alt+T explains when the model advertises no reasoning effort controls', async () => {
+  const fixture = dialogFixture({cachedModels: () => [{...model, reasoningEfforts: undefined}]});
+  const setEffort = spyOn(fixture.client, 'setReasoningEffort');
+  const view = await renderSolid(() => <Harness onSubmit={() => {}} />, {client: fixture.client, width: 80});
+  try {
+    await key(view, '\x1bt');
+    expect(controller.slotNotice).toBe('Active model does not advertise reasoning effort controls.');
+    expect(setEffort).not.toHaveBeenCalled();
+  } finally {
+    setEffort.mockRestore();
     await view.unmount();
   }
 });
@@ -1011,6 +1097,62 @@ test('SolidShell cycles permission mode on Shift+Tab through the ported composer
     await key(view, '\x1b[Z');
     expect(fixture.client.status().permissionMode).toBe('default');
     expect(view.frame()).toContain('⏸ manual mode on');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Composer hides synthetic notifications from queued display and session Up history', async () => {
+  const subagentNote =
+    '<subagent id="ag-1" status="completed" type="worker" description="Fix auth">\nDone.\n</subagent>';
+  const taskNote =
+    '<task-notification>\nBackground command "bun test" completed (exit code 0)\nDone.\n</task-notification>';
+  let waiting = [
+    {steerId: 'syn-1', content: subagentNote},
+    {steerId: 'syn-2', content: taskNote},
+    {steerId: 'usr-1', content: 'real follow-up'},
+  ];
+  let retractCalls = 0;
+  const fixture = dialogFixture({
+    startSession: () => ({
+      id: 'synthetic-iso',
+      selection,
+      messages: [
+        {role: 'user' as const, content: 'first real prompt'},
+        {role: 'assistant' as const, content: 'working'},
+        {role: 'user' as const, content: subagentNote},
+        {role: 'user' as const, content: taskNote},
+        {role: 'user' as const, content: 'second real prompt'},
+      ],
+    }),
+    queuedInput: () => waiting,
+    retractQueuedEntries: () => {
+      retractCalls++;
+      return [];
+    },
+  });
+  fixture.client.createSession();
+  const view = await renderSolid(() => <Harness width={80} onSubmit={() => {}} />, {
+    client: fixture.client,
+    width: 80,
+  });
+  try {
+    expect(controller.queued).toEqual(['real follow-up']);
+    expect(view.frame()).toContain('real follow-up');
+    expect(view.frame()).not.toContain('<subagent');
+    expect(view.frame()).not.toContain('<task-notification>');
+
+    // When only synthetic notifications remain queued, Up walks prompt history directly without retracting.
+    waiting = [
+      {steerId: 'syn-1', content: subagentNote},
+      {steerId: 'syn-2', content: taskNote},
+    ];
+    await key(view, '\x1b[A');
+    expect(retractCalls).toBe(0);
+    expect(controller.queued).toEqual([]);
+    expect(controller.content).toBe('second real prompt');
+    await key(view, '\x1b[A');
+    expect(controller.content).toBe('first real prompt');
   } finally {
     await view.unmount();
   }

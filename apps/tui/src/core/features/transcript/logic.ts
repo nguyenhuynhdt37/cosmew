@@ -1,6 +1,15 @@
 import {changeReceipt} from '../diff/logic';
 import {diffStats, diffSummary} from '../../ui/diff-logic';
-import type {HookRanEvent, Message, ModelEvent, SessionRecord, ToolCall, ToolResult, Usage} from '@cosmew/contracts';
+import {
+  syntheticNotificationSummary,
+  type HookRanEvent,
+  type Message,
+  type ModelEvent,
+  type SessionRecord,
+  type ToolCall,
+  type ToolResult,
+  type Usage,
+} from '@cosmew/contracts';
 import type {ContextBlock} from '../usage/logic';
 /** `at` is the arrival time (ms) of a text/reasoning part; the detailed transcript prints it with the model. */
 export type TranscriptPart =
@@ -37,12 +46,12 @@ export interface TranscriptItem {
   context?: ContextBlock;
 }
 /**
- * Background-command completions are delivered to the model as `<task-notification>` input. The
- * transcript shows only their one-line summary, never the raw JSON payload, and not as a user prompt.
+ * Background-command (`<task-notification>`) and background-subagent (`<subagent ...>`) completions
+ * are delivered to the model as synthetic `user` messages. The transcript shows only their one-line
+ * summary, never the raw payload, and not as a user prompt.
  */
 export function taskNotificationSummary(content: string): string | undefined {
-  const match = /^<task-notification>\n([^\n]{1,300})\n[\s\S]*<\/task-notification>\s*$/.exec(content);
-  return match?.[1];
+  return syntheticNotificationSummary(content);
 }
 
 export function transcriptParts(item: TranscriptItem): TranscriptPart[] {
@@ -231,6 +240,10 @@ export function messagesToTranscript(
       ...(model ? {model} : {}),
     };
     if (!pending.model && model) pending.model = model;
+    if (message.reasoning) {
+      pending.reasoning = (pending.reasoning ?? '') + message.reasoning;
+      appendText(pending, 'reasoning', message.reasoning);
+    }
     if (message.content) {
       pending.content += message.content;
       appendText(pending, 'text', message.content);
@@ -434,6 +447,7 @@ export function toolDisplay(
     glob: `Search(pattern: ${JSON.stringify(arg('pattern', '**/*'))}, path: ${JSON.stringify(arg('path', '.'))})`,
     grep: `Search(pattern: ${JSON.stringify(arg('pattern'))}, path: ${JSON.stringify(arg('path', '.'))})`,
     edit: `Update(${path})`,
+    multiedit: `Update(${path})`,
     apply_patch: `Update(${path})`,
     write: `Write(${path})`,
     exec_command: `Bash(${firstLine(arg('cmd'))})`,
@@ -507,7 +521,7 @@ export function toolDisplay(
         `Error: ${content || result?.code || 'Tool failed'}${result?.exitCode !== undefined ? ` (exit ${result.exitCode ?? 'signal'})` : ''}`,
       ],
     };
-  if (['edit', 'apply_patch', 'write'].includes(call.name) && result) {
+  if (['edit', 'multiedit', 'apply_patch', 'write'].includes(call.name) && result) {
     const receipt = changeReceipt(result);
     if (receipt.changes.length)
       return {
@@ -782,7 +796,8 @@ export function transcriptPlainText(items: readonly TranscriptItem[]): string {
   const blocks: string[] = [];
   for (const item of items) {
     if (item.role === 'user') {
-      blocks.push(`> ${item.content}`);
+      const summary = taskNotificationSummary(item.content);
+      blocks.push(summary ?? `> ${item.content}`);
       for (const notice of item.notices ?? []) blocks.push(`  ${notice}`);
       continue;
     }

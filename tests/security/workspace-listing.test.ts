@@ -1,10 +1,10 @@
 import {afterEach, expect, test} from 'bun:test';
-import {existsSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {listWorkspaceFiles, WorkspaceRoot} from '@cosmew/workspace';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -56,4 +56,20 @@ test('glob lists the most recently modified files first', async () => {
   }
   const result = await r.call('glob', {pattern: '*.ts'});
   expect(result.content.split('\n')).toEqual(['new.ts', 'mid.ts', 'old.ts']);
+});
+
+test('scoped glob applies file limits inside a literal subdirectory and respects ignore rules', async () => {
+  const r = repo();
+  mkdirSync(join(r.root, 'sub[1]'));
+  mkdirSync(join(r.root, 'sub1'));
+  writeFileSync(join(r.root, 'a.ts'), 'outside');
+  writeFileSync(join(r.root, 'sub1', 'outside.ts'), 'outside');
+  writeFileSync(join(r.root, 'sub[1]', 'target.ts'), 'inside');
+  writeFileSync(join(r.root, 'sub[1]', 'ignored.ts'), 'ignored');
+  writeFileSync(join(r.root, '.gitignore'), 'ignored.ts\n');
+  expect(listWorkspaceFiles(new WorkspaceRoot(r.root), {directory: 'sub[1]', maxEntries: 1})).toEqual({
+    files: ['sub[1]/target.ts'],
+    incomplete: false,
+  });
+  expect((await r.call('glob', {path: 'sub[1]', pattern: '*.ts'})).content).toBe('sub[1]/target.ts');
 });

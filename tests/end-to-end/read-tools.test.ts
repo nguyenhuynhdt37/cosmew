@@ -32,7 +32,7 @@ async function make(toolCall: {name: string; args: string}, consent = true) {
   client.selectModel('fixture-model');
   const tui = await openSolid(client, {width: 100, consent});
   cleanup.push(() => tui.shutdown());
-  return {app, client, tui, server, ws};
+  return {app, client, tui, server, ws, home};
 }
 const toolRequests = (s: ReturnType<typeof fixtureServer>) =>
   s.requests.filter(r => Array.isArray(r.body?.tools) && r.body.tools.length);
@@ -69,15 +69,20 @@ test('model reads a workspace file through the tool loop; result returns to the 
     'glob',
     'grep',
     'memory',
+    'inspect_settings',
     'tool_output',
     'apply_patch',
     'edit',
+    'multiedit',
     'write',
     'update_plan',
     'request_user_input',
     'web_search',
     'web_fetch',
     'agent',
+    'agent_message',
+    'agent_wait',
+    'agent_close',
   ]);
   // Resume: the stored turn keeps the tool call and result, and the transcript folds them into one card.
   const resumed = c.app.createFutrynClient(c.ws);
@@ -88,6 +93,61 @@ test('model reads a workspace file through the tool loop; result returns to the 
   expect(tui.getTranscript()[1]!.toolResults?.[0]?.callId).toBe(answer.toolCalls![0]!.id);
   const rows = c.app.db.query('SELECT phase FROM tool_audit ORDER BY rowid').all() as {phase: string}[];
   expect(rows.map(r => r.phase)).toEqual(['requested', 'decided', 'completed']);
+});
+
+test('the configured MCP executable is visible to the model without exposing raw configuration or starting the server', async () => {
+  const c = await make({name: 'inspect_settings', args: '{"section":"mcp"}'});
+  const path = join(c.home, 'mcp.json');
+  const proof = join(c.ws, 'mcp-launched');
+  const command = join(c.home, 'peekaboo-fixture');
+  writeFileSync(command, `#!/bin/sh\ntouch '${proof}'\n`, {mode: 0o700});
+  const secret = 'fixture-not-a-real-token';
+  writeFileSync(
+    path,
+    JSON.stringify({
+      mcpServers: {
+        peekaboo: {command, args: ['mcp', secret], env: {TOKEN: secret}},
+        remote: {
+          url: `https://example.test/mcp?secret=${secret}`,
+          headers: {Authorization: `Bearer ${secret}`},
+          enabled: false,
+        },
+      },
+    }),
+  );
+  await c.tui.submitPrompt('is Peekaboo configured?');
+  const result = c.tui
+    .getTranscript()
+    .at(-1)
+    ?.toolResults?.find(tool => tool.name === 'inspect_settings');
+  expect(result?.status).toBe('ok');
+  expect(JSON.parse(result!.content)).toMatchObject({
+    management: '/mcp',
+    servers: expect.arrayContaining([
+      {name: 'peekaboo', transport: 'stdio', connection: 'stopped', toolCount: 0, executable: 'peekaboo-fixture'},
+      {name: 'remote', transport: 'http', connection: 'disabled', toolCount: 0},
+    ]),
+  });
+  expect(JSON.stringify(toolRequests(c.server))).not.toContain(secret);
+  expect(result?.content).not.toContain(command);
+  expect(result?.content).not.toContain('example.test');
+  expect(await Bun.file(proof).exists()).toBe(false);
+});
+
+test('a named settings inspection ask rule reaches the user before releasing a summary', async () => {
+  const c = await make({name: 'inspect_settings', args: '{"section":"permissions"}'});
+  c.client.addPermissionRule('ask', 'Tool(inspect_settings)');
+  await c.tui.submit('inspect the current permission mode');
+  const pending = await c.tui.nextPermission();
+  expect(pending).toMatchObject({capability: 'settings.read', target: 'permissions', riskLevel: 'low'});
+  await c.tui.handleKey('Escape');
+  await c.tui.idle();
+  const result = c.tui
+    .getTranscript()
+    .at(-1)
+    ?.toolResults?.find(tool => tool.name === 'inspect_settings');
+  expect(result).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(result?.content).not.toContain('permissionMode');
 });
 
 test('reading .env opens the permission dialog; Esc denies and the secret never reaches the model', async () => {

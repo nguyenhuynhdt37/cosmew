@@ -123,3 +123,26 @@ test('launch conversation metadata takes precedence over the current root sessio
   expect(h.store.listNextTurn(h.first)).toEqual([]);
   expect(h.store.listNextTurn(h.second)).toHaveLength(1);
 });
+
+test('completion notification embeds complete task JSON and instructs not to poll write_stdin again', () => {
+  const h = harness();
+  h.registry.accept({type: 'task.started', task: h.tasks[0]!});
+  h.registry.accept({type: 'task.finished', task: task('done')});
+  const queued = h.store.listNextTurn(h.first);
+  expect(queued).toHaveLength(1);
+  const content = queued[0]!.content;
+  expect(content).toStartWith('<task-notification>\n');
+  expect(content).toEndWith('\n</task-notification>');
+  expect(content).toContain('Background command "echo [redacted]" completed (exit code 0)');
+  expect(content).toContain('do not call write_stdin');
+  const jsonLine = content.split('\n').find(line => line.startsWith('{'));
+  expect(jsonLine).toBeDefined();
+  expect(JSON.parse(jsonLine!)).toMatchObject({
+    id: 'existing-exec-session',
+    kind: 'shell',
+    description: 'echo [redacted]',
+    status: 'done',
+    exitCode: 0,
+    outputTail: '[redacted] output',
+  });
+});

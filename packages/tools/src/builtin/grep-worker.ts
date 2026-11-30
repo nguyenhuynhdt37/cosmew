@@ -26,6 +26,23 @@ export interface GrepWorkerRequest {
   maxLines: number;
 }
 
+function matchingLine(line: number, text: string, start: number, end: number): FileHits['lines'][number] {
+  if (text.length <= 64 * 1024) return {line, text, match: true, submatch: {start, end}};
+
+  // Limit large worker messages while keeping more than a display window on either side of the match start.
+  const context = 2 * LIMITS.lineChars;
+  let from = Math.max(0, start - context);
+  let to = Math.min(text.length, start + context);
+  if ((text.codePointAt(from - 1) ?? 0) > 0xffff) from--;
+  if ((text.codePointAt(to - 1) ?? 0) > 0xffff) to++;
+  return {
+    line,
+    text: text.slice(from, to),
+    match: true,
+    submatch: {start: start - from, end: Math.min(end, to) - from},
+  };
+}
+
 self.onmessage = (event: MessageEvent<GrepWorkerRequest>) => {
   const {root, files, pattern, ignoreCase, multiline, mode, stateDirectory, roots, maxLines} = event.data;
   const workspace = new WorkspaceRoot(root);
@@ -70,25 +87,28 @@ self.onmessage = (event: MessageEvent<GrepWorkerRequest>) => {
       for (const match of text.matchAll(regex)) {
         hit.count++;
         if (mode !== 'content' || collected >= maxLines) continue;
-        const first = lineAt(match.index);
-        const last = lineAt(match.index + Math.max(0, match[0].length - 1));
+        const start = match.index;
+        const end = start + match[0].length;
+        const first = lineAt(start);
+        const last = lineAt(Math.max(start, end - 1));
         for (let n = first; n <= last; n++) {
-          hit.lines.push({
-            line: n + 1,
-            text: text.slice(starts[n], (starts[n + 1] ?? text.length + 1) - 1).replace(/\r$/, ''),
-            match: true,
-          });
+          const lineStart = starts[n]!;
+          const line = text.slice(lineStart, (starts[n + 1] ?? text.length + 1) - 1).replace(/\r$/, '');
+          const startInLine = Math.min(line.length, Math.max(0, start - lineStart));
+          const endInLine = Math.min(line.length, end - lineStart);
+          hit.lines.push(matchingLine(n + 1, line, startInLine, endInLine));
           collected++;
         }
       }
     } else {
       const lines = text.split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]!.length > LIMITS.lineChars ? lines[i]!.slice(0, LIMITS.lineChars) : lines[i]!;
-        if (!regex.test(line)) continue;
+        const rawLine = lines[i]!;
+        const match = regex.exec(rawLine);
+        if (!match) continue;
         hit.count++;
         if (mode === 'content' && collected < maxLines) {
-          hit.lines.push({line: i + 1, text: line, match: true});
+          hit.lines.push(matchingLine(i + 1, rawLine, match.index, match.index + match[0].length));
           collected++;
         }
       }

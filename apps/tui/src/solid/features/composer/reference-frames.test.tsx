@@ -59,7 +59,7 @@ test('idle frame retains the reference rules with an explicit suggestion and one
     const got = tail(view.frame(), 5);
     expect(got.slice(0, 3)).toEqual([want[0]!, '❯ Suggestion · Explain this codebase', want[2]!]);
     expect(got[3]).toContain('shift+tab permissions');
-    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model · ◐ low · Ctx .*~0\/100k.* · \? help/);
+    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model · ◐ low.* · \? help/);
   } finally {
     await view.unmount();
   }
@@ -69,12 +69,12 @@ test('running footer retains the permission mode, interrupt key and background s
   const {view, fixture} = await mount({busy: true, backgroundShells: 2});
   try {
     expect(tail(view.frame(), 1)[0]).toMatch(
-      /^  ⏸ manual mode on · sample-model · ◐ low .*Esc to interrupt · 2 shells · ↓ to manage/,
+      /^  ⏸ manual mode on · sample-model · ◐ low .*Esc to interrupt(?: · \/effort)? · 2 shells · ↓ to manage/,
     );
     fixture.client.setPermissionMode('acceptEdits');
     await view.flush();
     expect(tail(view.frame(), 1)[0]).toMatch(
-      /^  ⏵⏵ accept edits on · sample-model · ◐ low .*Esc to interrupt · 2 shells · ↓ to manage/,
+      /^  ⏵⏵ accept edits on · sample-model · ◐ low .*Esc to interrupt(?: · \/effort)? · 2 shells · ↓ to manage/,
     );
   } finally {
     await view.unmount();
@@ -190,7 +190,7 @@ test('# keeps the dispatch prefix but uses the normal prompt and footer (referen
   try {
     const got = tail(view.frame(), 5);
     expect(got[1]).toBe('❯ #');
-    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model .*~0\/100k/);
+    expect(got[4]).toMatch(/^  ⏸ manual mode on · sample-model · ◐ low/);
   } finally {
     await view.unmount();
   }

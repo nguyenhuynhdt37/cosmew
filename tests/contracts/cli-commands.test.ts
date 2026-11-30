@@ -3,13 +3,40 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {CONTRACT_VERSION} from '@cosmew/contracts';
-import {SLASH_COMMANDS, acceptSlashSelection, parseSlashCommand} from '@cosmew/sdk';
+import {SLASH_COMMANDS, acceptSlashSelection, isSlashCommandInput, parseSlashCommand} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
+});
+
+test.each([
+  '/clear',
+  '/add-dir /tmp/foo',
+  '/unknown',
+  '/usege',
+  '/review',
+  '/server:prompt',
+  '/my.server:prompt',
+  '/',
+  '  /clear  ',
+])('recognizes %j as slash command input', input => {
+  expect(isSlashCommandInput(input)).toBe(true);
+});
+
+test.each([
+  '/Users/huynh/Documents/report.docx analyze',
+  '/tmp/foo.txt',
+  '/Users/huynh/My\\ Docs/a.docx',
+  '/My\\ Docs/a.docx',
+  '// note',
+  'analyze /tmp/foo.txt',
+  'plain text',
+  '   ',
+])('treats %j as regular prompt input', input => {
+  expect(isSlashCommandInput(input)).toBe(false);
 });
 
 test('/tasks and /bashes expose the background task overlay during a running response', () => {

@@ -318,16 +318,16 @@ test('adapter to core to reopened store replays signed sequential tool rounds wi
   }
 });
 
-function responsesStream(output: any[]): Response {
+function responsesStream(output: any[], truncatedTool?: 'pending' | 'done'): Response {
   const response = {
     id: 'resp_stream',
     object: 'response',
     created_at: 1,
     model: 'gpt-5',
-    status: 'completed',
+    status: truncatedTool ? 'incomplete' : 'completed',
     output,
     error: null,
-    incomplete_details: null,
+    incomplete_details: truncatedTool ? {reason: 'max_output_tokens'} : null,
     usage: {input_tokens: 1, output_tokens: 1, total_tokens: 2},
   };
   const events = [
@@ -358,12 +358,66 @@ function responsesStream(output: any[]): Response {
               },
             ]
           : []),
-      {type: 'response.output_item.done', output_index, item},
+      ...(truncatedTool === 'pending' && output_index === output.length - 1
+        ? []
+        : [{type: 'response.output_item.done', output_index, item}]),
     ]),
-    {type: 'response.completed', response},
+    {type: truncatedTool ? 'response.incomplete' : 'response.completed', response},
   ];
   return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
     headers: {'content-type': 'text/event-stream'},
+  });
+}
+
+for (const truncatedTool of ['pending', 'done'] as const) {
+  test(`Responses length finish keeps finished calls and text without replaying a ${truncatedTool} tool fragment`, async () => {
+    const read = (id: string) => ({
+      type: 'function_call',
+      id: `fc_${id}`,
+      call_id: `call_${id}`,
+      name: 'read',
+      arguments: '{}',
+      status: 'completed',
+    });
+    const output = [
+      {
+        type: 'message',
+        id: 'msg_partial_limit',
+        role: 'assistant',
+        status: 'completed',
+        content: [{type: 'output_text', text: 'Partial answer', annotations: []}],
+      },
+      read('done'),
+      {...read('cut'), arguments: '{"path":', status: 'incomplete'},
+      ...(truncatedTool === 'done' ? [read('after_cut')] : []),
+    ];
+    const x = fixture('responses', responsesStream(output, truncatedTool), 'gpt-5');
+    const events = await Array.fromAsync(x.adapter.stream(x.request));
+    expect(
+      events
+        .filter(e => e.type === 'textDelta')
+        .map(e => e.text)
+        .join(''),
+    ).toBe('Partial answer');
+    expect(events.filter(e => e.type === 'toolCallComplete').map(e => e.call.id)).toEqual(
+      truncatedTool === 'done' ? ['call_done', 'call_after_cut'] : ['call_done'],
+    );
+    expect(events.some(e => e.type === 'providerReplay')).toBe(false);
+    expect(events.at(-1)).toMatchObject({type: 'completed', finishReason: 'length'});
+    expect(x.requests).toHaveLength(1);
+
+    if (truncatedTool === 'done') {
+      const malformed = fixture('responses', responsesStream(output), 'gpt-5');
+      const calls: string[] = [];
+      await expect(
+        (async () => {
+          for await (const event of malformed.adapter.stream(malformed.request)) {
+            if (event.type === 'toolCallComplete') calls.push(event.call.id);
+          }
+        })(),
+      ).rejects.toMatchObject({code: 'PROTOCOL', retryable: false});
+      expect(calls).toEqual(['call_done']);
+    }
   });
 }
 

@@ -6,6 +6,10 @@ SDK contract 1.73 bổ sung trường `review` tuỳ chọn trên permission pro
 
 SDK contract 1.75 adds `recentModels` to the snapshot and the `fetchCustomModels`, `updateProvider`, and `removeCustomProvider` calls. `connectAccount` accepts `activate: false` to save credentials without switching the active conversation. `selectModel` accepts `freshContext` to apply selection before clearing the current conversation view. These flows require a 1.75 backend. [ADR 0135](../adr/0135-opencode-style-login-and-model-picker.md)
 
+SDK contract 1.76 adds `responseContext` and `totalTokens` to the existing session usage snapshot and status projection. The split-process UI uses the snapshot to publish request usage alongside transcript text. The wire envelope and RPC methods stay the same. [ADR 0136](../adr/0136-opencode-usage-parity.md)
+
+SDK contract 1.77 adds `OUTPUT_LIMIT` to the existing turn error envelope. Shell evidence capture stays inside the backend and uses the existing tool-output reference. [ADR 0137](../adr/0137-agent-turn-and-tool-reliability.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).

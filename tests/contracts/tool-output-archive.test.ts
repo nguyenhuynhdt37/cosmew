@@ -5,8 +5,142 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SqliteToolOutputArchive} from '@cosmew/persistence';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {SessionGrants} from '@cosmew/security';
-import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';
+import {Redactor, SessionGrants} from '@cosmew/security';
+import {DEFAULT_SANDBOX_CONFIG, NativeCommandRuntime, ToolDispatcher} from '@cosmew/tools';
+
+test.skipIf(process.platform === 'win32')(
+  'native shell archive retains bounded middle output across launch and poll',
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cosmew-shell-evidence-'));
+    const db = new Database(':memory:');
+    const runtime = new NativeCommandRuntime({workspaceRoot: dir});
+    try {
+      const scope = {workspace: dir, session: 'shell-evidence'};
+      const store = new SqliteToolOutputArchive(db);
+      const redactor = new Redactor();
+      redactor.register('PRIVATE_FIXTURE');
+      const dispatcher = new ToolDispatcher({
+        workspace: new WorkspaceRoot(dir),
+        commands: runtime,
+        sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
+        grants: new SessionGrants(),
+        approve: async () => 'once',
+        redact: (value, incomplete) => (incomplete ? redactor.stream().push(value) : redactor.text(value)),
+        outputArchive: {store, scope: () => scope, permissionContext: () => 'rules'},
+      });
+      const command = String.raw`/usr/bin/awk 'BEGIN { for(i=0;i<5000;i++) print "before"; print "MIDDLE_ERROR PRIVATE_FIXTURE"; for(i=0;i<5000;i++) print "after" }'`;
+      const start = (cmd: string, yieldTimeMs: number) =>
+        dispatcher.invoke({
+          id: crypto.randomUUID(),
+          name: 'exec_command',
+          input: {cmd, yield_time_ms: yieldTimeMs, max_output_tokens: 100},
+        });
+      const verify = async (preview: Awaited<ReturnType<typeof start>>) => {
+        expect(preview.exitCode).toBe(0);
+        expect(preview.content).not.toContain('MIDDLE_ERROR');
+        expect(preview.truncated).toBe(true);
+        expect(preview).not.toHaveProperty('commandCapture');
+        expect(preview.evidenceOutputId).toBeDefined();
+        const page = await dispatcher.invoke({
+          id: crypto.randomUUID(),
+          name: 'tool_output',
+          input: {output_id: preview.evidenceOutputId, query: 'MIDDLE_ERROR'},
+        });
+        expect(page.status).toBe('ok');
+        expect(page.content).toContain('MIDDLE_ERROR [REDACTED]');
+        expect(page.content).toContain('"source_truncated":false');
+        expect(store.get(scope, preview.evidenceOutputId!)?.content).not.toContain('PRIVATE_FIXTURE');
+      };
+      await verify(await start(command, 3000));
+      const running = await start(`IFS= read -r line; ${command}`, 250);
+      expect(running.sessionId).toBeDefined();
+      await verify(
+        await dispatcher.invoke({
+          id: crypto.randomUUID(),
+          name: 'write_stdin',
+          input: {session_id: running.sessionId, chars: 'continue\n', yield_time_ms: 3000},
+        }),
+      );
+      const large = await start(
+        String.raw`/usr/bin/awk 'BEGIN { print "FIND_ME"; for(i=0;i<1048562;i++) printf "x"; print "PRIVATE_FIXTURE" }'`,
+        3000,
+      );
+      expect(large.exitCode).toBe(0);
+      expect(large.evidenceOutputId).toBeDefined();
+      const clipped = store.get(scope, large.evidenceOutputId!);
+      expect(clipped?.sourceTruncated).toBe(true);
+      expect(clipped?.content).toStartWith('FIND_ME\n');
+      expect(clipped?.content).not.toContain('PRIVAT');
+    } finally {
+      await runtime.shutdown();
+      db.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  },
+);
+
+test.skipIf(process.platform === 'win32')('shell archive redacts secrets across collection windows', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-shell-redaction-'));
+  const db = new Database(':memory:');
+  const runtime = new NativeCommandRuntime({workspaceRoot: dir});
+  try {
+    const scope = {workspace: dir, session: 'shell-redaction'};
+    const store = new SqliteToolOutputArchive(db);
+    const redactor = new Redactor();
+    redactor.register('registered-fixture');
+    const dispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(dir),
+      commands: runtime,
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
+      grants: new SessionGrants(),
+      approve: async () => 'once',
+      redact: (value, incomplete) => (incomplete ? redactor.stream().push(value) : redactor.text(value)),
+      outputArchive: {store, scope: () => scope, permissionContext: () => 'rules'},
+    });
+    const run = async (before: string, after: string) => {
+      const launch = await dispatcher.invoke({
+        id: crypto.randomUUID(),
+        name: 'exec_command',
+        input: {cmd: `${before}; IFS= read -r line; ${after}`, yield_time_ms: 500},
+      });
+      expect(launch.sessionId).toBeDefined();
+      const poll = (chars = '') =>
+        dispatcher.invoke({
+          id: crypto.randomUUID(),
+          name: 'write_stdin',
+          input: {session_id: launch.sessionId, chars, yield_time_ms: chars ? 3000 : 250},
+        });
+      expect((await poll()).sessionId).toBe(launch.sessionId);
+      const final = await poll('continue\n');
+      expect(final.exitCode).toBe(0);
+      expect(final.evidenceOutputId).toBeDefined();
+      return store.get(scope, final.evidenceOutputId!)?.content;
+    };
+    expect(
+      await run(
+        String.raw`printf 'safe\nhttps://user:'; printf 'Authorization: Bea' >&2`,
+        String.raw`printf 'fixture-secret-pw@example.invalid\nregistered-'; printf 'rer bearer-fixture\n' >&2; printf 'fixture\n'`,
+      ),
+    ).toBe('https://[REDACTED]@example.invalid\n[REDACTED]\n\n[stderr]\nAuthorization: Bearer [REDACTED]\n');
+    expect(
+      await run("printf 'https://example.invalid:443'; printf 'key=s' >&2", String.raw`printf 'k-fixture-key\n' >&2`),
+    ).toBe('https://example.invalid:443\n[stderr]\nkey=[REDACTED]\n');
+    expect(
+      await run(
+        "printf 'https://user:'",
+        String.raw`printf 'fixture-secret-pw@example.invalid\nsafe after gap\n'; /usr/bin/awk 'BEGIN { for (i=0;i<1048576;i++) printf "x" }'`,
+      ),
+    ).toBe('safe after gap\n');
+    const stored = db.query('SELECT data FROM tool_output_archive').all();
+    expect(JSON.stringify(stored)).not.toMatch(
+      /fixture-secret-pw|bearer-fixture|registered-fixture|fixture-key|https:\/\/user:/,
+    );
+  } finally {
+    await runtime.shutdown();
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
 
 test('dispatcher archives redacted producer output and retrieves middle evidence without repeating execution', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyn-output-'));

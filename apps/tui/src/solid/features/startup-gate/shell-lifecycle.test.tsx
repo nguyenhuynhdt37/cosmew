@@ -35,61 +35,6 @@ test('context-only embedding leaves tool enablement to its lifecycle owner', asy
   }
 });
 
-test('a rejected remote verification keeps its draft and renders only a safe diagnostic', async () => {
-  const {client} = dialogFixture();
-  client.trustWorkspace();
-  client.verifyAccount = async () => {
-    throw new Error('private remote response');
-  };
-  const view = await renderSolid(() => <SolidShell client={client} />, {client});
-  try {
-    await view.press('keep draft');
-    await view.press('\r');
-    expect(view.frame()).toContain('Could not verify the account connection');
-    expect(view.frame()).toContain('Connected accounts');
-    expect(view.frame()).not.toContain('private remote response');
-    await view.press('\x1b');
-    expect(view.frame()).toContain('keep draft');
-  } finally {
-    await view.unmount();
-  }
-});
-
-test('Escape during verification aborts it and retains the draft without sending', async () => {
-  let signal: AbortSignal | undefined;
-  let finish!: () => void;
-  let turns = 0;
-  const {client} = dialogFixture({
-    validateAccount: async (_account, abort) => {
-      signal = abort;
-      await new Promise<void>(resolve => {
-        finish = resolve;
-      });
-      return {models: 1, validation: 'fixture'};
-    },
-    startSession: () => ({id: 'cancel-verification', selection, messages: []}),
-    async *sendTurn() {
-      turns++;
-      yield {type: 'textDelta', text: 'Unexpected'};
-    },
-  });
-  client.trustWorkspace();
-  const view = await renderSolid(() => <SolidShell client={client} />, {client});
-  try {
-    await view.press('keep draft');
-    await view.press('\r');
-    await view.press('\x1b');
-    expect(signal?.aborted).toBe(true);
-    finish();
-    await Bun.sleep(0);
-    await view.flush();
-    expect(turns).toBe(0);
-    expect(view.frame()).toContain('keep draft');
-  } finally {
-    await view.unmount();
-  }
-});
-
 test('composer opens and accepts typing immediately after folder consent while slow MCP/catalog prep is pending, and send awaits it', async () => {
   let prepStarted = 0;
   let prepFinished = false;

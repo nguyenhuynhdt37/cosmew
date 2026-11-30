@@ -1,25 +1,25 @@
                                                                   │Diff                                               ✕
- █▄   ▄█   Cosmew v0.2.0                                          │1 file changed +1 -1           source: Uncommitted ▾
-▄███████▄  sample-model · Personal                                │
-██▄███▄██  /fixture                                               │❯ M src/parser.ts                              +1 -1
- ▀██▄██▀                                                          │
+                                                                  │1 file changed +1 -1           source: Uncommitted ▾
+                                                                  │
+                                                                  │❯ M src/parser.ts                              +1 -1
+                                                                  │
                                                                   │────────────────────────────────────────────────────
                                                                   │1/1 src/parser.ts                           modified
                                                                   │────────────────────────────────────────────────────
                                                                   │@@ -7,1 +7,1 @@
-                                                                  │ 7 -const limit = 3;
-                                                                  │ 7 +const limit = 5;
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
-                                                                  │
+  ╭────────────────────────────────────────────────────────────╮  │ 7 -const limit = 3;
+  │                                                            │  │ 7 +const limit = 5;
+  │                   █▄   ▄█                                  │  │
+  │                  ▄███████▄   Cosmew v0.2.0                 │  │
+  │                  ██▄███▄██   ● Ready                       │  │
+  │                   ▀██▄██▀                                  │  │
+  │  ────────────────────────────────────────────────────────  │  │
+  │  Model   sample-model                                      │  │
+  │  Mode    Manual · sandbox off                              │  │
+  │  Path    /fixture                                          │  │
+  │  /model · /resume · /sandbox · @file · Shift+Tab           │  │
+  │                                                            │  │
+  ╰────────────────────────────────────────────────────────────╯  │
                                                                   │
                                                                   │
                                                                   │
@@ -37,4 +37,4 @@
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   tab/→ accept suggestion · shift+tab permissions · / commands · @ files · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ default · Ctx [----------] ~0/100k (0%) · /effort · ? help
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help

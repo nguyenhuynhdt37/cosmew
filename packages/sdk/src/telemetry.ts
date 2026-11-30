@@ -1,7 +1,12 @@
-import type {TurnReceipt, Usage, UsageBreakdown} from '@cosmew/contracts';
+import type {ContextSnapshot, TurnReceipt, Usage, UsageBreakdown} from '@cosmew/contracts';
 
 /** Source totals are a partition of usage, never additions to receipt totals. */
-export function summarizeUsage(receipts: TurnReceipt[], historicalTurns: number, additionalUsage?: Usage) {
+export function summarizeUsage(
+  receipts: TurnReceipt[],
+  historicalTurns: number,
+  additionalUsage?: Usage,
+  checkpoint?: ContextSnapshot,
+) {
   const turns = receipts.filter(turn => turn.kind !== 'user-shell');
   const sum = (values: (number | null | undefined)[]): number | null => {
     const known = values.filter((n): n is number => typeof n === 'number');
@@ -48,6 +53,14 @@ export function summarizeUsage(receipts: TurnReceipt[], historicalTurns: number,
     });
   };
   const reportedTurns = turns.filter(t => t.usage?.inputTokens != null && t.usage.outputTokens != null).length;
+  const inputTokens = known('inputTokens');
+  const outputTokens = known('outputTokens');
+  const latestContext = turns.findLast(turn => turn.responseContext !== undefined)?.responseContext;
+  const currentContext =
+    latestContext?.checkpoint?.createdAt === checkpoint?.createdAt &&
+    latestContext?.checkpoint?.sourceHash === checkpoint?.sourceHash
+      ? latestContext
+      : null;
   return {
     last: turns.at(-1) ?? null,
     turns: turns.length,
@@ -55,8 +68,12 @@ export function summarizeUsage(receipts: TurnReceipt[], historicalTurns: number,
     reportedTurns,
     pricedTurns: turns.filter(t => t.usage?.costUSD != null).length,
     unknownTurns: turns.length - reportedTurns + historicalTurns,
-    inputTokens: known('inputTokens'),
-    outputTokens: known('outputTokens'),
+    inputTokens,
+    outputTokens,
+    responseContext: currentContext
+      ? {usedTokens: currentContext.usedTokens, modelLimitTokens: currentContext.modelLimitTokens}
+      : null,
+    totalTokens: inputTokens == null || outputTokens == null ? null : inputTokens + outputTokens,
     costUSD: known('costUSD'),
     premiumRequests: known('premiumRequests'),
     estimatedCost: usages.some(usage => usage?.costEstimated),

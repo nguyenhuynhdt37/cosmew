@@ -105,6 +105,31 @@ describe('transcript event presentation', () => {
     expect(items[1]?.parts?.map(part => part.kind)).toEqual(['text', 'tools', 'text']);
     expect(items[1]?.toolResults?.[0]).toMatchObject({status: 'error', exitCode: 2, code: 'EXEC_FAILED'});
   });
+  test('replay restores reasoning before each response and never reads private provider replay', () => {
+    const items = messagesToTranscript([
+      {role: 'user', content: 'read the file'},
+      {
+        role: 'assistant',
+        reasoning: 'I should inspect the file.',
+        content: 'Reading the file.',
+        toolCalls: [call],
+        get providerReplay(): never {
+          throw new Error('Private provider replay must not be read');
+        },
+      },
+      {role: 'tool', content: 'file contents', toolCallId: call.id, toolName: call.name},
+      {role: 'assistant', reasoning: ' The file answers the question.', content: 'Here is the answer.'},
+    ]);
+
+    expect(items[1]?.reasoning).toBe('I should inspect the file. The file answers the question.');
+    expect(items[1]?.parts).toEqual([
+      {kind: 'reasoning', text: 'I should inspect the file.'},
+      {kind: 'text', text: 'Reading the file.'},
+      {kind: 'tools', callIds: [call.id]},
+      {kind: 'reasoning', text: ' The file answers the question.'},
+      {kind: 'text', text: 'Here is the answer.'},
+    ]);
+  });
   test('Static boundary is a settled prefix and bounds 1500 message live rendering', () => {
     const items: Item[] = Array.from({length: 1500}, (_, n) => ({id: `${n}`, role: 'assistant', content: `row ${n}`}));
     const result = transcriptWindow(items);

@@ -132,12 +132,15 @@ interface ServerEntry {
   live?: LiveServer;
   pending?: Promise<void>;
   stopping?: Promise<void>;
+  autoReconnectAfter?: number;
   refreshingTools?: boolean;
   pendingToolsRefresh?: boolean;
   refreshingPrompts?: boolean;
   pendingPromptsRefresh?: boolean;
   warnings: string[];
 }
+
+const AUTO_RECONNECT_COOLDOWN_MS = 30_000;
 
 export class McpHub {
   private readonly entries = new Map<string, ServerEntry>();
@@ -172,6 +175,17 @@ export class McpHub {
         ...[...this.entries.values()].flatMap(entry => entry.warnings.map(warning => `${entry.spec.name}: ${warning}`)),
       ],
     };
+  }
+
+  /** Lightweight catalog fingerprint for O(1) cache checks without cloning every tool schema. */
+  toolsVersion(): string {
+    const parts: string[] = [this.identity];
+    for (const entry of this.entries.values()) {
+      if (entry.status.state === 'connected') {
+        parts.push(`${entry.spec.name}:${entry.identity}:${entry.generation}:${entry.toolsEpoch}`);
+      }
+    }
+    return parts.join('|');
   }
 
   tools(): McpToolRecord[] {
@@ -352,12 +366,32 @@ export class McpHub {
       ...this.options,
       warnings: entry.warnings,
       onDisconnect: () => {
-        if (current()) {
-          entry.live = undefined;
-          entry.status = {...entry.status, state: 'failed', tools: 0, prompts: 0, error: 'connection closed'};
-          lifetime.abort();
-          this.options.onStatusChange?.();
+        if (!current()) return;
+        const live = entry.live;
+        const now = performance.now();
+        const recover = live && now >= (entry.autoReconnectAfter ?? 0);
+        entry.live = undefined;
+        entry.status = {
+          ...entry.status,
+          state: recover ? 'reconnecting' : 'failed',
+          tools: 0,
+          prompts: 0,
+          error: 'connection closed',
+        };
+        lifetime.abort();
+        if (live) {
+          // The old registration is invalid immediately. Only discovery runs on
+          // the new connection, independent of the interrupted request's signal.
+          if (recover) entry.autoReconnectAfter = now + AUTO_RECONNECT_COOLDOWN_MS;
+          const stopping = Promise.allSettled([entry.stopping, live.close()]).then(() => undefined);
+          entry.stopping = stopping;
+          void stopping.then(() => {
+            if (entry.stopping !== stopping) return;
+            entry.stopping = undefined;
+            if (recover && current()) void this.start(entry, undefined, true);
+          });
         }
+        this.options.onStatusChange?.();
       },
       onToolsListChanged: () => this.scheduleToolsRefresh(entry, generation),
       onPromptsListChanged: () => this.schedulePromptsRefresh(entry, generation),

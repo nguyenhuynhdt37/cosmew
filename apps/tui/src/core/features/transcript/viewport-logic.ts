@@ -1,4 +1,4 @@
-import type {TranscriptItem} from './logic';
+import {taskNotificationSummary, type TranscriptItem} from './logic';
 export const TRANSCRIPT_ITEM_GAP = 1;
 
 export const OVERSCAN_ROWS = 6;
@@ -11,7 +11,8 @@ export function estimatedHeight(item: TranscriptItem, width: number, detailed: b
     for (const line of text.slice(0, 262144).split('\n')) rows += Math.max(1, Math.ceil(line.length / width));
     return rows;
   };
-  let rows = item.content ? textRows(item.content) : 0;
+  const content = (item.role === 'user' && taskNotificationSummary(item.content)) || item.content;
+  let rows = content ? textRows(content) : 0;
   if (item.streaming) rows = Math.min(rows, 24);
   if (item.context) rows += 20;
   rows += item.notices?.length ?? 0;

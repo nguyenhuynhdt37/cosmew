@@ -2293,7 +2293,7 @@ export class FutrynClient {
     }
   }
 
-  /** Verify the pinned selection once per credential generation and model on this client. */
+  /** Share verification for the pinned selection and retry recoverable failures on the next check. */
   async verifyAccount(signal?: AbortSignal): Promise<AccountVerification> {
     const {activeAccount: account, selection} = this.status();
     if (!account || account.status === 'logged-out') return {ok: false, reason: 'no-account'};
@@ -2324,7 +2324,6 @@ export class FutrynClient {
             return {ok: false, reason: 'model'};
           return interrupted;
         } finally {
-          if (signal?.aborted) this.accountVerifications.delete(key);
           this.notifyStateChange();
         }
       });
@@ -2332,6 +2331,13 @@ export class FutrynClient {
     }
 
     const result = await pending;
+    // A model or connection can recover without an account or selection change.
+    if (
+      !result.ok &&
+      (result.reason === 'model' || result.reason === 'network') &&
+      this.accountVerifications.get(key) === pending
+    )
+      this.accountVerifications.delete(key);
     if (signal?.aborted) return interrupted;
     const current = this.status();
     if (!current.activeAccount || current.activeAccount.status === 'logged-out')
@@ -2844,6 +2850,12 @@ export class FutrynClient {
     this.emitReactiveEvent('thinking', 'Preparing request');
     let assistantText = '';
     let responseStart = 0;
+    let usageRefresh: ReturnType<typeof setTimeout> | undefined;
+    const flushUsage = () => {
+      clearTimeout(usageRefresh);
+      usageRefresh = undefined;
+      this.statusUsage = null;
+    };
     try {
       if (this.toolsAllowed && this.workspacePrep) {
         const prep = this.workspacePrep;
@@ -2893,6 +2905,13 @@ export class FutrynClient {
             break;
           case 'usage':
             this.lastUsage = event.usage;
+            usageRefresh ??= setTimeout(() => {
+              usageRefresh = undefined;
+              this.notifyStateChange();
+            }, 100);
+            break;
+          case 'context.compacted':
+            flushUsage();
             this.notifyStateChange();
             break;
           case 'toolCallComplete':
@@ -2949,6 +2968,7 @@ export class FutrynClient {
             this.handleSubagentEvent(session.id, event);
             break;
           case 'completed': {
+            flushUsage();
             this.lastUsage = event.usage;
             this.streamingText = '';
             this.streamingSteps = [];
@@ -2985,12 +3005,12 @@ export class FutrynClient {
       this.emitReactiveEvent('error', err instanceof FutrynError ? err.code : 'ERROR');
       throw err;
     } finally {
+      flushUsage();
       // Reservations are transient; the inbox row is acknowledged atomically by the backend.
       // If acceptance failed, the durable row remains available for a later explicit retry.
       this.claimedNextTurn.delete(session.id);
       this.sending = false;
       this.sendAbort = undefined;
-      this.statusUsage = null;
       this.activeTurnId = undefined;
       this.streamingText = '';
       this.streamingSteps = [];
@@ -3197,6 +3217,7 @@ export class FutrynClient {
         (record?.messages.filter(m => m.role === 'user' && m.state === 'committed').length ?? 0) - completed - steered,
       ),
       record?.additionalUsage,
+      record?.recovery?.compaction,
     );
   }
 
@@ -3832,20 +3853,29 @@ export class FutrynClient {
         ]),
       )
       .digest('hex');
+    const sanitizedTarget = this.ports.sanitizeText(input.target);
+    const target = sanitizedTarget.length > 1024 ? `${sanitizedTarget.slice(0, 1023)}…` : sanitizedTarget;
+    const sanitizedReviewTarget =
+      input.review?.target === undefined ? undefined : this.ports.sanitizeText(input.review.target);
     const req = permissionPromptRequestSchema.parse({
       approvalId: crypto.randomUUID(),
       capability: input.capability,
       action: this.ports.sanitizeText(input.action),
-      target: this.ports.sanitizeText(input.target),
+      target: target || (input.target.length > 1024 ? '…' : ''),
       riskLevel: input.riskLevel ?? 'medium',
       reason: this.ports.sanitizeText(input.reason),
       ...(input.commandSandbox ? {commandSandbox: input.commandSandbox} : {}),
       ...(input.review
         ? {
             review: {
-              ...(input.review.target === undefined
+              ...(sanitizedReviewTarget === undefined
                 ? {}
-                : {target: this.ports.sanitizeText(input.review.target).slice(0, 8192)}),
+                : {
+                    target:
+                      sanitizedReviewTarget.length > 8192
+                        ? `${sanitizedReviewTarget.slice(0, 8191)}…`
+                        : sanitizedReviewTarget,
+                  }),
               ...(input.review.cwd === undefined
                 ? {}
                 : {cwd: this.ports.sanitizeText(input.review.cwd).slice(0, 4096)}),
@@ -4071,6 +4101,9 @@ export class FutrynClient {
       return Promise.resolve(decision === 'allow' ? 'once' : 'deny');
     }
     if (!this.promptsAvailable) return Promise.resolve('deny');
+    // For a command preview, sanitize the full text so a truncation cannot split a secret.
+    if (commandRule && ruleTarget && ruleTarget.length > 1024 && prompt.target === `${ruleTarget.slice(0, 1023)}…`)
+      prompt.target = ruleTarget;
     return this.askPermission(prompt, signal);
   }
 
