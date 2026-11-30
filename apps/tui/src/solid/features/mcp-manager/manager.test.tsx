@@ -114,6 +114,10 @@ test('configured details preserve independent states and disabling uses selected
     await waitLoaded(view);
     expect(actions).toEqual([{type: 'disable', name: 'remote'}]);
     expect(view.frame()).toContain('◯ Disabled');
+    await view.press('\x1b');
+    expect(view.frame()).toContain('1 disabled');
+    expect(view.frame()).toMatch(/remote +Remote · Disabled/);
+    expect(view.frame()).not.toContain('ready to connect');
   } finally {
     await view.unmount();
   }
@@ -369,7 +373,10 @@ test('manual remote setup and removal each show the concrete target before mutat
     await choose(view, 'remote');
     await choose(view, 'Advanced settings');
     await choose(view, 'Remove server');
-    expect(view.frame()).toContain('Remove remote and its exclusively owned installation');
+    expect(view.frame().replace(/\s+/g, ' ')).toContain(
+      'Remove remote? Its saved secrets are deleted from your keychain. Cosmew also tries to sign you out of this server.',
+    );
+    expect(view.frame()).not.toContain('The package Cosmew installed');
     expect(actions).toHaveLength(1);
     await view.press(enter);
     expect(actions).toHaveLength(1);
@@ -382,7 +389,7 @@ test('manual remote setup and removal each show the concrete target before mutat
   }
 });
 
-test('/mcp add opens paste and confirms before saving a local server', async () => {
+test('/mcp add saves a local server with Enter and shows it as ready to connect', async () => {
   const actions: McpManagementAction[] = [];
   const config = {transport: 'stdio' as const, command: 'npx', args: ['-y', '@example/peekaboo']};
   const {client} = dialogFixture({
@@ -419,8 +426,8 @@ test('/mcp add opens paste and confirms before saving a local server', async () 
     await ui.press(down);
     await ui.press(enter);
     await ui.waitFor('when you connect it');
+    expect(ui.frame()).toMatch(/❯ +Add selected servers[^\n]*\n +Back to review/);
     expect(actions).toEqual([{type: 'parse', text: 'npx -y @example/peekaboo'}]);
-    await ui.press(down);
     await ui.press(enter);
     await ui.waitFor('Ready to connect');
     expect(actions[1]).toEqual({
@@ -428,6 +435,7 @@ test('/mcp add opens paste and confirms before saving a local server', async () 
       name: 'peekaboo',
       config: {...config, env: {}, enabled: false},
     });
+    expect(ui.frame()).toContain('Ready to connect · Local · User scope');
   } finally {
     await ui.close();
   }
@@ -897,13 +905,47 @@ test('refresh reads fresh manager state without reconnecting or installing anyth
   }
 });
 
-test('managed installations do not advertise unsupported executable replacement, and removal explains sign-out', async () => {
+test('removing an unmanaged local server only describes keychain cleanup', async () => {
+  const local: McpManagerSnapshot = {
+    ...snapshot,
+    servers: [
+      {
+        ...snapshot.servers[0]!,
+        name: 'local',
+        transport: 'stdio',
+        auth: {state: 'not-required'},
+        installation: {state: 'unmanaged'},
+      },
+    ],
+  };
+  const fixture = dialogFixture({mcpManagerSnapshot: async () => local});
+  const view = await renderSolid(() => <McpManagerDialog width={100} />, {
+    client: fixture.client,
+    width: 100,
+    rows: 40,
+  });
+  try {
+    await waitLoaded(view);
+    await choose(view, 'local');
+    await choose(view, 'Advanced settings');
+    await choose(view, 'Remove server');
+    expect(view.frame()).toContain('Remove local? Its saved secrets are deleted from your keychain.');
+    expect(view.frame()).not.toContain('The package Cosmew installed');
+    expect(view.frame()).not.toContain('tries to sign you out');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('managed installations omit executable replacement and removal describes package cleanup', async () => {
   const managed: McpManagerSnapshot = {
     ...snapshot,
     servers: [
       {
         ...snapshot.servers[0]!,
+        name: 'managed',
         transport: 'stdio',
+        auth: {state: 'not-required'},
         installation: {state: 'ready', id: 'managed-1', packageName: '@fixture/mcp', version: '1.0.0'},
       },
     ],
@@ -912,12 +954,15 @@ test('managed installations do not advertise unsupported executable replacement,
   const view = await renderSolid(() => <McpManagerDialog width={90} />, {client: fixture.client, width: 90, rows: 40});
   try {
     await waitLoaded(view);
-    await choose(view, 'remote');
+    await choose(view, 'managed');
     await choose(view, 'Advanced settings');
     expect(view.frame()).not.toContain('Replace local executable');
     expect(view.frame()).toContain('1.0.0');
     await choose(view, 'Remove server');
-    expect(view.frame()).toContain('remote sign-out may be attempted');
+    expect(view.frame().replace(/\s+/g, ' ')).toContain(
+      'Remove managed? Its saved secrets are deleted from your keychain. The package Cosmew installed for it is removed too.',
+    );
+    expect(view.frame()).not.toContain('tries to sign you out');
   } finally {
     await view.unmount();
   }

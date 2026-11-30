@@ -771,7 +771,10 @@ export class McpManager {
             ...parsePreviousInstallations(meta.previousInstallations).map(item => item.installationId),
           ];
           for (const id of new Set(candidates)) this.removeUnreferencedInstallation(id);
-          message = 'Server removed. Remote service data was not deleted.';
+          message =
+            spec.transport === 'http'
+              ? 'Server removed. Data kept by the remote service was not deleted.'
+              : 'Server removed.';
         } else if (action.type === 'login' && action.bearer === undefined) {
           if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
           this.oauthRequired.add(spec.url);

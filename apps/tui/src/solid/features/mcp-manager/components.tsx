@@ -8,7 +8,7 @@ import {serverStatus, type ServerStatusKind} from './presentation';
 
 const EMPTY_INTRO = 'MCP servers give Cosmew extra tools, like GitHub, a browser or a database.';
 
-export function Overview(props: {servers: McpManagedServer[]; width?: number}) {
+export function Overview(props: {servers: McpManagedServer[]; width?: number; staged?: readonly string[]}) {
   const theme = useTheme();
   const visible = createMemo(() => {
     const counts: Record<ServerStatusKind, number> = {
@@ -19,9 +19,14 @@ export function Overview(props: {servers: McpManagedServer[]; width?: number}) {
       connecting: 0,
       stopped: 0,
     };
-    for (const server of props.servers) counts[serverStatus(server).kind]++;
+    let ready = 0;
+    for (const server of props.servers)
+      // Just added and waiting for Connect: the row says "Ready to connect", so the summary does too.
+      if (!server.enabled && props.staged?.includes(server.name)) ready++;
+      else counts[serverStatus(server).kind]++;
     const summaries = [
       {count: counts.connected, label: 'connected', tone: 'success'},
+      {count: ready, label: 'ready to connect', tone: 'info'},
       {count: counts.auth, label: 'needs sign-in', tone: 'warning'},
       {count: counts.failed, label: 'failed', tone: 'error'},
       {count: counts.disabled, label: 'disabled', tone: 'foregroundMuted'},
@@ -57,7 +62,10 @@ export function Overview(props: {servers: McpManagedServer[]; width?: number}) {
   );
 }
 
-export function ServerLabel(props: {server: McpManagedServer; nameWidth?: number}) {
+/** Plain words for people who do not know MCP transports. */
+const transportLabel = (server: McpManagedServer) => (server.transport === 'http' ? 'Remote' : 'Local');
+
+export function ServerLabel(props: {server: McpManagedServer; nameWidth?: number; staged?: boolean}) {
   const theme = useTheme();
   const status = () => serverStatus(props.server);
   const name = () => safeText(props.server.name);
@@ -67,13 +75,13 @@ export function ServerLabel(props: {server: McpManagedServer; nameWidth?: number
     <Text wrap="wrap">
       <Text color={theme.color(status().tone)}>{status().icon}</Text>
       <Text bold color={theme.color('accent')}>{` ${name()}${padding()}`}</Text>
-      <Text
-        color={theme.color('foregroundMuted')}
-      >{`  ${props.server.transport === 'http' ? 'HTTP' : 'stdio'} · `}</Text>
-      <Text color={theme.color(status().tone)}>
-        {status().kind === 'connected'
-          ? `${props.server.toolCount} ${props.server.toolCount === 1 ? 'tool' : 'tools'}`
-          : status().text}
+      <Text color={theme.color('foregroundMuted')}>{`  ${transportLabel(props.server)} · `}</Text>
+      <Text color={theme.color(props.staged ? 'info' : status().tone)}>
+        {props.staged
+          ? 'Ready to connect'
+          : status().kind === 'connected'
+            ? `${props.server.toolCount} ${props.server.toolCount === 1 ? 'tool' : 'tools'}`
+            : status().text}
       </Text>
     </Text>
   );
@@ -153,9 +161,7 @@ export function ServerDetails(props: {
         <Text
           color={theme.color(status().tone)}
         >{`${status().icon} ${props.staged ? 'Ready to connect' : status().text}`}</Text>
-        <Text color={theme.color('foregroundMuted')}>
-          {` · ${props.server.transport === 'http' ? 'HTTP' : 'stdio'} · User scope`}
-        </Text>
+        <Text color={theme.color('foregroundMuted')}>{` · ${transportLabel(props.server)} · User scope`}</Text>
       </Text>
       <Show when={props.compact}>
         <ProblemLines server={props.server} />

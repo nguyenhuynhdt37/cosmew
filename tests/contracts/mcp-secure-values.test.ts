@@ -92,6 +92,28 @@ test('stores detected env secrets in vault, preserves env on edit, and deletes r
   expect(JSON.parse(readFileSync(f.configPath, 'utf8')).mcpServers).toEqual({});
 });
 
+test('remove reports remote data retention only for a remote server', async () => {
+  const f = fixture();
+  await f.manager.perform({
+    type: 'add',
+    name: 'local',
+    config: {transport: 'stdio', command: 'node', enabled: false},
+  });
+  await f.manager.perform({
+    type: 'add',
+    name: 'remote',
+    config: {transport: 'http', url: 'https://example.test/mcp', enabled: false},
+  });
+
+  const local = await f.manager.perform({type: 'remove', name: 'local'});
+  expect(local.message).toBe('Server removed.');
+  expect(local.snapshot.servers.map(server => server.name)).toEqual(['remote']);
+
+  const remote = await f.manager.perform({type: 'remove', name: 'remote'});
+  expect(remote.message).toBe('Server removed. Data kept by the remote service was not deleted.');
+  expect(remote.snapshot.servers).toEqual([]);
+});
+
 test('import scan and parse mask detected credentials and add consumes the staged value', async () => {
   const f = fixture();
   const sourceHome = mkdtempSync(join(process.env.HOME!, 'mcp-import-secret-'));

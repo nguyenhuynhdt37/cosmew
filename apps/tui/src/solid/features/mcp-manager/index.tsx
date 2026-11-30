@@ -440,7 +440,16 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
       choose: () =>
         ask(
           {type: 'remove', name: server.name},
-          `Remove ${server.name} and its exclusively owned installation? Local credentials may be cleared and remote sign-out may be attempted.`,
+          [
+            `Remove ${server.name}?`,
+            'Its saved secrets are deleted from your keychain.',
+            server.installation.state === 'ready' || server.installation.state === 'missing'
+              ? 'The package Cosmew installed for it is removed too.'
+              : '',
+            server.transport === 'http' ? 'Cosmew also tries to sign you out of this server.' : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
         ),
     },
   ];
@@ -574,7 +583,13 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
       ...list.map(server => ({
         id: `server:${server.name}`,
         label: serverRow(server),
-        content: () => <ServerLabel server={server} nameWidth={maxNameWidth} />,
+        content: () => (
+          <ServerLabel
+            server={server}
+            nameWidth={maxNameWidth}
+            staged={justAdded().includes(server.name) && !server.enabled}
+          />
+        ),
         choose: () => {
           setSelected(server);
           setQuery('');
@@ -1060,7 +1075,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
               view() === 'Configured'
             }
           >
-            <Overview servers={snapshot()?.servers ?? []} width={size.width} />
+            <Overview servers={snapshot()?.servers ?? []} width={size.width} staged={justAdded()} />
             <Show when={focusedServer()}>{server => <ProblemLines server={server()} />}</Show>
             <Show when={query()}>
               <TextLine color={theme.color('foregroundMuted')}>

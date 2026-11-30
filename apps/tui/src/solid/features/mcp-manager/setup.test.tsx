@@ -180,7 +180,7 @@ test('empty MCP setup shows ordered actions, hides empty and duplicate imports, 
   expect(actions).toEqual([{type: 'import-scan'}]);
 });
 
-test('paste URL goes through preview and confirmation, sends a secret separately, and offers Connect', async () => {
+test('Enter confirms pasted URL setup, sends a secret separately, and offers Connect', async () => {
   const {view, actions} = await setup({parse: {candidates: [remote]}});
   await view.press(enter);
   await paste(view, 'https://api.example.test/mcp');
@@ -197,8 +197,8 @@ test('paste URL goes through preview and confirmation, sends a secret separately
   await view.press(enter);
   expect(view.frame()).toContain("Add 'github'.");
   expect(view.frame()).toContain('your system keychain');
+  expect(view.frame()).toMatch(/❯ +Add selected servers[^\n]*\n +Back to review/);
   expect(actions.map(action => action.type)).toEqual(['import-scan', 'parse']);
-  await view.press(down);
   await view.press(enter);
   expect(actions[2]).toEqual({
     type: 'add',
@@ -258,7 +258,7 @@ test('shell operators show parser guidance and Escape asks before discarding the
   expect(actions).toHaveLength(2);
 });
 
-test('import groups sources, skips disabled checkboxes, requests missing values, and retains successes on failure', async () => {
+test('import groups sources, requests missing values, and retains successful saves after Enter confirms', async () => {
   const {view, actions} = await setup({
     sources,
     manage: async action => {
@@ -287,7 +287,8 @@ test('import groups sources, skips disabled checkboxes, requests missing values,
   await view.press(down);
   await view.press(enter);
   expect(view.frame()).toContain('Import 2 servers. 2 run local commands when connected. 1 secret goes');
-  await view.press(down);
+  expect(view.frame()).toMatch(/❯ +Import selected servers[^\n]*\n +Back to review/);
+  expect(actions).toEqual([{type: 'import-scan'}]);
   await view.press(enter);
   expect(view.frame()).toContain('✔ search · added');
   expect(view.frame()).toContain('✘ local-docs · That server is no longer available.');
@@ -299,8 +300,51 @@ test('import groups sources, skips disabled checkboxes, requests missing values,
   });
   expect(actions[2]).toMatchObject({type: 'add', name: 'local-docs', config: {env: {MODE: ''}}});
   await view.press(esc);
-  expect(view.frame()).toContain('search');
+  expect(view.frame()).toContain('1 ready to connect');
+  expect(view.frame()).toMatch(/search +Local · Ready to connect/);
+  expect(view.frame()).not.toContain('1 disabled');
   expect(view.frame()).toContain('Import 1 server from Claude Desktop');
+});
+
+for (const [candidate, summary] of [
+  [local, '1 runs a local command when connected.'],
+  [
+    {...remote, config: {transport: 'http', url: 'https://api.example.test/mcp'}, needsValue: [], secretKeys: []},
+    'Nothing runs on your computer.',
+  ],
+] satisfies [McpImportCandidate, string][]) {
+  test(`import confirmation describes what runs for a single ${candidate.config.transport} server`, async () => {
+    const {view, actions} = await setup({
+      sources: [{...sources[0]!, candidates: [{...candidate, alreadyConfigured: false}]}],
+    });
+    try {
+      await choose(view, 'Import 1 server from Codex');
+      await view.press(enter);
+      expect(view.frame()).toContain(`Import 1 server. ${summary}`);
+      expect(actions).toEqual([{type: 'import-scan'}]);
+    } finally {
+      await view.unmount();
+    }
+  });
+}
+
+test('import source labels keep a 48-character path and shorten a 49-character absolute path to its last three segments', async () => {
+  const pathAtLimit = '/opt/dev/custom-config-1234567/Codex/config.toml';
+  const pathOverLimit = '/opt/dev/custom-config-1234567/Claude/config.json';
+  const {view} = await setup({
+    sources: [
+      {...sources[0]!, path: pathAtLimit, candidates: [{...local, alreadyConfigured: false}]},
+      {...sources[1]!, path: pathOverLimit, candidates: [{...local, name: 'other', alreadyConfigured: false}]},
+    ],
+  });
+  try {
+    await choose(view, 'Import 2 servers');
+    expect(view.frame()).toContain(`Codex · ${pathAtLimit}`);
+    expect(view.frame()).toContain('Claude Desktop · …/custom-config-1234567/Claude/config.json');
+    expect(view.frame()).not.toContain(pathOverLimit);
+  } finally {
+    await view.unmount();
+  }
 });
 
 const configured = {
@@ -402,6 +446,11 @@ test('Escape returns from confirmation with edits intact and asks before discard
   await view.press(enter);
   await choose(view, 'Review and confirm');
   expect(view.frame()).toContain("Add 'renamed'.");
+  await view.press(down);
+  expect(view.frame()).toContain('❯ Back to review');
+  await view.press(enter);
+  expect(view.frame()).toContain('Name: renamed');
+  await choose(view, 'Review and confirm');
   await view.press(esc);
   expect(view.frame()).toContain('Name: renamed');
   expect(actions).toHaveLength(2);

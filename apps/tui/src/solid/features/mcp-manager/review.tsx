@@ -309,7 +309,7 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
     }
     const local = actions.filter(action => action.config.transport === 'stdio').length;
     const operation = importing ? 'Import' : 'Add';
-    return `${operation} ${actions.length} ${actions.length === 1 ? 'server' : 'servers'}. ${local} run local commands when connected. ${secrets} ${secrets === 1 ? 'secret goes' : 'secrets go'} to the keychain.`;
+    return `${operation} ${actions.length} ${actions.length === 1 ? 'server' : 'servers'}. ${local ? `${local} ${local === 1 ? 'runs a local command' : 'run local commands'} when connected.` : 'Nothing runs on your computer.'} ${secrets} ${secrets === 1 ? 'secret goes' : 'secrets go'} to the keychain.`;
   };
   const save = () => {
     const actions = chosen().map(addCandidate);
@@ -359,8 +359,8 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
       setStage('results');
     });
   };
+  // The action the user came for is first, so Enter confirms; Esc (and the second row) go back.
   const confirmRows = (): MenuRow[] => [
-    {id: 'back', label: 'Back to review', choose: confirmBack},
     {
       id: 'save',
       label: task.busy()
@@ -372,6 +372,7 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
           : 'Add selected servers',
       choose: save,
     },
+    {id: 'back', label: 'Back to review', choose: confirmBack},
   ];
   useSetupMenu(confirmRows, cursor, setCursor, confirmBack, () => stage() === 'confirm' && !task.busy());
 

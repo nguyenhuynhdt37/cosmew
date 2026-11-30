@@ -40,6 +40,36 @@ const states = [
   server({name: 'unchecked', connection: 'stopped', auth: {state: 'unknown'}}),
 ];
 
+test('server rows and details label HTTP as Remote and stdio as Local', async () => {
+  const remote = server();
+  const local = server({
+    name: 'local-docs',
+    transport: 'stdio',
+    endpoint: undefined,
+    installation: {state: 'unmanaged'},
+  });
+  const view = await renderSolid(
+    () => (
+      <Box flexDirection="column">
+        <ServerLabel server={remote} />
+        <ServerLabel server={local} />
+        <ServerDetails server={remote} advanced={false} configPath="/fixture/mcp.json" />
+        <ServerDetails server={local} advanced={false} configPath="/fixture/mcp.json" />
+      </Box>
+    ),
+    {width: 100, rows: 30},
+  );
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('✔ docs  Remote · 5 tools');
+    expect(frame).toContain('✔ local-docs  Local · 5 tools');
+    expect(frame).toContain('Status: ✔ Connected · Remote · User scope');
+    expect(frame).toContain('Status: ✔ Connected · Local · User scope');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('disabled state overrides a stale connected flag in rows, overview and guidance', async () => {
   const disabled = server({enabled: false});
   const view = await renderSolid(

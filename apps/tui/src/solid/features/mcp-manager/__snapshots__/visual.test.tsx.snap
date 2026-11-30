@@ -4,13 +4,14 @@ exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at
 "6 servers · 1 connected · 1 needs
 sign-in · 1 failed · 1 disabled · 1
 connecting · 1 not connected
-✔ docs        HTTP · 5 tools
-⚠ login       HTTP · needs sign-in
-✘ failed      HTTP · Connection failed
-◯ disabled    HTTP · Disabled
-◌ pending     HTTP · Connecting…
-◯ unchecked   HTTP · Not connected
-Status: ✔ Connected · HTTP · User scope
+✔ docs        Remote · 5 tools
+⚠ login       Remote · needs sign-in
+✘ failed      Remote · Connection failed
+◯ disabled    Remote · Disabled
+◌ pending     Remote · Connecting…
+◯ unchecked   Remote · Not connected
+Status: ✔ Connected · Remote · User
+scope
 Endpoint: https://example.test/mcp
 Authentication: Not required
 Ready — ask Cosmew to use this server’s
@@ -23,13 +24,13 @@ Config: /fixture/mcp.json"
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting
  · 1 not connected
-✔ docs        HTTP · 5 tools
-⚠ login       HTTP · needs sign-in
-✘ failed      HTTP · Connection failed
-◯ disabled    HTTP · Disabled
-◌ pending     HTTP · Connecting…
-◯ unchecked   HTTP · Not connected
-Status: ✔ Connected · HTTP · User scope
+✔ docs        Remote · 5 tools
+⚠ login       Remote · needs sign-in
+✘ failed      Remote · Connection failed
+◯ disabled    Remote · Disabled
+◌ pending     Remote · Connecting…
+◯ unchecked   Remote · Not connected
+Status: ✔ Connected · Remote · User scope
 Endpoint: https://example.test/mcp
 Authentication: Not required
 Ready — ask Cosmew to use this server’s tools.
@@ -39,13 +40,13 @@ Config: /fixture/mcp.json"
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
-✔ docs        HTTP · 5 tools
-⚠ login       HTTP · needs sign-in
-✘ failed      HTTP · Connection failed
-◯ disabled    HTTP · Disabled
-◌ pending     HTTP · Connecting…
-◯ unchecked   HTTP · Not connected
-Status: ✔ Connected · HTTP · User scope
+✔ docs        Remote · 5 tools
+⚠ login       Remote · needs sign-in
+✘ failed      Remote · Connection failed
+◯ disabled    Remote · Disabled
+◌ pending     Remote · Connecting…
+◯ unchecked   Remote · Not connected
+Status: ✔ Connected · Remote · User scope
 Endpoint: https://example.test/mcp
 Authentication: Not required
 Ready — ask Cosmew to use this server’s tools.
