@@ -7,11 +7,12 @@ import {
 } from '@cosmew/contracts';
 import {contextHash} from '../context/builder';
 const MAX_ARTIFACT_TARGETS = 32;
+// Path segments and file stems may contain dots (`tests/cart.test.ts`, `vite.config.ts`, `.github/x.md`);
+// a stem-only match such as `test.ts` would demand evidence for a file nobody asked for.
+const TARGET =
+  /(?<![\w./-])(?:\.{1,2}\/)?(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:html?|tsx?|jsx?|css|json|md|py|rs|go)(?![\w-])/gi;
 const targets = (text: string) =>
-  [...new Set(text.match(/(?:[\w-]+\/)*[\w-]+\.(?:html?|tsx?|jsx?|css|json|md|py|rs|go)\b/gi) ?? [])].slice(
-    0,
-    MAX_ARTIFACT_TARGETS,
-  );
+  [...new Set((text.match(TARGET) ?? []).map(path => path.replace(/^\.\//, '')))].slice(0, MAX_ARTIFACT_TARGETS);
 const continuation = (text: string) =>
   /^(?:tiếp(?:\s+tục)?|làm\s+tiếp|continue\b|resume\b|bạn\s+không\s+nhớ)/iu.test(text.trim());
 const artifactAction = /\b(?:create|build|implement|write|edit|modify|fix|update|add)\b|(?:tạo|viết|sửa)/iu;
