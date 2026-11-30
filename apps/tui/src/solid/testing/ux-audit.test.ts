@@ -813,7 +813,7 @@ for (const [width, rows] of sizes) {
           ['tasks', 'No background tasks', 'Ctrl+B moves a running task here.'],
           ['memory', 'No saved memories yet.', 'Ask Cosmew to remember a detail.'],
           ['skills', 'No skills available.', '.cosmew/skills/<name>/SKILL.md'],
-          ['mcp', 'MCP servers provide extra tools.', 'Choose Add server… to connect one.'],
+          ['mcp', 'MCP servers give Cosmew extra tools', 'Paste a link or setup command…'],
         ]) {
           await ui.executeSlashCommand(`/${name}`);
           const empty = await capture(ui, `${name}-empty`, action!);

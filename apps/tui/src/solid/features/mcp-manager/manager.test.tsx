@@ -3,7 +3,7 @@ import {describe, expect, test} from 'bun:test';
 
 import type {McpManagementAction, McpManagerSnapshot, McpCatalogItem} from '@cosmew/sdk';
 import {settle} from '../../../solid/testing/wait';
-import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {dialogFixture as createFixture} from '../../../core/features/picker/test-fixture';
 
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {openSolid} from '../../testing/solid-session';
@@ -36,6 +36,17 @@ const snapshot: McpManagerSnapshot = {
     },
   ],
 };
+
+// These legacy action tests track mutations and catalog browsing. Setup tests
+// exercise the independent scan on open.
+const dialogFixture = (overrides: Parameters<typeof createFixture>[0] = {}) =>
+  createFixture({
+    ...overrides,
+    manageMcp: async (action, signal) => {
+      if (action.type === 'import-scan') return {snapshot, importSources: []};
+      return overrides.manageMcp?.(action, signal) ?? {snapshot};
+    },
+  });
 
 const entry: McpCatalogItem = {
   id: 'fixture',
@@ -97,7 +108,7 @@ test('configured details preserve independent states and disabling uses selected
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     expect(view.frame()).toContain('Authentication: Sign-in required');
     await choose(view, 'Disable');
     await waitLoaded(view);
@@ -168,7 +179,7 @@ test('credential entry is masked and requires separate confirmation; failures do
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'Advanced settings');
     await choose(view, 'Set bearer credential');
     await view.press('private-secret');
@@ -212,7 +223,7 @@ test('GitHub sign-in opens a masked PAT prompt and confirms before saving', asyn
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     expect(view.frame()).not.toContain('Authenticate in browser');
     await choose(view, 'Set GitHub personal access token');
     await view.press('fixture-pat');
@@ -258,7 +269,7 @@ test('a server requiring registered OAuth exposes a masked bearer fallback in de
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     expect(view.frame()).toContain('requires a registered OAuth client');
     expect(view.frame()).not.toContain('Authenticate in browser');
     await choose(view, 'Set bearer credential');
@@ -307,7 +318,7 @@ test('Esc aborts once and drains pending operation before permitting another act
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'Connect');
     expect(view.frame()).toContain('reconnect…');
     await view.press('\x1b');
@@ -339,7 +350,7 @@ test('manual remote setup and removal each show the concrete target before mutat
   });
   try {
     await waitLoaded(view);
-    await choose(view, 'Add server');
+    await choose(view, 'Set up manually');
     await choose(view, 'Remote server');
     await view.press('https://example.test/mcp');
     await view.press(enter);
@@ -371,36 +382,52 @@ test('manual remote setup and removal each show the concrete target before mutat
   }
 });
 
-test('/mcp add opens local setup and waits for confirmation before changing configuration', async () => {
+test('/mcp add opens paste and confirms before saving a local server', async () => {
   const actions: McpManagementAction[] = [];
+  const config = {transport: 'stdio' as const, command: 'npx', args: ['-y', '@example/peekaboo']};
   const {client} = dialogFixture({
     mcpManagerSnapshot: async () => snapshot,
     manageMcp: async action => {
       actions.push(action);
-      return {snapshot};
+      if (action.type === 'parse')
+        return {snapshot, candidates: [{name: 'peekaboo', config, needsValue: [], secretKeys: []}]};
+      return {
+        snapshot: {
+          ...snapshot,
+          servers: [
+            ...snapshot.servers,
+            {
+              ...snapshot.servers[0]!,
+              name: 'peekaboo',
+              transport: 'stdio',
+              enabled: false,
+              connection: 'disabled',
+              auth: {state: 'not-required'},
+            },
+          ],
+        },
+      };
     },
   });
   const ui = await openSolid(client, {width: 100, rows: 28});
   try {
     await ui.executeSlashCommand('/mcp add');
-    await ui.waitFor('Local server (stdio executable)');
+    await ui.waitFor('Paste MCP setup');
+    await ui.type('npx -y @example/peekaboo');
+    await ui.press(enter);
+    await ui.waitFor('Runs on your computer: npx -y @example/peekaboo');
     await ui.press(down);
     await ui.press(enter);
-    await ui.waitFor('Server name');
-    await ui.type('peekaboo');
-    await ui.press(enter);
-    await ui.type('/fixture/bin/peekaboo');
-    await ui.press(enter);
-    await ui.type('["mcp"]');
-    await ui.press(enter);
-    await ui.waitFor('Connecting starts this executable.');
-    expect(actions).toEqual([]);
+    await ui.waitFor('when you connect it');
+    expect(actions).toEqual([{type: 'parse', text: 'npx -y @example/peekaboo'}]);
     await ui.press(down);
     await ui.press(enter);
-    await ui.waitFor('Done.');
-    expect(actions).toEqual([
-      {type: 'add', name: 'peekaboo', config: {transport: 'stdio', command: '/fixture/bin/peekaboo', args: ['mcp']}},
-    ]);
+    await ui.waitFor('Ready to connect');
+    expect(actions[1]).toEqual({
+      type: 'add',
+      name: 'peekaboo',
+      config: {...config, env: {}, enabled: false},
+    });
   } finally {
     await ui.close();
   }
@@ -429,7 +456,7 @@ test('Discover sends only an explicit metadata query and manual local setup pres
     await waitLoaded(view);
     expect(actions).toEqual([{type: 'search', query: 'fixture query'}]);
     await view.press('c');
-    await choose(view, 'Add server');
+    await choose(view, 'Set up manually');
     await choose(view, 'Local server');
     await view.press('local');
     await view.press(enter);
@@ -470,7 +497,7 @@ test('edit remote endpoint keeps identity, omits secret config and confirms full
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'Advanced settings');
     await choose(view, 'Edit remote endpoint');
     expect(view.frame()).toContain('https://example.test/old');
@@ -508,7 +535,7 @@ test('invalid dotted or oversized names stay editable and never reach the backen
     });
     try {
       await waitLoaded(view);
-      await choose(view, 'Add server');
+      await choose(view, 'Set up manually');
       await choose(view, 'Remote server');
       await view.press('https://example.test/mcp');
       await view.press(enter);
@@ -582,7 +609,7 @@ test('local edit requests new arguments without exposing old environment and pre
   });
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'Advanced settings');
     await choose(view, 'Replace local executable');
     expect(view.frame()).toContain('Replacement local executable');
@@ -590,7 +617,7 @@ test('local edit requests new arguments without exposing old environment and pre
     await view.press(enter);
     await view.press('["space here"]');
     await view.press(enter);
-    expect(view.frame()).toContain('Old environment is cleared');
+    expect(view.frame()).toContain('Existing environment variables are kept');
     expect(actions).toHaveLength(0);
     await view.press(down);
     await view.press(enter);
@@ -618,7 +645,7 @@ test('MCP opens the Claude-style server list without a tabbed manager header', a
     expect(view.frame()).toContain('remote');
     expect(view.frame()).toContain('needs sign-in');
     expect(view.frame()).not.toContain('c Configured · d Discover');
-    expect(view.frame()).toContain('Enter view');
+    expect(view.frame()).toContain('Enter select');
   } finally {
     await view.unmount();
   }
@@ -636,8 +663,8 @@ test('remote setup asks for URL first, suggests a name, and retains invalid inpu
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    await view.press(enter);
-    await view.press(enter);
+    await choose(view, 'Set up manually');
+    await choose(view, 'Remote server');
     expect(view.frame()).toContain('Server URL');
     expect(view.frame()).toContain('https://developers.openai.com/mcp');
     await view.press('not-a-url');
@@ -677,7 +704,7 @@ test('auth-free server details put tools first and hide credential controls in A
     await waitLoaded(view);
     expect(view.frame()).toContain('✔ remote');
     expect(view.frame()).toContain('5 tools');
-    await view.press(enter);
+    await choose(view, 'remote');
     expect(view.frame()).toContain('✔ Connected');
     expect(view.frame()).toContain('Authentication: Not required');
     expect(view.frame()).toContain('https://developers.openai.com/mcp');
@@ -701,7 +728,7 @@ test('Tab navigation preserves fields and cannot skip URL validation before conf
   const view = await renderSolid(() => <McpManagerDialog width={60} />, {client: fixture.client, width: 60, rows: 40});
   try {
     await waitLoaded(view);
-    await choose(view, 'Add server');
+    await choose(view, 'Set up manually');
     await choose(view, 'Remote server');
     await view.press('\t');
     await view.press('chosen');
@@ -738,13 +765,13 @@ test('duplicate server names are explained inline, and list navigation stops at 
   });
   try {
     await waitLoaded(view);
-    await choose(view, 'Add server');
+    await choose(view, 'Set up manually');
     for (let i = 0; i < 20; i++) await view.press(down);
     await view.press(enter);
     expect(view.frame()).toContain('Local executable');
     await view.press('remote');
     await view.press(enter);
-    expect(view.frame()).toContain('That server name already exists');
+    expect(view.frame()).toContain('This name is already used');
     expect(view.frame()).toContain('Server name: remote');
     expect(actions).toHaveLength(0);
   } finally {
@@ -757,7 +784,7 @@ test('Escape backs out of tools and advanced settings to the server before retur
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'View tools');
     expect(view.frame()).toContain('remote tools');
     await view.press('\x1b');
@@ -830,7 +857,7 @@ test('tools filter by name and description, and Esc clears a filter before leavi
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'View tools');
     await view.press('/');
     await view.press('documentation');
@@ -885,7 +912,7 @@ test('managed installations do not advertise unsupported executable replacement,
   const view = await renderSolid(() => <McpManagerDialog width={90} />, {client: fixture.client, width: 90, rows: 40});
   try {
     await waitLoaded(view);
-    await view.press(enter);
+    await choose(view, 'remote');
     await choose(view, 'Advanced settings');
     expect(view.frame()).not.toContain('Replace local executable');
     expect(view.frame()).toContain('1.0.0');

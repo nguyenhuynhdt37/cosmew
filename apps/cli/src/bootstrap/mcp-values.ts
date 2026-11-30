@@ -27,7 +27,13 @@ export function mcpValueView(values: Record<string, string>, redact: (text: stri
   return Object.entries(values).map(([key, value]) => {
     if (value.startsWith(MCP_KEYRING_PREFIX)) return {key, kind: mcpKeyringId(value) ? 'keyring' : 'missing'};
     if (value.startsWith(MCP_IMPORT_PREFIX) || mcpValueNeedsInput(value, key)) return {key, kind: 'missing'};
-    if (hasMcpHostReference(value)) return {key, kind: 'host-env'};
+    if (hasMcpHostReference(value)) {
+      // Expose variable names only. Literal parts, defaults and resolved values stay on the host.
+      const names = [
+        ...new Set([...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g)].map(match => match[1])),
+      ];
+      return {key, kind: 'host-env', value: names.map(name => '${' + redact(name!) + '}').join(' ')};
+    }
     return {key, kind: 'plain', ...(!mcpValueLooksSecret(key, value) ? {value: redact(value)} : {})};
   });
 }

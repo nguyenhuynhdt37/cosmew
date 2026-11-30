@@ -10,7 +10,14 @@ import {useTheme} from '../../contexts/theme';
 import {DialogBody, DialogFrame, KeyHint, Panel, SearchBox, TextLine, safeText, wrapText} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
-import {Overview, ServerDetails, ServerLabel} from './components';
+import {Overview, ServerDetails, ServerLabel, ProblemLines} from './components';
+import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
+import {importLabel, setupNameError} from '../../../core/features/mcp-manager/setup';
+import {useMcpImportSources} from './discovery';
+import {PasteSetup} from './paste';
+import {ImportSetup} from './import';
+import {EnvEditor} from './env-editor';
+import {DiscardForm} from './setup-ui';
 import {remoteUrlError, serverRow, suggestedServerName} from './presentation';
 
 type Choice = {id: string; label: string; content?: JSX.Element | (() => JSX.Element); choose: () => void};
@@ -23,6 +30,7 @@ type Form = {
   hints?: string[];
   validate?: (values: string[], at: number) => string | undefined;
   suggestName?: boolean;
+  initial?: string[];
 };
 type View = 'Configured' | 'Discover' | 'Recommended';
 
@@ -44,10 +52,32 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
   const [catalog, setCatalog] = createSignal<McpCatalogItem>();
   const [toolsView, setToolsView] = createSignal(false);
   const [advanced, setAdvanced] = createSignal(false);
-  const [adding, setAdding] = createSignal(props.initialAdd === true);
+  const [adding, setAdding] = createSignal(false);
+  const [flow, setFlow] = createSignal<'paste' | 'import' | 'values' | undefined>(
+    props.initialAdd ? 'paste' : undefined,
+  );
+  const [initialKey, setInitialKey] = createSignal<string>();
+  const [justAdded, setJustAdded] = createSignal<string[]>([]);
+  const sources = useMcpImportSources(() => snapshot()?.servers);
+  const openValues = (key?: string) => {
+    setInitialKey(key);
+    setFlow('values');
+  };
+  const acceptSnapshot = (latest: McpManagerSnapshot) => {
+    setSnapshot(latest);
+    setSelected(current => latest.servers.find(server => server.name === current?.name));
+  };
+  const openedAfterSetup = (server: McpManagedServer) => {
+    setSelected(server);
+    setFlow(undefined);
+    setCursor(0);
+    setMessage('');
+  };
   const [problemsView, setProblemsView] = createSignal(false);
   const [cursor, setCursor] = createSignal(0);
   const [form, setForm] = createSignal<Form>();
+  const [discardForm, setDiscardForm] = createSignal(false);
+  let formBeforeConfirm: Form | undefined;
   const [confirmation, setConfirmation] = createSignal<{action: McpManagementAction; summary: string}>();
   const [message, setMessage] = createSignal('');
   const [noticeTone, setNoticeTone] = createSignal<'info' | 'success' | 'error'>('info');
@@ -88,7 +118,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
         const result = await client.manageMcp(action, operation.signal);
         if (!mounted) return;
         // Snapshot remains authoritative even after cancellation: the operation may have completed.
-        setSnapshot(result.snapshot);
+        acceptSnapshot(result.snapshot);
         if (operation.signal.aborted) {
           setMessage('Cancelled. Check current state before retrying.');
           return;
@@ -154,9 +184,8 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
       try {
         const latest = await client.mcpManager();
         if (!mounted) return;
-        setSnapshot(latest);
+        acceptSnapshot(latest);
         setLoadError(false);
-        setSelected(current => latest.servers.find(server => server.name === current?.name));
         setNoticeTone('info');
         setMessage(
           operation.signal.aborted
@@ -189,7 +218,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
   ) => {
     setMessage('');
     setNoticeTone('info');
-    setForm({labels, values: initial ?? labels.map(() => ''), at: 0, finish, secret, ...guidance});
+    setForm({labels, values: initial ?? labels.map(() => ''), initial, at: 0, finish, secret, ...guidance});
     setCursor(0);
   };
 
@@ -213,10 +242,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
   };
 
   const nameError = (name: string) => {
-    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name))
-      return 'Use 1–32 letters, digits, underscores or hyphens for the server name.';
-    if (snapshot()?.servers.some(server => server.name === name))
-      return 'That server name already exists. Choose another name or edit the existing server.';
+    return setupNameError(name, snapshot()?.servers.map(server => server.name) ?? []);
   };
 
   const manual = (transport: 'http' | 'stdio') => {
@@ -309,7 +335,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
                 name: server.name,
                 config: {transport: 'stdio', command: values[0]!, args, enabled: server.enabled},
               },
-              `Replace ${server.name} with ${values[0]} ${args.join(' ')}? Old environment is cleared. Managed installation ownership may be removed. Connecting starts this executable.`,
+              `Replace ${server.name} with ${values[0]} ${args.join(' ')}? Existing environment variables are kept. Connecting starts this executable.`,
             );
           }
         } catch {
@@ -343,7 +369,8 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
 
   const authenticationChoice = (server: McpManagedServer): Choice => ({
     id: 'authenticate',
-    label: server.auth.method === 'github-pat' ? 'Set GitHub personal access token' : 'Authenticate in browser',
+    label:
+      server.auth.method === 'github-pat' ? 'Set GitHub personal access token' : 'Sign in (authenticate in browser)',
     choose: () => {
       if (server.auth.method !== 'github-pat') {
         run({type: 'login', name: server.name});
@@ -356,6 +383,29 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
       );
     },
   });
+
+  const browserSignInAvailable = (server: McpManagedServer) =>
+    !['metadata-unavailable', 'metadata-invalid', 'client-registration-required', 'unsupported-flow'].some(
+      issue => issue === server.auth.issue,
+    );
+  const fixProblem = (server: McpManagedServer) => {
+    switch (describeMcpProblem(server)?.fixAction) {
+      case 'retry':
+        run({type: 'reconnect', name: server.name});
+        return;
+      case 'sign-in':
+        (server.auth.method === 'github-pat' || browserSignInAvailable(server)
+          ? authenticationChoice(server)
+          : bearerChoice(server)
+        ).choose();
+        return;
+      case 'values':
+        openValues(/^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1]);
+        return;
+      case 'endpoint':
+        edit(server);
+    }
+  };
 
   const advancedChoices = (server: McpManagedServer): Choice[] => [
     ...(server.transport === 'http'
@@ -419,7 +469,15 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
     const sel = selected();
     if (sel) {
       if (advanced()) return advancedChoices(sel);
+      const staged = justAdded().includes(sel.name) && !sel.enabled;
+      const connection: Choice = {
+        id: 'reconnect',
+        label: staged || sel.connection === 'stopped' ? 'Connect' : 'Reconnect',
+        choose: () => run({type: staged ? 'enable' : 'reconnect', name: sel.name}),
+      };
+      const problem = describeMcpProblem(sel);
       return [
+        ...(staged ? [connection] : []),
         {
           id: 'tools',
           label: `View tools (${sel.toolCount})`,
@@ -430,30 +488,31 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
             setCursor(0);
           },
         },
+        ...(!staged
+          ? [
+              connection,
+              {
+                id: 'enabled',
+                label: sel.enabled ? 'Disable' : 'Enable',
+                choose: () => run({type: sel.enabled ? 'disable' : 'enable', name: sel.name}),
+              },
+            ]
+          : []),
         {
-          id: 'reconnect',
-          label: sel.connection === 'stopped' ? 'Connect' : 'Reconnect',
-          choose: () => run({type: 'reconnect', name: sel.name}),
+          id: 'values',
+          label:
+            sel.transport === 'http'
+              ? `HTTP headers (${sel.headers?.length ?? 0})`
+              : `Environment variables (${sel.env?.length ?? 0})`,
+          choose: () => openValues(),
         },
-        {
-          id: 'enabled',
-          label: sel.enabled ? 'Disable' : 'Enable',
-          choose: () => run({type: sel.enabled ? 'disable' : 'enable', name: sel.name}),
-        },
-        ...(sel.transport === 'http' && ['needs-login', 'expired'].includes(sel.auth.state)
+        ...(problem?.fixLabel && problem.fixAction !== 'sign-in' && problem.fixAction !== 'retry'
+          ? [{id: 'fix', label: problem.fixLabel, choose: () => fixProblem(sel)}]
+          : []),
+        ...(sel.transport === 'http' && !staged && problem?.fixAction === 'sign-in'
           ? sel.auth.method === 'github-pat'
             ? [authenticationChoice(sel)]
-            : [
-                ...([
-                  'metadata-unavailable',
-                  'metadata-invalid',
-                  'client-registration-required',
-                  'unsupported-flow',
-                ].some(issue => issue === sel.auth.issue)
-                  ? []
-                  : [authenticationChoice(sel)]),
-                bearerChoice(sel),
-              ]
+            : [...(browserSignInAvailable(sel) ? [authenticationChoice(sel)] : []), bearerChoice(sel)]
           : []),
         {
           id: 'diagnostics',
@@ -477,9 +536,41 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
         {id: 'local', label: 'Local server (stdio executable)', choose: () => manual('stdio')},
       ];
     }
+    if (!snapshot() && !loadError()) return [];
     const list = filteredServers();
     const maxNameWidth = Math.min(32, Math.max(0, ...list.map(item => item.name.length)));
+    const empty = !snapshot()?.servers.length;
+    const incoming = importLabel(sources());
+    const manualChoice: Choice = {
+      id: 'manual',
+      label: 'Set up manually…',
+      choose: () => {
+        setAdding(true);
+        setCursor(0);
+        setMessage('');
+      },
+    };
     return [
+      ...(!query()
+        ? [
+            {
+              id: 'add',
+              label: empty ? 'Paste a link or setup command…' : 'Add server…',
+              choose: () => setFlow('paste'),
+            },
+            ...(incoming
+              ? [
+                  {
+                    id: 'import',
+                    label: incoming,
+                    choose: () => {
+                      setFlow('import');
+                    },
+                  },
+                ]
+              : []),
+          ]
+        : []),
       ...list.map(server => ({
         id: `server:${server.name}`,
         label: serverRow(server),
@@ -493,18 +584,18 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           setMessage('');
         },
       })),
-      {
-        id: 'add',
-        label: 'Add server…',
-        choose: () => {
-          setAdding(true);
-          setCursor(0);
-          setMessage('');
-        },
-      },
-      {id: 'discover', label: 'Browse MCP registry…', choose: () => switchView('Discover')},
-      {id: 'recommended', label: 'Recommended servers…', choose: () => switchView('Recommended')},
-      {id: 'refresh', label: 'Refresh status', choose: refresh},
+      ...(!query()
+        ? [
+            ...(!empty ? [{id: 'discover', label: 'Browse MCP registry…', choose: () => switchView('Discover')}] : []),
+            {
+              id: 'recommended',
+              label: empty ? 'Browse recommended servers…' : 'Recommended servers…',
+              choose: () => switchView('Recommended'),
+            },
+            manualChoice,
+            ...(!empty || loadError() ? [{id: 'refresh', label: 'Refresh status', choose: refresh}] : []),
+          ]
+        : []),
       ...(snapshot()?.problems.length
         ? [
             {
@@ -552,6 +643,8 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           label: 'Cancel',
           choose: () => {
             setConfirmation(undefined);
+            setForm(formBeforeConfirm);
+            formBeforeConfirm = undefined;
             setCursor(0);
           },
         },
@@ -560,6 +653,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           label: 'Confirm',
           choose: () => {
             const action = conf.action;
+            formBeforeConfirm = undefined;
             setConfirmation(undefined);
             setCursor(0);
             run(action);
@@ -580,7 +674,7 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
               : `Manual setup: ${recipe.reason}`,
         choose: () => {
           if (recipe.kind === 'manual') {
-            setMessage('Use MCP servers → Add server, then choose remote URL or local executable.');
+            setMessage('Open MCP servers and choose Set up manually.');
             return;
           }
           openForm(['Server name'], values => {
@@ -635,6 +729,9 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           setCursor(0);
         },
       })),
+      ...(view() === 'Recommended' && !snapshot()?.servers.length
+        ? [{id: 'registry', label: 'Browse MCP registry…', choose: () => switchView('Discover')}]
+        : []),
       ...(view() === 'Discover' && nextCursor()
         ? [
             {
@@ -665,12 +762,19 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
       setMessage('');
       return;
     }
-    if (form()) {
-      setForm(undefined);
+    const currentForm = form();
+    if (currentForm) {
+      if (currentForm.at > 0) setForm({...currentForm, at: currentForm.at - 1});
+      else if (currentForm.values.some((value, at) => value !== (currentForm.initial?.[at] ?? ''))) {
+        setDiscardForm(true);
+        setCursor(0);
+      } else setForm(undefined);
       return;
     }
     if (confirmation()) {
       setConfirmation(undefined);
+      setForm(formBeforeConfirm);
+      formBeforeConfirm = undefined;
       setCursor(0);
       return;
     }
@@ -705,6 +809,8 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
     router.close();
   };
 
+  const focusedServer = () =>
+    selected() ?? snapshot()?.servers.find(server => choices()[cursor()]?.id === `server:${server.name}`);
   const isFallback = () => Boolean(snapshot() && !snapshot()!.supported && props.fallback);
 
   useKeymap(
@@ -748,17 +854,18 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
             }
             setForm(undefined);
             currentForm.finish(currentForm.values);
+            if (confirmation()) formBeforeConfirm = currentForm;
           }
         } else choices()[cursor()]?.choose();
       },
     },
-    {isActive: () => !isFallback()},
+    {isActive: () => !isFallback() && !flow() && !discardForm()},
   );
 
   createKeybindings(
     {},
     {
-      isActive: () => !isFallback(),
+      isActive: () => !isFallback() && !flow() && !discardForm(),
       onKey: (text, key) => {
         if (task.busy() || key.eventType === 'release' || key.ctrl || key.meta || key.escape || key.return) return;
         const currentForm = form();
@@ -805,9 +912,21 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
             return true;
           }
           if (text === 'a' && view() === 'Configured' && !selected() && !adding() && !problemsView()) {
-            setAdding(true);
+            setFlow('paste');
+            return true;
+          }
+          const server = focusedServer();
+          const problem = server && !toolsView() && !adding() ? describeMcpProblem(server) : undefined;
+          const fix = problem?.fixAction;
+          if (
+            server &&
+            ((text === 'r' && fix === 'retry') ||
+              (text === 's' && fix === 'sign-in') ||
+              (text === 'e' && (fix === 'values' || fix === 'endpoint')))
+          ) {
+            setSelected(server);
             setCursor(0);
-            setMessage('');
+            fixProblem(server);
             return true;
           }
           if (key.tab) {
@@ -831,7 +950,15 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
     },
   );
 
-  const room = () => Math.max(1, Math.min(size.visibleRows, size.width < 64 ? 5 : selected() ? 6 : 10));
+  const hasFocusedProblem = () => {
+    const server = focusedServer();
+    return !!server && !!describeMcpProblem(server);
+  };
+  const room = () => {
+    const narrow = size.width < 64;
+    const limit = narrow ? (selected() || hasFocusedProblem() ? 3 : 6) : selected() ? 6 : 10;
+    return Math.max(1, Math.min(size.visibleRows, limit));
+  };
   const first = () => Math.max(0, cursor() - room() + 1);
   const title = () =>
     problemsView()
@@ -861,13 +988,32 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
   const enterAction = () => {
     const id = choices()[cursor()]?.id;
     if (id?.startsWith('server:')) return 'view';
-    if (id === 'add') return 'add';
+    if (id === 'add') return 'select';
     if (id === 'refresh') return 'refresh';
     return 'select';
   };
 
-  return (
-    <Show when={!isFallback()} fallback={props.fallback}>
+  const setup = {
+    get width() {
+      return size.width;
+    },
+    get snapshot() {
+      return snapshot();
+    },
+    onSnapshot: (latest: McpManagerSnapshot) => {
+      const names = new Set(snapshot()?.servers.map(server => server.name));
+      setJustAdded(previous => [
+        ...previous,
+        ...latest.servers.filter(server => !names.has(server.name)).map(server => server.name),
+      ]);
+      acceptSnapshot(latest);
+    },
+    onAdded: openedAfterSetup,
+    onBack: () => setFlow(undefined),
+  };
+
+  const main = () => {
+    return (
       <Show
         when={!confirmation()}
         fallback={
@@ -914,7 +1060,8 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
               view() === 'Configured'
             }
           >
-            <Overview servers={snapshot()?.servers ?? []} />
+            <Overview servers={snapshot()?.servers ?? []} width={size.width} />
+            <Show when={focusedServer()}>{server => <ProblemLines server={server()} />}</Show>
             <Show when={query()}>
               <TextLine color={theme.color('foregroundMuted')}>
                 {`${filteredServers().length} of ${snapshot()?.servers.length ?? 0} servers`}
@@ -924,7 +1071,13 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           <Show when={selected() && !form() && !confirmation() ? selected() : undefined}>
             {sel => (
               <>
-                <ServerDetails server={sel()} advanced={advanced()} configPath={snapshot()?.configPath ?? ''} />
+                <ServerDetails
+                  server={sel()}
+                  advanced={advanced()}
+                  configPath={snapshot()?.configPath ?? ''}
+                  staged={justAdded().includes(sel().name) && !sel().enabled}
+                  compact={size.width < 64}
+                />
                 <Show when={toolsView() && sel().tools.length === 0}>
                   <TextLine>No tools discovered. Go back and connect the server first.</TextLine>
                 </Show>
@@ -998,7 +1151,15 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
           </Show>
           <Show when={message()}>{msg => <TextLine color={theme.color(noticeTone())}>{msg()}</TextLine>}</Show>
           <Show when={progress()}>{prog => <TextLine color={theme.color('info')}>{prog()}</TextLine>}</Show>
-          <Show when={!form() && !confirmation() && !task.busy()}>
+          <Show
+            when={
+              !form() &&
+              !confirmation() &&
+              !task.busy() &&
+              (view() !== 'Configured' ||
+                (snapshot()?.servers.length && (size.width >= 64 || (!selected() && !hasFocusedProblem()))))
+            }
+          >
             <TextLine color={theme.color('foregroundMuted')}>
               {canFilter()
                 ? '/ filter · f refresh status' + (!selected() ? '\na add · d registry · r recommended' : '')
@@ -1013,6 +1174,39 @@ export function McpManagerDialog(props: DialogProps & {fallback?: JSX.Element; i
                 : `↑/↓ move · Enter ${enterAction()} · Esc ${task.busy() ? 'cancel' : !selected() && !adding() && !catalog() && !problemsView() && view() === 'Configured' ? 'close' : 'back'}`}
           </TextLine>
         </Panel>
+      </Show>
+    );
+  };
+  return (
+    <Show when={!isFallback()} fallback={props.fallback}>
+      <Show when={flow() || discardForm()} fallback={main()}>
+        <Show when={flow() === 'paste'}>
+          <PasteSetup {...setup} />
+        </Show>
+        <Show when={flow() === 'import'}>
+          <ImportSetup {...setup} sources={sources()} />
+        </Show>
+        <Show when={flow() === 'values' ? selected() : undefined}>
+          {server => (
+            <EnvEditor
+              width={size.width}
+              server={server()}
+              initialKey={initialKey()}
+              onSnapshot={acceptSnapshot}
+              onBack={setup.onBack}
+            />
+          )}
+        </Show>
+        <Show when={discardForm()}>
+          <DiscardForm
+            width={size.width}
+            keep={() => setDiscardForm(false)}
+            discard={() => {
+              setDiscardForm(false);
+              setForm(undefined);
+            }}
+          />
+        </Show>
       </Show>
     </Show>
   );

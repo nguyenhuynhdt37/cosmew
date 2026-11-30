@@ -1,15 +1,15 @@
-▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
  ▀██▄██▀
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
   1 server · 1 needs sign-in
-  ❯ ⚠ catalog  HTTP · needs sign-in
-    Add server…
+  ❯ Add server…
+    ⚠ catalog  HTTP · needs sign-in
     Browse MCP registry…
     Recommended servers…
+    Set up manually…
     Refresh status
   / filter · f refresh status
   a add · d registry · r recommended
-  ↑/↓ move · Enter view · Esc close
+  ↑/↓ move · Enter select · Esc close

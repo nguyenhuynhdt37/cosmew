@@ -1161,3 +1161,7 @@ báo dòng chỉ dẫn mới về thư mục checkout trong `AGENTS.md`. Phần 
 nguyên nội dung do phiên khác cập nhật. Không thêm dependency hoặc patch
 package. [ADR 0130](../../adr/0130-streaming-terminal-frame-output.md) ·
 [ADR 0131](../../adr/0131-demand-driven-streaming-renderer.md)
+
+### Golden frames cho thiết lập MCP
+
+`apps/tui/src/solid/features/mcp-manager/setup.test.tsx` kiểm tra khung trang trống, bản xem trước khi dán và danh sách nhập tại 40×15, 80×24 và 120×40. Các khung nằm trong `__snapshots__/setup.test.tsx.snap`. Khung trang trống và danh sách đã cấu hình của phiên TUI nằm trong `ux-audit/frames/u3/`. Các fixture dùng SDK giả và renderer OpenTUI, nên bằng chứng keychain hệ điều hành và MCP thật vẫn cần kiểm chứng trên host.

@@ -1,12 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, For, Show} from 'solid-js';
-import {MCP_OAUTH_ISSUES} from '@cosmew/contracts';
+import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
 import type {McpManagedServer} from '@cosmew/sdk';
 import {useTheme} from '../../contexts/theme';
-import {Box, Text, TextLine, safeText, stringCells} from '../../ui';
+import {Box, Text, TextLine, safeText, stringCells, wrapText} from '../../ui';
 import {serverStatus, type ServerStatusKind} from './presentation';
 
-export function Overview(props: {servers: McpManagedServer[]}) {
+const EMPTY_INTRO = 'MCP servers give Cosmew extra tools, like GitHub, a browser or a database.';
+
+export function Overview(props: {servers: McpManagedServer[]; width?: number}) {
   const theme = useTheme();
   const visible = createMemo(() => {
     const counts: Record<ServerStatusKind, number> = {
@@ -26,28 +28,32 @@ export function Overview(props: {servers: McpManagedServer[]}) {
       {count: counts.connecting, label: 'connecting', tone: 'info'},
       {count: counts.stopped, label: 'not connected', tone: 'foregroundMuted'},
     ] as const;
-    return summaries.filter(item => item.count > 0 || (!props.servers.length && item.label === 'connected'));
+    return summaries.filter(item => item.count > 0);
   });
   return (
-    <Box flexDirection="column" minWidth={0}>
-      <Text wrap="wrap">
-        {`${props.servers.length} ${props.servers.length === 1 ? 'server' : 'servers'}`}
-        <For each={visible()}>
-          {item => (
-            <Text>
-              <Text color={theme.color('foregroundMuted')}> · </Text>
-              <Text color={theme.color(item.tone)}>{`${item.count} ${item.label}`}</Text>
-            </Text>
-          )}
+    <Show
+      when={props.servers.length}
+      // Word-wrap here: the native wrap keeps the break's space and indents continuation lines.
+      fallback={
+        <For each={wrapText(EMPTY_INTRO, Math.max(10, (props.width ?? 200) - 4))}>
+          {line => <TextLine>{line.trim()}</TextLine>}
         </For>
-      </Text>
-      {!props.servers.length ? (
-        <Box flexDirection="column">
-          <TextLine>MCP servers provide extra tools.</TextLine>
-          <TextLine>Choose Add server… to connect one.</TextLine>
-        </Box>
-      ) : null}
-    </Box>
+      }
+    >
+      <Box flexDirection="column" minWidth={0}>
+        <Text wrap="wrap">
+          {`${props.servers.length} ${props.servers.length === 1 ? 'server' : 'servers'}`}
+          <For each={visible()}>
+            {item => (
+              <Text>
+                <Text color={theme.color('foregroundMuted')}> · </Text>
+                <Text color={theme.color(item.tone)}>{`${item.count} ${item.label}`}</Text>
+              </Text>
+            )}
+          </For>
+        </Text>
+      </Box>
+    </Show>
   );
 }
 
@@ -89,9 +95,51 @@ const guidance: Record<ServerStatusKind, string> = {
   stopped: 'Choose Connect or Reconnect to discover this server’s tools.',
 };
 
-export function ServerDetails(props: {server: McpManagedServer; advanced: boolean; configPath: string}) {
+const oauthIssues = {
+  'metadata-unavailable': 'OAuth metadata is missing or unreachable.',
+  'metadata-invalid': 'OAuth metadata failed issuer or resource validation.',
+  'client-registration-required': 'This server requires a registered OAuth client.',
+  'unsupported-flow': 'This server does not offer a compatible OAuth authorization-code flow.',
+  'registration-failed': 'The OAuth server rejected or could not complete client registration.',
+  'authorization-failed': 'Browser authorization did not complete. Retry sign-in.',
+  'token-exchange-failed': 'The OAuth token exchange failed. Retry sign-in.',
+};
+
+export function ProblemLines(props: {server: McpManagedServer}) {
+  const theme = useTheme();
+  const problem = () => describeMcpProblem(props.server);
+  return (
+    <Show when={problem()}>
+      {item => (
+        <>
+          <TextLine bold color={theme.color('warning')}>
+            {item().title}
+          </TextLine>
+          <Show when={item().explanation}>
+            <TextLine>{item().explanation}</TextLine>
+          </Show>
+          <Show when={item().fixAction && item().fixAction !== 'retry'}>
+            <TextLine color={theme.color('foregroundMuted')}>
+              {`${item().fixAction === 'sign-in' ? 's' : 'e'} ${item().fixLabel}`}
+            </TextLine>
+          </Show>
+        </>
+      )}
+    </Show>
+  );
+}
+
+export function ServerDetails(props: {
+  server: McpManagedServer;
+  advanced: boolean;
+  configPath: string;
+  staged?: boolean;
+  compact?: boolean;
+}) {
   const theme = useTheme();
   const status = () => serverStatus(props.server);
+  const estimate = () =>
+    Math.ceil(props.server.tools.reduce((chars, tool) => chars + tool.name.length + tool.description.length, 0) / 4);
   const authTone = () =>
     ['needs-login', 'expired'].includes(props.server.auth.state)
       ? 'warning'
@@ -102,25 +150,32 @@ export function ServerDetails(props: {server: McpManagedServer; advanced: boolea
     <Box flexDirection="column" minWidth={0}>
       <Text wrap="wrap">
         <Text color={theme.color('foregroundMuted')}>Status: </Text>
-        <Text color={theme.color(status().tone)}>{`${status().icon} ${status().text}`}</Text>
+        <Text
+          color={theme.color(status().tone)}
+        >{`${status().icon} ${props.staged ? 'Ready to connect' : status().text}`}</Text>
         <Text color={theme.color('foregroundMuted')}>
           {` · ${props.server.transport === 'http' ? 'HTTP' : 'stdio'} · User scope`}
         </Text>
       </Text>
+      <Show when={props.compact}>
+        <ProblemLines server={props.server} />
+      </Show>
       <Show when={props.server.endpoint}>{endpoint => <TextLine>{`Endpoint: ${endpoint()}`}</TextLine>}</Show>
       <Text wrap="wrap">
         <Text color={theme.color('foregroundMuted')}>Authentication: </Text>
         <Text color={theme.color(authTone())}>{authLabels[props.server.auth.state]}</Text>
       </Text>
       <TextLine color={theme.color(status().kind === 'connected' ? 'success' : 'info')}>
-        {status().kind === 'auth' && props.server.auth.method === 'github-pat'
-          ? 'Use Set GitHub personal access token to connect.'
-          : status().kind === 'auth' && props.server.auth.issue
-            ? 'Use a bearer token if the provider supplies one. Retry browser sign-in in Advanced settings.'
-            : guidance[status().kind]}
+        {props.staged
+          ? 'Choose Connect to start using this server.'
+          : status().kind === 'auth' && props.server.auth.method === 'github-pat'
+            ? 'Use Set GitHub personal access token to connect.'
+            : status().kind === 'auth' && props.server.auth.issue
+              ? 'Use a bearer token if the provider supplies one. Retry browser sign-in in Advanced settings.'
+              : guidance[status().kind]}
       </TextLine>
       <Show when={props.server.auth.issue && status().kind !== 'connected' ? props.server.auth.issue : undefined}>
-        {issue => <TextLine color={theme.color('warning')}>{MCP_OAUTH_ISSUES[issue()]}</TextLine>}
+        {issue => <TextLine color={theme.color('warning')}>{oauthIssues[issue()]}</TextLine>}
       </Show>
       <Show when={props.advanced}>
         <TextLine color={theme.color('foregroundMuted')}>
@@ -135,8 +190,13 @@ export function ServerDetails(props: {server: McpManagedServer; advanced: boolea
           </TextLine>
         </Show>
       </Show>
-      <Show when={props.server.diagnostic}>
-        {diag => <TextLine color={theme.color(status().kind === 'failed' ? 'error' : 'warning')}>{diag()}</TextLine>}
+      <Show when={props.server.tools.length > 0}>
+        <TextLine
+          color={theme.color('foregroundMuted')}
+        >{`≈${estimate()} tokens of tool descriptions (estimate)`}</TextLine>
+      </Show>
+      <Show when={!props.compact}>
+        <ProblemLines server={props.server} />
       </Show>
     </Box>
   );

@@ -1,0 +1,144 @@
+import type {
+  McpImportCandidate,
+  McpImportSource,
+  McpManagedValue,
+  McpManagementAction,
+  McpServerConfiguration,
+} from '@cosmew/sdk';
+
+export const visibleImportSources = (sources: McpImportSource[]) =>
+  sources.filter(source => source.candidates.length || source.problems.length);
+
+export function importLabel(sources: McpImportSource[]): string | undefined {
+  const available = sources
+    .map(source => ({label: source.label, count: source.candidates.filter(item => !item.alreadyConfigured).length}))
+    .filter(source => source.count);
+  const count = available.reduce((sum, source) => sum + source.count, 0);
+  if (count)
+    return `Import ${count} ${count === 1 ? 'server' : 'servers'} from ${available.map(source => source.label).join(', ')}`;
+}
+
+export function targetDescription(config: McpServerConfiguration, short = false): string {
+  if (config.transport === 'http') {
+    const [endpoint, query] = config.url.split('?', 2);
+    const target = endpoint + (query !== undefined ? '?…' : '');
+    return short ? target : `Connects to: ${target}`;
+  }
+  const args = config.args ?? [];
+  const command = [config.command, ...args.map((arg, at) => displayArgument(arg, args[at - 1]))]
+    .map(part => (/\s/.test(part) || !part ? JSON.stringify(part) : part))
+    .join(' ');
+  return short ? command : `Runs on your computer: ${command}`;
+}
+
+function displayArgument(arg: string, previous: string | undefined): string {
+  const assignment = /^(-*[\w-]+)=(.*)$/.exec(arg);
+  if (assignment && isSecretValue(assignment[1]!, assignment[2]!)) return `${assignment[1]}=•••`;
+  if ((previous?.startsWith('-') && isSecretKey(previous)) || isSecretValue('', arg)) return '•••';
+  return arg;
+}
+
+export function targetSummary(config: McpServerConfiguration): string {
+  const target = targetDescription(config, true);
+  return target.length <= 116 ? target : target.slice(0, 113) + '…';
+}
+
+export function setupNameError(name: string, existing: readonly string[]): string | undefined {
+  if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name) || name.includes('__') || ['prototype', 'constructor'].includes(name))
+    return 'Use 1–32 letters, digits, hyphens or single underscores. Choose a different name if this one is reserved.';
+  if (existing.includes(name)) return 'This name is already used. Choose a different name.';
+}
+
+export interface CandidateDraft {
+  candidate: McpImportCandidate;
+  name: string;
+  edits: Record<string, string>;
+}
+
+export function candidateFields(draft: CandidateDraft) {
+  const {config, needsValue, secretKeys, name} = draft.candidate;
+  const values = config.transport === 'http' ? config.headers : config.env;
+  return [...new Set([...Object.keys(values ?? {}), ...needsValue])].map(key => {
+    const edited = Object.hasOwn(draft.edits, key);
+    const original = Object.hasOwn(values ?? {}, key) ? values![key]! : '';
+    const preview = original.startsWith('cosmew-import:');
+    const renamedPreview = preview && draft.name !== name;
+    const value = edited ? draft.edits[key]! : renamedPreview ? '' : original;
+    const shellRef = edited ? shellReference(value) : (shellReference(value) ?? hostVariableNames(value).join(', $'));
+    return {
+      key,
+      edited,
+      value,
+      preview: preview && !edited && !renamedPreview,
+      renamedPreview,
+      secret: secretKeys.includes(key) || preview || isSecretValue(key, value),
+      required: needsValue.includes(key) || renamedPreview,
+      shellRef,
+    };
+  });
+}
+
+export function shellReference(value: string): string | undefined {
+  return /^(?:(?:Bearer|Basic|Digest|Token|ApiKey) )?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/i.exec(value)?.[1];
+}
+
+export function isSecretKey(key: string): boolean {
+  return /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|SESSION|AUTHORIZATION|(?:^|[_-])(?:PAT|AUTH)(?:[_-]|$)/i.test(
+    key,
+  );
+}
+
+/** Newly entered values have no backend preview. Match the supported credential shapes for masking. */
+export function isSecretValue(key: string, value: string): boolean {
+  const normalized = value.trim();
+  return (
+    isSecretKey(key) ||
+    /^(?:Bearer|Basic|Digest|Token|ApiKey)\s+.+$/i.test(normalized) ||
+    /^(?:gh[pousr]_|github_pat_|sk-|rk-|xox[\w-]*-|npm_|glpat-|pypi-|eyJ[\w-]+\.)|^[a-z0-9+/_-]{32,}={0,2}$/i.test(
+      normalized,
+    ) ||
+    /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i.test(normalized)
+  );
+}
+
+function hostVariableNames(value: string): string[] {
+  return [...new Set([...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g)].map(match => match[1]!))];
+}
+
+export function fieldLabel(value: McpManagedValue): string {
+  switch (value.kind) {
+    case 'missing':
+      return 'missing';
+    case 'keyring':
+      return 'keychain';
+    case 'host-env': {
+      const names = hostVariableNames(value.value ?? '').map(name => '$' + name);
+      return names.length ? `from your shell: ${names.join(', ')}` : 'from your shell';
+    }
+    case 'plain':
+      return value.value === undefined ? '••• · stored as text' : value.value || '«empty»';
+  }
+}
+
+export function addCandidate(draft: CandidateDraft): Extract<McpManagementAction, {type: 'add'}> {
+  const {config} = draft.candidate;
+  const fields = candidateFields(draft);
+  const secrets = Object.fromEntries(
+    fields
+      .filter(field => field.edited && field.secret && !field.shellRef && field.value.trim())
+      .map(field => [field.key, field.value]),
+  );
+  const values = Object.fromEntries(
+    fields.map(field => [field.key, Object.hasOwn(secrets, field.key) ? '' : field.value]),
+  );
+  return {
+    type: 'add',
+    name: draft.name,
+    // Publishing an enabled spec starts it immediately. Wait for an explicit Connect.
+    config:
+      config.transport === 'http'
+        ? {...config, headers: values, enabled: false}
+        : {...config, env: values, enabled: false},
+    ...(Object.keys(secrets).length ? {secrets} : {}),
+  };
+}

@@ -1,3 +1,5 @@
+import type {ChildProcess} from 'node:child_process';
+import {basename} from 'node:path';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {getDefaultEnvironment, StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -9,6 +11,7 @@ import {
 import {FutrynError, type Attachment} from '@cosmew/contracts';
 import {
   McpClient,
+  McpHttpFailure,
   MCP_TIMEOUT_MS,
   clip,
   MAX_MCP_OUTPUT_BYTES,
@@ -427,17 +430,19 @@ export class McpHub {
             state: error instanceof FutrynError && error.code === 'AUTH' ? 'needs-auth' : 'failed',
             tools: 0,
             error:
-              error instanceof MissingMcpValue
+              error instanceof MissingMcpValue || error instanceof StdioStartupError
                 ? this.options.redact(error.message)
-                : error instanceof FutrynError && error.code === 'AUTH'
-                  ? 'authentication required'
-                  : error instanceof FutrynError && error.code === 'TIMEOUT'
-                    ? 'timed out'
-                    : error instanceof FutrynError && error.code === 'PROTOCOL'
-                      ? 'protocol error'
-                      : signal?.aborted || this.closed
-                        ? 'cancelled'
-                        : 'failed to start',
+                : error instanceof McpHttpFailure
+                  ? error.diagnostic
+                  : error instanceof FutrynError && error.code === 'AUTH'
+                    ? 'authentication required'
+                    : error instanceof FutrynError && error.code === 'TIMEOUT'
+                      ? 'timed out'
+                      : error instanceof FutrynError && error.code === 'PROTOCOL'
+                        ? 'protocol error'
+                        : signal?.aborted || this.closed
+                          ? 'cancelled'
+                          : 'failed to start',
           };
           this.options.onStatusChange?.();
         }
@@ -594,6 +599,8 @@ export function killMcpChildren(): void {
 }
 process.once('exit', killMcpChildren);
 
+class StdioStartupError extends Error {}
+
 async function connectStdio(
   spec: Extract<McpServerSpec, {transport: 'stdio'}>,
   options: InternalConnectOptions,
@@ -619,8 +626,23 @@ async function connectStdio(
   });
   liveStdioTransports.set(transport, null);
   const start = transport.start.bind(transport);
+  let startupExitCode: number | null = null;
+  let initializing = true;
   transport.start = async () => {
-    await start();
+    const started = start();
+    // SDK 1.32.2 exposes the PID but drops the exit code from onclose. Observe
+    // the existing child before the SDK handles close. No output is inspected.
+    const child = Reflect.get(transport, '_process') as ChildProcess | undefined;
+    child?.prependOnceListener('close', code => {
+      if (initializing) startupExitCode = code;
+    });
+    try {
+      await started;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT')
+        throw new StdioStartupError(`command not found: ${basename(spec.command)}`);
+      throw error;
+    }
     if (liveStdioTransports.has(transport)) liveStdioTransports.set(transport, transport.pid);
   };
   const previousOnClose = transport.onclose;
@@ -648,6 +670,7 @@ async function connectStdio(
       timeout,
       signal: connectSignal,
     });
+    initializing = false;
     if (lifetime.signal.aborted) throw new FutrynError('CANCELLED');
     const listed = await discoverTools(client, timeout, connectSignal, options.warnings ?? []);
     const listedPrompts = await discoverPrompts(
@@ -736,12 +759,15 @@ async function connectStdio(
       },
     };
   } catch (error) {
+    const cancelled = signal?.aborted || ownedSignal?.aborted || lifetime.signal.aborted;
+    const exitCode = startupExitCode;
     ownedSignal?.removeEventListener('abort', onAbort);
     await close();
-    if (error instanceof FutrynError) throw error;
+    if (cancelled) throw new FutrynError('CANCELLED');
+    if (error instanceof FutrynError || error instanceof StdioStartupError) throw error;
+    if (exitCode !== null) throw new StdioStartupError(`exited with code ${exitCode}`);
     if (connectDeadline.aborted || (error instanceof Error && /timed out|timeout/i.test(error.message)))
       throw new FutrynError('TIMEOUT');
-    if (signal?.aborted || ownedSignal?.aborted || lifetime.signal.aborted) throw new FutrynError('CANCELLED');
     throw new FutrynError('TRANSPORT');
   }
 }

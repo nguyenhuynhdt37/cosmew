@@ -143,6 +143,7 @@ test('import scan and parse mask detected credentials and add consumes the stage
 test('secure-env migrates legacy secrets and preserves plain config and host references', async () => {
   const f = fixture();
   const ref = '${MCP_TEST_TOKEN}';
+  const fallbackSecret = 'sk-fixture-only-fallback';
   writeFileSync(
     f.configPath,
     JSON.stringify({
@@ -154,26 +155,30 @@ test('secure-env migrates legacy secrets and preserves plain config and host ref
             Authorization: `Bearer ${secret}`,
             'X-Mode': 'development',
             'X-Token': ref,
+            'X-Fallback': '${MCP_FALLBACK_TOKEN:-' + fallbackSecret + '}',
           },
         },
       },
     }),
   );
   const before = await f.manager.snapshot();
+  expect(JSON.stringify(before)).not.toContain(fallbackSecret);
   expect(before.servers[0]?.headers).toEqual([
     {key: 'Authorization', kind: 'plain'},
     {key: 'X-Mode', kind: 'plain', value: 'development'},
-    {key: 'X-Token', kind: 'host-env'},
+    {key: 'X-Token', kind: 'host-env', value: ref},
+    {key: 'X-Fallback', kind: 'host-env', value: '${MCP_FALLBACK_TOKEN}'},
   ]);
   const secured = await f.manager.perform({type: 'secure-env', name: 'docs'});
   expect(JSON.stringify(secured)).not.toContain(secret);
   const contents = readFileSync(f.configPath, 'utf8');
   expect(contents).not.toContain(secret);
+  expect(contents).not.toContain(fallbackSecret);
   const saved = JSON.parse(contents).mcpServers.docs.headers;
   expect(saved.Authorization).toStartWith('cosmew-keyring:');
   expect(saved['X-Token']).toBe(ref);
   await f.manager.perform({type: 'set-headers', name: 'docs', headers: {Authorization: null}});
-  expect(f.records.size).toBe(0);
+  expect(f.records.size).toBe(1);
 });
 
 test('vault failure refuses the save and cleans attempted writes, while a host reference can be stored', async () => {

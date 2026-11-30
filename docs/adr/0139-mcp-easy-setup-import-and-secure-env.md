@@ -21,6 +21,15 @@ Người dùng thường nhận URL, lệnh hoặc đoạn cấu hình MCP từ 
 - Ngay trước khi khởi chạy stdio hoặc kết nối HTTP, backend giải tham chiếu keyring và `${VAR}` / `${VAR:-default}` từ môi trường host cho `mcp.json` cấp người dùng. Phần mặc định giống bí mật cũng được đưa vào vault. Chuỗi kết quả không được đánh giá lại hay mở rộng bằng shell. Mục thiếu giá trị chặn lần kết nối và báo `Missing value for <tên biến>`. Backend đăng ký giá trị đã giải với redactor trước khi mở transport.
 - Cấu hình văn bản thuần hiện có tiếp tục được đọc. `secure-env` chuyển giá trị giống bí mật sang keyring. Cấu hình workspace không cấp quyền chạy hoặc quyền dùng bí mật. Các call của model tiếp tục qua ToolDispatcher.
 
+## Trải nghiệm `/mcp` trong TUI
+
+- Trang trống dẫn người dùng dán URL, lệnh hoặc đoạn JSON, nhập cấu hình từ công cụ được phát hiện, xem server đề xuất hoặc thiết lập thủ công. Khi đã có server, `Add server…` và `/mcp add` mở cùng màn hình dán. Mỗi lần mở dialog gọi `import-scan` một lần, song song với tải danh sách. Nguồn trống và không có lỗi được ẩn. Dòng nhập chỉ xuất hiện khi tìm được cấu hình mới.
+- Ô dán giữ nguyên xuống dòng và che nội dung trước khi phân tích vì snippet có thể chứa token. Người dùng xem đích kết nối hoặc lệnh, sửa tên và giá trị thiếu, rồi xác nhận. Esc quay một bước hoặc hỏi trước khi bỏ bản nháp. Với giá trị bí mật đã phân tích, đổi tên server cần nhập lại giá trị vì tham chiếu tạm ràng buộc với tên cũ.
+- Danh sách nhập nhóm theo tệp nguồn, bỏ chọn và vô hiệu hóa mục đã có. Space hoặc phím trái/phải đổi lựa chọn. Phím `a` chọn tất cả hoặc bỏ hết. TUI hỏi các giá trị cần bổ sung trước khi xác nhận. Mỗi lần lưu có kết quả riêng, do đó lỗi ở một mục không làm mất các mục đã thêm.
+- Luồng dán và nhập lưu server ở trạng thái tắt. Hành động `Connect` bật server và mới bắt đầu chạy lệnh hoặc kết nối HTTP. Chi tiết server ghi trạng thái và bước tiếp theo, kèm ước tính token metadata khi có tên và mô tả tool. Snapshot hiện tại chưa có thông tin nạp tool theo nhu cầu.
+- Chi tiết server cho xem, thêm, sửa, xóa biến môi trường hoặc HTTP header. Giá trị nhập được che. Tham chiếu môi trường chỉ hiển thị tên biến, giữ kín giá trị và giá trị mặc định. Chuỗi rỗng của mục thường vẫn là giá trị hợp lệ. `Move secrets to keychain` xuất hiện khi snapshot còn giá trị bí mật dạng văn bản thuần. Sửa lệnh giữ các biến hiện có.
+- Chẩn đoán và phím tắt đưa người dùng tới đăng nhập, nhập giá trị thiếu, sửa URL hoặc thử kết nối lại. Stdio phân biệt không tìm thấy executable và exit code trước initialize. Chỉ quan sát sự kiện đóng của tiến trình đã do SDK tạo. Kiểm tra nguồn cục bộ ngày 2026-12-01 tại `@modelcontextprotocol/sdk@1.32.2/dist/esm/client/stdio.js` theo `bun.lock`. Với HTTP, chỉ chuyển tiếp mã trạng thái chọn lọc và nhãn lỗi chứng chỉ cố định. Nội dung phản hồi và stderr không đi vào chẩn đoán.
+
 ## Nguồn định dạng và phạm vi kiểm chứng
 
 Mốc tham chiếu 2026-11-30. Trang tài liệu rolling không có revision cố định trong bằng chứng của đợt này.

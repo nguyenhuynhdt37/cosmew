@@ -87,6 +87,27 @@ interface ClientSession {
   oversize?: FutrynError;
 }
 
+/** Allowlisted transport facts for the manager. The error message remains generic. */
+export class McpHttpFailure extends FutrynError {
+  constructor(readonly diagnostic: 'HTTP 401' | 'HTTP 403' | 'HTTP 404' | 'TLS certificate error') {
+    super(diagnostic === 'HTTP 401' ? 'AUTH' : 'TRANSPORT');
+  }
+}
+
+function isTlsFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return [error, error.cause].some(value => {
+    if (!(value instanceof Error)) return false;
+    const code = (value as NodeJS.ErrnoException).code;
+    return (
+      typeof code === 'string' &&
+      /^(?:ERR_(?:TLS|SSL)_|CERT_|UNABLE_TO_(?:VERIFY_LEAF_SIGNATURE|GET_ISSUER_CERT)|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)/.test(
+        code,
+      )
+    );
+  });
+}
+
 /**
  * One SDK Streamable HTTP session per configured endpoint. OAuth is injected by the host; no
  * sampling or server-requested filesystem access. This client is a transport adapter; callers must authorize
@@ -260,8 +281,10 @@ export class McpClient {
         this.options.onDisconnect?.();
         throw new FutrynError('TRANSPORT');
       }
-      if (error instanceof UnauthorizedError || (error instanceof StreamableHTTPError && error.code === 401))
-        throw new FutrynError('AUTH');
+      if (error instanceof UnauthorizedError) throw new FutrynError('AUTH');
+      if (error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403 || error.code === 404))
+        throw new McpHttpFailure(`HTTP ${error.code}`);
+      if (isTlsFailure(error)) throw new McpHttpFailure('TLS certificate error');
       // SDK errors may embed endpoint query credentials or remote response bodies. Never return them.
       throw new FutrynError('TRANSPORT');
     } finally {

@@ -1,15 +1,15 @@
+❯ /memory
+  ⎿  Closed memory
+
 ❯ /skills
   ⎿  Closed skills
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
-  0 servers · 0 connected
-  MCP servers provide extra tools.
-  Choose Add server… to connect one.
-  ❯ Add server…
-    Browse MCP registry…
-    Recommended servers…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter add · Esc close
+  MCP servers give Cosmew extra tools,
+  like GitHub, a browser or a
+  database.
+  ❯ Paste a link or setup command…
+    Browse recommended servers…
+    Set up manually…
+  ↑/↓ move · Enter select · Esc close
