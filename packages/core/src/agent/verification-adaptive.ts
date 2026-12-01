@@ -14,6 +14,8 @@ const COST_ORDER: VerificationProbePriority[] = [
   'http',
   'terminal',
   'browser',
+  'desktop',
+  'mobile',
   'reviewer',
 ];
 export const UNRESOLVED_PROSE = 'The explicit checks passed. The remaining wording has no mechanical check.';
@@ -32,6 +34,8 @@ function concrete(c: VerificationCriterion): boolean {
   if (runtime?.kind === 'terminal') return !!runtime.command && !!runtime.assertions.length;
   if (runtime?.kind === 'http') return !!(runtime.url || runtime.path) && !!runtime.assertions.length;
   if (runtime?.kind === 'browser') return !!runtime.url && !!runtime.text;
+  if (runtime?.kind === 'desktop') return !!(runtime.app || runtime.window) && !!runtime.text;
+  if (runtime?.kind === 'mobile') return !!(runtime.app || runtime.device) && !!runtime.text;
   return runtime?.kind === 'command' && !!runtime.command && !!runtime.text;
 }
 
@@ -40,6 +44,8 @@ const runtimeReasons = {
   http: 'The requested HTTP response depends on a running service.',
   terminal: 'The requested terminal behavior depends on input and screen output.',
   browser: 'The requested browser behavior depends on a live page.',
+  desktop: 'The requested desktop behavior depends on an app or window observation.',
+  mobile: 'The requested mobile behavior depends on an app or device observation.',
 } as const;
 
 function level(score: number): VerificationRisk {

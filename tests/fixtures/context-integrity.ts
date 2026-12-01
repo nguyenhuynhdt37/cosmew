@@ -299,6 +299,8 @@ export function makeHarness(
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
     verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
     verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),
+    verificationDesktopTools: dispatcher.verificationDesktopTools.bind(dispatcher),
+    verificationMobileTools: dispatcher.verificationMobileTools.bind(dispatcher),
     verificationOracle: dispatcher.verificationOracle.bind(dispatcher),
     ...(options.workspaceFingerprint ? {verificationWorkspace: dispatcher.verificationWorkspace.bind(dispatcher)} : {}),
   };

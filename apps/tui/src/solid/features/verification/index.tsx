@@ -17,7 +17,14 @@ const statusLabels: Record<VerificationVerdict['status'], string> = {
   unknown: 'Insufficient evidence',
   blocked: 'Check unavailable',
 };
-const probeLabels = {command: 'Command', http: 'HTTP', terminal: 'Terminal', browser: 'Browser'} as const;
+const probeLabels = {
+  command: 'Command',
+  http: 'HTTP',
+  terminal: 'Terminal',
+  browser: 'Browser',
+  desktop: 'Desktop UI',
+  mobile: 'Mobile UI',
+} as const;
 const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
 
 const coverageNotes = {

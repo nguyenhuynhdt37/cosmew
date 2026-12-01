@@ -54,6 +54,7 @@ export class ToolDispatcher implements ToolPort {
       new ToolRouter(this.registry, this.mcpTools),
       this.probes,
       () => this.verificationBrowserTools(),
+      platform => (platform === 'desktop' ? this.verificationDesktopTools() : this.verificationMobileTools()),
       (path, signal) => this.verificationOracle(path, signal),
     );
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
@@ -98,6 +99,14 @@ export class ToolDispatcher implements ToolPort {
 
   verificationBrowserTools() {
     return this.mcpTools.verificationBrowserTools();
+  }
+
+  verificationDesktopTools() {
+    return this.mcpTools.verificationDesktopTools();
+  }
+
+  verificationMobileTools() {
+    return this.mcpTools.verificationMobileTools();
   }
 
   async verificationSurface() {

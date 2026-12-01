@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI và 1.93 mở rộng kiểm chứng trình duyệt. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–4. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt và 1.94 thêm adapter UI desktop/mobile qua MCP. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -322,3 +322,21 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   trước khi đọc tối đa 4 KiB log gần nhất và áp dụng bộ redact cho credential đã đăng ký và test auth.
   Có bằng chứng log qua fixture task. Playwright và Chrome DevTools MCP thật vẫn **Needs verification**.
 - Các trường quan sát mới là tùy chọn khi đọc lịch sử. Off giữ JSONL 1.85 và đường thực thi cũ.
+
+## R01 giai đoạn 4, adapter UI desktop và mobile qua MCP (contract 1.94)
+
+- ToolDispatcher dùng các MCP server do người dùng cấu hình và chỉ công bố tool kiểm chứng được phép
+  trên server có snapshot, screenshot hoặc log. Hộp thoại duyệt hiện app, bundle, cửa sổ hoặc thiết bị
+  theo tham số đã chuẩn hoá. Nếu tool dùng đích đã chọn, hộp thoại hiện đích mà adapter đã xác nhận.
+  Dispatcher kiểm tra lại đích đó sau khi duyệt. Nếu chưa biết đích, hộp thoại ghi adapter chọn đích.
+- Chuỗi focus, tương tác và quan sát gắn với nền tảng, server, kết nối và phiên Cosmew. Call chồng lấn,
+  chủ sở hữu thay đổi, tool không phân loại được, lỗi tương tác hoặc đích không khớp làm mất chuỗi.
+  Đích lấy từ metadata JSON ở cấp báo cáo hoặc phần đầu báo cáo văn bản có ranh giới rõ với snapshot.
+  Nội dung node trong cây accessibility không thiết lập đích hoặc tạo bằng chứng sự cố.
+- Snapshot xác nhận đích và hiển thị chữ theo tiêu chí. Screenshot dùng bộ phân tích ảnh Tier 1 để ghi
+  trạng thái màn hình trống và độ khác biệt pixel. Adapter giữ tối đa 1 MiB cho ảnh trước đó trong chuỗi
+  để so sánh. Log và lỗi runtime đã redact và giới hạn độ dài có thể làm trượt tiêu chí cùng thế hệ ghi,
+  kể cả khi snapshot khớp, trừ khi tiêu chí yêu cầu chính chuỗi lỗi đó.
+- Thiếu adapter thì tiêu chí báo blocked và hướng dẫn cấu hình qua `/mcp`. Fixture xác minh luồng
+  dispatcher, ảnh PNG và log. Adapter desktop, thiết bị và emulator thực tế vẫn **Needs verification**.
+  Off giữ JSONL 1.85 và không phát probe UI. IPC giữ phiên bản 4 và schema SQLite hiện tại.

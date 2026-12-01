@@ -1,5 +1,6 @@
 import {
   BROWSER_PROBE_HINT,
+  UI_PROBE_HINTS,
   MODEL_PROPOSED_CHECK_LABEL,
   authorizedTestPassLabel,
   knownCostUSD,
@@ -593,6 +594,19 @@ export class VerificationTurn {
       : undefined;
     const adaptive = this.mode === 'adaptive' ? this.adaptiveVerdict() : undefined;
     const product = this.relevantSurface();
+    const uiNotices = (['desktop', 'mobile'] as const).map(platform => {
+      const active = [...this.binding.values()].some(c => c.runtime?.kind === platform);
+      if (!active && !product?.surfaces.includes(platform)) return '';
+      const tools = (
+        platform === 'desktop' ? this.port?.verificationDesktopTools?.() : this.port?.verificationMobileTools?.()
+      )?.slice(0, 8);
+      const label = platform === 'desktop' ? 'Desktop' : 'Mobile';
+      return tools?.length
+        ? `${label} probes: ${tools.join(', ')}. Focus the requested target, exercise the flow, and observe the resulting UI.`
+        : active
+          ? UI_PROBE_HINTS[platform]
+          : '';
+    });
     const hints = product?.launchHints.slice(0, 2).map(hint => JSON.stringify(this.redact(hint)).slice(0, 200));
     return [
       ids ? `Active requirement IDs: ${ids}.` : '',
@@ -605,6 +619,7 @@ export class VerificationTurn {
         : browser
           ? BROWSER_PROBE_HINT + '.'
           : '',
+      ...uiNotices,
     ]
       .filter(Boolean)
       .join(' ');
@@ -719,7 +734,13 @@ export class VerificationTurn {
           ? runtimeObservations(criterion.runtime, criterion.acceptedSeq, ledger, generation, generationAt)
           : [];
         for (const {item} of runtime) evidence.set(item.id, item);
-        const result = runtimeVerdict(criterion.runtime, runtime, browserAvailable);
+        const result = runtimeVerdict(
+          criterion.runtime,
+          runtime,
+          browserAvailable,
+          criterion.runtime.kind === 'desktop' && !!this.port?.verificationDesktopTools?.().length,
+          criterion.runtime.kind === 'mobile' && !!this.port?.verificationMobileTools?.().length,
+        );
         const oracleChanged = criterion.oracles.some(oracle => oracle.status === 'modified');
         verdicts.push({
           ...base,

@@ -94,7 +94,16 @@ export type InteractionEvent =
 /** One JSON object per line from `cosmew exec --json`; seq orders the entire run. */
 export type HeadlessEvent = {
   contractVersion:
-    '1.85' | '1.86' | '1.87' | '1.88' | '1.89' | '1.90' | '1.91' | '1.92' | typeof import('./models').CONTRACT_VERSION;
+    | '1.85'
+    | '1.86'
+    | '1.87'
+    | '1.88'
+    | '1.89'
+    | '1.90'
+    | '1.91'
+    | '1.92'
+    | '1.93'
+    | typeof import('./models').CONTRACT_VERSION;
   seq: number;
 } & (
   | import('./models').ModelEvent

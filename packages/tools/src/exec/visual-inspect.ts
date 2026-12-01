@@ -1,6 +1,9 @@
 import {createHash} from 'node:crypto';
 import {inflateSync} from 'node:zlib';
 import {z} from 'zod';
+import type {Attachment, VerificationProbe} from '@cosmew/contracts';
+
+type AttachmentVisual = NonNullable<Extract<VerificationProbe, {kind: 'browser'}>['observation']['visual']>;
 
 // Tier 1 visual verification: deterministic, dependency-free image and layout facts. Screenshots are
 // untrusted bytes, so every parser is bounds-checked and decoding refuses to allocate past fixed caps.
@@ -730,4 +733,30 @@ export function parseDomLayoutIssues(input: unknown, redact: (text: string) => s
   const collector = new LayoutIssueCollector(redact);
   collector.collect(input);
   return collector.issues;
+}
+
+export function inspectScreenshotAttachment(
+  output: {attachments?: Attachment[]},
+  previous?: Uint8Array,
+): {visual: AttachmentVisual | undefined; image?: Uint8Array} {
+  const attachment = output.attachments?.find(item => item.mime.startsWith('image/'));
+  if (!attachment) return {visual: undefined};
+  const bytes = new Uint8Array(Buffer.from(attachment.data, 'base64'));
+  const inspected = inspectScreenshot(bytes);
+  const diff = previous ? diffScreenshots(previous, bytes) : undefined;
+  const visual: AttachmentVisual = {
+    ...(inspected.width === undefined ? {} : {width: inspected.width}),
+    ...(inspected.height === undefined ? {} : {height: inspected.height}),
+    format: inspected.format,
+    decoded: inspected.decoded,
+    ...(inspected.blankScreen === undefined ? {} : {blankScreen: inspected.blankScreen}),
+    ...(inspected.blankKind ? {blankKind: inspected.blankKind} : {}),
+    ...(inspected.dominantColor ? {dominantColor: inspected.dominantColor} : {}),
+    ...(diff?.comparable && diff.pixelDiffRatio !== undefined ? {pixelDiffRatio: diff.pixelDiffRatio} : {}),
+    ...(diff?.comparable && diff.unchangedAfterAction !== undefined
+      ? {unchangedAfterAction: diff.unchangedAfterAction}
+      : {}),
+    imageDigest: inspected.digest,
+  };
+  return {visual, image: inspected.decoded ? bytes : undefined};
 }

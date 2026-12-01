@@ -128,6 +128,18 @@ const runtimeCriterion = z.discriminatedUnion('kind', [
     assertions: z.array(screenAssertionSchema).max(8),
   }),
   z.object({kind: z.literal('browser'), url: z.string().optional(), text: textLiteral.optional()}),
+  z.object({
+    kind: z.literal('desktop'),
+    app: z.string().max(160).optional(),
+    window: z.string().max(160).optional(),
+    text: z.string().max(512).optional(),
+  }),
+  z.object({
+    kind: z.literal('mobile'),
+    device: z.string().max(160).optional(),
+    app: z.string().max(160).optional(),
+    text: z.string().max(512).optional(),
+  }),
 ]);
 export type RuntimeCriterion = z.infer<typeof runtimeCriterion>;
 
@@ -150,6 +162,38 @@ const processTarget = z.object({
 });
 const browserAction = z.enum(['navigate', 'interact', 'snapshot', 'telemetry', 'screenshot']);
 export type BrowserProbeAction = z.infer<typeof browserAction>;
+const visualObservation = z.object({
+  width: count.optional(),
+  height: count.optional(),
+  format: z.string().max(16).optional(),
+  decoded: z.boolean().optional(),
+  blankScreen: z.boolean().optional(),
+  blankKind: z.enum(['white', 'black', 'solid']).optional(),
+  dominantColor: z.string().max(16).optional(),
+  pixelDiffRatio: z.number().min(0).max(1).optional(),
+  unchangedAfterAction: z.boolean().optional(),
+  imageDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  referenceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  visionStatus: z.enum(['pass', 'fail', 'uncertain', 'unavailable']).optional(),
+  visionSummary: z.string().max(480).optional(),
+  visionIssues: z
+    .array(
+      z.object({
+        severity: z.enum(['low', 'medium', 'high']),
+        area: z.string().max(80),
+        description: z.string().max(240),
+      }),
+    )
+    .max(8)
+    .optional(),
+  matchesReference: z.boolean().optional(),
+});
 const browserObservation = z.object({
   action: browserAction,
   observed: z.boolean(),
@@ -179,45 +223,39 @@ const browserObservation = z.object({
     .max(12)
     .optional(),
   serverLogs: z.string().max(4096).optional(),
-  visual: z
-    .object({
-      width: count.optional(),
-      height: count.optional(),
-      format: z.string().max(16).optional(),
-      decoded: z.boolean().optional(),
-      blankScreen: z.boolean().optional(),
-      blankKind: z.enum(['white', 'black', 'solid']).optional(),
-      dominantColor: z.string().max(16).optional(),
-      pixelDiffRatio: z.number().min(0).max(1).optional(),
-      unchangedAfterAction: z.boolean().optional(),
-      imageDigest: z
-        .string()
-        .regex(/^[a-f0-9]{64}$/)
-        .optional(),
-      referenceDigest: z
-        .string()
-        .regex(/^[a-f0-9]{64}$/)
-        .optional(),
-      visionStatus: z.enum(['pass', 'fail', 'uncertain', 'unavailable']).optional(),
-      visionSummary: z.string().max(480).optional(),
-      visionIssues: z
-        .array(
-          z.object({
-            severity: z.enum(['low', 'medium', 'high']),
-            area: z.string().max(80),
-            description: z.string().max(240),
-          }),
-        )
-        .max(8)
-        .optional(),
-      matchesReference: z.boolean().optional(),
-    })
-    .optional(),
+  visual: visualObservation.optional(),
+});
+const uiAction = z.enum(['focus', 'interact', 'snapshot', 'screenshot', 'logs']);
+export type UiProbeAction = z.infer<typeof uiAction>;
+export type UiProbePlatform = 'desktop' | 'mobile';
+const uiTarget = z.object({
+  server: z.string().max(32),
+  tool: z.string().max(100),
+  sessionId: z.string().max(160).optional(),
+  app: z.string().max(160).optional(),
+  bundleId: z.string().max(160).optional(),
+  window: z.string().max(160).optional(),
+  deviceId: z.string().max(160).optional(),
+  os: z.string().max(160).optional(),
+  focusCallId: z.string().max(200).optional(),
+});
+const uiObservation = z.object({
+  action: uiAction,
+  observed: z.boolean(),
+  targetConfirmed: z.boolean(),
+  actionTrail: z.array(z.string().max(120)).max(16).optional(),
+  crashLogs: z.array(z.string().max(240)).max(12).optional(),
+  runtimeErrors: z.array(z.string().max(240)).max(8).optional(),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
+  viewport: z.string().max(32).optional(),
+  visual: visualObservation.optional(),
+  error: z.string().max(256).optional(),
 });
 const probeBase = {
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   excerpt: z.string().max(4096),
 };
+const uiProbe = z.object({...probeBase, target: uiTarget, observation: uiObservation});
 export const verificationProbeSchema = z.discriminatedUnion('kind', [
   z.object({
     ...probeBase,
@@ -311,6 +349,8 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
     }),
     observation: browserObservation,
   }),
+  uiProbe.extend({kind: z.literal('desktop')}),
+  uiProbe.extend({kind: z.literal('mobile')}),
 ]);
 export type VerificationProbe = z.infer<typeof verificationProbeSchema>;
 export type ProbeKind = VerificationProbe['kind'];
@@ -361,6 +401,106 @@ export function browserProbeTool(name: string) {
   }
 }
 
+const UI_ACTIONS: Record<UiProbePlatform, Record<UiProbeAction, readonly string[]>> = {
+  desktop: {
+    focus: [
+      'desktop_launch',
+      'desktop_open_app',
+      'desktop_focus_window',
+      'desktop_list_windows',
+      'focus_window',
+      'open_app',
+      'launch_app',
+      'list_windows',
+      'app_focus',
+      'window_focus',
+    ],
+    interact: [
+      'desktop_click',
+      'desktop_double_click',
+      'desktop_type',
+      'desktop_key',
+      'desktop_press_key',
+      'desktop_hotkey',
+      'desktop_scroll',
+      'desktop_drag',
+      'desktop_menu',
+      'desktop_resize_window',
+      'window_click',
+      'window_type',
+      'window_key',
+      'window_scroll',
+      'window_drag',
+      'window_resize',
+    ],
+    snapshot: [
+      'desktop_accessibility_tree',
+      'desktop_snapshot',
+      'desktop_ui_tree',
+      'accessibility_tree',
+      'window_snapshot',
+      'ui_tree',
+    ],
+    screenshot: ['desktop_screenshot', 'window_screenshot', 'capture_window', 'screen_capture'],
+    logs: ['desktop_crash_logs', 'desktop_logs', 'app_logs', 'crash_logs'],
+  },
+  mobile: {
+    focus: [
+      'mobile_launch_app',
+      'mobile_open_app',
+      'mobile_select_device',
+      'mobile_list_devices',
+      'mobile_orientation',
+      'simulator_launch',
+      'emulator_launch',
+      'device_launch_app',
+      'adb_launch',
+    ],
+    interact: [
+      'mobile_tap',
+      'mobile_click',
+      'mobile_type',
+      'mobile_input_text',
+      'mobile_swipe',
+      'mobile_scroll',
+      'mobile_drag',
+      'mobile_press_key',
+      'mobile_back',
+      'mobile_rotate',
+      'device_tap',
+      'device_swipe',
+      'device_type',
+    ],
+    snapshot: [
+      'mobile_ui_hierarchy',
+      'mobile_accessibility_tree',
+      'mobile_snapshot',
+      'device_ui_tree',
+      'device_snapshot',
+    ],
+    screenshot: ['mobile_screenshot', 'device_screenshot', 'simulator_screenshot', 'emulator_screenshot'],
+    logs: ['mobile_logs', 'mobile_logcat', 'mobile_crash_logs', 'device_logcat', 'device_logs', 'simulator_logs'],
+  },
+};
+
+const uiTools = new Map<string, {platform: UiProbePlatform; action: UiProbeAction}>();
+for (const platform of ['desktop', 'mobile'] as const) {
+  for (const action of uiAction.options) {
+    for (const tool of UI_ACTIONS[platform][action]) uiTools.set(tool, {platform, action});
+  }
+}
+
+export function uiProbeTool(name: string) {
+  const match = /^mcp__([\w-]{1,32}?)__([\w-]{1,64})$/.exec(name);
+  const tool = match && uiTools.get(match[2]!);
+  if (tool) return {...tool, server: match[1]!};
+}
+
+export const UI_PROBE_HINTS: Record<UiProbePlatform, string> = {
+  desktop: 'Desktop UI verification requires a configured Desktop MCP adapter via /mcp.',
+  mobile: 'Mobile UI verification requires a configured Mobile/Emulator MCP adapter via /mcp.',
+};
+
 export const BROWSER_PROBE_HINT = 'Add a browser MCP server in /mcp to verify web pages';
 export const VERIFICATION_PROBE_TOOLS = ['verify_http', 'verify_terminal'] as const;
 export function isVerificationProbeTool(name: string): boolean {
@@ -368,7 +508,17 @@ export function isVerificationProbeTool(name: string): boolean {
 }
 
 const riskLevel = z.enum(['low', 'medium', 'high']);
-const probePriority = z.enum(['ledger', 'diagnostics', 'command', 'http', 'terminal', 'browser', 'reviewer']);
+const probePriority = z.enum([
+  'ledger',
+  'diagnostics',
+  'command',
+  'http',
+  'terminal',
+  'browser',
+  'desktop',
+  'mobile',
+  'reviewer',
+]);
 export type VerificationRisk = z.infer<typeof riskLevel>;
 export type VerificationProbePriority = z.infer<typeof probePriority>;
 export const VERIFICATION_PROBE_LABELS: Record<VerificationProbePriority, string> = {
@@ -378,6 +528,8 @@ export const VERIFICATION_PROBE_LABELS: Record<VerificationProbePriority, string
   http: 'HTTP check',
   terminal: 'Terminal check',
   browser: 'Browser check',
+  desktop: 'Desktop UI check',
+  mobile: 'Mobile UI check',
   reviewer: 'Independent review',
 };
 

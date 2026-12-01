@@ -2,7 +2,7 @@ import {browserProbeTool, type VerificationProbe} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {probeDigest, probeText, redactVerificationTaskLogs} from '../handlers/verification-probes';
-import {diffScreenshots, inspectScreenshot, parseDomLayoutIssues} from './visual-inspect';
+import {parseDomLayoutIssues} from './visual-inspect';
 
 type BrowserProbe = Extract<VerificationProbe, {kind: 'browser'}>;
 type BrowserObservation = BrowserProbe['observation'];
@@ -397,32 +397,6 @@ export class BrowserObservations {
       };
     };
   }
-}
-
-export function browserScreenshotInspection(
-  output: ToolOutput,
-  previous?: Uint8Array,
-): {visual: BrowserObservation['visual']; image?: Uint8Array} {
-  const attachment = output.attachments?.find(item => item.mime.startsWith('image/'));
-  if (!attachment) return {visual: undefined};
-  const bytes = new Uint8Array(Buffer.from(attachment.data, 'base64'));
-  const inspected = inspectScreenshot(bytes);
-  const diff = previous ? diffScreenshots(previous, bytes) : undefined;
-  const visual: BrowserObservation['visual'] = {
-    ...(inspected.width === undefined ? {} : {width: inspected.width}),
-    ...(inspected.height === undefined ? {} : {height: inspected.height}),
-    format: inspected.format,
-    decoded: inspected.decoded,
-    ...(inspected.blankScreen === undefined ? {} : {blankScreen: inspected.blankScreen}),
-    ...(inspected.blankKind ? {blankKind: inspected.blankKind} : {}),
-    ...(inspected.dominantColor ? {dominantColor: inspected.dominantColor} : {}),
-    ...(diff?.comparable && diff.pixelDiffRatio !== undefined ? {pixelDiffRatio: diff.pixelDiffRatio} : {}),
-    ...(diff?.comparable && diff.unchangedAfterAction !== undefined
-      ? {unchangedAfterAction: diff.unchangedAfterAction}
-      : {}),
-    imageDigest: inspected.digest,
-  };
-  return {visual, image: inspected.decoded ? bytes : undefined};
 }
 
 function announcedOrigin(output: string, origins: ReadonlySet<string>) {

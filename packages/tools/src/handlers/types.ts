@@ -43,7 +43,7 @@ export type PreparedTool = {
   /** Subagent delegation (Wave 2 S5a): child tools enforce the same dispatcher/policy invariants. */
   | {kind: 'agent'; target: string; agentType: string}
   /** A user-configured MCP tool. The target is `mcp__server__tool`. */
-  | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string}
+  | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string; uiInput?: Record<string, unknown>}
   | {kind: 'web-search'; target: string; query: string}
   | {kind: 'web-fetch'; url: string; authorize?: (url: string, signal?: AbortSignal) => Promise<boolean>}
   /** Resolved asynchronously before policy (LSP rename asks the server first, ADR 0043). */

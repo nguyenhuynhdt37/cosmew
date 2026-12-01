@@ -2,7 +2,9 @@ import {createHash} from 'node:crypto';
 import {
   FutrynError,
   toolResultSchema,
+  uiProbeTool,
   verificationProbeSchema,
+  type UiProbePlatform,
   type CommandOutputChunk,
   type HookRanEvent,
   type PermissionDecision,
@@ -38,7 +40,9 @@ import {
 import {probeDigest, probeText, verificationCwd} from './handlers/verification-probes';
 import {testSummary} from './exec/test-summary';
 import {NativeCommandRuntime} from './exec/native';
-import {BrowserObservations, browserScreenshotInspection, browserServerLogs} from './exec/verification-browser';
+import {BrowserObservations, browserServerLogs} from './exec/verification-browser';
+import {UiObservations} from './exec/verification-ui-adapter';
+import {inspectScreenshotAttachment} from './exec/visual-inspect';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
 import type {PreparedTool} from './handlers/types';
@@ -81,16 +85,19 @@ export class ToolOrchestrator {
   private readonly patchFormatter: PatchFormatter;
   private readonly workspace: VerificationWorkspace;
   private readonly browser: BrowserObservations;
+  private readonly ui: UiObservations;
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
     private readonly probes: ReadonlyMap<string, ToolHandler>,
     private readonly browserTools: () => string[],
+    private readonly uiTools: (platform: UiProbePlatform) => string[],
     readOracle: NonNullable<import('@cosmew/contracts').ToolPort['verificationOracle']>,
   ) {
     this.workspace = new VerificationWorkspace(options, readOracle);
+    this.ui = UiObservations.forConnection(options.mcp);
     this.browser = new BrowserObservations({
-      inspectScreenshot: browserScreenshotInspection,
+      inspectScreenshot: inspectScreenshotAttachment,
       serverLogs: (observation, url, sessionId) => browserServerLogs(options, observation, url, sessionId),
     });
     this.patchFormatter = new PatchFormatter(options, (decision, request, audit, signal) =>
@@ -145,6 +152,7 @@ export class ToolOrchestrator {
     const finish = ({
       commandCapture,
       commandObservation: _commandObservation,
+      mcpReport: _mcpReport,
       verificationProbe,
       lessonPaths: earlyPaths,
       lessonEvidence: _producerEvidence,
@@ -333,6 +341,19 @@ export class ToolOrchestrator {
         await this.patchFormatter.format(prepared, audit, signal);
       const restorePolicy =
         checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
+      const uiTool = prepared.kind === 'mcp' ? uiProbeTool(call.name) : undefined;
+      const uiSession = uiTool ? this.options.sessionId?.() : undefined;
+      const uiTracked = uiTool && this.uiTools(uiTool.platform).includes(call.name);
+      const uiReview =
+        uiTool && prepared.kind === 'mcp'
+          ? this.ui.approvalContext(
+              call.name,
+              prepared.uiInput,
+              prepared.identity,
+              uiTracked ? uiSession : undefined,
+              this.options.redact,
+            )
+          : undefined;
       const authorization =
         prepared.kind === 'verification-http'
           ? await this.authorizeVerificationHttp(prepared, audit, signal)
@@ -366,6 +387,7 @@ export class ToolOrchestrator {
                                       signal,
                                       prepared.identity,
                                       prepared.reviewArguments,
+                                      uiReview?.target,
                                     )
                                   : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
@@ -403,6 +425,14 @@ export class ToolOrchestrator {
                   ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
                   : null;
       if (revalidation) return finish(revalidation);
+      if (uiReview?.valid && (uiSession !== this.options.sessionId?.() || !uiReview.valid())) {
+        audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+        return finish({
+          status: 'denied',
+          code: 'DENIED',
+          content: 'The selected UI target changed before execution. Focus the intended target and retry.',
+        });
+      }
       if (this.probes.has(call.name) && this.verificationRestriction(call.name))
         return finish({
           status: 'denied',
@@ -613,6 +643,19 @@ export class ToolOrchestrator {
               !!verification && this.browserTools().includes(call.name),
             )
           : undefined;
+      const ui =
+        prepared.kind === 'mcp'
+          ? this.ui.begin(
+              call.name,
+              call.id,
+              prepared.uiInput,
+              prepared.identity,
+              this.options.sessionId?.(),
+              this.options.redact,
+              !!uiTracked,
+              !!verification,
+            )
+          : undefined;
       const shell = call.name === 'exec_command' || call.name === 'write_stdin';
       if (verification && shell) endObservation = this.workspace.beginTool(verification);
       let output: ToolOutput | undefined;
@@ -656,9 +699,18 @@ export class ToolOrchestrator {
         } else if (verification && prepared.kind === 'patch') {
           await this.workspace.observe(verification, appliedPaths);
         }
-        const probe = browser?.(
-          !verification || signal?.aborted || this.verificationRestriction(call.name) ? undefined : output,
+        const permitted = (verification || uiTracked) && !signal?.aborted && !this.verificationRestriction(call.name);
+        const browserProbe = browser?.(verification && permitted ? output : undefined);
+        const uiRoute = uiTracked && permitted && output ? this.router.resolve(call.name) : undefined;
+        const uiProbe = ui?.(
+          uiRoute &&
+            'handler' in uiRoute &&
+            uiRoute.handler === resolved.handler &&
+            uiSession === this.options.sessionId?.()
+            ? output
+            : undefined,
         );
+        const probe = browserProbe ?? uiProbe;
         if (observation && probe) observation.probe = probe;
       }
       if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
@@ -1389,6 +1441,7 @@ export class ToolOrchestrator {
     signal?: AbortSignal,
     identity?: string,
     reviewArguments?: string,
+    reviewTarget?: string,
   ): Promise<Authorization> {
     const config = sandboxConfig(this.options);
     if (this.options.analysisOnly?.() || config.permissionMode === 'plan' || config.readOnly) {
@@ -1411,7 +1464,14 @@ export class ToolOrchestrator {
         target,
         reason: 'mcp-call',
         scopeKey: `mcp:${target}:${identity ?? 'legacy'}`,
-        ...(reviewArguments === undefined ? {} : {review: {arguments: reviewArguments}}),
+        ...(reviewArguments === undefined && reviewTarget === undefined
+          ? {}
+          : {
+              review: {
+                ...(reviewArguments === undefined ? {} : {arguments: reviewArguments}),
+                ...(reviewTarget === undefined ? {} : {target: reviewTarget}),
+              },
+            }),
       },
       identity ? `${target}:${identity}` : target,
       target,

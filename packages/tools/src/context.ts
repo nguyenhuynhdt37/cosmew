@@ -178,7 +178,15 @@ export interface ToolDispatcherOptions {
       name: string,
       args: Record<string, unknown>,
       signal?: AbortSignal,
-    ): Promise<string | {text: string; isError?: boolean; attachments?: Attachment[]}>;
+    ): Promise<
+      | string
+      | {
+          text: string;
+          isError?: boolean;
+          attachments?: Attachment[];
+          report?: {text: string; structuredContent: unknown};
+        }
+    >;
     servers?(): readonly {name: string; identity: string}[];
     listResources?(
       server: string,
@@ -283,6 +291,8 @@ export function commandGrantTarget(
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];
+  /** Separate MCP text and structured content for internal verification only. */
+  mcpReport?: {text: string; structuredContent: unknown};
   /** Private to the dispatcher. The raw streams cannot pass the public ToolResult schema. */
   verificationProbe?: import('@cosmew/contracts').VerificationProbe;
   commandObservation?: {

@@ -559,6 +559,8 @@ export function startup(
       verificationProbes: () => tools.verificationProbes?.() ?? [],
       verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
       verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
+      verificationDesktopTools: () => tools.verificationDesktopTools?.() ?? [],
+      verificationMobileTools: () => tools.verificationMobileTools?.() ?? [],
     };
   };
 
@@ -1855,6 +1857,8 @@ export function startup(
       verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
       verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
       verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
+      verificationDesktopTools: () => (toolsEnabled() ? tools().verificationDesktopTools() : []),
+      verificationMobileTools: () => (toolsEnabled() ? tools().verificationMobileTools() : []),
       invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
         if (toolsEnabled()) {
           const analysis = ['plan', 'review'].includes(client?.mode() ?? 'chat');

@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.93. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.94. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -87,6 +87,16 @@ criterion even when a snapshot shows its expected text. Browser log correlation 
 running verification task associated with the affected loopback origin.
 Earlier browser probes remain readable. Off retains its 1.85 envelope, IPC remains at 4, and the
 SQLite schema stays unchanged. [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.94 adds `desktop` and `mobile` criteria and MCP UI probes. The optional ToolPort discovery
+methods list user-configured adapters with at least one available observer. Focus, interaction,
+snapshot, screenshot and log evidence is bound to the server connection, Cosmew session, target
+and tracked-write generation. Target metadata comes from explicit report headers or structured
+MCP metadata. Snapshot text can establish visible content. Screenshot attachments can record
+blank-screen and pixel-diff facts, and crash logs and runtime errors can defeat matching snapshots.
+Missing adapters produce a blocked verdict with `/mcp` guidance. Off keeps JSONL 1.85 and emits no
+UI verification evidence. IPC remains at 4 and the SQLite schema is unchanged.
+[ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

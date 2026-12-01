@@ -8,7 +8,7 @@ import {
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import {FutrynError, type Attachment} from '@cosmew/contracts';
+import {FutrynError, uiProbeTool, type Attachment} from '@cosmew/contracts';
 import {
   McpClient,
   McpHttpFailure,
@@ -31,7 +31,9 @@ import {
 import {MissingMcpValue} from './config-values';
 import {qualifiedMcpName, type McpServerSpec} from './config';
 
-export type McpToolCallResult = string | {text: string; isError?: boolean; attachments?: Attachment[]};
+export type McpToolCallResult =
+  | string
+  | {text: string; isError?: boolean; attachments?: Attachment[]; report?: {text: string; structuredContent: unknown}};
 
 /** What `cosmew mcp` and `/mcp` may show. No command, arguments, environment, URL or headers. */
 export interface McpServerStatus {
@@ -555,7 +557,7 @@ async function connectHttp(
       },
       tools,
       prompts,
-      call: async (tool, args, callSignal) => textOf(await client.call(tool, args, callSignal)),
+      call: async (tool, args, callSignal) => textOf(await client.call(tool, args, callSignal), spec.name, tool),
       listResources: async callSignal =>
         (await client.listResources(callSignal)).map(item => ({server: spec.name, ...item})),
       listResourceTemplates: async callSignal =>
@@ -712,6 +714,7 @@ async function connectStdio(
       call: (tool, args, callSignal) =>
         callRemote(
           client,
+          spec.name,
           tool,
           args,
           options.redact,
@@ -776,6 +779,7 @@ async function connectStdio(
 
 async function callRemote(
   client: Client,
+  server: string,
   name: string,
   args: Record<string, unknown>,
   redact: (text: string) => string,
@@ -784,7 +788,7 @@ async function callRemote(
 ): Promise<McpToolCallResult> {
   try {
     const result = await client.callTool({name, arguments: args}, undefined, {timeout, signal});
-    return textOf(normalizeResult(result, redact));
+    return textOf(normalizeResult(result, redact), server, name);
   } catch (error) {
     if (signal.aborted) throw new FutrynError('CANCELLED');
     if (error instanceof FutrynError) throw error;
@@ -858,12 +862,19 @@ function schemaOf(schema: Record<string, unknown> | undefined): Record<string, u
   }
 }
 
-function textOf(result: McpTextResult): McpToolCallResult {
+function textOf(result: McpTextResult, server: string, tool: string): McpToolCallResult {
   const structured = result.structuredContent ? '\n' + JSON.stringify(result.structuredContent) : '';
   const safe = clip(result.text + structured, MAX_MCP_OUTPUT_BYTES);
-  if (!result.isError && !result.attachments?.length) return safe;
+  const report =
+    structured &&
+    Buffer.byteLength(structured) <= MAX_MCP_OUTPUT_BYTES &&
+    uiProbeTool(qualifiedMcpName(server, tool) ?? '')
+      ? {text: clip(result.text, MAX_MCP_OUTPUT_BYTES), structuredContent: result.structuredContent}
+      : undefined;
+  if (!result.isError && !result.attachments?.length && !report) return safe;
   return {
     text: safe,
+    ...(report ? {report} : {}),
     ...(result.isError ? {isError: true} : {}),
     ...(result.attachments?.length ? {attachments: result.attachments} : {}),
   };
