@@ -1,6 +1,6 @@
 import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {basename, dirname, extname, isAbsolute, join} from 'node:path';
+import {basename, dirname, extname, isAbsolute, join, posix} from 'node:path';
 import {MAX_PATCH_FILE_BYTES, SecureFiles} from '@cosmew/workspace';
 import type {ToolDispatcherOptions} from '../context';
 import {readDecision} from '../context';
@@ -63,7 +63,7 @@ const PRETTIER_CONFIGS = [
 const BIOME_CONFIGS = ['biome.json', 'biome.jsonc'];
 const RUFF_CONFIGS = ['ruff.toml', '.ruff.toml'];
 const SHFMT_CONFIGS = ['.editorconfig', '.shfmt.conf'];
-const ROOT_CONFIGS = new Map<string, readonly string[]>([
+const FORMATTER_CONFIGS = new Map<string, readonly string[]>([
   ['prettier', [...PRETTIER_CONFIGS, 'package.json', 'package.yaml', '.editorconfig']],
   ['biome', [...BIOME_CONFIGS, 'package.json', '.editorconfig']],
   ['rustfmt', ['Cargo.toml', 'rustfmt.toml', '.rustfmt.toml']],
@@ -72,9 +72,16 @@ const ROOT_CONFIGS = new Map<string, readonly string[]>([
   ['clang-format', ['.clang-format', '_clang-format']],
   ['shfmt', SHFMT_CONFIGS],
 ]);
+const CONFIG_NAMES = new Set([...FORMATTER_CONFIGS.values()].flat().map(name => name.toLowerCase()));
+const MAX_CONFIG_DEPTH = 32;
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
 const PYTHON = ['.py', '.pyi'];
 const MAX_MARKER_BYTES = 256 * 1024;
+
+export function affectsFormatterCode(path: string): boolean {
+  const parts = path.toLowerCase().split('/');
+  return CONFIG_NAMES.has(parts.pop()!) || parts.includes('node_modules');
+}
 
 function resolveMarker(options: ToolDispatcherOptions, name: string) {
   const {workspace} = options;
@@ -111,25 +118,35 @@ function localPackageIdentity(root: string, spec: FormatterSpec, executable: str
 }
 
 /** Recomputed for every invocation and again after permission is resolved. */
-export function formatterCodeFingerprint(options: ToolDispatcherOptions, spec: FormatterSpec, executable: string) {
+export function formatterCodeFingerprint(
+  options: ToolDispatcherOptions,
+  spec: FormatterSpec,
+  executable: string,
+  target: string,
+) {
   try {
     const {workspace} = options;
     const files = new SecureFiles(workspace);
     const hash = createHash('sha256');
-    for (const name of ROOT_CONFIGS.get(spec.id) ?? []) {
-      if (!lstatSync(join(workspace.root, name), {throwIfNoEntry: false})) {
-        hash.update(JSON.stringify([name, null]));
-        continue;
+    const names = FORMATTER_CONFIGS.get(spec.id);
+    if (names) {
+      if (target.split('/').length - 1 > MAX_CONFIG_DEPTH) return undefined;
+      for (let directory = posix.dirname(target); ; directory = posix.dirname(directory)) {
+        for (const configName of names) {
+          const name = posix.join(directory, configName);
+          if (!lstatSync(join(workspace.root, name), {throwIfNoEntry: false})) continue;
+          const file = resolveMarker(options, name);
+          if (!file) return undefined;
+          const {bytes} = files.executionBytes(file.relative, MAX_PATCH_FILE_BYTES);
+          hash.update(JSON.stringify([name, file.relative, bytes.length])).update(bytes);
+        }
+        if (directory === '.') break;
       }
-      const file = resolveMarker(options, name);
-      if (!file) return undefined;
-      const {bytes} = files.executionBytes(file.relative, MAX_PATCH_FILE_BYTES);
-      hash.update(JSON.stringify([name, file.relative, bytes.length])).update(bytes);
     }
     if (spec.local) hash.update(JSON.stringify(localPackageIdentity(workspace.root, spec, executable)));
     return hash.digest('hex');
   } catch {
-    // A missing marker is represented above. An unsafe or incomplete read invalidates the fingerprint.
+    // An unsafe or incomplete read invalidates the fingerprint.
   }
 }
 

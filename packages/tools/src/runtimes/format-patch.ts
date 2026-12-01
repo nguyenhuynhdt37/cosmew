@@ -1,6 +1,6 @@
 import type {CommandFilterOutcome, CommandSandbox, PermissionDecision} from '@cosmew/contracts';
 import {commandText, evaluateExec} from '@cosmew/security';
-import {MAX_PATCH_FILE_BYTES, type FileSnapshot} from '@cosmew/workspace';
+import {MAX_PATCH_FILE_BYTES, type FileSnapshot, type WorkspaceRoot} from '@cosmew/workspace';
 import {join} from 'node:path';
 import {
   commandGrantTarget,
@@ -12,6 +12,7 @@ import {
 } from '../context';
 import type {PreparedTool} from '../handlers/types';
 import {
+  affectsFormatterCode,
   detectFormatters,
   formatterCodeFingerprint,
   formatterExecutableIdentity,
@@ -29,6 +30,10 @@ type Authorize = (
   signal?: AbortSignal,
 ) => Promise<Authorization>;
 type Filtered = {output: string} | {reason: string};
+type FormatterGrants = {revision: number; targets: Map<ToolDispatcherOptions['grants'], Set<string>>};
+
+// Dispatchers for subagents in the same workspace share tracked formatter code changes.
+const workspaceGrants = new WeakMap<WorkspaceRoot, FormatterGrants>();
 
 function decodeOutput(outcome: CommandFilterOutcome): Filtered {
   switch (outcome.kind) {
@@ -58,11 +63,27 @@ export class PatchFormatter {
   private readonly bySession = new Map<string, DetectedFormatter[]>();
   private readonly declined = new Set<string>();
   private readonly pending = new Map<string, Promise<Authorization>>();
+  private readonly codeGrants: FormatterGrants;
 
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly authorize: Authorize,
-  ) {}
+  ) {
+    const {workspace} = options;
+    this.codeGrants = workspaceGrants.get(workspace) ?? {revision: 0, targets: new Map()};
+    workspaceGrants.set(workspace, this.codeGrants);
+  }
+
+  recordWrites(changes: readonly {path: string}[]): void {
+    if (!changes.some(({path}) => affectsFormatterCode(path))) return;
+    this.codeGrants.revision++;
+    for (const [grants, targets] of this.codeGrants.targets) {
+      for (const target of targets) {
+        if (grants.has('process.execute', target)) grants.revoke('process.execute', target);
+      }
+    }
+    this.codeGrants.targets.clear();
+  }
 
   private session(): string {
     return this.options.sessionId?.() ?? this.options.grants.scopeId;
@@ -166,6 +187,7 @@ export class PatchFormatter {
 
   private async approve(
     key: string,
+    revision: number,
     decision: PermissionDecision,
     request: FormatterRequest,
     audit: Audit,
@@ -177,7 +199,7 @@ export class PatchFormatter {
       await pending.catch(() => undefined);
       signal?.throwIfAborted();
     }
-    if (this.declined.has(key)) return;
+    if (this.declined.has(key) || revision !== this.codeGrants.revision) return;
     const approval = this.authorize(decision, request, audit, signal);
     this.pending.set(key, approval);
     try {
@@ -230,13 +252,20 @@ export class PatchFormatter {
       return {reason: 'was denied'};
     }
     if (!sandbox.unsandboxed && !commands.availability().ok) return {reason: 'sandbox is unavailable'};
-    const fingerprint = formatterCodeFingerprint(this.options, spec, executable);
+    const fingerprint = formatterCodeFingerprint(this.options, spec, executable, path);
     if (!fingerprint) return {reason: 'could not verify its configuration or package'};
     const scope = JSON.stringify([commands.id, sandbox, config.permissionMode, config.autoAllowBash, rule]);
-    const grant = commandGrantTarget(spec.id, workspace.root, scope, JSON.stringify([session, identity, fingerprint]));
+    const {revision} = this.codeGrants;
+    const grant = commandGrantTarget(
+      spec.id,
+      workspace.root,
+      scope,
+      JSON.stringify([session, identity, fingerprint, revision]),
+    );
     const generation = grants.generationFor('process.execute');
     const authorization = await this.approve(
       key,
+      revision,
       decision,
       {
         tool: 'formatter',
@@ -253,7 +282,17 @@ export class PatchFormatter {
       audit,
       signal,
     );
+    if (revision !== this.codeGrants.revision) {
+      if (authorization?.viaSession && grants.has('process.execute', grant)) grants.revoke('process.execute', grant);
+      audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-code-changed'});
+      return {reason: 'configuration or package changed'};
+    }
     if (!authorization || authorization.gate) return {reason: 'was denied'};
+    if (authorization.viaSession) {
+      const targets = this.codeGrants.targets.get(grants) ?? new Set<string>();
+      targets.add(grant);
+      this.codeGrants.targets.set(grants, targets);
+    }
     const current = sandboxConfig(this.options);
     const currentScope = JSON.stringify([
       commands.id,
@@ -273,7 +312,7 @@ export class PatchFormatter {
       audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-revalidation'});
       return {reason: 'permissions or executable changed'};
     }
-    if (formatterCodeFingerprint(this.options, spec, executable) !== fingerprint) {
+    if (formatterCodeFingerprint(this.options, spec, executable, path) !== fingerprint) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-code-changed'});
       return {reason: 'configuration or package changed'};
     }

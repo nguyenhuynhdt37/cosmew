@@ -32,6 +32,7 @@ export interface PatchPlan {
   scopeKey: string;
   trustedRootsOnly?: boolean;
   formatNote?: string;
+  onAppliedChanges?(changes: readonly {path: string}[]): void;
 }
 const changeId = (snapshot: FileSnapshot): string => snapshot.identity ?? snapshot.path;
 const caseOnlyNames = (source: string, destination: string): boolean =>
@@ -369,7 +370,7 @@ export class ApplyPatchRuntime {
     }
   }
   apply(plan: PatchPlan, signal?: AbortSignal, restore?: {beforeWrite?: () => boolean}): ToolOutput {
-    const applied: Record<string, unknown>[] = [];
+    const applied: ({path: string} & Record<string, unknown>)[] = [];
     const completed = new Set<string>();
     const record = (change: PatchChange) => {
       const id = changeId(change.snapshot);
@@ -458,6 +459,7 @@ export class ApplyPatchRuntime {
       diffsOmitted: plan.changes.some(change => change.formatted),
       ...(plan.formatNote ? {format: plan.formatNote} : {}),
     };
+    plan.onAppliedChanges?.(receipt.changes);
     if (Buffer.byteLength(JSON.stringify(receipt)) > 50000) {
       for (const change of applied) delete change.diff;
       receipt.diffsOmitted = true;

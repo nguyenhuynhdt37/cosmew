@@ -18,6 +18,7 @@ import {
   NativeCommandRuntime,
   ToolDispatcher,
   UnsupportedRuntime,
+  type ApprovalDecision,
   type ApprovalRequest,
 } from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -309,7 +310,7 @@ function detectionFixture(markers: Record<string, string>) {
   return {root, workspace, options, path};
 }
 
-function localPrettierFixture(approval?: (request: ApprovalRequest) => 'deny' | 'session') {
+function localPrettierFixture(approval?: (request: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>) {
   const f = detectionFixture({'.prettierrc.js': 'module.exports = {semi: false};'});
   const pkg = join(f.workspace, 'node_modules', 'prettier');
   const manifest = join(pkg, 'package.json');
@@ -341,7 +342,8 @@ function localPrettierFixture(approval?: (request: ApprovalRequest) => 'deny' | 
     manifest,
     requests,
     config: join(f.workspace, '.prettierrc.js'),
-    write: (path: string) => tools.invoke({id: crypto.randomUUID(), name: 'write', input: {path, content: 'hello\n'}}),
+    write: (path: string, content = 'hello\n') =>
+      tools.invoke({id: crypto.randomUUID(), name: 'write', input: {path, content}}),
   };
 }
 
@@ -367,6 +369,117 @@ test.skipIf(process.platform === 'win32')('asks again after the local formatter 
   expect(f.requests).toHaveLength(2);
 });
 
+test.skipIf(process.platform === 'win32')('asks again when a target ancestor config changes', async () => {
+  const f = localPrettierFixture();
+  const nestedConfig = join(f.workspace, 'src', '.prettierrc.js');
+  mkdirSync(join(f.workspace, 'src'));
+  writeFileSync(nestedConfig, 'module.exports = {semi: false};');
+  for (const path of ['other/a.ts', 'src/deep/a.ts', 'src/deep/b.ts']) {
+    expect(JSON.parse((await f.write(path)).content).format).toBe('Formatted with prettier.');
+  }
+  expect(f.requests).toHaveLength(2);
+
+  writeFileSync(nestedConfig, 'module.exports = {semi: true};');
+  expect(JSON.parse((await f.write('other/b.ts')).content).format).toBe('Formatted with prettier.');
+  expect(f.requests).toHaveLength(2);
+  expect(JSON.parse((await f.write('src/deep/c.ts')).content).format).toBe('Formatted with prettier.');
+  expect(f.requests).toHaveLength(3);
+});
+
+test.skipIf(process.platform === 'win32').each(['packages/app/node_modules/plugin/index.js', 'src/.prettierrc.cjs'])(
+  'revokes the formatter grant after a tracked write to %s',
+  async path => {
+    const f = localPrettierFixture(request => client.requestPermission(toolPermissionRequest(request)));
+    const {client} = createClientFixture({workspace: f.workspace});
+    const prompts: PermissionPromptRequest[] = [];
+    cleanup.push(
+      client.onInteractionEvent(event => {
+        if (event.type !== 'permission.requested') return;
+        prompts.push(event.request);
+        client.resolvePermission(event.request.approvalId, event.request.scopeHash, 'session');
+      }),
+    );
+    expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+    expect((await f.write(path)).status).toBe('ok');
+    expect(prompts).toHaveLength(1);
+
+    // A retry on the same path must also miss the SDK's cached session approval.
+    expect(JSON.parse((await f.write('a.ts', 'another line\n')).content).format).toBe('Formatted with prettier.');
+    expect(prompts).toHaveLength(2);
+  },
+);
+
+test.skipIf(process.platform === 'win32')('unrelated tracked writes preserve the formatter grant', async () => {
+  const f = localPrettierFixture();
+  expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+  expect((await f.write('packages/node_modules_backup/src/helper.js')).status).toBe('ok');
+  expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+  expect(f.requests).toHaveLength(1);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a no-op write under node_modules preserves the formatter grant',
+  async () => {
+    const f = localPrettierFixture();
+    const path = 'node_modules/plugin/data.txt';
+    expect((await f.write(path)).status).toBe('ok');
+    expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+    expect(JSON.parse((await f.write(path)).content).changes).toEqual([]);
+    expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+    expect(f.requests).toHaveLength(1);
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'a child dispatcher write revokes grants for the shared workspace',
+  async () => {
+    const f = localPrettierFixture();
+    const child = new ToolDispatcher({
+      ...f.options,
+      grants: f.options.grants.createChild(),
+      approve: async () => 'once',
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false, readOnly: false}),
+    });
+    expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+    const result = await child.invoke({
+      id: crypto.randomUUID(),
+      name: 'write',
+      input: {path: 'node_modules/plugin/data.txt', content: 'data\n'},
+    });
+    expect(result.status).toBe('ok');
+    expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+    expect(f.requests).toHaveLength(2);
+  },
+);
+
+test.skipIf(process.platform === 'win32')('a tracked package write during approval prevents that launch', async () => {
+  const f = localPrettierFixture(async (): Promise<'session'> => {
+    if (f.requests.length === 1) expect((await f.write('node_modules/plugin/data.txt')).status).toBe('ok');
+    return 'session';
+  });
+  expect((await f.write('a.ts')).status).toBe('ok');
+  expect(readFileSync(join(f.workspace, 'a.ts'), 'utf8')).toBe('hello\n');
+  expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+  expect(f.requests).toHaveLength(2);
+});
+
+test.skipIf(process.platform === 'win32').each([
+  ['a config over 1 MiB', 'src/a.ts'],
+  ['more than 32 parent directories', `${'deep/'.repeat(33)}a.ts`],
+])('skips formatting with %s', async (_kind, path) => {
+  const f = localPrettierFixture();
+  expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+  mkdirSync(join(f.workspace, 'src'));
+  writeFileSync(join(f.workspace, 'src', '.prettierrc'), ' '.repeat(1024 * 1024 + 1));
+
+  const result = await f.write(path);
+  expect(result.status).toBe('ok');
+  expect(JSON.parse(result.content).format).toBe(
+    'Not formatted: prettier could not verify its configuration or package.',
+  );
+  expect(readFileSync(join(f.workspace, path), 'utf8')).toBe('hello\n');
+});
+
 test.skipIf(process.platform === 'win32')(
   'a config change while approval is pending prevents that launch',
   async () => {
@@ -383,9 +496,11 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
-test.skipIf(process.platform === 'win32')('a formatter decline holds after config code changes', async () => {
+test.skipIf(process.platform === 'win32')('a formatter decline holds after tracked and external changes', async () => {
   const f = localPrettierFixture(() => 'deny');
   expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Not formatted: prettier was denied.');
+  expect((await f.write('node_modules/plugin/index.js')).status).toBe('ok');
+  expect((await f.write('src/.prettierrc.cjs')).status).toBe('ok');
   writeFileSync(f.config, 'module.exports = {semi: true};');
   expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Not formatted: prettier was denied.');
   expect(f.requests).toHaveLength(1);

@@ -355,6 +355,7 @@ export class ToolOrchestrator {
             return finish({status: 'denied', code: 'DENIED', content: 'Restore permissions changed before execution.'});
         }
         prepared.runtime.revalidate(prepared.plan);
+        prepared.plan.onAppliedChanges = changes => this.patchFormatter.recordWrites(changes);
       }
       // Redact the cumulative prefix before emitting a delta: registered secrets split across chunks cannot leak.
       const raw = {stdout: '', stderr: ''},
