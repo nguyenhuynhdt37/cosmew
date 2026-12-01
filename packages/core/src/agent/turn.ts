@@ -66,7 +66,7 @@ import {
   steerTask,
   taskForRequest,
 } from './progress';
-import {VerificationTurn, verificationGap, verificationStatusLine} from './verification';
+import {VerificationTurn, verificationArtifactPaths, verificationGap, verificationStatusLine} from './verification';
 import {ProgressQueue} from './progress-queue';
 import {TurnTools, stable, toolMessage, type InFlight} from './turn-tools';
 import {SAFETY_LIMITS, estimateTokens, type ActiveTurn, type TurnHost, type TurnRequest} from './turn-types';
@@ -210,6 +210,7 @@ export class TurnRun {
    * keeps message ordering stable without polluting durable SQLite history.
    */
   private readonly runtimeNotices: {afterStep: number; message: Message; artifact: boolean}[] = [];
+  private lastVerificationNotice = '';
   /** Avoid appending duplicate STAGNATION_NOTICE entries while stagnant stays >= 3. */
   private stagnationNoticeShown = false;
   /** Why tools were withdrawn for a final answer (a budget, the context window or a safety limit). */
@@ -244,6 +245,7 @@ export class TurnRun {
   private readonly verification?: VerificationTurn;
   private provisional?: {sample: SampleResult; next: Extract<NextStep, {kind: 'complete'}>};
   private verificationSamples = 0;
+  private verificationReviews = 0;
   private pendingVerification?: VerificationEvent;
   private verificationFinished = false;
   private lessonCorrection?: string;
@@ -294,6 +296,11 @@ export class TurnRun {
           this.pendingVerification = event;
         },
         host.options.redactVerification ?? (text => text),
+        (paths, commands) => this.lessons?.verificationSignals(paths, commands) ?? [],
+        verification.independentReview === true ? host.options.verificationReviewer : undefined,
+        observation => {
+          if (!this.verificationFinished) this.record({type: 'verification.workspace', observation});
+        },
       );
     }
     this.turn = {
@@ -359,9 +366,10 @@ export class TurnRun {
   private async *loop(): AsyncGenerator<ModelEvent> {
     await this.begin();
     if (this.verification) {
-      const event = {type: 'verification.started', verdict: this.verification.verdict('in_progress')} as const;
-      this.record(event);
-      yield event;
+      this.record({type: 'verification.started', verdict: this.verification.verdict('in_progress')});
+      if (this.promptHookBlocked === undefined) await this.verification.sampleWorkspace();
+      this.signal.throwIfAborted();
+      yield {type: 'verification.started', verdict: this.verification.verdict('in_progress')};
     }
     if (this.promptHookBlocked !== undefined) {
       yield* this.flushNotices();
@@ -542,7 +550,31 @@ export class TurnRun {
           continue;
         }
         this.updateVerificationUsage();
-        const draft = this.verification.verdict('in_progress');
+        let draft = this.verification.verdict('in_progress');
+        if (this.verification.mode === 'adaptive' && !this.stop && !this.budgetStop(round)) {
+          const usage = await this.verification.review(
+            draft,
+            this.host.selection,
+            this.signal,
+            this.window,
+            this.maxOutputTokens,
+            this.request.maxEstimatedCostUSD,
+          );
+          if (usage) {
+            this.verificationReviews++;
+            this.addChildUsage(attributeUsage(usage, {sessionId: this.host.id}));
+            this.updateVerificationUsage();
+            yield {type: 'usage', usage: this.receipt.usage!};
+            this.signal.throwIfAborted();
+            await this.verification.refresh(this.signal);
+            this.updateVerificationUsage();
+            draft = this.verification.verdict('in_progress');
+          }
+          if (this.turn.pending.length && !this.stop) {
+            this.steps.push(this.sampleMessage(sample));
+            continue;
+          }
+        }
         const correction = verificationGap(draft);
         const continuationTokens =
           prepared.context.estimateTokens +
@@ -584,6 +616,10 @@ export class TurnRun {
       !!recovered?.turns.some(t => ['interrupted', 'failed', 'cancelled'].includes(t.state));
     const userIsSynthetic = isSyntheticSystemNotification(this.user.content);
     state.task = userIsSynthetic ? previousTask : taskForRequest(this.user.content, previousTask);
+    if (this.verification && !userIsSynthetic && state.task) {
+      const paths = verificationArtifactPaths(this.user.content);
+      if (paths) state.task.artifactTargets = paths;
+    }
     state.snapshot = recovered?.compaction ?? state.snapshot;
     if (recovered) state.pendingInput = recovered.pendingInput ?? [];
 
@@ -692,8 +728,9 @@ export class TurnRun {
       this.maxOutputTokens = Math.min(this.maxOutputTokens, outputLimit);
     this.window = Math.max(1, contextLimit - (this.maxOutputTokens ?? 0));
     if (this.verification) {
-      this.verification.configure(this.budget, this.window);
-      if (this.promptHookBlocked === undefined) await this.verification.sync(this.verificationLedger(), this.signal);
+      const ledger = this.verificationLedger();
+      this.verification.configure(this.budget, this.window, ledger?.cursor);
+      if (this.promptHookBlocked === undefined) await this.verification.sync(ledger, this.signal);
     }
   }
 
@@ -716,6 +753,10 @@ export class TurnRun {
           const staleNotice = this.runtimeNotices.findIndex(notice => notice.artifact);
           if (staleNotice !== -1) this.runtimeNotices.splice(staleNotice, 1);
         }
+        if (this.verification) {
+          const paths = verificationArtifactPaths(state.task.objective);
+          if (paths) state.task.artifactTargets = paths;
+        }
         store.saveTask?.(id, state.task);
       }
       yield {type: 'steered', steerId: item.steerId, content: item.message.content};
@@ -734,17 +775,34 @@ export class TurnRun {
     const {host} = this;
     const {state} = host;
 
-    const normalized = normalizeHistory(state.messages);
-    const stepsWithNotices = this.stepsWithRuntimeNotices(0);
-    const current = normalizeHistory([...this.carried, this.user, ...stepsWithNotices]);
-    const taskMessage = this.initialRecoveryMessage;
     const recovery = host.store.recover?.(host.id);
-    const ledger = recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering);
-    if (this.verification && round > 0) await this.verification.sync(ledger, this.signal);
+    const ledger =
+      recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, !!this.verification);
     if (recovery && ledger && this.lessons && !host.options.analysisOnly?.()) {
       this.lessons.update(recovery, ledger);
       this.notices.push(...this.lessons.drainNotices());
     }
+    let offered = this.stop ? [] : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
+    const guidanceNames = offered.map(d => d.name);
+    const verification = this.verification;
+    if (verification) {
+      if (round > 0) await verification.sync(ledger, this.signal);
+      const verificationOffers = this.tools.setVerificationOffers(
+        offered.length
+          ? verification.toolOffers(!host.options.analysisOnly?.(), !!ledger?.verificationLaunches.size)
+          : [],
+      );
+      if (offered.length) {
+        offered = [...offered, ...verificationOffers];
+        const notice = verification.runtimeNotice(verificationOffers.map(d => d.name));
+        if (notice && notice !== this.lastVerificationNotice) this.pushRuntimeNotice(notice);
+        this.lastVerificationNotice = notice;
+      }
+    }
+    const normalized = normalizeHistory(state.messages);
+    const stepsWithNotices = this.stepsWithRuntimeNotices(0);
+    const current = normalizeHistory([...this.carried, this.user, ...stepsWithNotices]);
+    const taskMessage = this.initialRecoveryMessage;
     const checkpoint = () =>
       recovery && ledger
         ? continuationHistory(normalized, recovery, ledger, this.window, state.snapshot)
@@ -762,12 +820,6 @@ export class TurnRun {
     let source = compose();
     let history = this.modelVisibleHistory(source);
 
-    const offered = this.stop ? [] : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
-    if (this.verification && offered.length) {
-      const plan = host.tools?.verificationPlan?.();
-      if (plan) offered.push(plan);
-    }
-    const guidanceNames = offered.map(d => d.name);
     const offeredSchemas = requestTools(offered);
     const additionalInstructions = host.options.additionalInstructions?.();
     const guidance = () =>
@@ -909,10 +961,7 @@ export class TurnRun {
     const available = this.stop ? [] : offered;
     const tools = this.stop ? [] : offeredSchemas;
     const offerTools = tools.length > 0;
-    const instructions = this.instructions(
-      tools.map(t => t.name),
-      taskMessage.length > 0,
-    );
+    const instructions = this.instructions(this.stop ? [] : guidanceNames, taskMessage.length > 0);
     this.tools.retainVisibleEvidence(history);
     const instructionsWithExtra = requestInstructions(instructions, additionalInstructions);
     const calculateSize = (messages: Message[]) =>
@@ -1096,17 +1145,15 @@ export class TurnRun {
   /** Host guidance travels with the tools; once tools are withdrawn mid-turn the model is told why. */
   private instructions(offeredNames: string[], recovering: boolean): string {
     const {budget, stop} = this;
+    const verification = this.verification?.instruction();
     let base: string;
-    if (offeredNames.length) base = toolGuidance(offeredNames, budget, this.compactGuidance);
+    if (offeredNames.length) base = toolGuidance(offeredNames, budget, this.compactGuidance, verification);
     else if (stop || this.steps.length) base = budgetExhaustedNotice(stop);
     else
       base =
         'No project tools are available in this request. You can answer questions, but cannot inspect files, run commands, install MCP servers, or start background work. State this limitation for action requests; do not claim work is running or promise to continue after this response ends.';
 
-    const verification = this.verification?.instruction(offeredNames.includes('verification_plan'));
-    return [base, ...(recovering ? [RECOVERY_INSTRUCTION] : []), ...(verification ? [verification] : [])]
-      .filter(Boolean)
-      .join('\n');
+    return [base, recovering && RECOVERY_INSTRUCTION, !offeredNames.length && verification].filter(Boolean).join('\n');
   }
 
   private pushRuntimeNotice(text: string, artifact = false): void {
@@ -1198,6 +1245,7 @@ export class TurnRun {
               maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
               reasoningEffort: this.request.reasoningEffort,
               ...(this.request.fastMode ? {fastMode: true} : {}),
+              ...(this.verification ? {reportHiddenVerificationCalls: true} : {}),
               tools: prepared.tools,
               ...(prepared.instructions ? {instructions: prepared.instructions} : {}),
               cacheKey: host.id,
@@ -1526,7 +1574,7 @@ export class TurnRun {
       if (this.lessons && this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
         const recovery = host.store.recover?.(host.id);
         if (recovery) {
-          const ledger = deriveContinuationLedger(recovery, Infinity, this.deliveredSteering);
+          const ledger = deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, !!this.verification);
           const claim = this.lessons.steeredClaim(sample.text, ledger);
           if (claim !== undefined)
             this.record({type: 'lesson.completion', verificationRequested: claim, steered: true});
@@ -1567,7 +1615,12 @@ export class TurnRun {
   }
 
   private updateVerificationUsage(): void {
-    this.verification?.updateUsage(this.verificationSamples, this.tools.executed, this.startedAt, this.receipt.usage);
+    this.verification?.updateUsage(
+      this.verificationSamples + this.verificationReviews,
+      this.tools.executed,
+      this.startedAt,
+      this.receipt.usage,
+    );
   }
 
   private verificationBudgetSpent(estimate = 0): boolean {
@@ -1602,6 +1655,7 @@ export class TurnRun {
     const event = {type: 'verification.completed', verdict} as const;
     this.record(event);
     this.verificationFinished = true;
+    this.verification.closeWorkspace();
     return event;
   }
 
@@ -1643,6 +1697,7 @@ export class TurnRun {
     if (event) {
       this.record(event);
       this.verificationFinished = true;
+      this.verification?.closeWorkspace();
     }
     store.complete(host.id, this.revision!, answer, receipt, this.steps);
     this.completed = true;
@@ -1717,6 +1772,7 @@ export class TurnRun {
   private cleanup(): void {
     const {host, receipt} = this;
     const {state, store} = host;
+    this.verification?.closeWorkspace();
     this.signal.removeEventListener('abort', this.onAbortFlush);
     process.removeListener('exit', this.onProcessExitFlush);
     this.turn.accepting = false;
@@ -1820,7 +1876,7 @@ export class TurnRun {
   /** A user budget that is used up, checked before each model round. */
   private budgetStop(round: number): TurnStopReason | undefined {
     const {budget} = this;
-    if (budget.maxSteps !== undefined && round >= budget.maxSteps) return 'budget_steps';
+    if (budget.maxSteps !== undefined && round + this.verificationReviews >= budget.maxSteps) return 'budget_steps';
     if (budget.maxToolCalls !== undefined && this.tools.executed >= budget.maxToolCalls) return 'budget_tool_calls';
     return this.workExhausted();
   }

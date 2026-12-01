@@ -15,6 +15,7 @@ import type {
   SkillsPort,
   Usage,
   VerificationSettings,
+  VerificationReviewerPort,
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
 import {estimateContextTokens} from '../context/builder';
@@ -47,6 +48,7 @@ export interface ConversationOptions {
   memories?: {context(): string};
   lessons?: () => LessonsPort | undefined;
   verification?: () => VerificationSettings | undefined;
+  verificationReviewer?: VerificationReviewerPort;
   redactVerification?: (text: string) => string;
   /**
    * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the

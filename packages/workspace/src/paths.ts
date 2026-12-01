@@ -1,5 +1,5 @@
 import {closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats} from 'node:fs';
-import {isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {isAbsolute, join, parse, relative, resolve, sep} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 
 export interface ResolvedPath {
@@ -69,8 +69,7 @@ function owningRoot(roots: readonly WorkingRoot[], absolute: string): WorkingRoo
 /** A real path may be walked through when it is inside a working directory or is an ancestor of one. */
 function ancestorOrInside(roots: readonly WorkingRoot[], real: string): boolean {
   if (owningRoot(roots, real)) return true;
-  const prefix = real.endsWith(sep) ? real : real + sep;
-  return roots.some(root => root.canonical === real || root.canonical.startsWith(prefix));
+  return roots.some(root => inside(real, root.canonical));
 }
 
 /**
@@ -79,8 +78,8 @@ function ancestorOrInside(roots: readonly WorkingRoot[], real: string): boolean 
  * one, is rejected. The final component may be missing (a file to create).
  */
 function seal(roots: readonly WorkingRoot[], lexical: string): string | null {
-  const parts = lexical.split(sep).filter(Boolean);
-  let current: string = sep;
+  let current = parse(lexical).root;
+  const parts = lexical.slice(current.length).split(sep).filter(Boolean);
   for (let index = 0; index < parts.length; index++) {
     const next = join(current, parts[index]!);
     try {

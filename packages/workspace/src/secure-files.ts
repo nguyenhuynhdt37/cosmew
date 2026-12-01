@@ -11,9 +11,27 @@ import {
   openSync,
   realpathSync,
 } from 'node:fs';
-import {createHash, randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {basename, dirname, join} from 'node:path';
 import type {WorkspaceRoot} from './paths';
+import {
+  MAX_PATCH_FILE_BYTES,
+  WriteBoundaryError,
+  contentHash,
+  fail,
+  writePath,
+  type FileSnapshot,
+  type SecureFilesBackend,
+} from './secure-files-shared';
+import {WindowsSecureFiles} from './secure-files-win32';
+
+export {
+  MAX_PATCH_FILE_BYTES,
+  WriteBoundaryError,
+  contentHash,
+  writePath,
+  type FileSnapshot,
+} from './secure-files-shared';
 
 /** Trusted system libc only. No shell, user-selected library or native helper. */
 const load = () => {
@@ -53,48 +71,9 @@ const errno = () => {
   return read.i32(('__error' in symbols ? symbols.__error : symbols.__errno_location)()!);
 };
 const closeOnExec = process.platform === 'darwin' ? 0x1000000 : 0x80000;
-export class WriteBoundaryError extends Error {
-  constructor(readonly code: string) {
-    super(code);
-  }
-}
-const fail = (code = 'UNSAFE_PATH'): never => {
-  throw new WriteBoundaryError(code);
-};
-export interface FileSnapshot {
-  path: string;
-  content: string | null;
-  hash: string | null;
-  dev: number | null;
-  ino: number | null;
-  mode: number;
-  parents: {path: string; dev: number; ino: number}[];
-  /** Open root when the file is not in the project. Absent for project snapshots. */
-  base?: string;
-  /** Ledger and resolve key when it differs from `path` (a granted file's absolute path). */
-  identity?: string;
-  /** A case-only move distinguishes an absent directory entry from its existing alias. */
-  exactName?: true;
-}
-export const contentHash = (s: string) => createHash('sha256').update(s).digest('hex');
-export function writePath(path: string): string {
-  if (
-    !path ||
-    path.length > 1024 ||
-    /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/.test(path) ||
-    path.startsWith('/') ||
-    /^[a-z]:/i.test(path) ||
-    path.split('/').some(p => p === '..' || p === '' || p === '.') ||
-    path.normalize('NFC') !== path
-  )
-    fail();
-  return path;
-}
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | closeOnExec;
 /** Descriptor-relative traversal. Every ancestor and final component is opened without symlinks. */
-export const MAX_PATCH_FILE_BYTES = 1024 * 1024;
-
-export class SecureFiles {
+class PosixSecureFiles implements SecureFilesBackend {
   static available(): boolean {
     return native !== null;
   }
@@ -369,3 +348,7 @@ export class SecureFiles {
     }
   }
 }
+
+export type SecureFiles = SecureFilesBackend;
+export const SecureFiles: {new (workspace: WorkspaceRoot): SecureFiles; available(): boolean} =
+  process.platform === 'win32' ? WindowsSecureFiles : PosixSecureFiles;

@@ -17,7 +17,7 @@ import type {
 } from '@cosmew/contracts';
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
-import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
+import type {SkillCatalog, WorkspaceFingerprintPort, WorkspaceRoot} from '@cosmew/workspace';
 import type {FormatterConfig} from './runtimes/formatters';
 
 /**
@@ -101,6 +101,7 @@ export interface ToolDispatcherOptions {
     untrackedEffect?(): void;
   };
   workspace: WorkspaceRoot;
+  workspaceFingerprint?: WorkspaceFingerprintPort;
   outputArchive?: {
     store: ToolOutputArchive;
     scope(): OutputArchiveScope;
@@ -130,6 +131,8 @@ export interface ToolDispatcherOptions {
   readPolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current Edit rule, including canonical external targets; hard path restrictions remain. */
   writePolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
+  /** Current WebFetch rule for a verification origin. */
+  networkPolicy?(origin: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current named-tool rule, rechecked after agent_message approval. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Search deadline; defaults to 30 s. */
@@ -168,6 +171,7 @@ export interface ToolDispatcherOptions {
       inputSchema: Record<string, unknown>;
       readOnlyHint?: boolean;
       identity?: string;
+      configurationOrigin?: 'plugin';
     }[];
     call(
       name: string,
@@ -279,6 +283,12 @@ export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];
   /** Private to the dispatcher. The raw streams cannot pass the public ToolResult schema. */
+  verificationProbe?: import('@cosmew/contracts').VerificationProbe;
+  commandObservation?: {
+    output: string;
+    truncated: boolean;
+    identity?: import('@cosmew/contracts').CommandOutcome['verificationIdentity'];
+  };
   commandCapture?: NonNullable<import('@cosmew/contracts').CommandOutcome['capturedOutput']> & {incomplete: boolean};
 };
 export type Audit = (record: Omit<ToolAuditRecord, 'at' | 'callId' | 'tool'>) => void;

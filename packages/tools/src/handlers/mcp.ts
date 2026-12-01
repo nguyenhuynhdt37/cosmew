@@ -1,4 +1,4 @@
-import {FutrynError, type ToolDescriptor} from '@cosmew/contracts';
+import {browserProbeTool, FutrynError, type ToolDescriptor} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ToolDispatcherOptions} from '../context';
 import {compileMcpSchema} from './mcp-schema';
@@ -34,12 +34,13 @@ export interface McpSearchMatch {
 export class McpToolSource {
   private readonly handlers = new Map<
     string,
-    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean}
+    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean; plugin: boolean}
   >();
   private readonly activatedBySession = new Map<string, Set<string>>();
   private lastVersion: string | undefined;
   private cachedAvailable: {handler: ToolHandler; schemaBytes: number}[] = [];
   private cachedDeferred = false;
+  private cachedBrowser: string[] = [];
   private cachedSummary: {totalTools: number; servers: {name: string; tools: number}[]} = {
     totalTools: 0,
     servers: [],
@@ -49,6 +50,16 @@ export class McpToolSource {
   resolve(name: string): ToolHandler | undefined {
     this.sync();
     return this.handlers.get(name)?.handler;
+  }
+
+  verificationBrowserTools(): string[] {
+    this.sync();
+    const candidates = this.cachedBrowser
+      .filter(name => this.options.toolPolicy?.(name) !== 'deny')
+      .map(name => ({name, ...browserProbeTool(name)!}));
+    const navigators = new Set(candidates.filter(tool => tool.action === 'navigate').map(tool => tool.server));
+    const observers = new Set(candidates.filter(tool => tool.action !== 'navigate').map(tool => tool.server));
+    return candidates.filter(tool => navigators.has(tool.server) && observers.has(tool.server)).map(tool => tool.name);
   }
 
   isDeferred(): boolean {
@@ -197,7 +208,13 @@ export class McpToolSource {
       let schemaBytes = 0;
       try {
         const schemaJson = JSON.stringify(spec.inputSchema);
-        signature = JSON.stringify([spec.description, schemaJson, spec.readOnlyHint === true, spec.identity]);
+        signature = JSON.stringify([
+          spec.description,
+          schemaJson,
+          spec.readOnlyHint === true,
+          spec.identity,
+          spec.configurationOrigin,
+        ]);
         schemaBytes = Buffer.byteLength(schemaJson) + Buffer.byteLength(spec.description ?? '');
       } catch {
         signature = 'invalid-schema';
@@ -205,7 +222,13 @@ export class McpToolSource {
       let entry = this.handlers.get(spec.name);
       if (!entry || entry.signature !== signature) {
         const built = mcpHandler(this.options, spec, () => this.isLive(spec.name));
-        entry = {handler: built.handler, valid: built.valid, signature, schemaBytes};
+        entry = {
+          handler: built.handler,
+          valid: built.valid,
+          signature,
+          schemaBytes,
+          plugin: spec.configurationOrigin === 'plugin',
+        };
         this.handlers.set(spec.name, entry);
       }
     }
@@ -228,6 +251,9 @@ export class McpToolSource {
     const servers = [...counts.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, tools]) => ({name, tools}));
+    this.cachedBrowser = [...this.handlers].flatMap(([name, entry]) =>
+      entry.valid && !entry.plugin && browserProbeTool(name) ? [name] : [],
+    );
     this.cachedAvailable = available;
     this.cachedDeferred = deferred;
     this.cachedSummary = {totalTools: available.length, servers};

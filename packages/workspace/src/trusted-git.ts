@@ -1,0 +1,26 @@
+export const gitEnvironment = () => ({
+  PATH: '/usr/bin:/bin',
+  GIT_OPTIONAL_LOCKS: '0',
+  GIT_NO_LAZY_FETCH: '1',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+  LC_ALL: 'C',
+});
+export const gitArgs = (request: {args: string[]; overrides?: string[]}) => [
+  '--no-pager',
+  '--literal-pathspecs',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+  '-c',
+  'safe.bareRepository=explicit',
+  '-c',
+  'core.quotePath=false',
+  '-c',
+  'protocol.allow=never',
+  ...(request.overrides ?? []),
+  ...request.args,
+];

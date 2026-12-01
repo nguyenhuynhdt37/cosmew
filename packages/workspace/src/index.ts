@@ -71,3 +71,9 @@ export {
   MAX_PLUGIN_TOTAL_BYTES,
   type ParsedPluginPackage,
 } from './plugins';
+export {
+  createWorkspaceFingerprint,
+  workspaceFingerprintDigest,
+  type WorkspaceFingerprintPort,
+  type WorkspaceFingerprint,
+} from './verification-fingerprint';

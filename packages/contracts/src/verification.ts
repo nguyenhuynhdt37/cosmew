@@ -1,4 +1,6 @@
 import {z} from 'zod';
+import type {Selection} from './models';
+import type {TurnBudget, usageSchema} from './telemetry';
 
 export const verificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptive']);
 export type VerificationMode = z.infer<typeof verificationModeSchema>;
@@ -14,24 +16,25 @@ const budgetSchema = z.strictObject({
 export const verificationSettingsSchema = z.strictObject({
   mode: verificationModeSchema,
   budget: budgetSchema.optional(),
+  independentReview: z.boolean().optional(),
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
 export const VERIFICATION_MODE_DESCRIPTIONS: Record<VerificationMode, string> = {
-  off: 'Finish as usual.',
-  light: 'Check available evidence and identify anything still uncertain.',
-  strict: 'Require fresh evidence for each user requirement before marking the work verified.',
-  adaptive: 'Check available evidence and identify gaps, like Light in this release.',
+  off: 'Finish without an extra verification step.',
+  light: 'Use the evidence already gathered and follow up on clear failures.',
+  strict: 'Look for up-to-date evidence for every requirement before calling it verified.',
+  adaptive: 'Check routine work lightly and look for stronger evidence when the risk is higher.',
 };
 
 export const verificationOraclePathSchema = z
   .string()
   .min(1)
   .max(240)
-  .refine(
-    path =>
-      /^[\w./-]+$/.test(path) && !path.startsWith('/') && !path.split('/').some(part => part === '..' || part === ''),
-  );
+  .refine(path => {
+    const relative = path.replaceAll('\\', '/');
+    return /^[\w./-]+$/.test(relative) && !relative.split('/').some(part => part === '..' || part === '');
+  });
 export const verificationProposalSchema = z.strictObject({
   sourceId: z
     .string()
@@ -47,10 +50,188 @@ const oracle = z.object({
   path: z.string(),
   canonicalPath: z.string().optional(),
   digest: z.string().optional(),
-  status: z.enum(['pinned', 'modified', 'unavailable']),
+  editSeq: count.optional(),
+  status: z.enum(['pinned', 'modified', 'unavailable', 'authorized_edit']),
 });
 export type VerificationOracle = z.infer<typeof oracle>;
 const criterionStatus = z.enum(['pass', 'fail', 'unknown', 'blocked']);
+const textLiteral = z.string().min(1).max(512);
+export const httpMethodSchema = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
+export type HttpMethod = z.infer<typeof httpMethodSchema>;
+export const mutatesHttp = (method: HttpMethod) => method !== 'GET' && method !== 'HEAD';
+export const httpAssertionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({kind: z.literal('status'), equals: z.number().int().min(100).max(599)}),
+  z.strictObject({kind: z.literal('header'), name: z.string().regex(/^[a-z0-9-]{1,64}$/i), equals: textLiteral}),
+  z.strictObject({kind: z.literal('body_contains'), text: textLiteral}),
+  z.strictObject({
+    kind: z.literal('json_equals'),
+    path: z
+      .string()
+      .max(256)
+      .regex(/^(?:\/(?:[^~\/]|~[01])*)*$/),
+    equals: z
+      .union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .refine(value => z.json().safeParse(value).success && JSON.stringify(value).length <= 512),
+  }),
+]);
+export const screenAssertionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({kind: z.enum(['text_present', 'text_absent']), text: textLiteral}),
+  z.strictObject({kind: z.literal('cursor_row'), equals: z.number().int().min(1).max(60)}),
+]);
+export const terminalStepSchema = z.union([
+  z.strictObject({keys: z.string().min(1).max(256)}),
+  z.strictObject({
+    resize: z.strictObject({cols: z.number().int().min(10).max(160), rows: z.number().int().min(5).max(60)}),
+  }),
+  z.strictObject({waitFor: screenAssertionSchema}),
+]);
+export type HttpAssertion = z.infer<typeof httpAssertionSchema>;
+export type ScreenAssertion = z.infer<typeof screenAssertionSchema>;
+export type TerminalProbeStep = z.infer<typeof terminalStepSchema>;
+
+const runtimeCriterion = z.discriminatedUnion('kind', [
+  z.object({kind: z.literal('command'), command: z.string().optional(), text: textLiteral.optional()}),
+  z.object({
+    kind: z.literal('http'),
+    url: z.string().optional(),
+    path: z.string().optional(),
+    method: httpMethodSchema.optional(),
+    assertions: z.array(httpAssertionSchema).max(8),
+  }),
+  z.object({
+    kind: z.literal('terminal'),
+    command: z.string().optional(),
+    keys: z.string().max(256).optional(),
+    assertions: z.array(screenAssertionSchema).max(8),
+  }),
+  z.object({kind: z.literal('browser'), url: z.string().optional(), text: textLiteral.optional()}),
+]);
+export type RuntimeCriterion = z.infer<typeof runtimeCriterion>;
+
+const processTarget = z.object({
+  sessionId: z.string().max(160).optional(),
+  processId: count.optional(),
+  processSessionId: z.string().uuid().optional(),
+  startedAt: count.optional(),
+  runMarker: z.string().uuid().optional(),
+});
+const probeBase = {
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  excerpt: z.string().max(4096),
+};
+export const verificationProbeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...probeBase,
+    kind: z.literal('command'),
+    target: processTarget.extend({command: z.string().max(32768), cwd: z.string().max(4096)}),
+    observation: z.object({
+      exitCode: z.number().int().nullable(),
+      tests: z.object({runner: z.string(), passed: count, failed: count, skipped: count}).optional(),
+      assertions: count.optional(),
+      truncated: z.boolean(),
+    }),
+  }),
+  z.object({
+    ...probeBase,
+    kind: z.literal('http'),
+    target: processTarget.extend({
+      taskId: z.string().uuid(),
+      workspaceScoped: z.boolean(),
+      origin: z.string().max(2048),
+      url: z.string().max(2048),
+      method: httpMethodSchema,
+      requestBodyDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    }),
+    observation: z.object({
+      status: count.optional(),
+      marker: z.enum(['matched', 'absent', 'mismatch']).optional(),
+      truncated: z.boolean().optional(),
+      error: z.string().max(256).optional(),
+    }),
+    assertions: z.array(z.object({assertion: httpAssertionSchema, passed: z.boolean()})).max(8),
+  }),
+  z.object({
+    ...probeBase,
+    kind: z.literal('terminal'),
+    target: processTarget.extend({
+      command: z.string().max(32768),
+      cwd: z.string().max(4096),
+      keys: z.string().max(4096).optional(),
+    }),
+    observation: z.object({
+      screen: z.string().max(20000),
+      rows: count,
+      cols: count,
+      cursorRow: count,
+      error: z.string().max(256).optional(),
+    }),
+    assertions: z.array(z.object({assertion: screenAssertionSchema, passed: z.boolean()})).max(8),
+  }),
+  z.object({
+    ...probeBase,
+    kind: z.literal('browser'),
+    target: z.object({
+      server: z.string().max(32),
+      tool: z.string().max(100),
+      origin: z.string().max(2048).optional(),
+      url: z.string().max(2048).optional(),
+      sessionId: z.string().max(160).optional(),
+      navigationCallId: z.string().max(200).optional(),
+    }),
+    observation: z.object({
+      action: z.enum(['navigate', 'snapshot', 'screenshot']),
+      observed: z.boolean(),
+      urlConfirmed: z.boolean(),
+    }),
+  }),
+]);
+export type VerificationProbe = z.infer<typeof verificationProbeSchema>;
+export type ProbeKind = VerificationProbe['kind'];
+
+const BROWSER_ACTIONS = {
+  navigate: new Set(['browser_navigate', 'navigate_page', 'navigate']),
+  snapshot: new Set(['browser_snapshot', 'take_snapshot', 'snapshot']),
+  screenshot: new Set(['browser_take_screenshot', 'take_screenshot', 'screenshot']),
+};
+
+export function browserProbeTool(name: string) {
+  const match = /^mcp__([\w-]{1,32})__([\w-]{1,64})$/.exec(name);
+  if (!match) return;
+  for (const [action, tools] of Object.entries(BROWSER_ACTIONS)) {
+    if (tools.has(match[2]!)) return {server: match[1]!, action: action as 'navigate' | 'snapshot' | 'screenshot'};
+  }
+}
+
+export const BROWSER_PROBE_HINT = 'Add a browser MCP server in /mcp to verify web pages';
+export const VERIFICATION_PROBE_TOOLS = ['verify_http', 'verify_terminal'] as const;
+export function isVerificationProbeTool(name: string): boolean {
+  return (VERIFICATION_PROBE_TOOLS as readonly string[]).includes(name);
+}
+
+const riskLevel = z.enum(['low', 'medium', 'high']);
+const probePriority = z.enum(['ledger', 'diagnostics', 'command', 'http', 'terminal', 'browser', 'reviewer']);
+export type VerificationRisk = z.infer<typeof riskLevel>;
+export type VerificationProbePriority = z.infer<typeof probePriority>;
+export const VERIFICATION_PROBE_LABELS: Record<VerificationProbePriority, string> = {
+  ledger: 'Existing evidence',
+  diagnostics: 'Language server diagnostics',
+  command: 'Commands and tests',
+  http: 'HTTP check',
+  terminal: 'Terminal check',
+  browser: 'Browser check',
+  reviewer: 'Independent review',
+};
+
+export const verificationFindingSchema = z.strictObject({
+  status: criterionStatus.exclude(['blocked']),
+  summary: z.string().trim().min(1).max(600),
+  evidenceIds: z.array(z.string().max(120)).max(12),
+});
+export type VerificationFinding = z.infer<typeof verificationFindingSchema>;
+
 const criterion = z.object({
   id: z.string(),
   sourceId: z.string(),
@@ -59,32 +240,86 @@ const criterion = z.object({
   text: z.string(),
   binding: z.boolean(),
   commands: z.array(z.string()).optional(),
+  commandGroups: z.array(z.array(z.string())).optional(),
+  runtime: runtimeCriterion.optional(),
   writePath: z.string().optional(),
+  writePaths: z.array(z.string()).optional(),
+  unresolvedProse: z.literal(true).optional(),
+  risk: riskLevel.optional(),
+  riskReasons: z.array(z.string()).optional(),
+  probePriority: z.array(probePriority).optional(),
+  requiresFreshEvidence: z.boolean().optional(),
+  authorizedTestEdits: z.array(z.string()).max(16).optional(),
+  modelProposedCheck: z.literal(true).optional(),
+  flaky: z.literal(true).optional(),
   oracles: z.array(oracle),
   status: criterionStatus,
   reason: z.string(),
   evidenceIds: z.array(z.string()),
 });
 export type VerificationCriterion = z.infer<typeof criterion>;
+export const MODEL_PROPOSED_CHECK_LABEL = 'Checked (model-proposed)';
+export const authorizedTestPassLabel = (paths: readonly string[]) =>
+  `✔ Passed (test edited as requested: ${paths.join(', ')} — not an independent oracle)`;
 const evidence = z.object({
   id: z.string(),
   callId: z.string(),
   kind: z.enum(['check', 'write', 'diagnostic']),
   generation: count,
   stale: z.boolean(),
+  flaky: z.literal(true).optional(),
   status: criterionStatus,
   reason: z.string(),
   command: z.string().optional(),
   exitCode: z.number().int().optional(),
   digest: z.string().optional(),
   outputId: z.string().optional(),
+  probe: verificationProbeSchema.optional(),
 });
 export type VerificationEvidence = z.infer<typeof evidence>;
+
+export const verificationCoverageSchema = z.enum(['complete', 'partial', 'truncated', 'unavailable']);
+export type VerificationCoverage = z.infer<typeof verificationCoverageSchema>;
+
+export const verificationWorkspaceCheckpointSchema = z.object({
+  coverage: verificationCoverageSchema,
+  gitDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  workspaceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  pathsIncomplete: z.literal(true).optional(),
+});
+export type VerificationWorkspaceCheckpoint = z.infer<typeof verificationWorkspaceCheckpointSchema>;
+
+export const verificationWorkspaceObservationSchema = z.object({
+  workspace: verificationWorkspaceCheckpointSchema,
+  changedPaths: z.array(z.string()).max(64).optional(),
+  unscopedChange: z.literal(true).optional(),
+});
+export type VerificationWorkspaceObservation = z.infer<typeof verificationWorkspaceObservationSchema>;
 
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
   mode: enabledModeSchema,
+  risk: riskLevel.optional(),
+  riskReasons: z.array(z.string()).optional(),
+  probePriority: z.array(probePriority).optional(),
+  reviewer: verificationFindingSchema
+    .extend({
+      disagreement: z.literal(true).optional(),
+      note: z.string().optional(),
+    })
+    .optional(),
   status: criterionStatus,
+  workspaceCoverage: verificationCoverageSchema.optional(),
+  workspaceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   stopReason: z.enum([
     'in_progress',
     'verified',
@@ -114,6 +349,22 @@ export const verificationVerdictSchema = z.object({
   }),
 });
 export type VerificationVerdict = z.infer<typeof verificationVerdictSchema>;
+export interface VerificationReviewRequest {
+  selection: Selection;
+  /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
+  observationPacket: string;
+  budget: TurnBudget & {maxSteps: 1; maxToolCalls: 0; maxTokens: number; maxDurationMs: number};
+  maxOutputTokens?: number;
+}
+
+export interface VerificationReviewerPort {
+  /** One provider request, with no tools, no conversation state and no retry. */
+  review(
+    request: VerificationReviewRequest,
+    signal: AbortSignal,
+  ): Promise<{finding?: VerificationFinding; usage: z.infer<typeof usageSchema>; started?: false}>;
+}
+
 export interface VerificationSnapshot {
   mode: VerificationMode;
   settingsMode: VerificationMode;
@@ -127,7 +378,9 @@ export type VerificationEvent =
 /** Trusted dispatch metadata; never inferred from a tool's content. */
 export const verificationObservationSchema = z.object({
   rootCommand: z.literal(true).optional(),
+  probe: verificationProbeSchema.optional(),
   readOnlyPoll: z.literal(true).optional(),
+  workspace: verificationWorkspaceCheckpointSchema.optional(),
   changedPaths: z.array(z.string()).max(64).optional(),
   unscopedChange: z.literal(true).optional(),
   diagnostics: z
@@ -136,6 +389,13 @@ export const verificationObservationSchema = z.object({
     .optional(),
 });
 export interface VerificationDispatch {
+  workspace?: {
+    signal: AbortSignal;
+    pinnedOracles(): readonly VerificationOracle[];
+    restoredPins?(): readonly string[];
+    previous(): VerificationWorkspaceCheckpoint | undefined;
+    record(observation: VerificationWorkspaceObservation): void;
+  };
   propose(proposal: VerificationProposal, signal?: AbortSignal): Promise<boolean>;
 }
 

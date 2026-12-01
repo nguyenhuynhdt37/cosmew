@@ -311,10 +311,36 @@ test('headless verification emits a typed unknown verdict and Strict returns exi
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
-  expect(events.every(event => event.contractVersion === '1.86')).toBe(true);
+  expect(events.every(event => event.contractVersion === '1.90')).toBe(true);
   expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
     verdict: {mode: 'strict', status: 'unknown', required: 1, passed: 0},
   });
   expect(events.filter(event => event.type === 'textDelta').at(-1)).toMatchObject({source: 'host-verification'});
   expect(events.at(-1).type).toBe('turn.completed');
+});
+
+test.each([
+  {prompt: 'Make it more intuitive.', exit: 0, status: 'unknown', risk: 'low'},
+  {prompt: 'Web page `https://example.test/shop` shows `Cart`.', exit: 3, status: 'blocked', risk: 'high'},
+])('headless Adaptive applies the evidence requirement for $risk risk only', async ({prompt, exit, status, risk}) => {
+  const x = await setup();
+  const lines: string[] = [];
+  const output = spyOn(process.stdout, 'write').mockImplementation(value => {
+    lines.push(String(value));
+    return true;
+  });
+  try {
+    expect(await runExec(x.app, {prompt, workspace: x.root, json: true, verify: 'adaptive'})).toBe(exit);
+  } finally {
+    output.mockRestore();
+  }
+  const events = lines
+    .join('')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
+    contractVersion: '1.90',
+    verdict: {mode: 'adaptive', status, risk},
+  });
 });

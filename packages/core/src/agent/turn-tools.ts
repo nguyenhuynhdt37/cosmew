@@ -3,6 +3,8 @@ import {isAbsolute, join, resolve} from 'node:path';
 import {
   type Attachment,
   FutrynError,
+  isFileChangeTool,
+  isVerificationProbeTool,
   toolResultSchema,
   type ExecutionEventData,
   type Message,
@@ -23,6 +25,8 @@ const UNCHANGED =
 
 const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
+
+const isVerificationTool = (name: string) => name === 'verification_plan' || isVerificationProbeTool(name);
 
 function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;
@@ -202,6 +206,7 @@ export class TurnTools {
   private readonly deniedWriteTargets = new Map<string, string>();
   private readonly gate: ExecutionGate;
   private workspaceRoot?: string;
+  private verificationOffers?: ToolDescriptor[];
 
   constructor(private readonly options: TurnToolsOptions) {
     this.gate = new ExecutionGate(options.parallelSlots);
@@ -230,8 +235,14 @@ export class TurnTools {
     }
   }
 
-  descriptor(call: ToolCall) {
-    if (call.name === 'verification_plan' && this.options.verification) return this.options.port?.verificationPlan?.();
+  setVerificationOffers(offers: ToolDescriptor[]): readonly ToolDescriptor[] {
+    this.verificationOffers = offers;
+    return offers;
+  }
+
+  private descriptor(call: ToolCall) {
+    if (this.options.verification && isVerificationTool(call.name))
+      return this.verificationOffers?.find(d => d.name === call.name);
     return this.options.port?.descriptors().find(d => d.name === call.name);
   }
 
@@ -250,7 +261,10 @@ export class TurnTools {
     }
 
     this.executed++;
-    const capability = this.descriptor(call)?.capability;
+    const descriptor = this.descriptor(call);
+    const capability = descriptor?.capability;
+    // Without the verification dispatch, the router returns its ordinary UNKNOWN_TOOL for a hidden probe.
+    const verification = !isVerificationTool(call.name) || descriptor ? this.options.verification : undefined;
     const started = Date.now();
     this.options.record({
       type: 'tool.intent',
@@ -269,7 +283,7 @@ export class TurnTools {
           event.type === 'hook.ran'
             ? this.options.progress.publishHook(event)
             : this.options.progress.publishSubagent(event),
-        ...(this.options.verification ? [this.options.verification] : []),
+        ...(verification ? [verification] : []),
       );
       result = toolResultSchema.parse(output);
       if (result.callId !== call.id || result.name !== call.name) throw new FutrynError('PROTOCOL');
@@ -315,7 +329,12 @@ export class TurnTools {
     const settled = (async () => {
       let release: (() => void) | undefined;
       try {
-        release = await this.gate.acquire(executionLockMode(call, this.descriptor(call), this.workspaceRoot), signal);
+        // A fingerprint brackets a patch, so no second patch may land inside that interval.
+        const lock =
+          this.options.verification?.workspace && isFileChangeTool(call.name)
+            ? {kind: 'barrier' as const}
+            : executionLockMode(call, this.descriptor(call), this.workspaceRoot);
+        release = await this.gate.acquire(lock, signal);
       } catch {
         /* cancelled while queued */
       }

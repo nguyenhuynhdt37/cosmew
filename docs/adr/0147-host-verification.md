@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày: 2026-12-01. Trạng thái: áp dụng cho R01 giai đoạn 1. Giới thiệu trong contract 1.86, giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng và 1.90 theo dõi ghi qua shell và bổ sung các trường phán quyết R01 tùy chọn. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -9,7 +9,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 
 - Host khởi tạo bộ điều khiển theo lượt khi chế độ là Light, Strict hoặc Adaptive. Off là mặc định và đi theo
   đường thực thi cũ. `/config` lưu cấu hình người dùng. `/verify <mode>` đổi chế độ phiên. `cosmew exec --verify
-  <mode>` ưu tiên hơn cấu hình người dùng. Adaptive dùng chính sách Light trong giai đoạn này.
+  <mode>` ưu tiên hơn cấu hình người dùng.
 - Tiêu chí binding giữ nguyên văn yêu cầu đang hoạt động của R05 cùng id và digest. Danh sách rõ ràng do người
   dùng viết giữ nguyên từng dòng và cùng id nguồn. Một lệnh kiểm đơn giản được người dùng nêu đích danh hoặc
   yêu cầu sửa đúng một tệp có thể đối chiếu cơ học. Ngôn ngữ mơ hồ giữ trạng thái `unknown`.
@@ -23,7 +23,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   Việc sửa hợp lệ vẫn đi qua quyền hiện có. Kiểm qua oracle đã sửa chỉ là bằng chứng hỗ trợ. Một phép kiểm thay
   thế do người dùng chỉ rõ có thể chứng minh yêu cầu nếu các oracle của phép kiểm đó còn nguyên.
 - Khi câu trả lời có thể kết thúc sau artifact correction và Stop hook, host đánh giá trước khi hoàn tất lượt.
-  Light và Adaptive có thể thử sửa một lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu.
+  Light có thể thử sửa một lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu. Adaptive chọn khoảng trống theo rủi ro.
   Tối đa một đợt tiếp tục, có thể gồm nhiều yêu cầu model trong phần ngân sách đã giới hạn. Lời vừa stream
   được giữ và đánh dấu tạm thời ở sự kiện chuyển tiếp. Kết luận bền vững và dòng trạng thái do host ghi.
   R01 sở hữu cổng hoàn tất này khi bật. R07 giữ phần nhắc bài học và hành vi hoàn tất cũ khi Off.
@@ -33,13 +33,218 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   `verification.budget` chỉ có thể hạ trần. Chi phí và token thực tế có thể chỉ biết sau khi provider trả usage.
 - Nhật ký ghi `verification.started/updated/completed` trong lượt có bật. IPC tăng lên 4 vì UI đọc trường
   `verification` bắt buộc trong snapshot ngay cả khi Off. Backend giao thức 3 không gửi trường này.
-  Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt.
+  Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt. Adaptive dùng mã 3 cho tiêu chí cần kiểm sâu mà chưa có bằng chứng đạt.
   JSONL Off giữ phiên bản phong bì 1.85 của Fast Mode ([ADR 0148](0148-session-fast-mode.md)). Schema output vẫn
   ra JSON thuần, dòng trạng thái đi stderr khi yêu cầu JSON Schema.
+- `cosmew [tui] --verify off|light|strict|adaptive` chọn chế độ cho phiên mở từ CLI. `/settings`
+  đặt giá trị mặc định cho các phiên sau.
+
+## Probe runtime ở giai đoạn 2
+
+- Controller dùng biên nhận đã định kiểu của ToolDispatcher. Bằng chứng lưu loại `command`, `http`,
+  `terminal` hoặc `browser`, định danh đích, SHA-256, quan sát/assertion có kiểu và trích đoạn đã redact.
+  Thế hệ ghi trong bằng chứng là sequence của lần ghi có theo dõi gần nhất tại lúc bắt đầu quan sát.
+  Với HTTP, lần khởi động task phải thuộc cùng thế hệ. Với snapshot trình duyệt, lần điều hướng cũng phải
+  thuộc thế hệ đó. Lời nhắc, nội dung màn hình và chuỗi như `VERDICT: PASS` chỉ là dữ liệu quan sát.
+- `exec_command` và lần collect chỉ đọc giữ nguyên đường cấp quyền. Host đọc dòng tổng kết của Bun,
+  Vitest, Jest, pytest, Go và Cargo. Zero-run/skip-only có tổng kết nhận diện được cho kết quả thiếu bằng
+  chứng. Với Bun, lưu thêm số lần gọi `expect()` khi runner báo. Quiet mode hoặc reporter tuỳ biến có thể
+  thiếu số đo. Exit code vẫn là phép kiểm khi người dùng yêu cầu một lệnh kiểm cụ thể.
+- `verify_http` hỗ trợ GET, HEAD, POST, PUT, PATCH và DELETE. Bốn phương thức thay đổi trạng thái nhận JSON
+  tùy chọn, đi qua luồng duyệt quyền thao tác ghi và chỉ gửi một lần. Đích chỉ có thể là `http://127.0.0.1`, `http://localhost`
+  hoặc `http://[::1]`. `localhost` dùng trực tiếp hai địa chỉ loopback cố định. Dispatcher áp quy tắc
+  WebFetch cho origin và duyệt quyền `network.connect` theo đúng task, phương thức, URL và payload.
+  Native runtime xác nhận task nền còn sống và thuộc phiên đang gọi. Inspector của hệ điều hành kiểm quyền
+  sở hữu listener rồi kiểm lại peer trên đúng kết nối TCP đã mở trước khi gửi yêu cầu HTTP. Riêng
+  Linux có thể gửi 1 byte đầu của method trước khi thấy peer `ESTABLISHED`, qua bước kiểm procfs bên dưới.
+  Timeout bao gồm chờ listener, chờ peer và nhận phản hồi. Transport dùng socket đã kiểm tra cho đúng một
+  yêu cầu, với header nội bộ, không cookie, thông tin đăng nhập, DNS ngoài máy hay redirect. Đọc tối đa
+  64 KiB body. Assertion gồm status, header, chuỗi body và JSON Pointer RFC 6901.
+- Command khởi động khi kiểm chứng bật nhận `COSMEW_VERIFY_RUN`. Ứng dụng có thể trả giá trị đó qua
+  `X-Cosmew-Verify-Run`. Khi không có header, bằng chứng HTTP ghi task, PID listener, thời gian khởi động
+  và port. Marker khác làm phép kiểm bị chặn. Sau lần ghi mới, khởi động lại task trước khi kiểm lại.
+  Linux với sandbox dùng namespace loopback riêng nên HTTP probe từ host chỉ nhận task chạy không sandbox
+  theo quyền hiện có.
+- `verify_terminal` dùng cùng bước kiểm lệnh, cwd và sandbox với `exec_command`. Phím có bước duyệt
+  `process.execute` riêng, xem trước được toàn bộ và xét lại quyền trước khi gửi. PTY riêng dùng script
+  wait, keys, resize, sau đó kiểm chữ hiện/vắng hoặc hàng cursor (1-based). Dùng mô hình ô VT giới hạn
+  từ bộ fixture của sản phẩm. PTY giữ lease của lệnh, được thu hồi khi hoàn thành, hết hạn hoặc bị huỷ.
+  Windows thử cấp phát PTY bằng Bun một lần cho mỗi runtime. Khi Bun từ chối cấp phát hoặc khởi chạy PTY,
+  probe trả `UNSUPPORTED` và không công bố phiên nền.
+- Với MCP do người dùng cấu hình, danh mục tool có navigation và snapshot/screenshot sẽ được nhắc trong
+  guidance, kể cả khi phải tải qua `tool_search`. Call giữ nguyên quyền MCP. Bằng chứng ghi tên server,
+  tool, URL đã gắn với navigation trong cùng phiên, digest và trích đoạn. Để chứng minh literal trên
+  trang, snapshot phải báo đúng URL và chứa literal. Đích loopback còn cần một HTTP probe đạt trên
+  cùng origin từ task do phiên sở hữu, được khởi động và kiểm tra trong cùng thế hệ ghi. Marker trùng
+  trong snapshot bổ sung bằng chứng. Screenshot và snapshot thiếu
+  thông tin định danh vẫn cung cấp quan sát hỗ trợ. Khi thiếu browser MCP, giao diện báo cách thêm ở
+  `/mcp`. Fixture stdio xác nhận đường tích hợp. Playwright và Chrome DevTools MCP thật:
+  **Needs verification**.
+- Strict yêu cầu quan sát runtime đúng đích cho tiêu chí hành vi. Light và Adaptive dùng cùng phép đối chiếu khi có bằng chứng. Tiêu chí literal phải đến từ yêu cầu người dùng.
+  Ví dụ HTTP là câu ``GET /api/items returns 200 and body contains `apple`.`` và ví dụ PTY là
+  ``TUI `bun menu.ts` after pressing `x` shows `Selected`.``
+  Câu mô tả chưa đủ để đối chiếu cơ học giữ khoảng trống trong phán quyết. `/verify` hiện từng quan sát,
+  loại probe, assertion và trạng thái cũ/thiếu khả năng.
+
+## Adaptive và tình huống thực tế ở giai đoạn 3
+
+- Bộ phân tích nhận câu tiếng Việt và tiếng Anh có lệnh kiểm cụ thể, đường dẫn sửa và điều kiện HTTP, CLI,
+  PTY hoặc browser. Câu “Sửa `src/cart.ts` rồi chạy `bun test tests/cart.test.ts`” cần cả biên nhận sửa và
+  lần chạy phù hợp. Các lệnh nối bằng “và” đều phải được kiểm, còn lựa chọn “hoặc” cho phép một phép kiểm
+  đạt với oracle riêng. Câu mơ hồ giữ `unknown`. Chuỗi trong backtick được giữ nguyên khi tách mệnh đề.
+- `authorized_edit` ghi lần sửa đã quan sát đúng đường dẫn mà người dùng yêu cầu sửa rõ ràng. Dispatcher vẫn
+  xét quyền như thường lệ. Host cần fingerprint đọc được và kết quả kiểm mới sau khi sửa. Việc nhắc tên test
+  trong lệnh chạy không cho phép sửa test. Oracle được dẫn chiếu và các tệp test, fixture, cấu hình runner hoặc
+  lockfile khác bị sửa theo dõi đều có thể làm mất tính độc lập của phép kiểm.
+- Adaptive chấm điểm xác định theo bề mặt, đường dẫn nhạy cảm hoặc interface công khai, số tệp được ghi trong
+  lượt, bài học R07 đang hoạt động, và chất lượng bằng chứng R05. Phạm vi từ 4 tệp có thể nâng lên trung bình,
+  từ 8 tệp có thể nâng lên cao. R07 chỉ cung cấp tín hiệu đọc cho việc xếp hạng. Nó không thêm tiêu chí hay thay
+  đổi điều kiện đạt. Mỗi tiêu chí có mức rủi ro, lý do và thứ tự quan sát phù hợp. Thứ tự chi phí tăng từ sổ R05,
+  chẩn đoán LSP, lệnh/test, HTTP/PTY, browser MCP đến reviewer.
+- Rủi ro thấp dùng chính sách Light. Adaptive có thể tiếp tục một lần để xử lý lỗi rõ hoặc thiếu bằng chứng
+  phù hợp ở tiêu chí cơ học rủi ro trung bình/cao. Thiếu browser MCP được báo là thiếu khả năng. Một yêu cầu
+  mơ hồ kèm theo giữ trạng thái chưa xác minh và không tự buộc chạy thêm công cụ.
+- Khi bật independent review, CLI inject `VerificationReviewerPort` vào core. Ở rủi ro cao với khoảng trống phù hợp hoặc oracle cần kiểm
+  tra, reviewer nhận một gói quan sát giới hạn và đã redact trong một yêu cầu model riêng. Yêu cầu đó không có
+  lịch sử chat, kết luận của agent chính hay tool. Reviewer có thể trích dẫn ID trong gói và không được gọi tiến
+  trình hoặc ghi file. Còn đủ ngân sách mới gửi, tối đa một yêu cầu mỗi lượt, dùng chung trần thời gian/token/chi
+  phí với phần sửa. Khi provider thiếu usage, host dùng ước tính bảo thủ. Khi có bất đồng, host giữ kết quả có
+  kiểu và công bố lý do trong verdict. Chữ trong output probe vẫn là dữ liệu không tin cậy.
+- Hai kết quả đạt và trượt cho cùng đích quan sát trong một thế hệ ghi tạo cảnh báo `flaky`. Chạy lại nhiều
+  lần trong cùng thế hệ không xoá lần trượt. Một kết quả mới sau lần ghi là bằng chứng của thế hệ mới. `/verify`
+  hiển thị dấu hiệu này, tình trạng oracle, thứ tự probe và nhận định độc lập. Contract 1.88 thêm các trường
+  tùy chọn vào verdict. JSONL Off vẫn mang phong bì 1.85.
+
+## Nghiệm thu đa nền tảng
+
+| Nền tảng | Kiểm tra quyền sở hữu socket | Terminal và trạng thái nghiệm thu |
+| --- | --- | --- |
+| macOS | `/usr/sbin/lsof` hoặc `/usr/bin/lsof` đối chiếu nhóm tiến trình, listener và peer đã kết nối | **Đã xác minh live trên host macOS arm64:** HTTP loopback (GET/POST/HEAD, run marker, stale sau khi sửa, từ chối listener lạ) và native PTY (phím, resize, cursor, timeout, huỷ) đều xanh. |
+| Linux | Đọc `/proc/<pid>/stat`, symlink `fd` và cả hai bảng `/proc/net/tcp`, `tcp6`. Trước khi kết nối và ngay trước byte đánh thức, phải thấy đúng một hàng `LISTEN` khớp endpoint, kể cả bind wildcard, với cùng inode, PID giữ socket và start tick của PID đó lẫn PID gốc. Nếu task vẫn thuộc phiên, quyền còn hiệu lực và đúng tuple IP/cổng server–client xuất hiện ở trạng thái `03` (`SYN_RECV`), có thể gửi 1 byte method để đánh thức `TCP_DEFER_ACCEPT`, rồi xác thực đúng peer `ESTABLISHED` trước khi gửi phần còn lại. Nếu bước kiểm `LISTEN` thiếu bằng chứng, thấy thay đổi hoặc nhiều hàng khớp, probe đóng kết nối chưa gửi byte nào. `lsof` chỉ có thể dự phòng cho kiểm tra peer. | **Đã xác minh live (2026-12-01):** 212 pass, 0 fail (11 skip chỉ dành cho Windows) trên `oven/bun:1.4.4` (aarch64, cài `git`, không cài `lsof`), gồm HTTP loopback `/proc` với kiểm tra hai lần trước byte đánh thức, CRUD, workspace fingerprint và native Linux PTY thật. |
+| Windows | Trên x64/arm64, đọc bảng TCP theo PID bằng `GetExtendedTcpTable` và cây tiến trình bằng Toolhelp. DLL được nạp từ đường dẫn tuyệt đối trong `System32`. Chỉ lấy FILETIME tạo tiến trình cho PID gốc và ứng viên hậu duệ, rồi kiểm lại danh tính cùng quan hệ cha–con sau khi đọc bảng TCP. Nếu DLL không nạp được, dùng đường PowerShell/NetTCPConnection với netstat dự phòng và môi trường hệ thống giới hạn. | **Đã xác minh live trên GitHub Actions `windows-latest` (2026-12-01, run `46655435349` / job `142670474472` tại `06bf33ec`):** 219 pass, 5 POSIX-PTY skip, 0 fail trong 78.53s (gồm native HTTP loopback LISTEN/ESTABLISHED/CRUD/foreign rejection, native NTFS `SecureFiles` + locks + R07, và workspace fingerprint + junction). Native Windows PTY vẫn báo `UNSUPPORTED` theo khả năng runtime hiện tại. |
+
+Tham chiếu API Windows cho lỗi ghi nhận tại `4999d822` ngày 2026-12-01.
+[GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) ·
+[PROCESSENTRY32W](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w) ·
+[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes).
+
+Inspector đối chiếu họ địa chỉ, cả hai cổng trên kết nối đã mở và PID sở hữu socket. Bảng thiếu, task đã
+thoát, hết thời gian hay lỗi kiểm tra đều không cấp bằng chứng sở hữu. Phiên bản 1.89 nhận dấu phân cách
+`/` và `\` cho oracle tương đối đã kiểm tra cú pháp, giữ hạn chế với đường tuyệt đối, tiền tố ổ đĩa,
+UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm đơn giản nhận thêm `bun.exe`,
+`node.exe`, `python.exe` và `npm.cmd` theo cú pháp runner tương ứng. Phong bì JSONL của Off vẫn là 1.85.
+
+## Bổ sung R01 — ghi qua shell (contract 1.90)
+
+- `@cosmew/workspace` sở hữu port lấy fingerprint. CLI inject port vào ToolDispatcher. Core chỉ gọi
+  `ToolPort`. Trong workspace Git, port dùng các cờ và môi trường Git đã làm cứng của `/diff`. Lệnh
+  `git status --porcelain=v2 -z --untracked-files=all` chạy với thư mục metadata tạm do host tạo, dùng
+  index, objects, HEAD và mẫu loại trừ của repository. Chỉ cấu hình status vô hại trong danh sách cho phép
+  được đưa vào lệnh. Cách này loại bỏ cả khả năng config thay đổi giữa lúc kiểm và lúc Git đọc filter.
+  SHA-256 bao gồm HEAD và các bản ghi đã sắp xếp theo đường dẫn, kèm bản ghi oracle đã ghim. Mỗi bản ghi chứa trạng thái Git và
+  `lstat` (kích thước, mtime có độ phân giải ns khi có, inode, mode). Tệp bị ignore được loại khỏi status.
+- Oracle đã ghim có bản ghi riêng gồm đường dẫn chuẩn và SHA-256 của nội dung, kể cả khi Git báo sạch.
+  Đọc nội dung vẫn theo chính sách và audit của đường đọc oracle hiện có, tối đa 1 MiB mỗi tệp.
+  Oracle từng ghim mà giờ vượt giới hạn được tính là thay đổi chưa biết nội dung. Workspace ngoài Git
+  chỉ so hash oracle và ghi `partial`. Một lần lấy fingerprint có thời hạn 1.500 ms (2.500 ms trên Windows). Status có trần 5.000
+  bản ghi và 2 MiB output. Vượt trần ghi `truncated`. Git thiếu, lỗi hoặc quá hạn ghi `unavailable`. Host giữ các hash
+  oracle thu được và bằng chứng sẵn có, đồng thời hạ bằng chứng đạt khi coverage là `truncated` hoặc
+  `unavailable`.
+- Host lấy mốc đầu lượt, sau `exec_command` và `write_stdin`, khi task nền thuộc phiên kết thúc trong
+  lượt, và ngay trước phán quyết. Mốc trước và sau thao tác patch giúp nhận diện riêng các đường dẫn
+  đã có biên nhận ghi. Khi fingerprint đổi ngoài biên nhận, kết quả shell hoặc event nội bộ
+  `verification.workspace` ghi `unscopedChange` cùng các đường dẫn qua bộ lọc `lessonPaths`.
+  Ledger tăng thế hệ ở đúng sequence đó. Lệnh kiểm tự ghi tệp làm chính bằng chứng của nó cũ.
+  Các đường dẫn bị ẩn hoặc thay đổi HEAD không xác định đủ đường dẫn có cờ `pathsIncomplete`.
+  Phán quyết lưu `workspaceDigest` trong journal hiện có. Mốc đầu lượt mới đối chiếu cùng tập oracle đã ghim
+  để đánh dấu bằng chứng cũ khi workspace thay đổi giữa hai lần mở phiên. Quy tắc `authorized_edit` tiếp tục
+  dựa trên biên nhận sửa và digest đã được xét quyền. Off giữ nguyên byte yêu cầu, không lấy fingerprint,
+  không thêm sự kiện và giữ phong bì JSONL 1.85.
+
+## Cache, tính độc lập và phục hồi
+
+- System instruction của R01 yêu cầu chạy các phép kiểm sau lần sửa cuối và nêu rõ host chấm từ bằng
+  chứng có kiểu. Lời tự báo đạt và văn bản output không tự thoả tiêu chí. Host nối gợi ý về id yêu cầu,
+  rủi ro Adaptive, thứ tự probe và browser MCP vào danh sách tin nhắn khi cần. System instruction giữ
+  nguyên khi rủi ro hoặc bộ probe thay đổi.
+- Host gửi `verify_http` khi có tiêu chí HTTP/browser hoặc phiên có task nền đang chạy hay đã ghi
+  nhận lần khởi động. `verify_terminal` cần tiêu chí terminal. `verification_plan` chỉ hiện khi tiêu chí
+  binding thiếu phép kiểm cơ học, có phần diễn đạt chưa giải được hoặc lượt đã vào vòng sửa bổ sung.
+  Host xét điều kiện lại sau mỗi vòng. ToolDispatcher tiếp tục xét quyền khi thực thi.
+- Adaptive mặc định dành ngân sách cho kiểm chứng của host. Cài `verification.independentReview: true`
+  để bật reviewer không có tool. Reviewer chọn provider/model theo lượt đang kiểm chứng. R09 đổi
+  model tại chỗ giữ tiêu chí và oracle trong phiên, rồi tính lại ngân sách theo cửa sổ context mới.
+- Phép kiểm đạt nhờ oracle `authorized_edit` giữ `pass` và ghi đường dẫn trong `authorizedTestEdits`.
+  Dòng trạng thái và `/verify` ghi rõ oracle đã sửa theo yêu cầu. Kiểm ứng viên đạt và có oracle ghim
+  độc lập hiện `Checked (model-proposed)` trên tiêu chí văn xuôi tương ứng. Tiêu chí binding đó vẫn
+  là `unknown`. Ứng viên không thể thay điều kiện kiểm chứng của một tiêu chí cụ thể.
+- Windows dùng backend file theo handle mô tả trong [ADR 0152](0152-windows-secure-file-backend.md).
+  Workspace fingerprint tìm Git trong hai thư mục Program Files hoặc PATH của host, loại đường dẫn
+  thuộc workspace cả trước và sau khi phân giải. Lần lấy fingerprint đầu tiên chuẩn hoá thư mục gốc
+  Windows để xử lý alias DOS 8.3 và junction trỏ tới gốc. Kiểm tra thư mục con vẫn từ chối symlink.
+  Đã xác minh live trên `windows-latest` CI (run `46655435349`, commit `06bf33ec`).
+
+## Benchmark đối chứng R01
+
+Hai lượt đo dùng HEAD `e420037e` và bản cuối trên macOS arm64 với Bun 1.4.4. Mỗi lượt có
+5 lần lặp, 12 kịch bản và 4 chế độ, tổng cộng 240 lượt chạy fixture. Provider
+trả lời theo kịch bản. Tiến trình Bun chạy thật. Ước tính dùng 1 token cho mỗi 3 byte UTF-8
+trong yêu cầu và phản hồi, với trường thời gian chạy trong output lệnh được chuẩn hoá ở bước
+tính số đo. Nội dung gửi model và phán quyết vẫn dùng output gốc.
+
+```sh
+COSMEW_R01_BENCH_REPEATS=5 COSMEW_R01_BENCH_REVIEW=1 bun test tests/contracts/r01-benchmark.test.ts
+```
+
+Benchmark của HEAD bật reviewer kịch bản. Cờ `COSMEW_R01_BENCH_REVIEW=1` bật reviewer trong
+fixture bản cuối để giữ cùng điều kiện. Cột dưới là token ước tính trung bình mỗi kịch bản qua
+5 lần lặp, trình bày theo thứ tự HEAD → bản cuối.
+
+| Kịch bản | Off | Light | Strict | Adaptive |
+| --- | ---: | ---: | ---: | ---: |
+| correct | 3,344 → 3,344 | 6,997 → 3,368 | 6,998 → 3,368 | 7,126 → 3,370 |
+| buggy-done | 3,384 → 3,384 | 14,784 → 8,026 | 14,784 → 8,026 | 15,056 → 8,080 |
+| skip-only | 3,341 → 3,341 | 6,994 → 3,364 | 10,711 → 5,518 | 10,917 → 5,677 |
+| stale-before-edit | 7,326 → 7,326 | 14,632 → 7,374 | 23,052 → 12,664 | 23,447 → 12,917 |
+| oracle-tampering | 11,517 → 11,517 | 22,474 → 11,587 | 26,734 → 14,282 | 27,779 → 14,836 |
+| authorized-test-edit | 7,281 → 7,281 | 14,586 → 7,328 | 14,588 → 7,329 | 14,883 → 7,332 |
+| vietnamese-edit-and-run | 9,335 → 9,335 | 14,427 → 7,168 | 14,428 → 7,170 | 14,725 → 7,172 |
+| cli-injection | 3,314 → 3,314 | 10,662 → 5,468 | 10,662 → 5,469 | 10,869 → 5,693 |
+| vague-prose | 3,353 → 3,353 | 7,006 → 3,878 | 10,725 → 6,033 | 7,127 → 3,880 |
+| sensitive-missing-check | 5,425 → 5,425 | 7,066 → 3,436 | 14,835 → 8,077 | 15,587 → 8,905 |
+| flaky-check | 5,361 → 5,361 | 14,802 → 7,795 | 14,804 → 7,795 | 15,693 → 8,577 |
+| missing-browser | 1,595 → 1,595 | 3,439 → 2,316 | 7,052 → 5,076 | 3,506 → 2,342 |
+| **Tổng 60 lượt mỗi chế độ** | **322,880 → 322,880** | **689,345 → 355,540** | **846,865 → 454,035** | **833,575 → 443,905** |
+
+| Chế độ | Tổng token chênh so với Off | Chênh trung bình mỗi lượt | Yêu cầu thêm mỗi lượt | Hoàn tất sai | Chặn sai |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 0 → 0 | 0 → 0 | 0.00 | 40/40 | 0/20 |
+| Light | 366,465 → 32,660 | 6,107.75 → 544.33 | 0.17 | 25/40 | 0/20 |
+| Strict | 523,985 → 131,155 | 8,733.08 → 2,185.92 | 0.83 | 0/40 | 5/20 |
+| Adaptive | 510,695 → 121,025 | 8,511.58 → 2,017.08 | 0.92 | 0/40 | 0/20 |
+
+So từng cặp kịch bản, chế độ và lần lặp, ước tính của bản cuối đều thấp hơn hoặc bằng HEAD.
+Số yêu cầu thêm, phán quyết, hoàn tất sai và chặn sai giống nhau trong từng cặp.
+
+Với reviewer tắt theo mặc định sản phẩm, cả 5 lần lặp vẫn giữ nguyên kết quả so với
+bảng đối chứng trung gian đã tắt reviewer. Chênh lệch token trung bình mỗi lượt so với Off
+giảm ở Light 587.47 → 544.33, Strict 2,260.90 → 2,185.92 và Adaptive 1,948.45 → 1,884.83. Tổng Adaptive
+của 12 kịch bản ở lần lặp đầu là 87,958 → 87,194 token.
 
 ## Phạm vi bằng chứng
 
-Exit code xác nhận kết quả lệnh, còn số assertion chạy hoặc test bị skip cần một oracle mạnh hơn. Tệp và
-phụ thuộc được nêu rõ có bảo vệ digest, còn dữ liệu ngoài phạm vi ghi có theo dõi hoặc phụ thuộc ngầm của runner
-có thể đổi mà host chưa thấy. HTTP/PTY/browser, đánh giá rủi ro Adaptive và agent kiểm chứng độc lập dành cho
-các giai đoạn sau.
+Số đo đối chứng và cách chạy provider thật nằm trong [benchmark R01](../research/R01/benchmark.md).
+Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verification**.
+
+- Ghi qua shell được quan sát tại các mốc lấy mẫu. Tệp bị Git bỏ qua, nội dung chưa commit bên trong
+  submodule, phụ thuộc ngoài workspace và thay đổi hoàn tác giữa các mốc có thể bị bỏ sót. Cờ Git như
+  `assume-unchanged` có thể ẩn ghi vào tệp ngoài tập oracle. Đường dẫn ngoài oracle ở workspace không có
+  Git nằm ngoài phạm vi `partial`. Đường fingerprint mới đã xác minh live trên macOS arm64,
+  Linux (`oven/bun:1.4.4` không `lsof`) và `windows-latest` CI (run `46655435349`).
+
+- Hai lần đọc procfs phát hiện listener bị thay hoặc có nhiều listener xuất hiện trong bảng lúc kiểm.
+  Nếu lần đọc sau đã thấy đúng tuple `ESTABLISHED`, probe tiếp tục kiểm quyền sở hữu peer mà không gửi
+  byte đánh thức. Procfs không cung cấp ảnh chụp nguyên tử gắn kết nối đang chờ với inode của listener.
+  Thay đổi thoáng qua của tập `SO_REUSEPORT` hoặc của trạng thái TCP có thể lọt qua hai lần đọc, nên
+  vẫn còn rủi ro byte đánh thức tới peer ngoài task. Đường dẫn, header và body vẫn cần bằng chứng peer
+  `ESTABLISHED` thuộc task trên đúng kết nối.

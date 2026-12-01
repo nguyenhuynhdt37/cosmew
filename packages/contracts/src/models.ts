@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.86' as const;
+export const CONTRACT_VERSION = '1.90' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -422,6 +422,8 @@ export const requestSchema = z.strictObject({
   reasoningEffort: z.string().min(1).max(40).optional(),
   fastMode: z.boolean().optional(),
   maxEstimatedCostUSD: z.number().positive().max(1000).optional(),
+  /** Forward a provider call with a hidden verification tool name to the host's UNKNOWN_TOOL handling. */
+  reportHiddenVerificationCalls: z.literal(true).optional(),
   // MCP catalogs can offer many more tools than a model calls in a response.
   tools: z
     .array(

@@ -1,4 +1,4 @@
-import {basename, dirname, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve, sep} from 'node:path';
 import type {CheckpointFile} from '@cosmew/contracts';
 import {
   SecureFiles,
@@ -133,7 +133,7 @@ export class ApplyPatchRuntime {
     )
       return destination;
     const name = basename(to);
-    const relative = join(dirname(source.relative), name);
+    const relative = join(dirname(source.relative), name).split(sep).join('/');
     const absolute = join(dirname(source.absolute), name);
     return {base: source.base, relative, absolute, key: source.key === source.relative ? relative : absolute};
   }

@@ -74,7 +74,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 (bypassPermissions) approves everything without asking; the OS sandbox and deny rules still apply. Settings come from
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
-Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict/Adaptive verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -434,7 +434,7 @@ export async function runExec(
         stopGoalEvents();
       }
     }
-    let strictUnmet = false;
+    let verificationUnmet = false;
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
@@ -483,7 +483,14 @@ export async function runExec(
             });
           else if (event.type === 'verification.completed') {
             const {verdict} = event;
-            if (verdict.mode === 'strict' && verdict.passed < verdict.required) strictUnmet = true;
+            if (
+              (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
+              (verdict.mode === 'adaptive' &&
+                verdict.criteria.some(
+                  criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
+                ))
+            )
+              verificationUnmet = true;
             emit({type: 'verification', phase: 'completed', verdict});
           } else emit(event);
         }
@@ -583,7 +590,7 @@ export async function runExec(
     if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
     if (!options.json) process.stdout.write(text + '\n');
     emit({type: 'turn.completed'});
-    return strictUnmet ? 3 : 0;
+    return verificationUnmet ? 3 : 0;
   } catch (error) {
     failed(
       signal?.aborted

@@ -1,5 +1,6 @@
 import {resolve} from 'node:path';
-import {CosmewError} from '@cosmew/contracts';
+import {CosmewError, type VerificationMode} from '@cosmew/contracts';
+import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
 
@@ -10,8 +11,26 @@ export interface BackendTuiOptions {
   initialCommand?: string;
   account?: string;
   model?: string;
+  verify?: VerificationMode;
   continueLatest?: boolean;
   standalone?: boolean;
+}
+
+export async function applyLaunchVerification(
+  client: FutrynClient | RemoteCosmewClient,
+  mode: VerificationMode,
+  initialCommand?: string,
+): Promise<string | undefined> {
+  // An override belongs to the active session. Resume before setting it when the launch selected a session.
+  const resumeId = initialCommand?.startsWith('/resume ') ? initialCommand.slice('/resume '.length).trim() : '';
+  if (resumeId && process.stdin.isTTY && process.stdout.isTTY) {
+    if ('call' in client) await client.call('resumeSession', resumeId);
+    else client.resumeSession(resumeId);
+    initialCommand = undefined;
+  }
+  if ('call' in client) await client.call('setVerificationMode', mode);
+  else client.setVerificationMode(mode);
+  return initialCommand;
 }
 
 /** The parent owns only IPC + terminal UI; startup/composition stays in the child. */
@@ -46,6 +65,8 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
       const latest = client.listSessions()[0];
       if (latest) initialCommand = `/resume ${latest.id}`;
     }
+    if (options.verify !== undefined)
+      initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     const {runPendingSolidTui} = await import('@cosmew/tui');
     await runPendingSolidTui(

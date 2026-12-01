@@ -1,3 +1,4 @@
+import {createVerificationReviewer} from './verification-reviewer';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
 import {FileAppearanceStore} from './user-settings';
@@ -99,6 +100,7 @@ import {
   WorkspaceDenied,
   WorkspaceRoot,
   captureWorkspaceDiffSnapshot,
+  createWorkspaceFingerprint,
   type WorkspaceDiffSnapshot,
   GitWorktrees,
   WorktreeError,
@@ -560,8 +562,12 @@ export function startup(
       },
       invoke: (call, signal, onOutput, onEvent, verification) =>
         tools.invoke(call, signal, onOutput, onEvent, verification),
+      verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
+      verificationProbes: () => tools.verificationProbes?.() ?? [],
+      verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
+      verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
     };
   };
 
@@ -615,6 +621,17 @@ export function startup(
         lessons: wiring.lessons,
         verification: wiring.verification,
         redactVerification: text => redactor.text(text),
+        ...(wiring.verification
+          ? {
+              verificationReviewer: createVerificationReviewer((request, signal, currentSelection) => {
+                const {account, info} = requireSessionSelection(currentSelection);
+                return new ProviderAdapter(transport(account), currentSelection.modelId, info).streamOnce(
+                  request,
+                  signal,
+                );
+              }),
+            }
+          : {}),
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),
@@ -1680,6 +1697,7 @@ export function startup(
     const tools = () =>
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
+        workspaceFingerprint: createWorkspaceFingerprint(workspaceTree().root),
         lessonsEnabled,
         outputArchive: {
           store: outputArchive,
@@ -1756,6 +1774,7 @@ export function startup(
           }
         },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
+        networkPolicy: origin => permissionRuleDecision(client?.permissionRules(), {tool: 'WebFetch', target: origin}),
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
         commands: commands(),
@@ -1894,18 +1913,30 @@ export function startup(
 
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
+      verificationWorkspace: async dispatch => {
+        if (toolsEnabled()) return tools().verificationWorkspace(dispatch);
+        const prior = dispatch.workspace?.previous();
+        if (prior?.coverage !== 'unavailable')
+          dispatch.workspace?.record({
+            workspace: {coverage: 'unavailable'},
+            ...(prior ? {unscopedChange: true} : {}),
+          });
+      },
       verificationOracle: (path, signal) =>
         toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
       verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
+      verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
+      verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
+      verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
       invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
         if (toolsEnabled()) {
           const analysis = ['plan', 'review'].includes(client?.mode() ?? 'chat');
           const descriptor =
             verification && call.name === 'verification_plan'
               ? tools().verificationPlan()
-              : tools()
-                  .descriptors()
-                  .find(item => item.name === call.name);
+              : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
+                  item => item.name === call.name,
+                );
           if (analysis && !analysisCapability(descriptor?.capability))
             return {
               callId: call.id,

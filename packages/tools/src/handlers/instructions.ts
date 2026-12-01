@@ -5,7 +5,7 @@ import {
   type VerificationOracle,
   type ProjectInstructionReadResult,
 } from '@cosmew/contracts';
-import {WorkspaceDenied} from '@cosmew/workspace';
+import {MAX_PATCH_FILE_BYTES, WorkspaceDenied} from '@cosmew/workspace';
 import type {ToolAuditRecord, ToolDispatcherOptions} from '../context';
 import {ToolOrchestrator} from '../orchestrator';
 import {FileSystemRuntime} from '../runtimes/filesystem';
@@ -19,7 +19,9 @@ export class InstructionReader {
   ) {}
   async verificationOracle(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined> {
     if (!verificationOraclePathSchema.safeParse(path).success || this.options.redact(path) !== path) return;
-    const result = await this.readInstruction(path, 1024 * 1024, signal, true);
+    path = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+    if (this.options.redact(path) !== path) return;
+    const result = await this.readInstruction(path, MAX_PATCH_FILE_BYTES, signal, true);
     if (
       result.status === 'ok' &&
       !result.truncated &&
@@ -40,7 +42,7 @@ export class InstructionReader {
       (!fingerprint && !/(^|\/)(?:AGENTS(?:\.override)?|CLAUDE)\.md$/.test(path)) ||
       !Number.isSafeInteger(maxBytes) ||
       maxBytes < 1 ||
-      maxBytes > (fingerprint ? 1024 * 1024 : 65536)
+      maxBytes > (fingerprint ? MAX_PATCH_FILE_BYTES : 65536)
     )
       return {status: 'error', code: 'INVALID_INPUT'};
     const callId = crypto.randomUUID();

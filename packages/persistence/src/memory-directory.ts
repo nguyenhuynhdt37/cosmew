@@ -13,6 +13,7 @@ import {
   fsyncSync,
 } from 'node:fs';
 import {FutrynError} from '@cosmew/contracts';
+import {WindowsMemoryDirectory} from './memory-directory-win32';
 
 // Same trusted-libc traversal primitives as workspace SecureFiles, kept private to durable storage.
 /** Trusted system libc only. No shell, user-selected library or native helper. */
@@ -59,7 +60,7 @@ const fail = (): never => {
   throw new FutrynError('STORAGE');
 };
 /** Descriptor-relative operations; directory swaps cannot redirect reads or writes. */
-export class MemoryDirectory {
+class PosixMemoryDirectory implements MemoryDirectory {
   private lockFd: number | undefined;
   private lockIdentity: string | undefined;
   private constructor(readonly fd: number) {}
@@ -68,7 +69,7 @@ export class MemoryDirectory {
     id: string,
     create: boolean,
     area: 'memory' | 'lessons' = 'memory',
-  ): MemoryDirectory | undefined {
+  ): PosixMemoryDirectory | undefined {
     if (!native) return fail();
     let fd = openSync('/', directoryFlags);
     const rootParts = root.split('/').filter(Boolean);
@@ -96,14 +97,14 @@ export class MemoryDirectory {
           fchmodSync(fd, 0o700);
         }
       }
-      return new MemoryDirectory(fd);
+      return new PosixMemoryDirectory(fd);
     } catch (error) {
       closeSync(fd);
       throw error;
     }
   }
   /** Private descriptor for sibling persistence stores; never follows directory symlinks. */
-  static openPrivate(root: string): MemoryDirectory {
+  static openPrivate(root: string): PosixMemoryDirectory {
     if (!native) return fail();
     const original = lstatSync(root);
     if (!original.isDirectory() || original.isSymbolicLink()) return fail();
@@ -119,7 +120,7 @@ export class MemoryDirectory {
       const stat = fstatSync(fd);
       if (process.getuid && stat.uid !== process.getuid()) return fail();
       fchmodSync(fd, 0o700);
-      return new MemoryDirectory(fd);
+      return new PosixMemoryDirectory(fd);
     } catch (error) {
       closeSync(fd);
       throw error;
@@ -314,3 +315,20 @@ export class MemoryDirectory {
     }
   }
 }
+
+export interface MemoryDirectory {
+  close(): void;
+  size(name: string): number | undefined;
+  modified(name: string): string;
+  read(name: string, limit: number, prefix?: boolean): string | undefined;
+  names(cleanTemporaryFiles?: boolean): string[];
+  lock(name?: string, waitMs?: number): boolean;
+  unlock(): void;
+  delete(name: string): void;
+  atomic(name: string, text: string): void;
+}
+
+export const MemoryDirectory: {
+  open(root: string, id: string, create: boolean, area?: 'memory' | 'lessons'): MemoryDirectory | undefined;
+  openPrivate(root: string): MemoryDirectory;
+} = process.platform === 'win32' ? WindowsMemoryDirectory : PosixMemoryDirectory;

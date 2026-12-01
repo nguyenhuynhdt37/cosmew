@@ -1,6 +1,6 @@
 import {afterEach, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FutrynError, type Message, type SessionRecord} from '@cosmew/contracts';
@@ -30,6 +30,7 @@ function makeTempDir(prefix: string): string {
 function makeMultiModelServices(
   modelsByHost: Record<string, string[]>,
   summaryText = 'HANDOFF-CHECKPOINT: keep recent context.',
+  windows: Record<string, number> = {},
 ) {
   const wire: {url: string; body: {model: string; messages: {role: string; content: unknown}[]}}[] = [];
   let summaryCalls = 0;
@@ -39,7 +40,7 @@ function makeMultiModelServices(
     const models = modelsByHost[host] ?? ['model-a', 'model-b'];
     if (!init?.body) {
       return Response.json({
-        data: models.map(id => ({id, context_length: 128000, max_completion_tokens: 4096})),
+        data: models.map(id => ({id, context_length: windows[id] ?? 128000, max_completion_tokens: 4096})),
       });
     }
     const body = JSON.parse(String(init.body));
@@ -80,6 +81,70 @@ function makeMultiModelServices(
     },
   };
 }
+
+test('R01 preserves criteria and oracle pins across a model switch and recalculates the review reserve', async () => {
+  const home = makeTempDir('cosmew-switch-r01-');
+  const workspace = makeTempDir('cosmew-switch-r01-workspace-');
+  mkdirSync(join(workspace, 'tests'), {recursive: true});
+  writeFileSync(join(workspace, 'tests/cart.test.ts'), 'import {test} from "bun:test"; test("cart", () => {});');
+  writeFileSync(
+    join(home, 'settings.json'),
+    JSON.stringify({
+      verification: {mode: 'adaptive', independentReview: true, budget: {maxSteps: 1}},
+    }),
+  );
+  const mock = makeMultiModelServices(
+    {'provider-a.example.test': ['model-a'], 'provider-b.example.test': ['model-b']},
+    undefined,
+    {'model-a': 128000, 'model-b': 16000},
+  );
+  const app = startup(home, mock.services);
+  cleanups.push(async () => {
+    await app.shutdownCommands();
+    app.db.close();
+  });
+  for (const id of ['provider-a', 'provider-b'])
+    app.registry.add({
+      id,
+      name: id,
+      baseURL: `https://${id}.example.test/v1`,
+      protocol: 'chat',
+      auth: 'none',
+      catalog: 'openai',
+      metadataVersion: 1,
+      streamUsage: true,
+    });
+  const accountA = await app.accounts.add('provider-a', 'r01-a', {kind: 'none'});
+  const accountB = await app.accounts.add('provider-b', 'r01-b', {kind: 'none'});
+  const client = app.createFutrynClient(workspace);
+  await client.discoverModels({accountId: accountA.id});
+  client.selectModel('model-a', {accountId: accountA.id});
+  client.setToolsEnabled(true);
+  client.updateUserPreferences({autoCompact: false});
+  await drain(client, 'Fix packages/security/cart.ts and run bun test tests/cart.test.ts.');
+  const before = client.verification().verdict!;
+  const sessionId = client.activeSession()!.id;
+  expect(before.criteria[0]?.oracles).toMatchObject([{path: 'tests/cart.test.ts', status: 'pinned'}]);
+  expect(before.budget.limits.maxTokens).toBe(256000);
+
+  await client.switchAccount(accountB.id, true, 'model-b');
+  client.setToolsEnabled(true);
+  expect(client.activeSession()?.id).toBe(sessionId);
+  await drain(client, 'Continue.');
+  const after = client.verification().verdict!;
+  expect(after.budget.limits.maxTokens).toBe(64000);
+  expect(after.criteria[0]?.id).toBe(before.criteria[0]?.id);
+  expect(after.criteria[0]?.oracles).toEqual(before.criteria[0]?.oracles);
+  const reviewRequests = mock.wire.filter(entry =>
+    entry.body.messages.some(m =>
+      String(m.content).startsWith('You are an independent, read-only verification reviewer.'),
+    ),
+  );
+  expect(reviewRequests.map(({url, body}) => [new URL(url).hostname, body.model])).toEqual([
+    ['provider-a.example.test', 'model-a'],
+    ['provider-b.example.test', 'model-b'],
+  ]);
+});
 
 async function drain(client: ReturnType<ReturnType<typeof startup>['createFutrynClient']>, text: string) {
   for await (const _event of client.sendMessage(text)) {
@@ -123,7 +188,7 @@ test('same-account default and session-only model switches update the active ses
   expect(client.activeSession()?.id).toBe(sessionId);
   expect(client.status().selection).toEqual({accountId: accountA.id, modelId: 'model-b'});
   expect(app.settings.read().selection).toEqual({accountId: accountA.id, modelId: 'model-b'});
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
   expect(client.permissionMode()).toBe('default');
   expect(client.mode()).toBe('plan');
 
@@ -143,7 +208,7 @@ test('same-account default and session-only model switches update the active ses
 
   await drain(client, 'turn 3 with model-c');
   expect(mock.wire.at(-1)!.body.model).toBe('model-c');
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
   expect(client.getSession(sessionId)?.turns?.map(t => t.modelId)).toEqual(['model-a', 'model-b', 'model-c']);
 });
 
@@ -197,7 +262,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   expect(client.activeSession()?.id).toBe(originalSessionId);
   expect(client.status().sessionTitle).toBe('Pinned investigation');
   expect(client.status().selection).toEqual({accountId: accountB.id, modelId: 'model-b'});
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
 
   // Compact on the same session using model-b, then chat further.
   expect(await client.compact()).toMatchObject({compacted: true, strategy: 'model'});
@@ -650,7 +715,7 @@ test('cross-provider in-place switch never leaks providerReplay signatures from 
   client.selectModel('model-a', {accountId: accountA.id});
 
   const sessionId = app.conversations.create({accountId: accountA.id, modelId: 'model-a'});
-  app.conversations.bindWorkspace(sessionId, realpathSync(ws));
+  app.conversations.bindWorkspace(sessionId, realpathSync.native(ws));
   app.conversations.append(sessionId, {role: 'user', content: 'Turn A'}, 'committed');
   app.conversations.append(
     sessionId,

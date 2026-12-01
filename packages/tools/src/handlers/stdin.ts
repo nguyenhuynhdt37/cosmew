@@ -125,6 +125,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         sessionId: data.session_id,
         // A "session" approval covers input to this one session only, never other sessions or launches.
         grantCommand: `stdin ${data.session_id}`,
+        observedCommand: session.command,
         executionKey: JSON.stringify({session: data.session_id, launch}),
         stdin: {chars: data.chars, interrupt: data.signal !== undefined, tty: session.tty === true, launch},
         execute: async (signal, onOutput) => {

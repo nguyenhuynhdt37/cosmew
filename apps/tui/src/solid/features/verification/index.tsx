@@ -1,5 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import {VERIFICATION_MODE_DESCRIPTIONS, type VerificationVerdict} from '@cosmew/contracts';
+import {
+  MODEL_PROPOSED_CHECK_LABEL,
+  VERIFICATION_MODE_DESCRIPTIONS,
+  VERIFICATION_PROBE_LABELS,
+  authorizedTestPassLabel,
+  type VerificationVerdict,
+} from '@cosmew/contracts';
 import {createMemo, Show} from 'solid-js';
 import {useClientState} from '../../contexts/client';
 import {Box, ListPicker, Panel, TextLine} from '../../ui';
@@ -11,6 +17,15 @@ const statusLabels: Record<VerificationVerdict['status'], string> = {
   unknown: 'Insufficient evidence',
   blocked: 'Check unavailable',
 };
+const probeLabels = {command: 'Command', http: 'HTTP', terminal: 'Terminal', browser: 'Browser'} as const;
+const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
+
+const coverageNotes = {
+  partial: 'Shell write coverage is limited to pinned oracle files.',
+  truncated: 'The Git status scan exceeded its entry limit.',
+  unavailable: 'The workspace fingerprint could not be collected.',
+} as const;
+
 const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
   in_progress: 'Checking',
   verified: 'Verified',
@@ -34,34 +49,110 @@ export function VerificationDialog(props: DialogProps) {
     const verdict = snapshot().verdict;
     if (!verdict) return [];
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
-    return verdict.criteria.flatMap(criterion => {
-      const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
-      return [
-        {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
-        ...criterion.evidenceIds.flatMap(id => {
-          const item = evidence.get(id);
-          return item
-            ? [
-                {
-                  id: `${criterion.id}:${id}`,
-                  label: item.stale ? 'Outdated evidence' : 'Evidence',
-                  description: item.reason,
-                  group,
-                },
-              ]
-            : [];
-        }),
-        ...criterion.oracles
-          .filter(o => o.status !== 'pinned')
-          .map(oracle => ({
-            id: `${criterion.id}:${oracle.path}`,
-            label: oracle.status === 'modified' ? 'Modified oracle' : 'Oracle unavailable',
-            description: oracle.path,
+    const coverage = verdict.workspaceCoverage;
+    const overview = [
+      ...(coverage && coverage !== 'complete'
+        ? [
+            {
+              id: 'coverage',
+              label: `Shell write coverage · ${coverage}`,
+              description: coverageNotes[coverage],
+              group: 'Verification overview',
+            },
+          ]
+        : []),
+      ...(verdict.risk
+        ? [
+            {
+              id: 'risk',
+              label: `Adaptive risk is ${verdict.risk}`,
+              description: verdict.riskReasons?.join(' ') ?? '',
+              group: 'Verification overview',
+            },
+            {
+              id: 'priority',
+              label: 'Check order',
+              description: verdict.probePriority?.map(probe => VERIFICATION_PROBE_LABELS[probe]).join(' → ') ?? '',
+              group: 'Verification overview',
+            },
+          ]
+        : []),
+      ...(verdict.reviewer
+        ? [
+            {
+              id: 'review',
+              label: `Independent review · ${verdict.reviewer.status}`,
+              description: verdict.reviewer.summary,
+              group: 'Verification overview',
+            },
+            ...(verdict.reviewer.note
+              ? [
+                  {
+                    id: 'review-note',
+                    label: verdict.reviewer.disagreement ? 'Reviewer and host disagree' : 'Review scope',
+                    description: verdict.reviewer.note,
+                    group: 'Verification overview',
+                  },
+                ]
+              : []),
+          ]
+        : []),
+    ];
+    return [
+      ...overview,
+      ...verdict.criteria.flatMap(criterion => {
+        const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
+        return [
+          {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
+          ...criterion.evidenceIds.flatMap(id => {
+            const item = evidence.get(id);
+            return item
+              ? [
+                  {
+                    id: `${criterion.id}:${id}`,
+                    label: item.flaky
+                      ? 'Flaky result'
+                      : item.probe
+                        ? `${item.stale ? '⚠' : evidenceIcons[item.status]} ${probeLabels[item.probe.kind]}${item.stale ? ' · outdated' : ''}`
+                        : item.stale
+                          ? 'Outdated evidence'
+                          : 'Evidence',
+                    description: item.reason,
+                    group,
+                  },
+                ]
+              : [];
+          }),
+          ...criterion.oracles
+            .filter(o => o.status !== 'pinned')
+            .map(oracle => ({
+              id: `${criterion.id}:${oracle.path}`,
+              label:
+                oracle.status === 'modified'
+                  ? 'Modified oracle (untrusted)'
+                  : oracle.status === 'authorized_edit'
+                    ? 'Authorized test edit'
+                    : 'Oracle unavailable',
+              description: oracle.path,
+              group,
+            })),
+          {
+            id: `${criterion.id}:verdict`,
+            label: criterion.authorizedTestEdits?.length
+              ? authorizedTestPassLabel(criterion.authorizedTestEdits)
+              : criterion.modelProposedCheck
+                ? MODEL_PROPOSED_CHECK_LABEL
+                : criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
+                  ? '⚠ Browser'
+                  : criterion.flaky
+                    ? 'Flaky check'
+                    : statusLabels[criterion.status],
+            description: [criterion.reason, ...(criterion.riskReasons ?? [])].join(' '),
             group,
-          })),
-        {id: `${criterion.id}:verdict`, label: statusLabels[criterion.status], description: criterion.reason, group},
-      ];
-    });
+          },
+        ];
+      }),
+    ];
   });
   return (
     <Panel width={size.width} title="Verification" ruleStyle="dialog">
@@ -72,7 +163,7 @@ export function VerificationDialog(props: DialogProps) {
         {verdict => (
           <>
             <TextLine wrap="truncate-end">
-              {`${stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
+              {`${verdict().status === 'pass' && verdict().criteria.some(c => c.authorizedTestEdits?.length) ? 'Passed' : stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
             </TextLine>
             <TextLine wrap="truncate-end">
               {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}
@@ -91,7 +182,7 @@ export function VerificationDialog(props: DialogProps) {
           </>
         )}
       </Show>
-      <TextLine wrap="truncate-end">/verify off|light|strict|adaptive changes this session · Esc closes</TextLine>
+      <TextLine>/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes</TextLine>
     </Panel>
   );
 }

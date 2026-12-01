@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import {spawn, spawnSync, type ChildProcess} from 'node:child_process';
 import {homedir, tmpdir} from 'node:os';
-import {delimiter, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32} from 'node:path';
 import {
   FutrynError,
   type BackgroundTask,
@@ -27,6 +27,8 @@ import {
   type CommandRuntimeCapabilities,
   type CommandSandbox,
   type CommandSessionInfo,
+  type RunningVerificationTask,
+  type TerminalProbeControl,
   type RuntimeAvailability,
   type ServiceProcess,
 } from '@cosmew/contracts';
@@ -136,6 +138,7 @@ interface NativeSession {
   pid?: number;
   pipeChild?: ChildProcess;
   ptyChild?: ReturnType<typeof Bun.spawn>;
+  probe?: TerminalProbeControl;
 }
 
 /**
@@ -209,7 +212,11 @@ export class NativeCommandRuntime implements CommandRuntime {
   backgroundCurrentTask(sessionId?: string): BackgroundTask | undefined {
     const session = [...this.sessions.values()].find(
       value =>
-        value.busy && !value.ended && !value.background && (!sessionId || value.request.taskSessionId === sessionId),
+        value.busy &&
+        !value.ended &&
+        !value.background &&
+        !value.probe &&
+        (!sessionId || value.request.taskSessionId === sessionId),
     );
     if (!session) return undefined;
     this.moveToBackground(session);
@@ -239,6 +246,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private closed = false;
 
   private readonly os: NodeJS.Platform;
+  private windowsPtyAvailable?: boolean;
   private readonly serviceSandbox?: NativeSandbox;
   private readonly bwrapPath?: string;
   private readonly socatPath?: string;
@@ -348,14 +356,43 @@ export class NativeCommandRuntime implements CommandRuntime {
   }
 
   capabilities(): CommandRuntimeCapabilities {
+    const platform = process.platform;
+    const shellPath = platform === this.os ? this.path : (process.env.PATH ?? '');
     return {
       modes: ['read-only', 'workspace-write', 'danger-full-access'],
       network: true,
-      tty: true,
+      tty:
+        platform === 'win32'
+          ? (this.windowsPtyAvailable ??= this.probeWindowsPty())
+          : ['darwin', 'linux'].includes(platform),
       unsandboxed: true,
-      shells: ['bash', 'sh'],
+      shells:
+        platform === 'win32'
+          ? (['bash', 'sh'] as const).filter(shell => {
+              const [file] = shellArgvForPlatform({command: '', shell}, 'win32', shellPath);
+              return (
+                !!file &&
+                (isPlatformAbsolute(file, 'win32') ? existsSync(file) : !!findExecutable(file, shellPath, 'win32'))
+              );
+            })
+          : ['bash', 'sh'],
       tools: [],
     };
+  }
+
+  private probeWindowsPty(): boolean {
+    try {
+      const terminal = new Bun.Terminal({cols: 120, rows: 40, data() {}});
+      terminal.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** An unquoted backslash survives the Windows native shell but is consumed by Bash. */
+  preservesVerificationPathSeparators(shell?: string): boolean {
+    return process.platform === 'win32' && (shell === 'sh' || !findWindowsBash(this.path, process.env));
   }
 
   /**
@@ -613,11 +650,45 @@ export class NativeCommandRuntime implements CommandRuntime {
     };
   }
 
-  async run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
+  verificationTask(id: string, ownerSessionId: string): RunningVerificationTask | undefined {
+    const session = this.sessions.get(id);
+    if (
+      !session?.background ||
+      session.ended ||
+      session.exitObserved ||
+      session.stop ||
+      !session.pid ||
+      session.request.taskSessionId !== ownerSessionId
+    )
+      return;
+    // A network namespace with its own loopback cannot be reached by a host-side probe.
+    if (process.platform === 'linux' && !session.sandbox.unsandboxed) return;
+    return {
+      cwd: session.request.cwd,
+      processId: session.pid,
+      startedAt: session.start,
+      runMarker: session.request.verificationRunMarker,
+    };
+  }
+
+  run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
+    return this.runSession(request, signal);
+  }
+
+  runTerminalProbe(request: CommandRequest, control: TerminalProbeControl, signal?: AbortSignal) {
+    return this.runSession({...request, tty: true}, signal, control);
+  }
+
+  private async runSession(
+    request: CommandRequest,
+    signal?: AbortSignal,
+    probe?: TerminalProbeControl,
+  ): Promise<CommandOutcome> {
     if (this.closed || this.invalidWorkspaceReason) throw new FutrynError('UNSUPPORTED');
     const sandbox = request.sandbox ?? READ_ONLY;
     if (!sandbox.unsandboxed && !this.availability().ok) throw new FutrynError('UNSUPPORTED');
     signal?.throwIfAborted();
+    if (request.tty && process.platform === 'win32' && !this.capabilities().tty) throw new FutrynError('UNSUPPORTED');
     // Completed background tasks already have bounded snapshots; reclaim their terminal slots
     // when admission needs one, without consuming any live session's pending output.
     if (this.sessions.size >= NATIVE_LIMITS.maxSessions) {
@@ -645,11 +716,13 @@ export class NativeCommandRuntime implements CommandRuntime {
     const baseArgv = shellArgvForPlatform(request, execOs, execPath);
     const argv = sandbox.unsandboxed === true ? baseArgv : this.sandbox!.wrap(baseArgv, sandbox, cwd.absolute);
     const session = createSession({...request, cwd: cwd.absolute}, sandbox);
+    session.probe = probe;
 
     try {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
       else this.startPipes(session, argv, cwd.absolute);
     } catch {
+      if (session.tty && process.platform === 'win32') this.windowsPtyAvailable = false;
       throw new FutrynError('UNSUPPORTED');
     }
 
@@ -670,6 +743,36 @@ export class NativeCommandRuntime implements CommandRuntime {
     signal?.addEventListener('abort', abort, {once: true});
     session.releaseAbort = () => signal?.removeEventListener('abort', abort);
 
+    if (probe) {
+      let outcome: CommandOutcome;
+      const deadline = AbortSignal.timeout(request.timeoutMs);
+      const controlSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      try {
+        await probe.run(
+          {
+            alive: () => !session.ended && !session.exitObserved && !session.stop,
+            write: keys => {
+              if (!session.ended && !session.stop) sendInput(session, keys);
+            },
+            resize: (cols, rows) => this.resize(session.id, cols, rows),
+          },
+          controlSignal,
+        );
+        outcome = this.outcome(session);
+      } finally {
+        try {
+          await this.stop(session, deadline.aborted ? 'timeout' : 'cancelled');
+          const terminal = session.ptyChild?.terminal;
+          if (terminal && !terminal.closed) terminal.close();
+        } finally {
+          session.releaseAbort?.();
+          this.sessions.delete(session.id);
+        }
+      }
+      signal?.throwIfAborted();
+      if (session.unconfirmed || session.stop === 'timeout') outcome = this.outcome(session);
+      return {...outcome, sessionId: undefined};
+    }
     try {
       return await this.collect(session, request.yieldTimeMs ?? request.timeoutMs + 2500, signal);
     } finally {
@@ -681,9 +784,21 @@ export class NativeCommandRuntime implements CommandRuntime {
   private startPty(session: NativeSession, argv: string[], cwd: string): void {
     const child = Bun.spawn(argv, {
       cwd,
-      env: this.env(true, session.sandbox.unsandboxed === true, session.sandbox),
-      terminal: {cols: 120, rows: 40, data: (_terminal, data) => recordOutput(session, 'stdout', Buffer.from(data))},
+      env: this.sessionEnv(session),
+      terminal: {
+        cols: 120,
+        rows: 40,
+        data: (_terminal, data) => {
+          session.probe?.onData(data);
+          recordOutput(session, 'stdout', Buffer.from(data));
+        },
+      },
     });
+    if (!child.terminal) {
+      void child.exited.catch(() => {});
+      child.kill();
+      throw new FutrynError('UNSUPPORTED');
+    }
     session.ptyChild = child;
     session.pid = child.pid;
     void child.exited.then(() => {
@@ -695,11 +810,17 @@ export class NativeCommandRuntime implements CommandRuntime {
     });
   }
 
+  private sessionEnv(session: NativeSession) {
+    const env = this.env(session.tty, session.sandbox.unsandboxed === true, session.sandbox);
+    const marker = session.request.verificationRunMarker;
+    return marker ? {...env, COSMEW_VERIFY_RUN: marker} : env;
+  }
+
   /** Pipe session: a detached process group on POSIX (hidden console on Windows) so the whole tree can be stopped. */
   private startPipes(session: NativeSession, argv: string[], cwd: string): void {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
-      env: this.env(false, session.sandbox.unsandboxed === true, session.sandbox),
+      env: this.sessionEnv(session),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       ...(process.platform === 'win32' ? {windowsHide: true} : {}),
@@ -823,6 +944,16 @@ export class NativeCommandRuntime implements CommandRuntime {
       // Once a shell yields, even a short or empty window participates in archive redaction.
       ...(session.capture && (omittedBytes || !session.ended || session.yielded)
         ? {capturedOutput: session.capture.result()}
+        : {}),
+      ...(session.request.verificationRunMarker || session.probe
+        ? {
+            verificationIdentity: {
+              processSessionId: session.id,
+              processId: session.pid,
+              startedAt: session.start,
+              runMarker: session.request.verificationRunMarker,
+            },
+          }
         : {}),
       durationMs: Date.now() - session.start,
       lifecycle: {
@@ -1192,7 +1323,7 @@ export function shellArgvForPlatform(
 ): string[] {
   if (os === 'win32') {
     if (request.shell === 'bash') {
-      const bash = findExecutable('bash', path, 'win32');
+      const bash = findWindowsBash(path, env);
       if (bash) return [bash, ...(request.login ? ['--login'] : ['--noprofile', '--norc']), '-c', request.command];
     }
     const pwsh = findExecutable('pwsh', path, 'win32') ?? findExecutable('powershell', path, 'win32');
@@ -1204,10 +1335,28 @@ export function shellArgvForPlatform(
   return ['/bin/bash', ...(request.login ? ['--login'] : ['--noprofile', '--norc']), '-c', request.command];
 }
 
+function findWindowsBash(path: string, env: Record<string, string | undefined>): string | undefined {
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+  const wslDirectories = new Set(
+    ['System32', 'Sysnative', 'SysWOW64'].map(dir => win32.resolve(systemRoot, dir).toLowerCase()),
+  );
+  // The OS bash.exe is the WSL launcher. Its processes and paths are outside the Windows host runtime.
+  const nativePath = path
+    .split(';')
+    .filter(dir => !wslDirectories.has(win32.resolve(dir).toLowerCase()))
+    .join(';');
+  return findExecutable('bash', nativePath, 'win32');
+}
+
 function isPlatformAbsolute(dir: string, os: NodeJS.Platform): boolean {
   if (!dir) return false;
   if (os === 'win32') return /^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith('\\\\');
   return isAbsolute(dir);
+}
+
+function isStrictDescendant(root: string, dir: string): boolean {
+  const rel = relative(root, dir);
+  return rel !== '' && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 }
 
 /**
@@ -1217,7 +1366,7 @@ function isPlatformAbsolute(dir: string, os: NodeJS.Platform): boolean {
 function toolchainDirectories(pathDirectories: string[], home: string): string[] {
   const rustHomes = new Set([realPath(join(home, '.cargo')), realPath(join(home, '.rustup'))]);
   const candidates = pathDirectories.flatMap(dir => [dir, dirname(dir)]).map(realPath);
-  return [...new Set(candidates.filter(dir => dir.startsWith(home + '/') && !rustHomes.has(dir)))];
+  return [...new Set(candidates.filter(dir => isStrictDescendant(home, dir) && !rustHomes.has(dir)))];
 }
 
 /**
@@ -1232,7 +1381,7 @@ function rustToolchainDirectories(
   scratch: string,
   os: NodeJS.Platform = process.platform,
 ): {rustupHome?: string; cargoHome?: string; readable: string[]} {
-  const under = (dir: string) => dir.startsWith(home + '/');
+  const under = (dir: string) => isStrictDescendant(home, dir);
   const rustupShim =
     findExecutable('rustup', path, os) !== undefined ||
     pathDirectories.some(dir => under(realPath(dir)) && existsSync(join(dir, 'rustup')));
@@ -1255,7 +1404,7 @@ function rustToolchainDirectories(
       if (!existsSync(source)) continue;
       const target = realPath(source);
       if (!under(target)) continue;
-      symlinkSync(target, join(cargoHome, name));
+      symlinkSync(target, join(cargoHome, name), os === 'win32' ? 'junction' : undefined);
       readable.push(target);
     }
   }

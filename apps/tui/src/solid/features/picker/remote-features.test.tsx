@@ -478,7 +478,7 @@ test('the verification panel and footer use the session mode from the IPC snapsh
   const remote = await connected(fixture);
   const view = await renderSolid(() => <SolidShell client={remote.client} />, {
     client: remote.client,
-    width: 100,
+    width: 80,
     rows: 30,
   });
   const wait = (text: string) => waitForFrame({lastFrame: view.frame}, frame => frame.includes(text));
@@ -488,6 +488,10 @@ test('the verification panel and footer use the session mode from the IPC snapsh
     await view.press('/verify strict');
     await view.press('\r');
     await wait('No verdict for this session yet.');
+    const frame = await wait('Esc closes');
+    expect(frame.replace(/\s+/g, ' ')).toContain(
+      '/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes',
+    );
     expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'off'});
     await view.press('\x1b');
     await wait('verify: strict');

@@ -132,7 +132,7 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
         sandbox,
         ...(escalated ? {escalation: true} : {}),
         ...(input.justification ? {justification: input.justification} : {}),
-        execute: async (signal, onOutput) => {
+        execute: async (signal, onOutput, _onEvent, _callId, verification) => {
           // The domain-filtering proxy is the only network a sandboxed command has (ADR 0061). The
           // orchestrator may have switched this command to unsandboxed (excluded command) by now.
           if (!sandbox.unsandboxed && config.network && options.proxy) {
@@ -145,7 +145,11 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
               return refuse('SANDBOX_FAILED', 'The sandbox network proxy could not start. Nothing was run.');
             }
           }
-          return runCommand(runtime, {...request, onOutput}, label, signal, canEscalate);
+          if (verification?.run) return verification.run(request);
+          const verificationOptions = verification?.enabled
+            ? {captureOutput: true, verificationRunMarker: crypto.randomUUID()}
+            : {};
+          return runCommand(runtime, {...request, ...verificationOptions, onOutput}, label, signal, canEscalate);
         },
       };
       return prepared;

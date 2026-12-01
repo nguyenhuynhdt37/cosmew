@@ -4,6 +4,7 @@ import {
   streamText,
   jsonSchema,
   NoOutputGeneratedError,
+  NoSuchToolError,
   type LanguageModel,
   type ModelMessage,
   type SystemModelMessage,
@@ -698,6 +699,7 @@ export class ProviderAdapter implements ModelPort {
     signal?: AbortSignal,
     disablePromptCacheRetention = false,
     onPromptCacheRetentionSent?: () => void,
+    requestMaxRetries?: number,
   ) {
     let request: ModelRequest;
     try {
@@ -779,7 +781,7 @@ export class ProviderAdapter implements ModelPort {
           body = JSON.stringify(payload);
         }
       }
-      return this.requestWithRetries(url, {...init, headers, body}, idle.touch).then(response => {
+      return this.requestWithRetries(url, {...init, headers, body}, idle.touch, requestMaxRetries).then(response => {
         responseHeaders.value = response.headers;
         return response;
       });
@@ -819,12 +821,15 @@ export class ProviderAdapter implements ModelPort {
         delete bodyObj.model;
         bodyObj.anthropic_version = 'vertex-2023-10-16';
         const endpoint = `${p.baseURL.replace(/\/$/, '')}/models/${encodeURIComponent(modelName)}:${isStream ? 'streamRawPredict' : 'rawPredict'}`;
-        return this.requestWithRetries(endpoint, {...init, headers, body: JSON.stringify(bodyObj)}, idle.touch).then(
-          response => {
-            responseHeaders.value = response.headers;
-            return response;
-          },
-        );
+        return this.requestWithRetries(
+          endpoint,
+          {...init, headers, body: JSON.stringify(bodyObj)},
+          idle.touch,
+          requestMaxRetries,
+        ).then(response => {
+          responseHeaders.value = response.headers;
+          return response;
+        });
       }) as typeof fetch;
       model = createAnthropic({baseURL: p.baseURL, apiKey: 'cosmew-vertex-anthropic', fetch: vertexAnthropicFetch})(
         this.modelId,
@@ -844,7 +849,7 @@ export class ProviderAdapter implements ModelPort {
           headers.delete('authorization');
           headers.delete('x-goog-api-key');
         }
-        return this.requestWithRetries(url, {...init, headers}, idle.touch).then(response => {
+        return this.requestWithRetries(url, {...init, headers}, idle.touch, requestMaxRetries).then(response => {
           responseHeaders.value = response.headers;
           return response;
         });
@@ -864,7 +869,7 @@ export class ProviderAdapter implements ModelPort {
           bedrockOutputCap !== undefined && reasoningConfig && 'budgetTokens' in reasoningConfig
             ? capBedrockThinking(init?.body, bedrockOutputCap)
             : init?.body;
-        return this.requestWithRetries(url, {...init, headers, body}, idle.touch).then(response => {
+        return this.requestWithRetries(url, {...init, headers, body}, idle.touch, requestMaxRetries).then(response => {
           responseHeaders.value = response.headers;
           return response;
         });
@@ -1093,7 +1098,12 @@ export class ProviderAdapter implements ModelPort {
    * that fails before its response streams is resent with backoff; a failed stream is the agent
    * loop's to re-sample.
    */
-  private async requestWithRetries(url: string | URL | Request, init: RequestInit, activity: () => void) {
+  private async requestWithRetries(
+    url: string | URL | Request,
+    init: RequestInit,
+    activity: () => void,
+    maxRetries = this.transport.provider.requestMaxRetries ?? GENERATION_LIMITS.requestMaxRetries,
+  ) {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.transport.request(url, init, Infinity, activity);
@@ -1102,13 +1112,18 @@ export class ProviderAdapter implements ModelPort {
           error instanceof FutrynError &&
           error.code === 'TRANSPORT' &&
           error.retryable &&
-          attempt < (this.transport.provider.requestMaxRetries ?? GENERATION_LIMITS.requestMaxRetries) &&
+          attempt < maxRetries &&
           !init.signal?.aborted;
         if (!retry) throw error;
         activity();
         await wait(error.retryAfterMs ?? codexBackoffMs(attempt + 1), init.signal ?? undefined);
       }
     }
+  }
+
+  /** Single bounded review sample, without provider compatibility replays. */
+  streamOnce(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
+    return this.doStream(request, signal, false, true, undefined, 0);
   }
 
   async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
@@ -1175,11 +1190,19 @@ export class ProviderAdapter implements ModelPort {
     skipStarted = false,
     disablePromptCacheRetention = false,
     onPromptCacheRetentionSent?: () => void,
+    requestMaxRetries?: number,
   ): AsyncIterable<ModelEvent> {
-    const options = await this.options(request, signal, disablePromptCacheRetention, onPromptCacheRetentionSent);
+    const options = await this.options(
+      request,
+      signal,
+      disablePromptCacheRetention,
+      onPromptCacheRetentionSent,
+      requestMaxRetries,
+    );
     let complete = false;
     const calls = new Set<string>();
     const pending = new Set<string>();
+    const unknownCalls = new Set<string>();
     // The SDK may flush a truncated argument fragment as both an invalid call
     // and a tool-error. Wait for the finish reason before deciding its outcome.
     const held = new Map<string, {name: string; input: unknown}>();
@@ -1195,7 +1218,9 @@ export class ProviderAdapter implements ModelPort {
           throw part.error;
         }
         if (part.type === 'tool-error') {
-          if (part.providerExecuted || !held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
+          if (part.providerExecuted) throw new FutrynError('PROTOCOL');
+          if (unknownCalls.delete(part.toolCallId)) continue;
+          if (!held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           invalidToolError = true;
         }
         if (part.type === 'tool-input-start') {
@@ -1211,9 +1236,21 @@ export class ProviderAdapter implements ModelPort {
           if (calls.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           calls.add(part.toolCallId);
           pending.delete(part.toolCallId);
-          if ('invalid' in part && part.invalid) {
+          const invalid = 'invalid' in part && part.invalid;
+          // The SDK emits a synthetic tool-error for an unknown name even with complete JSON arguments.
+          // Pass those calls to the router, which owns UNKNOWN_TOOL. A raw string may be truncated JSON.
+          const unknown =
+            request.reportHiddenVerificationCalls === true &&
+            invalid &&
+            !part.providerExecuted &&
+            ['verification_plan', 'verify_http', 'verify_terminal'].includes(part.toolName) &&
+            NoSuchToolError.isInstance(part.error) &&
+            typeof part.input === 'object' &&
+            part.input !== null;
+          if (invalid && !unknown) {
             held.set(part.toolCallId, {name: part.toolName, input: part.input});
           } else {
+            if (unknown) unknownCalls.add(part.toolCallId);
             const call = normalizeToolCall(part.toolCallId, part.toolName, part.input);
             // A non-length tool error ends the response. Hold later calls until
             // we know they belong to a length-limited response.

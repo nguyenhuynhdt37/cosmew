@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {
   FutrynError,
   toolResultSchema,
+  verificationProbeSchema,
   type CommandOutputChunk,
   type HookRanEvent,
   type PermissionDecision,
@@ -9,6 +10,7 @@ import {
   type ToolCall,
   type ToolResult,
   type VerificationDispatch,
+  type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
 import {
   classifyCommand,
@@ -33,10 +35,16 @@ import {
   type ToolDispatcherOptions,
   type ToolOutput,
 } from './context';
+import {probeDigest, probeText, verificationCwd} from './handlers/verification-probes';
+import {testSummary} from './exec/test-summary';
+import {NativeCommandRuntime} from './exec/native';
+import {BrowserObservations} from './exec/verification-browser';
+import type {ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
 import type {PreparedTool} from './handlers/types';
 import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
+import {VerificationWorkspace} from './verification-workspace';
 import {
   resolveWorkspacePath,
   readTargetDecision,
@@ -70,10 +78,16 @@ export class ToolOrchestrator {
   private readonly active = new Set<string>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
   private readonly patchFormatter: PatchFormatter;
+  private readonly workspace: VerificationWorkspace;
+  private readonly browser = new BrowserObservations();
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
+    private readonly probes: ReadonlyMap<string, ToolHandler>,
+    private readonly browserTools: () => string[],
+    readOracle: NonNullable<import('@cosmew/contracts').ToolPort['verificationOracle']>,
   ) {
+    this.workspace = new VerificationWorkspace(options, readOracle);
     this.patchFormatter = new PatchFormatter(options, (decision, request, audit, signal) =>
       this.permission(
         decision,
@@ -86,6 +100,10 @@ export class ToolOrchestrator {
         signal,
       ),
     );
+  }
+
+  async verificationWorkspace(dispatch: VerificationDispatch): Promise<void> {
+    await this.workspace.observe(dispatch);
   }
 
   async invoke(
@@ -113,16 +131,24 @@ export class ToolOrchestrator {
     let capturedEvidence: {content: string; truncated: boolean} | undefined;
     let learnedTarget: ToolResult['lessonEvidence'];
     let changedPaths: string[] | undefined;
+    let appliedPaths: string[] = [];
+    let endObservation: (() => void) | undefined;
     let unscopedChange: true | undefined;
     const observation: ToolResult['verification'] = verification ? {} : undefined;
+    let shellWorkspace: VerificationWorkspaceObservation | undefined;
     const learn = this.options.lessonsEnabled?.() === true;
     const finish = ({
       commandCapture,
+      commandObservation: _commandObservation,
+      verificationProbe,
       lessonPaths: earlyPaths,
       lessonEvidence: _producerEvidence,
       verification: _producerVerification,
       ...result
     }: ToolOutput): ToolResult => {
+      if (observation && verificationProbe && this.probes.has(call.name)) {
+        observation.probe = verificationProbeSchema.parse(verificationProbe);
+      }
       let content = this.options.redact(result.content);
       let pointer = '';
       let evidenceOutputId: string | undefined;
@@ -211,12 +237,34 @@ export class ToolOrchestrator {
       return finish({status: 'denied', code: 'DENIED', content: 'Checkpoint restore is a host operation.'});
     this.active.add(call.id);
     try {
-      const verificationHandler =
-        verification && call.name === 'verification_plan' ? verificationPlanHandler(verification) : undefined;
-      const resolve = () => (verificationHandler ? {handler: verificationHandler} : this.router.resolve(call.name));
+      const verificationHandler = verification
+        ? call.name === 'verification_plan'
+          ? verificationPlanHandler(verification)
+          : this.probes.get(call.name)
+        : undefined;
+      const resolve = () => {
+        if (!verificationHandler) return this.router.resolve(call.name);
+        if (this.probes.has(call.name) && !verificationHandler.available())
+          return (
+            verificationHandler.unavailable ?? {
+              status: 'error' as const,
+              code: 'TOOL_UNAVAILABLE',
+              content: 'This verification capability is unavailable.',
+            }
+          );
+        return {handler: verificationHandler};
+      };
       const resolved = resolve();
       if (!('handler' in resolved)) return finish(resolved);
       let prepared = resolved.handler.prepare(call.input, userSkill);
+      if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
+        audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
+        return finish({
+          status: 'denied',
+          code: 'DENIED',
+          content: 'This runtime probe is restricted by current permissions.',
+        });
+      }
       // A tool that must ask a helper (language server) before it knows its effect resolves first;
       // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
       if ('kind' in prepared && prepared.kind === 'deferred') {
@@ -276,38 +324,40 @@ export class ToolOrchestrator {
       const restorePolicy =
         checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
       const authorization =
-        prepared.kind === 'output'
-          ? await this.authorizeOutput(prepared, audit, signal)
-          : prepared.kind === 'patch'
-            ? await this.authorizePatch(call.name, prepared, audit, signal)
-            : prepared.kind === 'command'
-              ? await this.authorizeCommand(prepared, audit, signal)
-              : prepared.kind === 'read'
-                ? await this.authorizeRead(call.name, prepared.file, audit, signal, true, !!prepared.revalidate)
-                : prepared.kind === 'web-search'
-                  ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal, prepared.query)
-                  : prepared.kind === 'web-fetch'
-                    ? {gate: null, viaSession: false}
-                    : prepared.kind === 'state-write'
-                      ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
-                      : prepared.kind === 'settings-read'
-                        ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
-                        : prepared.kind === 'verification-plan'
-                          ? await this.authorizeVerificationPlan(audit, signal)
-                          : prepared.kind === 'state' || prepared.kind === 'question'
-                            ? this.authorizeState(audit, prepared.kind)
-                            : prepared.kind === 'agent'
-                              ? await this.authorizeAgent(call, prepared, audit, signal)
-                              : prepared.kind === 'mcp'
-                                ? await this.authorizeMcp(
-                                    call.name,
-                                    prepared.target,
-                                    audit,
-                                    signal,
-                                    prepared.identity,
-                                    prepared.reviewArguments,
-                                  )
-                                : await this.authorizeSearch(call.name, prepared, audit, signal);
+        prepared.kind === 'verification-http'
+          ? await this.authorizeVerificationHttp(prepared, audit, signal)
+          : prepared.kind === 'output'
+            ? await this.authorizeOutput(prepared, audit, signal)
+            : prepared.kind === 'patch'
+              ? await this.authorizePatch(call.name, prepared, audit, signal)
+              : prepared.kind === 'command'
+                ? await this.authorizeCommand(prepared, audit, signal)
+                : prepared.kind === 'read'
+                  ? await this.authorizeRead(call.name, prepared.file, audit, signal, true, !!prepared.revalidate)
+                  : prepared.kind === 'web-search'
+                    ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal, prepared.query)
+                    : prepared.kind === 'web-fetch'
+                      ? {gate: null, viaSession: false}
+                      : prepared.kind === 'state-write'
+                        ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
+                        : prepared.kind === 'settings-read'
+                          ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
+                          : prepared.kind === 'verification-plan'
+                            ? await this.authorizeVerificationPlan(audit, signal)
+                            : prepared.kind === 'state' || prepared.kind === 'question'
+                              ? this.authorizeState(audit, prepared.kind)
+                              : prepared.kind === 'agent'
+                                ? await this.authorizeAgent(call, prepared, audit, signal)
+                                : prepared.kind === 'mcp'
+                                  ? await this.authorizeMcp(
+                                      call.name,
+                                      prepared.target,
+                                      audit,
+                                      signal,
+                                      prepared.identity,
+                                      prepared.reviewArguments,
+                                    )
+                                  : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
       if (authorization.gate) return finish(authorization.gate);
       signal?.throwIfAborted();
@@ -343,6 +393,45 @@ export class ToolOrchestrator {
                   ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
                   : null;
       if (revalidation) return finish(revalidation);
+      if (this.probes.has(call.name) && this.verificationRestriction(call.name))
+        return finish({
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Verification permissions changed before observation.',
+        });
+      let authorizeNetwork: (() => boolean) | undefined;
+      if (prepared.kind === 'verification-http') {
+        const origin = new URL(prepared.url).origin;
+        const grant = prepared.grantKey;
+        const generation = this.options.grants.generationFor('network.connect');
+        authorizeNetwork = () => {
+          const decision = this.verificationNetworkDecision(origin);
+          return (
+            !this.verificationRestriction(call.name) &&
+            decision.effect !== 'deny' &&
+            this.options.grants.generationFor('network.connect') === generation &&
+            (authorization.readDecision?.effect !== 'allow' || decision.effect === 'allow') &&
+            (!authorization.viaSession || this.options.grants.has('network.connect', grant))
+          );
+        };
+        if (!authorizeNetwork())
+          return finish({status: 'denied', code: 'DENIED', content: 'Loopback approval changed before the request.'});
+      }
+      const probeCommand =
+        prepared.kind === 'command' && prepared.toolName === 'verify_terminal' ? prepared : undefined;
+      const inputGeneration = this.options.grants.generationFor('process.execute');
+      if (probeCommand?.probeKeys?.length) {
+        const keys = await this.authorizeVerificationKeys(probeCommand, audit, signal);
+        if (keys.gate) return finish(keys.gate);
+        if (
+          inputGeneration !== this.options.grants.generationFor('process.execute') ||
+          this.verificationRestriction(call.name)
+        ) {
+          return finish({status: 'denied', code: 'DENIED', content: 'Terminal probe approval changed before launch.'});
+        }
+        const launchChanged = this.revalidateCommand(probeCommand, authorization.viaSession, audit);
+        if (launchChanged) return finish(launchChanged);
+      }
       if (prepared.kind === 'verification-plan') {
         const policy = this.options.toolPolicy?.(call.name);
         if (
@@ -368,10 +457,19 @@ export class ToolOrchestrator {
             input.shell === undefined &&
             !input.login &&
             !input.tty &&
-            !input.dangerouslyDisableSandbox
+            !input.dangerouslyDisableSandbox &&
+            (process.platform !== 'win32' ||
+              !prepared.command.includes('\\') ||
+              (prepared.runtime instanceof NativeCommandRuntime &&
+                prepared.runtime.preservesVerificationPathSeparators(prepared.shell)))
           )
             observation.rootCommand = true;
-        } else if (prepared.stdin && !prepared.stdin.chars && !prepared.stdin.interrupt) {
+        } else if (
+          call.name === 'write_stdin' &&
+          prepared.stdin &&
+          !prepared.stdin.chars &&
+          !prepared.stdin.interrupt
+        ) {
           observation.readOnlyPoll = true;
         }
       }
@@ -401,6 +499,11 @@ export class ToolOrchestrator {
         if (denied) return finish(denied);
       }
       if (prepared.kind === 'patch') {
+        if (verification) {
+          endObservation = this.workspace.beginTool(verification);
+          await this.workspace.observe(verification);
+          signal?.throwIfAborted();
+        }
         const mode = sandboxConfig(this.options);
         if (mode.readOnly || mode.permissionMode === 'plan' || this.options.analysisOnly?.())
           return finish({
@@ -433,10 +536,8 @@ export class ToolOrchestrator {
             if (changedPaths.length !== changes.length) unscopedChange = true;
           }
           if (observation) {
-            observation.changedPaths = lessonPaths(
-              changes.map(change => change.path),
-              this.options.redact,
-            );
+            appliedPaths = changes.map(change => change.path);
+            observation.changedPaths = lessonPaths(appliedPaths, this.options.redact);
             if (observation.changedPaths.length !== changes.length) observation.unscopedChange = true;
           }
           this.patchFormatter.recordWrites(changes);
@@ -485,24 +586,95 @@ export class ToolOrchestrator {
         if (urlCred) end = Math.min(end, end - (tail.length - urlCred.index));
         return text.slice(0, end);
       };
-      if (['command', 'mcp', 'agent'].includes(prepared.kind)) this.options.checkpoints?.untrackedEffect?.();
-      const output = await prepared.execute(
-        signal,
-        onOutput
-          ? chunk => {
-              if (streamed >= 56000) return;
-              const text = chunk.text.slice(0, 56000 - streamed);
-              streamed += text.length;
-              raw[chunk.stream] += text;
-              const safe = plainTerminalText(this.options.redact(streamSafePrefix(raw[chunk.stream]), true));
-              const delta = safe.slice(sent[chunk.stream]);
-              if (safe.length > sent[chunk.stream]) sent[chunk.stream] = safe.length;
-              if (delta) onOutput({stream: chunk.stream, text: delta});
-            }
-          : undefined,
-        onEvent,
-        call.id,
-      );
+      if (
+        ['command', 'mcp', 'agent'].includes(prepared.kind) ||
+        (prepared.kind === 'verification-http' && prepared.mutates)
+      )
+        this.options.checkpoints?.untrackedEffect?.();
+      const browser =
+        prepared.kind === 'mcp'
+          ? this.browser.begin(
+              call.name,
+              call.id,
+              call.input,
+              prepared.identity,
+              this.options.sessionId?.(),
+              this.options.redact,
+              !!verification && this.browserTools().includes(call.name),
+            )
+          : undefined;
+      const shell = call.name === 'exec_command' || call.name === 'write_stdin';
+      if (verification && shell) endObservation = this.workspace.beginTool(verification);
+      let output: ToolOutput | undefined;
+      try {
+        output = await prepared.execute(
+          signal,
+          onOutput
+            ? chunk => {
+                if (streamed >= 56000) return;
+                const text = chunk.text.slice(0, 56000 - streamed);
+                streamed += text.length;
+                raw[chunk.stream] += text;
+                const safe = plainTerminalText(this.options.redact(streamSafePrefix(raw[chunk.stream]), true));
+                const delta = safe.slice(sent[chunk.stream]);
+                if (safe.length > sent[chunk.stream]) sent[chunk.stream] = safe.length;
+                if (delta) onOutput({stream: chunk.stream, text: delta});
+              }
+            : undefined,
+          onEvent,
+          call.id,
+          verification
+            ? {
+                enabled: true,
+                authorizeNetwork,
+                ...(probeCommand
+                  ? {
+                      authorizeKeys: () =>
+                        inputGeneration === this.options.grants.generationFor('process.execute') &&
+                        !this.verificationRestriction(call.name) &&
+                        this.options.toolPolicy?.('write_stdin') !== 'deny' &&
+                        !this.revalidateCommand(probeCommand, authorization.viaSession, audit),
+                    }
+                  : {}),
+              }
+            : undefined,
+        );
+      } finally {
+        if (verification && shell) {
+          shellWorkspace = await this.workspace.shell(verification);
+          if (observation && shellWorkspace) Object.assign(observation, shellWorkspace);
+        } else if (verification && prepared.kind === 'patch') {
+          await this.workspace.observe(verification, appliedPaths);
+        }
+        const probe = browser?.(output);
+        if (observation && probe) observation.probe = probe;
+      }
+      if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
+        const text = probeText(this.options.redact, output.commandObservation.output, 65536);
+        const command = prepared.observedCommand ?? prepared.command;
+        const summary = testSummary(text, command);
+        const {assertions, ...tests} = summary ?? {assertions: undefined};
+        const target = {
+          sessionId: this.options.sessionId?.(),
+          processSessionId: prepared.sessionId,
+          ...output.commandObservation.identity,
+          command: probeText(this.options.redact, command, 32768),
+          cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
+        };
+        const commandRecord = {
+          exitCode: output.exitCode,
+          ...(summary ? {tests} : {}),
+          ...(assertions === undefined ? {} : {assertions}),
+          truncated: output.commandObservation.truncated || Buffer.byteLength(text) > 4096,
+        };
+        observation.probe = verificationProbeSchema.parse({
+          kind: 'command',
+          target,
+          observation: commandRecord,
+          digest: probeDigest([target, commandRecord, text]),
+          excerpt: clipBytes(text, 4096).text,
+        });
+      }
       if (prepared.kind === 'command' && archiveSource?.kind === 'command') {
         capturedEvidence = this.sanitizeCommandCapture(output, prepared.sessionId);
       }
@@ -538,6 +710,7 @@ export class ToolOrchestrator {
       return finish(finalOutput);
     } catch (error) {
       if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+        if (shellWorkspace) verification?.workspace?.record(shellWorkspace);
         audit({target: null, phase: 'completed', outcome: 'error', code: 'CANCELLED'});
         throw new FutrynError('CANCELLED');
       }
@@ -575,6 +748,7 @@ export class ToolOrchestrator {
         });
       return finish({status: 'error', code: 'EXECUTION_FAILED', content: 'The tool failed.'});
     } finally {
+      endObservation?.();
       this.active.delete(call.id);
     }
   }
@@ -946,6 +1120,98 @@ export class ToolOrchestrator {
   }
 
   /** Agent state touches no workspace, process or network: allowed, but audited like any call. */
+  private verificationRestriction(tool: string): boolean {
+    const config = sandboxConfig(this.options);
+    return (
+      config.permissionMode === 'plan' ||
+      config.readOnly ||
+      !!this.options.analysisOnly?.() ||
+      this.options.toolPolicy?.(tool) === 'deny' ||
+      (tool === 'verify_terminal' && this.options.toolPolicy?.('exec_command') === 'deny')
+    );
+  }
+
+  private verificationNetworkDecision(origin: string): PermissionDecision {
+    const network = this.options.networkPolicy?.(origin);
+    const named = this.options.toolPolicy?.('verify_http');
+    const effect =
+      network === 'deny' || named === 'deny'
+        ? 'deny'
+        : network === 'ask' || named === 'ask'
+          ? 'ask'
+          : network === 'allow' || named === 'allow'
+            ? 'allow'
+            : 'ask';
+    return {effect, reason: named === 'ask' ? 'verification-loopback-named-ask' : 'verification-loopback'};
+  }
+
+  private async authorizeVerificationHttp(
+    prepared: Extract<PreparedTool, {kind: 'verification-http'}>,
+    audit: Audit,
+    signal?: AbortSignal,
+  ): Promise<Authorization> {
+    const origin = new URL(prepared.url).origin;
+    const decision = this.verificationNetworkDecision(origin);
+    const authorization = await this.permission(
+      decision,
+      {
+        tool: 'verify_http',
+        capability: 'network.connect',
+        target: origin,
+        reason: decision.reason,
+        scopeKey: prepared.grantKey,
+        review: {target: prepared.review.slice(0, 8192)},
+      },
+      prepared.grantKey,
+      origin,
+      audit,
+      'Loopback verification denied by policy.',
+      'Loopback verification declined.',
+      signal,
+    );
+    return {...authorization, readDecision: decision};
+  }
+
+  private authorizeVerificationKeys(
+    prepared: Extract<PreparedTool, {kind: 'command'}>,
+    audit: Audit,
+    signal?: AbortSignal,
+  ): Promise<Authorization> {
+    const sandbox = prepared.sandbox!;
+    const chars = prepared.probeKeys!.join('');
+    const policy = this.stdinDecision(
+      {chars, tty: true, interrupt: false, launch: sandbox},
+      prepared.file,
+      sandboxConfig(this.options).autoAllowBash,
+    );
+    const denied = this.options.toolPolicy?.('write_stdin') === 'deny';
+    const target = this.commandGrant(prepared);
+    const reason =
+      this.options.toolPolicy?.('write_stdin') === 'ask'
+        ? 'verification-terminal-keys-ask'
+        : policy.reason === 'stdin-sandboxed'
+          ? 'verification-terminal-keys-sandboxed'
+          : 'verification-terminal-keys';
+    return this.permission(
+      denied ? {effect: 'deny', reason} : {...policy, reason},
+      {
+        tool: 'verify_terminal',
+        capability: 'process.execute',
+        target: prepared.command,
+        reason,
+        scopeKey: 'keys:' + target,
+        sandbox: prepared.runtime.label,
+        review: {arguments: this.options.redact(JSON.stringify(prepared.probeKeys)).slice(0, 4096)},
+      },
+      'keys:' + target,
+      prepared.label,
+      audit,
+      'Terminal input denied by policy.',
+      'Terminal input declined.',
+      signal,
+    );
+  }
+
   private async authorizeWeb(
     tool: string,
     url: string,
@@ -1447,6 +1713,9 @@ export class ToolOrchestrator {
       }
     }
     const decision = this.commandDecision(prepared, file);
+    const probeAsk =
+      prepared.toolName === 'verify_terminal' &&
+      [prepared.toolName, 'exec_command'].some(tool => this.options.toolPolicy?.(tool) === 'ask');
     // After exclusions and escape selection, reject an impossible sandboxed launch before asking.
     // Keep policy denials (including plan/read-only) on their existing permission path.
     if (
@@ -1502,7 +1771,7 @@ export class ToolOrchestrator {
         ...(commandSandbox ? {commandSandbox} : {}),
         // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
         scopeKey: grant,
-        reason: decision.reason,
+        reason: probeAsk ? 'verification-terminal-command' : decision.reason,
         ...(prepared.escalation ? {unsandboxed: true} : {}),
         ...(prepared.excluded ? {excluded: true} : {}),
         ...(prepared.classification?.dangerous ? {dangerous: true} : {}),

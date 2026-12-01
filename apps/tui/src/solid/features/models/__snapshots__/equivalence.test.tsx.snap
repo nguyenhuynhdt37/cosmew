@@ -258,7 +258,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
    Editor mode              normal
-   Verify before finishing  Off · Finish as usual.
+   Verify before finishing  Off · Finish without an extra verification step.
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model
@@ -420,7 +420,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode              normal
-   Verify before finishing  Off · Finish as usual.
+   Verify before finishing  Off · Finish without an extra verification step.
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model

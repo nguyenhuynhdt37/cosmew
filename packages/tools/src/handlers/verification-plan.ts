@@ -5,17 +5,17 @@ export const verificationPlanDescriptor: ToolDescriptor = {
   name: 'verification_plan',
   capability: 'agent.state',
   description:
-    'Propose an observable criterion for an existing user requirement. Proposals never change user requirements or certify completion.',
+    'Propose a check for an active requirement. Candidates cannot change requirements or certify completion.',
   inputSchema: {
     type: 'object',
     properties: {
-      sourceId: {type: 'string', description: 'Existing requirement ID from the host, such as user:1'},
-      text: {type: 'string', description: 'The proposed observable criterion'},
-      command: {type: 'string', description: 'Optional simple test or check command'},
+      sourceId: {type: 'string', description: 'Host requirement ID'},
+      text: {type: 'string', description: 'Observable criterion'},
+      command: {type: 'string', description: 'Simple test or check command'},
       oracles: {
         type: 'array',
         items: {type: 'string'},
-        description: 'Workspace-relative test, runner or fixture paths the check depends on',
+        description: 'Workspace-relative test, runner and fixture paths',
       },
     },
     required: ['sourceId', 'text'],
