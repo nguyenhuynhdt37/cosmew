@@ -442,6 +442,7 @@ export function ComposerView(props: ComposerViewProps) {
             interruptKey={interruptKey()}
             model={props.controller.status.selection?.modelId}
             effort={effort()}
+            fastMode={props.controller.status.fastMode}
             costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
             showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
             agents={props.controller.agents}

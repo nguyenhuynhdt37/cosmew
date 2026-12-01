@@ -23,6 +23,7 @@ export type CommandHandler =
   | 'overlay'
   | 'redo'
   | 'effort'
+  | 'fast'
   | 'sandbox'
   | 'permissions'
   | 'backend'
@@ -123,7 +124,6 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/design-sync', [], 'optional'),
   unavailableClaudeCommand('/desktop', ['/app']),
   unavailableClaudeCommand('/dataviz', [], 'optional'),
-  unavailableClaudeCommand('/fast', [], 'optional'),
   unavailableClaudeCommand('/feedback', [], 'optional'),
   unavailableClaudeCommand('/fewer-permission-prompts'),
   unavailableClaudeCommand('/focus', [], 'optional'),
@@ -214,6 +214,15 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: [],
     title: 'Reasoning Effort',
     description: 'Set an effort advertised by the active provider/model',
+    category: 'Providers & Models',
+    arguments: 'optional',
+  },
+  {
+    command: '/fast',
+    handler: 'fast',
+    aliases: [],
+    title: 'Fast Mode',
+    description: 'Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)',
     category: 'Providers & Models',
     arguments: 'optional',
   },

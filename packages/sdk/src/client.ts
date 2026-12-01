@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {
   FutrynError,
   ProviderBillingError,
+  supportsFastMode,
   appearanceSchema,
   defaultAppearance,
   partialAppearanceSchema,
@@ -492,6 +493,7 @@ export interface FutrynBackendPorts {
     reasoningEffort?: string,
     queuedInputId?: string,
     attachments?: Attachment[],
+    fastMode?: boolean,
   ): AsyncIterable<ModelEvent>;
   /** Compact the idle conversation `sessionId` with its current model (ADR 0054). Absent when unsupported. */
   compactSession?(
@@ -611,6 +613,7 @@ export class FutrynClient {
   private currentSession: {id: string; selection: Selection; messages: Message[]; title?: string} | null = null;
   private sessionSelection: Selection | null = null;
   private readonly sessionEfforts = new Map<string, string>();
+  private readonly sessionFastMode = new Map<string, boolean>();
   private readonly transientSessionModes = new Map<string, AgentMode>();
   private currentMode: AgentMode = 'chat';
   /** Session permission mode (ADR 0027/0061); never persisted, every session starts in the configured mode. */
@@ -1276,6 +1279,7 @@ export class FutrynClient {
     if (!this.currentSession) {
       const session = this.ports.startSession();
       this.rememberSessionMode(session.id, this.currentMode);
+      this.adoptPendingFastMode(session);
       this.currentSession = session;
     }
     const session = this.currentSession;
@@ -2081,6 +2085,7 @@ export class FutrynClient {
     }
     const usage = (this.statusUsage ??= this.usage());
     const executionBackend = activeProvider ? executionBackendFor({toolsEnabled: this.toolsAllowed}) : null;
+    const activeModelId = activeModel?.id ?? selection?.modelId ?? null;
     const workspaceReadStatus = !this.toolsAllowed
       ? 'disabled'
       : !activeModel || executionBackend?.kind !== 'hannes' || activeModel.capabilities.tools === 'unsupported'
@@ -2120,6 +2125,8 @@ export class FutrynClient {
       lastUsage: usage.last?.usage ?? this.lastUsage,
       usage,
       reasoningEffort: activeAccount && activeModel ? this.effort(activeAccount.id, activeModel) : null,
+      fastMode: this.fastModeFor(this.currentSession?.id, activeProvider, activeModelId),
+      fastModeSupported: supportsFastMode(activeProvider, activeModelId),
       phase: this.latestEvent.kind,
       pendingPermissions: this.listPendingPermissions().length,
       terminalRuntime: this.effectiveTerminalRuntime(),
@@ -2229,6 +2236,7 @@ export class FutrynClient {
     const result = await this.ports.quickConnectProvider(input, signal);
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     this.clearSessionAuthorization();
+    this.sessionFastMode.clear();
     this.currentSession = null;
     this.sessionSelection = null;
     this.lastUsage = null;
@@ -2312,6 +2320,7 @@ export class FutrynClient {
         this.recordRecentModel(selected);
       }
       this.clearSessionAuthorization();
+      this.sessionFastMode.clear();
       this.currentSession = null;
       this.sessionSelection = null;
       this.lastUsage = null;
@@ -2324,6 +2333,7 @@ export class FutrynClient {
       if (account && this.sessionSelection?.accountId === account.id) this.sessionSelection = null;
       if (account && this.currentSession?.selection.accountId === account.id) {
         this.clearSessionAuthorization();
+        this.sessionFastMode.delete(this.currentSession.id);
         this.currentSession = null;
         this.lastUsage = null;
       }
@@ -2417,6 +2427,7 @@ export class FutrynClient {
     if (this.sending) throw new FutrynError('POLICY');
     const account = this.ports.useAccount(idOrAlias);
     this.clearSessionAuthorization();
+    this.sessionFastMode.clear();
     this.currentSession = null;
     this.sessionSelection = null;
     this.lastUsage = null;
@@ -2432,6 +2443,7 @@ export class FutrynClient {
 
   async logoutAccount(idOrAlias: string, remove = true): Promise<void> {
     const target = this.ports.getAccount(idOrAlias);
+    if (this.status().activeAccount?.id === target.id) this.sessionFastMode.clear();
     if (this.sessionSelection?.accountId === target.id) this.sessionSelection = null;
     if (this.currentSession?.selection.accountId === target.id) {
       this.clearSessionAuthorization();
@@ -2565,6 +2577,13 @@ export class FutrynClient {
       this.clearSessionView();
       return selection;
     }
+    const previousAccountId =
+      previousSelection?.accountId ??
+      this.sessionSelection?.accountId ??
+      this.status(options?.projectScoped).activeAccount?.id;
+    const provider = state.providers.find(p => p.id === account.providerId);
+    const resetFastMode = previousAccountId !== account.id || !supportsFastMode(provider, model.id);
+    const fastModeKey = this.currentSession?.id ?? 'pending';
     if (options?.scope === 'session') {
       const selection = {accountId: account.id, modelId: model.id};
       if (this.currentSession && changed) {
@@ -2584,6 +2603,7 @@ export class FutrynClient {
           throw new FutrynError('UNSUPPORTED');
         }
       }
+      if (resetFastMode) this.sessionFastMode.delete(fastModeKey);
       this.sessionSelection = this.currentSession ? null : selection;
       this.notifyStateChange();
       return {...selection};
@@ -2604,6 +2624,7 @@ export class FutrynClient {
         }
         throw error;
       }
+      if (resetFastMode) this.sessionFastMode.delete(fastModeKey);
       this.sessionSelection = null;
       this.clearSessionAuthorization();
       this.currentSession = {...updated, title};
@@ -2614,6 +2635,7 @@ export class FutrynClient {
     }
     this.sessionSelection = null;
     const selection = this.ports.selectModel(account, model, options?.projectScoped ? this.ports.workspace : undefined);
+    if (resetFastMode) this.sessionFastMode.delete(fastModeKey);
     // Fallback for minimal embeddings without in-place session selection updates.
     if (
       previousSelection &&
@@ -2665,6 +2687,7 @@ export class FutrynClient {
       );
       this.sessionEfforts.delete(pendingKey);
     }
+    if (!this.currentSession) this.adoptPendingFastMode(session);
     this.currentSession = session;
     this.sessionSelection = null;
     this.lastUsage = null;
@@ -2686,6 +2709,7 @@ export class FutrynClient {
     const session = this.ports.resumeSession(id);
     if (this.currentSession) this.claimedNextTurn.delete(this.currentSession.id);
     this.clearSessionAuthorization();
+    this.sessionFastMode.delete('pending');
     this.currentSession = {...session, title: stored?.title};
     this.sessionSelection = null;
     this.currentMode = mode;
@@ -2713,6 +2737,7 @@ export class FutrynClient {
     const fork = this.ports.forkSession(id, source.selection);
     this.rememberSessionMode(fork.id, mode);
     this.clearSessionAuthorization();
+    this.sessionFastMode.delete('pending');
     this.currentSession = fork;
     this.currentMode = mode;
     this.lastUsage = null;
@@ -2725,6 +2750,7 @@ export class FutrynClient {
     const deleted = this.ports.deleteSession(id);
     if (!deleted) return false;
     this.claimedNextTurn.delete(id);
+    this.sessionFastMode.delete(id);
     this.transientSessionModes.delete(id);
     if (this.currentSession?.id === id) {
       this.clearSessionAuthorization();
@@ -2748,6 +2774,7 @@ export class FutrynClient {
     this.currentSession = null;
     this.sessionSelection = null;
     this.sessionEfforts.clear();
+    this.sessionFastMode.clear();
     this.lastUsage = null;
     this.notifyStateChange();
   }
@@ -2901,6 +2928,7 @@ export class FutrynClient {
         this.sessionSelection ?? undefined,
       );
       this.rememberSessionMode(session.id, this.currentMode);
+      this.adoptPendingFastMode(session);
       this.currentSession = session;
       this.sessionSelection = null;
       const pendingKey = `pending:${session.selection.accountId}:${session.selection.modelId}`;
@@ -2957,15 +2985,17 @@ export class FutrynClient {
           );
         });
       }
+      const {reasoningEffort, fastMode} = this.status();
       for await (const event of this.ports.sendTurn(
         session.id,
         trimmed,
         turnSignal,
         options?.maxOutputTokens,
         options?.maxEstimatedCostUSD,
-        this.status().reasoningEffort ?? undefined,
+        reasoningEffort ?? undefined,
         queuedInputId,
         images.length ? images : undefined,
+        fastMode || undefined,
       )) {
         switch (event.type) {
           case 'started':
@@ -3577,6 +3607,31 @@ export class FutrynClient {
     const stored = this.ports.settings.read().reasoningPreferences?.[accountId + ':' + model.id];
     return stored && model.reasoningEfforts?.includes(stored) ? stored : (model.defaultReasoningEffort ?? null);
   }
+
+  private fastModeFor(sessionId: string | undefined, provider: Provider | null, modelId: string | null): boolean {
+    return supportsFastMode(provider, modelId) && (this.sessionFastMode.get(sessionId ?? 'pending') ?? false);
+  }
+
+  private adoptPendingFastMode(session: {id: string; selection: Selection}): void {
+    const enabled = this.sessionFastMode.get('pending');
+    if (enabled === undefined) return;
+    const {activeAccount, activeProvider} = this.status();
+    if (
+      activeAccount?.id === session.selection.accountId &&
+      supportsFastMode(activeProvider, session.selection.modelId)
+    )
+      this.sessionFastMode.set(session.id, enabled);
+    this.sessionFastMode.delete('pending');
+  }
+
+  setFastMode(enabled: boolean): void {
+    if (this.sending) throw new FutrynError('POLICY');
+    if (typeof enabled !== 'boolean') throw new FutrynError('INVALID_INPUT');
+    if (enabled && !this.status().fastModeSupported) throw new FutrynError('UNSUPPORTED');
+    this.sessionFastMode.set(this.currentSession?.id ?? 'pending', enabled);
+    this.notifyStateChange();
+  }
+
   setReasoningEffort(value: string, options?: {scope: 'session'}): void {
     if (options?.scope !== undefined && options.scope !== 'session') throw new FutrynError('INVALID_INPUT');
     if (this.sending) throw new FutrynError('POLICY');
@@ -3660,6 +3715,7 @@ export class FutrynClient {
         catalog.models.find(m => m.id === target.defaultModel) ??
         (!source ? catalog.models.find(m => isCodingModel(m)) : undefined));
     if (!model) throw new FutrynError('NOT_FOUND');
+    const provider = this.ports.settings.read().providers.find(p => p.id === target.providerId);
     const selection = {accountId: target.id, modelId: model.id};
     if (continueHistory && source && this.ports.setSessionSelection) {
       const updated = this.ports.setSessionSelection(source.id, selection);
@@ -3675,6 +3731,8 @@ export class FutrynClient {
       }
       this.sessionSelection = null;
       this.clearSessionAuthorization();
+      if (initialActiveId !== target.id) this.sessionFastMode.clear();
+      else if (!supportsFastMode(provider, model.id)) this.sessionFastMode.delete(source.id);
       this.currentSession = {...updated, title: source.title};
       this.lastUsage = null;
       this.recordRecentModel(selection);
@@ -3698,6 +3756,8 @@ export class FutrynClient {
     }
     this.sessionSelection = null;
     this.clearSessionAuthorization();
+    if (initialActiveId !== target.id) this.sessionFastMode.clear();
+    else this.sessionFastMode.delete('pending');
     this.currentSession = fork;
     this.lastUsage = null;
     this.recordRecentModel(selection);

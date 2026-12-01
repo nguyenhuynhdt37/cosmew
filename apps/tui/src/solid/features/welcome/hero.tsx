@@ -65,10 +65,18 @@ function HeroField(props: {
   color?: string;
   bold?: boolean;
   suffix?: {label: string; color?: string};
+  trailingSuffix?: {label: string; color?: string};
 }) {
   const ui = useUiTheme();
   const valueWidth = () => props.width - labelWidth;
-  const suffix = () => (props.suffix ? fitCellWidth(` · ${props.suffix.label}`, Math.ceil(valueWidth() / 2)) : '');
+  const trailingSuffix = () =>
+    props.trailingSuffix ? fitCellWidth(` · ${props.trailingSuffix.label}`, Math.floor(valueWidth() / 2)) : '';
+  const suffix = () => {
+    if (!props.suffix) return '';
+    const half = Math.ceil(valueWidth() / 2);
+    const width = props.trailingSuffix ? Math.min(half, valueWidth() - Bun.stringWidth(trailingSuffix()) - 1) : half;
+    return fitCellWidth(` · ${props.suffix.label}`, width);
+  };
   return (
     <Box height={1} width={props.width} flexShrink={0}>
       <Text width={labelWidth} color={ui.color('dim')}>
@@ -76,9 +84,10 @@ function HeroField(props: {
       </Text>
       <Text width={valueWidth()} wrap="truncate-end">
         <Text bold={props.bold} color={props.color}>
-          {fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()))}
+          {fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()) - Bun.stringWidth(trailingSuffix()))}
         </Text>
         <Text color={props.suffix?.color}>{suffix()}</Text>
+        <Show when={props.trailingSuffix}>{trailing => <Text color={trailing().color}>{trailingSuffix()}</Text>}</Show>
       </Text>
     </Box>
   );
@@ -164,6 +173,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
         suffix={
           props.status.reasoningEffort ? {label: props.status.reasoningEffort, color: ui.color('thinking')} : undefined
         }
+        trailingSuffix={props.status.fastMode ? {label: '⚡ fast', color: ui.color('warning')} : undefined}
       />
       <Show when={full()}>
         <HeroField

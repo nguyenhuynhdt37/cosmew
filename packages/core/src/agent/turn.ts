@@ -1073,6 +1073,7 @@ export class TurnRun {
               maxOutputTokens: this.maxOutputTokens,
               maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
               reasoningEffort: this.request.reasoningEffort,
+              ...(this.request.fastMode ? {fastMode: true} : {}),
               tools: prepared.tools,
               ...(prepared.instructions ? {instructions: prepared.instructions} : {}),
               cacheKey: host.id,

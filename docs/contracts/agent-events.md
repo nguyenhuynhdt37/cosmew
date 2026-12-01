@@ -1,6 +1,11 @@
 # Agent events và commands
 
-Current shared contract **1.84** adds user-scoped learned lessons. SDK calls `lessons()`,
+Shared contract **1.85** adds optional `ModelRequest.fastMode`, SDK status fields
+`fastMode` and `fastModeSupported`, and the session setter `setFastMode(enabled)`.
+Headless JSONL advertises 1.85 with the existing event payloads.
+[ADR 0148](../adr/0148-session-fast-mode.md)
+
+Shared contract **1.84** adds user-scoped learned lessons. SDK calls `lessons()`,
 `disableLesson(id)`, `deleteLesson(id)` and `resetLesson(id)` expose host-owned lesson state.
 `lesson.learned {id, kind, level, message}` reports transitions to `reminder` or `check`. The stream
 can discard a premature response with `responseDiscarded {reason: 'lesson'}` and append a host

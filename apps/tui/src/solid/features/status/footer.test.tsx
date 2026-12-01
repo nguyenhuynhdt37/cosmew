@@ -90,6 +90,43 @@ for (const [width, rows] of [
   });
 }
 
+test('Fast Mode adds a footer badge only when enabled and there is room', async () => {
+  const base: ComposerFooterProps = {
+    mode: 'default',
+    width: 80,
+    model: 'gpt-5.4',
+    effort: 'high',
+    context: {usedTokens: 42000, modelLimitTokens: 500000},
+    showHelp: true,
+  };
+  const [props, setProps] = createSignal(base);
+  const view = await renderSolid(() => <ComposerFooter {...props()} />, {width: base.width});
+  const change = async (next: ComposerFooterProps) => {
+    setProps(next);
+    await view.flush();
+    return view.frame();
+  };
+  try {
+    const original = view.frame();
+    const enabled = await change({...base, fastMode: true});
+    expect(enabled).toContain('◐ high · ⚡ fast');
+    expect(enabled.split('\n')).toHaveLength(1);
+    expect(Bun.stringWidth(enabled)).toBeLessThanOrEqual(base.width);
+    expect(await change({...base, fastMode: false})).toBe(original);
+
+    for (const narrow of [
+      {...base, width: 48},
+      {...base, width: 40, busy: true},
+    ]) {
+      const withoutBadge = await change(narrow);
+      expect(withoutBadge).toContain(narrow.busy ? 'Esc to interrupt' : '? help');
+      expect(await change({...narrow, fastMode: true})).toBe(withoutBadge);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('compatibility status export adds no rows', async () => {
   const client = createClientFixture().client;
   const view = await renderSolid(() => (

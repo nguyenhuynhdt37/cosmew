@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, setSystemTime, test} from 'bun:test';
-import {child, dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+import {createSignal} from 'solid-js';
+import {child, dialogFixture, provider, selection} from '../../../core/features/picker/test-fixture';
 import {buildKeymap} from '../../../core/hooks/keymap/keymap';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {createClientFixture, type ClientFixture} from '../../../solid/testing';
@@ -360,12 +361,48 @@ test('Ctrl+G, Ctrl+X Ctrl+E and Ctrl+Z call the host bridges; unsupported clipbo
     await key(view, '\x16');
     expect(view.frame()).toContain('Not implemented: image clipboard');
     await key(view, '\x1bo');
-    expect(view.frame()).toContain('Not implemented: fast mode');
+    expect(view.frame()).toContain('Fast mode is not supported for the active model.');
     await key(view, '\x1bt');
     expect(view.frame()).toContain('Active model does not advertise reasoning effort');
     await key(view, '\x02');
     expect(controller.notice).toContain('No foreground task can be moved to background.');
     expect(controller.content).toBe('draft');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Alt+O toggles Fast Mode and its footer badge, and rejects changes during a turn', async () => {
+  const fixture = dialogFixture({resolveSelection: () => ({...selection, modelId: 'gpt-5.4'})});
+  fixture.settings.providers = [{...provider, id: 'openai'}];
+  fixture.settings.accounts[0] = {...fixture.settings.accounts[0]!, providerId: 'openai'};
+  const [busy, setBusy] = createSignal(false);
+  const view = await mount(
+    {
+      width: 100,
+      get busy() {
+        return busy();
+      },
+    },
+    {fixture},
+  );
+  try {
+    expect(view.frame()).not.toContain('⚡ fast');
+    await key(view, '\x1bo');
+    expect(view.frame()).toContain('Fast mode on (⚡ ~2× speed & usage)');
+    expect(view.frame()).toContain('gpt-5.4 · ⚡ fast');
+    expect(fixture.client.status().fastMode).toBe(true);
+
+    setBusy(true);
+    await key(view, '\x1bo');
+    expect(view.frame()).toContain('Wait for the active turn before toggling fast mode.');
+    expect(fixture.client.status().fastMode).toBe(true);
+
+    setBusy(false);
+    await key(view, '\x1bo');
+    expect(view.frame()).toContain('Fast mode off');
+    expect(view.frame()).not.toContain('⚡ fast');
+    expect(fixture.client.status().fastMode).toBe(false);
   } finally {
     await view.unmount();
   }

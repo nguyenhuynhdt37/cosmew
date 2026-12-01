@@ -171,6 +171,29 @@ for (const [columns, rows, layout, hasRecent] of [
   });
 }
 
+test('Fast Mode shares the Model row with effort and preserves the hero dimensions', async () => {
+  for (const [width, rows] of [
+    [82, 20],
+    [58, 13],
+  ] as const) {
+    const original = await renderHero(width, rows);
+    const disabled = await renderHero(width, rows, {status: {...status, fastMode: false}});
+    expect(disabled).toBe(original);
+    expect(disabled).not.toContain('⚡ fast');
+
+    const enabled = await renderHero(width, rows, {status: {...status, fastMode: true}});
+    const lines = enabled.trimEnd().split('\n');
+    const originalLines = original.trimEnd().split('\n');
+    const modelRow = originalLines.findIndex(line => line.includes('Model '));
+    expect(modelRow).toBeGreaterThanOrEqual(0);
+    expect(lines[modelRow]).toMatch(/Model .* · high · ⚡ fast/);
+    expect(lines.filter((_, index) => index !== modelRow)).toEqual(
+      originalLines.filter((_, index) => index !== modelRow),
+    );
+    expect(Bun.stringWidth(lines[modelRow]!)).toBe(Bun.stringWidth(originalLines[modelRow]!));
+  }
+});
+
 test('both hero cards direct the user to sign in or select a model', async () => {
   for (const [width, rows] of [
     [100, 20],

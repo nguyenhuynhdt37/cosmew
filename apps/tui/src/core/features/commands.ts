@@ -114,7 +114,7 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
   }
   const {definition: def, args} = parsed;
   if (!def) return;
-  if (host.busy() && (!def.duringRequest || (args && !def.argumentsDuringRequest))) {
+  if (def.handler !== 'fast' && host.busy() && (!def.duringRequest || (args && !def.argumentsDuringRequest))) {
     host.notice('Cancel the active response with Esc before changing accounts, model, mode or session.');
     return;
   }
@@ -301,6 +301,39 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           else host.notice(`Switched model to ${next.modelId}.`);
         }
         break;
+      case 'fast': {
+        const argument = args.trim().toLowerCase();
+        if (argument && argument !== 'on' && argument !== 'off' && argument !== 'status') {
+          host.notice('Usage: /fast [on|off|status]');
+          break;
+        }
+
+        const current = client.status();
+        const model = current.selection?.modelId ?? 'the active model';
+        const supportedOn = '(supported on OpenAI, ChatGPT, and Anthropic models).';
+        if (argument === 'status') {
+          host.notice(
+            !current.fastModeSupported
+              ? `Fast mode: unavailable for ${model} ${supportedOn}`
+              : current.fastMode
+                ? 'Fast mode: on (⚡ ~2× speed & usage · session only).'
+                : 'Fast mode: off.',
+          );
+          break;
+        }
+        if (host.busy()) {
+          host.notice('Cannot change fast mode while a turn is running.');
+          break;
+        }
+        const next = argument === '' ? !current.fastMode : argument === 'on';
+        if (next && !current.fastModeSupported) {
+          host.notice(`Fast mode is not supported for ${model} ${supportedOn}`);
+          break;
+        }
+        await callClient(client, 'setFastMode', next);
+        host.notice(next ? 'Fast mode on (⚡ ~2× speed & usage · session only).' : 'Fast mode off.');
+        break;
+      }
       case 'effort':
         if (!args) host.open('effort');
         else if (args === 'status')

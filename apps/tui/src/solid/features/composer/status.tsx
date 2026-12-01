@@ -38,6 +38,7 @@ export interface ComposerFooterProps {
   interruptKey?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   costUSD?: number | null;
   showHelp?: boolean;
   agents?: number;
@@ -55,6 +56,7 @@ const statusOrder = [
   'mode',
   'model',
   'effort',
+  'fast',
   'usage',
   'interrupt',
   'shell',
@@ -80,6 +82,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
   const effort = createMemo(() => props.effort);
+  const fastMode = createMemo(() => !!props.fastMode);
   const usage = createMemo(() => compactUsage(props.context, props.costUSD));
   const contextOnly = createMemo(() => compactUsage(props.context, null));
   const tokensOnly = createMemo(() =>
@@ -139,6 +142,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
 
     const effortLabel = effort();
     if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
+    if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
     if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
     if (props.width >= 80 && modeInfo().hint)
       add('cycleMode', [

@@ -24,6 +24,10 @@ and `resetLesson`. The existing turn stream carries `lesson.learned`, `responseD
 `lesson`, and the host verification delta. Undo and user shell outcomes can include `learnedLesson`.
 [ADR 0146](../adr/0146-lessons-from-mistakes.md)
 
+SDK contract 1.85 adds `fastMode` and `fastModeSupported` to status and the remote snapshot.
+The `setFastMode(enabled)` RPC changes Fast Mode for the current idle session. The setting lives
+in memory for that session. [ADR 0148](../adr/0148-session-fast-mode.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 3` (`packages/sdk/src/remote/protocol.ts`).

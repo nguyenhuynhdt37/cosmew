@@ -2,9 +2,8 @@ import {SLASH_COMMANDS} from '@cosmew/sdk';
 import {keymapStore} from '../../hooks/keymap/store';
 import {shortcutColumns} from '../../hooks/keymap/help';
 /**
- * Shortcut table of `/help` and of the `?` footer (spec 2/7), column-major as drawn. It is generated from the central
- * keymap (user remaps included) and lists only keys that work in this shell: image paste, fast mode and the
- * extended-thinking toggle have no backend, so they are left out.
+ * Shortcut table of `/help` and of the `?` footer (spec 2/7), column-major as drawn.
+ * The table uses the central keymap, including user remaps, for its selected shortcuts.
  */
 export function helpShortcutColumns(
   efforts = true,

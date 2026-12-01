@@ -1450,6 +1450,10 @@ export class RemoteCosmewClient implements CosmewClient {
   setReasoningEffort(_value: string, _options?: {scope: 'session'}): void {
     this.unsupported('setReasoningEffort');
   }
+
+  setFastMode(_enabled: boolean): void {
+    this.unsupported('setFastMode');
+  }
   updateUserPreferences(_patch: Partial<UserPreferences>): UserPreferences {
     this.unsupported('updateUserPreferences');
   }

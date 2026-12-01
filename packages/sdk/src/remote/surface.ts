@@ -281,6 +281,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   addManualModel: unsupported('addManualModel', 'Adds a manual model ID on backend'),
   selectModel: unsupported('selectModel', 'Persists model selection on backend'),
   setReasoningEffort: unsupported('setReasoningEffort', 'Updates session or persisted reasoning effort on backend'),
+  setFastMode: unsupported('setFastMode', 'Updates session Fast Mode on backend'),
   switchAccount: rpc('Switches account/model cleanly on backend', true),
 
   // --- Sessions, turns, steering, queue, compaction & telemetry ---

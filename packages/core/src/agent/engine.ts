@@ -245,6 +245,7 @@ export class Conversation {
     reasoningEffort?: string,
     queuedInputId?: string,
     attachments?: Attachment[],
+    fastMode?: boolean,
   ): AsyncIterable<ModelEvent> {
     if (this.running) throw new FutrynError('POLICY');
     let user: Message;
@@ -259,6 +260,7 @@ export class Conversation {
       maxOutputTokens,
       maxEstimatedCostUSD,
       reasoningEffort,
+      fastMode,
       queuedInputId,
     });
     this.running = true;

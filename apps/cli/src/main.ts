@@ -581,14 +581,19 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
   }
   let conversation: ReturnType<Application['conversation']> | undefined;
   let conversationAccountId: string | undefined;
+  let fastMode = false;
   const telemetryClient = () => {
     const client = app.createFutrynClient(resolve('.'));
     if (conversation) client.resumeSession(conversation.id);
     return client;
   };
-  const resetConversation = (resumeTarget?: string) => {
+  const clearConversation = () => {
     conversation = undefined;
     conversationAccountId = undefined;
+    fastMode = false;
+  };
+  const resetConversation = (resumeTarget?: string) => {
+    clearConversation();
     if (resumeTarget) {
       if (requestedAccount || requestedModel) {
         const nextSelection = app.router.resolve(project);
@@ -626,12 +631,16 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     let responseStart = 0;
     let final: unknown;
     const streamRedactor = app.redactor.stream();
+    const {reasoningEffort, fastModeSupported} = telemetryClient().status();
     for await (const event of conversation.send(
       message,
       signal,
       maxOutput,
       estimatedBudget,
-      telemetryClient().status().reasoningEffort ?? undefined,
+      reasoningEffort ?? undefined,
+      undefined,
+      undefined,
+      fastMode && fastModeSupported ? true : undefined,
     )) {
       if (event.type === 'started') responseStart = text.length;
       if (event.type === 'textDelta') {
@@ -669,7 +678,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     await send(message.trim());
     return;
   }
-  output(app, 'Cosmew · /login /logout /model /theme /status /clear /exit. Ctrl-C cancels and exits.');
+  output(app, 'Cosmew · /login /logout /model /fast /theme /status /clear /exit. Ctrl-C cancels and exits.');
   if (!conversation) output(app, 'Chưa đăng nhập hoặc chưa chọn model. Gõ /login để bắt đầu.');
   const input = new ChatInput(signal);
   try {
@@ -711,13 +720,23 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
             effort: client.status().reasoningEffort,
             available: client.status().activeModel?.reasoningEfforts ?? [],
           });
+        } else if (parsedCommand?.definition?.handler === 'fast') {
+          const args = parsedCommand.args.toLowerCase();
+          const {fastModeSupported: supported} = telemetryClient().status();
+          if (args !== 'status') {
+            if (args && args !== 'on' && args !== 'off') throw new FutrynError('INVALID_INPUT');
+            const enabled: boolean = args ? args === 'on' : !fastMode;
+            if (enabled && !supported) throw new FutrynError('UNSUPPORTED');
+            fastMode = enabled;
+          }
+          output(app, {fastMode: fastMode && supported, supported});
         } else if (text.startsWith('/resume ')) {
           conversation = app.resumeConversation(parsedCommand!.args);
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
+          fastMode = false;
           output(app, 'Session resumed.');
         } else if (text === '/login' || text.startsWith('/login ') || text === '/connect') {
-          conversation = undefined;
-          conversationAccountId = undefined;
+          clearConversation();
           await loginWizard(
             app,
             input,
@@ -743,8 +762,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
               continue;
             }
             if (account.id === conversationAccountId || account.id === app.settings.read().activeAccountId) {
-              conversation = undefined;
-              conversationAccountId = undefined;
+              clearConversation();
             }
             await app.accounts.logout(account.id, true);
             output(app, `Đã đăng xuất ${account.alias} trên máy này. Gõ /login để đăng nhập lại.`);
@@ -773,8 +791,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
               ? await input.ask('Account ID/alias (empty to keep current)')
               : '';
           if (selected) {
-            conversation = undefined;
-            conversationAccountId = undefined;
+            clearConversation();
             app.accounts.use(selected);
             if (options.project)
               app.settings.update(s => {
@@ -811,8 +828,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
         } else if (text.startsWith('/connect ')) {
           const [, provider, alias, env, model] = text.split(/\s+/);
           if (!provider || !alias || !env) fail();
-          conversation = undefined;
-          conversationAccountId = undefined;
+          clearConversation();
           const added = await login(app, {provider, alias, env, model}, signal);
           app.accounts.use(added.id);
           output(app, 'Account connected. Use /models then /model <model-id> to start a fresh conversation.');

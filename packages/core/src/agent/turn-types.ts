@@ -147,4 +147,5 @@ export interface TurnRequest {
   maxOutputTokens?: number;
   maxEstimatedCostUSD?: number;
   reasoningEffort?: string;
+  fastMode?: boolean;
 }

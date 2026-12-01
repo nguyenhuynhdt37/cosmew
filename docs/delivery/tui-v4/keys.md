@@ -20,7 +20,7 @@ có backend thì phải hiện `Not implemented` (không nuốt phím, không gi
 | Ctrl+J, `\`+Enter, Option+Enter, Shift+Enter | `chat:newline` | Xuống dòng, không gửi | có `\`, Shift+Enter; thêm Ctrl+J, Alt+Enter |
 | Shift+Tab | `chat:cycleMode` | manual → accept edits → plan → (bypass / auto nếu được phép) | có |
 | Option+P / Alt+P | `chat:modelPicker` | Mở chọn model, giữ nháp | có |
-| Option+O / Alt+O | `chat:fastMode` | Bật/tắt fast mode | Not implemented nếu không có |
+| Option+O / Alt+O | `chat:fastMode` | Bật/tắt Fast Mode cho phiên hiện tại trên model OpenAI, ChatGPT và Anthropic có hỗ trợ | Báo khi model hoặc provider không hỗ trợ |
 | Option+T / Alt+T | `chat:thinkingToggle` | Bật/tắt extended thinking | Not implemented nếu không có |
 | Shift+↑/↓ | — | Đổi mức effort (khung `02-shortcuts`) | có |
 | Ctrl+L | `chat:clearInput` | Vẽ lại toàn màn hình, giữ ô nhập và hội thoại | thêm |

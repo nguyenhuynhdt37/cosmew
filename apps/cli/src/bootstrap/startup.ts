@@ -2792,6 +2792,7 @@ export function startup(
         reasoningEffort,
         queuedInputId,
         attachments,
+        fastMode,
       ) {
         if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
         discoveryReady = true;
@@ -2826,6 +2827,7 @@ export function startup(
             reasoningEffort,
             queuedInputId,
             attachments,
+            fastMode,
           )) {
             if (event.type === 'completed') {
               try {
