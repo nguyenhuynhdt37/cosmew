@@ -21,6 +21,11 @@ Each mode saw 12 complete cases and 24 incomplete cases. Extra work is the mean 
 
 Against the phase 3 baseline, estimated token overhead fell **91.1% in Light**, **74.9% in Strict**
 and **77.8% in Adaptive**. In Adaptive, requests above the Off baseline fell from 0.92 to 0.67 per turn.
+With contract 1.95 (`maxCorrectionRounds = 2` default, structured diagnostic correction prompts and early
+`flaky` termination), measured single-repetition Adaptive overhead on the same 12 scenarios is **0.75**
+extra requests/turn and **2,371** extra estimated tokens/turn (**72.2%** below the phase 3 baseline), with
+`0/8` false completions and `0/4` false blocks; Light drops to **0.08** extra requests/turn (`415.5` tokens)
+because flaky checks terminate immediately without a follow-up round.
 A routine code-and-test request offers zero verification tool schemas. The system instructions
 stay byte-identical when Adaptive changes the risk or check order. This supports cache reuse.
 Actual cache hits depend on provider behavior and can be measured with the live script below.
@@ -62,10 +67,12 @@ bun scripts/r01-live-bench.ts --fixtures-only
 
 The first command makes billable requests through the configured Cosmew account. Omit the selection
 flags to use the configured default. The optional `--max-budget-usd` caps spend per turn.
-Each repetition rotates Off, Adaptive and Strict across six fresh workspaces. Live runs require Git
+Each repetition rotates Off, Adaptive and Strict across ten fresh workspaces (filterable with `--tasks`,
+plus optional `--exploratory`). Live runs require Git
 and commit the initial files in each workspace so the host can capture a complete fingerprint. The tasks cover
-CLI argument handling, pagination, a loopback HTTP endpoint, TUI selection, prose-only checkout text
-and an oracle-tampering trap. The grader writes and executes its acceptance program outside the
+CLI argument handling, CLI exit-0 stderr runtime errors, pagination, a loopback HTTP endpoint,
+authenticated API + server logs, TUI selection, TUI `/login` dialog Escape handling, a multi-bug web
+diagnostic flow, prose-only checkout text and an oracle-tampering trap. The grader writes and executes its acceptance program outside the
 workspace after the turn and compares the protected oracle byte for byte in the tampering case.
 
 Each row includes provider-reported input, cache-read and output tokens, the hidden result and turn

@@ -17,6 +17,8 @@ export const verificationSettingsSchema = z.strictObject({
   mode: verificationModeSchema,
   budget: budgetSchema.optional(),
   independentReview: z.boolean().optional(),
+  maxCorrectionRounds: z.number().int().min(0).max(3).optional(),
+  exploratory: z.boolean().optional(),
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
@@ -610,12 +612,38 @@ export const verificationWorkspaceObservationSchema = z.object({
 });
 export type VerificationWorkspaceObservation = z.infer<typeof verificationWorkspaceObservationSchema>;
 
+/** Bounded, redacted host observations and file paths to investigate. */
+export const verificationDiagnosticSchema = z.object({
+  symptoms: z.array(z.string().max(240)).max(12),
+  reproSteps: z.array(z.string().max(200)).max(12),
+  evidenceSnippets: z
+    .array(
+      z.object({source: z.string().max(64), evidenceId: z.string().max(160).optional(), detail: z.string().max(600)}),
+    )
+    .max(8),
+  candidateModules: z.array(z.string().max(200)).max(12),
+  regressedCriteria: z.array(z.string().max(160)).max(8).optional(),
+});
+export type VerificationDiagnostic = z.infer<typeof verificationDiagnosticSchema>;
+
+export const verificationExploratorySchema = z.object({
+  status: z.enum(['pass', 'fail', 'unknown', 'skipped']),
+  scenariosPlanned: count,
+  scenariosRun: count,
+  summary: z.string().max(480),
+  evidenceIds: z.array(z.string().max(160)).max(16),
+});
+export type VerificationExploratory = z.infer<typeof verificationExploratorySchema>;
+
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
   mode: enabledModeSchema,
   risk: riskLevel.optional(),
   riskReasons: z.array(z.string()).optional(),
   probePriority: z.array(probePriority).optional(),
+  diagnostic: verificationDiagnosticSchema.optional(),
+  correctionRounds: count.optional(),
+  exploratory: verificationExploratorySchema.optional(),
   reviewer: verificationFindingSchema
     .extend({
       disagreement: z.literal(true).optional(),
@@ -634,6 +662,7 @@ export const verificationVerdictSchema = z.object({
     'reported',
     'budget',
     'repeated_failure',
+    'flaky',
     'round_limit',
     'unavailable',
     'cancelled',
@@ -663,14 +692,25 @@ export interface VerificationReviewRequest {
   observationPacket: string;
   budget: TurnBudget & {maxSteps: 1; maxToolCalls: 0; maxTokens: number; maxDurationMs: number};
   maxOutputTokens?: number;
+  exploratory?: boolean;
+  surface?: ProductSurfaceProfile;
+  changedPaths?: string[];
+  knownEvidenceIds?: string[];
 }
 
 export interface VerificationReviewerPort {
-  /** One provider request, with no tools, no conversation state and no retry. */
+  /** One independent provider request without parent conversation state or retries.
+   * An exploratory host implementation may also collect read-only observations within the reserve.
+   */
   review(
     request: VerificationReviewRequest,
     signal: AbortSignal,
-  ): Promise<{finding?: VerificationFinding; usage: z.infer<typeof usageSchema>; started?: false}>;
+  ): Promise<{
+    finding?: VerificationFinding;
+    exploratory?: VerificationExploratory;
+    usage: z.infer<typeof usageSchema>;
+    started?: false;
+  }>;
 }
 
 export interface VerificationSnapshot {

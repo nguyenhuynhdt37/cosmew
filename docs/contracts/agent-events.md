@@ -2,7 +2,7 @@
 
 ## Host verification (introduced in 1.86)
 
-[ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?, independentReview?}`, with modes
+[ADR 0147](../adr/0147-host-verification.md) adds user-only verification settings, with modes
 `off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
 with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses risk to
 select concrete requirements for deeper verification. The independent reviewer defaults to disabled. SDK
@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.94. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.95. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -96,6 +96,23 @@ MCP metadata. Snapshot text can establish visible content. Screenshot attachment
 blank-screen and pixel-diff facts, and crash logs and runtime errors can defeat matching snapshots.
 Missing adapters produce a blocked verdict with `/mcp` guidance. Off keeps JSONL 1.85 and emits no
 UI verification evidence. IPC remains at 4 and the SQLite schema is unchanged.
+[ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.95 adds optional `verification.maxCorrectionRounds` (0–3, default 2) and
+`verification.exploratory` (default off). Corrective rounds and review share the existing
+25% reserve and the remaining turn budget. An identical gap ends correction with
+`repeated_failure`, a flaky required check ends it with `flaky`, and reaching the reserve or
+round cap ends it with `budget`. Earlier verdicts may still use `round_limit`.
+
+Enabled verdicts may include `correctionRounds`, which counts corrective rounds started, and
+`diagnostic`, which includes observed symptoms, reproduction steps, redacted evidence snippets
+with optional evidence IDs, and workspace-relative candidate modules from stack frames and recent
+writes. Candidates are investigation leads. `diagnostic.regressedCriteria` identifies criteria
+that passed earlier in the turn and now fail or have stale evidence. `/verify` shows a bounded
+selection of diagnostics. The reviewer can receive the exploratory setting, the product surface,
+tracked changed paths and evidence IDs from its packet. A host with an exploratory implementation
+can return an advisory `exploratory` summary with scenario counts and evidence IDs. Host criteria
+still determine the verification status.
 [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts

@@ -71,7 +71,7 @@ export function advisoryFinding(
       .slice(0, 600),
     evidenceIds,
   };
-  if (finding.status !== 'pass') return finding;
+  if (finding.status !== 'pass' || criteria.every(c => c.status === 'pass')) return finding;
   const related = new Set(criteria.flatMap(c => c.evidenceIds));
   const hostReason = criteria.some(c => c.oracles.some(o => o.status === 'modified'))
     ? 'a verification file changed without authorization'

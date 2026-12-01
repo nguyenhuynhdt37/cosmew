@@ -6,6 +6,7 @@ import {
   knownCostUSD,
   recoveredVerification,
   verificationOraclePathSchema,
+  verificationExploratorySchema,
   type ProductSurfaceProfile,
   type ToolDescriptor,
   type ToolPort,
@@ -27,6 +28,7 @@ import {adaptiveAssessment, adaptiveInstruction, UNRESOLVED_PROSE} from './verif
 import {advisoryFinding, reviewPacket, untilAborted} from './verification-review';
 import {runtimeCriterion, runtimeObservations, runtimeVerdict} from './runtime-verification';
 import {boundedObservations, FLAKY_REASON} from './verification-flaky';
+import {buildDiagnosticBundle, failureStackModule, formatDiagnosticCorrection} from './verification-diagnostics';
 import {normalizeObservedPath, normalizePath, splitVerificationProse} from './verification-prose';
 import type {Check, Ledger} from '../context/continuation-ledger';
 
@@ -333,7 +335,11 @@ export class VerificationTurn {
   private candidates: VerificationCriterion[] = [];
   private omitted = 0;
   private baseline?: UsagePoint;
-  private firstGap?: string;
+  private readonly seenGapKeys = new Set<string>();
+  private readonly everPassedCriteria = new Set<string>();
+  private readonly maxCorrectionRounds: number;
+  private correctionRounds = 0;
+  private correctionPending = false;
   private limits: TurnBudget = {};
   private turnLimits: TurnBudget = {};
   private total = {...EMPTY_USAGE};
@@ -345,6 +351,7 @@ export class VerificationTurn {
   private restoredDigest?: string;
   private restoredPins: string[] = [];
   private reviewed?: {generation: number; finding: NonNullable<VerificationVerdict['reviewer']>};
+  private explored?: {generation: number; finding: NonNullable<VerificationVerdict['exploratory']>};
   private readonly workspaceLifetime = new AbortController();
   readonly dispatch: VerificationDispatch;
 
@@ -359,7 +366,13 @@ export class VerificationTurn {
     private readonly lessons?: (paths: readonly string[], commands: readonly string[]) => readonly Lesson['kind'][],
     private readonly reviewer?: VerificationReviewerPort,
     recordWorkspace?: (observation: VerificationWorkspaceObservation) => void,
+    private readonly settings: Pick<
+      VerificationSettings,
+      'maxCorrectionRounds' | 'exploratory' | 'independentReview'
+    > = {},
   ) {
+    const rounds = settings.maxCorrectionRounds ?? 2;
+    this.maxCorrectionRounds = Number.isFinite(rounds) ? Math.max(0, Math.min(3, Math.trunc(rounds))) : 2;
     this.dispatch = {
       ...(port?.verificationWorkspace && recordWorkspace
         ? {
@@ -722,6 +735,17 @@ export class VerificationTurn {
     return {risk: verdict.risk!, probePriority: verdict.probePriority!};
   }
 
+  private changedPaths(ledger = this.source()): string[] {
+    return [
+      ...new Set(
+        ledger?.verificationWrites
+          .filter(write => write.seq > this.openedSeq)
+          .flatMap(write => write.paths ?? [])
+          .map(normalizeObservedPath),
+      ),
+    ];
+  }
+
   verdict(stopReason: StopReason, ledger = this.source()): VerificationVerdict {
     const generation = ledger ? generationAt(ledger) : 0;
     const evidence = new Map<string, VerificationEvidence>();
@@ -842,10 +866,7 @@ export class VerificationTurn {
             criteria,
             evidence,
             {
-              paths:
-                ledger?.verificationWrites
-                  .filter(write => write.seq > this.openedSeq)
-                  .flatMap(write => write.paths ?? []) ?? [],
+              paths: this.changedPaths(ledger),
               lessons: this.lessons ?? (() => []),
             },
             !!this.reviewer,
@@ -890,8 +911,47 @@ export class VerificationTurn {
       evidence: [...evidence.values()],
       required,
       passed,
-      budget: {limits: {...this.limits}, used: this.used(), corrections: this.correcting ? 1 : 0},
+      ...(this.explored?.generation === generation ? {exploratory: this.explored.finding} : {}),
+      ...(this.correctionRounds ? {correctionRounds: this.correctionRounds} : {}),
+      budget: {limits: {...this.limits}, used: this.used(), corrections: this.correctionRounds},
     };
+  }
+
+  withDiagnostics(verdict: VerificationVerdict): VerificationVerdict {
+    if (
+      verdict.status === 'pass' &&
+      verdict.criteria.every(c => c.status === 'pass' && !c.flaky) &&
+      verdict.reviewer?.status !== 'fail' &&
+      verdict.exploratory?.status !== 'fail'
+    )
+      return verdict;
+    const stale = new Set(verdict.evidence.filter(item => item.stale).map(item => item.id));
+    const regressedCriteria = verdict.criteria
+      .filter(
+        c =>
+          this.everPassedCriteria.has(c.id) &&
+          (c.status === 'fail' || (c.status !== 'pass' && c.evidenceIds.some(id => stale.has(id)))),
+      )
+      .map(c => c.id);
+    const diagnostic = buildDiagnosticBundle({
+      verdict,
+      changedPaths: this.changedPaths(),
+      regressedCriteria,
+      redact: this.redact,
+    });
+    return {...verdict, diagnostic};
+  }
+
+  correction(verdict: VerificationVerdict): string {
+    return verdict.diagnostic
+      ? formatDiagnosticCorrection(
+          verdict,
+          verdict.diagnostic,
+          this.correctionRounds + 1,
+          this.maxCorrectionRounds,
+          this.redact,
+        )
+      : '';
   }
 
   private commandObservations(
@@ -972,7 +1032,13 @@ export class VerificationTurn {
   }
 
   get correcting(): boolean {
-    return this.firstGap !== undefined;
+    return this.correctionDeadline !== undefined;
+  }
+
+  startCorrection(): void {
+    if (!this.correctionPending) return;
+    this.correctionPending = false;
+    this.correctionRounds++;
   }
   get signal(): AbortSignal | undefined {
     return this.correctionDeadline;
@@ -1031,13 +1097,20 @@ export class VerificationTurn {
     maxOutputTokens?: number,
     maxEstimatedCostUSD?: number,
   ): Promise<Usage | undefined> {
-    if (this.mode !== 'adaptive' || this.reviewAttempted || !this.reviewer || verdict.risk !== 'high') return;
+    const exploratory = this.settings.exploratory === true;
+    if (
+      this.reviewAttempted ||
+      !this.reviewer ||
+      (!exploratory && (this.mode !== 'adaptive' || verdict.risk !== 'high'))
+    )
+      return;
     const criteria = verdict.criteria.filter(
       c =>
         c.binding &&
-        c.status !== 'pass' &&
-        (c.oracles.some(o => o.status === 'modified') ||
-          (c.requiresFreshEvidence && (c.status === 'fail' || c.status === 'unknown'))),
+        (exploratory ||
+          (c.status !== 'pass' &&
+            (c.oracles.some(o => o.status === 'modified') ||
+              (c.requiresFreshEvidence && (c.status === 'fail' || c.status === 'unknown'))))),
     );
     if (!criteria.length) return;
     this.reviewAttempted = true;
@@ -1074,6 +1147,12 @@ export class VerificationTurn {
                 ...(Number.isFinite(cost) ? {maxCostUSD: Math.min(cost, 1000)} : {}),
               },
               maxOutputTokens,
+              ...(this.settings.exploratory !== undefined ? {exploratory} : {}),
+              ...(this.surface ? {surface: this.surface} : {}),
+              changedPaths: this.changedPaths()
+                .filter(path => this.redact(path) === path)
+                .slice(-64),
+              knownEvidenceIds: [...packet.ids],
             },
             signal,
           ),
@@ -1089,41 +1168,78 @@ export class VerificationTurn {
       costUSD: null,
     };
     const overBudget = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) > tokens || knownCostUSD(usage) > cost;
-    this.reviewed = {
-      generation: verdict.generation,
-      finding:
-        signal.aborted || overBudget
-          ? {status: 'unknown', summary: 'The independent review stopped at its time or usage limit.', evidenceIds: []}
-          : advisoryFinding(response?.finding, packet.ids, packet.audited, verdict.evidence, this.redact),
-    };
+    const exploration =
+      exploratory && !signal.aborted && !overBudget
+        ? verificationExploratorySchema.safeParse(response?.exploratory).data
+        : undefined;
+    if (exploration)
+      this.explored = {
+        generation: verdict.generation,
+        finding: {
+          ...exploration,
+          summary: this.redact(exploration.summary)
+            .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+            .slice(0, 480),
+          evidenceIds: [...new Set(exploration.evidenceIds)].filter(id => this.redact(id) === id),
+        },
+      };
+    const allowedReviewIds = new Set([
+      ...packet.ids,
+      ...(exploration?.evidenceIds ?? []).filter(id => this.redact(id) === id),
+    ]);
+    if (!exploratory || this.settings.independentReview || response?.finding || !exploration)
+      this.reviewed = {
+        generation: verdict.generation,
+        finding:
+          signal.aborted || overBudget
+            ? {
+                status: 'unknown',
+                summary: 'The independent review stopped at its time or usage limit.',
+                evidenceIds: [],
+              }
+            : advisoryFinding(response?.finding, allowedReviewIds, packet.audited, verdict.evidence, this.redact),
+      };
     return usage;
   }
 
   private gapKey(verdict: VerificationVerdict): string {
+    const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
     return JSON.stringify([
-      verdict.generation,
       verdict.required,
-      verdict.criteria.filter(c => c.binding).map(c => [c.id, c.status, c.reason, c.oracles.map(o => o.status)]),
+      verdict.criteria
+        .filter(c => c.binding && c.status !== 'pass')
+        .map(c => {
+          const probe = c.evidenceIds
+            .map(id => evidence.get(id))
+            .findLast(item => item && !item.stale && item.status === 'fail')?.probe;
+          const error = probe?.kind === 'command' ? probe.observation.runtimeErrors?.[0] : undefined;
+          const stackModule = probe && failureStackModule(probe, this.redact);
+          return [c.id, c.status, c.reason, c.oracles.map(o => o.status), error, stackModule];
+        }),
     ]);
   }
 
   decide(verdict: VerificationVerdict, room: boolean, hasTools: boolean, inputTokens: number): StopReason {
+    for (const criterion of verdict.criteria)
+      if (criterion.status === 'pass') this.everPassedCriteria.add(criterion.id);
     if (verdict.status === 'pass') return 'verified';
     if (!verdict.required) return 'reported';
+    if (verdict.criteria.some(c => c.binding && c.flaky)) return 'flaky';
     if (this.mode === 'adaptive') {
       const gaps = adaptiveGaps(verdict);
       if (!gaps.length) return 'reported';
       if (gaps.every(c => c.status === 'blocked')) return 'unavailable';
     } else if (this.mode !== 'strict' && verdict.status !== 'fail') return 'reported';
-    if (this.correcting && this.firstGap === this.gapKey(verdict)) return 'repeated_failure';
-    if (!room) return 'budget';
-    if (!hasTools) return 'unavailable';
+    const gap = this.gapKey(verdict);
+    if (this.seenGapKeys.has(gap)) return 'repeated_failure';
+    if (!room || this.correctionRounds >= this.maxCorrectionRounds) return 'budget';
     if (!this.baseline) this.reserveRemainingTurn();
-    if (this.exhausted(inputTokens) || (!this.correcting && !this.limits.maxToolCalls)) return 'budget';
-    if (this.correcting) return 'round_limit';
+    if (this.exhausted(inputTokens) || this.exhausted(0, true)) return 'budget';
+    if (!hasTools) return 'unavailable';
     this.baseline ??= {...this.total};
-    this.firstGap = this.gapKey(verdict);
-    this.correctionDeadline = AbortSignal.timeout(
+    this.seenGapKeys.add(gap);
+    this.correctionPending = true;
+    this.correctionDeadline ??= AbortSignal.timeout(
       (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - this.used().durationMs,
     );
     return 'in_progress';
@@ -1134,21 +1250,6 @@ function adaptiveGaps(verdict: VerificationVerdict): VerificationCriterion[] {
   return verdict.criteria.filter(
     c => c.binding && c.status !== 'pass' && (c.status === 'fail' || c.requiresFreshEvidence),
   );
-}
-
-export function verificationGap(verdict: VerificationVerdict): string {
-  const unmet =
-    verdict.mode === 'adaptive'
-      ? adaptiveGaps(verdict)
-      : verdict.criteria.filter(c => c.binding && c.status !== 'pass');
-  const omitted =
-    (verdict.mode === 'adaptive' ? unmet.length : verdict.required - verdict.passed) - Math.min(6, unmet.length);
-  return [
-    'The previous answer is provisional. Host verification found these gaps. Use ordinary authorized tools to resolve them within this turn, or explain the remaining gaps.',
-    ...unmet.slice(0, 6).map(c => `${c.id} ${JSON.stringify(c.text.replace(/\s+/g, ' ').slice(0, 180))} — ${c.reason}`),
-    ...(unmet.some(c => c.flaky) ? ['A check fluctuated. Investigate the cause before running it again.'] : []),
-    ...(omitted > 0 ? [`${omitted} more requirement(s) lack verification.`] : []),
-  ].join('\n');
 }
 
 export function shouldAppendVerificationStatus(verdict: VerificationVerdict, hasTurnWrites: boolean): boolean {
@@ -1166,7 +1267,8 @@ export function shouldAppendVerificationStatus(verdict: VerificationVerdict, has
     verdict.workspaceCoverage !== 'truncated' &&
     verdict.workspaceCoverage !== 'unavailable' &&
     (verdict.risk === undefined || verdict.risk === 'low') &&
-    !verdict.reviewer
+    !verdict.reviewer &&
+    !verdict.exploratory
   );
 }
 

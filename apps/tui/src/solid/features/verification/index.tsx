@@ -39,6 +39,7 @@ const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
   reported: 'Finished with evidence gaps',
   budget: 'Verification budget reached',
   repeated_failure: 'Same evidence gap after another attempt',
+  flaky: 'Verification stopped after a flaky check',
   round_limit: 'Correction finished with evidence gaps',
   unavailable: 'Verification tools unavailable',
   cancelled: 'Cancelled',
@@ -57,6 +58,7 @@ export function VerificationDialog(props: DialogProps) {
     if (!verdict) return [];
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
     const coverage = verdict.workspaceCoverage;
+    const diagnostics = verdict.diagnostic;
     const overview = [
       ...(coverage && coverage !== 'complete'
         ? [
@@ -104,9 +106,31 @@ export function VerificationDialog(props: DialogProps) {
               : []),
           ]
         : []),
+      ...(verdict.exploratory
+        ? [
+            {
+              id: 'exploratory',
+              label: `Exploratory verification · ${verdict.exploratory.status}`,
+              description: verdict.exploratory.summary,
+              group: 'Verification overview',
+            },
+          ]
+        : []),
     ];
     return [
       ...overview,
+      ...(diagnostics?.symptoms.slice(0, 4).map((symptom, index) => ({
+        id: `symptom:${index}`,
+        label: symptom.replace(/\s+/g, ' '),
+        description: '',
+        group: 'Observed evidence',
+      })) ?? []),
+      ...(diagnostics?.candidateModules.slice(0, 4).map((path, index) => ({
+        id: `candidate-module:${index}`,
+        label: path,
+        description: '',
+        group: 'Candidate modules',
+      })) ?? []),
       ...verdict.criteria.flatMap(criterion => {
         const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
         return [
@@ -175,12 +199,15 @@ export function VerificationDialog(props: DialogProps) {
             <TextLine wrap="truncate-end">
               {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}
             </TextLine>
+            <Show when={verdict().correctionRounds}>
+              {rounds => <TextLine wrap="truncate-end">{`Rounds: ${rounds()}`}</TextLine>}
+            </Show>
             <Show when={rows().length}>
               <Box height={1} />
               <ListPicker
                 items={rows()}
                 filterable={false}
-                visibleRows={Math.max(1, size.visibleRows - 3)}
+                visibleRows={Math.max(1, size.visibleRows - 3 - (verdict().correctionRounds ? 1 : 0))}
                 keepDescriptions
                 hint={false}
                 onSelect={() => {}}

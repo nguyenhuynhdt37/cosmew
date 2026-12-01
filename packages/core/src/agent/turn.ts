@@ -69,7 +69,6 @@ import {
   VerificationTurn,
   shouldAppendVerificationStatus,
   verificationArtifactPaths,
-  verificationGap,
   verificationStatusLine,
 } from './verification';
 import {ProgressQueue} from './progress-queue';
@@ -302,10 +301,13 @@ export class TurnRun {
         },
         host.options.redactVerification ?? (text => text),
         (paths, commands) => this.lessons?.verificationSignals(paths, commands) ?? [],
-        verification.independentReview === true ? host.options.verificationReviewer : undefined,
+        verification.independentReview === true || verification.exploratory === true
+          ? host.options.verificationReviewer
+          : undefined,
         observation => {
           if (!this.verificationFinished) this.record({type: 'verification.workspace', observation});
         },
+        verification,
       );
     }
     this.turn = {
@@ -427,7 +429,10 @@ export class TurnRun {
         yield* this.completeProvisional();
         return;
       }
-      if (this.verification) this.verificationSamples++;
+      if (this.verification) {
+        this.verification.startCorrection();
+        this.verificationSamples++;
+      }
       const sample = yield* this.sample(prepared, requests);
       if (this.pendingVerification) {
         const event = this.pendingVerification;
@@ -556,7 +561,7 @@ export class TurnRun {
         }
         this.updateVerificationUsage();
         let draft = this.verification.verdict('in_progress');
-        if (this.verification.mode === 'adaptive' && !this.stop && !this.budgetStop(round)) {
+        if (!this.stop && !this.budgetStop(round)) {
           const usage = await this.verification.review(
             draft,
             this.host.selection,
@@ -580,7 +585,8 @@ export class TurnRun {
             continue;
           }
         }
-        const correction = verificationGap(draft);
+        draft = this.verification.withDiagnostics(draft);
+        const correction = this.verification.correction(draft);
         const continuationTokens =
           prepared.context.estimateTokens +
           estimateTokens([this.sampleMessage(sample), {role: 'user', content: correction}]);
@@ -590,7 +596,10 @@ export class TurnRun {
           prepared.available.length > 0,
           continuationTokens,
         );
-        const verdict = this.verification.verdict(reason);
+        const verdict = {
+          ...this.verification.verdict(reason),
+          ...(draft.diagnostic ? {diagnostic: draft.diagnostic} : {}),
+        };
         if (reason === 'in_progress') {
           this.provisional = {sample, next};
           this.steps.push(this.sampleMessage(sample));
@@ -1646,8 +1655,13 @@ export class TurnRun {
     await this.verification!.refresh(this.signal);
     this.signal.throwIfAborted();
     this.updateVerificationUsage();
-    const draft = this.verification!.verdict('budget');
-    const verdict = draft.status === 'pass' ? {...draft, stopReason: 'verified' as const} : draft;
+    const draft = this.verification!.withDiagnostics(this.verification!.verdict('budget'));
+    const verdict =
+      draft.status === 'pass'
+        ? {...draft, stopReason: 'verified' as const}
+        : draft.criteria.some(c => c.binding && c.flaky)
+          ? {...draft, stopReason: 'flaky' as const}
+          : draft;
     // The original candidate already lives in steps and was streamed. Finish with the host line.
     yield* this.complete({...sample, text: '', providerReplay: undefined, reasoningText: ''}, next, undefined, verdict);
   }
@@ -1655,7 +1669,7 @@ export class TurnRun {
   private endInterruptedVerification(reason: 'cancelled' | 'interrupted'): VerificationEvent | undefined {
     if (!this.verification || this.verificationFinished || this.revision === undefined) return;
     this.updateVerificationUsage();
-    const verdict = {...this.verification.verdict(reason), status: 'unknown' as const};
+    const verdict = this.verification.withDiagnostics({...this.verification.verdict(reason), status: 'unknown'});
     const event = {type: 'verification.completed', verdict} as const;
     this.record(event);
     this.verificationFinished = true;

@@ -49,6 +49,8 @@ jobs:
         run: >-
           bun test
           tests/contracts/r01-verification.test.ts
+          tests/contracts/r01-phase5-diagnostics-loop.test.ts
+          tests/contracts/r01-exploratory-verifier.test.ts
           tests/contracts/r01-runtime-probes.test.ts
           tests/contracts/r01-adaptive-phase3.test.ts
           tests/contracts/r01-cross-platform.test.ts

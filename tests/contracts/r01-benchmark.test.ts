@@ -181,7 +181,7 @@ async function runScenario(scenario: Scenario, mode: VerificationMode) {
         }),
       };
     },
-    correctionReplies: scenario.correction ?? [done],
+    correctionReplies: round => (round === 1 && scenario.correction ? scenario.correction : [done]),
     artifactReply: done,
     beforeReply: id => {
       if (id === 'flaky-pass') writeFileSync(join(root, 'upstream-ready'), '');
@@ -290,7 +290,7 @@ test('R01 controlled benchmark pairs all verification modes on 12 native-workspa
   expect(report[3]?.falseCompletions).toBe(0);
   expect(report[3]?.falseBlocks).toBe(0);
   expect(report[3]!.extraEstimatedTokens).toBeLessThan(8520.53 * 0.3);
-  expect(report[3]!.extraRequests).toBe(process.env.COSMEW_R01_BENCH_REVIEW === '1' ? 0.92 : 0.67);
+  expect(report[3]!.extraRequests).toBe(process.env.COSMEW_R01_BENCH_REVIEW === '1' ? 1 : 0.75);
   if (process.env.COSMEW_R01_BENCH_REPEATS) {
     console.log('R01_BENCHMARK ' + JSON.stringify(report));
     console.log('R01_FIRST_PAIR ' + JSON.stringify(rows.slice(0, scenarios.length * modes.length)));

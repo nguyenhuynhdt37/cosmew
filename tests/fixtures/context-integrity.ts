@@ -32,31 +32,31 @@ export interface WireRequest {
   max_completion_tokens?: number;
 }
 
-type WireReply = {text: string} | {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
+type WireToolReply = {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
+type WireReply = {text: string} | WireToolReply | {calls: readonly WireToolReply[]};
 type Reply = WireReply | {respond(request: WireRequest): string | Promise<string>};
 
 export function chatReply(reply: WireReply) {
-  const tool = 'id' in reply;
-  const delta = tool
-    ? {
-        role: 'assistant',
-        tool_calls: [
-          {
-            index: 0,
-            id: reply.id,
+  const calls = 'calls' in reply ? reply.calls : 'id' in reply ? [reply] : [];
+  const delta =
+    'text' in reply
+      ? {role: 'assistant', content: reply.text}
+      : {
+          role: 'assistant',
+          tool_calls: calls.map((call, index) => ({
+            index,
+            id: call.id,
             type: 'function',
-            function: {name: reply.name, arguments: JSON.stringify(reply.input)},
-          },
-        ],
-      }
-    : {role: 'assistant', content: reply.text};
+            function: {name: call.name, arguments: JSON.stringify(call.input)},
+          })),
+        };
   const base = {id: 'context-fixture', object: 'chat.completion.chunk', created: 1, model: 'context-fixture'};
-  const input = tool ? (reply.reportedInput ?? 10) : 10;
+  const input = calls[0]?.reportedInput ?? 10;
   const chunks = [
     {...base, choices: [{index: 0, delta, finish_reason: null}]},
     {
       ...base,
-      choices: [{index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop'}],
+      choices: [{index: 0, delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop'}],
       usage: {prompt_tokens: input, completion_tokens: 5, total_tokens: input + 5},
     },
   ];
@@ -105,7 +105,7 @@ export function makeHarness(
     verificationSurface?: (workspace: string) => NonNullable<ToolDispatcherOptions['verificationSurface']>;
     workspaceFingerprint?: (workspace: string) => NonNullable<ToolDispatcherOptions['workspaceFingerprint']>;
     commandRuntime?: (workspace: string) => CommandRuntime;
-    correctionReplies?: readonly Reply[];
+    correctionReplies?: readonly Reply[] | ((round: number) => readonly Reply[]);
     artifactReply?: WireReply;
     mcp?: ToolDispatcherOptions['mcp'];
     codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
@@ -372,6 +372,7 @@ export function makeHarness(
       const startReview = reviewRequests.length;
       const outputStart = outputEstimate.length;
       let expected = replies.length;
+      let correctionRound = 0;
       const startArtifacts = artifactReplies;
       const tools: ToolResult[] = [];
       let events: import('@cosmew/contracts').ModelEvent[] = [];
@@ -388,8 +389,13 @@ export function makeHarness(
         )) {
           events.push(event);
           if (event.type === 'verification.updated' && event.continuing && options.correctionReplies) {
-            pending.push(...options.correctionReplies);
-            expected += options.correctionReplies.length;
+            correctionRound++;
+            const next =
+              typeof options.correctionReplies === 'function'
+                ? options.correctionReplies(correctionRound)
+                : options.correctionReplies;
+            pending.push(...next);
+            expected += next.length;
           }
           options.onEvent?.(event);
         }

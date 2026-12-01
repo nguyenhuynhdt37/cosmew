@@ -1,4 +1,4 @@
-import {createVerificationReviewer} from './verification-reviewer';
+import {createExploratoryVerifier, isExplorerToolAllowed} from './verification-explorer';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
 import {FileAppearanceStore} from './user-settings';
@@ -597,6 +597,7 @@ export function startup(
       stream: (request, signal) => baseModel.stream(prepare(request), signal),
       generate: (request, signal) => baseModel.generate(prepare(request), signal),
     };
+    const conversationTools = modelTools(account, selection.modelId, wiring);
     return new Conversation(
       selection,
       redactModel(guidedModel, redactor),
@@ -604,7 +605,7 @@ export function startup(
         ? new SqliteConversations(db, value => redactor.text(value), wiring.historyWorkspace)
         : conversations,
       existingSession,
-      modelTools(account, selection.modelId, wiring),
+      conversationTools,
       () => catalog(account).markToolsUnsupported(selection.modelId),
       wiring.projectContext,
       // ADR 0030: the user's optional work budget and the model's reported context window.
@@ -616,12 +617,42 @@ export function startup(
         redactVerification: text => redactor.text(text),
         ...(wiring.verification
           ? {
-              verificationReviewer: createVerificationReviewer((request, signal, currentSelection) => {
-                const {account, info} = requireSessionSelection(currentSelection);
-                return new ProviderAdapter(transport(account), currentSelection.modelId, info).streamOnce(
-                  request,
-                  signal,
-                );
+              verificationReviewer: createExploratoryVerifier({
+                stream: (request, signal, currentSelection) => {
+                  const {account: activeAccount, info: activeInfo} = requireSessionSelection(currentSelection);
+                  return new ProviderAdapter(transport(activeAccount), currentSelection.modelId, activeInfo).streamOnce(
+                    request,
+                    signal,
+                  );
+                },
+                ...(conversationTools
+                  ? {
+                      tools: {
+                        descriptors: () => [
+                          ...conversationTools.descriptors(),
+                          ...(conversationTools.verificationProbes?.() ?? []),
+                        ],
+                        async invoke(call, signal) {
+                          if (!isExplorerToolAllowed(call.name)) {
+                            return {
+                              status: 'denied',
+                              content: `Refused: \`${call.name}\` is not allowed during read-only exploratory verification.`,
+                            };
+                          }
+                          const result = await conversationTools.invoke(call, signal, undefined, undefined, {
+                            propose: async () => false,
+                          });
+                          return {
+                            status: result.status,
+                            content: result.content,
+                            evidenceId: result.verification?.probe?.digest ?? result.evidenceDigest,
+                            probe: result.verification?.probe,
+                          };
+                        },
+                      },
+                    }
+                  : {}),
+                redact: text => redactor.text(text),
               }),
             }
           : {}),

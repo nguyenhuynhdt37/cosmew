@@ -503,3 +503,64 @@ test('the verification panel and footer use the session mode from the IPC snapsh
     await remote.close();
   }
 });
+
+test('the verification panel shows corrective rounds and bounded diagnostic rows', async () => {
+  const fixture = dialogFixture();
+  fixture.client.trustWorkspace();
+  const snapshot = spyOn(fixture.client, 'verification').mockReturnValue({
+    mode: 'strict',
+    settingsMode: 'off',
+    verdict: {
+      turnId: 'diagnostic-turn',
+      mode: 'strict',
+      status: 'fail',
+      stopReason: 'budget',
+      generation: 1,
+      required: 1,
+      passed: 0,
+      criteria: [],
+      evidence: [],
+      budget: {
+        limits: {},
+        used: {steps: 4, toolCalls: 4, tokens: 1000, durationMs: 200, knownCostUSD: 0},
+        corrections: 2,
+      },
+      correctionRounds: 2,
+      diagnostic: {
+        symptoms: ['HTTP returned 500', 'Second symptom', 'Third symptom', 'Fourth symptom', 'Fifth symptom'],
+        reproSteps: [],
+        evidenceSnippets: [],
+        candidateModules: ['src/cart.ts', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/hidden.ts'],
+      },
+      exploratory: {
+        status: 'fail',
+        scenariosPlanned: 1,
+        scenariosRun: 1,
+        summary: 'Checkout failed.',
+        evidenceIds: [],
+      },
+    },
+  });
+  const remote = await connected(fixture);
+  const view = await renderSolid(() => <SolidShell client={remote.client} />, {
+    client: remote.client,
+    width: 100,
+    rows: 40,
+  });
+  try {
+    await view.press('/verify');
+    await view.press('\r');
+    const frame = await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Rounds: 2'));
+    expect(frame).toContain('Observed evidence');
+    expect(frame).toContain('HTTP returned 500');
+    expect(frame).toContain('Candidate modules');
+    expect(frame).toContain('src/cart.ts');
+    expect(frame).toContain('Checkout failed.');
+    expect(frame).not.toContain('Fifth symptom');
+    expect(frame).not.toContain('src/hidden.ts');
+  } finally {
+    snapshot.mockRestore();
+    await view.unmount();
+    await remote.close();
+  }
+});

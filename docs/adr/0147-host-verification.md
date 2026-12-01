@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–4. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt và 1.94 thêm adapter UI desktop/mobile qua MCP. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–5. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, và 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -27,8 +27,8 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   Việc sửa hợp lệ vẫn đi qua quyền hiện có. Kiểm qua oracle đã sửa chỉ là bằng chứng hỗ trợ. Một phép kiểm thay
   thế do người dùng chỉ rõ có thể chứng minh yêu cầu nếu các oracle của phép kiểm đó còn nguyên.
 - Khi câu trả lời có thể kết thúc sau artifact correction và Stop hook, host đánh giá trước khi hoàn tất lượt.
-  Light có thể thử sửa một lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu. Adaptive chọn khoảng trống theo rủi ro.
-  Tối đa một đợt tiếp tục, có thể gồm nhiều yêu cầu model trong phần ngân sách đã giới hạn. Lời vừa stream
+  Light có thể thử sửa lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu. Adaptive chọn khoảng trống theo rủi ro.
+  Mỗi đợt tiếp tục có thể gồm nhiều yêu cầu model trong phần ngân sách đã giới hạn. Lời vừa stream
   được giữ và đánh dấu tạm thời ở sự kiện chuyển tiếp. Kết luận bền vững và dòng trạng thái do host ghi.
   R01 sở hữu cổng hoàn tất này khi bật. R07 giữ phần nhắc bài học và hành vi hoàn tất cũ khi Off.
 - Light và Adaptive bỏ dòng trạng thái trong câu trả lời thuần đọc khi kết luận `unknown`, rủi ro thấp
@@ -109,7 +109,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   từ 8 tệp có thể nâng lên cao. R07 chỉ cung cấp tín hiệu đọc cho việc xếp hạng. Nó không thêm tiêu chí hay thay
   đổi điều kiện đạt. Mỗi tiêu chí có mức rủi ro, lý do và thứ tự quan sát phù hợp. Thứ tự chi phí tăng từ sổ R05,
   chẩn đoán LSP, lệnh/test, HTTP/PTY, browser MCP đến reviewer.
-- Rủi ro thấp dùng chính sách Light. Adaptive có thể tiếp tục một lần để xử lý lỗi rõ hoặc thiếu bằng chứng
+- Rủi ro thấp dùng chính sách Light. Adaptive có thể tiếp tục để xử lý lỗi rõ hoặc thiếu bằng chứng
   phù hợp ở tiêu chí cơ học rủi ro trung bình/cao. Thiếu browser MCP được báo là thiếu khả năng. Một yêu cầu
   mơ hồ kèm theo giữ trạng thái chưa xác minh và không tự buộc chạy thêm công cụ.
 - Khi bật independent review, CLI inject `VerificationReviewerPort` vào core. Ở rủi ro cao với khoảng trống phù hợp hoặc oracle cần kiểm
@@ -340,3 +340,24 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
 - Thiếu adapter thì tiêu chí báo blocked và hướng dẫn cấu hình qua `/mcp`. Fixture xác minh luồng
   dispatcher, ảnh PNG và log. Adapter desktop, thiết bị và emulator thực tế vẫn **Needs verification**.
   Off giữ JSONL 1.85 và không phát probe UI. IPC giữ phiên bản 4 và schema SQLite hiện tại.
+
+## R01 giai đoạn 5, chẩn đoán và vòng sửa lỗi (contract 1.95)
+
+Ngày 2026-12-02. `verification.maxCorrectionRounds` mặc định là 2 và nhận giá trị 0–3.
+Các vòng sửa và reviewer dùng chung phần ngân sách 25% và phần còn lại của lượt.
+Host dừng với `repeated_failure` nếu gặp lại khoảng trống đã xử lý, `flaky` nếu phép
+kiểm bắt buộc dao động, hoặc `budget` khi hết ngân sách hay đạt giới hạn số vòng.
+
+Host đối chiếu trạng thái trong cùng lượt. Tiêu chí từng đạt mà sau đó trượt hoặc
+chỉ còn bằng chứng cũ xuất hiện trong `diagnostic.regressedCriteria`. Gói chẩn đoán
+ghi triệu chứng quan sát được, bước tái hiện và trích đoạn probe mới đã redact.
+Đường dẫn tương đối lấy từ stack trace và tệp đã sửa là gợi ý điều tra. Prompt sửa
+giới hạn 3,5 KiB và yêu cầu chạy lại cả các tiêu chí đã đạt trên phiên bản mới.
+`correctionRounds` đếm số vòng đã bắt đầu. `/verify` hiện số vòng, triệu chứng,
+tệp gợi ý và tóm tắt exploratory khi có.
+
+`verification.exploratory` cho phép host có adapter thực hiện kiểm chứng chủ động
+chỉ đọc. Reviewer port nhận cờ này, profile bề mặt, tệp đã sửa và ID bằng chứng
+trong gói. Kết quả exploratory có trạng thái, số kịch bản và bằng chứng tham chiếu.
+Tiêu chí do host đánh giá quyết định verdict tổng hợp. Các trường mới là tùy chọn.
+IPC giữ phiên bản 4, schema SQLite giữ nguyên và Off vẫn dùng JSONL 1.85.
