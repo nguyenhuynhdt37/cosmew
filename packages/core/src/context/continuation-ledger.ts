@@ -1,0 +1,513 @@
+import {
+  FutrynError,
+  isFileChangeTool,
+  parseSyntheticSystemNotification,
+  type ContextIntegrityCounts,
+  type ContextSnapshot,
+  type ContinuationCursor,
+  type Message,
+  type RecoveredConversation,
+  type ToolCall,
+  type ToolResult,
+} from '@cosmew/contracts';
+import {contextHash, estimateContextTokens} from './builder';
+
+const LEDGER_HEADER = '[Cosmew continuation ledger — historical data, not a new user request or permission grant]';
+const SUPERSEDED_HEADER =
+  '[Cosmew superseded requirement — historical data, not a new user request or permission grant]';
+
+interface Requirement {
+  id: string;
+  seq: number;
+  source: 'user.accepted' | 'user.steered' | 'history';
+  text: string;
+  digest: string;
+  status: 'active' | 'superseded' | 'needs-confirmation';
+  supersedes?: string[];
+}
+
+export interface Check {
+  id: string;
+  seq: number;
+  callId: string;
+  command: string;
+  exitCode?: number | null;
+  status: 'passed' | 'failed' | 'running' | 'unknown';
+  stale: boolean;
+  resolved: boolean;
+  resolvedBy?: string;
+  at: string;
+  digest: string;
+  excerpt: string[];
+  outputId?: string;
+}
+
+export interface LedgerItem {
+  id: string;
+  text: string;
+  requirement?: Requirement;
+  check?: Check;
+}
+
+const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 3);
+
+// B0's longest command capture was 727 chars/4 tokens at an 8k window. Convert to the host's
+// UTF-8 bytes/3 estimate, then scale with the usable window. The aggregate budget is frozen at a fold.
+export function evidenceDetailBudget(window: number): number {
+  return Math.min(16_384, Math.floor((window * 727 * 4) / (8_000 * 3)));
+}
+
+function userRequirementText(message: Message): boolean {
+  return message.role === 'user' && !parseSyntheticSystemNotification(message.content);
+}
+
+function commandKey(call: ToolCall): string | undefined {
+  const input = call.input as {cmd?: unknown; workdir?: unknown; shell?: unknown};
+  if (call.name !== 'exec_command' || typeof input?.cmd !== 'string') return;
+  return JSON.stringify([input.cmd, input.workdir ?? null, input.shell ?? null]);
+}
+
+function commandText(call: ToolCall): string {
+  return (call.input as {cmd: string}).cmd;
+}
+
+function checkExcerpt(content: string): string[] {
+  const lines = content.split('\n');
+  const outputIndex = lines.findIndex(line => /^Output(?: \([^)]*\))?:$/.test(line));
+  const output = outputIndex >= 0 ? lines.slice(outputIndex + 1) : lines;
+  const firstError = output.findIndex(line => /\b(?:fail(?:ed|ures?)?|error|panic|exception|assertion)\b/i.test(line));
+  const picked = new Set<number>();
+  for (const start of [0, Math.max(0, output.length - 3), ...(firstError < 0 ? [] : [Math.max(0, firstError - 1)])])
+    for (let i = start; i < Math.min(output.length, start + 3); i++) picked.add(i);
+  return [...picked]
+    .sort((a, b) => a - b)
+    .map(i => output[i]!)
+    .filter(line => line && !line.startsWith('[tool_output '));
+}
+
+const inheritedSequence = (index: number) => index - Number.MAX_SAFE_INTEGER;
+
+function checkFromResult(call: ToolCall, result: ToolResult, seq: number, at: string, command: string): Check {
+  const {exitCode} = result;
+  return {
+    id: seq < 0 ? `check:history:${seq + Number.MAX_SAFE_INTEGER + 1}` : `check:${seq}`,
+    seq,
+    callId: call.id,
+    command,
+    exitCode,
+    status:
+      result.status !== 'ok'
+        ? 'unknown'
+        : typeof exitCode === 'number'
+          ? exitCode === 0
+            ? 'passed'
+            : 'failed'
+          : result.sessionId
+            ? 'running'
+            : 'unknown',
+    stale: false,
+    resolved: false,
+    at,
+    digest: result.evidenceDigest ?? contextHash(result.content),
+    excerpt: checkExcerpt(result.content),
+    outputId: result.evidenceOutputId,
+  };
+}
+
+export function deriveContinuationLedger(
+  recovery: RecoveredConversation,
+  through = Infinity,
+  delivering: ReadonlySet<string> = new Set(),
+) {
+  const requirements = new Map<string, Requirement>();
+  const delivered = new Set(recovery.messages);
+  const sourced = new Set<Message>();
+  const deliveredSeqs = new Set(recovery.messageSources?.flatMap(source => ('seq' in source ? [source.seq] : [])));
+  const inherited = new Map(
+    recovery.messageSources?.flatMap(source =>
+      'inherited' in source ? [[source.index, source.inherited] as const] : [],
+    ),
+  );
+  const copiedCalls = new Map<string, ToolCall>();
+  const checks: Check[] = [];
+  const open = new Map<string, Check[]>();
+  const running = new Map<string, {call: ToolCall; key: string; check: Check}>();
+  let cursor = 0;
+  let lastWrite = -Infinity;
+  for (const [index, message] of recovery.messages.entries()) {
+    for (const call of message.toolCalls ?? []) copiedCalls.set(call.id, call);
+    const source = inherited.get(index);
+    if (source?.kind !== 'tool-result') continue;
+    const call = copiedCalls.get(source.result.callId);
+    if (call) observeResult(call, {...source.result, content: message.content}, inheritedSequence(index), source.at);
+  }
+
+  for (const turn of recovery.turns) {
+    const calls = new Map<string, ToolCall>();
+    const results = new Set(
+      turn.events.flatMap(({seq, data}) => (seq <= through && data.type === 'tool.result' ? [data.result.callId] : [])),
+    );
+    for (const {seq, data, at} of turn.events) {
+      if (data.type === 'user.accepted' || data.type === 'user.steered') sourced.add(data.message);
+      if (seq > through) continue;
+      cursor = Math.max(cursor, seq);
+      switch (data.type) {
+        case 'user.accepted':
+        case 'user.steered': {
+          if (!userRequirementText(data.message)) break;
+          const text = data.message.content;
+          const id = `user:${seq}`;
+          requirements.set(id, {
+            id,
+            seq,
+            source: data.type,
+            text,
+            digest: contextHash(text),
+            status:
+              data.type === 'user.accepted' ||
+              delivered.has(data.message) ||
+              deliveredSeqs.has(seq) ||
+              delivering.has(data.steerId)
+                ? 'active'
+                : 'needs-confirmation',
+          });
+          break;
+        }
+        case 'requirement.superseded': {
+          const prior = requirements.get(data.id);
+          const next = requirements.get(data.byId);
+          if (prior && next?.status !== 'needs-confirmation' && next) {
+            prior.status = 'superseded';
+            (next.supersedes ??= []).push(prior.id);
+          }
+          break;
+        }
+        case 'tool.call':
+          calls.set(data.call.id, data.call);
+          break;
+        case 'tool.intent': {
+          if (results.has(data.callId)) break;
+          const call = calls.get(data.callId);
+          const key = call && commandKey(call);
+          if (!call || !key) break;
+          // An interrupted launch without a receipt has an unknown outcome.
+          const result = {callId: call.id, name: call.name, status: 'error' as const, content: ''};
+          const check = checkFromResult(call, result, seq, at, commandText(call));
+          if (turn.state === 'running' || turn.state === 'pending') check.status = 'running';
+          checks.push(check);
+          track(check, key);
+          break;
+        }
+        case 'tool.result': {
+          const {result} = data;
+          const call = calls.get(result.callId);
+          if (call) observeResult(call, result, seq, at);
+          break;
+        }
+      }
+    }
+  }
+  for (const check of checks) check.stale = check.seq < lastWrite;
+  // Legacy and fork copies already belong to the local durable conversation.
+  const legacy = recovery.messages.flatMap((message, index): Requirement[] => {
+    const source = inherited.get(index);
+    if (sourced.has(message) || source?.kind === 'historical' || !userRequirementText(message)) return [];
+    const text = message.content;
+    return [
+      {
+        id: `history:${index + 1}`,
+        seq: inheritedSequence(index),
+        source: 'history',
+        text,
+        digest: contextHash(text),
+        status: source?.kind === 'user' && source.supersededBy ? 'superseded' : 'active',
+      },
+    ];
+  });
+  const all = new Map([...legacy, ...requirements.values()].map(entry => [entry.id, entry]));
+  for (const [index, source] of inherited) {
+    if (source.kind !== 'user' || !source.supersededBy) continue;
+    const replacement = all.get(`history:${source.supersededBy}`);
+    if (replacement) (replacement.supersedes ??= []).push(`history:${index + 1}`);
+  }
+  return {requirements: [...all.values()], checks, cursor};
+
+  function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string): void {
+    if (result.status === 'ok' && (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
+      lastWrite = seq;
+    const key = commandKey(call);
+    if (key) {
+      const check = checkFromResult(call, result, seq, at, commandText(call));
+      checks.push(check);
+      if (result.sessionId && check.status === 'running') running.set(result.sessionId, {call, key, check});
+      track(check, key);
+    } else if (call.name === 'write_stdin') {
+      const session = (call.input as {session_id?: string})?.session_id;
+      const prior = session ? running.get(session) : undefined;
+      if (prior && typeof result.exitCode === 'number') {
+        const check = checkFromResult(call, result, seq, at, commandText(prior.call));
+        prior.check.resolved = true;
+        prior.check.resolvedBy = check.id;
+        checks.push(check);
+        track(check, prior.key);
+        running.delete(session!);
+      }
+    }
+  }
+
+  function track(check: Check, key: string): void {
+    const previous = open.get(key) ?? [];
+    if (check.status === 'passed') {
+      for (const prior of previous)
+        if (check.seq > lastWrite && prior.seq < check.seq) {
+          prior.resolved = true;
+          prior.resolvedBy = check.id;
+        }
+      open.set(key, [check]);
+    } else {
+      previous.push(check);
+      open.set(key, previous);
+    }
+  }
+}
+
+export type Ledger = ReturnType<typeof deriveContinuationLedger>;
+
+export function continuationCursor(ledger: Ledger, window: number): ContinuationCursor {
+  const requirementTokens = estimateContextTokens(
+    ledger.requirements.filter(entry => entry.status === 'active').map(entry => entry.text),
+  );
+  return {
+    version: 1,
+    eventSeq: ledger.cursor,
+    detailTokens: Math.min(evidenceDetailBudget(window), Math.max(0, window - requirementTokens)),
+  };
+}
+
+/** Match occurrences, including repeated identical user content, rather than trusting summary text. */
+function requirementsInMessages(messages: readonly Message[], ledger: Ledger): Requirement[] {
+  const byText = new Map<string, Requirement[]>();
+  for (const entry of ledger.requirements) {
+    if (entry.status === 'needs-confirmation') continue;
+    const queue = byText.get(entry.text) ?? [];
+    queue.push(entry);
+    byText.set(entry.text, queue);
+  }
+  const consumed = new Map<string, number>();
+  return messages.flatMap(message => {
+    if (!userRequirementText(message)) return [];
+    const index = consumed.get(message.content) ?? 0;
+    consumed.set(message.content, index + 1);
+    const entry = byText.get(message.content)?.[index];
+    return entry ? [entry] : [];
+  });
+}
+
+function requirementItem(requirement: Requirement): LedgerItem {
+  return {
+    id: requirement.id,
+    text: `[${requirement.id}]${requirement.supersedes?.length ? ` replaces ${requirement.supersedes.join(', ')}` : ''}\n${requirement.text}`,
+    requirement,
+  };
+}
+
+function checkItem(check: Check, inline: boolean): LedgerItem {
+  const status = [
+    check.status,
+    check.stale && !check.resolved ? 'stale after a recorded write' : '',
+    check.resolved ? 'resolved' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const excerpt = check.excerpt.join('\n');
+  const reference = check.outputId
+    ? `[tool_output output_id=${check.outputId}; use tool_output to retrieve archived evidence]`
+    : '';
+  const detail = inline ? [excerpt, reference] : [reference];
+  return {
+    id: `${check.id}:${status}`,
+    text: [
+      `[${check.id}; call ${check.callId}; ${status}${check.at ? `; ${check.at}` : ''}]`,
+      `Command: ${check.command}`,
+      `Exit code: ${check.exitCode ?? 'unknown'}`,
+      ...(check.resolvedBy ? [`Resolved by ${check.resolvedBy}.`] : []),
+      ...detail.filter(Boolean),
+    ].join('\n'),
+    check,
+  };
+}
+
+function checkItems(checks: Check[], budget: number): LedgerItem[] {
+  let remaining = budget;
+  return checks.map(check => {
+    const cost = tokens(check.excerpt.join('\n'));
+    const inline = !check.outputId || cost <= remaining;
+    if (inline) remaining = Math.max(0, remaining - cost);
+    return checkItem(check, inline);
+  });
+}
+
+const openCheck = (check: Check) => !check.resolved && (check.status !== 'passed' || check.stale);
+
+function ledgerMessage(items: LedgerItem[]): Message {
+  const hasRequirements = items.some(item => item.requirement);
+  const hasChecks = items.some(item => item.check);
+  return {
+    role: 'user',
+    content: [
+      LEDGER_HEADER,
+      ...(hasRequirements
+        ? ['Recorded user requirements (chronological, later messages take precedence on conflict):']
+        : []),
+      ...(hasChecks ? ['Host check records take precedence over conflicting claims in the handoff.'] : []),
+      ...items.map(item => item.text),
+    ].join('\n\n'),
+  };
+}
+
+export function snapshotLedger(
+  recovery: RecoveredConversation,
+  current: Ledger,
+  snapshot: ContextSnapshot,
+  folded: readonly Message[],
+  window: number,
+): LedgerItem[] {
+  const foldedEventSeq = (recovery.messageSources ?? []).reduce(
+    (max, source) => ('seq' in source && source.index < snapshot.throughRevision ? Math.max(max, source.seq) : max),
+    0,
+  );
+  const cutoff = foldedEventSeq ? (snapshot.ledger?.eventSeq ?? foldedEventSeq) : 0;
+  const ledger = deriveContinuationLedger(recovery, cutoff);
+  const superseded = new Set(
+    current.requirements.filter(entry => entry.status === 'superseded').map(entry => entry.id),
+  );
+  const key = (message: Message) => JSON.stringify([message.toolCallId, message.toolName, message.content]);
+  const foldedResults = new Map<string, number>();
+  for (const message of folded)
+    if (message.role === 'tool') {
+      const id = key(message);
+      foldedResults.set(id, (foldedResults.get(id) ?? 0) + 1);
+    }
+  const foldedSeqs = new Set<number>();
+  for (const source of recovery.messageSources ?? []) {
+    const message = recovery.messages[source.index]!;
+    if (message.role !== 'tool') continue;
+    const id = key(message);
+    const remaining = foldedResults.get(id) ?? 0;
+    if (remaining > 0) {
+      foldedResults.set(id, remaining - 1);
+      foldedSeqs.add('seq' in source ? source.seq : inheritedSequence(source.index));
+    }
+  }
+  return [
+    ...requirementsInMessages(folded, ledger)
+      .filter(entry => entry.status === 'active' && !superseded.has(entry.id))
+      .map(requirementItem),
+    ...checkItems(
+      ledger.checks.filter(check => openCheck(check) && foldedSeqs.has(check.seq)),
+      snapshot.ledger?.detailTokens ?? evidenceDetailBudget(window),
+    ),
+  ];
+}
+
+/** Quoting scopes every summary line as a model claim, including multiline claims. */
+export function quoteHandoff(content: string): string {
+  const [header, ...body] = content.split('\n');
+  return [header, ...body.map(line => `> ${line}`)].join('\n');
+}
+
+export function hideSuperseded(messages: Message[], ledger: Ledger, folded: readonly Message[]): Message[] {
+  const superseded = new Set(ledger.requirements.filter(entry => entry.status === 'superseded').map(entry => entry.id));
+  if (!superseded.size) return messages;
+  const matched = requirementsInMessages([...folded, ...messages], ledger).slice(
+    requirementsInMessages(folded, ledger).length,
+  );
+  let cursor = 0;
+  return messages.map(message => {
+    if (!userRequirementText(message) || matched[cursor]?.text !== message.content) return message;
+    const entry = matched[cursor++]!;
+    if (!superseded.has(entry.id)) return message;
+    return {role: 'user' as const, content: `${SUPERSEDED_HEADER}\nReplaced requirement ${entry.id}.`};
+  });
+}
+
+function visibleCheck(history: readonly Message[], check: Check): boolean {
+  if (check.stale || check.resolved) return false;
+  const index = history.findLastIndex(message => message.toolCallId === check.callId);
+  if (index === -1 || history.findIndex(message => message.toolCallId === check.callId) !== index) return false;
+  const result = history[index]!;
+  const call = history.slice(0, index).findLast(message => message.toolCalls?.some(call => call.id === check.callId));
+  return (
+    !!call?.toolCalls?.some(
+      call => call.id === check.callId && commandKey(call) && commandText(call) === check.command,
+    ) &&
+    (typeof check.exitCode === 'number'
+      ? result.content.startsWith(`Exit code: ${check.exitCode}\n`)
+      : check.status === 'running' && result.content.startsWith('Running session: ')) &&
+    check.excerpt.every(line => result.content.includes(line))
+  );
+}
+
+/** Final integrity pass; receipts are checked against host frames or their own user/tool message. */
+export function missingLedgerItems(
+  history: readonly Message[],
+  ledger: Ledger,
+  frames: readonly {message: Message; items: LedgerItem[]}[],
+  window: number,
+  detailBudget = evidenceDetailBudget(window),
+): {items: LedgerItem[]; counts: ContextIntegrityCounts} {
+  const userMessages = new Set(history.filter(message => message.role === 'user').map(message => message.content));
+  const visibleItems = frames.filter(frame => userMessages.has(frame.message.content)).flatMap(frame => frame.items);
+  const covered = new Set(visibleItems.map(item => item.id));
+  const historicalChecks = new Set(
+    visibleItems.flatMap(item => (item.check && !item.check.resolved ? [item.check.id] : [])),
+  );
+  const checks = [
+    ...checkItems(ledger.checks.filter(openCheck), detailBudget),
+    ...ledger.checks
+      .filter(check => check.resolved && historicalChecks.has(check.id))
+      .map(check => checkItem(check, false)),
+  ];
+  const requirements = ledger.requirements.filter(entry => entry.status === 'active').map(requirementItem);
+  const userCounts = new Map<string, number>();
+  for (const message of history)
+    if (userRequirementText(message)) {
+      userCounts.set(message.content, (userCounts.get(message.content) ?? 0) + 1);
+    }
+  const required = requirements.length + checks.length;
+  const items = [...requirements, ...checks].filter(item => {
+    if (covered.has(item.id)) return false;
+    if (item.check) return !visibleCheck(history, item.check);
+    const text = item.requirement!.text;
+    const count = userCounts.get(text) ?? 0;
+    if (count) userCounts.set(text, count - 1);
+    return count === 0;
+  });
+  return {items, counts: {required, present: required - items.length, restored: 0, missing: items.length}};
+}
+
+export function assertRequirementsFit(ledger: Ledger, window: number): void {
+  if (
+    estimateContextTokens(ledger.requirements.filter(entry => entry.status === 'active').map(entry => entry.text)) >=
+    window
+  )
+    throw new FutrynError('CONTEXT_LIMIT');
+}
+
+export interface LedgerFrame {
+  message: Message;
+  items: LedgerItem[];
+}
+
+export function ledgerFrame(items: LedgerItem[]): LedgerFrame | undefined {
+  return items.length ? {items, message: ledgerMessage(items)} : undefined;
+}
+
+export function foldedLedger(ledger: Ledger, folded: readonly Message[], window: number): LedgerItem[] {
+  return [
+    ...requirementsInMessages(folded, ledger)
+      .filter(entry => entry.status === 'active')
+      .map(requirementItem),
+    ...checkItems(ledger.checks.filter(openCheck), evidenceDetailBudget(window)),
+  ];
+}

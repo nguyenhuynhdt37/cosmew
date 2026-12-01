@@ -2,6 +2,7 @@ import {z} from 'zod';
 import type {Message, Selection} from './models';
 
 export interface StoredMessage extends Message {
+  inheritedContinuation?: import('./recovery').InheritedContinuation;
   revision: number;
   state: 'pending' | 'committed' | 'interrupted';
 }
@@ -131,6 +132,8 @@ export interface ConversationStore {
   ): {steerId: string; content: string}[];
   listNextTurn?(id: string): readonly {id: string; content: string}[];
   recordExecution?(id: string, turnId: string, event: import('./recovery').ExecutionEventData): number;
+  /** Explicit host action; ids are scoped to this conversation. */
+  supersedeRequirement?(id: string, requirementId: string, byId: string): void;
   recover?(id: string): import('./recovery').RecoveredConversation;
   saveTask?(id: string, task: import('./recovery').ActiveTaskCheckpoint): void;
   saveContextSnapshot?(id: string, snapshot: import('./recovery').ContextSnapshot): void;

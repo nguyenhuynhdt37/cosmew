@@ -307,6 +307,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   retractQueuedEntries: unsupported('retractQueuedEntries', 'Selectively retracts queued entries on backend'),
   promptHistory: unsupportedRead('promptHistory', 'Queries durable prompt history from SQLite on backend'),
   steerMessage: unsupported('steerMessage', 'Steers active turn with durable input on backend'),
+  supersedeRequirement: rpc('Records explicit requirement supersession on backend'),
   compact: rpc('Runs model/extractive compaction on backend', true),
   usage: snap('Reads session/account usage summary from snapshot'),
   limits: snap('Reads cached account limits from snapshot'),

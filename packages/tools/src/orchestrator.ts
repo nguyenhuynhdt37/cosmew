@@ -130,12 +130,15 @@ export class ToolOrchestrator {
         )
         .digest('hex');
       // Best-effort evidence persistence must never turn a completed side effect into a retryable failure.
+      const publishArchivePointer = commandCapture || Buffer.byteLength(content) > 24000 || result.truncated;
+      const checkResult =
+        (call.name === 'exec_command' || call.name === 'write_stdin') && result.exitCode !== undefined;
       if (
         archiveSource &&
         archiveScope?.session &&
         archiveContext &&
         result.status !== 'denied' &&
-        (commandCapture || Buffer.byteLength(content) > 24000 || result.truncated)
+        (publishArchivePointer || checkResult)
       ) {
         try {
           const outputId = this.options.outputArchive!.store.put(archiveScope, {
@@ -145,9 +148,11 @@ export class ToolOrchestrator {
             sourceTruncated,
           });
           evidenceOutputId = outputId;
-          pointer = `\n\n[tool_output output_id=${outputId}; use tool_output to retrieve archived evidence]`;
+          if (publishArchivePointer)
+            pointer = `\n\n[tool_output output_id=${outputId}; use tool_output to retrieve archived evidence]`;
         } catch {
-          pointer = '\n\n[tool_output unavailable: archive storage failed; captured evidence cannot be retrieved.]';
+          if (publishArchivePointer)
+            pointer = '\n\n[tool_output unavailable: archive storage failed; captured evidence cannot be retrieved.]';
         }
       }
       const budget = call.name === 'skill' ? 65536 : 60000;

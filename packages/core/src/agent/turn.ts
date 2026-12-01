@@ -5,6 +5,7 @@ import {
   messageSchema,
   providerReplaySchema,
   type ProviderReplay,
+  type ContextIntegrityCounts,
   type ExecutionEventData,
   type Message,
   type ModelEvent,
@@ -28,7 +29,18 @@ import {
   pruneOldToolOutputs,
   truncateToolResults,
 } from '../context/builder';
-import {compactHistory, useContextSnapshot} from '../context/compaction';
+import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
+import {
+  assertRequirementsFit,
+  continuationCursor,
+  deriveContinuationLedger,
+  foldedLedger,
+  ledgerFrame,
+  missingLedgerItems,
+  quoteHandoff,
+  type Ledger,
+  type LedgerFrame,
+} from '../context/continuation-ledger';
 import {
   AUTO_COMPACT_FRACTION,
   assembleHandoff,
@@ -117,6 +129,7 @@ interface PreparedRequest {
   offerTools: boolean;
   instructions: string;
   context: RequestContext;
+  integrity?: ContextIntegrityCounts;
 }
 
 /** What one model response produced. */
@@ -211,7 +224,9 @@ export class TurnRun {
    * handoff, with `consumed` tool-round messages already folded into it. Memory only; the journal is
    * intact, and the next turn compacts durably if the context is still large.
    */
-  private base?: {messages: Message[]; consumed: number};
+  private base?: {messages: Message[]; consumed: number; frame?: LedgerFrame};
+  private readonly deliveredSteering = new Set<string>();
+  private readonly integrityFrames: LedgerFrame[] = [];
   /** Model-only replacements kept stable after each pruning pass. */
   private readonly prunedToolOutputs = new WeakMap<Message, string>();
   /** Model-only overrides for tool results that were cut under context pressure. */
@@ -543,6 +558,7 @@ export class TurnRun {
         : ((await this.host.options.skills?.loadPrompt(item.message.content, this.signal)) ?? []);
       this.signal.throwIfAborted();
       this.turn.pending.shift();
+      this.deliveredSteering.add(item.steerId);
       this.steps.push(...skillBodies.map(content => messageSchema.parse({role: 'user', content})), item.message);
       if (!isSynthetic) {
         if (!state.task) state.task = taskForRequest(item.message.content);
@@ -573,7 +589,13 @@ export class TurnRun {
     const stepsWithNotices = this.stepsWithRuntimeNotices(0);
     const current = normalizeHistory([...this.carried, this.user, ...stepsWithNotices]);
     const taskMessage = this.initialRecoveryMessage;
-    let visible = useContextSnapshot(normalized, state.snapshot);
+    const recovery = host.store.recover?.(host.id);
+    const ledger = recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering);
+    const checkpoint = () =>
+      recovery && ledger
+        ? continuationHistory(normalized, recovery, ledger, this.window, state.snapshot)
+        : {messages: useContextSnapshot(normalized, state.snapshot), frame: undefined};
+    let visible = checkpoint();
     const compose = () =>
       this.base
         ? [
@@ -582,7 +604,7 @@ export class TurnRun {
             ...taskMessage,
             ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed)),
           ]
-        : [...this.projectMessages, ...visible, ...taskMessage, ...current];
+        : [...this.projectMessages, ...visible.messages, ...taskMessage, ...current];
     let source = compose();
     let history = this.modelVisibleHistory(source);
 
@@ -621,6 +643,23 @@ export class TurnRun {
       return Math.max(estimate, round > 0 ? (this.lastInput ?? 0) + (this.lastOutput ?? 0) : 0);
     };
 
+    if (ledger) {
+      try {
+        assertRequirementsFit(ledger, this.window);
+      } catch (error) {
+        const frame = this.base ? this.base.frame : visible.frame;
+        const {counts} = missingLedgerItems(
+          history,
+          ledger,
+          [...(frame ? [frame] : []), ...this.integrityFrames],
+          this.window,
+        );
+        this.record({type: 'context.integrity', counts});
+        this.stop = 'context_window';
+        throw error;
+      }
+    }
+
     // Compact before considering tool withdrawal, using the same pressure threshold.
     if (
       (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) &&
@@ -631,9 +670,9 @@ export class TurnRun {
       let strategy: 'model' | 'excerpt' | undefined;
       if (!this.modelCompactionOff && this.host.options.modelCompaction !== false) {
         try {
-          const folded = await this.compactWithModel(normalized, visible, current);
+          const folded = await this.compactWithModel(normalized, visible.messages, current, ledger);
           if (folded) {
-            visible = folded.visible;
+            visible = checkpoint();
             strategy = 'model';
           }
         } catch (error) {
@@ -654,14 +693,15 @@ export class TurnRun {
         const compacted = await compactHistory(
           normalized,
           state.task,
-          Math.max(0, recoveringOverflow ? Math.min(allowance, estimateTokens(visible)) : allowance),
+          Math.max(0, recoveringOverflow ? Math.min(allowance, estimateTokens(visible.messages)) : allowance),
           host.options.compactor,
           this.signal,
         );
         if (compacted && compacted.throughRevision > (state.snapshot?.throughRevision ?? 0)) {
+          if (ledger) bindContinuationCursor(compacted, continuationCursor(ledger, this.window));
           state.snapshot = compacted;
           host.store.saveContextSnapshot?.(host.id, compacted);
-          visible = useContextSnapshot(normalized, compacted);
+          visible = checkpoint();
           strategy = 'excerpt';
         }
       }
@@ -716,12 +756,39 @@ export class TurnRun {
       taskMessage.length > 0,
     );
     this.tools.retainVisibleEvidence(history);
+    const instructionsWithExtra = requestInstructions(instructions, additionalInstructions);
+    const calculateSize = (messages: Message[]) =>
+      requestContextTokens(estimateTokens(messages), tools, instructionsWithExtra);
+    let estimate = calculateSize(history);
+    let integrity: ContextIntegrityCounts | undefined;
+    if (ledger) {
+      const checkpointFrame = this.base ? this.base.frame : visible.frame;
+      const frames = [...(checkpointFrame ? [checkpointFrame] : []), ...this.integrityFrames];
+      const {items, counts} = missingLedgerItems(history, ledger, frames, this.window);
+      let restored = ledgerFrame(items);
+      let supplemented = restored ? [...history, restored.message] : history;
+      let size = calculateSize(supplemented);
+      if (restored && size >= this.window) {
+        // Keep the required check headers and reduce only page-able diagnostic detail.
+        restored = ledgerFrame(missingLedgerItems(history, ledger, frames, this.window, 0).items);
+        supplemented = restored ? [...history, restored.message] : history;
+        size = calculateSize(supplemented);
+      }
+      if (size >= this.window) {
+        this.record({type: 'context.integrity', counts});
+        this.stop = 'context_window';
+        throw new FutrynError('CONTEXT_LIMIT');
+      }
+      integrity = {...counts, restored: items.length, missing: 0};
+      if (restored) {
+        history = supplemented;
+        estimate = size;
+        this.integrityFrames.push(restored);
+        this.runtimeNotices.push({afterStep: this.steps.length, message: restored.message, artifact: false});
+      }
+    }
     const context = {
-      estimateTokens: requestContextTokens(
-        messageTokens,
-        tools,
-        requestInstructions(instructions, additionalInstructions),
-      ),
+      estimateTokens: estimate,
       limitTokens: this.window,
       outputReserve: this.maxOutputTokens ?? 0,
       messages: history.length,
@@ -730,7 +797,7 @@ export class TurnRun {
       this.stop = 'context_window';
       throw new FutrynError('CONTEXT_LIMIT');
     }
-    return {history, available, tools, offerTools, instructions, context};
+    return {history, available, tools, offerTools, instructions, context, integrity};
   }
 
   private modelVisibleHistory(messages: Message[]): Message[] {
@@ -753,6 +820,7 @@ export class TurnRun {
     normalized: Message[],
     visible: Message[],
     current: Message[],
+    ledger?: Ledger,
   ): Promise<{visible: Message[]} | undefined> {
     const {host} = this;
     const {state, store} = host;
@@ -785,8 +853,30 @@ export class TurnRun {
     const before = estimateTokens(input);
 
     if (inTurn) {
-      const retained = retainRecentUserMessages(input, retainedUserBudget(this.window));
+      const retained = ledger ? [] : retainRecentUserMessages(input, retainedUserBudget(this.window));
       let messages = modelSnapshotMessages({summary: handoff, retainedUserRequests: retained});
+      const inputs = [...normalized, ...current];
+      const liveUser = ledger
+        ? [this.user, ...this.steps].findLast(
+            message => message.role === 'user' && !isSyntheticSystemNotification(message.content),
+          )
+        : undefined;
+      const lastUserIndex = liveUser
+        ? inputs.findLastIndex(message => message.role === 'user' && message.content === liveUser.content)
+        : -1;
+      const frame = ledgerFrame(
+        ledger
+          ? foldedLedger(
+              ledger,
+              inputs.filter((_, index) => index !== lastUserIndex),
+              this.window,
+            )
+          : [],
+      );
+      if (frame?.items.some(item => item.check))
+        messages[0] = {...messages[0]!, content: quoteHandoff(messages[0]!.content)};
+      if (frame) messages.push(frame.message);
+      if (liveUser) messages.push(liveUser);
       // Keep the newest completed evidence round verbatim when it leaves ample headroom. Retain
       // the whole assistant/result group or nothing; never create orphaned tool messages.
       const recentStart = input.findLastIndex(message => message.role === 'assistant' && !!message.toolCalls?.length);
@@ -802,14 +892,15 @@ export class TurnRun {
           messages = candidate;
       }
       if (estimateTokens(messages) >= before) throw new FutrynError('CONTEXT_LIMIT');
-      this.base = {messages, consumed: this.steps.length};
+      this.base = {messages, consumed: this.steps.length, frame};
       return {visible};
     }
     const snapshot = modelSnapshot(
       normalized,
       handoff,
-      retainRecentUserMessages(normalized, retainedUserBudget(this.window)),
+      ledger ? [] : retainRecentUserMessages(normalized, retainedUserBudget(this.window)),
     );
+    if (ledger) bindContinuationCursor(snapshot, continuationCursor(ledger, this.window));
     if (estimateTokens(modelSnapshotMessages(snapshot)) >= before) throw new FutrynError('CONTEXT_LIMIT');
     state.snapshot = snapshot;
     store.saveContextSnapshot?.(host.id, snapshot);
@@ -900,7 +991,13 @@ export class TurnRun {
     try {
       try {
         this.signal.throwIfAborted();
-        this.record({type: 'model.requested', stepId, protocol: 2, context: prepared.context});
+        this.record({
+          type: 'model.requested',
+          stepId,
+          protocol: 2,
+          context: prepared.context,
+          ...(prepared.integrity ? {integrity: prepared.integrity} : {}),
+        });
         requested = true;
         this.turn.requestContext = prepared.context;
         const iterator = host.model

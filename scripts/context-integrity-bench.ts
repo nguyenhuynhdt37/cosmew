@@ -23,6 +23,7 @@ console.log(
       requirements: {required: requirements, present: retained},
       evidence: {required: evidence, correct},
       inputTokens: sum(row => row.inputTokens),
+      serializedLedgerTokens: sum(row => row.serializedLedgerTokens),
       compactions: sum(row => row.compactions),
       ledgerTokens: {
         requiredConstraints: sum(row => row.ledgerTokens.requiredConstraints),

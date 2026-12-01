@@ -149,8 +149,7 @@ export function oneStepHistory(ports: HistoryPorts) {
               if (!stillAt(current) || !stillAt(owner)) throw new FutrynError('POLICY');
               const fork = conversations.create(current.selection);
               conversations.bindWorkspace(fork, workspace);
-              let revision = 0;
-              for (const message of messages) revision = conversations.appendContext(fork, message);
+              const revision = conversations.copyContextPrefix(fork, owner.id, messages);
               checkpoints.recordRewind(target.id, sessionId, fork, 'undo:' + scope);
               checkpoints.publishUndo(intent!, fork, revision);
               return fork;

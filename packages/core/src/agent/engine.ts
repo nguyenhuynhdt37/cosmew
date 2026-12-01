@@ -18,10 +18,12 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import {contextSize, normalizeHistory} from '../context/builder';
-import {useContextSnapshot} from '../context/compaction';
+import {continuationHistory, useContextSnapshot} from '../context/compaction';
+import {deriveContinuationLedger} from '../context/continuation-ledger';
 import {compactConversation} from './compact';
 import {estimateInitialContext} from './request-context';
 import {TurnRun, markNonPreemptivePending} from './turn';
+import {SAFETY_LIMITS} from './turn-types';
 import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
 
 export {SAFETY_LIMITS, estimateTokens, type ConversationOptions, type TurnLimitsSnapshot} from './turn-types';
@@ -96,7 +98,16 @@ export class Conversation {
     const {messages, snapshot} = this.state;
     let prefix = this.previewHistory;
     if (prefix?.source !== messages || prefix.length !== messages.length || prefix.snapshot !== snapshot) {
-      const history = useContextSnapshot(messages, snapshot);
+      const recovered = snapshot ? this.store.recover?.(this.id) : undefined;
+      const history = recovered
+        ? continuationHistory(
+            messages,
+            recovered,
+            deriveContinuationLedger(recovered),
+            this.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens,
+            snapshot,
+          ).messages
+        : useContextSnapshot(messages, snapshot);
       prefix = {source: messages, length: messages.length, snapshot, count: history.length, ...contextSize(history)};
       this.previewHistory = prefix;
     }
@@ -116,6 +127,13 @@ export class Conversation {
     if (!live.length) return live;
     if (capture) this.builtinToolOffers ??= structuredClone(live.filter(tool => !liveToolOffer(tool)));
     return this.builtinToolOffers ? [...this.builtinToolOffers, ...live.filter(liveToolOffer)] : live;
+  }
+
+  /** Explicit host action on two durable requirements in the idle conversation. */
+  supersedeRequirement(id: string, byId: string): void {
+    if (this.running) throw new FutrynError('POLICY');
+    if (!this.store.supersedeRequirement) throw new FutrynError('UNSUPPORTED');
+    this.store.supersedeRequirement(this.id, id, byId);
   }
 
   /** Accepted instructions that no turn processed yet; the next `send` delivers them first. */

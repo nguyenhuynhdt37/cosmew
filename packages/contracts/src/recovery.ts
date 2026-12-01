@@ -5,6 +5,14 @@ import {requestContextSchema} from './telemetry';
 
 export const turnStateSchema = z.enum(['pending', 'running', 'interrupted', 'completed', 'failed', 'cancelled']);
 export type TurnState = z.infer<typeof turnStateSchema>;
+const contextIntegritySchema = z.object({
+  required: z.number().int().nonnegative(),
+  present: z.number().int().nonnegative(),
+  restored: z.number().int().nonnegative(),
+  missing: z.number().int().nonnegative(),
+});
+export type ContextIntegrityCounts = z.infer<typeof contextIntegritySchema>;
+
 export const executionEventDataSchema = z.discriminatedUnion('type', [
   /** `carried`: steering accepted by an earlier turn but never delivered, now part of this turn's input (ADR 0033). */
   z.object({
@@ -20,8 +28,10 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     stepId: z.string().uuid(),
     protocol: z.literal(2).optional(),
     context: requestContextSchema.optional(),
+    integrity: contextIntegritySchema.optional(),
   }),
   /** The provider completed this request's response (Codex ResponseEvent::Completed); its text is committed. */
+  z.object({type: z.literal('context.integrity'), counts: contextIntegritySchema}),
   z.object({type: z.literal('model.completed'), stepId: z.string().uuid()}),
   z.object({
     type: z.literal('model.finished'),
@@ -36,6 +46,7 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     outputTokens: z.number().int().nonnegative().nullable(),
   }),
   z.object({type: z.literal('assistant.text'), text: z.string()}),
+  z.object({type: z.literal('requirement.superseded'), id: z.string(), byId: z.string()}),
   z.object({type: z.literal('tool.call'), call: toolCallSchema}),
   z.object({
     type: z.literal('tool.intent'),
@@ -69,6 +80,13 @@ export interface ActiveTaskCheckpoint {
   lastSafeSequence: number;
   state: 'unfinished' | 'verified';
 }
+const continuationCursorSchema = z.object({
+  version: z.literal(1),
+  eventSeq: z.number().int().nonnegative(),
+  detailTokens: z.number().int().nonnegative(),
+});
+export type ContinuationCursor = z.infer<typeof continuationCursorSchema>;
+
 export interface ContextSnapshot {
   version: 1;
   throughRevision: number;
@@ -79,10 +97,27 @@ export interface ContextSnapshot {
   /** Extractive user requirements and result references; never an approval grant. */
   summary: string;
   retainedUserRequests: string[];
+  ledger?: ContinuationCursor;
 }
+/** Host provenance for messages copied into a fork; stored beside the copied message. */
+export const inheritedContinuationSchema = z.discriminatedUnion('kind', [
+  z.object({kind: z.literal('historical')}),
+  z.object({kind: z.literal('user'), supersededBy: z.number().int().positive().optional()}),
+  z.object({
+    kind: z.literal('tool-result'),
+    at: z.string().datetime(),
+    result: toolResultSchema.omit({content: true, attachments: true, evidenceOutputId: true}),
+  }),
+]);
+export type InheritedContinuation = z.infer<typeof inheritedContinuationSchema>;
+
+export type ContinuationMessageSource =
+  {index: number; seq: number} | {index: number; inherited: InheritedContinuation};
+
 export interface RecoveredConversation {
   messages: z.infer<typeof messageSchema>[];
   turns: DurableTurn[];
+  messageSources?: ContinuationMessageSource[];
   task?: ActiveTaskCheckpoint;
   compaction?: ContextSnapshot;
   /** Steering a finished turn accepted but never delivered; it opens the next turn (Codex on_task_finished keeps it). */
@@ -108,4 +143,5 @@ export const contextSnapshotSchema = z.object({
   strategy: z.enum(['deterministic', 'model']),
   summary: z.string(),
   retainedUserRequests: z.array(z.string()),
+  ledger: continuationCursorSchema.optional(),
 });

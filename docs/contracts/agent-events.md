@@ -1,6 +1,12 @@
 # Agent events và commands
 
-Current shared contract **1.82** adds optional `Integration.modelsDev` display metadata. Event envelopes are unchanged. [ADR 0144](../adr/0144-models-dev-provider-snapshot.md)
+Current shared contract **1.83** adds host continuation metadata. The local execution journal records
+`requirement.superseded {id, byId}` after an explicit host action. `model.requested.integrity` optionally records
+`{required, present, restored, missing}`. A local `context.integrity {counts}` records the same counters when
+a request is refused for integrity. The counters contain no message, command, output, reference or fingerprint.
+`ContextSnapshot.ledger` is optional and versioned independently of the v1 snapshot. Old snapshots restore
+from durable history. `client.supersedeRequirement(id, byId)` operates on the idle active conversation.
+The existing `CONTEXT_LIMIT` envelope reports an input that cannot fit. [ADR 0145](../adr/0145-continuation-ledger.md)
 
 Previous shared contract **1.81** adds the user preference `autoFormat` (default true) and the optional native `CommandRuntime.runFilter` port used by the existing file-edit tools. [ADR 0143](../adr/0143-auto-format-edited-files.md)
 

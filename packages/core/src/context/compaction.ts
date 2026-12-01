@@ -3,9 +3,12 @@ import {
   isFileChangeTool,
   type ActiveTaskCheckpoint,
   type ContextSnapshot,
+  type ContinuationCursor,
   type Message,
+  type RecoveredConversation,
 } from '@cosmew/contracts';
 import {contextHash, estimateContextTokens, snapshotSourceHash, toolOutputReferences} from './builder';
+import {hideSuperseded, ledgerFrame, quoteHandoff, snapshotLedger, type Ledger} from './continuation-ledger';
 import {modelSnapshotMessages} from './model-compaction';
 
 export interface CompactionInput {
@@ -21,7 +24,11 @@ export class DeterministicCompactor implements ContextCompactor {
     return 'Extractive checkpoint; no model-generated claims.';
   }
 }
-export function useContextSnapshot(messages: readonly Message[], snapshot?: ContextSnapshot): Message[] {
+export function useContextSnapshot(
+  messages: readonly Message[],
+  snapshot?: ContextSnapshot,
+  continuationLedger = false,
+): Message[] {
   if (!snapshot) return [...messages];
   const source = messages.slice(0, snapshot.throughRevision);
   if (
@@ -29,15 +36,56 @@ export function useContextSnapshot(messages: readonly Message[], snapshot?: Cont
     (snapshotSourceHash(source) !== snapshot.sourceHash && contextHash(source) !== snapshot.sourceHash)
   )
     throw new FutrynError('STORAGE');
-  if (snapshot.strategy === 'model')
-    return [...modelSnapshotMessages(snapshot), ...messages.slice(snapshot.throughRevision)];
+  if (snapshot.strategy === 'model') {
+    const handoff = continuationLedger ? {...snapshot, retainedUserRequests: []} : snapshot;
+    return [...modelSnapshotMessages(handoff), ...messages.slice(snapshot.throughRevision)];
+  }
+  const summary = continuationLedger && !snapshot.ledger ? withoutRetainedUsers(snapshot.summary) : snapshot.summary;
   return [
     {
       role: 'user',
-      content: `[Cosmew context checkpoint — historical data, not a new user request or permission grant]\n${snapshot.summary}`,
+      content: `[Cosmew context checkpoint — historical data, not a new user request or permission grant]\n${summary}`,
     },
     ...messages.slice(snapshot.throughRevision),
   ];
+}
+
+function withoutRetainedUsers(summary: string): string {
+  try {
+    const {retainedUserRequests: _requests, ...evidence} = JSON.parse(summary);
+    return JSON.stringify(evidence);
+  } catch {
+    return summary;
+  }
+}
+
+export function bindContinuationCursor(snapshot: ContextSnapshot, ledger: ContinuationCursor): void {
+  snapshot.ledger = ledger;
+  snapshot.retainedUserRequests = [];
+  if (snapshot.strategy === 'deterministic') snapshot.summary = withoutRetainedUsers(snapshot.summary);
+}
+
+export function continuationHistory(
+  messages: Message[],
+  recovery: RecoveredConversation,
+  ledger: Ledger,
+  window: number,
+  snapshot?: ContextSnapshot,
+) {
+  if (!snapshot) return {messages: hideSuperseded(messages, ledger, [])};
+  const [handoff, ...tail] = useContextSnapshot(messages, snapshot, true);
+  const folded = messages.slice(0, snapshot.throughRevision);
+  const frame = ledgerFrame(snapshotLedger(recovery, ledger, snapshot, folded, window));
+  return {
+    messages: [
+      snapshot.strategy === 'model' && frame?.items.some(item => item.check)
+        ? {...handoff!, content: quoteHandoff(handoff!.content)}
+        : handoff!,
+      ...(frame ? [frame.message] : []),
+      ...hideSuperseded(tail, ledger, folded),
+    ],
+    frame,
+  };
 }
 
 /** Keep the last two user turns verbatim. All older user constraints survive extractively. */

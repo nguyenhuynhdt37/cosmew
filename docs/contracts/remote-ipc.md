@@ -15,6 +15,10 @@ The first returns only metadata. The latter two take the standard remote AbortSi
 and send the new session snapshot on success. File snapshots remain in the backend.
 The IPC envelope is unchanged. [ADR 0141](../adr/0141-one-step-undo-redo.md)
 
+SDK contract 1.83 adds the idle-session RPC `supersedeRequirement(id, byId)`. The backend validates both
+requirement IDs against the active conversation's delivered journal. The call records a user decision
+about continuation only. [ADR 0145](../adr/0145-continuation-ledger.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).

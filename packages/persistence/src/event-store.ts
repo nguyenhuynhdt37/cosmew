@@ -46,11 +46,18 @@ function legacySignature(legacy: StoredMessage[]): string {
 function cloneRecovered(recovered: RecoveredConversation): RecoveredConversation {
   return {
     messages: [...recovered.messages],
+    ...(recovered.messageSources ? {messageSources: structuredClone(recovered.messageSources)} : {}),
     turns: recovered.turns.map(turn => ({...turn, events: [...turn.events]})),
     ...(recovered.pendingInput ? {pendingInput: [...recovered.pendingInput]} : {}),
     ...(recovered.task ? {task: structuredClone(recovered.task)} : {}),
     ...(recovered.compaction
-      ? {compaction: {...recovered.compaction, retainedUserRequests: [...recovered.compaction.retainedUserRequests]}}
+      ? {
+          compaction: {
+            ...recovered.compaction,
+            retainedUserRequests: [...recovered.compaction.retainedUserRequests],
+            ...(recovered.compaction.ledger ? {ledger: {...recovered.compaction.ledger}} : {}),
+          },
+        }
       : {}),
   };
 }
@@ -135,7 +142,12 @@ export class ExecutionJournal {
       }
       return this.db
         .transaction(() => {
-          if (event.type === 'user.accepted' || event.type === 'turn.finished') throw new FutrynError('STORAGE');
+          if (
+            event.type === 'user.accepted' ||
+            event.type === 'turn.finished' ||
+            event.type === 'requirement.superseded'
+          )
+            throw new FutrynError('STORAGE');
           if (
             event.type === 'user.steered' &&
             (event.message.role !== 'user' || event.message.toolCalls?.length || event.message.toolCallId)
@@ -155,6 +167,35 @@ export class ExecutionJournal {
       if (e instanceof FutrynError) throw e;
       throw new FutrynError('STORAGE');
     }
+  }
+  supersede(id: string, requirementId: string, byId: string): void {
+    // An explicit idle host operation attaches to the last turn for ordering only.
+    this.db
+      .transaction(() => {
+        this.abandonDead(id);
+        const row = this.db
+          .query('SELECT id,state FROM execution_turns WHERE conversation=? ORDER BY user_revision DESC LIMIT 1')
+          .get(id) as Pick<TurnRow, 'id' | 'state'> | null;
+        if (!row || row.state === 'pending' || row.state === 'running') throw new FutrynError('POLICY');
+        const delivered = new Set(
+          this.recover(id, []).messageSources?.flatMap(source => ('seq' in source ? [source.seq] : [])),
+        );
+        const find = (requirement: string) => {
+          const match = /^user:([1-9][0-9]*)$/.exec(requirement);
+          if (!match) throw new FutrynError('INVALID_INPUT');
+          const seq = Number(match[1]);
+          const record = this.db
+            .query('SELECT data FROM conversation_events WHERE conversation=? AND seq=?')
+            .get(id, seq) as {data: string} | null;
+          const event = record && executionEventDataSchema.parse(JSON.parse(record.data));
+          if (!delivered.has(seq) || (event?.type !== 'user.accepted' && event?.type !== 'user.steered'))
+            throw new FutrynError('NOT_FOUND');
+          return seq;
+        };
+        if (find(requirementId) >= find(byId)) throw new FutrynError('INVALID_INPUT');
+        this.append(id, row.id, {type: 'requirement.superseded', id: requirementId, byId});
+      })
+      .immediate();
   }
   finish(id: string, revision: number, state: TurnState, errorCode?: string): void {
     const row = this.db
@@ -305,7 +346,7 @@ export class ExecutionJournal {
             lastSeq = records.at(-1)?.seq ?? 0;
           }
 
-          const {messages, pendingInput} = reconstructConversation(
+          const {messages, pendingInput, messageSources} = reconstructConversation(
             rows,
             turns,
             legacy,
@@ -322,6 +363,7 @@ export class ExecutionJournal {
           const recovered: RecoveredConversation = {
             messages,
             turns,
+            ...(messageSources.length ? {messageSources} : {}),
             ...(pendingInput.size
               ? {pendingInput: [...pendingInput].map(([steerId, message]) => ({steerId, message}))}
               : {}),

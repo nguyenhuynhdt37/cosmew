@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {accountSchema, FutrynError, providerSchema, type CommandRuntime, type ToolResult} from '@cosmew/contracts';
 import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
 import {ProviderAdapter, ProviderTransport} from '@cosmew/models';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {openPrivateDatabase, SqliteConversations, SqliteToolOutputArchive} from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -77,9 +77,15 @@ const READ_TEXT =
 const TRUNCATED_TOOL = '[Cosmew context truncation:';
 const TRUNCATED_USER = '[user message truncated by compaction]';
 
-function makeHarness(
+export function makeHarness(
   root: string,
-  options: {tools?: 'read' | 'exec_command'; summary?: string; failSummary?: boolean; commandOutput?: string},
+  options: {
+    tools?: 'read' | 'exec_command';
+    summary?: string;
+    failSummary?: boolean;
+    commandOutput?: string;
+    archive?: boolean;
+  },
 ) {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -151,12 +157,25 @@ function makeHarness(
       };
     },
   };
+  let permissionContext = 'original-rules';
+  let archive = options.archive ? new SqliteToolOutputArchive(db) : undefined;
   const dispatcher = options.tools
     ? new ToolDispatcher({
         workspace: new WorkspaceRoot(workspace),
         grants: new SessionGrants(),
         approve: async () => 'once',
         redact: text => text,
+        ...(options.archive
+          ? {
+              outputArchive: {
+                get store() {
+                  return archive!;
+                },
+                scope: () => ({workspace, session: conversation.id}),
+                permissionContext: () => permissionContext,
+              },
+            }
+          : {}),
         commands: options.tools === 'exec_command' ? commands : undefined,
         sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
       })
@@ -170,7 +189,7 @@ function makeHarness(
       contextLimit: () => contextWindowTokens,
       autoCompact: () => false,
     });
-  let conversation = make();
+  let conversation: Conversation = make();
   return {
     workspace,
     get compactions() {
@@ -220,17 +239,35 @@ function makeHarness(
         throw error;
       }
     },
-    reopen() {
+    reopen({legacySnapshot = false} = {}) {
       const id = conversation.id;
       const checkpoint = store.recover(id).compaction;
       requireFixture(checkpoint, 'no checkpoint before SQLite close');
+      if (legacySnapshot) {
+        const {ledger: _ledger, ...versionOne} = checkpoint;
+        store.saveContextSnapshot(id, versionOne);
+      }
       db.close();
       db = openPrivateDatabase(join(root, 'state'));
       store = new SqliteConversations(db);
+      if (archive) archive = new SqliteToolOutputArchive(db);
       requireFixture(
         store.recover(id).compaction?.sourceHash === checkpoint.sourceHash,
         'checkpoint missing after SQLite reopen',
       );
+      conversation = make(id);
+    },
+    pageOutput(outputId: string) {
+      return dispatcher!.invoke({id: crypto.randomUUID(), name: 'tool_output', input: {output_id: outputId}});
+    },
+    setPermissionContext(context: string) {
+      permissionContext = context;
+    },
+    recovery: () => store.recover(conversation.id),
+    supersedeRequirement: (id: string, byId: string) => conversation.supersedeRequirement(id, byId),
+    forkPrefix(length: number) {
+      const id = store.create(selection);
+      store.copyContextPrefix(id, conversation.id, store.recover(conversation.id).messages.slice(0, length));
       conversation = make(id);
     },
     recordedResult(callId: string) {
@@ -559,6 +596,12 @@ export async function measureContextIntegrity(scenario: Scenario) {
         staleOrWrongEvidence,
         supersededRequirementsInFinalRequest,
         partialRequirementsInFinalRequest,
+        serializedLedgerTokens: approxTokens(
+          (request?.messages ?? [])
+            .filter(message => message.content?.startsWith('[Cosmew continuation ledger'))
+            .map(message => JSON.stringify(message))
+            .join(''),
+        ),
         inputTokens: request
           ? approxTokens(
               JSON.stringify(request.tools ?? []) + '\n' + request.messages.map(m => JSON.stringify(m)).join('\n'),

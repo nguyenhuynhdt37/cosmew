@@ -44,6 +44,7 @@ import {
   type SubagentStatus,
 } from '@cosmew/contracts';
 
+import {inheritedContinuationSchema, type InheritedContinuation} from '@cosmew/contracts';
 import {ExecutionJournal} from './event-store';
 
 /** Media kept per conversation (ADR 0041); older results lose their media first. */
@@ -57,11 +58,18 @@ function cloneRecoveredConversation(
 ): import('@cosmew/contracts').RecoveredConversation {
   return {
     messages: [...recovered.messages],
+    ...(recovered.messageSources ? {messageSources: structuredClone(recovered.messageSources)} : {}),
     turns: recovered.turns.map(turn => ({...turn, events: [...turn.events]})),
     ...(recovered.pendingInput ? {pendingInput: [...recovered.pendingInput]} : {}),
     ...(recovered.task ? {task: structuredClone(recovered.task)} : {}),
     ...(recovered.compaction
-      ? {compaction: {...recovered.compaction, retainedUserRequests: [...recovered.compaction.retainedUserRequests]}}
+      ? {
+          compaction: {
+            ...recovered.compaction,
+            retainedUserRequests: [...recovered.compaction.retainedUserRequests],
+            ...(recovered.compaction.ledger ? {ledger: {...recovered.compaction.ledger}} : {}),
+          },
+        }
       : {}),
   };
 }
@@ -122,9 +130,8 @@ function decodeRow(row: StoredRow): StoredMessage {
     !['pending', 'committed', 'interrupted'].includes(row.state)
   )
     throw new FutrynError('STORAGE');
-  const parts = row.parts
-    ? (JSON.parse(row.parts) as Pick<Message, 'toolCalls' | 'toolCallId' | 'toolName' | 'reasoning' | 'providerReplay'>)
-    : {};
+  const {inheritedContinuation: inherited, ...parts} = row.parts ? JSON.parse(row.parts) : {};
+  const inheritedContinuation = inherited === undefined ? undefined : inheritedContinuationSchema.parse(inherited);
   if (
     Object.keys(parts).some(
       key => !['toolCalls', 'toolCallId', 'toolName', 'reasoning', 'providerReplay'].includes(key),
@@ -132,11 +139,16 @@ function decodeRow(row: StoredRow): StoredMessage {
   )
     throw new FutrynError('STORAGE');
   const message = messageSchema.parse({role: row.role, content: row.content, ...parts});
-  return {...message, revision: row.revision, state: row.state};
+  return {
+    ...message,
+    revision: row.revision,
+    state: row.state,
+    ...(inheritedContinuation ? {inheritedContinuation} : {}),
+  };
 }
 
 function toMessage(stored: StoredMessage): Message {
-  const {revision: _revision, state: _state, ...message} = stored;
+  const {revision: _revision, state: _state, inheritedContinuation: _source, ...message} = stored;
   return message;
 }
 
@@ -320,6 +332,11 @@ export class SqliteConversations implements ConversationStore {
       this.invalidate(id);
     }
   }
+  supersedeRequirement(id: string, requirementId: string, byId: string): void {
+    this.journal.supersede(id, requirementId, byId);
+    this.invalidate(id);
+  }
+
   recover(id: string): import('@cosmew/contracts').RecoveredConversation {
     const cached = this.recoverCache.get(id);
     const versionBefore = this.dbVersion();
@@ -756,8 +773,9 @@ export class SqliteConversations implements ConversationStore {
         const source = this.get(id);
         if (!source) throw new FutrynError('NOT_FOUND');
         const next = this.create(selection);
-        for (const message of source.recovery?.messages ?? source.messages.map(toMessage)) {
-          this.appendContext(next, message);
+        const messages = source.recovery?.messages ?? source.messages.map(toMessage);
+        this.copyContextPrefix(next, id, messages);
+        for (const message of messages) {
           if (message.attachments?.length && message.toolCallId)
             this.saveAttachments(next, message.toolCallId, message.attachments);
         }
@@ -785,11 +803,77 @@ export class SqliteConversations implements ConversationStore {
       .immediate();
   }
   /** Copied/synthetic context is not a new prompt submission and must not enter prompt history. */
-  appendContext(id: string, message: Message): number {
+  copyContextPrefix(id: string, fromId: string, prefix: readonly Message[]): number {
+    return this.db
+      .transaction(() => {
+        const recovery = this.recover(fromId);
+        const events = recovery.turns.flatMap(turn => turn.events);
+        const bySeq = new Map(events.map(event => [event.seq, event]));
+        const sources = new Map(recovery.messageSources?.map(source => [source.index, source]));
+        const userRevisions = new Map<string, number>();
+        const inheritedByIndex = new Map<number, InheritedContinuation>();
+        let matched = 0;
+        // Only matching prefix occurrences can contribute metadata (call ids can repeat in later turns).
+        for (; matched < prefix.length; matched++) {
+          const copy = prefix[matched]!;
+          const original = recovery.messages[matched];
+          if (
+            !original ||
+            copy.role !== original.role ||
+            copy.content !== original.content ||
+            copy.toolCallId !== original.toolCallId ||
+            JSON.stringify(copy.toolCalls) !== JSON.stringify(original.toolCalls)
+          )
+            break;
+          const source = sources.get(matched);
+          if (!source) continue;
+          if ('inherited' in source) {
+            inheritedByIndex.set(matched, source.inherited);
+            continue;
+          }
+          const event = bySeq.get(source.seq);
+          if (event?.data.type === 'user.accepted' || event?.data.type === 'user.steered') {
+            userRevisions.set(`user:${event.seq}`, matched + 1);
+            inheritedByIndex.set(matched, {kind: 'user'});
+          } else if (event?.data.type === 'tool.result') {
+            const {
+              content: _content,
+              attachments: _attachments,
+              evidenceOutputId: _archive,
+              ...result
+            } = event.data.result;
+            inheritedByIndex.set(matched, {kind: 'tool-result', at: event.at, result});
+          }
+        }
+        for (const {data} of events) {
+          if (data.type !== 'requirement.superseded') continue;
+          const oldRevision = userRevisions.get(data.id);
+          const newRevision = userRevisions.get(data.byId);
+          if (oldRevision && newRevision)
+            inheritedByIndex.set(oldRevision - 1, {kind: 'user', supersededBy: newRevision});
+        }
+        let revision = 0;
+        for (const [index, message] of prefix.entries()) {
+          const source = inheritedByIndex.get(index);
+          const eligible = source?.kind !== 'user' || !source.supersededBy || source.supersededBy <= matched;
+          revision = this.appendContext(id, message, eligible ? source : {kind: 'user'});
+        }
+        return revision;
+      })
+      .immediate();
+  }
+
+  appendContext(id: string, message: Message, source?: InheritedContinuation): number {
     return this.db
       .transaction(() => {
         const revision = this.append(id, message, 'committed', undefined, false);
         this.db.query('UPDATE messages SET created_at=NULL WHERE conversation=? AND revision=?').run(id, revision);
+        if (source)
+          this.db
+            .query(
+              "UPDATE messages SET parts=json_set(COALESCE(parts,'{}'),'$.inheritedContinuation',json(?)) WHERE conversation=? AND revision=?",
+            )
+            .run(JSON.stringify(inheritedContinuationSchema.parse(this.clean(source))), id, revision);
         this.db.query('DELETE FROM prompt_history WHERE conversation=? AND id=?').run(id, `message:${revision}`);
         return revision;
       })
@@ -1121,7 +1205,9 @@ export class SqliteConversations implements ConversationStore {
       const extraUsage = this.db.query('SELECT data FROM session_usage WHERE conversation=?').get(id) as {
         data: string;
       } | null;
-      const withMedia = this.withAttachments(id, messages);
+      const withMedia = this.withAttachments(id, messages).map(
+        ({inheritedContinuation: _source, ...message}) => message,
+      );
       const firstUser = messages.find(m => m.role === 'user')?.content ?? '';
       const lastMsg = messages.at(-1);
       const record: SessionRecord = {

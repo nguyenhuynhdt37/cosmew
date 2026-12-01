@@ -2838,9 +2838,8 @@ export function startup(
                 signal?.throwIfAborted();
                 const next = conversations.create(previous.selection);
                 conversations.bindWorkspace(next, canonicalWorkspace);
-                for (const message of messages.slice(0, target.conversationIndex))
-                  conversations.appendContext(next, message);
-                conversations.appendContext(next, summary.message);
+                conversations.copyContextPrefix(next, sessionId, messages.slice(0, target.conversationIndex));
+                conversations.appendContext(next, summary.message, {kind: 'historical'});
                 checkpointStore.recordRewind(id, sessionId, next, scope);
                 return {
                   checkpointId: id,
@@ -2881,11 +2880,15 @@ export function startup(
             if (!previous) throw new FutrynError('NOT_FOUND');
             const next = conversations.create(previous.selection);
             conversations.bindWorkspace(next, canonicalWorkspace);
-            for (const message of target.messages) conversations.appendContext(next, message);
-            conversations.appendContext(next, {
-              role: 'user',
-              content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
-            });
+            conversations.copyContextPrefix(next, sessionId, target.messages);
+            conversations.appendContext(
+              next,
+              {
+                role: 'user',
+                content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
+              },
+              {kind: 'historical'},
+            );
             checkpointStore.recordRewind(id, sessionId, next, scope);
             return {checkpointId: id, scope, restored: true, sessionId: next};
           }
@@ -2894,6 +2897,8 @@ export function startup(
         }),
       compactSession: (sessionId, instructions, signal) =>
         (activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv).compact(instructions, signal),
+      supersedeRequirement: (sessionId, id, byId) =>
+        withSession(sessionId, () => conversations.supersedeRequirement(sessionId, id, byId)),
       // Steering reaches only the conversation that owns the running turn; there is nothing to steer otherwise.
       steerTurn: (sessionId, content, expectedTurnId) =>
         activeConversations.get(sessionId)?.steer(content, expectedTurnId) ?? {

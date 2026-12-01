@@ -490,6 +490,7 @@ export interface FutrynBackendPorts {
     instructions: string | undefined,
     signal?: AbortSignal,
   ): Promise<CompactionOutcome>;
+  supersedeRequirement?(sessionId: string, id: string, byId: string): void;
   /** Steer the active turn of `sessionId` (ADR 0033). Absent when the backend cannot steer. */
   steerTurn?(sessionId: string, content: string, expectedTurnId?: string): SteerOutcome;
   /** Accepted instructions of `sessionId` that no turn processed yet (durable; they open its next turn). */
@@ -3247,6 +3248,14 @@ export class FutrynClient {
       this.emitReactiveEvent('idle');
       this.notifyStateChange();
     }
+  }
+
+  /** Explicit user/host decision. Requirement IDs are scoped to the active conversation. */
+  async supersedeRequirement(id: string, byId: string): Promise<void> {
+    if (this.sending) throw new FutrynError('POLICY');
+    if (!this.ports.supersedeRequirement) throw new FutrynError('UNSUPPORTED');
+    if (!this.currentSession) throw new FutrynError('NOT_FOUND');
+    this.ports.supersedeRequirement(this.currentSession.id, id, byId);
   }
 
   usage() {

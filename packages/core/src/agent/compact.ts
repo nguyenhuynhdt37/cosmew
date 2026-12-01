@@ -1,14 +1,14 @@
 import {attributeUsage, FutrynError, type CompactionOutcome} from '@cosmew/contracts';
 import {estimateContextTokens, normalizeHistory} from '../context/builder';
-import {compactHistory, useContextSnapshot} from '../context/compaction';
+import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
 import {
   assembleHandoff,
   modelSnapshot,
-  modelSnapshotMessages,
   retainedUserBudget,
   retainRecentUserMessages,
   summarizeWithModel,
 } from '../context/model-compaction';
+import {continuationCursor, deriveContinuationLedger} from '../context/continuation-ledger';
 import {SAFETY_LIMITS, type TurnHost} from './turn-types';
 
 /**
@@ -28,7 +28,14 @@ export async function compactConversation(
   state.task = recovered?.task ?? state.task;
 
   const normalized = normalizeHistory(state.messages);
-  const visible = useContextSnapshot(normalized, state.snapshot);
+  const contextLimit = host.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens;
+  const window = Math.max(1, contextLimit);
+  const ledger = recovered && deriveContinuationLedger(recovered);
+  const visibleFor = (snapshot: typeof state.snapshot) =>
+    recovered && ledger
+      ? continuationHistory(normalized, recovered, ledger, window, snapshot).messages
+      : useContextSnapshot(normalized, snapshot);
+  const visible = visibleFor(state.snapshot);
   const tokensBefore = estimateContextTokens(visible);
   const unchanged = (reason: string, usage: CompactionOutcome['usage'] = null): CompactionOutcome => ({
     compacted: false,
@@ -40,8 +47,6 @@ export async function compactConversation(
   if (!normalized.some(m => m.role === 'user')) return unchanged('empty');
   signal?.throwIfAborted();
 
-  const contextLimit = host.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens;
-  const window = Math.max(1, contextLimit);
   let failure = 'PROTOCOL';
   let usage: CompactionOutcome['usage'] = null;
   try {
@@ -62,9 +67,10 @@ export async function compactConversation(
     const snapshot = modelSnapshot(
       normalized,
       handoff,
-      retainRecentUserMessages(normalized, retainedUserBudget(window)),
+      ledger ? [] : retainRecentUserMessages(normalized, retainedUserBudget(window)),
     );
-    const tokensAfter = estimateContextTokens(modelSnapshotMessages(snapshot));
+    if (ledger) bindContinuationCursor(snapshot, continuationCursor(ledger, window));
+    const tokensAfter = estimateContextTokens(visibleFor(snapshot));
     if (tokensAfter >= tokensBefore) return unchanged('not_needed', usage);
     store.saveContextSnapshot?.(host.id, snapshot);
     state.snapshot = snapshot;
@@ -83,6 +89,7 @@ export async function compactConversation(
     signal,
   );
   if (!snapshot) return unchanged(failure, usage);
+  if (ledger) bindContinuationCursor(snapshot, continuationCursor(ledger, window));
   store.saveContextSnapshot?.(host.id, snapshot);
   state.snapshot = snapshot;
   return {
@@ -90,7 +97,7 @@ export async function compactConversation(
     strategy: 'excerpt',
     fallback: true,
     tokensBefore,
-    tokensAfter: estimateContextTokens(useContextSnapshot(normalized, snapshot)),
+    tokensAfter: estimateContextTokens(visibleFor(snapshot)),
     usage,
     reason: failure,
   };

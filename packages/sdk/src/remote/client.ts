@@ -1154,6 +1154,9 @@ export class RemoteCosmewClient implements CosmewClient {
   rewind(...args: Parameters<FutrynClient['rewind']>): ReturnType<FutrynClient['rewind']> {
     return this.invokeRpc('rewind', args) as ReturnType<FutrynClient['rewind']>;
   }
+  supersedeRequirement(id: string, byId: string): Promise<void> {
+    return this.invokeRpc('supersedeRequirement', [id, byId]) as Promise<void>;
+  }
   compact(instructions?: string, options?: {signal?: AbortSignal}): Promise<CompactionOutcome> {
     return this.invokeRpc('compact', [instructions, options]) as Promise<CompactionOutcome>;
   }

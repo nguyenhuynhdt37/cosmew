@@ -3,6 +3,8 @@ import {
   executionEventDataSchema,
   turnStateSchema,
   type ConversationEvent,
+  type ContinuationMessageSource,
+  type InheritedContinuation,
   type DurableTurn,
   type Message,
   type StoredMessage,
@@ -78,12 +80,15 @@ export function reconstructConversation(
   turns: DurableTurn[],
   legacy: StoredMessage[],
   retracted: ReadonlySet<string> = new Set(),
-): {messages: Message[]; pendingInput: PendingInputs} {
+): {messages: Message[]; pendingInput: PendingInputs; messageSources: ContinuationMessageSource[]} {
   const messages: Message[] = [];
+  const sourceEvents = new Map<Message, number>();
+  const inheritedSources = new Map<Message, InheritedContinuation>();
   const pendingInput: PendingInputs = new Map();
   let cursor = 0;
   const takeLegacy = () => {
-    const {revision: _revision, state: _state, ...message} = legacy[cursor++]!;
+    const {revision: _revision, state: _state, inheritedContinuation, ...message} = legacy[cursor++]!;
+    if (inheritedContinuation) inheritedSources.set(message, inheritedContinuation);
     messages.push(message);
   };
 
@@ -102,13 +107,18 @@ export function reconstructConversation(
           message.role === 'assistant' &&
           (message.providerReplay || message.reasoning),
       );
-    messages.push(...reconstructTurn(turn, pendingInput, retracted, continuation));
+    messages.push(...reconstructTurn(turn, pendingInput, retracted, continuation, sourceEvents));
 
     // Legacy messages covered by this turn are replaced by its reconstruction.
     while (cursor < legacy.length && legacy[cursor]!.revision <= end) cursor++;
   }
   while (cursor < legacy.length) takeLegacy();
-  return {messages, pendingInput};
+  const messageSources = messages.flatMap((message, index): ContinuationMessageSource[] => {
+    const seq = sourceEvents.get(message);
+    const inherited = inheritedSources.get(message);
+    return seq !== undefined ? [{index, seq}] : inherited ? [{index, inherited}] : [];
+  });
+  return {messages, pendingInput, messageSources};
 }
 
 /** Integrity of one turn's events. Any violation means the journal cannot be trusted. */
@@ -128,7 +138,13 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
 
   for (const [position, event] of turn.events.entries()) {
     const e = event.data;
-    if (finished || !Number.isFinite(Date.parse(event.at))) throw corrupt();
+    if (!Number.isFinite(Date.parse(event.at))) throw corrupt();
+    // Idle host mutations are ordered journal metadata, outside the turn's execution lifecycle.
+    if (e.type === 'requirement.superseded') {
+      if (!finished) throw corrupt();
+      continue;
+    }
+    if (finished) throw corrupt();
 
     switch (e.type) {
       case 'user.accepted':
@@ -189,18 +205,20 @@ export function reconstructTurn(
   pendingInput: PendingInputs,
   retracted: ReadonlySet<string> = new Set(),
   continuation: readonly Message[] = [],
+  sources?: Map<Message, number>,
 ): Message[] {
   const messages: Message[] = [];
   const segments = new ResponseSegments(messages, [...continuation]);
   const steered: {steerId: string; message: Message}[] = [];
   let requests = 0;
 
-  for (const {data: e} of turn.events) {
+  for (const {data: e, seq} of turn.events) {
     switch (e.type) {
       case 'assistant.text':
         segments.addText(e.text);
         break;
       case 'user.accepted':
+        sources?.set(e.message, seq);
         // Input carried over from earlier turns opens this turn, before its own message.
         for (const id of e.carried ?? []) {
           messages.push(pendingInput.get(id)!);
@@ -209,14 +227,20 @@ export function reconstructTurn(
         messages.push(e.message);
         break;
       case 'user.steered':
-        if (!retracted.has(e.steerId)) steered.push({steerId: e.steerId, message: e.message});
+        if (!retracted.has(e.steerId)) {
+          sources?.set(e.message, seq);
+          steered.push({steerId: e.steerId, message: e.message});
+        }
         break;
       case 'tool.call':
         segments.add({role: 'assistant', content: '', toolCalls: [e.call]});
         break;
-      case 'tool.result':
-        segments.add(resultMessage(e.result));
+      case 'tool.result': {
+        const message = resultMessage(e.result);
+        sources?.set(message, seq);
+        segments.add(message);
         break;
+      }
       case 'model.completed':
         segments.commit();
         break;
@@ -322,6 +346,7 @@ class ResponseSegments {
         const {
           revision: _revision,
           state: _state,
+          inheritedContinuation: _inherited,
           ...canonical
         } = this.continuation.splice(index, 1)[0]! as StoredMessage;
         this.out.push(canonical, ...this.segment.filter(message => message.role !== 'assistant'));
