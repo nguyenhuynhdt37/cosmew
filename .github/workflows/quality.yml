@@ -53,5 +53,8 @@ jobs:
           tests/contracts/r01-adaptive-phase3.test.ts
           tests/contracts/r01-cross-platform.test.ts
           tests/contracts/r01-benchmark.test.ts
+          tests/contracts/r01-shell-writes.test.ts
+          tests/contracts/session-model-switching.test.ts
+          tests/contracts/windows-secure-files.test.ts
           tests/contracts/terminal-screen.test.ts
           tests/contracts/branding-guard.test.ts

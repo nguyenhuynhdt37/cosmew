@@ -4,7 +4,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {HttpAssertion, RunningVerificationTask} from '@cosmew/contracts';
 
-import {canInspectLocalListeners, ownedSocket, type Endpoint} from './verification-http-inspect';
+import {canInspectLocalListeners, inspectProc, ownedSocket, type Endpoint} from './verification-http-inspect';
 
 export {canInspectLocalListeners} from './verification-http-inspect';
 const RESPONSE_LIMIT = 64 * 1024;
@@ -132,6 +132,27 @@ function observeResponse(
   }).finally(() => agent.destroy());
 }
 
+const httpRuntime = {platform: process.platform, canInspectLocalListeners, inspectProc, ownedSocket, openSocket};
+
+async function soleOwnedListener(
+  inspect: typeof inspectProc,
+  rootPid: number,
+  endpoint: Endpoint,
+  signal: AbortSignal,
+) {
+  const {listeners, unavailable} = await inspect(rootPid, endpoint, signal);
+  if (unavailable || listeners?.rows.length !== 1) return;
+  const inode = listeners.rows[0]?.inode;
+  if (!inode) return;
+  const owner = listeners.owners.get(inode);
+  if (owner)
+    return {
+      identity: {inode, rootStart: listeners.rootStart, pid: owner.pid, start: owner.start},
+      establishedPorts: listeners.establishedPorts,
+      synRecvPorts: listeners.synRecvPorts,
+    };
+}
+
 export async function observeLocalHttp(
   url: URL,
   method: string,
@@ -139,8 +160,9 @@ export async function observeLocalHttp(
   getTask: () => RunningVerificationTask | undefined,
   permitted: () => boolean,
   signal: AbortSignal,
+  runtime = httpRuntime,
 ): Promise<{response: Response; processId: number}> {
-  if (!canInspectLocalListeners()) throw new Error('Port ownership inspection is unavailable on this host.');
+  if (!runtime.canInspectLocalListeners()) throw new Error('Port ownership inspection is unavailable on this host.');
   const task = getTask();
   if (!task) throw new Error('The background task is no longer owned and running.');
   const stillOwned = () => {
@@ -148,6 +170,7 @@ export async function observeLocalHttp(
     return permitted() && current?.processId === task.processId && current.startedAt === task.startedAt;
   };
   const port = Number(url.port || 80);
+  const linux = runtime.platform === 'linux';
   const endpoints: Endpoint[] =
     url.hostname === 'localhost'
       ? [
@@ -158,32 +181,56 @@ export async function observeLocalHttp(
   while (stillOwned()) {
     signal.throwIfAborted();
     for (const endpoint of endpoints) {
-      if (!(await ownedSocket(task.processId, endpoint, signal)) || !stillOwned()) continue;
-      const socket = await openSocket(endpoint, signal).catch(() => undefined);
+      const listener = linux
+        ? await soleOwnedListener(runtime.inspectProc, task.processId, endpoint, signal)
+        : undefined;
+      if (linux ? !listener : !(await runtime.ownedSocket(task.processId, endpoint, signal))) continue;
+      if (!stillOwned()) continue;
+      const socket = await runtime.openSocket(endpoint, signal).catch(() => undefined);
       if (!socket) continue;
       try {
         // The listen-to-connect race can connect to a replacement listener. Verify the accepted
         // peer of this exact socket before sending the HTTP request, even with no run marker.
-        // On Linux, listeners using TCP_DEFER_ACCEPT (such as Bun.serve/uSockets) remain in
-        // SYN_RECV without a server fd/inode until the client writes at least 1 byte; writing only
-        // the first method byte wakes accept() without sending any path, header, or body.
         let peer: number | undefined;
         let sentPrefix: string | undefined;
         const swallowPreRequestError = () => {};
         socket.on('error', swallowPreRequestError);
-        for (let attempt = 0; attempt < 4 && socket.localPort && !socket.destroyed && stillOwned(); attempt++) {
-          peer = await ownedSocket(task.processId, endpoint, signal, socket.localPort);
-          if (peer) break;
-          const first = method[0];
-          if (attempt === 0 && process.platform === 'linux' && first && !sentPrefix) {
-            sentPrefix = first;
-            socket.write(first);
+        const clientPort = socket.localPort;
+        for (let attempt = 0; attempt < 4 && clientPort && !socket.destroyed && stillOwned(); attempt++) {
+          peer = await runtime.ownedSocket(task.processId, endpoint, signal, clientPort);
+          if (attempt === 0 && listener) {
+            // TCP_DEFER_ACCEPT can keep the server peer in SYN_RECV until the first byte.
+            // Recheck the listener's inode and process identities immediately before a possible wake byte.
+            const current = await soleOwnedListener(runtime.inspectProc, task.processId, endpoint, signal);
+            signal.throwIfAborted();
+            if (
+              !current ||
+              !isDeepStrictEqual(current.identity, listener.identity) ||
+              !stillOwned() ||
+              socket.destroyed
+            ) {
+              peer = undefined;
+              break;
+            }
+            if (
+              !peer &&
+              !current.establishedPorts.has(clientPort) &&
+              current.synRecvPorts.has(clientPort) &&
+              method[0]
+            ) {
+              sentPrefix = method[0];
+              socket.write(sentPrefix);
+            }
           }
+          if (peer) break;
           await delay(25, undefined, {signal});
         }
         socket.off('error', swallowPreRequestError);
-        if (!peer || !stillOwned() || socket.destroyed) continue;
-        // Send exactly once, including POST. Never redirect or retry a sent request.
+        if (!peer || !stillOwned() || socket.destroyed) {
+          if (sentPrefix) throw new Error('The awakened HTTP socket could not be attested.');
+          continue;
+        }
+        // Send exactly once. Never redirect or retry a sent request.
         const response = await observeResponse(socket, url, method, body, signal, sentPrefix);
         if (!permitted()) throw new Error('HTTP verification permission changed.');
         return {response, processId: peer};

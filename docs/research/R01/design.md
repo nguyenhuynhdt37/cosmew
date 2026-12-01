@@ -101,6 +101,13 @@ thiếu khả năng. Chỉ số: tỷ lệ báo hoàn thành sai, hoàn thành �
 
 Desktop và trình duyệt first-party ngoài phạm vi đầu. Kết quả benchmark dùng để đo chất lượng bằng chứng.
 Reviewer chỉ nhận gói bằng chứng và kết quả reviewer phụ thuộc vào các quan sát host cung cấp.
+Trên Linux, probe không gửi byte đánh thức nếu bảng đã hiện đúng tuple `ESTABLISHED`. Hai lần đọc procfs
+vẫn có thể bỏ sót thay đổi thoáng qua của tập `SO_REUSEPORT` hoặc trạng thái TCP vì procfs không xác nhận
+nguyên tử kết nối đang chờ thuộc inode listener nào.
+
+Ghi qua shell được kiểm tại các mốc lấy fingerprint. Khi workspace không có Git, chỉ oracle đã ghim
+nằm trong phạm vi quan sát. Tệp bị ignore, thay đổi bên ngoài workspace và ghi rồi hoàn tác giữa hai
+mốc có thể bị bỏ sót. Verdict công bố coverage của lần lấy mẫu.
 
 ## 9. Trạng thái triển khai
 
@@ -118,15 +125,36 @@ Reviewer chỉ nhận gói bằng chứng và kết quả reviewer phụ thuộc
   yêu cầu có trạng thái `authorized_edit`, và kết quả trái ngược cùng thế hệ ghi có dấu `flaky`. Số đo
   dùng provider kịch bản. Hiệu quả reviewer với provider live cần nghiệm thu riêng.
 
+- **Ghi qua shell (contract 1.90).** Thay đổi thấy từ Git status, HEAD hoặc hash oracle làm bằng chứng
+  trước đó cũ, kể cả khi lệnh kiểm tự ghi. Các mốc ngoài tool được ghi bền vững. Xem phần bổ sung trong
+  [ADR 0147](../../adr/0147-host-verification.md#bổ-sung-r01--ghi-qua-shell-contract-190).
+
 ## 10. Probe đa nền tảng
 
 | Nền tảng | HTTP loopback đã triển khai | PTY và bằng chứng |
 | --- | --- | --- |
 | macOS | `lsof` hệ thống kiểm nhóm tiến trình và TCP peer của đúng socket đã mở. | **Đã xác minh live trên host macOS arm64** (HTTP loopback thật + native PTY thật). |
-| Linux | Procfs kiểm PID, PGID, cây tiến trình, inode trong `fd` và hàng TCP/TCPv6 (hỗ trợ `TCP_DEFER_ACCEPT` bằng 1 byte method trước khi gửi path/header/body). Chỉ thử `lsof` khi không đọc được procfs cần thiết. | **Đã xác minh live trên Linux (`oven/bun:1.4.4`, không cài `lsof`)**: 139 pass, 0 fail (HTTP loopback `/proc` thật + native Linux PTY thật). |
+| Linux | Cả hai bảng TCP/TCPv6 phải cho thấy đúng một listener khớp địa chỉ (kể cả wildcard) trước và sau khi kết nối. Cùng inode, PID giữ socket và start tick của PID đó lẫn PID gốc, cùng quyền task còn hiệu lực, mới cho phép gửi 1 byte method để đánh thức `TCP_DEFER_ACCEPT`. Kiểm peer `ESTABLISHED` trước khi gửi phần còn lại. `lsof` chỉ dự phòng cho kiểm tra peer. | **Kết quả live trước khi bổ sung kiểm tra hai lần:** 139 pass, 0 fail trên `oven/bun:1.4.4` không cài `lsof` (HTTP loopback `/proc` và native Linux PTY). |
 | Windows | PowerShell hệ thống dùng `Win32_Process` và `Get-NetTCPConnection`. Nếu thiếu cmdlet, dùng `netstat.exe` của hệ thống. | Fixture kiểm cây tiến trình, tuple TCP và tham số gọi trình kiểm tra. Job `windows-verification` nhắm `windows-latest`. HTTP và PTY live còn chờ runner/host Windows (**Needs verification**). |
 
-Cả ba đường kiểm xác nhận listener trước khi kết nối và peer của chính kết nối đó trước khi gửi HTTP.
+Cả ba đường kiểm xác nhận listener trước khi kết nối và peer của chính kết nối đó trước khi gửi yêu cầu HTTP đầy đủ.
 Windows thử cấp phát PTY của Bun và báo `UNSUPPORTED` nếu runtime không cấp phát được. Contract 1.89 nhận
 đường dẫn oracle tương đối có dấu gạch chéo ngược, chuẩn hóa khi đối chiếu lần ghi và nhận tên runner
 Windows trong ngữ pháp lệnh kiểm đơn giản. Off giữ hành vi và phong bì JSONL 1.85.
+
+## Hardening R01
+
+- Công cụ theo bề mặt yêu cầu: HTTP/browser và task nền mở `verify_http`, terminal mở
+  `verify_terminal`, yêu cầu thiếu phép kiểm hoặc vòng sửa mở `verification_plan`. Gợi ý chạy
+  kiểm chứng đi ở cuối tin nhắn để giữ system instruction ổn định.
+- Reviewer Adaptive mặc định tắt. Khi bật bằng `verification.independentReview`, reviewer dùng
+  selection của lượt hiện tại. Phiên giữ các tiêu chí và oracle khi đổi model, tính lại ngân sách
+  theo cửa sổ của model mới.
+- Verdict lưu workspace digest trong `verification.completed`. Mốc đầu lượt sau khi mở lại phiên
+  đối chiếu digest để đánh dấu bằng chứng cũ. Trạng thái thể hiện phép kiểm sử dụng oracle người dùng
+  yêu cầu sửa và ứng viên đã kiểm với oracle độc lập.
+- HTTP hỗ trợ CRUD với JSON và xác nhận quyền sở hữu socket cho lần gửi duy nhất. Browser loopback
+  cần HTTP probe cùng origin và thế hệ ghi, URL từ snapshot phải đúng và chứa literal đã yêu cầu.
+  Server có thể cung cấp thêm run marker.
+- Chạy `bun scripts/r01-live-bench.ts` để so sánh Off, Adaptive và Strict với provider đã cấu hình.
+  [Phương pháp đo và giới hạn](benchmark.md)

@@ -148,8 +148,8 @@ export function adaptiveInstruction(
   verdict: Pick<ReturnType<typeof adaptiveAssessment>, 'risk' | 'probePriority'>,
 ): string {
   return (
-    ` Adaptive risk is ${verdict.risk}. Use the cheapest matching evidence first: ` +
+    `Adaptive risk is ${verdict.risk}. Check order: ` +
     verdict.probePriority.map(probe => VERIFICATION_PROBE_LABELS[probe]).join(' → ') +
-    '. Reuse fresh evidence. Past lessons may guide the choice of a check for an existing requirement.'
+    '.'
   );
 }

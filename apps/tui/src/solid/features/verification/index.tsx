@@ -1,5 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import {VERIFICATION_MODE_DESCRIPTIONS, VERIFICATION_PROBE_LABELS, type VerificationVerdict} from '@cosmew/contracts';
+import {
+  MODEL_PROPOSED_CHECK_LABEL,
+  VERIFICATION_MODE_DESCRIPTIONS,
+  VERIFICATION_PROBE_LABELS,
+  authorizedTestPassLabel,
+  type VerificationVerdict,
+} from '@cosmew/contracts';
 import {createMemo, Show} from 'solid-js';
 import {useClientState} from '../../contexts/client';
 import {Box, ListPicker, Panel, TextLine} from '../../ui';
@@ -13,6 +19,12 @@ const statusLabels: Record<VerificationVerdict['status'], string> = {
 };
 const probeLabels = {command: 'Command', http: 'HTTP', terminal: 'Terminal', browser: 'Browser'} as const;
 const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
+
+const coverageNotes = {
+  partial: 'Shell write coverage is limited to pinned oracle files.',
+  truncated: 'The Git status scan exceeded its entry limit.',
+  unavailable: 'The workspace fingerprint could not be collected.',
+} as const;
 
 const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
   in_progress: 'Checking',
@@ -37,7 +49,18 @@ export function VerificationDialog(props: DialogProps) {
     const verdict = snapshot().verdict;
     if (!verdict) return [];
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
+    const coverage = verdict.workspaceCoverage;
     const overview = [
+      ...(coverage && coverage !== 'complete'
+        ? [
+            {
+              id: 'coverage',
+              label: `Shell write coverage · ${coverage}`,
+              description: coverageNotes[coverage],
+              group: 'Verification overview',
+            },
+          ]
+        : []),
       ...(verdict.risk
         ? [
             {
@@ -115,12 +138,15 @@ export function VerificationDialog(props: DialogProps) {
             })),
           {
             id: `${criterion.id}:verdict`,
-            label:
-              criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
-                ? '⚠ Browser'
-                : criterion.flaky
-                  ? 'Flaky check'
-                  : statusLabels[criterion.status],
+            label: criterion.authorizedTestEdits?.length
+              ? authorizedTestPassLabel(criterion.authorizedTestEdits)
+              : criterion.modelProposedCheck
+                ? MODEL_PROPOSED_CHECK_LABEL
+                : criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
+                  ? '⚠ Browser'
+                  : criterion.flaky
+                    ? 'Flaky check'
+                    : statusLabels[criterion.status],
             description: [criterion.reason, ...(criterion.riskReasons ?? [])].join(' '),
             group,
           },
@@ -137,7 +163,7 @@ export function VerificationDialog(props: DialogProps) {
         {verdict => (
           <>
             <TextLine wrap="truncate-end">
-              {`${stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
+              {`${verdict().status === 'pass' && verdict().criteria.some(c => c.authorizedTestEdits?.length) ? 'Passed' : stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
             </TextLine>
             <TextLine wrap="truncate-end">
               {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}

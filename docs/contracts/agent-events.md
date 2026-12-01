@@ -2,10 +2,11 @@
 
 ## Host verification (introduced in 1.86)
 
-[ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?}`, with modes
+[ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?, independentReview?}`, with modes
 `off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
 with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses risk to
-select concrete requirements for deeper verification. SDK `verification()` returns `{mode, settingsMode, verdict}`, and
+select concrete requirements for deeper verification. The independent reviewer defaults to disabled. SDK
+`verification()` returns `{mode, settingsMode, verdict}`, and
 `setVerificationMode(mode, scope = 'session')` changes just the session or persists the user mode with
 `scope: 'user'`. The current turn captures its mode at start.
 
@@ -19,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.89. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.90. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -39,6 +40,17 @@ verification budget. Older verdicts remain readable and the SQLite schema stays 
 Contract 1.89 accepts backslashes in validated relative oracle paths submitted to `verification_plan`.
 Oracle identities use workspace-relative forward slashes. Earlier paths and verdicts remain readable.
 The event payloads, IPC version and SQLite schema stay unchanged. [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.90 adds optional `verdict.workspaceDigest` and `verdict.workspaceCoverage` with values `complete`, `partial`, `truncated`
+and `unavailable`. The host attaches an optional `verification.workspace` checkpoint to completed shell
+tool results. A changed fingerprint sets `verification.unscopedChange: true` and can supply redacted
+`verification.changedPaths`. The journal also records
+`verification.workspace {observation: {workspace, unscopedChange?, changedPaths?}}` outside tool receipts.
+The checkpoint contains coverage, an optional SHA-256 digest of the Git state and an optional
+`pathsIncomplete: true` flag. The ledger advances the write generation at the observation's own sequence
+when it records an unscoped change. The journal event is internal. The SDK and JSONL read coverage through
+the existing verdict events. Older journals remain readable. IPC stays at 4 and the SQLite schema stays
+unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

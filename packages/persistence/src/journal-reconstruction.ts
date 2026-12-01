@@ -194,6 +194,9 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
         )
           throw corrupt();
         break;
+      case 'verification.workspace':
+        if (!verificationMode || verificationFinished) throw corrupt();
+        break;
       case 'verification.completed':
         if (
           verificationFinished ||

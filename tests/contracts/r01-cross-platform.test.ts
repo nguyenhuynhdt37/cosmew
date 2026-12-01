@@ -1,6 +1,7 @@
 import {expect, spyOn, test} from 'bun:test';
 import {verificationOraclePathSchema} from '@cosmew/contracts';
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
@@ -10,7 +11,7 @@ import {
   canInspectLocalListeners,
   inspectProc,
   linuxOwnedPids,
-  matchingProcInodes,
+  matchingProcRows,
   parseProcStat,
   parseProcTcp,
   procSocketInode,
@@ -18,6 +19,7 @@ import {
   windowsOwnedPids,
   windowsSocketOwner,
 } from '../../packages/tools/src/runtimes/verification-http-inspect';
+import {observeLocalHttp} from '../../packages/tools/src/runtimes/verification-http';
 import {isWorkspaceScoped, verificationCwd} from '../../packages/tools/src/handlers/verification-probes';
 import {makeHarness} from '../fixtures/context-integrity';
 import {sandboxConfig} from '../sandbox-config';
@@ -67,12 +69,14 @@ const procTcp6 = `  sl  local_address                         remote_address    
 
 test('Linux socket rows decode kernel byte order and keep address families and peer tuples distinct', () => {
   const rows = parseProcTcp(procTcp + '\n' + procTcp6);
-  expect([...matchingProcInodes(rows, v4)]).toEqual(['101', '102', '202', '203']);
-  expect([...matchingProcInodes(rows, v6)]).toEqual(['201', '202']);
-  expect([...matchingProcInodes(rows, v4, 50000)]).toEqual(['103', '204']);
-  expect([...matchingProcInodes(rows, v6, 50000)]).toEqual(['205']);
-  expect([...matchingProcInodes(rows, v4, 50001)]).toEqual(['104']);
-  expect([...matchingProcInodes(rows, v4, 50002)]).toEqual([]);
+  const inodes = (endpoint: typeof v4 | typeof v6, clientPort?: number) =>
+    matchingProcRows(rows, endpoint, clientPort).map(row => row.inode);
+  expect(inodes(v4)).toEqual(['101', '102', '202', '203']);
+  expect(inodes(v6)).toEqual(['201', '202']);
+  expect(inodes(v4, 50000)).toEqual(['103', '204']);
+  expect(inodes(v6, 50000)).toEqual(['205']);
+  expect(inodes(v4, 50001)).toEqual(['104']);
+  expect(inodes(v4, 50002)).toEqual([]);
   expect(procSocketInode('socket:[9876543210123]')).toBe('9876543210123');
   expect(procSocketInode('pipe:[101]')).toBeUndefined();
 });
@@ -114,7 +118,7 @@ test.each([
   const files = new Map(procStats.map(line => [`/proc/${line.split(' ')[0]}/stat`, line]));
   files.set('/proc/net/tcp', procTcp);
   files.set('/proc/net/tcp6', procTcp6);
-  const inspected = await inspectProc(40, endpoint, AbortSignal.timeout(1000), clientPort, {
+  const {listeners, ...inspected} = await inspectProc(40, endpoint, AbortSignal.timeout(1000), clientPort, {
     list: async path =>
       path === '/proc' ? ['net', '40', '41', '42', '43', '51'] : path === `/proc/${pid}/fd` ? ['8'] : [],
     read: async path => {
@@ -128,6 +132,15 @@ test.each([
     },
   });
   expect(inspected).toEqual(want);
+  if (clientPort === undefined) {
+    expect(listeners?.rootStart).toBe('900021');
+    expect(listeners?.rows.map(row => row.inode)).toEqual(
+      endpoint.host === '127.0.0.1' ? ['101', '102', '202', '203'] : ['201', '202'],
+    );
+    expect([...listeners!.owners].map(([inode, owner]) => [inode, owner.pid])).toEqual(
+      'pid' in want ? [[procSocketInode(fd)!, pid]] : [],
+    );
+  }
 });
 
 test('Linux inspector distinguishes inaccessible procfs from a dead task', async () => {
@@ -152,9 +165,115 @@ test('Linux inspector distinguishes inaccessible procfs from a dead task', async
   ).toEqual({});
 });
 
-test('Linux capability uses procfs with no lsof and permits a fixed lsof fallback', () => {
+test.each([
+  {scenario: 'replaced listener', connects: 1, bytes: ''},
+  {scenario: 'shared port before connect', connects: 0, bytes: ''},
+  {scenario: 'shared port after connect', connects: 1, bytes: ''},
+  {scenario: 'foreign established peer', connects: 1, bytes: ''},
+  {scenario: 'reused owner PID', connects: 1, bytes: ''},
+  {scenario: 'reused task root PID', connects: 1, bytes: ''},
+  {scenario: 'unreadable tcp6 table after connect', connects: 1, bytes: ''},
+  {scenario: 'no pending connection', connects: 1, bytes: ''},
+  {scenario: 'different pending client', connects: 1, bytes: ''},
+  {scenario: 'same sole owned listener', connects: 1, bytes: 'G'},
+])('Linux HTTP wake byte with $scenario', async ({scenario, connects, bytes}) => {
+  const listener = procTcp.split('\n')[1]!;
+  const wildcard6 = procTcp6.split('\n')[2]!;
+  const established = procTcp.split('\n')[3]!;
+  const pending = established.replace(' 01 ', ' 03 ').replace(/\b103\b/, '0');
+  const abort = new AbortController();
+  const finished = new Error('Socket fixture finished.');
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(1000)]);
+  const socket = new Socket();
+  Object.defineProperty(socket, 'localPort', {value: 50000});
+  const write = spyOn(socket, 'write').mockReturnValue(true);
+  let connections = 0;
+  let listenReads = 0;
+  let peerCheckAfterWrite: {host: string; port: number; clientPort: number} | undefined;
+  const files = {
+    list: async (path: string) =>
+      path === '/proc' ? ['40', '41', '51'] : path === '/proc/41/fd' || path === '/proc/51/fd' ? ['8'] : [],
+    read: async (path: string) => {
+      const connected = connections > 0 && !socket.destroyed;
+      switch (path) {
+        case '/proc/40/stat':
+          return connected && scenario === 'reused task root PID' ? stat(40, 'replacement', 1, 40, '900025') : rootStat;
+        case '/proc/41/stat':
+          return connected && scenario === 'reused owner PID'
+            ? stat(41, 'replacement', 40, 40, '900050')
+            : procStats[1]!;
+        case '/proc/51/stat':
+          return procStats[4]!;
+        case '/proc/net/tcp':
+          if (!connected && ++listenReads > 1) {
+            abort.abort(finished);
+            throw finished;
+          }
+          if (connected && scenario === 'replaced listener') return listener.replace(' 101 ', ' 301 ');
+          if (scenario === 'shared port before connect') return listener + '\n' + listener.replace(' 101 ', ' 202 ');
+          if (connected && scenario === 'foreign established peer') return listener + '\n' + established;
+          if (connected && scenario !== 'no pending connection')
+            return (
+              listener + '\n' + (scenario === 'different pending client' ? pending.replace(':C350', ':C351') : pending)
+            );
+          return listener;
+        case '/proc/net/tcp6':
+          if (connected && scenario === 'unreadable tcp6 table after connect') {
+            throw Object.assign(new Error('Permission denied'), {code: 'EACCES'});
+          }
+          return connected && scenario === 'shared port after connect' ? wildcard6 : '';
+        default:
+          throw new Error('Unexpected proc file: ' + path);
+      }
+    },
+    link: async (path: string) =>
+      path === '/proc/51/fd/8'
+        ? scenario === 'foreign established peer'
+          ? 'socket:[103]'
+          : 'socket:[202]'
+        : connections && scenario === 'replaced listener'
+          ? 'socket:[301]'
+          : 'socket:[101]',
+  };
+  const inspect: typeof inspectProc = (pid, endpoint, signal, clientPort) =>
+    inspectProc(pid, endpoint, signal, clientPort, files);
+  await expect(
+    observeLocalHttp(
+      new URL('http://127.0.0.1:8080/items'),
+      'GET',
+      undefined,
+      () => ({cwd: '/fixture', processId: 40, startedAt: 1}),
+      () => true,
+      signal,
+      {
+        platform: 'linux',
+        canInspectLocalListeners: () => true,
+        inspectProc: inspect,
+        ownedSocket: async (pid, endpoint, signal, clientPort) => {
+          if (clientPort !== undefined && write.mock.calls.length) {
+            peerCheckAfterWrite = {...endpoint, clientPort};
+            abort.abort(finished);
+            signal.throwIfAborted();
+          }
+          return (await inspect(pid, endpoint, signal, clientPort)).pid;
+        },
+        openSocket: async () => {
+          connections++;
+          return socket;
+        },
+      },
+    ),
+  ).rejects.toBe(finished);
+  expect(write.mock.calls.map(([chunk]) => chunk).join('')).toBe(bytes);
+  expect(connections).toBe(connects);
+  expect(socket.destroyed).toBe(connects > 0);
+  expect(peerCheckAfterWrite).toEqual(bytes ? {host: '127.0.0.1', port: 8080, clientPort: 50000} : undefined);
+});
+
+test('Linux listener capability requires both procfs TCP tables', () => {
   expect(canInspectLocalListeners({platform: 'linux', exists: path => path.startsWith('/proc/')})).toBe(true);
-  expect(canInspectLocalListeners({platform: 'linux', exists: path => path === '/usr/bin/lsof'})).toBe(true);
+  expect(canInspectLocalListeners({platform: 'linux', exists: path => path === '/usr/bin/lsof'})).toBe(false);
+  expect(canInspectLocalListeners({platform: 'linux', exists: path => path !== '/proc/net/tcp6'})).toBe(false);
   expect(canInspectLocalListeners({platform: 'linux', exists: () => false})).toBe(false);
   expect(canInspectLocalListeners({platform: 'darwin', exists: path => path === '/usr/sbin/lsof'})).toBe(true);
 });
@@ -171,10 +290,14 @@ test('Windows inspector invokes a fixed PowerShell script with a clean validated
   expect(invocation?.cwd).toBe(String.raw`D:\Windows\System32`);
   expect(invocation?.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command']);
   expect(invocation?.args).toHaveLength(4);
+  expect(invocation?.args[3]).toContain('[System.Globalization.CultureInfo]::InvariantCulture');
   expect(invocation?.args).toEqual(windowsInspectorInvocation(8, v6, undefined, {SystemRoot: systemRoot})?.args);
   expect(invocation?.env).toEqual({
     SystemRoot: systemRoot,
     WINDIR: systemRoot,
+    SystemDrive: 'D:',
+    ComSpec: String.raw`D:\Windows\System32\cmd.exe`,
+    PATH: String.raw`D:\Windows\System32;D:\Windows\System32\Wbem;D:\Windows\System32\WindowsPowerShell\v1.0`,
     COSMEW_INSPECT_ROOT_PID: '40',
     COSMEW_INSPECT_PORT: '8080',
     COSMEW_INSPECT_CLIENT_PORT: '50000',
@@ -185,6 +308,13 @@ test('Windows inspector invokes a fixed PowerShell script with a clean validated
   expect(windowsInspectorInvocation(40, v4, 65536)).toBeUndefined();
   expect(windowsInspectorInvocation(40, {...v4, host: '127.0.0.1; dir' as typeof v4.host})).toBeUndefined();
   expect(windowsInspectorInvocation(40, v4, undefined, {SystemRoot: String.raw`..\Windows`})).toBeUndefined();
+  const temp = windowsInspectorInvocation(40, v4, undefined, {
+    SystemRoot: systemRoot,
+    TEMP: String.raw`D:\Host Temp`,
+    TMP: String.raw`..\Project Temp`,
+  });
+  expect(temp?.env.TEMP).toBe(String.raw`D:\Host Temp`);
+  expect(temp?.env.TMP).toBeUndefined();
   expect(
     canInspectLocalListeners({
       platform: 'win32',

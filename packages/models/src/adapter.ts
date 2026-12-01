@@ -4,6 +4,7 @@ import {
   streamText,
   jsonSchema,
   NoOutputGeneratedError,
+  NoSuchToolError,
   type LanguageModel,
   type ModelMessage,
   type SystemModelMessage,
@@ -1201,6 +1202,7 @@ export class ProviderAdapter implements ModelPort {
     let complete = false;
     const calls = new Set<string>();
     const pending = new Set<string>();
+    const unknownCalls = new Set<string>();
     // The SDK may flush a truncated argument fragment as both an invalid call
     // and a tool-error. Wait for the finish reason before deciding its outcome.
     const held = new Map<string, {name: string; input: unknown}>();
@@ -1216,7 +1218,9 @@ export class ProviderAdapter implements ModelPort {
           throw part.error;
         }
         if (part.type === 'tool-error') {
-          if (part.providerExecuted || !held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
+          if (part.providerExecuted) throw new FutrynError('PROTOCOL');
+          if (unknownCalls.delete(part.toolCallId)) continue;
+          if (!held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           invalidToolError = true;
         }
         if (part.type === 'tool-input-start') {
@@ -1232,9 +1236,21 @@ export class ProviderAdapter implements ModelPort {
           if (calls.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           calls.add(part.toolCallId);
           pending.delete(part.toolCallId);
-          if ('invalid' in part && part.invalid) {
+          const invalid = 'invalid' in part && part.invalid;
+          // The SDK emits a synthetic tool-error for an unknown name even with complete JSON arguments.
+          // Pass those calls to the router, which owns UNKNOWN_TOOL. A raw string may be truncated JSON.
+          const unknown =
+            request.reportHiddenVerificationCalls === true &&
+            invalid &&
+            !part.providerExecuted &&
+            ['verification_plan', 'verify_http', 'verify_terminal'].includes(part.toolName) &&
+            NoSuchToolError.isInstance(part.error) &&
+            typeof part.input === 'object' &&
+            part.input !== null;
+          if (invalid && !unknown) {
             held.set(part.toolCallId, {name: part.toolName, input: part.input});
           } else {
+            if (unknown) unknownCalls.add(part.toolCallId);
             const call = normalizeToolCall(part.toolCallId, part.toolName, part.input);
             // A non-length tool error ends the response. Hold later calls until
             // we know they belong to a length-limited response.

@@ -94,6 +94,7 @@ import {
   WorkspaceDenied,
   WorkspaceRoot,
   captureWorkspaceDiffSnapshot,
+  createWorkspaceFingerprint,
   type WorkspaceDiffSnapshot,
   GitWorktrees,
   WorktreeError,
@@ -550,9 +551,11 @@ export function startup(
       },
       invoke: (call, signal, onOutput, onEvent, verification) =>
         tools.invoke(call, signal, onOutput, onEvent, verification),
+      verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
       verificationProbes: () => tools.verificationProbes?.() ?? [],
+      verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
       verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
     };
   };
@@ -609,13 +612,13 @@ export function startup(
         redactVerification: text => redactor.text(text),
         ...(wiring.verification
           ? {
-              verificationReviewer: createVerificationReviewer(selection.modelId, (request, signal) =>
-                new ProviderAdapter(
-                  transport(account),
-                  selection.modelId,
-                  cachedModel(account, selection.modelId) ?? info,
-                ).streamOnce(request, signal),
-              ),
+              verificationReviewer: createVerificationReviewer((request, signal, currentSelection) => {
+                const {account, info} = requireSessionSelection(currentSelection);
+                return new ProviderAdapter(transport(account), currentSelection.modelId, info).streamOnce(
+                  request,
+                  signal,
+                );
+              }),
             }
           : {}),
         contextNotes: wiring.contextNotes,
@@ -1604,6 +1607,7 @@ export function startup(
     const tools = () =>
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
+        workspaceFingerprint: createWorkspaceFingerprint(workspaceTree().root),
         lessonsEnabled,
         outputArchive: {
           store: outputArchive,
@@ -1819,10 +1823,20 @@ export function startup(
 
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
+      verificationWorkspace: async dispatch => {
+        if (toolsEnabled()) return tools().verificationWorkspace(dispatch);
+        const prior = dispatch.workspace?.previous();
+        if (prior?.coverage !== 'unavailable')
+          dispatch.workspace?.record({
+            workspace: {coverage: 'unavailable'},
+            ...(prior ? {unscopedChange: true} : {}),
+          });
+      },
       verificationOracle: (path, signal) =>
         toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
       verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
       verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
+      verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
       verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
       invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
         if (toolsEnabled()) {

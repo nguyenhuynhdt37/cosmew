@@ -33,7 +33,7 @@ export interface WireRequest {
 }
 
 type WireReply = {text: string} | {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
-type Reply = WireReply | {respond(request: WireRequest): string};
+type Reply = WireReply | {respond(request: WireRequest): string | Promise<string>};
 
 export function chatReply(reply: WireReply) {
   const tool = 'id' in reply;
@@ -102,6 +102,7 @@ export function makeHarness(
     failSummary?: boolean;
     commandOutput?: string;
     commandNames?: readonly string[];
+    workspaceFingerprint?: (workspace: string) => NonNullable<ToolDispatcherOptions['workspaceFingerprint']>;
     commandRuntime?: (workspace: string) => CommandRuntime;
     correctionReplies?: readonly Reply[];
     artifactReply?: WireReply;
@@ -222,7 +223,7 @@ export function makeHarness(
     }
     if (!reply) return Response.json({error: {message: 'Unexpected scripted model request'}}, {status: 422});
     if ('id' in reply) options.beforeReply?.(reply.id);
-    const output = 'respond' in reply ? {text: reply.respond(body)} : reply;
+    const output = 'respond' in reply ? {text: await reply.respond(body)} : reply;
     outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
     return chatReply(output);
   }) as typeof fetch;
@@ -261,6 +262,7 @@ export function makeHarness(
   const dispatcher = options.tools
     ? new ToolDispatcher({
         workspace: tree,
+        workspaceFingerprint: options.workspaceFingerprint?.(tree.root),
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
@@ -292,8 +294,10 @@ export function makeHarness(
     invoke: dispatcher.invoke.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
+    verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
     verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),
     verificationOracle: dispatcher.verificationOracle.bind(dispatcher),
+    ...(options.workspaceFingerprint ? {verificationWorkspace: dispatcher.verificationWorkspace.bind(dispatcher)} : {}),
   };
   const make = (id?: string) =>
     new Conversation(
@@ -315,7 +319,7 @@ export function makeHarness(
           ? {
               verificationReviewer:
                 typeof options.reviewer === 'function'
-                  ? createVerificationReviewer(selection.modelId, model.streamOnce.bind(model))
+                  ? createVerificationReviewer(model.streamOnce.bind(model))
                   : options.reviewer,
             }
           : {}),

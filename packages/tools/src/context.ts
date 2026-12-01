@@ -17,7 +17,7 @@ import type {
 } from '@cosmew/contracts';
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
-import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
+import type {SkillCatalog, WorkspaceFingerprintPort, WorkspaceRoot} from '@cosmew/workspace';
 import type {FormatterConfig} from './runtimes/formatters';
 
 /**
@@ -101,6 +101,7 @@ export interface ToolDispatcherOptions {
     untrackedEffect?(): void;
   };
   workspace: WorkspaceRoot;
+  workspaceFingerprint?: WorkspaceFingerprintPort;
   outputArchive?: {
     store: ToolOutputArchive;
     scope(): OutputArchiveScope;

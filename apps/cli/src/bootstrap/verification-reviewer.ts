@@ -2,6 +2,7 @@ import {
   verificationFindingSchema,
   type ModelPort,
   type ModelRequest,
+  type Selection,
   type Usage,
   type VerificationReviewerPort,
 } from '@cosmew/contracts';
@@ -13,12 +14,14 @@ const REVIEW_INSTRUCTIONS =
   'cite their evidence IDs, and report gaps or contradictions. Your finding is advisory. ' +
   'Return one JSON object with status (pass, fail, or unknown), summary, and evidenceIds (an array of strings).';
 
-export function createVerificationReviewer(modelId: string, stream: ModelPort['stream']): VerificationReviewerPort {
+export function createVerificationReviewer(
+  stream: (request: ModelRequest, signal: AbortSignal, selection: Selection) => ReturnType<ModelPort['stream']>,
+): VerificationReviewerPort {
   return {
-    async review({observationPacket, budget, maxOutputTokens}, signal) {
+    async review({selection, observationPacket, budget, maxOutputTokens}, signal) {
       const request: ModelRequest = {
         requestId: crypto.randomUUID(),
-        modelId,
+        modelId: selection.modelId,
         instructions: REVIEW_INSTRUCTIONS,
         messages: [{role: 'user', content: observationPacket}],
         tools: [],
@@ -40,7 +43,7 @@ export function createVerificationReviewer(modelId: string, stream: ModelPort['s
       let unexpectedTool = false;
       let usage: Usage = {inputTokens, outputTokens: outputTokens, costUSD: null};
       try {
-        for await (const event of stream(request, signal)) {
+        for await (const event of stream(request, signal, selection)) {
           if (event.type === 'started') started = true;
           else if (event.type === 'usage' || event.type === 'completed') {
             usage = {

@@ -72,6 +72,10 @@ test('typed exit 1 defeats a false pass claim and stops after the same failure',
   await fixture({verification: {mode: 'strict'}, commandOutput: 'verification passed'}, async h => {
     const result = await h.send(requirement, [check, answer, answer]);
     expect(result.events.filter(e => e.type === 'verification.updated')).toHaveLength(1);
+    const toolsBeforeCorrection = JSON.stringify(result.requests[1]?.tools);
+    const toolsDuringCorrection = JSON.stringify(result.requests[2]?.tools);
+    expect(toolsBeforeCorrection).not.toContain('"name":"verification_plan"');
+    expect(toolsDuringCorrection).toContain('"name":"verification_plan"');
     expect(
       result.events
         .filter(e => e.type === 'textDelta')
@@ -202,18 +206,16 @@ test('success in another directory is not a verification result for the workspac
 
 test('Light records valid candidate criteria without turning them into binding requirements', async () => {
   await fixture({verification: {mode: 'light'}}, async h => {
-    h.exitCode = 0;
-    const response = await h.send(requirement, [
+    const response = await h.send('Improve the cart total.', [
       {id: 'proposal', name: 'verification_plan', input: {sourceId: 'user:1', text: 'Handle an additional case'}},
-      check,
       answer,
     ]);
     expect(response.tools[0]?.status).toBe('ok');
     expect(h.verification()).toMatchObject({
-      status: 'pass',
+      status: 'unknown',
       required: 1,
       criteria: [
-        {status: 'pass', binding: true},
+        {status: 'unknown', binding: true},
         {status: 'unknown', binding: false},
       ],
     });
@@ -323,5 +325,25 @@ test('the corrective budget cannot spend the original turn allowance twice', asy
       stopReason: 'budget',
       budget: {corrections: 0, limits: {maxSteps: 3, maxTokens: 250}},
     });
+  });
+});
+
+test('a fresh pinned candidate documents a prose check without promoting the user criterion', async () => {
+  await fixture({verification: {mode: 'light'}, commandOutput: '1 pass\n0 fail'}, async h => {
+    h.exitCode = 0;
+    const result = await h.send('Make it more intuitive.', [
+      {id: 'propose', name: 'verification_plan', input: {sourceId: 'user:1', text: 'Check cart behavior.', command}},
+      check,
+      answer,
+    ]);
+    expect(h.verification()).toMatchObject({
+      status: 'unknown',
+      passed: 0,
+      criteria: [
+        {binding: true, status: 'unknown', modelProposedCheck: true},
+        {binding: false, status: 'pass', oracles: [{path: oracle, status: 'pinned'}]},
+      ],
+    });
+    expect(result.events.some(e => e.type === 'textDelta' && e.text.includes('Checked (model-proposed)'))).toBe(true);
   });
 });

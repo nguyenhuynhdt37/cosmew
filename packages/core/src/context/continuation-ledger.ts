@@ -11,6 +11,8 @@ import {
   type ToolCall,
   type ToolResult,
   type VerificationProbe,
+  type VerificationWorkspaceCheckpoint,
+  type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
 import {contextHash, estimateContextTokens} from './builder';
 
@@ -145,9 +147,11 @@ export function deriveContinuationLedger(
     callId: string;
     paths?: string[];
     unscoped?: boolean;
+    workspace?: VerificationWorkspaceCheckpoint;
     diagnostics?: NonNullable<ToolResult['verification']>['diagnostics'];
     digest?: string;
   }[] = [];
+  let verificationWorkspace: VerificationWorkspaceCheckpoint | undefined;
   const runtimeProbes: {seq: number; startedSeq: number; callId: string; probe: VerificationProbe}[] = [];
   const verificationLaunches = new Map<string, number>();
   const open = new Map<string, Check[]>();
@@ -222,6 +226,9 @@ export function deriveContinuationLedger(
           track(check, key);
           break;
         }
+        case 'verification.workspace':
+          if (observeVerification) observeWorkspace(data.observation, seq, `workspace:${seq}`);
+          break;
         case 'tool.result': {
           const {result} = data;
           const call = calls.get(result.callId);
@@ -259,10 +266,23 @@ export function deriveContinuationLedger(
     checks,
     writes,
     verificationWrites,
+    verificationWorkspace,
     runtimeProbes,
     verificationLaunches,
     cursor,
   };
+
+  function observeWorkspace(observation: VerificationWorkspaceObservation, seq: number, callId: string) {
+    verificationWorkspace = observation.workspace;
+    if (observation.unscopedChange)
+      verificationWrites.push({
+        seq,
+        callId,
+        paths: observation.changedPaths,
+        unscoped: true,
+        workspace: observation.workspace,
+      });
+  }
 
   function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string, intent?: number): void {
     if (result.status === 'ok' && (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
@@ -278,6 +298,8 @@ export function deriveContinuationLedger(
       writes.push({seq, paths: changed, unscoped: result.lessonEvidence?.unscopedChange});
     const verification = result.verification;
     if (observeVerification) {
+      if (verification?.workspace)
+        observeWorkspace({...verification, workspace: verification.workspace}, seq, result.callId);
       const probe = verification?.probe;
       if (probe) runtimeProbes.push({seq, startedSeq: intent ?? seq, callId: call.id, probe});
       if (call.name === 'exec_command' && result.sessionId && result.status === 'ok')

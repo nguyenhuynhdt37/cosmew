@@ -10,6 +10,7 @@ import {
   type ToolCall,
   type ToolResult,
   type VerificationDispatch,
+  type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
 import {
   classifyCommand,
@@ -43,6 +44,7 @@ import {verificationPlanHandler} from './handlers/verification-plan';
 import type {PreparedTool} from './handlers/types';
 import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
+import {VerificationWorkspace} from './verification-workspace';
 import {
   resolveWorkspacePath,
   readTargetDecision,
@@ -76,13 +78,16 @@ export class ToolOrchestrator {
   private readonly active = new Set<string>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
   private readonly patchFormatter: PatchFormatter;
+  private readonly workspace: VerificationWorkspace;
   private readonly browser = new BrowserObservations();
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
     private readonly probes: ReadonlyMap<string, ToolHandler>,
     private readonly browserTools: () => string[],
+    readOracle: NonNullable<import('@cosmew/contracts').ToolPort['verificationOracle']>,
   ) {
+    this.workspace = new VerificationWorkspace(options, readOracle);
     this.patchFormatter = new PatchFormatter(options, (decision, request, audit, signal) =>
       this.permission(
         decision,
@@ -95,6 +100,10 @@ export class ToolOrchestrator {
         signal,
       ),
     );
+  }
+
+  async verificationWorkspace(dispatch: VerificationDispatch): Promise<void> {
+    await this.workspace.observe(dispatch);
   }
 
   async invoke(
@@ -122,8 +131,11 @@ export class ToolOrchestrator {
     let capturedEvidence: {content: string; truncated: boolean} | undefined;
     let learnedTarget: ToolResult['lessonEvidence'];
     let changedPaths: string[] | undefined;
+    let appliedPaths: string[] = [];
+    let endObservation: (() => void) | undefined;
     let unscopedChange: true | undefined;
     const observation: ToolResult['verification'] = verification ? {} : undefined;
+    let shellWorkspace: VerificationWorkspaceObservation | undefined;
     const learn = this.options.lessonsEnabled?.() === true;
     const finish = ({
       commandCapture,
@@ -487,6 +499,11 @@ export class ToolOrchestrator {
         if (denied) return finish(denied);
       }
       if (prepared.kind === 'patch') {
+        if (verification) {
+          endObservation = this.workspace.beginTool(verification);
+          await this.workspace.observe(verification);
+          signal?.throwIfAborted();
+        }
         const mode = sandboxConfig(this.options);
         if (mode.readOnly || mode.permissionMode === 'plan' || this.options.analysisOnly?.())
           return finish({
@@ -519,10 +536,8 @@ export class ToolOrchestrator {
             if (changedPaths.length !== changes.length) unscopedChange = true;
           }
           if (observation) {
-            observation.changedPaths = lessonPaths(
-              changes.map(change => change.path),
-              this.options.redact,
-            );
+            appliedPaths = changes.map(change => change.path);
+            observation.changedPaths = lessonPaths(appliedPaths, this.options.redact);
             if (observation.changedPaths.length !== changes.length) observation.unscopedChange = true;
           }
           this.patchFormatter.recordWrites(changes);
@@ -588,6 +603,8 @@ export class ToolOrchestrator {
               !!verification && this.browserTools().includes(call.name),
             )
           : undefined;
+      const shell = call.name === 'exec_command' || call.name === 'write_stdin';
+      if (verification && shell) endObservation = this.workspace.beginTool(verification);
       let output: ToolOutput | undefined;
       try {
         output = await prepared.execute(
@@ -623,6 +640,12 @@ export class ToolOrchestrator {
             : undefined,
         );
       } finally {
+        if (verification && shell) {
+          shellWorkspace = await this.workspace.shell(verification);
+          if (observation && shellWorkspace) Object.assign(observation, shellWorkspace);
+        } else if (verification && prepared.kind === 'patch') {
+          await this.workspace.observe(verification, appliedPaths);
+        }
         const probe = browser?.(output);
         if (observation && probe) observation.probe = probe;
       }
@@ -687,6 +710,7 @@ export class ToolOrchestrator {
       return finish(finalOutput);
     } catch (error) {
       if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+        if (shellWorkspace) verification?.workspace?.record(shellWorkspace);
         audit({target: null, phase: 'completed', outcome: 'error', code: 'CANCELLED'});
         throw new FutrynError('CANCELLED');
       }
@@ -724,6 +748,7 @@ export class ToolOrchestrator {
         });
       return finish({status: 'error', code: 'EXECUTION_FAILED', content: 'The tool failed.'});
     } finally {
+      endObservation?.();
       this.active.delete(call.id);
     }
   }

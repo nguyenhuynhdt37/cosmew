@@ -5,6 +5,7 @@ import {
   FutrynError,
   httpAssertionSchema,
   httpMethodSchema,
+  mutatesHttp,
   screenAssertionSchema,
   terminalStepSchema,
   type CommandRequest,
@@ -89,7 +90,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
       name: 'verify_http',
       capability: 'network.fetch',
       description:
-        'Observe an HTTP endpoint on a loopback port owned by a running background task from this session. Use the session ID returned by exec_command after yielding. Supports status, header, body text and JSON Pointer assertions. POST sends a JSON body once.',
+        'Probe an owned loopback server using its exec_command task ID. Mutating methods accept a JSON body string and run once.',
       inputSchema: z.toJSONSchema(httpInput),
       parallel: false,
     },
@@ -105,11 +106,14 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
       const input = parsed.data;
       const url = localProbeURL(input.url);
       const method = input.method ?? 'GET';
-      if (!url || (input.body !== undefined && method !== 'POST')) {
-        return invalid('Use an HTTP URL at 127.0.0.1, localhost or [::1]. Only POST accepts a body.');
+      const mutates = mutatesHttp(method);
+      if (!url || (input.body !== undefined && !mutates)) {
+        return invalid(
+          'Use an HTTP URL at 127.0.0.1, localhost or [::1]. Only POST, PUT, PATCH and DELETE accept a body.',
+        );
       }
       if (input.body !== undefined && !safeJsonBody(input.body, options.redact))
-        return invalid('POST bodies must be valid JSON with no credential fields or registered secrets.');
+        return invalid('Request bodies must be valid JSON with no credential fields or registered secrets.');
       if (
         options.redact(url.href) !== url.href ||
         [...url.searchParams].some(([key, value]) => isSensitiveConfigKey(key) || options.redact(value) !== value) ||
@@ -150,12 +154,12 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
       if (!task) return unavailable();
       return {
         kind: 'verification-http',
-        mutates: method === 'POST',
+        mutates,
         url: url.href,
         grantKey: `${url.origin} ${method} ${probeDigest([target, input.body])}`,
         review: `${method} ${url.href}${input.body === undefined ? '' : '\nJSON body: ' + input.body}`,
         execute: async (signal, _onOutput, _onEvent, _callId, verification) => {
-          const deadline = AbortSignal.timeout(input.timeout_ms ?? (process.platform === 'win32' ? 15000 : 5000));
+          const deadline = AbortSignal.timeout(input.timeout_ms ?? (process.platform === 'win32' ? 25000 : 5000));
           const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
           try {
             const {response, processId} = await observeLocalHttp(
@@ -248,7 +252,7 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
       name: 'verify_terminal',
       capability: 'process.execute',
       description:
-        'Launch a command in an owned PTY using normal command and input permissions. Script waitFor, keys and resize steps, then wait for text_present, text_absent or a 1-based cursor_row. Returns a bounded text cell snapshot and closes the PTY.',
+        'Check a command in an owned PTY with command and input approvals. Run steps, assert screen text or 1-based cursor rows, then close the PTY.',
       inputSchema: z.toJSONSchema(terminalInput),
       parallel: false,
     },

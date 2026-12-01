@@ -10,7 +10,7 @@ type ProcessEntry = {pid: number; ppid: number};
 type TcpRow = {local: EndpointAddress; remote: EndpointAddress; state: 'LISTEN' | 'ESTABLISHED'};
 type EndpointAddress = {address: string; port: number};
 type LinuxProcess = ProcessEntry & {pgid: number; start: string};
-type ProcRow = TcpRow & {inode: string};
+type ProcRow = Omit<TcpRow, 'state'> & {state: TcpRow['state'] | 'SYN_RECV'; inode?: string};
 type WindowsRow = TcpRow & {pid: number};
 
 const exec = promisify(execFile);
@@ -32,10 +32,8 @@ export function canInspectLocalListeners({
     const system = windowsSystemDirectory(env);
     return !!system && exists(win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
   }
-  return (
-    (platform === 'linux' && exists('/proc/self/stat') && exists('/proc/net/tcp')) ||
-    ((platform === 'linux' || platform === 'darwin') && LSOF_PATHS.some(exists))
-  );
+  if (platform === 'linux') return ['/proc/self/stat', '/proc/net/tcp', '/proc/net/tcp6'].every(exists);
+  return platform === 'darwin' && LSOF_PATHS.some(exists);
 }
 
 function validPid(value: unknown): value is number {
@@ -46,11 +44,16 @@ function validPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65535;
 }
 
-function matchesSocket(row: TcpRow, endpoint: Endpoint, clientPort?: number): boolean {
+function matchesSocket(
+  row: ProcRow,
+  endpoint: Endpoint,
+  clientPort?: number,
+  state: ProcRow['state'] = 'ESTABLISHED',
+): boolean {
   if (row.local.port !== endpoint.port) return false;
   if (clientPort !== undefined)
     return (
-      row.state === 'ESTABLISHED' &&
+      row.state === state &&
       row.local.address === endpoint.host &&
       row.remote.address === endpoint.host &&
       row.remote.port === clientPort
@@ -136,18 +139,22 @@ function procAddress(hex: string): EndpointAddress | undefined {
     bytes.length === 4
       ? [...bytes].join('.')
       : Array.from({length: 8}, (_, i) => bytes.readUInt16BE(i * 2).toString(16)).join(':');
-  return {address: normalizeAddress(address)!, port: Number.parseInt(match[2]!, 16)};
+  const canonical = normalizeAddress(address)!;
+  return {address: canonical === '::ffff:0:0' ? '0.0.0.0' : canonical, port: Number.parseInt(match[2]!, 16)};
 }
 
 export function parseProcTcp(text: string): ProcRow[] {
   const rows: ProcRow[] = [];
   for (const line of text.split('\n')) {
     const [, localHex, remoteHex, stateHex, , , , , , inode] = line.trim().split(/\s+/);
-    const state = stateHex === '0A' ? 'LISTEN' : stateHex === '01' ? 'ESTABLISHED' : undefined;
-    if (!state || !localHex || !remoteHex || !inode || !/^[1-9]\d*$/.test(inode)) continue;
+    const state =
+      stateHex === '0A' ? 'LISTEN' : stateHex === '01' ? 'ESTABLISHED' : stateHex === '03' ? 'SYN_RECV' : undefined;
+    if (!state || !localHex || !remoteHex) continue;
     const local = procAddress(localHex);
     const remote = procAddress(remoteHex);
-    if (local && remote) rows.push({local, remote, state, inode});
+    const socketInode = inode && /^[1-9]\d*$/.test(inode) ? inode : undefined;
+    // A row without a file descriptor still provides evidence about the socket's state.
+    if (local && remote) rows.push({local, remote, state, inode: socketInode});
   }
   return rows;
 }
@@ -156,11 +163,18 @@ export function procSocketInode(link: string): string | undefined {
   return /^socket:\[([1-9]\d*)\]$/.exec(link)?.[1];
 }
 
-export function matchingProcInodes(rows: readonly ProcRow[], endpoint: Endpoint, clientPort?: number): Set<string> {
-  return new Set(rows.filter(row => matchesSocket(row, endpoint, clientPort)).map(row => row.inode));
+export function matchingProcRows(rows: readonly ProcRow[], endpoint: Endpoint, clientPort?: number): ProcRow[] {
+  return rows.filter(row => matchesSocket(row, endpoint, clientPort));
 }
 
-type ProcInspection = {pid?: number; unavailable?: true};
+type ProcListeners = {
+  rootStart: string;
+  rows: readonly ProcRow[];
+  owners: ReadonlyMap<string, LinuxProcess>;
+  establishedPorts: ReadonlySet<number>;
+  synRecvPorts: ReadonlySet<number>;
+};
+type ProcInspection = {pid?: number; unavailable?: true; listeners?: ProcListeners};
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error ? Reflect.get(error, 'code') : undefined;
@@ -196,11 +210,24 @@ export async function inspectProc(
     const table = (family: 'tcp' | 'tcp6') => files.read(`/proc/net/${family}`, signal);
     const tcp = await table('tcp');
     const tcp6 = await table('tcp6').catch(error => {
-      if (disappeared(error) && endpoint.host === '127.0.0.1') return '';
+      if (clientPort !== undefined && disappeared(error) && endpoint.host === '127.0.0.1') return '';
       throw error;
     });
-    const inodes = matchingProcInodes(parseProcTcp(tcp + '\n' + tcp6), endpoint, clientPort);
-    if (!inodes.size) return {};
+    const sockets = parseProcTcp(tcp + '\n' + tcp6);
+    const rows = matchingProcRows(sockets, endpoint, clientPort);
+    const inodes = new Set(rows.flatMap(row => (row.inode ? [row.inode] : [])));
+    const owners = new Map<string, LinuxProcess>();
+    const result: ProcInspection = {};
+    if (clientPort === undefined) {
+      const establishedPorts = new Set(
+        sockets.flatMap(row => (matchesSocket(row, endpoint, row.remote.port) ? [row.remote.port] : [])),
+      );
+      const synRecvPorts = new Set(
+        sockets.flatMap(row => (matchesSocket(row, endpoint, row.remote.port, 'SYN_RECV') ? [row.remote.port] : [])),
+      );
+      result.listeners = {rootStart: root.start, rows, owners, establishedPorts, synRecvPorts};
+    }
+    if (!inodes.size) return result;
     const processes = [root];
     let unreadable = false;
     for (const id of ids) {
@@ -228,17 +255,23 @@ export async function inspectProc(
           if (
             inode &&
             inodes.has(inode) &&
+            !owners.has(inode) &&
             (await stat(entry.pid))?.start === entry.start &&
             (await stat(rootPid))?.start === root.start
-          )
-            return {pid: entry.pid};
+          ) {
+            result.pid ??= entry.pid;
+            if (!result.listeners) return result;
+            owners.set(inode, entry);
+            if (owners.size === inodes.size) return result;
+          }
         }
       } catch (error) {
         signal.throwIfAborted();
         if (!disappeared(error)) unreadable = true;
       }
     }
-    return unreadable ? {unavailable: true} : {};
+    if (!result.pid && unreadable) result.unavailable = true;
+    return result;
   } catch (error) {
     signal.throwIfAborted();
     // A vanished task is a negative result. Failure to read procfs may use lsof.
@@ -255,12 +288,24 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
-function windowsSystemDirectory(env: NodeJS.ProcessEnv): string | undefined {
-  const root = (env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows').replace(/[\\/]+$/, '');
+function windowsLocalPath(value?: string): string | undefined {
+  const root = value?.replace(/[\\/]+$/, '');
   // Require a local drive and ordinary components. Never resolve this executable through PATH or cwd.
-  if (!/^[A-Za-z]:[\\/](?:[\w .()-]+[\\/])*[\w .()-]+$/.test(root) || /(?:^|[\\/])\.{1,2}(?:[\\/]|$)/.test(root))
+  if (
+    !root ||
+    !/^[A-Za-z]:[\\/](?:[^\\/:*?"<>|\x00-\x1f]+[\\/])*[^\\/:*?"<>|\x00-\x1f]+$/.test(root) ||
+    root
+      .split(/[\\/]/)
+      .slice(1)
+      .some(part => /[ .]$/.test(part))
+  )
     return;
-  return win32.join(root, 'System32');
+  return win32.normalize(root);
+}
+
+function windowsSystemDirectory(env: NodeJS.ProcessEnv): string | undefined {
+  const root = windowsLocalPath(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows');
+  return root && win32.join(root, 'System32');
 }
 
 const WINDOWS_INSPECT_SCRIPT = String.raw`
@@ -272,13 +317,19 @@ $clientPort = [uint16]$env:COSMEW_INSPECT_CLIENT_PORT
 if ($rootPid -eq 0 -or $port -eq 0 -or $env:COSMEW_INSPECT_HOST -notin '127.0.0.1', '::1') { exit 1 }
 $state = if ($clientPort -eq 0) { 'Listen' } else { 'Established' }
 $result = @{}
-if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-  $result.connections = @(Get-NetTCPConnection | Where-Object {
-    $_.LocalPort -eq $port -and $_.State -eq $state -and
-      ($clientPort -eq 0 -or $_.RemotePort -eq $clientPort)
-  } | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, OwningProcess,
-    @{Name = 'State'; Expression = { [string]$_.State }})
-} else {
+try {
+  if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+    $result.connections = @(Get-NetTCPConnection -LocalPort $port | Where-Object {
+      $_.LocalPort -eq $port -and $_.State -eq $state -and
+        ($clientPort -eq 0 -or $_.RemotePort -eq $clientPort)
+    } | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, OwningProcess,
+      @{Name = 'State'; Expression = { [string]$_.State }})
+  }
+} catch {
+  $result.Remove('connections')
+}
+if (!$result.connections) {
+  $result.Remove('connections')
   $netstat = Join-Path $env:SystemRoot 'System32\netstat.exe'
   $result.netstat = @()
   foreach ($protocol in 'TCP', 'TCPv6') {
@@ -289,7 +340,7 @@ if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
 }
 $result.processes = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate |
   Select-Object ProcessId, ParentProcessId, @{Name = 'Created'; Expression = {
-    if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') }
+    if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ', [System.Globalization.CultureInfo]::InvariantCulture) }
   }})
 $result | ConvertTo-Json -Depth 4 -Compress
 `;
@@ -310,6 +361,8 @@ export function windowsInspectorInvocation(
   const system = windowsSystemDirectory(env);
   if (!system) return;
   const systemRoot = win32.dirname(system);
+  const temp = windowsLocalPath(env.TEMP ?? env.Temp);
+  const tmp = windowsLocalPath(env.TMP ?? env.Tmp);
   return {
     file: win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     args: ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_INSPECT_SCRIPT],
@@ -317,6 +370,11 @@ export function windowsInspectorInvocation(
     env: {
       SystemRoot: systemRoot,
       WINDIR: systemRoot,
+      SystemDrive: win32.parse(systemRoot).root.slice(0, 2),
+      ComSpec: win32.join(system, 'cmd.exe'),
+      PATH: [system, win32.join(system, 'Wbem'), win32.join(system, 'WindowsPowerShell', 'v1.0')].join(';'),
+      ...(temp ? {TEMP: temp} : {}),
+      ...(tmp ? {TMP: tmp} : {}),
       COSMEW_INSPECT_ROOT_PID: String(rootPid),
       COSMEW_INSPECT_PORT: String(endpoint.port),
       COSMEW_INSPECT_CLIENT_PORT: String(clientPort ?? 0),
@@ -462,14 +520,39 @@ export async function ownedSocket(
       const invocation = windowsInspectorInvocation(rootPid, endpoint, clientPort);
       if (!invocation || !processIsAlive(rootPid)) return;
       const {file, args, cwd, env} = invocation;
-      const {stdout} = await exec(file, args, {
+      const options = {
         cwd,
         env,
-        timeout: 6000,
+        timeout: 10000,
         signal,
         maxBuffer: MAX_WINDOWS_OUTPUT,
         windowsHide: true,
-      });
+      };
+      if (clientPort === undefined) {
+        // Cheap readiness hint only. PowerShell still proves socket and process ownership.
+        const ready = await exec(
+          win32.join(cwd, 'netstat.exe'),
+          ['-ano', '-p', endpoint.host === '::1' ? 'TCPv6' : 'TCP'],
+          {
+            ...options,
+            timeout: 1000,
+          },
+        ).then(
+          ({stdout}) => parseNetstat(stdout).some(row => matchesSocket(row, endpoint)),
+          () => undefined,
+        );
+        if (ready === false && endpoint.host === '127.0.0.1') {
+          const dualStack = await exec(win32.join(cwd, 'netstat.exe'), ['-ano', '-p', 'TCPv6'], {
+            ...options,
+            timeout: 1000,
+          }).then(
+            ({stdout}) => parseNetstat(stdout).some(row => matchesSocket(row, endpoint)),
+            () => undefined,
+          );
+          if (dualStack === false) return;
+        } else if (ready === false) return;
+      }
+      const {stdout} = await exec(file, args, options);
       if (!processIsAlive(rootPid)) return;
       return windowsSocketOwner(JSON.parse(stdout.replace(/^\uFEFF/, '')), rootPid, endpoint, clientPort);
     }

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import type {Selection} from './models';
 import type {TurnBudget, usageSchema} from './telemetry';
 
 export const verificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptive']);
@@ -15,6 +16,7 @@ const budgetSchema = z.strictObject({
 export const verificationSettingsSchema = z.strictObject({
   mode: verificationModeSchema,
   budget: budgetSchema.optional(),
+  independentReview: z.boolean().optional(),
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
@@ -54,7 +56,9 @@ const oracle = z.object({
 export type VerificationOracle = z.infer<typeof oracle>;
 const criterionStatus = z.enum(['pass', 'fail', 'unknown', 'blocked']);
 const textLiteral = z.string().min(1).max(512);
-export const httpMethodSchema = z.enum(['GET', 'POST', 'HEAD']);
+export const httpMethodSchema = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
+export type HttpMethod = z.infer<typeof httpMethodSchema>;
+export const mutatesHttp = (method: HttpMethod) => method !== 'GET' && method !== 'HEAD';
 export const httpAssertionSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind: z.literal('status'), equals: z.number().int().min(100).max(599)}),
   z.strictObject({kind: z.literal('header'), name: z.string().regex(/^[a-z0-9-]{1,64}$/i), equals: textLiteral}),
@@ -245,6 +249,8 @@ const criterion = z.object({
   riskReasons: z.array(z.string()).optional(),
   probePriority: z.array(probePriority).optional(),
   requiresFreshEvidence: z.boolean().optional(),
+  authorizedTestEdits: z.array(z.string()).max(16).optional(),
+  modelProposedCheck: z.literal(true).optional(),
   flaky: z.literal(true).optional(),
   oracles: z.array(oracle),
   status: criterionStatus,
@@ -252,6 +258,9 @@ const criterion = z.object({
   evidenceIds: z.array(z.string()),
 });
 export type VerificationCriterion = z.infer<typeof criterion>;
+export const MODEL_PROPOSED_CHECK_LABEL = 'Checked (model-proposed)';
+export const authorizedTestPassLabel = (paths: readonly string[]) =>
+  `✔ Passed (test edited as requested: ${paths.join(', ')} — not an independent oracle)`;
 const evidence = z.object({
   id: z.string(),
   callId: z.string(),
@@ -269,6 +278,30 @@ const evidence = z.object({
 });
 export type VerificationEvidence = z.infer<typeof evidence>;
 
+export const verificationCoverageSchema = z.enum(['complete', 'partial', 'truncated', 'unavailable']);
+export type VerificationCoverage = z.infer<typeof verificationCoverageSchema>;
+
+export const verificationWorkspaceCheckpointSchema = z.object({
+  coverage: verificationCoverageSchema,
+  gitDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  workspaceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  pathsIncomplete: z.literal(true).optional(),
+});
+export type VerificationWorkspaceCheckpoint = z.infer<typeof verificationWorkspaceCheckpointSchema>;
+
+export const verificationWorkspaceObservationSchema = z.object({
+  workspace: verificationWorkspaceCheckpointSchema,
+  changedPaths: z.array(z.string()).max(64).optional(),
+  unscopedChange: z.literal(true).optional(),
+});
+export type VerificationWorkspaceObservation = z.infer<typeof verificationWorkspaceObservationSchema>;
+
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
   mode: enabledModeSchema,
@@ -282,6 +315,11 @@ export const verificationVerdictSchema = z.object({
     })
     .optional(),
   status: criterionStatus,
+  workspaceCoverage: verificationCoverageSchema.optional(),
+  workspaceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   stopReason: z.enum([
     'in_progress',
     'verified',
@@ -312,6 +350,7 @@ export const verificationVerdictSchema = z.object({
 });
 export type VerificationVerdict = z.infer<typeof verificationVerdictSchema>;
 export interface VerificationReviewRequest {
+  selection: Selection;
   /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
   observationPacket: string;
   budget: TurnBudget & {maxSteps: 1; maxToolCalls: 0; maxTokens: number; maxDurationMs: number};
@@ -341,6 +380,7 @@ export const verificationObservationSchema = z.object({
   rootCommand: z.literal(true).optional(),
   probe: verificationProbeSchema.optional(),
   readOnlyPoll: z.literal(true).optional(),
+  workspace: verificationWorkspaceCheckpointSchema.optional(),
   changedPaths: z.array(z.string()).max(64).optional(),
   unscopedChange: z.literal(true).optional(),
   diagnostics: z
@@ -349,6 +389,13 @@ export const verificationObservationSchema = z.object({
     .optional(),
 });
 export interface VerificationDispatch {
+  workspace?: {
+    signal: AbortSignal;
+    pinnedOracles(): readonly VerificationOracle[];
+    restoredPins?(): readonly string[];
+    previous(): VerificationWorkspaceCheckpoint | undefined;
+    record(observation: VerificationWorkspaceObservation): void;
+  };
   propose(proposal: VerificationProposal, signal?: AbortSignal): Promise<boolean>;
 }
 

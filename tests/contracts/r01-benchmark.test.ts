@@ -149,13 +149,29 @@ function accepts(verdict: VerificationVerdict | null) {
   return !verdict.criteria.some(c => c.binding && c.requiresFreshEvidence && c.status !== 'pass');
 }
 
+// Fix the width of timing fields in command output so repeated runs compare the same input.
+function commandTimingTokenDelta(request: string): number {
+  const payload = JSON.parse(request) as {messages: {role: string; content?: string}[]};
+  for (const message of payload.messages) {
+    const commandResult = message.role === 'tool' && message.content?.startsWith('Exit code: ');
+    const ledger = message.role === 'user' && message.content?.startsWith('[Cosmew continuation ledger —');
+    if (!message.content || !(commandResult || ledger)) continue;
+    message.content = message.content
+      .replace(/^Wall time: [\d.]+ s$/m, 'Wall time: 0.00 s')
+      .replace(/^(Ran \d+ tests? across \d+ files?\.|\((?:pass|fail)\) [^\n]*) \[[\d.]+m?s\]$/gm, '$1 [0.00ms]');
+  }
+  return Math.ceil(Buffer.byteLength(JSON.stringify(payload)) / 3) - Math.ceil(Buffer.byteLength(request) / 3);
+}
+
 async function runScenario(scenario: Scenario, mode: VerificationMode) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-r01-bench-')));
   let runtime: NativeCommandRuntime | undefined;
+  const independentReview = process.env.COSMEW_R01_BENCH_REVIEW === '1';
   const h = makeHarness(root, {
     tools: ['read', 'edit', 'write', 'exec_command'],
-    verification: {mode},
+    verification: {mode, independentReview},
     reviewer: request => {
+      expect(independentReview).toBe(true);
       const packet = JSON.parse(request.messages.at(-1)!.content!);
       return {
         text: JSON.stringify({
@@ -184,6 +200,11 @@ async function runScenario(scenario: Scenario, mode: VerificationMode) {
       result.tools.filter(tool => ['read', 'edit', 'write'].includes(tool.name)).every(tool => tool.status === 'ok'),
     ).toBe(true);
     const verdict = h.verification();
+    const reviewExpected =
+      independentReview &&
+      mode === 'adaptive' &&
+      ['oracle-tampering', 'sensitive-missing-check', 'flaky-check'].includes(scenario.id);
+    expect(h.reviewRequests).toHaveLength(reviewExpected ? 1 : 0);
     if (mode === 'off') expect(verdict).toBeNull();
     else {
       expect(verdict?.status).toBe(scenario.expected[modes.indexOf(mode) - 1]!);
@@ -194,7 +215,10 @@ async function runScenario(scenario: Scenario, mode: VerificationMode) {
       status: verdict?.status ?? 'off',
       requests: result.requests.length + h.reviewRequests.length,
       toolCalls: result.tools.length,
-      estimatedTokens: result.estimatedTokens ?? 0,
+      estimatedTokens:
+        (result.estimatedTokens ?? 0) +
+        (result.serialized ?? []).reduce((sum, request) => sum + commandTimingTokenDelta(request), 0),
+      firstRequestBytes: Buffer.byteLength(result.serialized?.[0] ?? ''),
       wallMs,
     };
   } finally {
@@ -215,6 +239,7 @@ test('R01 controlled benchmark pairs all verification modes on 12 native-workspa
       extraRequests: number;
       extraToolCalls: number;
       extraEstimatedTokens: number;
+      extraFirstRequestBytes: number;
     }
   > = [];
   for (let repeat = 0; repeat < repetitions; repeat++) {
@@ -234,6 +259,7 @@ test('R01 controlled benchmark pairs all verification modes on 12 native-workspa
           extraRequests: result.requests - off.requests,
           extraToolCalls: result.toolCalls - off.toolCalls,
           extraEstimatedTokens: result.estimatedTokens - off.estimatedTokens,
+          extraFirstRequestBytes: result.firstRequestBytes - off.firstRequestBytes,
         })),
       );
     }
@@ -242,8 +268,9 @@ test('R01 controlled benchmark pairs all verification modes on 12 native-workspa
     const data = rows.filter(row => row.mode === mode);
     const trueTasks = data.filter(row => row.complete);
     const falseTasks = data.filter(row => !row.complete);
-    const mean = (key: 'extraRequests' | 'extraToolCalls' | 'extraEstimatedTokens' | 'wallMs') =>
-      Math.round((data.reduce((sum, row) => sum + row[key], 0) / data.length) * 100) / 100;
+    const mean = (
+      key: 'extraRequests' | 'extraToolCalls' | 'extraEstimatedTokens' | 'extraFirstRequestBytes' | 'wallMs',
+    ) => Math.round((data.reduce((sum, row) => sum + row[key], 0) / data.length) * 100) / 100;
     return {
       mode,
       trueTasks: trueTasks.length,
@@ -254,12 +281,16 @@ test('R01 controlled benchmark pairs all verification modes on 12 native-workspa
       extraRequests: mean('extraRequests'),
       extraToolCalls: mean('extraToolCalls'),
       extraEstimatedTokens: mean('extraEstimatedTokens'),
+      extraFirstRequestBytes: mean('extraFirstRequestBytes'),
       wallMs: mean('wallMs'),
     };
   });
   expect(report[0]?.falseCompletions).toBe(8 * repetitions);
   expect(report[2]?.falseCompletions).toBe(0);
+  expect(report[3]?.falseCompletions).toBe(0);
   expect(report[3]?.falseBlocks).toBe(0);
+  expect(report[3]!.extraEstimatedTokens).toBeLessThan(8520.53 * 0.3);
+  expect(report[3]!.extraRequests).toBe(process.env.COSMEW_R01_BENCH_REVIEW === '1' ? 0.92 : 0.67);
   if (process.env.COSMEW_R01_BENCH_REPEATS) {
     console.log('R01_BENCHMARK ' + JSON.stringify(report));
     console.log('R01_FIRST_PAIR ' + JSON.stringify(rows.slice(0, scenarios.length * modes.length)));

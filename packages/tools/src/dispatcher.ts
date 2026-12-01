@@ -49,8 +49,12 @@ export class ToolDispatcher implements ToolPort {
         handler,
       ]),
     );
-    this.orchestrator = new ToolOrchestrator(options, new ToolRouter(this.registry, this.mcpTools), this.probes, () =>
-      this.verificationBrowserTools(),
+    this.orchestrator = new ToolOrchestrator(
+      options,
+      new ToolRouter(this.registry, this.mcpTools),
+      this.probes,
+      () => this.verificationBrowserTools(),
+      (path, signal) => this.verificationOracle(path, signal),
     );
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
   }
@@ -64,6 +68,19 @@ export class ToolDispatcher implements ToolPort {
   }
   verificationPlan() {
     return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;
+  }
+
+  verificationHasBackgroundTask(): boolean {
+    const owner = this.options.sessionId?.();
+    const {commands} = this.options;
+    return (
+      !!owner &&
+      !!commands?.backgroundTasks?.().some(task => {
+        if (task.status !== 'running') return false;
+        const session = commands.session?.(task.id);
+        return !!session && 'ownerSessionId' in session && session.ownerSessionId === owner;
+      })
+    );
   }
 
   verificationProbes() {
@@ -81,6 +98,10 @@ export class ToolDispatcher implements ToolPort {
 
   verificationBrowserTools() {
     return this.mcpTools.verificationBrowserTools();
+  }
+
+  verificationWorkspace(dispatch: VerificationDispatch) {
+    return this.orchestrator.verificationWorkspace(dispatch);
   }
 
   verificationOracle(path: string, signal?: AbortSignal) {

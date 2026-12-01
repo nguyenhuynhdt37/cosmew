@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {
   BROWSER_PROBE_HINT,
   httpAssertionSchema,
+  httpMethodSchema,
   screenAssertionSchema,
   type HttpAssertion,
   type RuntimeCriterion,
@@ -45,7 +46,8 @@ function webURL(raw: string): string | undefined {
 
 export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
   const text = raw.trim().replace(/[.!]$/, '');
-  const request = /^(?:(?:the )?(?:local )?(?:HTTP|API) )?(GET|POST|HEAD) (?:`([^`]+)`|(\S+)) (.+)$/i.exec(text);
+  const request =
+    /^(?:(?:the )?(?:local )?(?:HTTP|API) )?(GET|POST|PUT|PATCH|DELETE|HEAD) (?:`([^`]+)`|(\S+)) (.+)$/i.exec(text);
   if (request) {
     const [, method, quoted, bare, conditions] = request;
     const target = quoted ?? bare!;
@@ -55,7 +57,7 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
     ).map(httpClause);
     return {
       kind: 'http',
-      method: method!.toUpperCase() as 'GET' | 'POST' | 'HEAD',
+      method: httpMethodSchema.parse(method!.toUpperCase()),
       ...(target.startsWith('/') ? {path: target} : {url: webURL(target)}),
       assertions: assertions.length <= 8 && assertions.every(a => a !== undefined) ? assertions : [],
     };
@@ -157,7 +159,7 @@ function runtimeResult(
   criterion: RuntimeCriterion,
   probe: VerificationProbe,
   root: boolean,
-  localBrowserMarker?: string,
+  localBrowserProbe?: Extract<VerificationProbe, {kind: 'http'}>,
 ): {status: VerificationEvidence['status']; reason: string} {
   if (probe.kind === 'http' && criterion.kind === 'http') {
     const observed = probe.observation;
@@ -215,12 +217,17 @@ function runtimeResult(
   }
   if (probe.kind === 'browser' && criterion.kind === 'browser') {
     const url = probe.target.url ? new URL(probe.target.url) : undefined;
-    // A loopback browser snapshot needs an application run marker correlated with an owned HTTP probe.
-    const loopback = url && /^(?:localhost\.?$|127\.|\[::1\]$|\[::ffff:7f)/i.test(url.hostname);
+    // The owned HTTP probe attests the server; an echoed run marker can also attest the snapshot.
+    const loopback =
+      url &&
+      /(?:^|\.)localhost\.?$|^127(?:\.\d+){3}$|^\[(?:::1|::ffff:7f[\da-f]{2}:[\da-f]{1,4})\]$/i.test(url.hostname);
     const snapshot = probe.excerpt.split(/(?:^|\n)### (?:Snapshot|Page snapshot)\s*\n/i)[1];
+    const marker = localBrowserProbe?.target.runMarker;
+    const displayedMarker = snapshot && /\bCOSMEW_VERIFY_RUN\b\s*[:=]\s*([\da-f-]{36})\b/i.exec(snapshot)?.[1];
     const matched =
       root &&
-      (!loopback || (!!localBrowserMarker && !!snapshot?.includes(localBrowserMarker))) &&
+      (!loopback || !!localBrowserProbe) &&
+      (!loopback || !displayedMarker || displayedMarker === marker) &&
       probe.observation.urlConfirmed &&
       criterion.text &&
       probe.observation.observed &&
@@ -228,7 +235,7 @@ function runtimeResult(
       snapshot?.includes(criterion.text);
     return {
       status: matched ? 'pass' : 'unknown',
-      reason: `Browser ${probe.observation.action} via ${probe.target.server}${url ? ' · ' + url.origin + url.pathname : ''}`,
+      reason: `Browser ${probe.observation.action} via ${probe.target.server}${url ? ' · ' + url.origin + url.pathname : ''}${matched && marker && snapshot?.includes(marker) ? ' · Run marker matched' : ''}`,
     };
   }
   return {status: 'unknown', reason: statusHint[criterion.kind]};
@@ -281,14 +288,19 @@ export function runtimeObservations(
             : probe.kind === 'command'
               ? ledger.checks.some(check => check.callId === callId && check.verificationRoot)
               : nav !== undefined;
-      const localBrowserMarker =
+      const localBrowserProbe =
         probe.kind === 'browser' && probe.target.origin
           ? (ledger.runtimeProbes.findLast(entry => {
               if (
                 entry.seq >= startedSeq ||
                 entry.probe.kind !== 'http' ||
                 entry.probe.target.origin !== probe.target.origin ||
-                entry.probe.observation.marker !== 'matched' ||
+                entry.probe.observation.error ||
+                entry.probe.observation.marker === 'mismatch' ||
+                entry.probe.observation.status === undefined ||
+                !entry.probe.target.processId ||
+                !entry.probe.assertions.length ||
+                entry.probe.assertions.some(check => !check.passed) ||
                 !entry.probe.target.workspaceScoped
               )
                 return false;
@@ -300,7 +312,7 @@ export function runtimeObservations(
               );
             })?.probe as Extract<VerificationProbe, {kind: 'http'}> | undefined)
           : undefined;
-      const {status, reason} = runtimeResult(criterion, probe, root, localBrowserMarker?.target.runMarker);
+      const {status, reason} = runtimeResult(criterion, probe, root, localBrowserProbe);
       return {
         matchedStatus: status,
         item: {
