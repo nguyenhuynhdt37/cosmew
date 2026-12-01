@@ -1,6 +1,7 @@
 import {resolve} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
-import {spawnBackendProcess, type BackendProcessHandle} from './backend-host';
+import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
+import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
 
 const BACKEND_SHUTDOWN_MS = 500;
 
@@ -10,17 +11,28 @@ export interface BackendTuiOptions {
   account?: string;
   model?: string;
   continueLatest?: boolean;
+  standalone?: boolean;
 }
 
 /** The parent owns only IPC + terminal UI; startup/composition stays in the child. */
 export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}): Promise<void> {
   const controller = new AbortController();
-  let connected: BackendProcessHandle | undefined;
+  const connect: (options: SpawnBackendProcessOptions) => Promise<BackendProcessHandle | DetachedBackendHandle> =
+    options.standalone || process.env.COSMEW_STANDALONE === '1' || process.platform === 'win32'
+      ? spawnBackendProcess
+      : connectOrSpawnDetachedBackend;
+  let connected: Awaited<ReturnType<typeof connect>> | undefined;
+  let hangup = false;
   const onSignal = () => controller.abort();
+  const onHangup = () => {
+    hangup = true;
+    controller.abort();
+  };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  process.on('SIGHUP', onHangup);
   try {
-    connected = await spawnBackendProcess({
+    connected = await connect({
       workspace: resolve('.'),
       permissionArgs: options.permissionArgs,
       connectMcp: true,
@@ -30,21 +42,38 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
     if (options.account) await client.call('useAccount', options.account);
     if (options.model) await client.call('selectModel', options.model);
     let initialCommand = options.initialCommand;
-    if (!initialCommand && options.continueLatest) {
+    if (!initialCommand && options.continueLatest && !client.activeSession()) {
       const latest = client.listSessions()[0];
       if (latest) initialCommand = `/resume ${latest.id}`;
     }
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     const {runPendingSolidTui} = await import('@cosmew/tui');
-    await runPendingSolidTui(Promise.resolve({client, initialCommand, signal: controller.signal}));
+    await runPendingSolidTui(
+      Promise.resolve({
+        client,
+        initialCommand,
+        signal: controller.signal,
+        detachOnExit: 'detached' in connected && connected.detached,
+      }),
+    );
   } catch (error) {
-    throw controller.signal.aborted ? new CosmewError('CANCELLED') : error;
+    if (controller.signal.aborted) throw new CosmewError('CANCELLED');
+    if (
+      error instanceof CosmewError &&
+      'remoteCode' in error &&
+      (error.remoteCode === 'PROTOCOL_MISMATCH' || error.remoteCode === 'REMOTE_DISCONNECTED')
+    ) {
+      process.stderr.write(error.message + '\n');
+    }
+    throw error;
   } finally {
     try {
-      await connected?.close(BACKEND_SHUTDOWN_MS);
+      if (connected && 'detached' in connected && (hangup || controller.signal.aborted)) connected.detach();
+      else await connected?.close(BACKEND_SHUTDOWN_MS);
     } finally {
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
+      process.off('SIGHUP', onHangup);
     }
   }
 }

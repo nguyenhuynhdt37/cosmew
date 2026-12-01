@@ -1,6 +1,8 @@
 import {
   CosmewError,
+  sanitizeNotificationText,
   type AppearanceConfig,
+  type DesktopNotificationEvent,
   type ModelEvent,
   type ModelInfo,
   type PermissionResolutionScope,
@@ -21,6 +23,7 @@ import {
   type RemoteStateSnapshot,
   type WireValue,
 } from './protocol';
+import {backgroundTurnStreams} from './background-turn-stream';
 import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName} from './surface';
 
 const APPEARANCE_KEYS: readonly (keyof AppearanceConfig)[] = [
@@ -128,14 +131,37 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
 
 export interface CosmewIpcHostOptions {
   onShutdown?: () => Promise<void> | void;
+  detachOnDisconnect?: boolean;
+  onClientsChanged?: (count: number) => void;
+  onSnapshotChanged?: () => void;
+  isBusy?: () => boolean;
+  onIdleProtocolMismatch?: () => void;
+  redactPrompt?: (prompt: string) => string;
+  onBackgroundNotification?: (notification: DesktopNotificationEvent) => void;
+}
+
+type UiHandlers = {permission: boolean; question: boolean; plan: boolean};
+type StreamItem = Extract<RemoteBackendMessage, {type: 'stream-item'}>;
+
+interface ClientConnection {
+  id: number;
+  transport: RemoteHostTransport;
+  handshakeDone: boolean;
+  focused: boolean;
+  uiHandlers: UiHandlers;
+  attachedStreams: Set<string>;
 }
 
 interface PendingReverseCall {
+  connection: ClientConnection;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
 
 interface ActiveStream {
+  prompt: string | null;
+  replay: Map<StreamItem, number>;
+  replayBytes: number;
   controller: AbortController;
   cancelled: boolean;
   iterator?: AsyncIterator<ModelEvent>;
@@ -145,6 +171,19 @@ interface ActiveStream {
 
 type StreamDelta = Extract<ModelEvent, {type: 'textDelta' | 'reasoningDelta'}>;
 const STREAM_DELTA_INTERVAL_MS = 50;
+const MAX_BUFFER_EVENTS = 2_000;
+const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
+
+function saveReplay(stream: ActiveStream, item: StreamItem): void {
+  const bytes = Buffer.byteLength(JSON.stringify(item));
+  stream.replay.set(item, bytes);
+  stream.replayBytes += bytes;
+  for (const [oldest, size] of stream.replay) {
+    if (stream.replay.size <= MAX_BUFFER_EVENTS && stream.replayBytes <= MAX_BUFFER_BYTES) break;
+    stream.replay.delete(oldest);
+    stream.replayBytes -= size;
+  }
+}
 
 function batchStreamDeltas(send: (event: ModelEvent) => void) {
   let pending: StreamDelta | undefined;
@@ -182,55 +221,130 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
  * All permission decisions, persistence writes and tool execution stay in this process.
  */
 export class CosmewIpcHost {
-  private handshakeDone = false;
   private closed = false;
   private revision = 0;
   private eventSeq = 0;
   private reverseSeq = 0;
+  private connectionSeq = 0;
   private snapshotScheduled = false;
   private snapshotDirty = false;
+  private subscribed = false;
   private streamPhase?: {kind: 'streaming' | 'reasoning'; detail?: string};
-  private uiHandlers = {permission: false, question: false, plan: false};
   private readonly unsubscribers: (() => void)[] = [];
+  private readonly clients = new Map<ClientConnection, () => void>();
   private readonly activeCalls = new Map<string, AbortController[]>();
   private readonly activeStreams = new Map<string, ActiveStream>();
   private readonly pendingReverse = new Map<string, PendingReverseCall>();
-  private readonly unsubscribeTransport: () => void;
-  private readonly unsubscribeDisconnect?: () => void;
 
   constructor(
     private readonly client: FutrynClient,
-    private readonly transport: RemoteHostTransport,
+    transport?: RemoteHostTransport,
     private readonly options: CosmewIpcHostOptions = {},
   ) {
-    this.unsubscribeTransport = this.transport.onMessage(message => {
-      void this.handleMessage(message);
-    });
-    this.unsubscribeDisconnect = this.transport.onDisconnect?.(() => {
-      void this.dispose();
-    });
+    if (options.detachOnDisconnect) {
+      this.attachClientSubscriptions();
+      backgroundTurnStreams.set(client, (prompt, signal) => this.streamBackgroundTurn(prompt, signal));
+      this.unsubscribers.push(() => backgroundTurnStreams.delete(client));
+    }
+    if (transport) this.attachTransport(transport);
+    this.unsubscribers.push(
+      this.client.onDesktopNotification(notification => {
+        if (this.closed) return;
+        const focused = [...this.clients.keys()].some(client => client.handshakeDone && client.focused);
+        if (this.hasUi()) {
+          this.flushStreams();
+          this.broadcast({
+            type: 'event',
+            seq: ++this.eventSeq,
+            event: {type: 'notification', notification},
+          });
+        }
+        if (!focused) this.options.onBackgroundNotification?.(notification);
+      }),
+    );
   }
 
-  private send(message: RemoteBackendMessage): void {
-    if (this.closed) return;
-    try {
-      this.transport.send(message);
-    } catch {
-      // Transport already closed; cleanup runs via disconnect/shutdown.
+  attachTransport(transport: RemoteHostTransport): () => void {
+    if (this.closed) {
+      transport.close?.();
+      return () => {};
     }
+    const connection: ClientConnection = {
+      id: ++this.connectionSeq,
+      transport,
+      handshakeDone: false,
+      focused: true,
+      uiHandlers: {permission: false, question: false, plan: false},
+      attachedStreams: new Set(),
+    };
+    let unsubscribeDisconnect: (() => void) | undefined;
+    const unsubscribeMessage = transport.onMessage(message => {
+      void this.handleMessage(connection, message).catch(() => {
+        disconnect();
+        transport.close?.();
+      });
+    });
+    const disconnect = () => {
+      if (!this.clients.delete(connection)) return;
+      unsubscribeMessage();
+      unsubscribeDisconnect?.();
+      if (!this.options.detachOnDisconnect) {
+        void this.dispose();
+        return;
+      }
+      for (const [id, pending] of this.pendingReverse) {
+        if (pending.connection !== connection) continue;
+        this.pendingReverse.delete(id);
+        pending.reject(new CosmewError('CANCELLED'));
+      }
+      this.options.onClientsChanged?.(this.clients.size);
+    };
+    this.clients.set(connection, disconnect);
+    unsubscribeDisconnect = transport.onDisconnect?.(disconnect);
+    this.options.onClientsChanged?.(this.clients.size);
+    return disconnect;
+  }
+
+  private hasUi(): boolean {
+    return [...this.clients.keys()].some(client => client.handshakeDone);
+  }
+
+  private send(connection: ClientConnection, message: RemoteBackendMessage): void {
+    if (this.closed || !this.clients.has(connection)) return;
+    try {
+      connection.transport.send(message);
+    } catch {
+      this.clients.get(connection)?.();
+    }
+  }
+
+  private broadcast(message: RemoteBackendMessage): void {
+    for (const connection of this.clients.keys()) {
+      if (connection.handshakeDone) this.send(connection, message);
+    }
+  }
+
+  private snapshot(): WireValue {
+    const state = buildRemoteSnapshot(this.client);
+    if (this.options.detachOnDisconnect) {
+      const [id, stream] = this.activeStreams.entries().next().value ?? [];
+      state.activeStreamId = id ?? null;
+      state.activeStreamPrompt = stream?.prompt ?? null;
+    }
+    return encodeWireValue(state);
   }
 
   private pushSnapshotNow(): void {
     this.snapshotScheduled = false;
     this.snapshotDirty = false;
-    if (!this.handshakeDone || this.closed) return;
-    const state = encodeWireValue(buildRemoteSnapshot(this.client));
-    this.send({type: 'snapshot', revision: ++this.revision, state});
+    if (this.closed) return;
+    this.options.onSnapshotChanged?.();
+    if (this.hasUi()) this.broadcast({type: 'snapshot', revision: ++this.revision, state: this.snapshot()});
   }
 
   private scheduleSnapshot(): void {
     this.snapshotDirty = true;
-    if (this.snapshotScheduled || !this.handshakeDone || this.closed) return;
+    if (this.snapshotScheduled || this.closed || (!this.options.detachOnDisconnect && !this.hasUi())) return;
     this.snapshotScheduled = true;
     queueMicrotask(() => {
       if (this.snapshotDirty && !this.closed) this.pushSnapshotNow();
@@ -243,9 +357,9 @@ export class CosmewIpcHost {
   }
 
   private emitEvent(channel: RemoteEventChannel, payload: unknown): void {
-    if (!this.handshakeDone || this.closed) return;
+    if (!this.hasUi() || this.closed) return;
     this.flushStreams();
-    this.send({
+    this.broadcast({
       type: 'event',
       seq: ++this.eventSeq,
       channel,
@@ -254,6 +368,8 @@ export class CosmewIpcHost {
   }
 
   private attachClientSubscriptions(): void {
+    if (this.subscribed) return;
+    this.subscribed = true;
     this.unsubscribers.push(
       this.client.onReactiveEvent(event => {
         const {kind, detail} = event;
@@ -270,18 +386,26 @@ export class CosmewIpcHost {
       this.client.onInteractionEvent(event => {
         this.emitEvent('interaction', event);
         this.scheduleSnapshot();
-        if (event.type === 'permission.requested' && this.uiHandlers.permission) {
-          void this.dispatchPermissionReverseRpc(event.request);
-        } else if (event.type === 'question.asked' && this.uiHandlers.question) {
-          void this.dispatchQuestionReverseRpc(event.request);
+        // Detached UIs resolve the backend's pending snapshot entries directly.
+        // Their socket lifetime does not own any approval or question.
+        if (this.options.detachOnDisconnect) return;
+        for (const connection of this.clients.keys()) {
+          if (event.type === 'permission.requested' && connection.uiHandlers.permission) {
+            void this.dispatchPermissionReverseRpc(connection, event.request);
+            break;
+          }
+          if (event.type === 'question.asked' && connection.uiHandlers.question) {
+            void this.dispatchQuestionReverseRpc(connection, event.request);
+            break;
+          }
         }
       }),
       this.client.onPlanProposed(proposal => {
         this.emitEvent('plan.proposed', proposal);
         this.scheduleSnapshot();
-        if (this.uiHandlers.plan) {
-          void this.dispatchPlanReverseRpc(proposal);
-        }
+        if (this.options.detachOnDisconnect) return;
+        const connection = [...this.clients.keys()].find(client => client.uiHandlers.plan);
+        if (connection) void this.dispatchPlanReverseRpc(connection, proposal);
       }),
       this.client.onSubagentNotice(notice => {
         this.emitEvent('subagent.notice', notice);
@@ -309,8 +433,13 @@ export class CosmewIpcHost {
     );
   }
 
-  private invokeReverse(target: string, args: unknown[], signal?: AbortSignal): Promise<unknown> {
-    if (this.closed || !this.handshakeDone || signal?.aborted) {
+  private invokeReverse(
+    connection: ClientConnection,
+    target: string,
+    args: unknown[],
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    if (this.closed || !this.clients.has(connection) || !connection.handshakeDone || signal?.aborted) {
       return Promise.reject(new CosmewError('CANCELLED'));
     }
     this.flushStreams();
@@ -319,13 +448,13 @@ export class CosmewIpcHost {
       const pending = this.pendingReverse.get(id);
       if (!pending) return;
       this.pendingReverse.delete(id);
-      this.send({type: 'reverse-cancel', id});
+      this.send(connection, {type: 'reverse-cancel', id});
       pending.reject(new CosmewError('CANCELLED'));
     };
     return new Promise((resolve, reject) => {
-      this.pendingReverse.set(id, {resolve, reject});
+      this.pendingReverse.set(id, {connection, resolve, reject});
       signal?.addEventListener('abort', abort, {once: true});
-      this.send({
+      this.send(connection, {
         type: 'reverse-call',
         id,
         target,
@@ -334,9 +463,12 @@ export class CosmewIpcHost {
     }).finally(() => signal?.removeEventListener('abort', abort));
   }
 
-  private async dispatchPermissionReverseRpc(request: {approvalId: string; scopeHash: string}): Promise<void> {
+  private async dispatchPermissionReverseRpc(
+    connection: ClientConnection,
+    request: {approvalId: string; scopeHash: string},
+  ): Promise<void> {
     try {
-      const answer = (await this.invokeReverse('ui.permissionPrompt', [request])) as
+      const answer = (await this.invokeReverse(connection, 'ui.permissionPrompt', [request])) as
         PermissionResolutionScope | 'dismiss' | undefined;
       if (answer === 'dismiss' || answer === undefined) {
         this.client.dismissPermissionDialog(request.approvalId);
@@ -354,9 +486,10 @@ export class CosmewIpcHost {
     }
   }
 
-  private async dispatchQuestionReverseRpc(request: {questionId: string}): Promise<void> {
+  private async dispatchQuestionReverseRpc(connection: ClientConnection, request: {questionId: string}): Promise<void> {
     try {
-      const answers = (await this.invokeReverse('ui.questionPrompt', [request])) as UserAnswers | null | undefined;
+      const answers = (await this.invokeReverse(connection, 'ui.questionPrompt', [request])) as
+        UserAnswers | null | undefined;
       if (answers) this.client.answerQuestion(request.questionId, answers);
       else this.client.dismissQuestion(request.questionId);
     } catch {
@@ -370,9 +503,9 @@ export class CosmewIpcHost {
     }
   }
 
-  private async dispatchPlanReverseRpc(proposal: unknown): Promise<void> {
+  private async dispatchPlanReverseRpc(connection: ClientConnection, proposal: unknown): Promise<void> {
     try {
-      const resolution = (await this.invokeReverse('ui.planApproval', [proposal])) as
+      const resolution = (await this.invokeReverse(connection, 'ui.planApproval', [proposal])) as
         PlanApprovalResolution | undefined;
       if (resolution) this.client.resolvePlanApproval(resolution);
     } catch {
@@ -382,12 +515,21 @@ export class CosmewIpcHost {
     }
   }
 
-  private async handleMessage(message: RemoteClientMessage): Promise<void> {
-    if (this.closed) return;
+  private async handleMessage(connection: ClientConnection, message: RemoteClientMessage): Promise<void> {
+    if (this.closed || (!connection.handshakeDone && message.type !== 'hello')) return;
     switch (message.type) {
       case 'hello': {
         if (message.protocolVersion !== REMOTE_IPC_PROTOCOL_VERSION) {
-          this.send({
+          if (
+            message.restartWhenIdle &&
+            this.clients.size === 1 &&
+            !this.busy() &&
+            this.options.onIdleProtocolMismatch
+          ) {
+            this.options.onIdleProtocolMismatch();
+            return;
+          }
+          this.send(connection, {
             type: 'hello-error',
             protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
             message: `IPC protocol version mismatch: expected ${REMOTE_IPC_PROTOCOL_VERSION}, received ${message.protocolVersion}.`,
@@ -395,19 +537,17 @@ export class CosmewIpcHost {
           return;
         }
         try {
-          const state = encodeWireValue(buildRemoteSnapshot(this.client));
-          if (!this.handshakeDone) {
-            this.attachClientSubscriptions();
-            this.handshakeDone = true;
-          }
-          this.send({
+          const state = this.snapshot();
+          this.attachClientSubscriptions();
+          connection.handshakeDone = true;
+          this.send(connection, {
             type: 'hello-ack',
             protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
             revision: ++this.revision,
             state,
           });
         } catch (error) {
-          this.send({
+          this.send(connection, {
             type: 'startup-error',
             protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
             error: serializeError(error instanceof CosmewError ? error : new CosmewError('INVALID_INPUT')),
@@ -415,8 +555,12 @@ export class CosmewIpcHost {
         }
         return;
       }
+      case 'client-focus': {
+        if (typeof message.focused === 'boolean') connection.focused = message.focused;
+        return;
+      }
       case 'set-ui-handlers': {
-        this.uiHandlers = {
+        connection.uiHandlers = {
           permission: Boolean(message.permission),
           question: Boolean(message.question),
           plan: Boolean(message.plan),
@@ -425,20 +569,36 @@ export class CosmewIpcHost {
       }
       case 'reverse-result': {
         const pending = this.pendingReverse.get(message.id);
-        if (!pending) return;
+        if (pending?.connection !== connection) return;
         this.pendingReverse.delete(message.id);
         pending.resolve(decodeWireValue(message.value));
         return;
       }
       case 'reverse-error': {
         const pending = this.pendingReverse.get(message.id);
-        if (!pending) return;
+        if (pending?.connection !== connection) return;
         this.pendingReverse.delete(message.id);
         pending.reject(deserializeError(message.error));
         return;
       }
+      case 'stream-attach': {
+        const stream = this.activeStreams.get(message.id);
+        if (connection.attachedStreams.has(message.id)) return;
+        if (!this.options.detachOnDisconnect || !stream) {
+          this.send(connection, {type: 'stream-end', id: message.id});
+          return;
+        }
+        stream.flush();
+        for (const item of stream.replay.keys()) this.send(connection, item);
+        connection.attachedStreams.add(message.id);
+        return;
+      }
+      case 'stream-detach': {
+        if (this.options.detachOnDisconnect) connection.attachedStreams.delete(message.id);
+        return;
+      }
       case 'cancel': {
-        const callControllers = this.activeCalls.get(message.id);
+        const callControllers = this.activeCalls.get(this.callKey(connection, message.id));
         if (callControllers) {
           for (const controller of callControllers) controller.abort();
         }
@@ -452,17 +612,17 @@ export class CosmewIpcHost {
         return;
       }
       case 'call': {
-        await this.handleCall(message);
+        await this.handleCall(connection, message);
         return;
       }
       case 'stream-open': {
-        await this.handleStreamOpen(message);
+        await this.handleStreamOpen(connection, message);
         return;
       }
       case 'shutdown': {
-        await this.dispose();
+        if (!this.options.detachOnDisconnect || (this.clients.size === 1 && !this.busy())) await this.dispose();
         try {
-          this.transport.send({type: 'shutdown-ack'});
+          connection.transport.send({type: 'shutdown-ack'});
         } catch {
           // Ignore if parent already closed IPC.
         }
@@ -471,7 +631,19 @@ export class CosmewIpcHost {
     }
   }
 
-  private decodeArgs(callId: string, wireArgs: WireValue[]): {args: unknown[]; controllers: AbortController[]} {
+  private busy(): boolean {
+    return this.activeStreams.size > 0 || this.activeCalls.size > 0 || this.options.isBusy?.() === true;
+  }
+
+  private callKey(connection: ClientConnection, id: string): string {
+    return `${connection.id}:${id}`;
+  }
+
+  private decodeArgs(
+    connection: ClientConnection,
+    callId: string,
+    wireArgs: WireValue[],
+  ): {args: unknown[]; controllers: AbortController[]} {
     const controllers: AbortController[] = [];
     const args = wireArgs.map(arg =>
       decodeWireValue(arg, {
@@ -481,23 +653,29 @@ export class CosmewIpcHost {
           return controller.signal;
         },
         onCallback: callbackId => {
-          return (...cbArgs: unknown[]) => this.invokeReverse(callbackId, cbArgs);
+          return (...cbArgs: unknown[]) => this.invokeReverse(connection, callbackId, cbArgs);
         },
       }),
     );
-    if (controllers.length) this.activeCalls.set(callId, controllers);
+    if (controllers.length) this.activeCalls.set(this.callKey(connection, callId), controllers);
     return {args, controllers};
   }
 
-  private async handleCall(message: Extract<RemoteClientMessage, {type: 'call'}>): Promise<void> {
-    if (!this.handshakeDone) {
-      this.send({type: 'error', id: message.id, error: serializeError(new CosmewError('PROTOCOL'))});
+  private async handleCall(
+    connection: ClientConnection,
+    message: Extract<RemoteClientMessage, {type: 'call'}>,
+  ): Promise<void> {
+    if (
+      this.options.detachOnDisconnect &&
+      (message.method === 'setScheduledTurnExecutor' || message.method === 'setGoalTurnExecutor')
+    ) {
+      this.send(connection, {type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
       return;
     }
 
     if (message.method === 'setScheduledTurnExecutor') {
       try {
-        const {args} = this.decodeArgs(message.id, message.args);
+        const {args} = this.decodeArgs(connection, message.id, message.args);
         const executor = args[0] as ((...cbArgs: unknown[]) => Promise<unknown>) | undefined;
         if (executor) {
           this.client.setScheduledTurnExecutor(async (job, iteration, signal) => {
@@ -507,9 +685,9 @@ export class CosmewIpcHost {
         } else {
           this.client.setScheduledTurnExecutor(undefined);
         }
-        this.send({type: 'result', id: message.id, value: encodeWireValue(undefined)});
+        this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(undefined)});
       } catch (error) {
-        this.send({type: 'error', id: message.id, error: serializeError(error)});
+        this.send(connection, {type: 'error', id: message.id, error: serializeError(error)});
       }
       return;
     }
@@ -527,135 +705,202 @@ export class CosmewIpcHost {
           const target = callback.callbackId;
           this.client.setGoalTurnExecutor(
             async (prompt, context, signal) =>
-              (await this.invokeReverse(target, [prompt, context, signal], signal)) as GoalTurnExecutionResult,
+              (await this.invokeReverse(
+                connection,
+                target,
+                [prompt, context, signal],
+                signal,
+              )) as GoalTurnExecutionResult,
           );
         } else if (callback === undefined || decodeWireValue(callback) === undefined) {
           this.client.setGoalTurnExecutor(undefined);
         } else {
           throw new CosmewError('INVALID_INPUT');
         }
-        this.send({type: 'result', id: message.id, value: encodeWireValue(undefined)});
+        this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(undefined)});
       } catch (error) {
-        this.send({type: 'error', id: message.id, error: serializeError(error)});
+        this.send(connection, {type: 'error', id: message.id, error: serializeError(error)});
       }
       return;
     }
 
     const entry = COSMEW_CLIENT_SURFACE[message.method as CosmewClientMethodName];
     if (!entry || !entry.rpcCallable) {
-      this.send({type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
+      this.send(connection, {type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
       return;
     }
 
     const fn = (this.client as unknown as Record<string, unknown>)[message.method];
     if (typeof fn !== 'function') {
-      this.send({type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
+      this.send(connection, {type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
       return;
     }
 
-    const {args} = this.decodeArgs(message.id, message.args);
+    const {args} = this.decodeArgs(connection, message.id, message.args);
     try {
       const result = await (fn as (...callArgs: unknown[]) => unknown).apply(this.client, args);
       if (entry.mutatesState || this.snapshotDirty) this.pushSnapshotNow();
-      this.send({type: 'result', id: message.id, value: encodeWireValue(result)});
+      this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(result)});
     } catch (error) {
       if (this.snapshotDirty) this.pushSnapshotNow();
-      this.send({type: 'error', id: message.id, error: serializeError(error)});
+      this.send(connection, {type: 'error', id: message.id, error: serializeError(error)});
     } finally {
-      this.activeCalls.delete(message.id);
+      this.activeCalls.delete(this.callKey(connection, message.id));
     }
   }
 
-  private async handleStreamOpen(message: Extract<RemoteClientMessage, {type: 'stream-open'}>): Promise<void> {
-    if (!this.handshakeDone) {
-      this.send({type: 'stream-error', id: message.id, error: serializeError(new CosmewError('PROTOCOL'))});
-      return;
+  private sendStream(message: Extract<RemoteBackendMessage, {type: 'stream-item' | 'stream-end' | 'stream-error'}>) {
+    for (const connection of this.clients.keys()) {
+      if (!connection.attachedStreams.has(message.id)) continue;
+      if (message.type !== 'stream-item') connection.attachedStreams.delete(message.id);
+      this.send(connection, message);
     }
+  }
 
+  private async handleStreamOpen(
+    connection: ClientConnection,
+    message: Extract<RemoteClientMessage, {type: 'stream-open'}>,
+  ): Promise<void> {
+    const {id} = message;
     const entry = COSMEW_CLIENT_SURFACE[message.method as CosmewClientMethodName];
     if (!entry || entry.category !== 'stream') {
-      this.send({type: 'stream-error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
+      this.send(connection, {type: 'stream-error', id, error: serializeError(new CosmewError('UNSUPPORTED'))});
+      return;
+    }
+    if (this.activeStreams.has(id)) return;
+    if (this.options.detachOnDisconnect && this.activeStreams.size) {
+      this.send(connection, {type: 'stream-error', id, error: serializeError(new CosmewError('POLICY'))});
       return;
     }
 
     const controller = new AbortController();
-    let seq = 0;
-    const active: ActiveStream = {
-      controller,
-      cancelled: false,
-      ...batchStreamDeltas(value =>
-        this.send({
-          type: 'stream-item',
-          id: message.id,
-          seq: ++seq,
-          value: value.type === 'textDelta' || value.type === 'reasoningDelta' ? value : encodeWireValue(value),
-        }),
-      ),
-    };
-    this.activeStreams.set(message.id, active);
-
     const decodedArgs = message.args.map(arg =>
       decodeWireValue(arg, {
         onSignal: () => controller.signal,
         onCallback:
           callbackId =>
           (...cbArgs: unknown[]) =>
-            this.invokeReverse(callbackId, cbArgs),
+            this.invokeReverse(connection, callbackId, cbArgs),
       }),
     );
-
-    // Ensure `sendMessage(content, options)` always receives the host's AbortSignal so
-    // `return()` / `cancel` from the UI immediately aborts the backend turn.
-    if (message.method === 'sendMessage') {
-      const options =
-        decodedArgs[1] && typeof decodedArgs[1] === 'object' ? {...(decodedArgs[1] as Record<string, unknown>)} : {};
-      options.signal = controller.signal;
-      decodedArgs[1] = options;
+    const [prompt, rawOptions] = decodedArgs;
+    if (typeof prompt !== 'string') {
+      this.send(connection, {type: 'stream-error', id, error: serializeError(new CosmewError('INVALID_INPUT'))});
+      return;
     }
-
+    const options = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+    const active = this.beginStream(id, prompt, controller);
+    connection.attachedStreams.add(id);
     try {
-      const fn = (this.client as unknown as Record<string, (...a: unknown[]) => AsyncIterable<ModelEvent>>)[
-        message.method
-      ]!;
-      const iterable = fn.apply(this.client, decodedArgs);
+      for await (const _event of this.forwardStream(
+        id,
+        active,
+        this.client.sendMessage(prompt, {
+          ...options,
+          signal: controller.signal,
+        }),
+      )) {
+        // The backend owns the iterator. Events are published by forwardStream.
+      }
+    } catch {
+      // The error was already delivered to stream subscribers.
+    }
+  }
+
+  private async *streamBackgroundTurn(prompt: string, signal: AbortSignal): AsyncIterable<ModelEvent> {
+    if (this.closed || signal.aborted) throw new CosmewError('CANCELLED');
+    if (this.activeStreams.size) throw new CosmewError('POLICY');
+    const id = `stream-${crypto.randomUUID()}`;
+    const controller = new AbortController();
+    const active = this.beginStream(id, prompt, controller);
+    yield* this.forwardStream(
+      id,
+      active,
+      this.client.sendMessage(prompt, {
+        signal: AbortSignal.any([signal, controller.signal]),
+      }),
+    );
+  }
+
+  private beginStream(id: string, prompt: string, controller: AbortController): ActiveStream {
+    let seq = 0;
+    const active: ActiveStream = {
+      controller,
+      cancelled: false,
+      prompt: this.options.detachOnDisconnect
+        ? sanitizeNotificationText(this.options.redactPrompt?.(prompt) ?? prompt, 512)
+        : null,
+      replay: new Map(),
+      replayBytes: 0,
+      ...batchStreamDeltas(value => {
+        const item: StreamItem = {
+          type: 'stream-item',
+          id,
+          seq: ++seq,
+          value: value.type === 'textDelta' || value.type === 'reasoningDelta' ? value : encodeWireValue(value),
+        };
+        if (this.options.detachOnDisconnect) saveReplay(active, item);
+        this.sendStream(item);
+      }),
+    };
+    this.activeStreams.set(id, active);
+    if (this.options.detachOnDisconnect) this.scheduleSnapshot();
+    return active;
+  }
+
+  private async *forwardStream(
+    id: string,
+    active: ActiveStream,
+    iterable: AsyncIterable<ModelEvent>,
+  ): AsyncIterable<ModelEvent> {
+    let terminal: Extract<RemoteBackendMessage, {type: 'stream-end' | 'stream-error'}> = {type: 'stream-end', id};
+    let exhausted = false;
+    try {
       const iterator = iterable[Symbol.asyncIterator]();
       active.iterator = iterator;
-
       while (!active.cancelled && !this.closed) {
         const next = await iterator.next();
-        if (next.done) break;
-        if (active.cancelled || this.closed) {
-          await iterator.return?.().catch(() => undefined);
+        if (next.done) {
+          exhausted = true;
           break;
         }
+        if (active.cancelled || this.closed) break;
         active.push(next.value);
-      }
-      if (!this.closed) {
-        active.flush();
-        this.pushSnapshotNow();
-        this.send({type: 'stream-end', id: message.id});
+        yield next.value;
       }
     } catch (error) {
-      if (!this.closed) {
-        active.flush();
-        this.pushSnapshotNow();
-        this.send({type: 'stream-error', id: message.id, error: serializeError(error)});
-      }
+      terminal = {type: 'stream-error', id, error: serializeError(error)};
+      throw error;
     } finally {
-      this.activeStreams.delete(message.id);
-      if (!this.activeStreams.size) this.streamPhase = undefined;
+      if (!exhausted && active.iterator) {
+        active.controller.abort();
+        await active.iterator.return?.().catch(() => undefined);
+      }
+      this.finishStream(id, active, terminal);
     }
+  }
+
+  private finishStream(
+    id: string,
+    stream: ActiveStream,
+    message: Extract<RemoteBackendMessage, {type: 'stream-end' | 'stream-error'}>,
+  ): void {
+    if (this.closed) return;
+    stream.flush();
+    this.activeStreams.delete(id);
+    if (!this.activeStreams.size) this.streamPhase = undefined;
+    this.pushSnapshotNow();
+    this.sendStream(message);
   }
 
   async dispose(): Promise<void> {
     if (this.closed) return;
     for (const [id, stream] of this.activeStreams) {
       stream.flush();
-      this.send({type: 'stream-end', id});
+      this.sendStream({type: 'stream-end', id});
     }
     this.closed = true;
-    this.unsubscribeTransport();
-    this.unsubscribeDisconnect?.();
+    for (const disconnect of this.clients.values()) disconnect();
     for (const unsub of this.unsubscribers) {
       try {
         unsub();
@@ -668,16 +913,27 @@ export class CosmewIpcHost {
       for (const controller of controllers) controller.abort();
     }
     this.activeCalls.clear();
+    const stops = [];
     for (const stream of this.activeStreams.values()) {
       stream.cancelled = true;
       stream.controller.abort();
-      void stream.iterator?.return?.().catch(() => undefined);
+      if (stream.iterator?.return) stops.push(stream.iterator.return());
     }
     this.activeStreams.clear();
     for (const pending of this.pendingReverse.values()) {
       pending.reject(new CosmewError('CANCELLED'));
     }
     this.pendingReverse.clear();
+    const settled = Promise.allSettled(stops);
+    if (this.options.detachOnDisconnect && stops.length) {
+      await new Promise<void>(resolve => {
+        const timeout = setTimeout(resolve, 350);
+        void settled.then(() => {
+          clearTimeout(timeout);
+          resolve();
+        });
+      });
+    }
     try {
       if (this.client.goal?.()?.status === 'active') this.client.pauseGoal('Paused on backend shutdown.');
     } finally {

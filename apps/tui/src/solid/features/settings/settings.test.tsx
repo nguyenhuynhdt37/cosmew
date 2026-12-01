@@ -46,6 +46,7 @@ test('Config preferences toggle immediately through the public SDK', async () =>
     verbose: true,
     showTurnDuration: false,
     learnFromMistakes: true,
+    desktopNotifications: true,
   });
 });
 
@@ -160,6 +161,20 @@ test('Format edited files toggles the user preference inline', async () => {
   expect(fixture.client.userPreferences().autoFormat).toBe(true);
 });
 
+test('Notifications toggles the user preference inline', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
+  await key(view, '/');
+  await key(view, 'Notifications');
+  expect(view.frame()).toMatch(/Notifications +ON/);
+  await key(view, right);
+  expect(fixture.client.userPreferences().desktopNotifications).toBe(false);
+  expect(view.frame()).toMatch(/Notifications +OFF/);
+  await key(view, left);
+  expect(fixture.client.userPreferences().desktopNotifications).toBe(true);
+  expect(view.frame()).toMatch(/Notifications +ON/);
+});
+
 test('Learn from mistakes toggles the user preference inline', async () => {
   const fixture = dialogFixture();
   const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
@@ -197,6 +212,7 @@ test('←/→ change inline setting values in both directions and do nothing on 
     verbose: true,
     showTurnDuration: true,
     learnFromMistakes: true,
+    desktopNotifications: true,
   });
   await key(view, esc);
   // Enumeration cycling in both directions (Mode: chat -> plan -> review -> plan -> chat).
@@ -596,6 +612,7 @@ test('Config preferences switch the live transcript and persist when the Solid s
       verbose: true,
       showTurnDuration: false,
       learnFromMistakes: true,
+      desktopNotifications: true,
     });
   } finally {
     await view.close();

@@ -37,7 +37,11 @@ export function QuestionDialog(props: QuestionDialogProps) {
   );
 }
 const SUBMIT = 'Submit';
-export function QuestionRequestDialog({request, ...props}: DialogProps & {request: PendingQuestion}) {
+export function QuestionRequestDialog({
+  request,
+  dismissOnUnmount = true,
+  ...props
+}: DialogProps & {request: PendingQuestion; dismissOnUnmount?: boolean}) {
   const client = useFutrynClient();
   const router = useOverlay();
   const owner = router.active?.content;
@@ -59,7 +63,7 @@ export function QuestionRequestDialog({request, ...props}: DialogProps & {reques
       if (!client.listPendingQuestions().length) close();
     });
   onCleanup(() => {
-    if (client.listPendingQuestions().some(q => q.questionId === request.questionId))
+    if (dismissOnUnmount && client.listPendingQuestions().some(q => q.questionId === request.questionId))
       void callClient(client, 'dismissQuestion', request.questionId).catch(() => {});
   });
   const question = () => request.questions[state().tab]!;

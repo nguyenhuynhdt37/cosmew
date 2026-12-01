@@ -67,8 +67,9 @@ ${PLUGIN_HELP.trimEnd()}
   themes export [<theme-id>]
   themes remove <custom-theme-id> | reset [--project]
   cosmew resume <id> | cosmew --resume <id>
-  cosmew [tui] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
+  cosmew [tui] [--standalone] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
     [--allowedTools <rules>] [--disallowedTools <rules>]
+    --standalone uses a backend tied to this TUI (also COSMEW_STANDALONE=1).
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
@@ -150,6 +151,7 @@ const booleanOptions = [
   'replay-reasoning',
   'azure-deployment-urls',
   'backend-process',
+  'standalone',
 ];
 type Options = Record<string, string | string[] | boolean | undefined>;
 const list = (options: Options, key: string): string[] =>
@@ -290,7 +292,7 @@ function permissionCliArgs(options: Options): string[] {
 
 /**
  * Default split-process interactive TUI (`COSMEW_BACKEND_PROCESS=0` opts out; ADR 0129 §2.2).
- * Spawns `cosmew __backend` in a separate Bun child process and hands a `RemoteCosmewClient` to the UI.
+ * Connects the UI to the local workspace backend or to a standalone Bun IPC child.
  */
 async function runTuiWithBackendProcess(
   options: Options,
@@ -301,7 +303,11 @@ async function runTuiWithBackendProcess(
     continueLatest?: boolean;
   } = {},
 ): Promise<void> {
-  return runRemoteTui({...tuiOptions, permissionArgs: permissionCliArgs(options)});
+  return runRemoteTui({
+    ...tuiOptions,
+    permissionArgs: permissionCliArgs(options),
+    standalone: options.standalone === true,
+  });
 }
 
 async function progress<T>(label: string, work: () => Promise<T>): Promise<T> {
@@ -995,7 +1001,10 @@ async function main() {
   const useBackendProcess =
     process.stdin.isTTY &&
     process.stdout.isTTY &&
-    (options['backend-process'] === true || process.env.COSMEW_BACKEND_PROCESS !== '0');
+    (options.standalone === true ||
+      process.env.COSMEW_STANDALONE === '1' ||
+      options['backend-process'] === true ||
+      process.env.COSMEW_BACKEND_PROCESS !== '0');
   const isTuiCommandGroup =
     ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
     !(group === 'model' && action === 'doctor') &&

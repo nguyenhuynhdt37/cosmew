@@ -1,5 +1,6 @@
 export * from './client';
 export * from './remote';
+export {connectUnixSocketClient, createUnixSocketServer, ensurePrivateRunDirectory} from './remote/unix-socket';
 
 export * from './commands';
 export * from './limits';

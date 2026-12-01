@@ -19,6 +19,7 @@ export * from './subagents';
 export * from './output-archive';
 
 export * from './background-tasks';
+export * from './notifications';
 export * from './synthetic-notifications';
 
 export * from './hooks';

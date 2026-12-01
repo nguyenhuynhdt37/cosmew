@@ -4,6 +4,7 @@ import type {ThemeEngine} from './theme/theme';
 /** Options accepted by the interactive terminal host (`runInteractiveTui`). */
 export interface FutrynTuiOptions {
   client: CosmewClient;
+  detachOnExit?: boolean;
   themeEngine?: ThemeEngine;
   cols?: number;
   rows?: number;

@@ -174,9 +174,10 @@ test('user preferences default for existing settings and round-trip independentl
     verbose: false,
     showTurnDuration: true,
     learnFromMistakes: true,
+    desktopNotifications: true,
   });
   client.updateUserPreferences({autoCompact: false, autoFormat: false, verbose: true});
-  client.updateUserPreferences({showTurnDuration: false});
+  client.updateUserPreferences({showTurnDuration: false, desktopNotifications: false});
   const restarted = new FileAppearanceStore({stateDirectory: f.directory});
   expect(restarted.readPreferences()).toEqual({
     autoCompact: false,
@@ -184,6 +185,7 @@ test('user preferences default for existing settings and round-trip independentl
     verbose: true,
     showTurnDuration: false,
     learnFromMistakes: true,
+    desktopNotifications: false,
   });
   expect(JSON.parse(readFileSync(f.path, 'utf8'))).toMatchObject({
     ...other,
@@ -191,6 +193,7 @@ test('user preferences default for existing settings and round-trip independentl
     autoFormat: false,
     verbose: true,
     showTurnDuration: false,
+    desktopNotifications: false,
   });
 });
 

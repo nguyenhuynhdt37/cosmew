@@ -44,6 +44,7 @@ test('user preferences toggle from Config and switch the live transcript view', 
       verbose: true,
       showTurnDuration: false,
       learnFromMistakes: true,
+      desktopNotifications: true,
     });
   } finally {
     await view.close();

@@ -2151,6 +2151,7 @@ export function startup(
     });
 
     client = new FutrynClient({
+      redactText: text => redactor.text(text),
       prepareImage: async input => {
         if (
           !input ||

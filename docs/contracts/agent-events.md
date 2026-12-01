@@ -165,6 +165,15 @@ The [ADR 0030](../adr/0030-durable-conversation-recovery.md) SQLite journal pers
 
 Contract 1.47 adds the optional local context estimate to `model.requested` and the matching `model.finished` record with outcome, error code and nullable provider token counts. The turn receipt can include `errorCode` for the final failure, cancellation or process exit. Recovery still uses `model.completed` to determine whether response text was committed. [ADR 0093](../adr/0093-request-context-telemetry.md)
 
+## Detached local observation
+
+A POSIX daemon can keep consuming the SDK turn stream after its local UI disconnects. Stream detach
+releases a remote subscription. Explicit cancellation still reaches the backend turn signal.
+Reattach replays a bounded suffix of transient events for the active stream and keeps the original
+pending interaction IDs and permission scope hashes in the state snapshot. After a crash the replay
+buffer is lost, and the SQLite journal remains authoritative for completed results and
+`EXECUTION_UNKNOWN` recovery. [ADR 0151](../adr/0151-detached-local-backend.md)
+
 ## Execution streaming (contract 1.13)
 
 ADR0032 adds core-owned toolOutputDelta(callId, name, stream, text) for bounded redacted command progress. Provider streams cannot fabricate this domain event. ToolPort may receive an optional progress callback; final results and intents remain durable and exactly paired. Deltas are transient, not proof of successful completion. Closing the iterator cancels owned execution and journals the observed bounded result.

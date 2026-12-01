@@ -1,11 +1,13 @@
 import {createSignal, onCleanup, onMount, type Accessor} from 'solid-js';
 import {FutrynError, ProviderBillingError, type ModelEvent} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
-import {callClient} from '../../hooks/client-call';
+import {callClient, isRemoteClient} from '../../hooks/client-call';
+import type {RemoteCosmewClient} from '@cosmew/sdk';
 import type {useTranscript} from '../transcript';
 
 /** Shell-owned turn lifecycle. Acceptance releases the editor; completion drains the durable inbox. */
 export function useSubmission(options: {
+  detachOnExit?: boolean;
   ready: Accessor<boolean>;
   transcript: ReturnType<typeof useTranscript>;
   notice(text: string): void;
@@ -14,6 +16,8 @@ export function useSubmission(options: {
   settled?(): void;
 }) {
   const client = useClient();
+  const remote = options.detachOnExit && isRemoteClient(client) ? (client as RemoteCosmewClient) : undefined;
+  const detachReads = new AbortController();
   const [busy, setBusy] = createSignal(false);
   let active: AbortController | undefined;
   let mounted = true;
@@ -26,10 +30,18 @@ export function useSubmission(options: {
     options.transcript.flush();
     if (scheduled) void callClient(client, 'stopScheduledJob', 'all', undefined, 'Cancelled with Esc').catch(() => {});
   };
+  const detach = () => {
+    closing = true;
+    detachReads.abort();
+    options.transcript.flush();
+  };
   onCleanup(() => {
     mounted = false;
-    cancel();
-    client.setScheduledTurnExecutor(undefined);
+    if (remote) detach();
+    else {
+      cancel();
+      client.setScheduledTurnExecutor(undefined);
+    }
   });
   const submit = async (text: string, label?: string, fromQueue = false): Promise<boolean> => {
     const release = async () => {
@@ -68,14 +80,22 @@ export function useSubmission(options: {
         label = undefined;
         options.transcript.begin(display, undefined, client.status().selection?.modelId);
         try {
-          for await (const event of client.sendMessage(prompt, {signal: controller.signal})) {
-            if (!mounted) break;
+          const stream = remote
+            ? remote.sendMessage(prompt, {
+                signal: controller.signal,
+                detachSignal: detachReads.signal,
+                cancelOnReturn: false,
+              })
+            : client.sendMessage(prompt, {signal: controller.signal});
+          for await (const event of stream) {
+            if (!mounted || (remote && closing)) break;
             options.transcript.applyEvent(event);
             options.event?.(event);
           }
-          if (mounted) options.transcript.finish({cancelled: controller.signal.aborted || sendNow});
+          if (mounted && !detachReads.signal.aborted)
+            options.transcript.finish({cancelled: controller.signal.aborted || sendNow});
         } catch (error) {
-          if (mounted)
+          if (mounted && !detachReads.signal.aborted)
             options.transcript.finish(
               controller.signal.aborted || sendNow || (error instanceof FutrynError && error.code === 'CANCELLED')
                 ? {cancelled: true}
@@ -110,6 +130,46 @@ export function useSubmission(options: {
       });
     return true;
   };
+  const attach = (streamId: string) => {
+    if (!remote || !mounted || closing || active) return;
+    const controller = new AbortController();
+    active = controller;
+    setBusy(true);
+    const display = remote.activeStreamPrompt() || 'Running turn';
+    pending = (async () => {
+      let received = false;
+      try {
+        for await (const event of remote.attachActiveStream(streamId, {
+          signal: controller.signal,
+          detachSignal: detachReads.signal,
+          cancelOnReturn: false,
+        })) {
+          if (!mounted || closing) return;
+          if (!received) {
+            received = true;
+            options.transcript.begin(display, undefined, client.status().selection?.modelId);
+          }
+          options.transcript.applyEvent(event);
+          options.event?.(event);
+        }
+        if (!mounted || closing) return;
+        if (received) options.transcript.finish({cancelled: controller.signal.aborted});
+        else options.transcript.reset();
+      } catch (error) {
+        if (!mounted || closing) return;
+        if (received) {
+          options.transcript.finish(controller.signal.aborted ? {cancelled: true} : {error: requestFailure(error)});
+        } else if (!controller.signal.aborted) options.notice(requestFailure(error));
+      } finally {
+        active = undefined;
+        if (mounted && !closing) {
+          options.settled?.();
+          setBusy(false);
+        }
+      }
+      if (!controller.signal.aborted) await drain().catch(error => options.notice(requestFailure(error)));
+    })();
+  };
   const drain = async () => {
     if (closing || active || !mounted || !options.ready()) return;
     const next = await callClient(client, 'takeQueuedMessage');
@@ -125,6 +185,7 @@ export function useSubmission(options: {
     else if (disposition === 'idle') await drain();
   };
   onMount(() => {
+    if (remote) return;
     client.setScheduledTurnExecutor(async (job, iteration, signal) => {
       signal.throwIfAborted();
       const before = client.status().usage?.costUSD ?? 0;
@@ -168,7 +229,7 @@ export function useSubmission(options: {
       client.setScheduledTurnExecutor(undefined);
     }
   };
-  return {submit, cancel, busy, drain, sendQueuedNow, shutdown, completion: () => pending};
+  return {submit, attach, detach, cancel, busy, drain, sendQueuedNow, shutdown, completion: () => pending};
 }
 
 const recovery: Partial<Record<FutrynError['code'], {cause: string; action: string}>> = {

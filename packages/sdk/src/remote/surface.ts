@@ -261,6 +261,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   backgroundTasks: snap('Reads background tasks for active session from snapshot'),
   stopBackgroundTask: rpc('Stops a background task on backend', true),
   backgroundCurrentTask: rpc('Moves the active foreground task to the background on backend', true),
+  onDesktopNotification: sub('Subscribes to deduplicated desktop notifications'),
   onBackgroundTaskEvent: sub('Subscribes to background task lifecycle events in order'),
 
   // --- Providers, accounts & models ---
@@ -315,7 +316,9 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   redo: rpc('Reapplies the most recent undo', true),
   rewind: rpc('Rewinds conversation/code to a checkpoint on backend', true),
   exportSession: unsupportedRead('exportSession', 'Exports full session markdown/json from SQLite on backend'),
-  sendMessage: stream('Streams ModelEvent deltas from backend agent loop with AbortSignal/return() cancellation'),
+  sendMessage: stream(
+    'Streams ModelEvents from the backend, with attachment and cancellation owned by the remote transport',
+  ),
   submitWhileBusy: unsupported('submitWhileBusy', 'Queues or steers input during an active turn on backend'),
   takeQueuedMessage: unsupported('takeQueuedMessage', 'Dequeues the next queued prompt on backend'),
   releaseQueuedMessage: unsupported('releaseQueuedMessage', 'Releases a claimed queued prompt on backend'),

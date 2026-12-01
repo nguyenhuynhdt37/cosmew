@@ -81,6 +81,7 @@ function stubClient(onBackground: () => BackgroundTask | undefined): FutrynClien
     onPlanProposed: noop,
     onSubagentNotice: noop,
     onBackgroundTaskEvent: noop,
+    onDesktopNotification: noop,
     onHookRan: noop,
     observeScheduledJobs: noop,
     observeGoal: noop,

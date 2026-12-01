@@ -71,6 +71,7 @@ export type ConfigurationAction =
   | 'autoCompact'
   | 'autoFormat'
   | 'learnFromMistakes'
+  | 'desktopNotifications'
   | 'verification'
   | 'budget-steps'
   | 'budget-calls'
@@ -111,6 +112,7 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
     action === 'autoCompact' ||
     action === 'autoFormat' ||
     action === 'learnFromMistakes' ||
+    action === 'desktopNotifications' ||
     action === 'verbose' ||
     action === 'showTurnDuration' ||
     action === 'editor-mode' ||
@@ -269,7 +271,7 @@ export function configurationRows(
       ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
     }));
   if (section === 'General') {
-    const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes} = {
+    const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes, desktopNotifications} = {
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
@@ -290,7 +292,12 @@ export function configurationRows(
         value: 'Runtime-selected shell',
         disabled: 'There is no persistent shell-selection API. exec_command validates the shell for each invocation.',
       },
-      {label: 'Notifications', value: 'Unavailable', disabled: 'Desktop notifications are not implemented.'},
+      {
+        label: 'Notifications',
+        value: desktopNotifications ? 'ON' : 'OFF',
+        action: 'desktopNotifications',
+        source: 'user',
+      },
       {label: 'Language', value: 'English interface', disabled: 'Interface language selection is not implemented.'},
       {
         label: 'Learn from mistakes',

@@ -7,6 +7,7 @@ import {
   type AgentTypesReport,
   type BackgroundTask,
   type CheckpointView,
+  type DesktopNotificationEvent,
   type HooksSnapshot,
   type Integration,
   type McpPromptView,
@@ -48,7 +49,7 @@ import {
 } from '../client';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
-export const REMOTE_IPC_PROTOCOL_VERSION = 5 as const;
+export const REMOTE_IPC_PROTOCOL_VERSION = 6 as const;
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 
@@ -386,6 +387,8 @@ export interface BackendExitedEvent {
  * getters on `RemoteCosmewClient` serve fresh, consistent data without blocking IPC.
  */
 export interface RemoteStateSnapshot {
+  activeStreamId?: string | null;
+  activeStreamPrompt?: string | null;
   workspace: string;
   statusDefault: ReturnType<FutrynClient['status']>;
   statusProject: ReturnType<FutrynClient['status']>;
@@ -458,13 +461,16 @@ export interface RemoteStateSnapshot {
 
 /** Messages sent from UI (`RemoteCosmewClient`) to backend child process. */
 export type RemoteClientMessage =
-  | {type: 'hello'; protocolVersion: number}
+  | {type: 'hello'; protocolVersion: number; restartWhenIdle?: boolean}
   | {type: 'call'; id: string; method: string; args: WireValue[]}
   | {type: 'stream-open'; id: string; method: string; args: WireValue[]}
+  | {type: 'stream-attach'; id: string}
+  | {type: 'stream-detach'; id: string}
   | {type: 'cancel'; id: string}
   | {type: 'reverse-result'; id: string; value: WireValue}
   | {type: 'reverse-error'; id: string; error: SerializedError}
   | {type: 'set-ui-handlers'; permission: boolean; question: boolean; plan: boolean}
+  | {type: 'client-focus'; focused: boolean}
   | {type: 'shutdown'};
 
 /** Messages sent from backend child process to UI (`RemoteCosmewClient`). */
@@ -479,6 +485,7 @@ export type RemoteBackendMessage =
   | {type: 'stream-error'; id: string; error: SerializedError}
   | {type: 'snapshot'; revision: number; state: WireValue}
   | {type: 'event'; seq: number; channel: RemoteEventChannel; payload: WireValue}
+  | {type: 'event'; seq: number; event: {type: 'notification'; notification: DesktopNotificationEvent}}
   | {type: 'reverse-call'; id: string; target: string; args: WireValue[]}
   | {type: 'reverse-cancel'; id: string}
   | {type: 'shutdown-ack'};
@@ -494,4 +501,5 @@ export interface RemoteHostTransport {
   send(message: RemoteBackendMessage): void;
   onMessage(listener: (message: RemoteClientMessage) => void): () => void;
   onDisconnect?(listener: () => void): () => void;
+  close?(): void;
 }

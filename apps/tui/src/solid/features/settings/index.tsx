@@ -226,7 +226,8 @@ export function SettingsDialog(input: SettingsDialogProps) {
       action === 'autoFormat' ||
       action === 'verbose' ||
       action === 'showTurnDuration' ||
-      action === 'learnFromMistakes'
+      action === 'learnFromMistakes' ||
+      action === 'desktopNotifications'
     ) {
       const current = overrides().userPreferences?.[action] ?? client.userPreferences()[action] ?? true;
       const next = !current;

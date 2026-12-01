@@ -144,8 +144,8 @@ test('/goal is available during requests with optional arguments', () => {
   });
 });
 
-test('the goal surface uses IPC protocol v5', () => {
-  expect(REMOTE_IPC_PROTOCOL_VERSION).toBe(5);
+test('the goal surface uses IPC protocol v6', () => {
+  expect(REMOTE_IPC_PROTOCOL_VERSION).toBe(6);
 });
 
 test('starting or resuming a goal requires an authenticated selection', async () => {
@@ -157,6 +157,8 @@ test('starting or resuming a goal requires an authenticated selection', async ()
 test('SDK goal lifecycle reflects persisted state, cloned views, and reactive events', async () => {
   const {client, providerRequests} = await setup();
   const events: GoalEvent['type'][] = [];
+  const notifications: string[] = [];
+  const stopNotifications = client.onDesktopNotification(event => notifications.push(event.id));
   let reactive = 0;
   const stopState = client.onReactiveEvent(() => reactive++);
   const stopEvents = client.observeGoal(event => {
@@ -184,6 +186,8 @@ test('SDK goal lifecycle reflects persisted state, cloned views, and reactive ev
     status: 'completed',
     lastVerdict: {summary: 'Evaluator voted done.'},
   });
+  expect(notifications.filter(id => id.startsWith('goal:'))).toEqual([`goal:${started.id}:completed`]);
+  stopNotifications();
   expect(reactive).toBeGreaterThan(changesBeforeResume);
   expect(providerRequests.find(request => !request.stream)).toMatchObject({model: 'fixture-model'});
   expect(client.usage().inputTokens).toBe(8);

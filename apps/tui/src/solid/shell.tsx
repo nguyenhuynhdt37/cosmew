@@ -13,8 +13,9 @@ import {
 } from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
+import {basename} from 'node:path';
 import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
-import {parseMemoryCitations, parseSlashCommand} from '@cosmew/sdk';
+import {parseMemoryCitations, parseSlashCommand, type RemoteCosmewClient} from '@cosmew/sdk';
 import {useStatus, useClientState, useClientEvents, type CosmewClient} from './contexts/client';
 import {InputScope} from './contexts/input-scope';
 import {routeCommand, type CommandHost, type CommandChoice} from '../core/features/commands';
@@ -53,7 +54,7 @@ import {PickerDialog} from './features/picker';
 import {copyToClipboard, readClipboardImage} from '../clipboard';
 import {readDroppedImages} from '../image-drop';
 import {paintsCanvas} from '../theme/theme';
-import {callClient} from '../client-call';
+import {callClient, isRemoteClient} from '../client-call';
 import {createExternalEditor} from './editor';
 import {onSelectionCopied} from './selection-copy';
 import {installRemotePrompts} from './hooks/remote-prompts';
@@ -77,6 +78,8 @@ export interface SolidShellProps {
   onSuspend?: () => void | Promise<void>;
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
   writeTranscript?: (text: string) => void;
+  setTerminalTitle?: (title: string) => void;
+  detachOnExit?: boolean;
   registerShutdown?: (shutdown: () => Promise<void>) => void;
 }
 
@@ -91,6 +94,15 @@ function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
       resolve();
     });
   });
+}
+
+function titlePart(text: string, limit: number): string {
+  const characters = [
+    ...safeText(text)
+      .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+      .trim(),
+  ];
+  return characters.length <= limit ? characters.join('') : `${characters.slice(0, limit - 1).join('')}…`;
 }
 
 function dismissalResult(route: string, raw: string) {
@@ -166,6 +178,20 @@ export function SolidShell(props: SolidShellProps) {
   const router = useKeyRouter();
   const state = useClientState();
   const client = state.client;
+  if (props.setTerminalTitle) {
+    const workspace = createMemo(() => titlePart(basename(status().workspace), 24));
+    const sessionTitle = createMemo(() => titlePart(status().sessionTitle ?? '', 64));
+    const attention = createMemo(() => {
+      if (status().pendingPermissions > 0) return 'Approval needed';
+      state.revision();
+      if (client.listPendingQuestions().length > 0) return 'Input needed';
+      if (client.pendingPlanApproval()) return 'Plan review needed';
+    });
+    const terminalTitle = createMemo(() =>
+      ['🐱 Cosmew', attention(), workspace(), sessionTitle()].filter(Boolean).join(' · '),
+    );
+    createEffect(() => props.setTerminalTitle?.(terminalTitle()));
+  }
   const [activityTick, setActivityTick] = createSignal(Date.now());
   let heartbeat: ReturnType<typeof setTimeout> | undefined;
   let activityActive = false;
@@ -283,7 +309,8 @@ export function SolidShell(props: SolidShellProps) {
   const notifications = new TaskNotifications();
   const plan = usePlan();
   const permissions = usePermissions();
-  const hostReady = props.client === undefined;
+  const remote = props.detachOnExit && isRemoteClient(client) ? (client as RemoteCosmewClient) : undefined;
+  const hostReady = props.client === undefined || (!!remote && remote.workspaceTrusted() && remote.toolsEnabled());
   const [ready, setReady] = createSignal(hostReady);
   const showHero = createMemo(() => fullscreen() && !detail.detailed && transcript.items.length === 0);
   const heroRows = () => Math.max(1, terminal().rows - 6 - (status().sessionTitle ? 1 : 0));
@@ -357,6 +384,7 @@ export function SolidShell(props: SolidShellProps) {
     if ((client.status().activeSessionId ?? undefined) !== session()) reset();
   };
   const submission = useSubmission({
+    detachOnExit: props.detachOnExit,
     settled: () => setSession(client.status().activeSessionId ?? undefined),
     ready,
     transcript,
@@ -375,6 +403,7 @@ export function SolidShell(props: SolidShellProps) {
   const gate = hostReady
     ? undefined
     : useStartupGate({
+        detachOnExit: props.detachOnExit,
         onReady: () => {
           setReady(true);
           void callClient(client, 'setUserInputAvailable', true).catch(() => {});
@@ -382,6 +411,7 @@ export function SolidShell(props: SolidShellProps) {
         onExit: () => requestExit(),
       });
   const dialogs = useFeatureDialogs({
+    detachOnExit: props.detachOnExit,
     width: () => terminal().columns,
     ready,
     busy: submission.busy,
@@ -655,6 +685,11 @@ export function SolidShell(props: SolidShellProps) {
       for (const abort of commands.keys()) abort.abort();
       for (const abort of overlay.tasks.keys()) abort.abort();
       composer.interrupt();
+      if (props.detachOnExit) {
+        submission.detach();
+        if (theme.engine.isPreviewing()) theme.engine.cancelPreview();
+        return;
+      }
       const operations = [submission.shutdown(), composer.shutdown(), ...commands.values(), ...overlay.tasks.values()];
       for (const request of client.listPendingPermissions())
         operations.push(callClient(client, 'dismissPermissionDialog', request.approvalId));
@@ -677,7 +712,7 @@ export function SolidShell(props: SolidShellProps) {
     if (!closing) void shutdown().finally(() => props.onExit?.());
   };
   onMount(() => {
-    onCleanup(installRemotePrompts(client));
+    if (!remote) onCleanup(installRemotePrompts(client));
     props.registerShutdown?.(shutdown);
     if (hostReady) void callClient(client, 'setUserInputAvailable', true).catch(() => {});
   });
@@ -685,6 +720,17 @@ export function SolidShell(props: SolidShellProps) {
     mounted = false;
     void shutdown();
   });
+  if (remote) {
+    let lastStream = remote.activeStreamId();
+    createEffect(() => {
+      state.revision();
+      if (!ready() || closing) return;
+      const stream = remote.activeStreamId();
+      if (stream && !submission.busy()) submission.attach(stream);
+      else if (!stream && lastStream && !submission.busy()) transcript.reset();
+      lastStream = stream;
+    });
+  }
   let started = false;
   createEffect(() => {
     if (ready() && !started) {

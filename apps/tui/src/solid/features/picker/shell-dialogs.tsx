@@ -34,6 +34,7 @@ function ContextDialog(props: {width: number}) {
 export function useFeatureDialogs(options: {
   width: Accessor<number>;
   ready: Accessor<boolean>;
+  detachOnExit?: boolean;
   busy: Accessor<boolean>;
   notice(text: string): void;
   command(text: string): void;
@@ -198,6 +199,7 @@ export function useFeatureDialogs(options: {
         <PermissionRequestDialog
           width={options.width()}
           request={permission}
+          dismissOnUnmount={!options.detachOnExit}
           onDenied={async reason => {
             if (!reason.trim()) return;
             const result = await callClient(client, 'submitWhileBusy', `Permission denied. User feedback: ${reason}`);
@@ -211,7 +213,7 @@ export function useFeatureDialogs(options: {
       ));
     else if (question)
       present(`question:${question.questionId}`, () => (
-        <QuestionRequestDialog width={options.width()} request={question} />
+        <QuestionRequestDialog width={options.width()} request={question} dismissOnUnmount={!options.detachOnExit} />
       ));
     else if (proposal)
       present(`plan:${proposal.id}`, () => (
@@ -253,7 +255,13 @@ export function useFeatureDialogs(options: {
         return;
       }
     }
-    if (overlay.active?.id.startsWith('plan:')) options.cancelTurn();
+    const id = overlay.active?.id;
+    if (id?.startsWith('plan:')) options.cancelTurn();
+    if (options.detachOnExit && id?.startsWith('permission:'))
+      await callClient(client, 'dismissPermissionDialog', id.slice('permission:'.length)).catch(() => {});
+    if (options.detachOnExit && id?.startsWith('question:'))
+      await callClient(client, 'dismissQuestion', id.slice('question:'.length)).catch(() => {});
+    if (overlay.active?.id !== id) return;
     overlay.close();
   };
   return {open, close};
