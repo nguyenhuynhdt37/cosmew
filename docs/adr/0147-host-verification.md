@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng và 1.90 theo dõi ghi qua shell và bổ sung các trường phán quyết R01 tùy chọn. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell và 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -66,7 +66,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   sở hữu listener rồi kiểm lại peer trên đúng kết nối TCP đã mở trước khi gửi yêu cầu HTTP. Riêng
   Linux có thể gửi 1 byte đầu của method trước khi thấy peer `ESTABLISHED`, qua bước kiểm procfs bên dưới.
   Timeout bao gồm chờ listener, chờ peer và nhận phản hồi. Transport dùng socket đã kiểm tra cho đúng một
-  yêu cầu, với header nội bộ, không cookie, thông tin đăng nhập, DNS ngoài máy hay redirect. Đọc tối đa
+  yêu cầu, không dùng DNS ngoài máy hay redirect. Contract 1.91 cho phép header và thông tin xác thực thử nghiệm theo các giới hạn bên dưới. Đọc tối đa
   64 KiB body. Assertion gồm status, header, chuỗi body và JSON Pointer RFC 6901.
 - Command khởi động khi kiểm chứng bật nhận `COSMEW_VERIFY_RUN`. Ứng dụng có thể trả giá trị đó qua
   `X-Cosmew-Verify-Run`. Khi không có header, bằng chứng HTTP ghi task, PID listener, thời gian khởi động
@@ -257,3 +257,26 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   Thay đổi thoáng qua của tập `SO_REUSEPORT` hoặc của trạng thái TCP có thể lọt qua hai lần đọc, nên
   vẫn còn rủi ro byte đánh thức tới peer ngoài task. Đường dẫn, header và body vẫn cần bằng chứng peer
   `ESTABLISHED` thuộc task trên đúng kết nối.
+
+## R01 Full Product QA giai đoạn 1 (contract 1.91)
+
+- Chỉ lượt bật kiểm chứng lấy profile một lần qua `ToolPort.verificationSurface()`. Detector chỉ đọc metadata của
+  workspace gốc và một cấp dưới `apps/` và `packages/`. Giới hạn 100 ms, 16 file nội dung và 64 KiB mỗi file.
+  Detector bỏ qua symlink và tôn trọng quyền đọc của CLI. Dependency, file đánh dấu và script khởi động chỉ tạo
+  tín hiệu hoặc gợi ý không tin cậy. Host không tự chạy script. System instruction giữ nguyên để bảo toàn cache.
+  Gợi ý đi vào runtime notice cho yêu cầu văn xuôi, runtime hoặc vòng sửa bổ sung. Host có thể cung cấp
+  `verify_http` cho API/web và `verify_terminal` cho TUI/CLI nếu capability có sẵn. Lượt chỉ yêu cầu chạy lệnh
+  kiểm thử cố định, không có task nền, giữ nguyên số token gợi ý và bộ probe.
+- Lệnh kiểm chứng giữ snapshot stdout và stderr riêng (PTY gộp hai luồng). Biên nhận command bổ sung trích đoạn
+  đã redact, lỗi runtime, đường dẫn thay đổi do lệnh và cảnh báo hậu duệ nếu host vẫn thấy process group hoặc
+  pipe chưa đóng sau khi leader thoát. Kiểm tra này có giới hạn và không xác nhận mọi hậu duệ đã kết thúc.
+  Tiêu chí CLI thất bại khi lệnh thoát 0 nhưng có lỗi runtime chưa được xử lý, trừ khi chính tiêu chí yêu cầu
+  chuỗi lỗi đó. Lượt chạy test có summary đã nhận diện dùng số đo runner để tránh báo nhầm exception trong fixture.
+- `verify_http` nhận tối đa 16 header thường và `test_auth` dạng bearer, cookie hoặc header. Header thường từ chối
+  trường xác thực và các trường nhạy cảm. Cả hai từ chối ghi đè host, header hop-by-hop và secret đã đăng ký.
+  Test auth từ chối tiền tố API key thật và chỉ gửi trên socket loopback đã xác nhận chủ sở hữu. Review chỉ hiện
+  loại xác thực. Grant và đích dùng SHA-256 để gắn với dữ liệu xác thực. JSON body tiếp tục từ chối trường chứa bí mật.
+- Native runtime giữ 8 KiB log gần nhất qua các lần collect. Khi HTTP trả status từ 400, thất bại assertion,
+  hoặc lỗi/timeout, probe chờ tối đa 50 ms cho log và ghi tối đa 4 KiB log đã redact từ sau cursor của request.
+  Nếu đoạn mới rỗng, probe dùng phần log gần nhất. Log là dữ liệu không tin cậy và không tự thoả assertion.
+  Off giữ JSONL 1.85 và không cung cấp probe, gợi ý, fingerprint hoặc sự kiện kiểm chứng.

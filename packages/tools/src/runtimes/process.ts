@@ -45,6 +45,9 @@ export function commandOutcomeResult(
         : outcome.output,
       truncated: (outcome.capturedOutput?.omittedBytes ?? outcome.omittedBytes) > 0 || incomplete,
       identity: outcome.verificationIdentity,
+      stdout: outcome.stdout ?? outcome.capturedOutput?.stdout,
+      stderr: outcome.stderr ?? outcome.capturedOutput?.stderr,
+      orphanWarning: outcome.orphanWarning,
     },
     ...(outcome.capturedOutput ? {commandCapture: {...outcome.capturedOutput, incomplete}} : {}),
   };

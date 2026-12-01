@@ -101,6 +101,34 @@ export interface NativeRuntimeOptions {
 }
 
 type Stream = 'stdout' | 'stderr';
+const RECENT_LOG_BYTES = 8 * 1024;
+const STREAM_SNAPSHOT_BYTES = 16 * 1024;
+
+class RecentCommandLogs {
+  private readonly bytes = Buffer.alloc(RECENT_LOG_BYTES);
+  cursor = 0;
+
+  push(chunk: Buffer): void {
+    const retained = chunk.subarray(Math.max(0, chunk.length - RECENT_LOG_BYTES));
+    this.cursor += chunk.length;
+    const start = (this.cursor - retained.length) % RECENT_LOG_BYTES;
+    const copied = retained.copy(this.bytes, start);
+    retained.copy(this.bytes, 0, copied);
+  }
+
+  read(since?: number, maxBytes = RECENT_LOG_BYTES): string {
+    const limit = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : RECENT_LOG_BYTES;
+    const from = Math.max(0, this.cursor - Math.min(limit, RECENT_LOG_BYTES), since ?? 0);
+    const length = this.cursor - from;
+    if (!Number.isSafeInteger(length) || length <= 0) return '';
+    const start = from % RECENT_LOG_BYTES;
+    const end = start + length;
+    const first = this.bytes.subarray(start, end);
+    const tail =
+      end > RECENT_LOG_BYTES ? Buffer.concat([first, this.bytes.subarray(0, end - RECENT_LOG_BYTES)]) : first;
+    return tail.toString('utf8');
+  }
+}
 
 interface NativeSession {
   id: string;
@@ -120,6 +148,10 @@ interface NativeSession {
   /** Output since the previous call, bounded per stream. */
   buffers: Record<Stream, HeadTailBuffer>;
   capture?: CommandOutputCapture;
+  snapshots?: Record<Stream, HeadTailBuffer>;
+  recentLogs?: RecentCommandLogs;
+  verificationTask?: RunningVerificationTask;
+  orphanWarning?: string;
   yielded?: boolean;
   budgets: Record<Stream, number>;
   streamed: Record<Stream, number>;
@@ -663,12 +695,14 @@ export class NativeCommandRuntime implements CommandRuntime {
       return;
     // A network namespace with its own loopback cannot be reached by a host-side probe.
     if (process.platform === 'linux' && !session.sandbox.unsandboxed) return;
-    return {
+    return (session.verificationTask ??= Object.freeze({
       cwd: session.request.cwd,
       processId: session.pid,
       startedAt: session.start,
       runMarker: session.request.verificationRunMarker,
-    };
+      logCursor: () => session.recentLogs?.cursor ?? 0,
+      readLogs: (sinceCursor?: number, maxBytes?: number) => session.recentLogs?.read(sinceCursor, maxBytes) ?? '',
+    }));
   }
 
   run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
@@ -771,7 +805,11 @@ export class NativeCommandRuntime implements CommandRuntime {
       }
       signal?.throwIfAborted();
       if (session.unconfirmed || session.stop === 'timeout') outcome = this.outcome(session);
-      return {...outcome, sessionId: undefined};
+      return {
+        ...outcome,
+        sessionId: undefined,
+        ...(session.orphanWarning ? {orphanWarning: session.orphanWarning} : {}),
+      };
     }
     try {
       return await this.collect(session, request.yieldTimeMs ?? request.timeoutMs + 2500, signal);
@@ -902,7 +940,8 @@ export class NativeCommandRuntime implements CommandRuntime {
         else throw new FutrynError('CANCELLED');
       }
 
-      if (!session.ended) this.moveToBackground(session);
+      if (session.ended) await session.done;
+      else this.moveToBackground(session);
       const result = this.outcome(session);
       if (!session.ended) session.yielded = true;
       resetOutputWindow(session);
@@ -940,6 +979,13 @@ export class NativeCommandRuntime implements CommandRuntime {
       exitCode,
       signal: kind === 'exited' ? session.signal : session.stop ? 'SIGTERM' : null,
       output,
+      ...(session.snapshots
+        ? {
+            stdout: session.snapshots.stdout.text(),
+            stderr: session.snapshots.stderr.text(),
+          }
+        : {}),
+      ...(session.orphanWarning ? {orphanWarning: session.orphanWarning} : {}),
       omittedBytes,
       // Once a shell yields, even a short or empty window participates in archive redaction.
       ...(session.capture && (omittedBytes || !session.ended || session.yielded)
@@ -1179,6 +1225,9 @@ function createSession(request: CommandRequest, sandbox: CommandSandbox): Native
     budgets: {stdout: stdoutBudget, stderr: stderrBudget},
     buffers: {stdout: new HeadTailBuffer(stdoutBudget), stderr: new HeadTailBuffer(stderrBudget)},
     capture: request.captureOutput ? new CommandOutputCapture() : undefined,
+    snapshots: request.verificationRunMarker
+      ? {stdout: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES), stderr: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES)}
+      : undefined,
     streamed: {stdout: 0, stderr: 0},
     outputClosed: false,
   };
@@ -1188,6 +1237,8 @@ function createSession(request: CommandRequest, sandbox: CommandSandbox): Native
 function recordOutput(session: NativeSession, stream: Stream, bytes: Buffer): void {
   session.buffers[stream].push(bytes);
   session.capture?.push(bytes, stream);
+  session.snapshots?.[stream].push(bytes);
+  (session.recentLogs ??= new RecentCommandLogs()).push(bytes);
   session.taskTail = (
     session.taskTail + new TextDecoder().decode(bytes.subarray(Math.max(0, bytes.length - 8192)))
   ).slice(-8192);
@@ -1232,7 +1283,32 @@ function finishSession(session: NativeSession): void {
   if (session.ended) return;
   session.ended = true;
   clearTimeout(session.lease);
-  session.markDone();
+  if (session.request.verificationRunMarker && session.exitObserved && !session.spawnFailed) {
+    void checkVerificationDescendants(session).finally(session.markDone);
+  } else session.markDone();
+}
+
+function processGroupPresent(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function checkVerificationDescendants(session: NativeSession): Promise<void> {
+  const {pid} = session;
+  // Only observe the original process group. Never signal a saved group after leader exit.
+  if (pid && process.platform !== 'win32' && processGroupPresent(pid)) {
+    if (session.stop) await sleep(50);
+    if (processGroupPresent(pid)) {
+      session.orphanWarning = 'The command process group was still present after the leader exited.';
+      return;
+    }
+  }
+  if (!session.tty && !session.outputClosed)
+    session.orphanWarning = 'Output pipes remained open after the leader exited. A descendant may still be running.';
 }
 
 function outcomeKind(session: NativeSession): CommandOutcome['kind'] {

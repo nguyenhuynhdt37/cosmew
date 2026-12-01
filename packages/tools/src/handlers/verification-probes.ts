@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validateHeaderValue} from 'node:http';
 import {win32} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
@@ -10,6 +11,7 @@ import {
   terminalStepSchema,
   type CommandRequest,
   type CommandRuntime,
+  type RunningVerificationTask,
   type ScreenAssertion,
   type TerminalProbeControl,
   type VerificationProbe,
@@ -36,11 +38,20 @@ export function isWorkspaceScoped(relative: string): boolean {
 }
 
 const timeout = z.number().int().min(1000).max(30000).optional();
+const headerName = z.string().regex(/^[a-z0-9-]{1,64}$/i);
+const headerValue = z.string().max(1024);
+const testAuth = z.discriminatedUnion('kind', [
+  z.strictObject({kind: z.literal('bearer'), token: headerValue.min(1)}),
+  z.strictObject({kind: z.literal('cookie'), cookie: headerValue.min(1)}),
+  z.strictObject({kind: z.literal('header'), name: headerName, value: headerValue.min(1)}),
+]);
 const httpInput = z.strictObject({
   task_id: z.string().uuid(),
   url: z.string().min(1).max(2048),
   method: httpMethodSchema.optional(),
   body: z.string().max(4096).optional(),
+  headers: z.record(headerName, headerValue).optional(),
+  test_auth: testAuth.optional(),
   timeout_ms: timeout,
   assertions: z.array(httpAssertionSchema).min(1).max(8),
 });
@@ -57,10 +68,14 @@ export const probeText = (redact: SafeText, value: string, bytes = 4096) =>
   clipBytes(redact(plainTerminalText(value)), bytes).text;
 
 function result(probe: VerificationProbe, summary: string, code?: string): ToolOutput {
+  const logs = probe.kind === 'http' && probe.observation.serverLogs;
   return {
     status: code ? 'error' : 'ok',
     ...(code ? {code} : {}),
-    content: probe.excerpt ? `${summary}\n\nObserved output (untrusted data):\n${probe.excerpt}` : summary,
+    content:
+      summary +
+      (probe.excerpt ? `\n\nObserved output (untrusted data):\n${probe.excerpt}` : '') +
+      (logs ? `\n\nServer logs (untrusted data):\n${logs}` : ''),
     verificationProbe: probe,
   };
 }
@@ -84,7 +99,105 @@ function safeJsonBody(body: string, redact: SafeText): boolean {
   }
 }
 
+const forbiddenHeaders = new Set([
+  'host',
+  'connection',
+  'content-length',
+  'transfer-encoding',
+  'keep-alive',
+  'proxy-connection',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'upgrade',
+]);
+const vendorKey = /^(?:sk-|sk-ant-|ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20}|xox[baprs]-)/;
+const unquote = (value: string) => value.trim().replace(/^"|"$/g, '');
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function safeHeader(name: string, value: string): boolean {
+  if (forbiddenHeaders.has(name)) return false;
+  try {
+    validateHeaderValue(name, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function requestHeaders(input: z.infer<typeof httpInput>, url: URL, redact: SafeText) {
+  const plain = Object.entries(input.headers ?? {});
+  if (plain.length > 16) return;
+  const headers = new Map<string, string>();
+  for (const [rawName, value] of plain) {
+    const name = rawName.toLowerCase();
+    if (headers.has(name) || isSensitiveConfigKey(rawName) || !safeHeader(name, value) || redact(value) !== value)
+      return;
+    headers.set(name, value);
+  }
+  const auth = input.test_auth;
+  if (!auth) return {headers: Object.fromEntries(headers), plain};
+  const [name, authValue, value] =
+    auth.kind === 'bearer'
+      ? ['authorization', auth.token, 'Bearer ' + auth.token]
+      : auth.kind === 'cookie'
+        ? ['cookie', auth.cookie, auth.cookie]
+        : [auth.name.toLowerCase(), auth.value, auth.value];
+  if (headers.has(name) || !authValue.trim() || !safeHeader(name, value)) return;
+  const candidates = [authValue, authValue.trim().replace(/^(?:Bearer|Basic|Digest|Token|ApiKey)\s+/i, '')];
+  if (name === 'cookie') {
+    for (const part of authValue.split(';')) {
+      const equals = part.indexOf('=');
+      candidates.push(equals < 0 ? part : part.slice(equals + 1));
+    }
+  }
+  const credentials = [
+    ...new Set(candidates.flatMap(candidate => [candidate, unquote(candidate), decoded(unquote(candidate))])),
+  ].filter(Boolean);
+  if (credentials.some(secret => redact(secret) !== secret || vendorKey.test(secret.trim()))) return;
+  const escaped = [value, ...credentials].flatMap(secret => [
+    secret,
+    encodeURIComponent(secret),
+    JSON.stringify(secret).slice(1, -1),
+  ]);
+  const pattern = new RegExp(
+    [...new Set(escaped)]
+      .sort((a, b) => b.length - a.length)
+      .map(secret => RegExp.escape(secret))
+      .join('|'),
+    'g',
+  );
+  const mask = (text: string) => text.replace(pattern, '[REDACTED]');
+  // Refuse credentials duplicated in other request fields, which may be persisted or shown in reviews.
+  const separate = [
+    url.href,
+    decoded(url.href),
+    input.body ?? '',
+    JSON.stringify(input.assertions),
+    JSON.stringify(plain),
+  ];
+  if (separate.some(text => mask(text) !== text)) return;
+  headers.set(name, value);
+  return {
+    headers: Object.fromEntries(headers),
+    mask,
+    plain,
+    authDigest: probeDigest([auth.kind, name, value]),
+  };
+}
+
 export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHandler {
+  // A later request can fall back to a tail containing an earlier credential echo.
+  // Keep masks in memory for the lifetime of the owned task, with a bounded fail-closed log policy.
+  const taskMasks = new WeakMap<RunningVerificationTask, Map<string, SafeText> | null>();
   return {
     descriptor: {
       name: 'verify_http',
@@ -121,6 +234,9 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
         options.redact(JSON.stringify(input.assertions)) !== JSON.stringify(input.assertions)
       )
         return invalid('Credentials and registered secrets are refused in verification requests.');
+      const request = requestHeaders(input, url, options.redact);
+      if (!request) return invalid('Invalid, conflicting or credential-bearing HTTP headers or test auth.');
+      const authKind = input.test_auth?.kind;
       const owner = options.sessionId?.();
       const getTask = () =>
         owner && options.sessionId?.() === owner
@@ -135,6 +251,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
         url: url.href,
         method,
         workspaceScoped,
+        ...(request.authDigest ? {testAuthDigest: request.authDigest} : {}),
         ...(input.body === undefined ? {} : {requestBodyDigest: probeDigest(JSON.parse(input.body))}),
         ...(task ? {processId: task.processId, startedAt: task.startedAt, runMarker: task.runMarker} : {}),
       };
@@ -145,7 +262,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
             target,
             excerpt: '',
             digest: probeDigest(target),
-            observation: {error: 'No live task from this session owns the endpoint.'},
+            observation: {error: 'No live task from this session owns the endpoint.', authKind},
             assertions: [],
           },
           'Start the server as a background task in this session and use its task ID.',
@@ -156,11 +273,44 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
         kind: 'verification-http',
         mutates,
         url: url.href,
-        grantKey: `${url.origin} ${method} ${probeDigest([target, input.body])}`,
-        review: `${method} ${url.href}${input.body === undefined ? '' : '\nJSON body: ' + input.body}`,
+        grantKey: `${url.origin} ${method} ${probeDigest([target, input.body, request.plain])}`,
+        review: [
+          `${method} ${url.href}`,
+          ...(authKind ? [`Test auth: ${authKind} (value hidden)`] : []),
+          ...(input.body === undefined ? [] : ['JSON body: ' + input.body]),
+          ...request.plain.map(([name, value]) => `${name}: ${JSON.stringify(value)}`),
+        ].join('\n'),
         execute: async (signal, _onOutput, _onEvent, _callId, verification) => {
           const deadline = AbortSignal.timeout(input.timeout_ms ?? (process.platform === 'win32' ? 25000 : 5000));
           const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
+          if (request.authDigest && request.mask && verification?.authorizeNetwork?.()) {
+            const masks = taskMasks.get(task);
+            if (masks === undefined) taskMasks.set(task, new Map([[request.authDigest, request.mask]]));
+            else if (masks && !masks.has(request.authDigest)) {
+              if (masks.size >= 64) taskMasks.set(task, null);
+              else masks.set(request.authDigest, request.mask);
+            }
+          }
+          const redact = (text: string) => {
+            const masks = taskMasks.get(task);
+            if (masks === null) return text ? '[REDACTED]' : '';
+            for (const mask of masks?.values() ?? []) text = mask(text);
+            return options.redact(text);
+          };
+          const logBefore = task.logCursor?.();
+          const serverLogs = async () => {
+            if (!task.readLogs) return;
+            await delay(50, undefined, {signal});
+            if (options.sessionId?.() !== owner || !verification?.authorizeNetwork?.()) return;
+            try {
+              const logs =
+                task.readLogs(logBefore, 4096) || (logBefore === undefined ? '' : task.readLogs(undefined, 4096));
+              return probeText(redact, logs) || undefined;
+            } catch {
+              // Logs are supplemental evidence and may be unavailable after the task exits.
+              return;
+            }
+          };
           try {
             const {response, processId} = await observeLocalHttp(
               url,
@@ -169,6 +319,8 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
               getTask,
               () => verification?.authorizeNetwork?.() === true,
               combined,
+              undefined,
+              request.headers,
             );
             signal?.throwIfAborted();
             const echoed = response.headers['x-cosmew-verify-run'];
@@ -182,40 +334,47 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
               assertion: assertion.kind === 'header' ? {...assertion, name: assertion.name.toLowerCase()} : assertion,
               passed: marker !== 'mismatch' && assertHttp(response, assertion),
             }));
-            const body = probeText(options.redact, response.body, 65536);
+            const body = probeText(redact, response.body, 65536);
+            const failed = !assertions.every(a => a.passed);
+            const logs = response.status >= 400 || failed ? await serverLogs() : undefined;
+            const observation: Extract<VerificationProbe, {kind: 'http'}>['observation'] = {
+              status: response.status,
+              marker,
+              truncated: response.truncated,
+              authKind,
+              serverLogs: logs,
+            };
             const probe: VerificationProbe = {
               kind: 'http',
               target: {...target, processId},
-              observation: {status: response.status, marker, truncated: response.truncated},
+              observation,
               assertions,
-              digest: probeDigest([target, processId, response.status, marker, body, assertions, response.truncated]),
+              digest: probeDigest([target, processId, observation, body, assertions]),
               excerpt: clipBytes(body, 4096).text,
             };
             return result(
               probe,
               `HTTP ${method} ${url.pathname} → ${response.status}. ${assertions.filter(a => a.passed).length}/${assertions.length} assertions passed.`,
-              marker === 'mismatch'
-                ? 'VERIFY_TARGET_CHANGED'
-                : assertions.every(a => a.passed)
-                  ? undefined
-                  : 'VERIFY_ASSERTION_FAILED',
+              marker === 'mismatch' ? 'VERIFY_TARGET_CHANGED' : failed ? 'VERIFY_ASSERTION_FAILED' : undefined,
             );
           } catch {
             signal?.throwIfAborted();
-            const error = deadline.aborted
+            const timedOut = deadline.aborted;
+            const error = timedOut
               ? 'Timed out waiting for a response from a listener owned by this task.'
               : 'Could not observe the endpoint owned by this task.';
+            const observation = {error, authKind, serverLogs: await serverLogs()};
             return result(
               {
                 kind: 'http',
                 target,
-                observation: {error},
+                observation,
                 assertions: [],
-                digest: probeDigest([target, error]),
+                digest: probeDigest([target, observation]),
                 excerpt: '',
               },
               error,
-              deadline.aborted ? 'TIMEOUT' : 'VERIFY_HTTP_UNAVAILABLE',
+              timedOut ? 'TIMEOUT' : 'VERIFY_HTTP_UNAVAILABLE',
             );
           }
         },

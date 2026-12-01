@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.90. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.91. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -51,6 +51,21 @@ The checkpoint contains coverage, an optional SHA-256 digest of the Git state an
 when it records an unscoped change. The journal event is internal. The SDK and JSONL read coverage through
 the existing verdict events. Older journals remain readable. IPC stays at 4 and the SQLite schema stays
 unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.91 adds an optional `ToolPort.verificationSurface()` profile. Enabled turns read a bounded
+set of workspace manifests once per turn. The profile lists detected web, API, TUI, CLI, desktop and
+mobile surfaces with untrusted signals and launch hints. Relevant hints appear in the runtime notice.
+Prose and runtime requests can gain HTTP or terminal probes when the host supports them. A plain
+mechanical test request with no background task gains zero probe schemas or hint tokens.
+
+Command observations can include `stdoutExcerpt`, `stderrExcerpt`, `runtimeErrors`, `changedPaths`
+and `orphanWarning`. Strict CLI evidence can fail on an unhandled runtime error even when the
+command exits zero. HTTP observations can include `authKind` and `serverLogs`, and targets may carry a
+`testAuthDigest`. The loopback probe accepts bounded custom headers and synthetic `test_auth` values.
+It keeps test credentials out of permission previews and probe evidence and correlates redacted server
+logs on HTTP errors, assertion failures and request errors. Off retains envelope 1.85 and adds no
+verification prompts, events, fingerprints or tools. IPC remains at 4 and SQLite keeps its existing schema.
+[ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

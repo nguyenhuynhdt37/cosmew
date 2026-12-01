@@ -100,6 +100,10 @@ export class ToolDispatcher implements ToolPort {
     return this.mcpTools.verificationBrowserTools();
   }
 
+  async verificationSurface() {
+    return this.options.verificationSurface?.();
+  }
+
   verificationWorkspace(dispatch: VerificationDispatch) {
     return this.orchestrator.verificationWorkspace(dispatch);
   }

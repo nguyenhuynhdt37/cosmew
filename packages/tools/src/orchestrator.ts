@@ -53,6 +53,7 @@ import {
 } from './working-roots';
 import {clipBytes} from './limits';
 import {plainTerminalText} from './exec/output';
+import {detectRuntimeErrors} from './exec/runtime-errors';
 import {ToolRouter} from './router';
 import {outputPermissionContext} from './output-archive';
 import {PatchFormatter} from './runtimes/format-patch';
@@ -286,6 +287,11 @@ export class ToolOrchestrator {
           return finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'});
         return finish(prepared);
       }
+      // Test auth values are scoped to the attested socket and must never reach hooks.
+      const hookInput =
+        prepared.kind === 'verification-http' && call.input && typeof call.input === 'object'
+          ? Object.fromEntries(Object.entries(call.input).filter(([key]) => key !== 'test_auth'))
+          : call.input;
       let preHookContext: string | undefined;
       if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
@@ -295,7 +301,7 @@ export class ToolOrchestrator {
             sessionId: this.options.sessionId?.(),
             cwd: this.options.workspace.root,
             toolName: call.name,
-            toolInput: call.input,
+            toolInput: hookInput,
           },
           signal,
         );
@@ -650,14 +656,22 @@ export class ToolOrchestrator {
         if (observation && probe) observation.probe = probe;
       }
       if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
-        const text = probeText(this.options.redact, output.commandObservation.output, 65536);
+        const {stdout, stderr, output: combinedOutput, identity, truncated, orphanWarning} = output.commandObservation;
+        const text = probeText(this.options.redact, combinedOutput, 65536);
         const command = prepared.observedCommand ?? prepared.command;
         const summary = testSummary(text, command);
         const {assertions, ...tests} = summary ?? {assertions: undefined};
+        const runtimeErrors =
+          summary && output.exitCode === 0
+            ? []
+            : detectRuntimeErrors(stderr ?? '', stdout ?? combinedOutput, this.options.redact);
+        const changedPaths = shellWorkspace?.changedPaths
+          ?.slice(0, 16)
+          .map(path => probeText(this.options.redact, path, 240));
         const target = {
           sessionId: this.options.sessionId?.(),
           processSessionId: prepared.sessionId,
-          ...output.commandObservation.identity,
+          ...identity,
           command: probeText(this.options.redact, command, 32768),
           cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
         };
@@ -665,7 +679,12 @@ export class ToolOrchestrator {
           exitCode: output.exitCode,
           ...(summary ? {tests} : {}),
           ...(assertions === undefined ? {} : {assertions}),
-          truncated: output.commandObservation.truncated || Buffer.byteLength(text) > 4096,
+          truncated: truncated || Buffer.byteLength(text) > 4096,
+          ...(stdout === undefined ? {} : {stdoutExcerpt: probeText(this.options.redact, stdout)}),
+          ...(stderr === undefined ? {} : {stderrExcerpt: probeText(this.options.redact, stderr)}),
+          ...(runtimeErrors.length ? {runtimeErrors} : {}),
+          ...(changedPaths?.length ? {changedPaths} : {}),
+          ...(orphanWarning ? {orphanWarning: probeText(this.options.redact, orphanWarning, 240)} : {}),
         };
         observation.probe = verificationProbeSchema.parse({
           kind: 'command',
@@ -688,7 +707,7 @@ export class ToolOrchestrator {
             sessionId: this.options.sessionId?.(),
             cwd: this.options.workspace.root,
             toolName: call.name,
-            toolInput: call.input,
+            toolInput: hookInput,
             toolResult: {
               status: executedOutput.status,
               ...(executedOutput.code ? {code: executedOutput.code} : {}),

@@ -95,6 +95,7 @@ import {
   WorkspaceRoot,
   captureWorkspaceDiffSnapshot,
   createWorkspaceFingerprint,
+  detectProductSurface,
   type WorkspaceDiffSnapshot,
   GitWorktrees,
   WorktreeError,
@@ -551,6 +552,7 @@ export function startup(
       },
       invoke: (call, signal, onOutput, onEvent, verification) =>
         tools.invoke(call, signal, onOutput, onEvent, verification),
+      verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
       verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
@@ -1608,6 +1610,20 @@ export function startup(
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
         workspaceFingerprint: createWorkspaceFingerprint(workspaceTree().root),
+        verificationSurface: async () => {
+          const rules = client?.permissionRules();
+          const read = permissionRuleDecision(rules, {tool: 'Tool', target: 'read'});
+          if (read === 'ask' || read === 'deny') return;
+          return detectProductSurface(
+            workspaceTree().root,
+            undefined,
+            (relative, absolute) =>
+              evaluateRead(relative, absolute, {stateDirectory}).effect === 'allow' &&
+              !['ask', 'deny'].includes(
+                permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}) ?? '',
+              ),
+          );
+        },
         lessonsEnabled,
         outputArchive: {
           store: outputArchive,
@@ -1823,6 +1839,7 @@ export function startup(
 
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
+      verificationSurface: () => (toolsEnabled() ? tools().verificationSurface() : Promise.resolve(undefined)),
       verificationWorkspace: async dispatch => {
         if (toolsEnabled()) return tools().verificationWorkspace(dispatch);
         const prior = dispatch.workspace?.previous();

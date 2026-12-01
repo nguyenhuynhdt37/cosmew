@@ -198,7 +198,19 @@ function runtimeResult(
     };
   }
   if (probe.kind === 'command' && criterion.kind === 'command') {
-    const tests = probe.observation.tests;
+    const {tests, exitCode, runtimeErrors, stderrExcerpt} = probe.observation;
+    const expected = criterion.text;
+    if (
+      root &&
+      criterion.command &&
+      exitCode === 0 &&
+      runtimeErrors?.length &&
+      !(expected && runtimeErrors.some(error => error.includes(expected)))
+    ) {
+      const error = runtimeErrors[0]!;
+      const source = stderrExcerpt?.includes(error) ? 'stderr' : 'runtime output';
+      return {status: 'fail', reason: `Command output · exit 0 · ${source} · ${error}`};
+    }
     const status =
       !root ||
       !criterion.command ||

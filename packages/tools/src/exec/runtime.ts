@@ -201,9 +201,10 @@ export class SeatbeltRuntime implements CommandRuntime {
       },
       signal,
     );
+    const {stdout: _filterOutput, ...commandOutcome} = outcome;
     const omittedBytes = outcome.output.omittedBytes;
     const result = {
-      ...outcome,
+      ...commandOutcome,
       kind: outcome.kind === 'oversized' ? ('spawn-failed' as const) : outcome.kind,
       output: outcome.output.text(),
       omittedBytes,

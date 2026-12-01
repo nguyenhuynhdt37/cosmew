@@ -108,6 +108,16 @@ const runtimeCriterion = z.discriminatedUnion('kind', [
 ]);
 export type RuntimeCriterion = z.infer<typeof runtimeCriterion>;
 
+export const productSurfaceKindSchema = z.enum(['web', 'api', 'tui', 'cli', 'desktop', 'mobile']);
+export const productSurfaceProfileSchema = z.object({
+  surfaces: z.array(productSurfaceKindSchema).max(6),
+  multiSurface: z.boolean(),
+  signals: z.array(z.string().max(120)).max(12),
+  launchHints: z.array(z.string().max(160)).max(6),
+});
+export type ProductSurfaceKind = z.infer<typeof productSurfaceKindSchema>;
+export type ProductSurfaceProfile = z.infer<typeof productSurfaceProfileSchema>;
+
 const processTarget = z.object({
   sessionId: z.string().max(160).optional(),
   processId: count.optional(),
@@ -126,6 +136,11 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
     target: processTarget.extend({command: z.string().max(32768), cwd: z.string().max(4096)}),
     observation: z.object({
       exitCode: z.number().int().nullable(),
+      stdoutExcerpt: z.string().max(4096).optional(),
+      stderrExcerpt: z.string().max(4096).optional(),
+      runtimeErrors: z.array(z.string().max(240)).max(5).optional(),
+      changedPaths: z.array(z.string().max(240)).max(16).optional(),
+      orphanWarning: z.string().max(240).optional(),
       tests: z.object({runner: z.string(), passed: count, failed: count, skipped: count}).optional(),
       assertions: count.optional(),
       truncated: z.boolean(),
@@ -140,6 +155,10 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
       origin: z.string().max(2048),
       url: z.string().max(2048),
       method: httpMethodSchema,
+      testAuthDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       requestBodyDigest: z
         .string()
         .regex(/^[a-f0-9]{64}$/)
@@ -147,6 +166,8 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
     }),
     observation: z.object({
       status: count.optional(),
+      serverLogs: z.string().max(4096).optional(),
+      authKind: z.enum(['bearer', 'cookie', 'header']).optional(),
       marker: z.enum(['matched', 'absent', 'mismatch']).optional(),
       truncated: z.boolean().optional(),
       error: z.string().max(256).optional(),

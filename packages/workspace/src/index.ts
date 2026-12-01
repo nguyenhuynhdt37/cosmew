@@ -77,3 +77,5 @@ export {
   type WorkspaceFingerprintPort,
   type WorkspaceFingerprint,
 } from './verification-fingerprint';
+
+export {detectProductSurface} from './product-surface';

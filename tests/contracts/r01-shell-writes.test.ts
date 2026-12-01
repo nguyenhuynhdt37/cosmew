@@ -84,7 +84,12 @@ test('shell write after a passing check invalidates freshness and survives journ
     expect(result.tools[0]?.exitCode).toBe(0);
     expect(h.recordedResult('write')).toMatchObject({
       exitCode: 0,
-      verification: {unscopedChange: true, changedPaths: [source], workspace: {coverage: 'complete'}},
+      verification: {
+        unscopedChange: true,
+        changedPaths: [source],
+        workspace: {coverage: 'complete'},
+        probe: {kind: 'command', observation: {changedPaths: [source]}},
+      },
     });
     expectStale(h);
     expect(h.verification()?.criteria[0]?.oracles).toMatchObject([{path: oracle, status: 'pinned'}]);

@@ -102,6 +102,7 @@ export function makeHarness(
     failSummary?: boolean;
     commandOutput?: string;
     commandNames?: readonly string[];
+    verificationSurface?: (workspace: string) => NonNullable<ToolDispatcherOptions['verificationSurface']>;
     workspaceFingerprint?: (workspace: string) => NonNullable<ToolDispatcherOptions['workspaceFingerprint']>;
     commandRuntime?: (workspace: string) => CommandRuntime;
     correctionReplies?: readonly Reply[];
@@ -263,6 +264,7 @@ export function makeHarness(
     ? new ToolDispatcher({
         workspace: tree,
         workspaceFingerprint: options.workspaceFingerprint?.(tree.root),
+        verificationSurface: options.verificationSurface?.(tree.root),
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
@@ -293,6 +295,7 @@ export function makeHarness(
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
+    verificationSurface: () => dispatcher.verificationSurface(),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
     verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
     verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),

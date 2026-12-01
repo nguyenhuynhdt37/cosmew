@@ -81,6 +81,7 @@ function observeResponse(
   body: string | undefined,
   signal: AbortSignal,
   sentPrefix?: string,
+  headers?: Readonly<Record<string, string>>,
 ): Promise<Response> {
   if (sentPrefix) skipSentPrefix(socket, sentPrefix);
   // The agent may use only the connection whose accepted peer we already identified.
@@ -97,11 +98,11 @@ function observeResponse(
         path: url.pathname + url.search,
         maxHeaderSize: 8192,
         headers: {
-          Host: url.host,
-          Connection: 'close',
-          ...(body === undefined
-            ? {}
-            : {'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body)}),
+          ...(body === undefined ? {} : {'content-type': 'application/json'}),
+          ...headers,
+          host: url.host,
+          connection: 'close',
+          ...(body === undefined ? {} : {'content-length': Buffer.byteLength(body)}),
         },
       },
       response => {
@@ -161,6 +162,7 @@ export async function observeLocalHttp(
   permitted: () => boolean,
   signal: AbortSignal,
   runtime = httpRuntime,
+  headers?: Readonly<Record<string, string>>,
 ): Promise<{response: Response; processId: number}> {
   if (!runtime.canInspectLocalListeners()) throw new Error('Port ownership inspection is unavailable on this host.');
   const task = getTask();
@@ -231,7 +233,7 @@ export async function observeLocalHttp(
           continue;
         }
         // Send exactly once. Never redirect or retry a sent request.
-        const response = await observeResponse(socket, url, method, body, signal, sentPrefix);
+        const response = await observeResponse(socket, url, method, body, signal, sentPrefix, headers);
         if (!permitted()) throw new Error('HTTP verification permission changed.');
         return {response, processId: peer};
       } finally {

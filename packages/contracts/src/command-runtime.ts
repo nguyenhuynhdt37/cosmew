@@ -84,6 +84,10 @@ export interface CommandOutcome {
   exitCode: number | null;
   signal: string | null;
   output: string;
+  /** Internal bounded per-stream evidence. PTY output is merged into stdout. */
+  stdout?: string;
+  stderr?: string;
+  orphanWarning?: string;
   omittedBytes: number;
   /** Internal capture for the dispatcher to sanitize and archive. Never emitted as live or tool result output. */
   capturedOutput?: {stdout: string; stderr: string; omittedBytes: number};
@@ -156,6 +160,8 @@ export interface RunningVerificationTask {
   processId: number;
   startedAt: number;
   runMarker?: string;
+  logCursor?(): number;
+  readLogs?(sinceCursor?: number, maxBytes?: number): string;
 }
 
 export interface TerminalProbeControl {

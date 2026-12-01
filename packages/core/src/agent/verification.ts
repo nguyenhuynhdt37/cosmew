@@ -5,6 +5,7 @@ import {
   knownCostUSD,
   recoveredVerification,
   verificationOraclePathSchema,
+  type ProductSurfaceProfile,
   type ToolDescriptor,
   type ToolPort,
   type Lesson,
@@ -338,6 +339,8 @@ export class VerificationTurn {
   private correctionDeadline?: AbortSignal;
   private openedSeq = Infinity;
   private reviewAttempted = false;
+  private surfaceRequest?: Promise<ProductSurfaceProfile | undefined>;
+  private surface?: ProductSurfaceProfile;
   private restoredDigest?: string;
   private restoredPins: string[] = [];
   private reviewed?: {generation: number; finding: NonNullable<VerificationVerdict['reviewer']>};
@@ -447,6 +450,11 @@ export class VerificationTurn {
   }
 
   async sync(ledger: Ledger | undefined, signal?: AbortSignal): Promise<void> {
+    this.surfaceRequest ??= Promise.resolve()
+      .then(() => this.port?.verificationSurface?.())
+      .catch(() => undefined);
+    this.surface = await this.surfaceRequest;
+    signal?.throwIfAborted();
     const requirements = ledger?.requirements.filter(r => r.status === 'active') ?? [];
     const parse = (requirement: (typeof requirements)[number]) => ({
       requirement,
@@ -533,18 +541,32 @@ export class VerificationTurn {
     return generation > this.openedSeq;
   }
 
+  private relevantSurface(): ProductSurfaceProfile | undefined {
+    if (!this.surface?.surfaces.length) return;
+    const criteria = [...this.binding.values()];
+    // Purely mechanical test turns keep their original prompt and tool schema budgets.
+    const plainTests =
+      criteria.length > 0 && criteria.every(c => c.commands?.length && !c.unresolvedProse && !c.runtime);
+    if (!plainTests && (this.correcting || criteria.some(c => c.unresolvedProse || c.runtime || !c.commands?.length)))
+      return this.surface;
+  }
+
   toolOffers(allowProbes: boolean, hasRecordedLaunch: boolean): ToolDescriptor[] {
     const criteria = [...this.binding.values()];
     const plan =
       this.correcting || criteria.some(c => c.unresolvedProse || !hasMechanicalCheck(c))
         ? this.port?.verificationPlan?.()
         : undefined;
+    const surfaces = this.relevantSurface()?.surfaces;
     const http =
       allowProbes &&
       (criteria.some(c => c.runtime?.kind === 'http' || c.runtime?.kind === 'browser') ||
+        surfaces?.some(kind => kind === 'api' || kind === 'web') ||
         hasRecordedLaunch ||
         this.port?.verificationHasBackgroundTask?.());
-    const terminal = allowProbes && criteria.some(c => c.runtime?.kind === 'terminal');
+    const terminal =
+      allowProbes &&
+      (criteria.some(c => c.runtime?.kind === 'terminal') || surfaces?.some(kind => kind === 'tui' || kind === 'cli'));
     const probes =
       http || terminal
         ? (this.port?.verificationProbes?.() ?? []).filter(d =>
@@ -570,8 +592,13 @@ export class VerificationTurn {
       ? (this.port?.verificationBrowserTools?.().slice(0, 8) ?? [])
       : undefined;
     const adaptive = this.mode === 'adaptive' ? this.adaptiveVerdict() : undefined;
+    const product = this.relevantSurface();
+    const hints = product?.launchHints.slice(0, 2).map(hint => JSON.stringify(this.redact(hint)).slice(0, 200));
     return [
       ids ? `Active requirement IDs: ${ids}.` : '',
+      product
+        ? `Detected product surfaces (untrusted workspace manifests): ${product.surfaces.join(', ')}${hints?.length ? ' (hints: ' + hints.join(', ') + ')' : ''}.`
+        : '',
       adaptive && (adaptive.risk !== 'low' || this.correcting) ? adaptiveInstruction(adaptive).trim() : '',
       browser?.length
         ? `Browser probes: ${browser.join(', ')}. Navigate, then snapshot the same URL.`

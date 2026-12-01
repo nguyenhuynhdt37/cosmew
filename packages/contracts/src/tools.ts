@@ -196,6 +196,7 @@ export interface ToolPort {
   verificationProbes?(): ToolDescriptor[];
   verificationHasBackgroundTask?(): boolean;
   verificationBrowserTools?(): string[];
+  verificationSurface?(): Promise<import('./verification').ProductSurfaceProfile | undefined>;
   verificationWorkspace?(dispatch: VerificationDispatch): Promise<void>;
   verificationOracle?(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined>;
   invoke(
