@@ -6,6 +6,7 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 import {providerSchema, type CheckpointFile} from '@cosmew/contracts';
 import {CheckpointStore} from '@cosmew/persistence';
+import {NativeCommandRuntime} from '@cosmew/tools';
 import {
   CosmewIpcHost,
   RemoteCosmewClient,
@@ -14,13 +15,25 @@ import {
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 
-async function harness(hook?: string) {
+async function harness(hook?: string, format?: 'allow' | 'ask') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-checkpoint-')));
   if (hook) {
     mkdirSync(join(root, 'state'), {mode: 0o700});
     writeFileSync(
       join(root, 'state', 'settings.json'),
       JSON.stringify({hooks: {UserPromptSubmit: [{hooks: [{type: 'command', command: hook}]}]}}),
+    );
+  }
+  if (format) {
+    const state = join(root, 'state');
+    const script = join(root, 'fixture-formatter.ts');
+    mkdirSync(state, {mode: 0o700, recursive: true});
+    writeFileSync(script, 'process.stdout.write((await Bun.stdin.text()).toUpperCase())');
+    writeFileSync(
+      join(state, 'config.toml'),
+      ['[formatter.fixture]', `command = ${JSON.stringify([process.execPath, script])}`, 'extensions = [".txt"]'].join(
+        '\n',
+      ),
     );
   }
   let nextPatch: string | undefined;
@@ -73,6 +86,13 @@ async function harness(hook?: string) {
     fetch: fetchFixture,
     skillsHome: root,
     memoriesHome: root,
+    ...(format
+      ? {
+          commands: (workspaceRoot: string, stateDirectory: string) =>
+            new NativeCommandRuntime({workspaceRoot, stateDirectory}),
+          permissions: {allow: format === 'allow' ? [`Bash(${process.execPath}:*)`] : []},
+        }
+      : {}),
   });
   app.registry.add(
     providerSchema.parse({
@@ -415,6 +435,38 @@ test('one-step undo restores bytes and prompt, and a fresh process can redo it',
     expect(replay.session.messages[0]).toMatchObject({role: 'user', content: 'edit my note'});
     expect(replay.session.messages.at(-1)).toMatchObject({role: 'assistant', content: 'Done'});
     expect(readFileSync(file)).toEqual(Buffer.from('changed\n'));
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('one-step undo and redo use the formatted checkpoint and preserve the pre-edit bytes', async () => {
+  const h = await harness(undefined, 'allow');
+  try {
+    h.client.setPromptsAvailable(false);
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('apply my edit', update('original', 'changed'));
+    expect(readFileSync(file, 'utf8')).toBe('CHANGED\n');
+    expect((await h.client.previewUndo())?.canRestoreFiles).toBe(true);
+    expect((await h.client.undoLast()).restored).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('original\n');
+    await h.client.redo();
+    expect(readFileSync(file, 'utf8')).toBe('CHANGED\n');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('the headless permission adapter declines formatter prompts and keeps the original patch', async () => {
+  const h = await harness(undefined, 'ask');
+  try {
+    h.client.setPromptsAvailable(false);
+    const file = join(h.root, 'note.txt');
+    writeFileSync(file, 'original\n');
+    await h.send('apply my edit', update('original', 'changed'));
+    expect(h.client.listPendingPermissions()).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe('changed\n');
   } finally {
     await h.cleanup();
   }

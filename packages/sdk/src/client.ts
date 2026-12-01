@@ -269,12 +269,14 @@ export interface AppearanceStore {
 
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
   autoCompact: true,
+  autoFormat: true,
   verbose: false,
   showTurnDuration: true,
 });
 
 export interface UserPreferences {
   autoCompact: boolean;
+  autoFormat: boolean;
   verbose: boolean;
   showTurnDuration: boolean;
 }

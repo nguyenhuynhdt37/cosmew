@@ -164,18 +164,29 @@ test('real SQLite import is read-only and the permission parser retains unknown 
 
 test('user preferences default for existing settings and round-trip independently of appearance', () => {
   const f = fixture();
-  const other = {theme: 'light', permissions: {deny: ['Read(secret)']}, verbose: 'invalid'};
+  const other = {theme: 'light', permissions: {deny: ['Read(secret)']}, verbose: 'invalid', autoFormat: 'invalid'};
   writeFileSync(f.path, JSON.stringify(other));
   const store = new FileAppearanceStore({stateDirectory: f.directory});
   const {client} = createClientFixture({userPreferencesStore: store});
-  expect(client.userPreferences()).toEqual({autoCompact: true, verbose: false, showTurnDuration: true});
-  client.updateUserPreferences({autoCompact: false, verbose: true});
+  expect(client.userPreferences()).toEqual({
+    autoCompact: true,
+    autoFormat: true,
+    verbose: false,
+    showTurnDuration: true,
+  });
+  client.updateUserPreferences({autoCompact: false, autoFormat: false, verbose: true});
   client.updateUserPreferences({showTurnDuration: false});
   const restarted = new FileAppearanceStore({stateDirectory: f.directory});
-  expect(restarted.readPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
+  expect(restarted.readPreferences()).toEqual({
+    autoCompact: false,
+    autoFormat: false,
+    verbose: true,
+    showTurnDuration: false,
+  });
   expect(JSON.parse(readFileSync(f.path, 'utf8'))).toMatchObject({
     ...other,
     autoCompact: false,
+    autoFormat: false,
     verbose: true,
     showTurnDuration: false,
   });

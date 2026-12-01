@@ -13,12 +13,14 @@ import {
 } from 'node:fs';
 import {spawn, spawnSync, type ChildProcess} from 'node:child_process';
 import {homedir, tmpdir} from 'node:os';
-import {dirname, isAbsolute, join, resolve} from 'node:path';
+import {delimiter, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
   FutrynError,
   type BackgroundTask,
   type BackgroundTaskEvent,
   type CommandOutcome,
+  type CommandFilterRequest,
+  type CommandFilterOutcome,
   type CommandOutputChunk,
   type CommandRequest,
   type CommandRuntime,
@@ -34,6 +36,7 @@ import {BWRAP_PROXY_URL, BubblewrapSandbox} from './bubblewrap';
 import {EXEC_LIMITS} from './command';
 import type {NativeSandbox} from './native-sandbox';
 import {CommandOutputCapture, HeadTailBuffer} from './output';
+import {ProcessSupervisor} from './process';
 import {proxyEnvironment} from './proxy';
 import {likelySandboxDenied} from './sandbox-denial';
 import {SeatbeltSandbox, secretPatterns} from './seatbelt-profile';
@@ -885,6 +888,61 @@ export class NativeCommandRuntime implements CommandRuntime {
 
   /** Helper processes started by `spawnService`, stopped on shutdown. */
   private readonly services = new Set<ChildProcess>();
+  private readonly filters = new ProcessSupervisor();
+
+  async runFilter(request: CommandFilterRequest, signal?: AbortSignal): Promise<CommandFilterOutcome> {
+    if (
+      this.closed ||
+      this.invalidWorkspaceReason ||
+      this.workspaceRetargeted() ||
+      request.cwd !== this.canonicalWorkspaceRoot ||
+      !isAbsolute(request.argv[0]) ||
+      (process.platform === 'win32' && !/\.exe$/i.test(request.argv[0]))
+    )
+      return {kind: 'unavailable'};
+    const {sandbox} = request;
+    let argv: string[];
+    if (sandbox.mode === 'read-only' && !sandbox.unsandboxed) {
+      if (!this.serviceSandbox || !this.availability().ok) return {kind: 'unavailable'};
+      argv = this.serviceSandbox.wrap(
+        request.argv,
+        {
+          ...READ_ONLY,
+          denyRead: sandbox.denyRead,
+          denyWrite: sandbox.denyWrite,
+        },
+        request.cwd,
+        true,
+      );
+    } else if (sandbox.mode === 'danger-full-access' && sandbox.unsandboxed) {
+      argv = request.argv;
+    } else {
+      return {kind: 'unavailable'};
+    }
+    let env = this.env(false);
+    const path = trustedFormatterPath(request.cwd, env.PATH ?? '');
+    if (sandbox.unsandboxed) {
+      const {COSMEW_SANDBOX: _marker, ...base} = EXEC_ENV;
+      env = {...base, HOME: this.options.home ?? process.env.HOME ?? homedir()};
+    }
+    env.PATH = path;
+    const outcome = await this.filters.run(
+      {
+        argv: [argv[0]!, ...argv.slice(1)],
+        cwd: request.cwd,
+        env,
+        timeoutMs: 10000,
+        maxOutputBytes: 2 * 1024 * 1024,
+        filterInput: request.stdin,
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (outcome.kind === 'timeout' || outcome.kind === 'oversized') return {kind: outcome.kind};
+    if (outcome.kind !== 'exited') return {kind: 'unavailable'};
+    if (outcome.exitCode !== 0) return {kind: 'exited', exitCode: outcome.exitCode};
+    return outcome.stdout ? {kind: 'ok', stdout: outcome.stdout} : {kind: 'unavailable'};
+  }
 
   /**
    * A language server or similar helper (ADR 0043) inside the same OS sandbox as commands, fixed to
@@ -952,7 +1010,10 @@ export class NativeCommandRuntime implements CommandRuntime {
       }
     }
     this.services.clear();
-    await Promise.all([...this.sessions.values()].map(session => this.stop(session, 'cancelled')));
+    await Promise.all([
+      this.filters.shutdown(),
+      ...[...this.sessions.values()].map(session => this.stop(session, 'cancelled')),
+    ]);
     this.sessions.clear();
     rmSync(this.scratch, {recursive: true, force: true});
   }
@@ -1225,6 +1286,25 @@ function unavailableReason(os: NodeJS.Platform): string {
   if (os === 'win32') return 'Native Windows command sandboxing is not implemented. Nothing can run.';
   if (os === 'linux') return 'bubblewrap (bwrap) is not installed; install it to run commands.';
   return `No native command sandbox for ${os}.`;
+}
+
+/** Absolute PATH entries only, excluding both lexical and canonical paths under the workspace. */
+export function trustedFormatterPath(root: string, path: string): string {
+  const inside = (candidate: string) => {
+    const rel = relative(root, candidate);
+    return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
+  };
+  return path
+    .split(delimiter)
+    .filter(dir => {
+      if (!isAbsolute(dir) || inside(dir)) return false;
+      try {
+        return !inside(realpathSync.native(dir));
+      } catch {
+        return false;
+      }
+    })
+    .join(delimiter);
 }
 
 export function findExecutable(

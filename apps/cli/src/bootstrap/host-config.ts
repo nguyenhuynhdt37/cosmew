@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, isAbsolute, join} from 'node:path';
 import {
   DEFAULT_AGENT_MAX_DEPTH,
   DEFAULT_AGENT_MAX_THREADS,
@@ -33,6 +33,7 @@ import {
   type TokenCommand,
 } from '@cosmew/models';
 import type {CustomLspServerConfig} from '@cosmew/code-intel';
+import type {FormatterOverride} from '@cosmew/tools';
 
 /**
  * The user-level host config (ADR 0046): `<state directory>/config.toml`. It is read from the state
@@ -56,6 +57,8 @@ export interface LoadedHostConfig {
   memoryMaxUnusedDays: number;
   /** User-declared custom LSP servers (`[lsp.<id>]`, ADR 0124). Never read from repositories. */
   lspServers: CustomLspServerConfig[];
+  formatterEnabled: boolean;
+  formatterOverrides: FormatterOverride[];
 }
 
 export class HostConfigStore {
@@ -95,6 +98,8 @@ export class HostConfigStore {
       memoriesAutoExtract: false,
       memoryMaxUnusedDays: DEFAULT_MEMORY_MAX_UNUSED_DAYS,
       lspServers: [] as CustomLspServerConfig[],
+      formatterEnabled: true,
+      formatterOverrides: [] as FormatterOverride[],
       permissions: {diagnostics: []} as HostPermissionConfig,
       agents: {
         enabled: true,
@@ -125,6 +130,7 @@ export class HostConfigStore {
     const permissions = loadHostPermissions(parsed);
     const agents = loadHostAgents(parsed);
     const lsp = loadHostLspServers(parsed);
+    const formatter = loadHostFormatters(parsed);
     const {diagnostics: agentDiagnostics, ...agentsConfig} = agents;
     return {
       path: this.path,
@@ -133,6 +139,8 @@ export class HostConfigStore {
       memoriesAutoExtract,
       memoryMaxUnusedDays,
       lspServers: lsp.servers,
+      formatterEnabled: formatter.enabled,
+      formatterOverrides: formatter.overrides,
       permissions,
       agents: agentsConfig,
       diagnostics: [
@@ -140,6 +148,7 @@ export class HostConfigStore {
         ...permissions.diagnostics,
         ...agentDiagnostics,
         ...lsp.diagnostics,
+        ...formatter.diagnostics,
         ...(configuredDays !== undefined && !validDays
           ? [{message: 'memories.max_unused_days must be an integer; using the default.'}]
           : []),
@@ -391,4 +400,50 @@ export function loadHostLspServers(parsed: unknown): {
     });
   }
   return {servers, diagnostics};
+}
+
+/** User-only formatter settings, loaded through the same trusted file reader as LSP. */
+function loadHostFormatters(parsed: unknown): {
+  enabled: boolean;
+  overrides: FormatterOverride[];
+  diagnostics: HostConfigDiagnostic[];
+} {
+  const overrides: FormatterOverride[] = [];
+  const diagnostics: HostConfigDiagnostic[] = [];
+  const raw = (parsed as {formatter?: unknown} | null)?.formatter;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (raw !== undefined) diagnostics.push({message: '[formatter] must be a table.'});
+    return {enabled: true, overrides, diagnostics};
+  }
+  const {enabled, ...entries} = raw as Record<string, unknown>;
+  if (enabled !== undefined && typeof enabled !== 'boolean')
+    diagnostics.push({message: 'formatter.enabled must be a boolean.'});
+  for (const [id, value] of Object.entries(entries)) {
+    if (!LSP_ID.test(id) || !value || typeof value !== 'object' || Array.isArray(value)) {
+      diagnostics.push({message: '[formatter] entries must be named tables with valid formatter IDs.'});
+      continue;
+    }
+    const {command, extensions, disabled} = value as Record<string, unknown>;
+    if (disabled === true) {
+      overrides.push({id, disabled: true});
+      continue;
+    }
+    if (
+      (disabled !== undefined && disabled !== false) ||
+      !Array.isArray(command) ||
+      command.length === 0 ||
+      command.length > 32 ||
+      !command.every(arg => typeof arg === 'string' && arg.length <= 1024 && !/[\x00-\x1f\x7f]/.test(arg)) ||
+      !(isAbsolute(command[0]) || /^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$/.test(command[0])) ||
+      !Array.isArray(extensions) ||
+      extensions.length === 0 ||
+      extensions.length > 32 ||
+      !extensions.every(ext => typeof ext === 'string' && LSP_EXT.test(ext))
+    ) {
+      diagnostics.push({message: `[formatter.${id}] needs an executable argv array and a list of extensions.`});
+      continue;
+    }
+    overrides.push({id, command, extensions: [...new Set(extensions.map(ext => ext.toLowerCase()))]});
+  }
+  return {enabled: enabled !== false, overrides, diagnostics};
 }

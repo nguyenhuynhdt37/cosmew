@@ -62,7 +62,8 @@ export function createsFile(request: PermissionPromptRequest): boolean {
 }
 export function permissionTitle(request: PermissionPromptRequest, toolName = request.action): string {
   if (request.capability === 'fs.read') return 'Read file';
-  if (request.capability === 'process.execute') return 'Bash command';
+  if (request.capability === 'process.execute')
+    return request.action === 'Format edited file' ? request.action : 'Bash command';
   if (/apply_patch|\bedit\b|\bwrite\b/.test(toolName) || request.capability === 'fs.write') {
     if (createsFile(request)) return 'Create file';
     return /\bwrite\b/.test(toolName) ? 'Write file' : 'Edit file';

@@ -166,18 +166,18 @@ export class SeatbeltSandbox implements NativeSandbox {
 
   constructor(private readonly options: SeatbeltOptions) {}
 
-  wrap(argv: string[], sandbox: CommandSandbox): string[] {
-    return ['/usr/bin/sandbox-exec', '-p', this.profile(sandbox), ...argv];
+  wrap(argv: string[], sandbox: CommandSandbox, _cwd?: string, readOnlyScratch = false): string[] {
+    return ['/usr/bin/sandbox-exec', '-p', this.profile(sandbox, readOnlyScratch), ...argv];
   }
 
-  profile(sandbox: CommandSandbox): string {
+  profile(sandbox: CommandSandbox, readOnlyScratch = false): string {
     return [
       '(version 1)',
       '(deny default)',
       ...this.processRules(sandbox),
-      ...this.terminalRules(),
+      ...(readOnlyScratch ? [] : this.terminalRules()),
       '(allow file-read*)',
-      ...this.writeRules(sandbox),
+      ...(readOnlyScratch ? ['(allow file-write-data (literal "/dev/null"))'] : this.writeRules(sandbox)),
       ...this.protectedPathRules(sandbox),
       ...this.networkRules(sandbox),
     ].join('\n');

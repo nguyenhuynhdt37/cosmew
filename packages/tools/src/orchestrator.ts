@@ -45,6 +45,7 @@ import {clipBytes} from './limits';
 import {plainTerminalText} from './exec/output';
 import {ToolRouter} from './router';
 import {outputPermissionContext} from './output-archive';
+import {PatchFormatter} from './runtimes/format-patch';
 
 type Authorization = {
   gate: ToolOutput | null;
@@ -56,6 +57,7 @@ type Authorization = {
 
 const ARCHIVE_TAIL_LIMIT = 8192;
 const ARCHIVE_SESSION_LIMIT = 128;
+const FORMAT_TOOLS = new Set(['edit', 'multiedit', 'write', 'apply_patch']);
 type ArchiveTail = {text: string; skipLine: boolean};
 type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
 
@@ -64,10 +66,24 @@ export class ToolOrchestrator {
   // Only in-flight duplicates are fenced. Completed calls are not cached/replayed across grants.
   private readonly active = new Set<string>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
+  private readonly patchFormatter: PatchFormatter;
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
-  ) {}
+  ) {
+    this.patchFormatter = new PatchFormatter(options, (decision, request, audit, signal) =>
+      this.permission(
+        decision,
+        request,
+        request.scopeKey,
+        request.target,
+        audit,
+        'Formatter denied by policy.',
+        'Formatter permission declined.',
+        signal,
+      ),
+    );
+  }
 
   async invoke(
     call: ToolCall,
@@ -220,6 +236,8 @@ export class ToolOrchestrator {
           return 'handler' in route && route.handler === resolved.handler;
         };
       }
+      if (prepared.kind === 'patch' && FORMAT_TOOLS.has(call.name) && this.patchFormatter.enabled())
+        await this.patchFormatter.format(prepared, audit, signal);
       const restorePolicy =
         checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
       const authorization =

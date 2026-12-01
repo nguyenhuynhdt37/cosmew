@@ -181,6 +181,26 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
     });
   }
   if (request.capability === 'process.execute') {
+    if (request.formatter) {
+      const {command, namedAsk} = request.formatter;
+      const sandboxed = request.commandSandbox === 'sandboxed';
+      return withSubagent({
+        capability: request.capability,
+        kind: kind ?? 'command',
+        ruleTool: namedAsk ? 'Tool' : 'Bash',
+        ruleTarget: namedAsk ?? command,
+        ruleSegments: request.commands,
+        action: 'Format edited file',
+        target: request.target,
+        reason: sandboxed
+          ? 'Runs the formatter and its project configuration with read-only files and no network.'
+          : 'Runs the formatter and its project configuration with your user permissions. The sandbox is off.',
+        commandSandbox: request.commandSandbox,
+        riskLevel: sandboxed ? 'medium' : 'high',
+        scopeKey: request.scopeKey,
+        ...offer(null),
+      });
+    }
     const outsideCwd = request.reason === 'outside-working-directories';
     const workdir = request.workdir ?? '.';
     const displayDir = workdir.length > 159 ? `${workdir.slice(0, 79)}…${workdir.slice(-79)}` : workdir;

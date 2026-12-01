@@ -1,6 +1,6 @@
 # Audit khoảng trống Codex CLI / OpenCode / Cosmew
 
-> Cập nhật 2026-12-01: Vim mode, executable hooks, plugin host, MCP OAuth/registry/`tool_search`/`mcp_resource`, one-step `/undo`/`/redo` (ADR 0141) và ACP (`cosmew acp`, ADR 0142) đã có; các mục tương ứng bên dưới là lịch sử. Số đo cùng kịch bản với OpenCode 2.4.1 trên host: token input 50,3k so với 82,2k (`scripts/token-bench.ts`, ADR 0140), CPU cả cây khi stream 8,3–8,4% so với 11–13,4%, output terminal ~177 KB so với ~2,16 MB, sẵn sàng 2,6 s so với 6,4–8,0 s (`.superpowers/profile/bench.ts`). Còn thiếu so với OpenCode: share link (cần dịch vụ lưu trữ công khai, chưa làm vì quyền riêng tư), HTTP server/web/desktop UI, catalog provider rộng ngang Models.dev ở mức cài sẵn, formatter tự động sau khi sửa.
+> Cập nhật 2026-12-01: Vim mode, executable hooks, plugin host, MCP OAuth/registry/`tool_search`/`mcp_resource`, one-step `/undo`/`/redo` (ADR 0141), ACP (`cosmew acp`, ADR 0142) và formatter tự động (ADR 0143) đã có; các mục tương ứng bên dưới là lịch sử. Số đo cùng kịch bản với OpenCode 2.4.1 trên host: token input 50,3k so với 82,2k (`scripts/token-bench.ts`, ADR 0140), CPU cả cây khi stream 8,3–8,4% so với 11–13,4%, output terminal ~177 KB so với ~2,16 MB, sẵn sàng 2,6 s so với 6,4–8,0 s (`.superpowers/profile/bench.ts`). Còn thiếu so với OpenCode: share link (cần dịch vụ lưu trữ công khai, chưa làm vì quyền riêng tư), HTTP server/web/desktop UI và catalog provider rộng ngang Models.dev ở mức cài sẵn.
 
 Ngày audit: 2026-11-21
 

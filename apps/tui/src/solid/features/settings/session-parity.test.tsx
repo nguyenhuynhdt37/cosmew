@@ -38,7 +38,12 @@ test('user preferences toggle from Config and switch the live transcript view', 
     expect(view.frame()).toContain('DETAIL_SENTINEL');
     expect(view.frame()).not.toContain('· done ');
     expect(view.frame()).toContain('manual mode');
-    expect(fixture.client.userPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
+    expect(fixture.client.userPreferences()).toEqual({
+      autoCompact: false,
+      autoFormat: true,
+      verbose: true,
+      showTurnDuration: false,
+    });
   } finally {
     await view.close();
   }

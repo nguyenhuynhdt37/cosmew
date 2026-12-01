@@ -81,6 +81,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
  ❯ Auto-compact            ON
    Verbose                 OFF
    Show turn duration      ON
+   Format edited files     ON
    Workspace               /fixture
    Active directory        /fixture
    Shell                   Runtime-sel…
@@ -107,8 +108,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Terminal availability   exec_comman…
    Permission mode         default · s…
    Workspace rules         Inspect eff…
-   Pending approvals       0
-     ↓ 22 more
+     ↓ 23 more
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc"
 `;
@@ -249,6 +249,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
  ❯ Auto-compact             ON
    Verbose                  OFF
    Show turn duration       ON
+   Format edited files      ON
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
@@ -274,8 +275,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Runtime ownership        hannes
    Terminal availability    exec_command unavailable for this session
    Permission mode          default · sandbox off
-   Workspace rules          Inspect effective allow / ask / deny rules
-     ↓ 23 more
+     ↓ 24 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;
@@ -411,6 +411,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
  ❯ Auto-compact             ON
    Verbose                  OFF
    Show turn duration       ON
+   Format edited files      ON
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
@@ -436,8 +437,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Runtime ownership        hannes
    Terminal availability    exec_command unavailable for this session
    Permission mode          default · sandbox off
-   Workspace rules          Inspect effective allow / ask / deny rules
-     ↓ 23 more
+     ↓ 24 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;

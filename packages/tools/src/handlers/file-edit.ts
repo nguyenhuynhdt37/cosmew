@@ -232,14 +232,13 @@ abstract class FileChangeHandler implements ToolHandler {
   protected planned(target: string, next: (before: string | null) => string): PreparedTool | ToolOutput {
     try {
       const plan = this.runtime.verifyFile(target, next);
-      const after = plan.changes[0]!.after!;
       return {
         kind: 'patch',
         plan,
         runtime: this.runtime,
         execute: signal => {
           const result = this.runtime.apply(plan, signal);
-          if (result.status === 'ok') this.ledger.record(target, after);
+          if (result.status === 'ok') this.ledger.record(target, plan.changes[0]!.after!);
           else this.ledger.forget(target);
           return result;
         },

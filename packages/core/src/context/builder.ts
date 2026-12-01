@@ -219,6 +219,7 @@ const COMPACT_RECEIPT_KEYS = new Set([
   'createdDirectories',
   'remaining',
   'diffsOmitted',
+  'format',
   'diagnostics',
   'diagnosticsOmitted',
 ]);
@@ -287,6 +288,7 @@ export function compactFileChangeReceiptForModel(content: string): string {
   if (receipt.status !== undefined) compact.status = receipt.status;
   if (receipt.failureCode !== undefined) compact.failureCode = receipt.failureCode;
   compact.changes = changes;
+  if (typeof receipt.format === 'string') compact.format = receipt.format;
   if (Array.isArray(receipt.createdDirectories) && receipt.createdDirectories.length > 0) {
     compact.createdDirectories = receipt.createdDirectories;
   }

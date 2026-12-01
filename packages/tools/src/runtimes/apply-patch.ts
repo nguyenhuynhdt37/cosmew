@@ -20,6 +20,8 @@ export interface PatchChange {
   diff: string;
   action: 'add' | 'update' | 'delete';
   mode?: number;
+  formatted?: boolean;
+  moveFrom?: FileSnapshot;
   /** Existing source of an add whose destination aliases it on a case-insensitive volume. */
   recaseFrom?: PatchChange;
 }
@@ -29,6 +31,7 @@ export interface PatchPlan {
   diff: string;
   scopeKey: string;
   trustedRootsOnly?: boolean;
+  formatNote?: string;
 }
 const changeId = (snapshot: FileSnapshot): string => snapshot.identity ?? snapshot.path;
 const caseOnlyNames = (source: string, destination: string): boolean =>
@@ -96,6 +99,7 @@ export class ApplyPatchRuntime {
         const after = updateFile(before.content, op.chunks);
         if (op.move) {
           const destination = change(op.move, after, 'new', caseMove);
+          destination.moveFrom = before;
           destination.mode = before.mode;
           destination.diff = `new file mode ${(0o100000 | before.mode).toString(8)}\n` + destination.diff;
           const removal: PatchChange = {
@@ -333,6 +337,21 @@ export class ApplyPatchRuntime {
       );
     return {files, changes, diff, scopeKey};
   }
+  /** Update the same plan captured by the file handlers, retaining its verified preimages. */
+  replaceContent(change: PatchChange, after: string): void {
+    const diff = unifiedDiff(changeId(change.snapshot), change.snapshot.content, after);
+    change.diff =
+      change.action === 'add' && change.mode !== undefined
+        ? `new file mode ${(0o100000 | change.mode).toString(8)}\n${diff}`
+        : diff;
+    change.after = after;
+    change.formatted = true;
+  }
+  refreshPlan(plan: PatchPlan): void {
+    const updated = this.plan(plan.files, plan.changes);
+    plan.diff = updated.diff;
+    plan.scopeKey = updated.scopeKey;
+  }
   revalidate(plan: PatchPlan): void {
     for (const change of plan.changes) {
       const path = change.snapshot.path;
@@ -361,7 +380,12 @@ export class ApplyPatchRuntime {
         afterMode: change.after === null ? null : (change.mode ?? change.snapshot.mode),
         beforeHash: change.snapshot.hash,
         afterHash: change.after === null ? null : contentHash(change.after),
-        diff: change.diff,
+        ...(change.formatted
+          ? {
+              additions: change.diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
+              deletions: change.diff.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).length,
+            }
+          : {diff: change.diff}),
       });
     };
     let code: string | undefined;
@@ -431,7 +455,8 @@ export class ApplyPatchRuntime {
       remaining: code
         ? plan.changes.filter(c => !completed.has(changeId(c.snapshot))).map(c => changeId(c.snapshot))
         : [],
-      diffsOmitted: false,
+      diffsOmitted: plan.changes.some(change => change.formatted),
+      ...(plan.formatNote ? {format: plan.formatNote} : {}),
     };
     if (Buffer.byteLength(JSON.stringify(receipt)) > 50000) {
       for (const change of applied) delete change.diff;

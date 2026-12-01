@@ -64,6 +64,7 @@ export type ConfigurationAction =
   | 'verbose'
   | 'showTurnDuration'
   | 'autoCompact'
+  | 'autoFormat'
   | 'budget-steps'
   | 'budget-calls'
   | 'budget-tokens'
@@ -100,6 +101,7 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
   if (!action) return false;
   if (
     action === 'autoCompact' ||
+    action === 'autoFormat' ||
     action === 'verbose' ||
     action === 'showTurnDuration' ||
     action === 'editor-mode' ||
@@ -257,7 +259,7 @@ export function configurationRows(
       ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
     }));
   if (section === 'General') {
-    const {autoCompact, verbose, showTurnDuration} = {
+    const {autoCompact, autoFormat, verbose, showTurnDuration} = {
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
@@ -265,6 +267,7 @@ export function configurationRows(
       {label: 'Auto-compact', value: autoCompact ? 'ON' : 'OFF', action: 'autoCompact', source: 'user'},
       {label: 'Verbose', value: verbose ? 'ON' : 'OFF', action: 'verbose', source: 'user'},
       {label: 'Show turn duration', value: showTurnDuration ? 'ON' : 'OFF', action: 'showTurnDuration', source: 'user'},
+      {label: 'Format edited files', value: autoFormat ? 'ON' : 'OFF', action: 'autoFormat', source: 'user'},
       {label: 'Workspace', value: status.workspace, source: 'launch directory'},
       {
         label: 'Active directory',

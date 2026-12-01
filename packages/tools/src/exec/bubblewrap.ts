@@ -159,7 +159,7 @@ export class BubblewrapSandbox implements NativeSandbox {
 
   constructor(private readonly options: BubblewrapOptions) {}
 
-  wrap(argv: string[], sandbox: CommandSandbox, cwd: string): string[] {
+  wrap(argv: string[], sandbox: CommandSandbox, cwd: string, readOnlyScratch = false): string[] {
     const {bwrap, scratch, home} = this.options;
     const workspace = new WorkspaceRoot(this.options.workspace);
     const writeMode = sandbox.mode === 'workspace-write';
@@ -252,10 +252,10 @@ export class BubblewrapSandbox implements NativeSandbox {
       '/dev',
       '--proc',
       '/proc',
-      '--bind',
+      readOnlyScratch ? '--ro-bind' : '--bind',
       join(scratch, 'home'),
       join(scratch, 'home'),
-      '--bind',
+      readOnlyScratch ? '--ro-bind' : '--bind',
       join(scratch, 'tmp'),
       join(scratch, 'tmp'),
       ...(proxySocket ? ['--bind', proxySocket, BWRAP_PROXY_SOCKET_GUEST] : []),

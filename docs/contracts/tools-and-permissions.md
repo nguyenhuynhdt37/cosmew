@@ -171,3 +171,7 @@ See [ADR 0097](../adr/0097-worktree-review-handoff.md).
 Human CLI/TUI management uses SDK host ports; no model install/login tool is registered. File settings mutation is user-scoped, locked and compare-and-swap. Model tools continue through ToolDispatcher. Exposed MCP registrations include an opaque connection identity generation in handler/approval keys, invalidating stale routes when the same display name/schema points to a new endpoint. Login/logout/credentials and configuration changes revoke session grants and pending approvals. Tool annotations never grant permission; plan/read-only still deny MCP calls.
 
 Contract 1.79 adds user-scoped MCP import and vault-backed env/header values. The host resolves references before opening stdio or HTTP and registers their values with the redactor. Import discovery and preview do not start a transport. [ADR 0139](../adr/0139-mcp-easy-setup-import-and-secure-env.md)
+
+## Tự động format (1.81)
+
+`edit`, `multiedit`, `write` và `apply_patch` có thể format nội dung qua stdin/stdout trước khi duyệt diff. Quyền `process.execute` áp dụng riêng cho formatter. Với sandbox bật, filter chạy chỉ đọc và offline. Receipt có thể có trường `format` với thông báo ngắn. Entry đã đổi qua formatter dùng `additions` và `deletions` thay cho diff trong receipt. Các hash, mode và checkpoint phản ánh nội dung cuối cùng. `autoFormat` trong settings người dùng mặc định true. Cấu hình `[formatter]` của người dùng có thể tắt hoặc thay preset. [ADR 0143](../adr/0143-auto-format-edited-files.md).

@@ -1,0 +1,39 @@
+# ADR 0143 — Format tệp đã sửa trước khi ghi
+
+Ngày 2026-12-01. Trạng thái Đã triển khai. Hợp đồng 1.81.
+
+## Quyết định
+
+`edit`, `multiedit`, `write` và `apply_patch` đi qua cùng pipeline ở ToolDispatcher. Sau khi lập patch plan và chạy `PreToolUse`, dispatcher chọn formatter cho đích có nội dung mới. Formatter nhận chuỗi dự kiến qua stdin và trả UTF-8 qua stdout. Dispatcher cập nhật nội dung, diff và khóa duyệt trên cùng plan. Prompt ghi tệp hiển thị diff cuối cùng. Checkpoint, apply và ReadLedger dùng cùng nội dung đã duyệt. `/undo` và `/redo` khôi phục snapshot qua luồng của ADR 0141. Xóa tệp, LSP rename và khôi phục checkpoint bỏ qua formatter.
+
+Các formatter được phát hiện lười một lần cho mỗi phiên và workspace, bằng kiểm tra tệp ở gốc dự án và đọc marker có giới hạn. Chọn cấu hình người dùng trước preset, sau đó chọn formatter có chương trình khả dụng theo thứ tự preset. Prettier dùng dependency hoặc config cùng binary cục bộ. Biome cần `biome.json` hoặc `biome.jsonc` cùng binary cục bộ. Gofmt dùng PATH, còn rustfmt cần `Cargo.toml` và dùng edition khai báo hoặc 2021. Ruff dùng `pyproject.toml`, `ruff.toml` hoặc `.ruff.toml`. Black dùng `[tool.black]` khi dự án chưa cấu hình Ruff. Clang-format dùng `.clang-format` và shfmt dùng `.editorconfig` hoặc `.shfmt.conf`. Các formatter trên PATH dùng thư mục tuyệt đối ngoài workspace.
+
+Trong `~/.cosmew/settings.json`, `autoFormat` mặc định true và có thể đổi tại **Format edited files** trong `/config`. TOML được đọc từ `~/.cosmew/config.toml` cùng loader với LSP. Ví dụ người dùng đặt:
+
+```toml
+[formatter]
+enabled = true
+
+[formatter.custom]
+command = ["/usr/local/bin/custom-format", "--stdin", "{path}"]
+extensions = [".txt"]
+
+[formatter.prettier]
+disabled = true
+```
+
+`{path}` là đường dẫn tương đối của đích. Mỗi phần tử trong `command` là một đối số riêng. `enabled = false` tắt toàn bộ formatter. Các tệp cấu hình của dự án dùng để nhận diện preset và được chương trình formatter đọc khi thực thi. Override lệnh chỉ lấy từ cấu hình cấp người dùng.
+
+## Quyền và lỗi
+
+Formatter dùng quyền `process.execute` và các rule Bash/Tool đã có. Prompt hiển thị tệp, formatter và argv, với lựa chọn một lần, cả phiên hoặc từ chối. Quyết định cả phiên gắn với formatter, root của workspace, phiên, binary và chính sách sandbox. Từ chối được giữ cho cặp formatter/workspace trong phiên. Dispatcher kiểm tra lại chính sách, binary, quyền đọc nguồn và preimage trước khi chạy. Plan, luồng phân tích, agent chỉ đọc và subagent bị profile chặn `exec_command` bỏ qua formatter. Headless sử dụng quyết định tự động hiện có và bỏ qua bước format khi cần prompt. `COSMEW_COMMAND_BACKEND=none` tắt bước thực thi.
+
+Native runtime chạy argv tuyệt đối trực tiếp qua bộ giám sát tiến trình. Sandbox bật dùng profile dịch vụ chỉ đọc, khóa cả HOME/TMPDIR riêng và tắt mạng, kể cả proxy và loopback. Rule deny hiện tại vẫn áp dụng. Exclusion và escape dành cho lệnh Bash của model không cấp đường thoát cho formatter tự động. Khi sandbox tắt, quyền chạy áp dụng theo thiết lập lệnh thông thường và prompt nêu rõ formatter cùng config dự án chạy với quyền của người dùng. Cả hai chế độ dùng môi trường tối thiểu. Dữ liệu stdout chỉ đi vào patch plan. Thông báo và diff đi qua redaction hiện có.
+
+Lease tối đa 10 giây, tổng stdout/stderr tối đa 2 MiB, và giới hạn 1 MiB cho nội dung UTF-8 được chấp nhận để snapshot và undo luôn đọc được kết quả. Output rỗng, NUL, sai UTF-8, quá cỡ, lỗi launch, timeout, mã thoát khác 0 và từ chối giữ nội dung trước bước format. Receipt JSON thêm tối đa một trường `format` ngắn. Nếu nhiều tệp có trạng thái khác nhau, receipt ưu tiên lỗi đầu tiên. Diff riêng của nội dung đã format chỉ hiện ở prompt ghi. Receipt giữ thống kê dòng của các tệp đó.
+
+Phạm vi đợt này là root của workspace đang chạy tool. Đích ngoài root và nguồn move ngoài root giữ luồng patch thông thường vì formatter chạy trước bước cấp quyền theo thao tác cho đường dẫn ngoài workspace. Cấu hình ở thư mục con được formatter tự đọc sau khi chọn preset tại gốc. Trên Windows, shim `.cmd` của npm được bỏ qua để giữ luồng argv trực tiếp.
+
+## Bằng chứng
+
+Test fixture dùng Bun qua stdin/stdout, bao gồm checkpoint/undo/redo và các trường hợp từ chối, timeout, dữ liệu vượt giới hạn hoặc sai mã hóa. Test Prettier chạy khi binary của repository có sẵn. Test Seatbelt có điều kiện theo kết quả probe sandbox. Linux bubblewrap và Windows: Needs verification trên host tương ứng. Đây là hành vi parity theo yêu cầu F1, phiên bản upstream cần kiểm tra trực tiếp (Needs verification). [OpenCode Formatters](https://opencode.ai/docs/formatters/).

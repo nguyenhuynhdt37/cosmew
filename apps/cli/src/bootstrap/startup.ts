@@ -985,6 +985,19 @@ export function startup(
     const plans = new Map<string, PlanState | null>();
     const memoriesEnabled = process.env.COSMEW_MEMORY !== '0' && hostLoaded.memoriesEnabled;
     const memoriesAutoExtract = memoriesEnabled && hostLoaded.memoriesAutoExtract;
+    const formatterConfig = () => ({
+      enabled: hostLoaded.formatterEnabled,
+      overrides: hostLoaded.formatterOverrides,
+      autoFormat: () => appearanceStore.readPreferences().autoFormat,
+      commandPolicy: (target: string, segments: string[]) => {
+        const rules = client?.permissionRules();
+        const verdict = permissionRuleDecision(rules, {tool: 'Bash', target, segments});
+        return verdict === 'deny' || verdict === 'ask'
+          ? verdict
+          : permissionRuleDecision(rules, {tool: 'Bash', target, segments: [target]});
+      },
+    });
+
     const resolvedUserHome = () => process.env.HOME || homedir();
     let memoryStore: FileMemories | undefined;
     const memories = () =>
@@ -1351,6 +1364,12 @@ export function startup(
               return typeof value === 'function' ? value.bind(target) : value;
             },
           });
+          const childToolAllowed = (tool: string) =>
+            isToolAllowedForProfile(tool, runContext.profile, {
+              depth: runContext.depth,
+              maxDepth: runContext.maxDepth,
+              parentAnalysisOnly: parentIsAnalysisOnly(),
+            });
           const childDispatcher = new ToolDispatcher({
             workspace: childWorkspace,
             outputArchive: {
@@ -1370,6 +1389,10 @@ export function startup(
             writePolicy: relative =>
               permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
             commands: childCommands,
+            formatter: {
+              ...formatterConfig(),
+              autoFormat: () => childToolAllowed('exec_command') && appearanceStore.readPreferences().autoFormat,
+            },
             sandbox: () => effectiveSubagentSandbox(sandboxConfigNow(), runContext.profile),
             proxy: {ensure: () => sandboxProxy.start(), ensureUnix: () => sandboxProxy.startUnix()},
             sessionId: () => runContext.agentId,
@@ -1430,13 +1453,7 @@ export function startup(
                   content: 'Agent depth limit reached. Solve the task yourself.',
                 };
               }
-              if (
-                !isToolAllowedForProfile(call.name, runContext.profile, {
-                  depth: runContext.depth,
-                  maxDepth: runContext.maxDepth,
-                  parentAnalysisOnly: parentIsAnalysisOnly(),
-                })
-              ) {
+              if (!childToolAllowed(call.name)) {
                 return {
                   callId: call.id,
                   name: call.name,
@@ -1625,6 +1642,7 @@ export function startup(
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
         commands: commands(),
+        formatter: formatterConfig(),
         // The sandbox settings and permission mode are read for every call (ADR 0061).
         sandbox: sandboxConfigNow,
         proxy: {ensure: () => sandboxProxy.start(), ensureUnix: () => sandboxProxy.startUnix()},

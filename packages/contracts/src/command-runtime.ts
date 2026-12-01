@@ -134,6 +134,19 @@ export interface ServiceProcess {
   kill(): void;
 }
 
+/** Host-prepared stdin/stdout filter. The dispatcher must authorize the exact argv before launch. */
+export interface CommandFilterRequest {
+  argv: [string, ...string[]];
+  cwd: string;
+  stdin: string;
+  sandbox: CommandSandbox;
+}
+
+export type CommandFilterOutcome =
+  | {kind: 'ok'; stdout: Uint8Array}
+  | {kind: 'exited'; exitCode: number | null}
+  | {kind: 'timeout' | 'oversized' | 'unavailable'};
+
 export interface CommandRuntime {
   readonly id: string;
   /** Human description shown in the approval prompt. */
@@ -141,6 +154,8 @@ export interface CommandRuntime {
   availability(): RuntimeAvailability;
   capabilities?(): CommandRuntimeCapabilities;
   run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome>;
+  /** Bounded, direct argv with no shell, PTY, live output or network in the OS sandbox. */
+  runFilter?(request: CommandFilterRequest, signal?: AbortSignal): Promise<CommandFilterOutcome>;
   session?(id: string): CommandSessionInfo | undefined;
   writeStdin?(
     id: string,

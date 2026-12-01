@@ -4,12 +4,13 @@ import {HeadTailBuffer, type CommandOutputCapture} from './output';
 
 /** Observations about one owned leader, never a certificate that every descendant is dead. */
 export interface ProcessOutcome {
-  kind: 'exited' | 'timeout' | 'cancelled' | 'spawn-failed';
+  kind: 'exited' | 'timeout' | 'cancelled' | 'spawn-failed' | 'oversized';
   exitCode: number | null;
   signal: string | null;
   output: HeadTailBuffer;
   durationMs: number;
   lifecycle: CommandLifecycle;
+  stdout?: Buffer;
 }
 export interface ProcessSpec {
   argv: [string, ...string[]];
@@ -19,6 +20,8 @@ export interface ProcessSpec {
   timeoutMs: number;
   maxOutputBytes: number;
   capture?: CommandOutputCapture;
+  /** Pipe bytes through a bounded filter, separately from stderr and without decoding. */
+  filterInput?: string;
 }
 
 /**
@@ -30,7 +33,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
   if (!Number.isSafeInteger(spec.timeoutMs) || spec.timeoutMs < 1 || spec.timeoutMs > 120000)
     throw new RangeError('Invalid process timeout');
   const started = performance.now();
-  const output = new HeadTailBuffer(spec.maxOutputBytes);
+  const output = new HeadTailBuffer(spec.filterInput === undefined ? spec.maxOutputBytes : 1);
   const absent = (kind: 'cancelled' | 'spawn-failed'): ProcessOutcome => ({
     kind,
     exitCode: null,
@@ -47,7 +50,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
         cwd: spec.cwd,
         env: spec.env,
         detached: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [spec.filterInput === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
     } catch {
       resolvePromise(absent('spawn-failed'));
@@ -55,7 +58,9 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     }
     let settled = false,
       stopRequested = false;
-    let reason: 'timeout' | 'cancelled' | null = null;
+    let reason: 'timeout' | 'cancelled' | 'oversized' | null = null;
+    const stdout: Buffer[] = [];
+    let filterBytes = 0;
     let exit: {code: number | null; signal: string | null} | null = null;
     let drain: ReturnType<typeof setTimeout> | undefined;
     let stopDeadline: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +91,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
       child.stderr?.removeAllListeners('data');
       child.stdout?.destroy();
       child.stderr?.destroy();
+      child.stdin?.destroy();
       // A failed signal must not keep local application shutdown waiting forever. An unref is
       // resource release, not process termination. The unknown state is carried in the result.
       if (!exit) child.unref();
@@ -94,6 +100,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
         exitCode: exit?.code ?? null,
         signal: exit?.signal ?? null,
         output,
+        ...(spec.filterInput !== undefined && !reason && outputClosed ? {stdout: Buffer.concat(stdout)} : {}),
         durationMs: Math.round(performance.now() - started),
         lifecycle: {
           leader: child.pid ? (exit ? 'exited' : 'unconfirmed') : 'not-started',
@@ -103,7 +110,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
         },
       });
     };
-    const stop = (why: 'timeout' | 'cancelled') => {
+    const stop = (why: NonNullable<typeof reason>) => {
       if (settled || reason) return;
       reason = why;
       requestStop();
@@ -111,14 +118,19 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     };
     const onAbort = () => stop('cancelled');
     const timeout = setTimeout(() => stop('timeout'), spec.timeoutMs);
-    child.stdout!.on('data', (chunk: Buffer) => {
+    const record = (chunk: Buffer, stream: 'stdout' | 'stderr') => {
+      if (spec.filterInput !== undefined) {
+        if (reason) return;
+        filterBytes += chunk.length;
+        if (filterBytes > spec.maxOutputBytes) stop('oversized');
+        else if (stream === 'stdout') stdout.push(chunk);
+        return;
+      }
       output.push(chunk);
-      spec.capture?.push(chunk, 'stdout');
-    });
-    child.stderr!.on('data', (chunk: Buffer) => {
-      output.push(chunk);
-      spec.capture?.push(chunk, 'stderr');
-    });
+      spec.capture?.push(chunk, stream);
+    };
+    child.stdout!.on('data', (chunk: Buffer) => record(chunk, 'stdout'));
+    child.stderr!.on('data', (chunk: Buffer) => record(chunk, 'stderr'));
     child.once('error', () => {
       if (!child.pid) finish('spawn-failed', true);
       // Errors from signalling an existing child are not spawn failure or observed exit.
@@ -136,6 +148,10 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     });
     signal?.addEventListener('abort', onAbort, {once: true});
     if (signal?.aborted) onAbort();
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      if (!signal?.aborted) child.stdin.end(spec.filterInput);
+    }
   });
 }
 

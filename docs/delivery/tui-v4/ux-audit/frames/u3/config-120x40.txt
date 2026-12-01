@@ -10,6 +10,7 @@
  ❯ Auto-compact             ON
    Verbose                  OFF
    Show turn duration       ON
+   Format edited files      ON
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
@@ -34,7 +35,6 @@
    Context / output limits  Model limits and automatic context management
    Runtime ownership        hannes
    Terminal availability    exec_command unavailable for this session
-   Permission mode          default · sandbox off
-     ↓ 24 more
+     ↓ 25 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

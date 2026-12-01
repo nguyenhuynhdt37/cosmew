@@ -6,10 +6,10 @@
  Status [Config] Usage Stats
  General       Appearance scope: global
  ⌕ Search settings…
- ❯ Auto-compact        ON
-   Verbose             OFF
-   Show turn duration  ON
-   Workspace           /fixture
-     ↓ 48 more
+ ❯ Auto-compact         ON
+   Verbose              OFF
+   Show turn duration   ON
+   Format edited files  ON
+     ↓ 49 more
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc

@@ -11,5 +11,5 @@ export interface NativeSandbox {
   readonly containsDescendants: boolean;
 
   /** Returns the argv that runs `argv` inside the sandbox with the given policy. */
-  wrap(argv: string[], sandbox: CommandSandbox, cwd: string): string[];
+  wrap(argv: string[], sandbox: CommandSandbox, cwd: string, readOnlyScratch?: boolean): string[];
 }

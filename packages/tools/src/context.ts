@@ -18,6 +18,7 @@ import type {
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
 import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
+import type {FormatterConfig} from './runtimes/formatters';
 
 /**
  * The answer to an approval prompt (ADR 0055, 0061): `session` lasts for the session; `always` is a
@@ -60,6 +61,8 @@ export interface ApprovalRequest {
   dangerous?: boolean;
   /** Commands: parsed sub-commands for project rules, null when the script is unparsed (ADR 0040). */
   commands?: string[] | null;
+  /** Direct-argv formatter request. Rules match the command, while target is a display label. */
+  formatter?: {command: string; namedAsk?: 'exec_command' | 'formatter'};
   /** Model-supplied, user-facing reason for additional permissions. */
   justification?: string;
 }
@@ -136,6 +139,7 @@ export interface ToolDispatcherOptions {
   ripgrep?: string | null;
   /** Command runtime (ADR 0022). Without one exec_command is not offered; sandbox health gates sandboxed launches. */
   commands?: CommandRuntime;
+  formatter?: FormatterConfig;
   /**
    * Configured command sandbox (ADR 0034). Read at prepare, authorization and revalidation, so a
    * change before launch invalidates the pending request. Defaults to read-only, on-request.

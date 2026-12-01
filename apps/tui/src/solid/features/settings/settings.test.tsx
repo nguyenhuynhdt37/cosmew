@@ -40,7 +40,12 @@ test('Config preferences toggle immediately through the public SDK', async () =>
   await key(view, down);
   await key(view, enter);
   expect(view.frame()).toMatch(/Show turn duration +OFF/);
-  expect(fixture.client.userPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
+  expect(fixture.client.userPreferences()).toEqual({
+    autoCompact: false,
+    autoFormat: true,
+    verbose: true,
+    showTurnDuration: false,
+  });
 });
 
 test('Theme opens the native picker and Escape returns to Config', async () => {
@@ -141,6 +146,19 @@ test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and de
   expect(view.frame()).toContain('Provider:');
 });
 
+test('Format edited files toggles the user preference inline', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
+  await key(view, '/');
+  await key(view, 'Format edited files');
+  expect(view.frame()).toMatch(/Format edited files +ON/);
+  await key(view, right);
+  expect(fixture.client.userPreferences().autoFormat).toBe(false);
+  expect(view.frame()).toMatch(/Format edited files +OFF/);
+  await key(view, left);
+  expect(fixture.client.userPreferences().autoFormat).toBe(true);
+});
+
 test('←/→ change inline setting values in both directions and do nothing on non-toggle rows', async () => {
   const fixture = dialogFixture();
   const opened: string[] = [];
@@ -161,7 +179,12 @@ test('←/→ change inline setting values in both directions and do nothing on 
   await key(view, 'Verbose');
   await key(view, right);
   expect(view.frame()).toMatch(/Verbose +ON/);
-  expect(fixture.client.userPreferences()).toEqual({autoCompact: true, verbose: true, showTurnDuration: true});
+  expect(fixture.client.userPreferences()).toEqual({
+    autoCompact: true,
+    autoFormat: true,
+    verbose: true,
+    showTurnDuration: true,
+  });
   await key(view, esc);
   // Enumeration cycling in both directions (Mode: chat -> plan -> review -> plan -> chat).
   await key(view, '/');
@@ -554,7 +577,12 @@ test('Config preferences switch the live transcript and persist when the Solid s
     expect(view.frame()).toContain('DETAIL_SENTINEL');
     expect(view.frame()).not.toContain('· done ');
     expect(view.frame()).toContain('manual mode');
-    expect(fixture.client.userPreferences()).toEqual({autoCompact: false, verbose: true, showTurnDuration: false});
+    expect(fixture.client.userPreferences()).toEqual({
+      autoCompact: false,
+      autoFormat: true,
+      verbose: true,
+      showTurnDuration: false,
+    });
   } finally {
     await view.close();
   }

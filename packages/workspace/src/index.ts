@@ -27,7 +27,14 @@ export {
   matchRuleGlob,
   extractAtImports,
 } from './project-context';
-export {SecureFiles, WriteBoundaryError, writePath, contentHash, type FileSnapshot} from './secure-files';
+export {
+  MAX_PATCH_FILE_BYTES,
+  SecureFiles,
+  WriteBoundaryError,
+  writePath,
+  contentHash,
+  type FileSnapshot,
+} from './secure-files';
 export {scanExecutionMasks, type ExecutionMasks, type MaskDecision} from './execution-masks';
 export {SkillCatalog, renderSkillCatalog, skillInvocations} from './skills';
 export {

@@ -92,6 +92,8 @@ export function writePath(path: string): string {
 }
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | closeOnExec;
 /** Descriptor-relative traversal. Every ancestor and final component is opened without symlinks. */
+export const MAX_PATCH_FILE_BYTES = 1024 * 1024;
+
 export class SecureFiles {
   static available(): boolean {
     return native !== null;
@@ -233,8 +235,8 @@ export class SecureFiles {
         if (!st.isFile() || st.nlink !== 1) fail();
         if (exactName && basename(realpathSync.native(join(base, path))).normalize('NFC') !== basename(path))
           return empty;
-        if (st.size > 1024 * 1024) fail('FILE_TOO_LARGE');
-        const buffer = Buffer.alloc(Math.min(st.size + 1, 1024 * 1024 + 1));
+        if (st.size > MAX_PATCH_FILE_BYTES) fail('FILE_TOO_LARGE');
+        const buffer = Buffer.alloc(Math.min(st.size + 1, MAX_PATCH_FILE_BYTES + 1));
         let length = 0;
         while (length < buffer.length) {
           const n = readSync(fd, buffer, length, buffer.length - length, null);
@@ -245,7 +247,7 @@ export class SecureFiles {
         if (after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs)
           fail('STALE_CONTENT');
         const bytes = buffer.subarray(0, length);
-        if (bytes.length > 1024 * 1024 || bytes.includes(0)) fail('UNSUPPORTED_FILE');
+        if (bytes.length > MAX_PATCH_FILE_BYTES || bytes.includes(0)) fail('UNSUPPORTED_FILE');
         let content = '';
         try {
           content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
