@@ -89,6 +89,8 @@ export interface CheckpointRestore {
 }
 
 export interface ToolDispatcherOptions {
+  /** Produces redacted host receipts for the optional lesson learner. */
+  lessonsEnabled?: () => boolean;
   /** Only safe, bounded host projections. Never supplies a raw settings document. */
   settingsView?: (section: SettingsViewSection) => object;
   /** Owning conversation captured at command launch, including subagents. */
@@ -274,6 +276,8 @@ export function commandGrantTarget(
 }
 
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
+  /** Internal paths from a prepared handler that stopped before producing a plan. */
+  lessonPaths?: string[];
   /** Private to the dispatcher. The raw streams cannot pass the public ToolResult schema. */
   commandCapture?: NonNullable<import('@cosmew/contracts').CommandOutcome['capturedOutput']> & {incomplete: boolean};
 };

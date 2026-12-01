@@ -169,6 +169,10 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
         if (e.stepId !== requestId || requestFinished) throw corrupt();
         requestFinished = true;
         break;
+      case 'lesson.completion':
+      case 'lesson.correction':
+        if (!requestId || !requestFinished || !completed.has(requestId)) throw corrupt();
+        break;
       case 'tool.call':
         if (calls.has(e.call.id)) throw corrupt();
         calls.set(e.call.id, e.call.name);
@@ -243,6 +247,9 @@ export function reconstructTurn(
       }
       case 'model.completed':
         segments.commit();
+        break;
+      case 'lesson.correction':
+        segments.discardText();
         break;
       case 'model.requested':
         segments.close({superseded: true});
@@ -321,6 +328,12 @@ class ResponseSegments {
   commit(): void {
     this.flushText();
     this.committed = true;
+  }
+
+  discardText(): void {
+    this.text = '';
+    this.provisionalText = '';
+    this.segment = this.segment.filter(message => message.role !== 'assistant' || message.toolCalls);
   }
 
   /**

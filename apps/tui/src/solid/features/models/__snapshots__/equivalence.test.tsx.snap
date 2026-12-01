@@ -87,6 +87,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Shell                   Runtime-sel…
    Notifications           Unavailable
    Language                English int…
+   Learn from mistakes     ON
    Terminal shortcuts      Defaults pl…
    Editor mode             normal
    Provider                Sample API
@@ -107,8 +108,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Runtime ownership       hannes
    Terminal availability   exec_comman…
    Permission mode         default · s…
-   Workspace rules         Inspect eff…
-     ↓ 23 more
+     ↓ 24 more
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc"
 `;
@@ -255,6 +255,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Shell                    Runtime-selected shell
    Notifications            Unavailable
    Language                 English interface
+   Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
    Editor mode              normal
    Provider                 Sample API
@@ -274,8 +275,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Context / output limits  Model limits and automatic context management
    Runtime ownership        hannes
    Terminal availability    exec_command unavailable for this session
-   Permission mode          default · sandbox off
-     ↓ 24 more
+     ↓ 25 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;
@@ -417,6 +417,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Shell                    Runtime-selected shell
    Notifications            Unavailable
    Language                 English interface
+   Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode              normal
    Provider                 Sample API
@@ -436,8 +437,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Context / output limits  Model limits and automatic context management
    Runtime ownership        hannes
    Terminal availability    exec_command unavailable for this session
-   Permission mode          default · sandbox off
-     ↓ 24 more
+     ↓ 25 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;

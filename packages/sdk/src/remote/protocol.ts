@@ -12,6 +12,7 @@ import {
   type McpPromptView,
   type McpServersSnapshot,
   type MemoryInfo,
+  type Lesson,
   type Message,
   type ModelInfo,
   type PendingQuestion,
@@ -432,6 +433,7 @@ export interface RemoteStateSnapshot {
   plugins: PluginSnapshot;
   skills: SkillsReport;
   memories: MemoryInfo[];
+  lessons: Lesson[];
   memoryDirectory: string | null;
   projectContext: ProjectContextReport | null;
   mcpStatus: McpStatusReport;

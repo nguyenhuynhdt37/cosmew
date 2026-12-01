@@ -6,10 +6,10 @@
 
 
 
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
-  ❯ Open memory folder
-    parser-layout
+  ❯ parser-layout
+    Open memory folder
+    Lessons
+    project · used 2 times · Parser o…
   ↑/↓ move · Enter select · Esc close

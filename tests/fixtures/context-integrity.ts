@@ -1,14 +1,20 @@
 /** Shared by the R05 contract tests and the B0/B1 benchmark. No network or child processes. */
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {accountSchema, FutrynError, providerSchema, type CommandRuntime, type ToolResult} from '@cosmew/contracts';
 import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
 import {ProviderAdapter, ProviderTransport} from '@cosmew/models';
-import {openPrivateDatabase, SqliteConversations, SqliteToolOutputArchive} from '@cosmew/persistence';
+import {
+  FileLessons,
+  FileMemories,
+  openPrivateDatabase,
+  SqliteConversations,
+  SqliteToolOutputArchive,
+} from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {ProjectContextLoader, WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
 
 interface WireMessage {
@@ -18,14 +24,15 @@ interface WireMessage {
   tool_calls?: {function: {arguments: string}}[];
 }
 
-interface WireRequest {
+export interface WireRequest {
   messages: WireMessage[];
   tools?: unknown[];
 }
 
-type Reply = {text: string} | {id: string; name: string; input: Record<string, string>; reportedInput?: number};
+type WireReply = {text: string} | {id: string; name: string; input: Record<string, string>; reportedInput?: number};
+type Reply = WireReply | {respond(request: WireRequest): string};
 
-function chatReply(reply: Reply) {
+export function chatReply(reply: WireReply) {
   const tool = 'id' in reply;
   const delta = tool
     ? {
@@ -80,7 +87,14 @@ const TRUNCATED_USER = '[user message truncated by compaction]';
 export function makeHarness(
   root: string,
   options: {
-    tools?: 'read' | 'exec_command';
+    tools?: string | string[];
+    learn?: boolean;
+    complianceStreak?: number;
+    memory?: string;
+    rules?: string;
+    deny?: (target: string) => boolean;
+    beforeReply?: (id: string) => void;
+    afterModelFinished?: (steer: Conversation['steer']) => void;
     summary?: string;
     failSummary?: boolean;
     commandOutput?: string;
@@ -89,8 +103,51 @@ export function makeHarness(
 ) {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
+  const lessonsRoot = join(realpathSync(root), 'user-state');
+  let lessons = new FileLessons(lessonsRoot, workspace, options.complianceStreak);
+  const enabled = () => options.learn && process.env.COSMEW_MEMORY !== '0';
+  const memories = options.memory === undefined ? undefined : new FileMemories(lessonsRoot, workspace, text => text);
+  if (memories) {
+    memories.prepareDirectory();
+    writeFileSync(join(memories.directory, 'MEMORY.md'), options.memory!);
+  }
+  const tree = new WorkspaceRoot(workspace);
+  const toolNames = [options.tools].flat();
+  const projectContext = options.rules
+    ? new ProjectContextLoader(tree, {
+        async read(path, maxBytes) {
+          try {
+            const file = tree.resolve(path);
+            const data = readFileSync(file.absolute);
+            return {
+              status: 'ok',
+              content: data.subarray(0, maxBytes).toString(),
+              canonicalPath: file.absolute,
+              fileBytes: data.length,
+              truncated: data.length > maxBytes,
+            };
+          } catch {
+            return {status: 'missing', code: 'NOT_FOUND'};
+          }
+        },
+      })
+    : undefined;
+  let exitCode = 1;
   let db = openPrivateDatabase(join(root, 'state'));
-  let store = new SqliteConversations(db);
+  const makeStore = () => {
+    const journal = new SqliteConversations(db);
+    if (options.afterModelFinished) {
+      const record = journal.recordExecution.bind(journal);
+      journal.recordExecution = (id, turnId, event) => {
+        const seq = record(id, turnId, event);
+        if (event.type === 'model.finished' && event.outcome === 'completed')
+          options.afterModelFinished!(conversation.steer.bind(conversation));
+        return seq;
+      };
+    }
+    return journal;
+  };
+  let store = makeStore();
   let contextWindowTokens = 8_000;
   let compactions = 0;
   let summaries = 0;
@@ -126,7 +183,8 @@ export function makeHarness(
     requests.push(body);
     const reply = pending.shift();
     requireFixture(reply, 'unexpected main model request');
-    return chatReply(reply);
+    if ('id' in reply) options.beforeReply?.(reply.id);
+    return chatReply('respond' in reply ? {text: reply.respond(body)} : reply);
   }) as typeof fetch;
   const selection = {accountId: account.id, modelId: 'context-fixture'};
   const model = new ProviderAdapter(
@@ -149,7 +207,7 @@ export function makeHarness(
       requireFixture(request.command === COMMAND, 'unexpected command');
       return {
         kind: 'exited',
-        exitCode: 1,
+        exitCode,
         signal: null,
         output: options.commandOutput ?? FAILURE_DETAIL,
         omittedBytes: 0,
@@ -161,9 +219,10 @@ export function makeHarness(
   let archive = options.archive ? new SqliteToolOutputArchive(db) : undefined;
   const dispatcher = options.tools
     ? new ToolDispatcher({
-        workspace: new WorkspaceRoot(workspace),
+        workspace: tree,
+        lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
-        approve: async () => 'once',
+        approve: async request => (options.deny?.(request.target) ? 'deny' : 'once'),
         redact: text => text,
         ...(options.archive
           ? {
@@ -176,22 +235,58 @@ export function makeHarness(
               },
             }
           : {}),
-        commands: options.tools === 'exec_command' ? commands : undefined,
-        sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false}),
+        commands: toolNames.includes('exec_command') ? commands : undefined,
+        sandbox: () => ({
+          ...DEFAULT_SANDBOX_CONFIG,
+          enabled: false,
+          ...(toolNames.includes('write') || toolNames.includes('edit') ? {readOnly: false} : {}),
+        }),
       })
     : undefined;
   const toolPort = dispatcher && {
-    descriptors: () => dispatcher.descriptors().filter(tool => tool.name === options.tools),
+    descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
   };
   const make = (id?: string) =>
-    new Conversation(selection, model, store, id ? {id, messages: []} : undefined, toolPort, undefined, undefined, {
-      contextLimit: () => contextWindowTokens,
-      autoCompact: () => false,
-    });
+    new Conversation(
+      selection,
+      model,
+      store,
+      id ? {id, messages: []} : undefined,
+      toolPort,
+      undefined,
+      projectContext,
+      {
+        contextLimit: () => contextWindowTokens,
+        autoCompact: () => false,
+        ...(options.learn ? {lessons: () => (enabled() ? lessons : undefined)} : {}),
+        memories,
+      },
+    );
   let conversation: Conversation = make();
   return {
     workspace,
+    get id() {
+      return conversation.id;
+    },
+    set exitCode(code: number) {
+      exitCode = code;
+    },
+    newSession() {
+      conversation = make();
+    },
+    restart() {
+      const id = conversation.id;
+      db.close();
+      db = openPrivateDatabase(join(root, 'state'));
+      store = makeStore();
+      lessons = new FileLessons(lessonsRoot, workspace, options.complianceStreak);
+      conversation = make(id);
+    },
+    lessons: () => (enabled() ? lessons.list() : []),
+    get lessonsStore() {
+      return lessons;
+    },
     get compactions() {
       return compactions;
     },
@@ -205,8 +300,9 @@ export function makeHarness(
       pending = [...replies];
       const start = requests.length;
       const tools: ToolResult[] = [];
+      let events: import('@cosmew/contracts').ModelEvent[] = [];
       try {
-        const events = await Array.fromAsync(conversation.send(text));
+        events = await Array.fromAsync(conversation.send(text));
         requireFixture(
           events.some(event => event.type === 'completed'),
           'turn never completed',
@@ -215,12 +311,12 @@ export function makeHarness(
       } catch (error) {
         if (allowContextLimit && error instanceof FutrynError && error.code === 'CONTEXT_LIMIT') {
           requireFixture(requests.length === start, 'overflow refusal followed a main model request');
-          return {requests: [], tools};
+          return {requests: [], tools, events};
         }
         throw error;
       }
       requireFixture(pending.length === 0 && requests.length - start === replies.length, 'unused scripted replies');
-      return {requests: requests.slice(start), tools};
+      return {requests: requests.slice(start), tools, events};
     },
     async compact(expected: 'model' | 'excerpt', allowContextLimit = false) {
       const start = summaries;
@@ -249,7 +345,7 @@ export function makeHarness(
       }
       db.close();
       db = openPrivateDatabase(join(root, 'state'));
-      store = new SqliteConversations(db);
+      store = makeStore();
       if (archive) archive = new SqliteToolOutputArchive(db);
       requireFixture(
         store.recover(id).compaction?.sourceHash === checkpoint.sourceHash,

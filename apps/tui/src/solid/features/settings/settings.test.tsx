@@ -45,6 +45,7 @@ test('Config preferences toggle immediately through the public SDK', async () =>
     autoFormat: true,
     verbose: true,
     showTurnDuration: false,
+    learnFromMistakes: true,
   });
 });
 
@@ -159,6 +160,17 @@ test('Format edited files toggles the user preference inline', async () => {
   expect(fixture.client.userPreferences().autoFormat).toBe(true);
 });
 
+test('Learn from mistakes toggles the user preference inline', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
+  await key(view, '/');
+  await key(view, 'Learn from mistakes');
+  expect(view.frame()).toMatch(/Learn from mistakes +ON/);
+  await key(view, right);
+  expect(fixture.client.userPreferences().learnFromMistakes).toBe(false);
+  expect(view.frame()).toMatch(/Learn from mistakes +OFF/);
+});
+
 test('←/→ change inline setting values in both directions and do nothing on non-toggle rows', async () => {
   const fixture = dialogFixture();
   const opened: string[] = [];
@@ -184,6 +196,7 @@ test('←/→ change inline setting values in both directions and do nothing on 
     autoFormat: true,
     verbose: true,
     showTurnDuration: true,
+    learnFromMistakes: true,
   });
   await key(view, esc);
   // Enumeration cycling in both directions (Mode: chat -> plan -> review -> plan -> chat).
@@ -582,6 +595,7 @@ test('Config preferences switch the live transcript and persist when the Solid s
       autoFormat: true,
       verbose: true,
       showTurnDuration: false,
+      learnFromMistakes: true,
     });
   } finally {
     await view.close();

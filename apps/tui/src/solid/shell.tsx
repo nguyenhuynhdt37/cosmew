@@ -601,6 +601,7 @@ export function SolidShell(props: SolidShellProps) {
       });
     },
     onShellResult: result => {
+      const {learnedLesson, ...toolResult} = result;
       const call = shellCall() ?? {
         id: result.callId,
         name: 'exec_command',
@@ -610,7 +611,8 @@ export function SolidShell(props: SolidShellProps) {
         transcript.begin(composer.content);
         transcript.applyEvent({type: 'toolCallComplete', call});
       }
-      transcript.applyEvent({type: 'toolResult', result: {...result, callId: call.id}});
+      transcript.applyEvent({type: 'toolResult', result: {...toolResult, callId: call.id}});
+      if (learnedLesson) notices.addNotice(learnedLesson.message);
       transcript.finish();
       if (result.sessionId)
         notices.addNotice(

@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.83' as const;
+export const CONTRACT_VERSION = '1.84' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -435,7 +435,7 @@ export interface ContextCompaction {
 }
 export type ModelEvent =
   | {type: 'started'; requestId: string}
-  | {type: 'textDelta'; text: string}
+  | {type: 'textDelta'; text: string; source?: 'lesson-verification'}
   | {type: 'reasoningDelta'; text: string}
   /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
   | {type: 'providerReplay'; replay: ProviderReplay}
@@ -452,14 +452,15 @@ export type ModelEvent =
    */
   | {type: 'completed'; finishReason: string; usage: Usage; endTurn?: boolean}
   /** Streamed text/reasoning of the current response is void: it is being retried or was preempted by steering. */
-  | {type: 'responseDiscarded'; reason: 'retry' | 'preempted'; attempt?: number; maxRetries?: number}
+  | {type: 'responseDiscarded'; reason: 'retry' | 'preempted' | 'lesson'; attempt?: number; maxRetries?: number}
   /** Accepted steering the turn could not deliver (budget, context or interruption); it opens the next turn. */
   | {type: 'inputDeferred'; steerIds: string[]; reason: string}
   /** Older history was replaced by a handoff summary (or, as a fallback, an excerpt checkpoint). ADR 0054. */
   | ({type: 'context.compacted'} & ContextCompaction)
   /** Subagent lifecycle and progress events (Wave 2 S5). */
   | import('./subagents').SubagentEvent
-  | import('./hooks').HookRanEvent;
+  | import('./hooks').HookRanEvent
+  | import('./lessons').LessonLearnedEvent;
 /** A provider API adapter: Cosmew sends the request and reads the response; it owns the loop and tools. */
 export interface ModelPort {
   stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent>;

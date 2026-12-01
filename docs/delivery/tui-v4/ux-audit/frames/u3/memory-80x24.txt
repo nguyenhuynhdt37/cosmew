@@ -15,10 +15,10 @@
 
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
-  ❯ Open memory folder
-    parser-layout       project · used 2 times · Parser ownership and test lo…
+  ❯ parser-layout       project · used 2 times · Parser ownership and test lo…
+    Open memory folder
+    Lessons             0 learned in this workspace
 
   ↑/↓ to navigate · Enter to select · Esc to close

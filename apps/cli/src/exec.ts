@@ -377,7 +377,12 @@ export async function runExec(
             roundHadTools = true;
             sawToolActivity = true;
           }
-          if (event.type === 'textDelta') text += event.text;
+          if (event.type === 'textDelta') {
+            if (compiledSchema && event.source === 'lesson-verification') {
+              process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
+            } else text += event.text;
+          }
+          if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
           if (event.type === 'context.compacted' && !options.json)
             process.stderr.write(
               `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,

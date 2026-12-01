@@ -104,6 +104,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     plugins: client.plugins(),
     skills: client.skills(),
     memories: safeCall(() => client.memories(), []),
+    lessons: safeCall(() => client.lessons(), []),
     memoryDirectory: safeCall(() => client.memoryDirectory(), null),
     projectContext: client.projectContext(),
     mcpStatus: client.mcpStatus(),
@@ -156,7 +157,10 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
   return {
     flush,
     push(event: ModelEvent) {
-      if (event.type !== 'textDelta' && event.type !== 'reasoningDelta') {
+      if (
+        (event.type !== 'textDelta' && event.type !== 'reasoningDelta') ||
+        (event.type === 'textDelta' && event.source === 'lesson-verification')
+      ) {
         flush();
         send(event);
         return;

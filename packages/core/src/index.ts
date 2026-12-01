@@ -19,6 +19,7 @@ export {
 } from './context/model-compaction';
 
 export {summarizeCheckpointSpan} from './context/rewind-summary';
+export {learnFromUndo, learnFromUserShell} from './context/lesson-mistakes';
 export {
   AUTO_MEMORY_PROMPT,
   extractAutoMemories,

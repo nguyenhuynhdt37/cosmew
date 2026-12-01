@@ -210,7 +210,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     revision();
     return tab() === 'Status' ? statusFields(client) : tab() === 'Stats' ? statsFields(reportClient) : [];
   });
-  const clearPreferenceOverride = (action: 'autoCompact' | 'autoFormat' | 'verbose' | 'showTurnDuration') => {
+  const clearPreferenceOverride = (action: keyof import('@cosmew/sdk').UserPreferences) => {
     setOverrides(prev => {
       if (!prev.userPreferences || !(action in prev.userPreferences)) return prev;
       const nextPrefs = {...prev.userPreferences};
@@ -221,8 +221,14 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const applyInline = (row: ReturnType<typeof rows>[number], delta: 1 | -1): boolean => {
     const action = row.action;
     if (!action) return false;
-    if (action === 'autoCompact' || action === 'autoFormat' || action === 'verbose' || action === 'showTurnDuration') {
-      const current = overrides().userPreferences?.[action] ?? client.userPreferences()[action];
+    if (
+      action === 'autoCompact' ||
+      action === 'autoFormat' ||
+      action === 'verbose' ||
+      action === 'showTurnDuration' ||
+      action === 'learnFromMistakes'
+    ) {
+      const current = overrides().userPreferences?.[action] ?? client.userPreferences()[action] ?? true;
       const next = !current;
       const key = `pref:${action}`;
       const token = nextToken(key);

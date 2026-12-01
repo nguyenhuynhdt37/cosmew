@@ -46,6 +46,12 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     outputTokens: z.number().int().nonnegative().nullable(),
   }),
   z.object({type: z.literal('assistant.text'), text: z.string()}),
+  z.object({
+    type: z.literal('lesson.completion'),
+    verificationRequested: z.boolean(),
+    steered: z.literal(true).optional(),
+  }),
+  z.object({type: z.literal('lesson.correction')}),
   z.object({type: z.literal('requirement.superseded'), id: z.string(), byId: z.string()}),
   z.object({type: z.literal('tool.call'), call: toolCallSchema}),
   z.object({

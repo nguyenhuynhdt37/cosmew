@@ -43,6 +43,7 @@ test('user preferences toggle from Config and switch the live transcript view', 
       autoFormat: true,
       verbose: true,
       showTurnDuration: false,
+      learnFromMistakes: true,
     });
   } finally {
     await view.close();

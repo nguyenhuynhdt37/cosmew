@@ -194,13 +194,11 @@ test('/memory Modal lists, reads and deletes through SDK dispatcher', async () =
 
   expect(tui.frame()).toContain('prior-choice');
   expect(tui.frame()).toContain('feedback');
-  await tui.handleKey('Down');
   await tui.handleKey('Enter'); // select prior-choice
   await tui.handleKey('Enter'); // Read memory
   expect(tui.frame()).toContain('S4_DETAIL_MARKER');
   await tui.handleKey('Escape');
   await tui.executeSlashCommand('/memory');
-  await tui.handleKey('Down');
   await tui.handleKey('Enter'); // select prior-choice
   await tui.handleKey('Down');
   await tui.handleKey('Enter'); // Delete memory
@@ -232,7 +230,7 @@ test('cosmew exec uses the same memory context and current contract', async () =
   const body = h.requests.filter(r => r.stream).at(-1);
   expect(userText(body)).toContain('S4_MARKER');
   expect(hostText(body)).not.toContain('S4_MARKER');
-  expect(stdout).toContain('"contractVersion":"1.83"');
+  expect(stdout).toContain('"contractVersion":"1.84"');
 });
 
 test('model memory read tracks usage; final citation renders compactly after transcript replay', async () => {
@@ -278,7 +276,6 @@ test('user max_unused_days marks stale memories with a deletion suggestion and e
   const frame = tui.computeFrameSnapshot().plainText;
   expect(frame).toContain('unused recently');
   // The usage count is on the entry's detail line (the list row is truncated at the terminal width).
-  await tui.handleKey('Down');
   await tui.handleKey('Enter');
   expect(tui.computeFrameSnapshot().plainText).toContain('used 1 time');
   expect(h.requests).toHaveLength(0); // Discovery GETs are not generation requests.

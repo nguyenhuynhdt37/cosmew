@@ -126,10 +126,11 @@ export function useFeatureDialogs(options: {
           <UndoDialog
             width={options.width()}
             onCancel={() => (options.closePanel ? options.closePanel() : overlay.close())}
-            onUndone={draft => {
+            onUndone={(draft, notice) => {
               overlay.close();
               options.changed();
               options.restoreDraft(draft);
+              if (notice) options.notice(notice);
             }}
           />
         ));

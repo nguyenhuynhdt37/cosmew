@@ -1,6 +1,16 @@
 # Agent events và commands
 
-Current shared contract **1.83** adds host continuation metadata. The local execution journal records
+Current shared contract **1.84** adds user-scoped learned lessons. SDK calls `lessons()`,
+`disableLesson(id)`, `deleteLesson(id)` and `resetLesson(id)` expose host-owned lesson state.
+`lesson.learned {id, kind, level, message}` reports transitions to `reminder` or `check`. The stream
+can discard a premature response with `responseDiscarded {reason: 'lesson'}` and append a host
+verification line as `textDelta {source: 'lesson-verification', text}`. Successful explicit undo and
+user shell calls can return an optional `learnedLesson` event alongside their outcome.
+The private journal records `lesson.completion` and `lesson.correction`. Optional
+`ToolResult.lessonEvidence` contains bounded typed dispatcher receipts. Model-facing tool content
+keeps its existing shape. [ADR 0146](../adr/0146-lessons-from-mistakes.md)
+
+Previous shared contract **1.83** adds host continuation metadata. The local execution journal records
 `requirement.superseded {id, byId}` after an explicit host action. `model.requested.integrity` optionally records
 `{required, present, restored, missing}`. A local `context.integrity {counts}` records the same counters when
 a request is refused for integrity. The counters contain no message, command, output, reference or fingerprint.
@@ -245,6 +255,12 @@ Không có ký ức thì không thêm context; `cosmew exec` dùng cùng cơ ch�
 `[memories] enabled = false` ở host config user tắt loading/tool; không đọc config repo.
 Port context optional của core phải được bỏ khi S5 tạo subagent. Không thêm event hay migration SQLite;
 headless envelopes/consumers dùng 1.29.
+
+### Learned lessons (contract 1.84)
+
+`Lesson {id, kind, scope, checkCommand?, level, stats, evidenceRefs, createdAt, updatedAt}`. Phạm vi là
+glob thư mục hoặc định danh đã băm cùng tên tool. `/memory` → Lessons xem và quản lý dữ liệu người dùng.
+`learnFromMistakes` mặc định bật. `COSMEW_MEMORY=0` tắt cả lesson. [ADR 0146](../adr/0146-lessons-from-mistakes.md)
 
 ### Memories bổ sung (contract 1.30)
 

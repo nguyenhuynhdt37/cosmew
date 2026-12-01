@@ -13,6 +13,7 @@ export * from './recovery';
 export * from './skills';
 
 export * from './memories';
+export * from './lessons';
 export * from './subagents';
 
 export * from './output-archive';

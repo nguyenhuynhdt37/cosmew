@@ -7,7 +7,7 @@ import {KeyHint, Panel, TextLine, safeText} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogTask} from '../../ui/picker-dialog';
 
-export function UndoDialog(props: {width: number; onCancel(): void; onUndone(draft: string): void}) {
+export function UndoDialog(props: {width: number; onCancel(): void; onUndone(draft: string, notice?: string): void}) {
   const client = useClient();
   const task = useDialogTask();
   const [preview, setPreview] = createSignal<UndoPreview | null>();
@@ -49,7 +49,7 @@ export function UndoDialog(props: {width: number; onCancel(): void; onUndone(dra
             signal,
           );
           if (signal.aborted) return;
-          if (result.restored) props.onUndone(result.draft ?? '');
+          if (result.restored) props.onUndone(result.draft ?? '', result.learnedLesson?.message);
           else {
             if (['FILES_UNAVAILABLE', 'CHECKPOINT_CONFLICT', 'DENIED', 'MODE_RESTRICTED'].includes(result.code ?? '')) {
               const latest = await client.previewUndo();

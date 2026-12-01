@@ -239,6 +239,7 @@ export class FileCustomThemeStore {
 }
 
 export {FileMemories} from './memories';
+export {FileLessons} from './lessons';
 
 export {SqliteToolOutputArchive} from './output-archive';
 

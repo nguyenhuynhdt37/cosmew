@@ -122,6 +122,12 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     return {...preferences, ...this.unsavedPreferences};
   }
 
+  readLessonComplianceStreak(): number | undefined {
+    this.load();
+    const value = this.raw.lessonComplianceStreak;
+    return !this.blocked && this.corrupt === undefined && typeof value === 'number' ? value : undefined;
+  }
+
   writePreferences(patch: Partial<UserPreferences>): void {
     this.load();
     const changes = {...this.unsavedPreferences};

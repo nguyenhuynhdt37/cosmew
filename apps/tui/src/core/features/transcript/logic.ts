@@ -680,6 +680,9 @@ export function reduceTranscript(state: TranscriptState, action: TranscriptActio
   if (action.type === 'event') {
     const event = action.event;
     switch (event.type) {
+      case 'lesson.learned':
+        notice(event.message);
+        break;
       case 'hook.ran':
         item.parts!.push({kind: 'hook', event});
         break;
@@ -735,9 +738,10 @@ export function reduceTranscript(state: TranscriptState, action: TranscriptActio
         item.parts.push(...actual);
         item.content = mark.content;
         item.reasoning = mark.reasoning;
-        notice(
-          `Response ${event.reason}${event.attempt ? ` · retry ${event.attempt}/${event.maxRetries ?? '?'}` : ''}`,
-        );
+        if (event.reason !== 'lesson')
+          notice(
+            `Response ${event.reason}${event.attempt ? ` · retry ${event.attempt}/${event.maxRetries ?? '?'}` : ''}`,
+          );
         break;
       }
       case 'steered':

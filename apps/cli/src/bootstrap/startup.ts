@@ -29,6 +29,7 @@ import {
   type ProjectContextPort,
   type SkillsPort,
   type MemoriesPort,
+  type LessonsPort,
   type SkillsReport,
   type ProjectContextReport,
   type Selection,
@@ -51,6 +52,8 @@ import {
   SessionScheduler,
   estimateInitialContext,
   extractAutoMemories,
+  learnFromUndo,
+  learnFromUserShell,
   requestInstructions,
   summarizeCheckpointSpan,
 } from '@cosmew/core';
@@ -121,6 +124,7 @@ import {
 import {
   FileCustomThemeStore,
   FileMemories,
+  FileLessons,
   MigrationOutbox,
   removeRuntimeProfiles,
   SqliteConversations,
@@ -228,6 +232,7 @@ interface ConversationWiring {
   projectContext?: ProjectContextPort;
   skills?: SkillsPort;
   memories?: Pick<MemoriesPort, 'context'>;
+  lessons?: () => LessonsPort | undefined;
   /** Lower-trust context messages (custom agent catalog / definition), never ModelRequest.instructions. */
   contextNotes?: () => string[];
   budget?: () => TurnBudget | undefined;
@@ -592,6 +597,7 @@ export function startup(
       {
         skills: wiring.skills,
         memories: wiring.memories,
+        lessons: wiring.lessons,
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),
@@ -999,10 +1005,24 @@ export function startup(
     });
 
     const resolvedUserHome = () => process.env.HOME || homedir();
+    const memoryStateRoot = () => resolveUserStateRoot(services.memoriesHome ?? resolvedUserHome());
+    let lessonStore: FileLessons | undefined;
+    const lessons = () =>
+      (lessonStore ??= new FileLessons(
+        memoryStateRoot(),
+        canonicalWorkspace,
+        appearanceStore.readLessonComplianceStreak(),
+      ));
+    const lessonsEnabled = () =>
+      toolsEnabled() &&
+      memoriesEnabled &&
+      client?.mode() === 'chat' &&
+      client.permissionMode() !== 'plan' &&
+      appearanceStore.readPreferences().learnFromMistakes !== false;
     let memoryStore: FileMemories | undefined;
     const memories = () =>
       (memoryStore ??= new FileMemories(
-        resolveUserStateRoot(services.memoriesHome ?? resolvedUserHome()),
+        memoryStateRoot(),
         workspaceTree().root,
         text => terminalText(redactor.text(text)),
         {maxUnusedDays: hostLoaded.memoryMaxUnusedDays},
@@ -1564,6 +1584,7 @@ export function startup(
     const tools = () =>
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
+        lessonsEnabled,
         outputArchive: {
           store: outputArchive,
           scope: () => ({
@@ -1911,6 +1932,7 @@ export function startup(
       historyWorkspace: canonicalWorkspace,
       tools: toolPort,
       skills: skillPort,
+      lessons: memoriesEnabled ? () => (lessonsEnabled() ? lessons() : undefined) : undefined,
       memories: memoriesEnabled
         ? {
             context: () => {
@@ -2012,6 +2034,14 @@ export function startup(
       restore: restoreFiles,
       assertIdle: assertHistoryIdle,
       validateSelection: requireSessionSelection,
+      onUndo: (session, userRevision, checkpoint) => {
+        try {
+          if (lessonsEnabled() && session.recovery)
+            return learnFromUndo(lessons(), session.id, session.recovery, userRevision, checkpoint);
+        } catch {
+          // Lesson storage is best effort, including after an already-published undo.
+        }
+      },
     });
 
     client = new FutrynClient({
@@ -2038,6 +2068,11 @@ export function startup(
       },
       // Workspace and tools
       memories: () => (toolsEnabled() && memoriesEnabled && (discoveryReady || memoryStore) ? memories().list() : []),
+      lessons: () => (toolsEnabled() && memoriesEnabled ? lessons().list() : []),
+      lessonAction: (id, action) => {
+        if (!toolsEnabled() || !memoriesEnabled) throw new FutrynError('UNSUPPORTED');
+        lessons().action(id, action);
+      },
       memoryDirectory: () =>
         toolsEnabled() && memoriesEnabled && (discoveryReady || memoryStore)
           ? terminalText(redactor.text(memories().directory))
@@ -2330,8 +2365,9 @@ export function startup(
         const stored = conversations.get(context.sessionId);
         if (!stored) throw new FutrynError('NOT_FOUND');
         try {
-          return await runUserShellCommand({
-            store: new SqliteConversations(db, value => redactor.text(value), canonicalWorkspace),
+          const store = new SqliteConversations(db, value => redactor.text(value), canonicalWorkspace);
+          const result = await runUserShellCommand({
+            store,
             sessionId: stored.id,
             selection: stored.selection,
             callId: context.callId,
@@ -2340,6 +2376,15 @@ export function startup(
             onOutput,
             invoke: (call, commandSignal, output) => toolPort.invoke(call, commandSignal, output),
           });
+          try {
+            if (lessonsEnabled()) {
+              const learnedLesson = learnFromUserShell(lessons(), stored.id, store.recover(stored.id));
+              if (learnedLesson) return {...result, learnedLesson};
+            }
+          } catch {
+            // The shell result is independently committed and remains authoritative.
+          }
+          return result;
         } finally {
           // The next model turn must reopen journal-backed history, including this user shell result.
           activeConversations.delete(stored.id);

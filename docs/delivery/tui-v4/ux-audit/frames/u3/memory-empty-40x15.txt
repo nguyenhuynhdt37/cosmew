@@ -1,4 +1,3 @@
-❯ /resume
   ⎿  Resume cancelled
 
 ❯ /agents
@@ -12,4 +11,5 @@
   No saved memories yet.
   Ask Cosmew to remember a detail.
   ❯ Open memory folder
+    Lessons
   ↑/↓ move · Enter select · Esc close

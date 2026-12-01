@@ -65,6 +65,7 @@ export type ConfigurationAction =
   | 'showTurnDuration'
   | 'autoCompact'
   | 'autoFormat'
+  | 'learnFromMistakes'
   | 'budget-steps'
   | 'budget-calls'
   | 'budget-tokens'
@@ -102,6 +103,7 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
   if (
     action === 'autoCompact' ||
     action === 'autoFormat' ||
+    action === 'learnFromMistakes' ||
     action === 'verbose' ||
     action === 'showTurnDuration' ||
     action === 'editor-mode' ||
@@ -259,7 +261,7 @@ export function configurationRows(
       ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
     }));
   if (section === 'General') {
-    const {autoCompact, autoFormat, verbose, showTurnDuration} = {
+    const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes} = {
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
@@ -281,6 +283,12 @@ export function configurationRows(
       },
       {label: 'Notifications', value: 'Unavailable', disabled: 'Desktop notifications are not implemented.'},
       {label: 'Language', value: 'English interface', disabled: 'Interface language selection is not implemented.'},
+      {
+        label: 'Learn from mistakes',
+        value: learnFromMistakes === false ? 'OFF' : 'ON',
+        action: 'learnFromMistakes',
+        source: 'user',
+      },
       {
         label: 'Terminal shortcuts',
         value: 'Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)',

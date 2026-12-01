@@ -244,7 +244,7 @@ abstract class FileChangeHandler implements ToolHandler {
         },
       };
     } catch (error) {
-      return failure(this.descriptor.name, error);
+      return {...failure(this.descriptor.name, error), lessonPaths: [target]};
     }
   }
 }

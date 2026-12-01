@@ -63,11 +63,16 @@ export class MemoryDirectory {
   private lockFd: number | undefined;
   private lockIdentity: string | undefined;
   private constructor(readonly fd: number) {}
-  static open(root: string, id: string, create: boolean): MemoryDirectory | undefined {
+  static open(
+    root: string,
+    id: string,
+    create: boolean,
+    area: 'memory' | 'lessons' = 'memory',
+  ): MemoryDirectory | undefined {
     if (!native) return fail();
     let fd = openSync('/', directoryFlags);
     const rootParts = root.split('/').filter(Boolean);
-    const parts = [...rootParts, 'projects', id, 'memory'];
+    const parts = [...rootParts, 'projects', id, area];
     try {
       for (let i = 0; i < parts.length; i++) {
         const name = c(parts[i]!);
@@ -77,7 +82,9 @@ export class MemoryDirectory {
             closeSync(fd);
             return undefined;
           }
-          if (i < rootParts.length - 1 || native.symbols.mkdirat(fd, name, 0o700) !== 0) return fail();
+          if (i < rootParts.length - 1) return fail();
+          const created = native.symbols.mkdirat(fd, name, 0o700);
+          if (created !== 0 && errno() !== 17) return fail(); // Another process can create this directory first.
           next = native.symbols.openat(fd, name, directoryFlags, 0);
         }
         if (next < 0) return fail();

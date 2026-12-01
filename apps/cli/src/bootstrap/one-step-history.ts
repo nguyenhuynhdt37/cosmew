@@ -2,6 +2,7 @@ import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
   type CheckpointRecord,
+  type LessonLearnedEvent,
   type Message,
   type SessionRecord,
   type Selection,
@@ -26,6 +27,7 @@ interface HistoryPorts {
   ): ReturnType<ToolDispatcher['invokeCheckpointRestore']>;
   assertIdle(sessionId: string): void;
   validateSelection(selection: Selection): void;
+  onUndo?(session: SessionRecord, userRevision: number, checkpoint: string): LessonLearnedEvent | undefined;
 }
 
 const failure = (code: string, message: string): UndoRedoOutcome => ({restored: false, code, message});
@@ -189,7 +191,8 @@ export function oneStepHistory(ports: HistoryPorts) {
                 : 'Undo could not restore files. Check permissions or try conversation-only undo.',
           );
       }
-      return {restored: true, sessionId: next, draft};
+      const learnedLesson = prompt && ports.onUndo?.(owner, prompt.revision, target.id);
+      return {restored: true, sessionId: next, draft, ...(learnedLesson ? {learnedLesson} : {})};
     },
     async redo(sessionId: string, signal?: AbortSignal): Promise<UndoRedoOutcome> {
       ports.assertIdle(sessionId);

@@ -195,6 +195,7 @@ export class TurnTools {
   readonly appliedSteps: Message[] = [];
   /** Successful read results by tool + arguments, to spot rereads of unchanged content. */
   private readonly seen = new Map<string, {fingerprint: string; message: Message}>();
+  private readonly deniedWriteTargets = new Map<string, string>();
   private readonly gate: ExecutionGate;
   private workspaceRoot?: string;
 
@@ -289,8 +290,12 @@ export class TurnTools {
     if (result.status === 'ok' && capability === 'fs.read') result = this.markUnchanged(call, result);
     // Revocation invalidates only this approval. A new model call must go through
     // fresh dispatcher policy/approval; it does not authorize replay of this call.
-    if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED')
+    if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED') {
       this.writeDenied = true;
+      const identity = result.lessonEvidence?.identity;
+      const key = identity && this.writeTargetKey(call);
+      if (key && identity) this.deniedWriteTargets.set(key, identity);
+    }
     this.settle(call, result);
     return result;
   }
@@ -375,15 +380,25 @@ export class TurnTools {
       );
     }
     if (this.writeDenied && this.descriptor(call)?.capability === 'fs.write') {
+      const key = this.deniedWriteTargets.size ? this.writeTargetKey(call) : undefined;
+      const identity = key ? this.deniedWriteTargets.get(key) : undefined;
       return {
         callId: call.id,
         name: call.name,
         status: 'denied',
         code: 'DENIED',
         content: 'A write was denied in this turn. No mutation was retried; wait for a new user instruction.',
+        ...(identity ? {lessonEvidence: {identity}} : {}),
       };
     }
     return undefined;
+  }
+
+  /** Reuse the dispatcher identity only for a retry with the same lexical target set. No filesystem access. */
+  private writeTargetKey(call: ToolCall): string | undefined {
+    const target = executionLockMode(call, this.descriptor(call), this.workspaceRoot ?? process.cwd());
+    if (target.kind !== 'exclusive-keys') return;
+    return stable([call.name, [...new Set(target.keys)].sort()]);
   }
 
   /** An identical reread returns a short notice instead of the same content again. */

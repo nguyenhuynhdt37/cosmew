@@ -13,6 +13,10 @@ import {
   partialAppearanceSchema,
   permissionPromptResolutionSchema,
   permissionPromptRequestSchema,
+  lessonIdSchema,
+  type Lesson,
+  type LessonAction,
+  type LessonLearnedEvent,
   type HooksSnapshot,
   type PluginSnapshot,
   type PluginManagementAction,
@@ -154,7 +158,8 @@ export type ReactiveAgentEventKind =
   | 'task.updated'
   | 'task.finished'
   | 'hook.ran'
-  | 'memory.extracted';
+  | 'memory.extracted'
+  | 'lesson.learned';
 
 export interface ReactiveAgentEvent {
   seq: number;
@@ -272,6 +277,7 @@ export const DEFAULT_USER_PREFERENCES = Object.freeze({
   autoFormat: true,
   verbose: false,
   showTurnDuration: true,
+  learnFromMistakes: true,
 });
 
 export interface UserPreferences {
@@ -279,6 +285,7 @@ export interface UserPreferences {
   autoFormat: boolean;
   verbose: boolean;
   showTurnDuration: boolean;
+  learnFromMistakes?: boolean;
 }
 
 export interface UserPreferencesStore {
@@ -338,6 +345,8 @@ export interface FutrynBackendPorts {
     signal?: AbortSignal,
   ): Promise<string[] | void>;
   memories?(): MemoryInfo[];
+  lessons?(): Lesson[];
+  lessonAction?(id: string, action: LessonAction): void;
   memoryDirectory?(): string | null;
   openMemoryDirectory?(): Promise<void>;
   memoryAction?(action: 'read' | 'delete' | 'write', name: string, entry?: MemoryWrite): Promise<ToolResult>;
@@ -373,7 +382,7 @@ export interface FutrynBackendPorts {
     signal?: AbortSignal,
     onOutput?: (chunk: CommandOutputChunk) => void,
     context?: {sessionId: string; callId: string},
-  ): Promise<ToolResult>;
+  ): Promise<ToolResult & {learnedLesson?: LessonLearnedEvent}>;
   getProjectContext?(): ProjectContextReport | null;
   previewContext?(
     selection: Selection | null,
@@ -795,6 +804,24 @@ export class FutrynClient {
   /** User-scoped memory metadata; detailed reads/deletes remain mediated tool calls. */
   memories(): MemoryInfo[] {
     return this.toolsEnabled() ? structuredClone(this.ports.memories?.() ?? []) : [];
+  }
+  lessons(): Lesson[] {
+    return this.toolsEnabled() ? structuredClone(this.ports.lessons?.() ?? []) : [];
+  }
+  async disableLesson(id: string): Promise<void> {
+    this.lessonAction(id, 'disable');
+  }
+  async deleteLesson(id: string): Promise<void> {
+    this.lessonAction(id, 'delete');
+  }
+  async resetLesson(id: string): Promise<void> {
+    this.lessonAction(id, 'reset');
+  }
+  private lessonAction(id: string, action: LessonAction): void {
+    if (!lessonIdSchema.safeParse(id).success) throw new FutrynError('INVALID_INPUT');
+    if (!this.toolsEnabled() || !this.ports.lessonAction) throw new FutrynError('UNSUPPORTED');
+    this.ports.lessonAction(id, action);
+    this.notifyStateChange();
   }
   memoryDirectory(): string | null {
     return this.toolsEnabled() ? (this.ports.memoryDirectory?.() ?? null) : null;
@@ -1242,7 +1269,7 @@ export class FutrynClient {
   async runShellCommand(
     command: string,
     options: {signal?: AbortSignal; onOutput?: (chunk: CommandOutputChunk) => void; callId?: string} = {},
-  ): Promise<ToolResult> {
+  ): Promise<ToolResult & {learnedLesson?: LessonLearnedEvent}> {
     if (this.currentMode !== 'chat' || this.sending) throw new FutrynError('POLICY');
     if (!this.toolsAllowed || !this.ports.runShellCommand) throw new FutrynError('UNSUPPORTED');
     if (!command.trim()) throw new FutrynError('INVALID_INPUT');
@@ -1264,6 +1291,7 @@ export class FutrynClient {
         callId: options.callId ?? `shell-${crypto.randomUUID()}`,
       });
       this.recordSandboxDenied(result);
+      if (result.learnedLesson) this.notify('lesson.learned', result.learnedLesson.message);
       return result;
     } finally {
       this.sending = false;
@@ -2794,6 +2822,7 @@ export class FutrynClient {
     const undo = this.ports.undoLast;
     if (!undo) throw new FutrynError('UNSUPPORTED');
     const outcome = await this.changeHistory(sessionId => undo.call(this.ports, sessionId, input, signal), true);
+    if (outcome.learnedLesson) this.notify('lesson.learned', outcome.learnedLesson.message);
     return outcome.draft === undefined ? outcome : {...outcome, draft: this.ports.sanitizeText(outcome.draft)};
   }
 
@@ -3015,6 +3044,9 @@ export class FutrynClient {
             }
             break;
           }
+          case 'lesson.learned':
+            this.notify('lesson.learned', event.message);
+            break;
           case 'subagent.started':
           case 'subagent.progress':
           case 'subagent.finished':

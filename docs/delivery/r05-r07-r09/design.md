@@ -1,7 +1,8 @@
 # R05 · R07 · R09 — phân tích hiện trạng và thiết kế đề xuất
 
-Trạng thái: **đề xuất, chưa triển khai** (2026-12-01, HEAD `76b52a7d`). Nguồn: phân tích chỉ đọc A1 (Codex,
-bằng chứng `file:dòng` bên dưới) + đặc tả R05/R09 của senior (ma trận nghiệm thu C/H/S được dùng nguyên).
+Trạng thái (2026-12-01): **R05 đã triển khai**, **R07 phase 3a đã triển khai**, **R09 đang đề xuất**.
+Mục 1 ghi lại hiện trạng tại thời điểm phân tích (HEAD `76b52a7d`). Xem [ADR 0145](../../adr/0145-continuation-ledger.md),
+[ADR 0146](../../adr/0146-lessons-from-mistakes.md) và [báo cáo R07](report-r07.md).
 
 ## 1. Hiện trạng: yêu cầu, ràng buộc và bằng chứng có thể mất ở đâu
 
@@ -60,28 +61,26 @@ không có thẩm quyền; không có LLM cho việc xác định được; khô
 - **Persistence**: projection có phiên bản dựng lại được từ journal (không ghi đè journal), gắn vào
   snapshot; đúng semantics resume/rewind/fork; không đưa nội dung vào telemetry.
 
-## 3. Thiết kế đề xuất R07 — vòng tự học từ sai lầm (tự động, có ranh giới an toàn)
+## 3. R07 phase 3a — vòng tự học từ sai lầm
 
 Yêu cầu của người dùng (2026-12-01): phải **tự học** từ sai lầm cũ, không bắt người dùng viết quy tắc.
 
 Vòng lặp: **phát hiện → rút bài học → áp dụng → đo hiệu quả → điều chỉnh**, tất cả tự động.
 
-1. **Tự phát hiện** từ tín hiệu xác định (mục 1): check fail sau khi sửa, `EDIT_NO_MATCH`, thử lại sau
-   denial, `/undo`/rewind, user sửa lại lời AI, vòng lặp thất bại giống nhau. Nguồn là sổ bằng chứng R05.
-2. **Tự rút bài học**: gom lỗi cùng loại/cùng phạm vi (đường dẫn, lệnh) thành `Lesson {trigger, kind,
-   scope, evidenceRefs, level, stats}`. Với lỗi dạng "user sửa lại", model được soạn câu bài học nhưng host
-   chỉ giữ khi trích dẫn khớp nguồn thật.
-3. **Tự áp dụng** ở session sau, chỉ khi trigger khớp ngữ cảnh (sắp sửa path/chạy lệnh liên quan, sắp báo
-   xong) — không nạp toàn bộ, không tốn token khi không liên quan.
-4. **Tự đo**: mỗi lần trigger khớp ghi nhận tuân thủ/tái phạm (từ bằng chứng, không từ lời model).
-5. **Tự điều chỉnh mức**: `reminder` → tái phạm khi đã được nhắc → `check` (chưa có bằng chứng thì không
-   được báo hoàn thành, nêu rõ còn thiếu gì) → lâu không tái phạm hoặc chặn nhầm → hạ cấp/ngưng.
+1. **Tự phát hiện** từ kết quả có kiểu trong journal: báo hoàn thành với nghĩa vụ kiểm còn thiếu rồi có
+   check thất bại, sửa tệp đã đổi từ bản đọc, lặp lại cùng tool và đích sau khi bị từ chối, hoặc
+   người dùng sửa kết quả qua steer/lượt kế tiếp có check thất bại hay `/undo` thành công.
+2. **Tự rút bài học** thuộc một trong ba mẫu cố định của host. Persistence lưu phạm vi, mức, số lần
+   phát hiện/kích hoạt/tuân thủ/tái phạm và tham chiếu bằng chứng theo workspace chuẩn hóa.
+3. **Tự áp dụng** khi sửa tệp, chạy lệnh khớp hoặc đánh giá lời báo hoàn thành trong phạm vi.
+4. **Tự đo** bằng kết quả dispatcher và R05. Văn bản tự do của model chỉ được nhận diện lời báo
+   hoàn thành theo mẫu cố định. Phát hiện cần xác nhận bằng kết quả check, dữ liệu quyền hoặc thao tác undo.
+5. **Tự điều chỉnh** từ `candidate` sang `reminder`, `check` và `dormant`. Ngưỡng nghỉ mặc định là
+   5 lần tuân thủ liên tiếp. `/memory` cung cấp các thao tác Disable, Delete và Reset.
 
-Ranh giới an toàn (cho phép tự bật): bài học chỉ dùng **các loại kiểm do host định nghĩa** (`freshReadBeforeEdit`,
-`requireSuccessfulRecordedCheck`, `stopRepeatAfterDenial`, …), đánh giá bằng bằng chứng có sẵn; không thể tự
-chạy lệnh, đổi quyền, tắt sandbox hay sửa policy. Bài học cần chạy một lệnh mới → hỏi người dùng một lần như
-mọi lệnh. Memory, rules, tool output, phản hồi của model không thể tự tạo bài học (chỉ tín hiệu host mới
-tạo được). Người dùng được báo một dòng khi bài học mới bật/nâng cấp và xem/tắt được trong `/memory`.
+Host định nghĩa `freshReadBeforeEdit`, `requireSuccessfulCheckBeforeDone` và `stopRepeatAfterDenial`.
+Mọi lệnh thực tế đi qua dispatcher và quy trình quyền hiện hành. Chỉ sự kiện host tạo hoặc thay đổi bài
+học. Người dùng nhận thông báo khi bài học chuyển sang `reminder` hoặc `check`.
 
 Đo cho đồ án: tỷ lệ tái phạm trên bộ kịch bản lỗi lặp lại qua nhiều session, bật vs tắt R07; token thêm
 mỗi request; tỷ lệ chặn nhầm.
@@ -92,14 +91,14 @@ Vấn đề người dùng nêu (2026-12-01): phiên dài thì model hay bỏ qu
 một lần ở đầu lượt (≤200 dòng) nên bị đẩy vào giữa context (vùng chú ý yếu, *lost in the middle*); quá
 nhiều dòng không liên quan; summary sau nén có thể không nhắc lại.
 
-Thiết kế: memory thường (loại `feedback`/`project`) và bài học R07 có trigger (đường dẫn, lệnh, từ khóa).
-Khi trigger khớp hành động sắp tới, host chèn 1–3 dòng liên quan vào **cuối** request (sau tin nhắn mới
-nhất, dạng dữ liệu không có thẩm quyền), không sửa system prompt hay các message trước → prefix cache giữ
-nguyên. Mục đang active nằm trong sổ R05 nên tồn tại qua compaction. Mức "phép kiểm" của R07 vẫn do host
-đối chiếu bằng chứng, không phụ thuộc model có chú ý hay không.
+Khi có đích sửa rõ từ yêu cầu hoặc định danh thao tác do dispatcher xác nhận, host nối tối đa ba dòng
+`[Lesson from past mistakes]` ở **cuối** request phù hợp đầu tiên. Với tool call model vừa sinh, request
+kế tiếp là thời điểm đầu tiên có thể gửi gợi ý. Các message trước giữ nguyên. Host áp dụng kiểm tra
+hoàn thành từ sổ R05 và có tối đa một lần yêu cầu model xử lý bằng chứng còn thiếu.
 
-Thí nghiệm: một quy tắc trong memory đầu phiên, kéo context lên 20k/50k/100k token, đo tỷ lệ tuân thủ của
-cách nạp hiện tại so với nhắc đúng lúc + host kiểm (fixture miễn phí + một ít request live grok-4.7).
+`scripts/lesson-bench.ts` kiểm tra sự xuất hiện chính xác của cùng một quy tắc trong phần cuối request
+trên các lịch sử 20k, 50k và 100k token ước lượng. Kết quả đo vị trí của chuỗi, còn mức độ tuân thủ
+của model thật cần xác minh live. Trigger cho frontmatter của memory thông thường nằm ngoài phase 3a.
 
 ## 4. R09 (sau) — dùng lại sổ của R05
 
@@ -110,8 +109,8 @@ ADR 0112) + kiểm tra toàn vẹn ở request đầu với model đích; failov
 ## 5. Nghiệm thu
 
 Dùng nguyên ma trận của senior: C01–C08 (R05), H01–H10 (R09), S01–S03 (bảo mật); kiểm tra trên request
-cuối qua mock transport của adapter. Thêm cho R07: ứng viên không có hiệu lực trước khi duyệt; sau duyệt
-chặn/nhắc đúng phạm vi; chèn chỉ dẫn qua memory/rules/tool output không kích hoạt được kiểm.
+cuối qua mock transport của adapter. R07 kiểm tra tự động thăng mức, nhắc đúng phạm vi, kiểm tra hoàn
+thành, tuân thủ liên tiếp, thao tác SDK, khôi phục và cô lập dữ liệu từ memory/rules/tool output/model.
 Benchmark B0/B1/B2 nối tiếp `scripts/token-bench.ts`.
 
 ## 6. Điểm cần người dùng quyết

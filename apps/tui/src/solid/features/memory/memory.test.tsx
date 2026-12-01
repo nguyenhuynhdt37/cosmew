@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
 
-import type {MemoryInfo} from '@cosmew/contracts';
+import type {Lesson, MemoryInfo} from '@cosmew/contracts';
 import {settle} from '../../../solid/testing/wait';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
@@ -43,7 +43,6 @@ test('memory lists stale metadata, reads and shows denied delete honestly', asyn
   const view = await renderSolid(() => <MemoryDialog />, {client: fixture.client, width: 100, rows: 40});
   try {
     expect(view.frame()).toContain('unused');
-    await view.press('layout');
     await view.press('\r');
     await view.press('\r');
     expect(view.frame()).toContain('# Layout notes');
@@ -66,9 +65,51 @@ test('memory lists stale metadata, reads and shows denied delete honestly', asyn
   }
 });
 
-describe('MemoryDialog Ink/Solid frame equivalence', () => {
+test('Lessons shows a learned scope and evidence and disables it through the SDK', async () => {
+  const at = new Date().toISOString();
+  const lesson: Lesson = {
+    id: crypto.randomUUID(),
+    kind: 'freshReadBeforeEdit',
+    scope: {kind: 'path', glob: 'cart/**'},
+    level: 'reminder',
+    stats: {detections: 2, triggers: 0, complied: 0, violated: 0, lastSeen: at},
+    evidenceRefs: ['session:15'],
+    createdAt: at,
+    updatedAt: at,
+  };
+  const actions: string[] = [];
+  const fixture = dialogFixture({
+    memories: () => [],
+    memoryDirectory: () => '/fixture-memory',
+    lessons: () => [lesson],
+    lessonAction: (id, action) => {
+      expect(id).toBe(lesson.id);
+      actions.push(action);
+      lesson.level = 'dormant';
+    },
+  });
+  const view = await renderSolid(() => <MemoryDialog />, {client: fixture.client, width: 110, rows: 40});
+  try {
+    await view.press('Lessons');
+    await view.press('\r');
+    expect(view.frame()).toContain('reminder · cart/**');
+    expect(view.frame()).toContain('Read the current file contents');
+    await view.press('\r');
+    await view.press('\r');
+    expect(view.frame()).toContain('session:15');
+    await view.press('\r');
+    await view.press('Disable');
+    await view.press('\r');
+    expect(actions).toEqual(['disable']);
+    expect(view.frame()).toContain('dormant · cart/**');
+  } finally {
+    await view.unmount();
+  }
+});
+
+describe('MemoryDialog frame snapshots', () => {
   for (const width of [40, 80, 120]) {
-    test(`matches Ink frame at ${width} columns`, async () => {
+    test(`matches the frame at ${width} columns`, async () => {
       const fixture = dialogFixture({
         memories: () => [memory],
         memoryDirectory: () => '/fixture-memory',

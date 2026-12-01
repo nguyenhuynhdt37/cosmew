@@ -173,6 +173,7 @@ test('user preferences default for existing settings and round-trip independentl
     autoFormat: true,
     verbose: false,
     showTurnDuration: true,
+    learnFromMistakes: true,
   });
   client.updateUserPreferences({autoCompact: false, autoFormat: false, verbose: true});
   client.updateUserPreferences({showTurnDuration: false});
@@ -182,6 +183,7 @@ test('user preferences default for existing settings and round-trip independentl
     autoFormat: false,
     verbose: true,
     showTurnDuration: false,
+    learnFromMistakes: true,
   });
   expect(JSON.parse(readFileSync(f.path, 'utf8'))).toMatchObject({
     ...other,

@@ -1,4 +1,4 @@
-# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 2`)
+# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 3`)
 
 Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Mô hình quyền theo [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md).
 
@@ -19,12 +19,17 @@ SDK contract 1.83 adds the idle-session RPC `supersedeRequirement(id, byId)`. Th
 requirement IDs against the active conversation's delivered journal. The call records a user decision
 about continuation only. [ADR 0145](../adr/0145-continuation-ledger.md)
 
+SDK contract 1.84 adds `lessons` to the workspace snapshot and the RPCs `disableLesson`, `deleteLesson`,
+and `resetLesson`. The existing turn stream carries `lesson.learned`, `responseDiscarded` with reason
+`lesson`, and the host verification delta. Undo and user shell outcomes can include `learnedLesson`.
+[ADR 0146](../adr/0146-lessons-from-mistakes.md)
+
 ## Phiên bản
 
-- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 2` (`packages/sdk/src/remote/protocol.ts`).
+- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 3` (`packages/sdk/src/remote/protocol.ts`).
 - Handshake bắt buộc ở gói đầu tiên:
-  - Client → Backend: `{type: 'hello', protocolVersion: 2}`
-  - Backend → Client: `{type: 'hello-ack', protocolVersion: 2, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
+  - Client → Backend: `{type: 'hello', protocolVersion: 3}`
+  - Backend → Client: `{type: 'hello-ack', protocolVersion: 3, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
 - Nếu lệch phiên bản, `RemoteCosmewClient.connect()` từ chối kết nối với `RemoteBackendError` (`remoteCode: 'PROTOCOL_MISMATCH'`).
 
 ## Các loại bản tin
@@ -34,11 +39,11 @@ about continuation only. [ADR 0145](../adr/0145-continuation-ledger.md)
 - **Backend → Client (`RemoteBackendMessage`)**:
   - `hello-ack`, `hello-error`, `result`, `error`, `stream-item`, `stream-end`, `stream-error`, `snapshot`, `event`, `reverse-call`, `shutdown-ack`.
 
-## Stream và snapshot v2
+## Stream và snapshot
 
 - `stream-item` có thể chứa nhiều fragment `textDelta` hoặc `reasoningDelta` liền kề của cùng stream và cùng loại. Host gửi theo cửa sổ 50 ms và flush trước mọi ranh giới sự kiện, kể cả prompt, hủy và shutdown. Consumer nối `text` theo thứ tự nhận và dùng `seq` của bản tin. Thông báo activity lặp lại cùng phase và detail được gộp trong lúc stream.
 - Client chỉ áp dụng snapshot có revision mới hơn. `onSnapshotChanged` nhận tập field thay đổi, có thể rỗng. Getter của UI dùng chung giá trị bất biến của field giữ nguyên từ revision trước.
-- UI và backend từ cùng bản cài đặt nâng lên v2 cùng nhau. Hình dạng bản tin, event provider, journal và headless JSONL giữ nguyên. Xem [ADR 0131](../adr/0131-demand-driven-streaming-renderer.md).
+- UI và backend từ cùng bản cài đặt dùng cùng phiên bản. Cơ chế gộp delta được mô tả trong [ADR 0131](../adr/0131-demand-driven-streaming-renderer.md).
 
 ## Chuẩn hóa dữ liệu trên dây (`encodeWireValue` / `decodeWireValue`)
 

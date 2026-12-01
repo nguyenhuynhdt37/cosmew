@@ -31,10 +31,10 @@
 
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
-  ❯ Open memory folder
-    parser-layout       project · used 2 times · Parser ownership and test locations · 2026-11-29T10:00:00Z
+  ❯ parser-layout       project · used 2 times · Parser ownership and test locations · 2026-11-29T10:00:00Z
+    Open memory folder
+    Lessons             0 learned in this workspace
 
   ↑/↓ to navigate · Enter to select · Esc to close

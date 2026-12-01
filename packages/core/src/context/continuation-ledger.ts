@@ -5,6 +5,7 @@ import {
   type ContextIntegrityCounts,
   type ContextSnapshot,
   type ContinuationCursor,
+  type LessonCommand,
   type Message,
   type RecoveredConversation,
   type ToolCall,
@@ -29,8 +30,10 @@ interface Requirement {
 export interface Check {
   id: string;
   seq: number;
+  startedSeq: number;
   callId: string;
   command: string;
+  learnedCommand?: LessonCommand;
   exitCode?: number | null;
   status: 'passed' | 'failed' | 'running' | 'unknown';
   stale: boolean;
@@ -92,6 +95,7 @@ function checkFromResult(call: ToolCall, result: ToolResult, seq: number, at: st
   return {
     id: seq < 0 ? `check:history:${seq + Number.MAX_SAFE_INTEGER + 1}` : `check:${seq}`,
     seq,
+    startedSeq: seq,
     callId: call.id,
     command,
     exitCode,
@@ -130,6 +134,7 @@ export function deriveContinuationLedger(
   );
   const copiedCalls = new Map<string, ToolCall>();
   const checks: Check[] = [];
+  const writes: {seq: number; paths?: string[]; unscoped?: boolean}[] = [];
   const open = new Map<string, Check[]>();
   const running = new Map<string, {call: ToolCall; key: string; check: Check}>();
   let cursor = 0;
@@ -144,6 +149,7 @@ export function deriveContinuationLedger(
 
   for (const turn of recovery.turns) {
     const calls = new Map<string, ToolCall>();
+    const intents = new Map<string, number>();
     const results = new Set(
       turn.events.flatMap(({seq, data}) => (seq <= through && data.type === 'tool.result' ? [data.result.callId] : [])),
     );
@@ -186,6 +192,7 @@ export function deriveContinuationLedger(
           calls.set(data.call.id, data.call);
           break;
         case 'tool.intent': {
+          intents.set(data.callId, seq);
           if (results.has(data.callId)) break;
           const call = calls.get(data.callId);
           const key = call && commandKey(call);
@@ -201,7 +208,7 @@ export function deriveContinuationLedger(
         case 'tool.result': {
           const {result} = data;
           const call = calls.get(result.callId);
-          if (call) observeResult(call, result, seq, at);
+          if (call) observeResult(call, result, seq, at, intents.get(call.id));
           break;
         }
       }
@@ -230,14 +237,25 @@ export function deriveContinuationLedger(
     const replacement = all.get(`history:${source.supersededBy}`);
     if (replacement) (replacement.supersedes ??= []).push(`history:${index + 1}`);
   }
-  return {requirements: [...all.values()], checks, cursor};
+  return {requirements: [...all.values()], checks, writes, cursor};
 
-  function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string): void {
+  function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string, intent?: number): void {
     if (result.status === 'ok' && (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
       lastWrite = seq;
+    const changed = result.lessonEvidence?.changedPaths;
+    if (
+      changed?.length ||
+      result.lessonEvidence?.unscopedChange ||
+      (changed === undefined &&
+        result.status === 'ok' &&
+        (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
+    )
+      writes.push({seq, paths: changed, unscoped: result.lessonEvidence?.unscopedChange});
     const key = commandKey(call);
     if (key) {
       const check = checkFromResult(call, result, seq, at, commandText(call));
+      check.learnedCommand = result.lessonEvidence?.command;
+      check.startedSeq = intent ?? seq;
       checks.push(check);
       if (result.sessionId && check.status === 'running') running.set(result.sessionId, {call, key, check});
       track(check, key);
@@ -246,6 +264,8 @@ export function deriveContinuationLedger(
       const prior = session ? running.get(session) : undefined;
       if (prior && typeof result.exitCode === 'number') {
         const check = checkFromResult(call, result, seq, at, commandText(prior.call));
+        check.learnedCommand = prior.check.learnedCommand;
+        check.startedSeq = prior.check.startedSeq;
         prior.check.resolved = true;
         prior.check.resolvedBy = check.id;
         checks.push(check);

@@ -46,6 +46,7 @@ import {plainTerminalText} from './exec/output';
 import {ToolRouter} from './router';
 import {outputPermissionContext} from './output-archive';
 import {PatchFormatter} from './runtimes/format-patch';
+import {lessonPaths, lessonToolTarget} from './lesson-evidence';
 
 type Authorization = {
   gate: ToolOutput | null;
@@ -107,7 +108,16 @@ export class ToolOrchestrator {
     let archiveContext: string | undefined;
     let archiveScope: import('@cosmew/contracts').OutputArchiveScope | undefined;
     let capturedEvidence: {content: string; truncated: boolean} | undefined;
-    const finish = ({commandCapture, ...result}: ToolOutput): ToolResult => {
+    let learnedTarget: ToolResult['lessonEvidence'];
+    let changedPaths: string[] | undefined;
+    let unscopedChange: true | undefined;
+    const learn = this.options.lessonsEnabled?.() === true;
+    const finish = ({
+      commandCapture,
+      lessonPaths: earlyPaths,
+      lessonEvidence: _producerEvidence,
+      ...result
+    }: ToolOutput): ToolResult => {
       let content = this.options.redact(result.content);
       let pointer = '';
       let evidenceOutputId: string | undefined;
@@ -160,6 +170,16 @@ export class ToolOrchestrator {
       content = clipped.text + pointer;
       const final = toolResultSchema.parse({
         ...result,
+        ...(learn && (learnedTarget || earlyPaths || changedPaths)
+          ? {
+              lessonEvidence: {
+                ...learnedTarget,
+                ...(earlyPaths ? {paths: lessonPaths(earlyPaths, this.options.redact)} : {}),
+                ...(changedPaths ? {changedPaths} : {}),
+                ...(unscopedChange ? {unscopedChange} : {}),
+              },
+            }
+          : {}),
         evidenceDigest,
         evidenceOutputId,
         ...(result.skillDirectory ? {skillDirectory: this.options.redact(result.skillDirectory)} : {}),
@@ -210,6 +230,7 @@ export class ToolOrchestrator {
         return finish(prepared);
       }
       let preHookContext: string | undefined;
+      if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const preOutcome = await this.options.hooks.run(
           {
@@ -360,7 +381,16 @@ export class ToolOrchestrator {
             return finish({status: 'denied', code: 'DENIED', content: 'Restore permissions changed before execution.'});
         }
         prepared.runtime.revalidate(prepared.plan);
-        prepared.plan.onAppliedChanges = changes => this.patchFormatter.recordWrites(changes);
+        prepared.plan.onAppliedChanges = changes => {
+          if (learn) {
+            changedPaths = lessonPaths(
+              changes.map(change => change.path),
+              this.options.redact,
+            );
+            if (changedPaths.length !== changes.length) unscopedChange = true;
+          }
+          this.patchFormatter.recordWrites(changes);
+        };
       }
       // Redact the cumulative prefix before emitting a delta: registered secrets split across chunks cannot leak.
       const raw = {stdout: '', stderr: ''},

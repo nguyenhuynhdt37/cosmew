@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import type {CommandOutputChunk} from './command-runtime';
+import {lessonToolEvidenceSchema} from './lessons';
 import type {ToolCall} from './models';
 
 /**
@@ -151,6 +152,7 @@ export const attachmentSchema = z.strictObject({
 export type Attachment = z.infer<typeof attachmentSchema>;
 
 export const toolResultSchema = z.strictObject({
+  lessonEvidence: lessonToolEvidenceSchema.optional(),
   /** Host-only canonical redacted producer evidence, before host clipping/archive references (ADR 0083). */
   evidenceDigest: z
     .string()

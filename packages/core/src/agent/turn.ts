@@ -41,6 +41,7 @@ import {
   type Ledger,
   type LedgerFrame,
 } from '../context/continuation-ledger';
+import {LessonTurn} from '../context/lesson-turn';
 import {
   AUTO_COMPACT_FRACTION,
   assembleHandoff,
@@ -72,6 +73,8 @@ const STAGNATION_NOTICE =
   'Progress correction: recent calls produced only identical reads, refusals or failures. Use existing evidence; choose a different justified step or report the blocker. Never retry a denied mutation.';
 const OUTPUT_CONTINUATIONS = 2;
 const MAX_EMPTY_PAUSE_TURNS = 2;
+/** Three bounded correction lines plus the message frame. */
+const LESSON_CORRECTION_RESERVE_TOKENS = 320;
 const OUTPUT_CONTINUATION_NOTICE =
   'The previous response reached its output limit. Continue from the point where it stopped. Keep any completed tool results and avoid repeating work already done.';
 /** Pending steering entries marked non-preemptive (e.g. background task notifications) wait for the current stream to finish. */
@@ -130,6 +133,7 @@ interface PreparedRequest {
   instructions: string;
   context: RequestContext;
   integrity?: ContextIntegrityCounts;
+  lessonNotice?: {message: Message; ids: string[]; correction: boolean};
 }
 
 /** What one model response produced. */
@@ -232,6 +236,8 @@ export class TurnRun {
   /** Model-only overrides for tool results that were cut under context pressure. */
   private readonly truncatedToolOutputs = new WeakMap<Message, string>();
   private pendingText = '';
+  private readonly lessons?: LessonTurn;
+  private lessonCorrection?: string;
   private textFlushDeadline = 0;
   private textFlushTimer?: ReturnType<typeof setTimeout>;
   private readonly onAbortFlush = () => {
@@ -259,6 +265,12 @@ export class TurnRun {
       usage: null,
       context: null,
     };
+    if (host.options.lessons)
+      this.lessons = new LessonTurn(
+        () => (host.options.analysisOnly?.() ? undefined : host.options.lessons?.()),
+        host.id,
+        this.receipt.requestId,
+      );
     this.turn = {
       id: this.receipt.requestId,
       accepting: false,
@@ -424,7 +436,33 @@ export class TurnRun {
           continue;
         }
       }
-      yield* this.complete(sample, next);
+      let suffix: string | undefined;
+      if (this.lessons && !this.host.options.analysisOnly?.()) {
+        const recovery = this.host.store.recover?.(this.host.id);
+        if (recovery) {
+          const ledger = deriveContinuationLedger(recovery);
+          this.lessons.update(recovery, ledger);
+          const task = this.host.state.task;
+          const lesson = this.lessons.finish(
+            sample.text,
+            ledger,
+            !this.stop &&
+              !this.budgetStop(round) &&
+              prepared.context.estimateTokens + LESSON_CORRECTION_RESERVE_TOKENS < this.window,
+            task && artifactWork(task) ? task.artifactTargets : [],
+          );
+          for (const notice of this.lessons.drainNotices()) yield notice;
+          if (lesson.correction) {
+            this.record({type: 'lesson.correction'});
+            this.lessonCorrection = lesson.correction;
+            yield {type: 'responseDiscarded', reason: 'lesson'};
+            continue;
+          }
+          if (lesson.claim !== undefined) this.record({type: 'lesson.completion', verificationRequested: lesson.claim});
+          suffix = lesson.suffix;
+        }
+      }
+      yield* this.complete(sample, next, suffix);
       return;
     }
   }
@@ -591,6 +629,10 @@ export class TurnRun {
     const taskMessage = this.initialRecoveryMessage;
     const recovery = host.store.recover?.(host.id);
     const ledger = recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering);
+    if (recovery && ledger && this.lessons && !host.options.analysisOnly?.()) {
+      this.lessons.update(recovery, ledger);
+      this.notices.push(...this.lessons.drainNotices());
+    }
     const checkpoint = () =>
       recovery && ledger
         ? continuationHistory(normalized, recovery, ledger, this.window, state.snapshot)
@@ -787,6 +829,22 @@ export class TurnRun {
         this.runtimeNotices.push({afterStep: this.steps.length, message: restored.message, artifact: false});
       }
     }
+    let lessonNotice: PreparedRequest['lessonNotice'];
+    if (this.lessons && !this.host.options.analysisOnly?.()) {
+      if (this.lessonCorrection && !this.lessons.hasActiveCorrection()) this.lessonCorrection = undefined;
+      const planned = state.task && artifactWork(state.task) ? state.task.artifactTargets : [];
+      const hints = this.lessonCorrection ? {text: this.lessonCorrection, ids: []} : this.lessons.hints(planned);
+      if (hints) {
+        const message: Message = {role: 'user', content: hints.text};
+        const supplemented = [...history, message];
+        const size = calculateSize(supplemented);
+        if (size < this.window) {
+          lessonNotice = {message, ids: hints.ids, correction: this.lessonCorrection !== undefined};
+          history = supplemented;
+          estimate = size;
+        }
+      }
+    }
     const context = {
       estimateTokens: estimate,
       limitTokens: this.window,
@@ -797,7 +855,7 @@ export class TurnRun {
       this.stop = 'context_window';
       throw new FutrynError('CONTEXT_LIMIT');
     }
-    return {history, available, tools, offerTools, instructions, context, integrity};
+    return {history, available, tools, offerTools, instructions, context, integrity, lessonNotice};
   }
 
   private modelVisibleHistory(messages: Message[]): Message[] {
@@ -998,6 +1056,12 @@ export class TurnRun {
           context: prepared.context,
           ...(prepared.integrity ? {integrity: prepared.integrity} : {}),
         });
+        if (prepared.lessonNotice) {
+          const {message, ids, correction} = prepared.lessonNotice;
+          this.runtimeNotices.push({afterStep: this.steps.length, message, artifact: false});
+          this.lessons?.markShown(ids);
+          if (correction) this.lessonCorrection = undefined;
+        }
         requested = true;
         this.turn.requestContext = prepared.context;
         const iterator = host.model
@@ -1330,6 +1394,15 @@ export class TurnRun {
     // Codex: needs_follow_up = model_needs_follow_up || has_pending_input. Accepted steering that
     // arrived during this response continues the same turn instead of starting an unrelated one.
     if (this.turn.pending.length && !stop) {
+      if (this.lessons && this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
+        const recovery = host.store.recover?.(host.id);
+        if (recovery) {
+          const ledger = deriveContinuationLedger(recovery, Infinity, this.deliveredSteering);
+          const claim = this.lessons.steeredClaim(sample.text, ledger);
+          if (claim !== undefined)
+            this.record({type: 'lesson.completion', verificationRequested: claim, steered: true});
+        }
+      }
       steps.push({
         role: 'assistant',
         content: sample.text,
@@ -1363,6 +1436,7 @@ export class TurnRun {
   private async *complete(
     sample: SampleResult,
     next: Extract<NextStep, {kind: 'complete'}>,
+    suffix?: string,
   ): AsyncGenerator<ModelEvent> {
     const {host, receipt, stop} = this;
     const {state, store} = host;
@@ -1371,7 +1445,7 @@ export class TurnRun {
     this.turn.accepting = false;
     const deferred = this.deferPending();
     if (state.task) {
-      state.task.state = this.finalTaskState(next);
+      state.task.state = suffix ? 'unfinished' : this.finalTaskState(next);
       if (state.task.state === 'verified') state.task.pending = [];
       store.saveTask?.(host.id, state.task);
     }
@@ -1380,16 +1454,18 @@ export class TurnRun {
     receipt.finishedAt = new Date().toISOString();
     const answer: Message = {
       role: 'assistant',
-      content: sample.text,
-      ...(sample.providerReplay ? {providerReplay: sample.providerReplay} : {}),
+      content: sample.text + (suffix ?? ''),
+      ...(sample.providerReplay && !suffix ? {providerReplay: sample.providerReplay} : {}),
       ...(sample.reasoningText ? {reasoning: sample.reasoningText} : {}),
     };
+    if (suffix) this.bufferTextDelta(suffix);
     this.flushPendingText();
     store.complete(host.id, this.revision!, answer, receipt, this.steps);
     this.completed = true;
     state.messages.push(...this.carried, this.user, ...this.steps, answer);
 
     if (deferred.length) yield {type: 'inputDeferred', steerIds: deferred, reason: stop ?? 'completed'};
+    if (suffix) yield {type: 'textDelta', text: suffix, source: 'lesson-verification'};
     yield {...terminal, usage: receipt.usage ?? terminal.usage};
   }
 

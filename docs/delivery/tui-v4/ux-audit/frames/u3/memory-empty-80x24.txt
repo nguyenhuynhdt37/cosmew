@@ -14,11 +14,11 @@
   ⎿  Closed background-tasks
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
   No saved memories yet.
   Ask Cosmew to remember a detail.
   ❯ Open memory folder
+    Lessons             0 learned in this workspace
 
   ↑/↓ to navigate · Enter to select · Esc to close

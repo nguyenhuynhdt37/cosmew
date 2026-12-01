@@ -58,6 +58,7 @@ export interface UndoRedoOutcome {
   sessionId?: string;
   /** Redacted text of the undone user message. */
   draft?: string;
+  learnedLesson?: import('./lessons').LessonLearnedEvent;
   code?: string;
   message?: string;
 }

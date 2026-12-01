@@ -742,6 +742,18 @@ export class RemoteCosmewClient implements CosmewClient {
   memories(): MemoryInfo[] {
     return this.snapshotValue(this.snapshot.memories);
   }
+  lessons(): ReturnType<FutrynClient['lessons']> {
+    return this.snapshotValue(this.snapshot.lessons ?? []);
+  }
+  disableLesson(id: string): Promise<void> {
+    return this.invokeRpc('disableLesson', [id]) as Promise<void>;
+  }
+  deleteLesson(id: string): Promise<void> {
+    return this.invokeRpc('deleteLesson', [id]) as Promise<void>;
+  }
+  resetLesson(id: string): Promise<void> {
+    return this.invokeRpc('resetLesson', [id]) as Promise<void>;
+  }
   memoryDirectory(): string | null {
     return this.snapshot.memoryDirectory;
   }
@@ -1074,8 +1086,8 @@ export class RemoteCosmewClient implements CosmewClient {
   runShellCommand(
     command: string,
     options?: {signal?: AbortSignal; onOutput?: (chunk: import('@cosmew/contracts').CommandOutputChunk) => void},
-  ): Promise<ToolResult> {
-    return this.invokeRpc('runShellCommand', [command, options]) as Promise<ToolResult>;
+  ): ReturnType<FutrynClient['runShellCommand']> {
+    return this.invokeRpc('runShellCommand', [command, options]) as ReturnType<FutrynClient['runShellCommand']>;
   }
   mcpManager(): Promise<McpManagerSnapshot> {
     return this.invokeRpc('mcpManager', []) as Promise<McpManagerSnapshot>;

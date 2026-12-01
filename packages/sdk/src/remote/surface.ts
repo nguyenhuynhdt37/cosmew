@@ -159,6 +159,10 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
 
   // --- Memories, skills, project context & workspace ---
   memories: snap('Reads workspace memory index from snapshot'),
+  lessons: snap('Reads learned lessons for the canonical workspace'),
+  disableLesson: rpc('Marks a learned lesson dormant', true),
+  deleteLesson: rpc('Removes a learned lesson', true),
+  resetLesson: rpc('Resets a learned lesson to candidate', true),
   memoryDirectory: snap('Reads workspace memory directory path from snapshot'),
   openMemoryDirectory: rpc('Opens memory directory in host OS file manager'),
   readMemory: rpc('Reads a memory file through ToolDispatcher on backend'),

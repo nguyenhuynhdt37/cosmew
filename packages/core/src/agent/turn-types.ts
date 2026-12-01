@@ -3,6 +3,7 @@ import type {
   ContextSnapshot,
   ConversationStore,
   HookPort,
+  LessonsPort,
   Message,
   ModelPort,
   ProjectContextPort,
@@ -43,6 +44,7 @@ export interface ConversationOptions {
   skills?: SkillsPort;
   /** Main sessions only; S5 subagents must omit this injected context port. */
   memories?: {context(): string};
+  lessons?: () => LessonsPort | undefined;
   /**
    * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the
    * repository-context trust boundary: user-role data, never `ModelRequest.instructions`.
