@@ -1220,7 +1220,11 @@ export class ToolOrchestrator {
         reason,
         scopeKey: 'keys:' + target,
         sandbox: prepared.runtime.label,
-        review: {arguments: this.options.redact(JSON.stringify(prepared.probeKeys)).slice(0, 4096)},
+        review: {
+          arguments: this.options
+            .redact(JSON.stringify(prepared.probeInputPreview ?? prepared.probeKeys))
+            .slice(0, 4096),
+        },
       },
       'keys:' + target,
       prepared.label,

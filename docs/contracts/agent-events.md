@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.91. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.92. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -66,6 +66,16 @@ It keeps test credentials out of permission previews and probe evidence and corr
 logs on HTTP errors, assertion failures and request errors. Off retains envelope 1.85 and adds no
 verification prompts, events, fingerprints or tools. IPC remains at 4 and SQLite keeps its existing schema.
 [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.92 extends `verify_terminal` with up to 32 steps, including approved SGR mouse input
+and `waitStable`. A stability wait requires fresh PTY bytes after the last input or resize and a
+quiet interval with no screen or cursor changes. Screen assertions now cover cursor column,
+regular expressions over bounded redacted screen text, highlighted text, and redraw bursts.
+`no_flicker` defaults to zero bursts. A burst starts when six full redraws occur within 100 ms.
+Terminal observations can include `cursorCol`, `highlighted`, `renderHealth`, and a redacted
+`timeline` retaining the last 16 frames. Timeline entries use zero-based step indexes and record
+before and after text for changed rows. These fields are optional in persisted evidence from
+earlier contracts. Off retains its 1.85 envelope. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

@@ -8,12 +8,13 @@ import {
   httpMethodSchema,
   mutatesHttp,
   screenAssertionSchema,
-  terminalStepSchema,
+  terminalStepsSchema,
   type CommandRequest,
   type CommandRuntime,
   type RunningVerificationTask,
   type ScreenAssertion,
   type TerminalProbeControl,
+  type TerminalProbeStep,
   type VerificationProbe,
 } from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
@@ -21,10 +22,11 @@ import {z} from 'zod';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {execInput} from '../exec/command';
 import {plainTerminalText} from '../exec/output';
-import {TerminalScreen} from '../exec/terminal-screen';
+import {diffLines, TerminalScreen} from '../exec/terminal-screen';
 import {clipBytes} from '../limits';
 import {assertHttp, canInspectLocalListeners, localProbeURL, observeLocalHttp} from '../runtimes/verification-http';
 import {commandHandler} from './command';
+import {isSafeRegexPattern} from './mcp-schema';
 import type {ToolHandler} from './types';
 
 export function verificationCwd(relative: string, platform = process.platform): string {
@@ -57,7 +59,7 @@ const httpInput = z.strictObject({
 });
 const terminalInput = execInput.pick({cmd: true, workdir: true, shell: true, login: true}).extend({
   timeout_ms: timeout,
-  steps: z.array(terminalStepSchema).max(16).optional(),
+  steps: terminalStepsSchema.optional(),
   assertions: z.array(screenAssertionSchema).min(1).max(8),
 });
 
@@ -383,10 +385,124 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
   };
 }
 
-function assertScreen(screen: TerminalScreen, assertion: ScreenAssertion): boolean {
-  if (assertion.kind === 'cursor_row') return screen.cursorRow() === assertion.equals;
-  const present = screen.text().includes(assertion.text);
-  return assertion.kind === 'text_present' ? present : !present;
+type MouseStep = Extract<TerminalProbeStep, {mouse: object}>['mouse'];
+type TerminalProof = Extract<VerificationProbe, {kind: 'terminal'}>;
+type TerminalFrame = NonNullable<TerminalProof['observation']['timeline']>[number];
+
+function mouseWrites(mouse: MouseStep): string[] {
+  const {action, col, row, button = 'left', toCol = col, toRow = row} = mouse;
+  const number = {left: 0, middle: 1, right: 2}[button];
+  const press = (code: number, x: number, y: number) => `\x1b[<${code};${x};${y}M`;
+  const release = (x: number, y: number) => `\x1b[<${number};${x};${y}m`;
+  if (action === 'wheel_up' || action === 'wheel_down') return [press(action === 'wheel_up' ? 64 : 65, col, row)];
+  if (action === 'drag') return [press(number, col, row) + press(number + 32, toCol, toRow) + release(toCol, toRow)];
+  const click = press(number, col, row) + release(col, row);
+  return action === 'double_click' ? [click, click] : [click];
+}
+
+function terminalAction(step: TerminalProbeStep) {
+  if ('keys' in step) return 'keys';
+  if ('mouse' in step) {
+    const {action, col, row, button = 'left', toCol, toRow} = step.mouse;
+    const start = `mouse ${action} ${button} (${col},${row})`;
+    return action === 'drag' ? `${start} → (${toCol},${toRow})` : start;
+  }
+  if ('resize' in step) return `resize ${step.resize.cols}×${step.resize.rows}`;
+  if ('waitStable' in step) return `waitStable ${step.waitStable.quietMs}ms`;
+  return `waitFor ${step.waitFor.kind}`;
+}
+
+const regexWorkerSource =
+  "self.onmessage = ({data: {text, patterns}}) => self.postMessage(patterns.map(pattern => new RegExp(pattern, 'mu').test(text)));";
+
+function matchScreenRegex(patterns: string[], text: string, signal: AbortSignal): Promise<boolean[]> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve([]);
+    // Static worker code. Only validated patterns and bounded, redacted text reach the regex engine.
+    const url = URL.createObjectURL(new Blob([regexWorkerSource], {type: 'text/javascript'}));
+    let worker: Worker;
+    try {
+      worker = new Worker(url);
+    } catch {
+      URL.revokeObjectURL(url);
+      resolve([]);
+      return;
+    }
+    const finish = (matches: boolean[] = []) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      URL.revokeObjectURL(url);
+      resolve(matches);
+    };
+    const abort = () => finish();
+    const timer = setTimeout(abort, 250);
+    signal.addEventListener('abort', abort, {once: true});
+    worker.onmessage = (event: MessageEvent<boolean[]>) => finish(event.data);
+    worker.onerror = event => {
+      event.preventDefault();
+      abort();
+    };
+    worker.postMessage({text, patterns});
+  });
+}
+
+async function checkScreen(
+  screen: TerminalScreen,
+  assertions: ScreenAssertion[],
+  redact: SafeText,
+  signal: AbortSignal,
+): Promise<TerminalProof['assertions']> {
+  const text = screen.text();
+  const safe = redact(plainTerminalText(text));
+  const row = screen.cursorRow();
+  const col = screen.cursorCol();
+  const health = screen.renderHealth();
+  // Redact before extracting or clipping spans, so a style boundary cannot reveal parts of a secret.
+  const highlights = safe === text ? screen.highlightedLines() : [];
+  const patterns = assertions.flatMap(assertion => (assertion.kind === 'matches_regex' ? [assertion.pattern] : []));
+  const matches = patterns.length ? await matchScreenRegex(patterns, clipBytes(safe, 20000).text, signal) : [];
+  let nextMatch = 0;
+  return assertions.map(assertion => {
+    let passed: boolean;
+    switch (assertion.kind) {
+      case 'cursor_row':
+        passed = row === assertion.equals;
+        break;
+      case 'cursor_col':
+        passed = col === assertion.equals;
+        break;
+      case 'text_present':
+        passed = text.includes(assertion.text);
+        break;
+      case 'text_absent':
+        passed = !text.includes(assertion.text);
+        break;
+      case 'highlighted_contains':
+        passed = highlights.some(span => span.includes(assertion.text));
+        break;
+      case 'no_flicker':
+        passed = health.redrawBursts <= (assertion.maxRedrawBursts ?? 0);
+        break;
+      case 'matches_regex':
+        passed = matches[nextMatch++] ?? false;
+        break;
+    }
+    return {assertion, passed};
+  });
+}
+
+function timelineSummary(frames: TerminalFrame[]) {
+  if (!frames.length) return '';
+  const lines = frames.map(({stepIndex, action, cursorRow, cursorCol, changedLines}) => {
+    const diff = changedLines
+      .slice(0, 4)
+      .map(line => `  ${clipBytes(line, 100).text}`)
+      .join('\n');
+    return clipBytes(`  ${stepIndex + 1}. ${action} (cursor ${cursorRow},${cursorCol})${diff ? `\n${diff}` : ''}`, 210)
+      .text;
+  });
+  return '\n\nTimeline (untrusted screen diffs, - before, + after):\n' + clipBytes(lines.join('\n'), 3500).text;
 }
 
 async function runTerminalProbe(
@@ -411,7 +527,7 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
       name: 'verify_terminal',
       capability: 'process.execute',
       description:
-        'Check a command in an owned PTY with command and input approvals. Run steps, assert screen text or 1-based cursor rows, then close the PTY.',
+        'Check a command in an owned PTY. Run up to 32 steps with input approvals, wait for screen stability, and assert screen text, cursor, focus, or redraw activity.',
       inputSchema: z.toJSONSchema(terminalInput),
       parallel: false,
     },
@@ -422,12 +538,36 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
       const parsed = terminalInput.safeParse(args);
       if (!parsed.success) return invalid('Invalid verify_terminal arguments.');
       const {steps = [], assertions, timeout_ms = 5000, ...input} = parsed.data;
-      const keys = steps.flatMap(step => ('keys' in step ? [step.keys] : []));
+      for (const step of steps) {
+        if (
+          'mouse' in step &&
+          step.mouse.action === 'drag' &&
+          (step.mouse.toCol === undefined || step.mouse.toRow === undefined)
+        )
+          return invalid('Terminal drags require both destination coordinates.');
+      }
+      const predicates = [...assertions, ...steps.flatMap(step => ('waitFor' in step ? [step.waitFor] : []))];
+      const redact = options.redact;
+      const safe = (text: string) => redact(text) === text;
+      for (const predicate of predicates) {
+        if (predicate.kind === 'matches_regex' && (!safe(predicate.pattern) || !isSafeRegexPattern(predicate.pattern)))
+          return invalid('Terminal regex must be valid, safe to evaluate, and free of registered secrets.');
+      }
+      const rawKeys = steps.flatMap(step => ('keys' in step ? [step.keys] : []));
+      const writes = steps.map(step => ('keys' in step ? [step.keys] : 'mouse' in step ? mouseWrites(step.mouse) : []));
+      const keys = writes.flat();
+      const preview = steps.flatMap(step =>
+        'keys' in step ? [step.keys] : 'mouse' in step ? [terminalAction(step)] : [],
+      );
       if (
-        JSON.stringify(keys).length > 900 ||
-        options.redact(keys.join('')) !== keys.join('') ||
-        steps.some(step => 'keys' in step && (step.keys.includes('\0') || options.redact(step.keys) !== step.keys)) ||
-        options.redact(JSON.stringify(assertions)) !== JSON.stringify(assertions)
+        JSON.stringify(rawKeys).length > 900 ||
+        JSON.stringify(preview).length > 4096 ||
+        !safe(JSON.stringify(preview)) ||
+        !safe(rawKeys.join('')) ||
+        !safe(keys.join('')) ||
+        keys.some(key => key.includes('\0') || !safe(key)) ||
+        !safe(JSON.stringify(predicates)) ||
+        predicates.some(predicate => 'text' in predicate && !safe(predicate.text))
       )
         return invalid(
           'Terminal input must fit in the approval preview and contain no NUL bytes or registered secrets.',
@@ -437,68 +577,155 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
       const launch = prepared.execute;
       prepared.toolName = 'verify_terminal';
       prepared.probeKeys = keys;
+      prepared.probeInputPreview = preview;
       prepared.executionKey = JSON.stringify([prepared.executionKey, 'verify_terminal', steps]);
       prepared.execute = (signal, _onOutput, _onEvent, _callId, verification) =>
         launch(signal, undefined, undefined, undefined, {
           enabled: true,
           run: async request => {
-            let rows = 40,
-              cols = 120,
-              bytes = 0,
-              afterInput = 0;
+            let rows = 40;
+            let cols = 120;
+            let bytes = 0;
+            let responseAt: number | undefined;
             let rejectedInput = false;
-            let assertionsArmed = false;
+            let finishedSteps = false;
             let observed = false;
             let overflow = false;
             let timedOut = false;
             let rendered = false;
+            let checks: TerminalProof['assertions'] = [];
+            let failedStep: number | undefined;
+            let stoppedAt: number | undefined;
             const screen = new TerminalScreen(cols, rows);
+            const timeline: TerminalFrame[] = [];
+            const safeScreen = () => redact(plainTerminalText(screen.text()));
+            const record = (stepIndex: number, action: string, before: string, after: string, focusText?: string) => {
+              const lines = after.split('\n');
+              const changes = diffLines(before.split('\n'), lines);
+              const changedLines = changes
+                .slice(0, 4)
+                .flatMap(change => [
+                  clipBytes(`${change.row} - ${change.before}`, 240).text,
+                  clipBytes(`${change.row} + ${change.after}`, 240).text,
+                ]);
+              const focusRow = focusText ? lines.findIndex(line => line.includes(focusText)) : -1;
+              const excerpt =
+                focusRow < 0 ? after.trim() : lines.slice(Math.max(0, focusRow - 1), focusRow + 3).join('\n');
+              timeline.push({
+                stepIndex,
+                action: probeText(redact, action, 100),
+                cursorRow: screen.cursorRow(),
+                cursorCol: screen.cursorCol(),
+                changedLines,
+                screenExcerpt: clipBytes(excerpt, 480).text,
+              });
+              if (timeline.length > 16) timeline.shift();
+            };
             const outcome = await runTerminalProbe(
               prepared.runtime,
               request,
               {
                 onData(data) {
+                  if (stoppedAt !== undefined || !data.byteLength) return;
                   bytes += data.byteLength;
                   if (bytes <= 1024 * 1024) {
-                    screen.write(data);
+                    const now = performance.now();
+                    responseAt ??= now;
+                    screen.write(data, now);
                     rendered ||= !!screen.text().length || screen.cursorRow() > 1;
                   } else overflow = true;
                 },
                 async run(terminal, probeSignal) {
-                  const wait = async (predicates: ScreenAssertion[]) => {
-                    while (!overflow && !probeSignal.aborted) {
-                      if (
-                        bytes > afterInput &&
-                        rendered &&
-                        predicates.every(assertion => assertScreen(screen, assertion))
-                      )
-                        return true;
-                      if (!terminal.alive()) return false;
-                      await delay(20, undefined, {signal: probeSignal}).catch(() => undefined);
-                    }
-                    timedOut ||= probeSignal.aborted && !signal?.aborted;
-                    return false;
-                  };
-                  for (const step of steps) {
-                    if (!terminal.alive() || probeSignal.aborted || overflow) return;
-                    if ('waitFor' in step) {
-                      if (!(await wait([step.waitFor]))) return;
-                    } else if ('resize' in step) {
-                      ({rows, cols} = step.resize);
-                      screen.resize(cols, rows);
-                      afterInput = bytes;
-                      terminal.resize(cols, rows);
-                    } else {
-                      if (!verification?.authorizeKeys?.()) {
-                        rejectedInput = true;
+                  try {
+                    const wait = async (ready: () => boolean | Promise<boolean>, timeoutMs?: number) => {
+                      const deadline = timeoutMs === undefined ? Infinity : performance.now() + timeoutMs;
+                      while (!overflow && !probeSignal.aborted && performance.now() < deadline) {
+                        if (responseAt !== undefined && (await ready())) return true;
+                        if (!terminal.alive()) return false;
+                        await delay(Math.min(20, deadline - performance.now()), undefined, {signal: probeSignal}).catch(
+                          () => undefined,
+                        );
+                      }
+                      timedOut ||= (probeSignal.aborted && !signal?.aborted) || performance.now() >= deadline;
+                      return false;
+                    };
+                    const waitFor = async (wanted: ScreenAssertion[]) => {
+                      let snapshot = '';
+                      let evaluated: TerminalProof['assertions'] = [];
+                      const revision = () => {
+                        const {frameCount, redrawBursts} = screen.renderHealth();
+                        return `${frameCount}:${redrawBursts}`;
+                      };
+                      let impossible = false;
+                      const passed = await wait(async () => {
+                        if (!rendered) return false;
+                        const current = revision();
+                        if (current !== snapshot) {
+                          evaluated = await checkScreen(screen, wanted, redact, probeSignal);
+                          snapshot = current;
+                          if (current !== revision()) return false;
+                        }
+                        impossible = evaluated.some(
+                          ({assertion, passed}) => assertion.kind === 'no_flicker' && !passed,
+                        );
+                        return impossible || evaluated.every(check => check.passed);
+                      });
+                      return {passed: passed && !impossible, evaluated};
+                    };
+
+                    for (const [stepIndex, step] of steps.entries()) {
+                      if (!terminal.alive() || probeSignal.aborted || overflow) return;
+                      const before = safeScreen();
+                      let passed = true;
+                      if ('waitFor' in step) {
+                        ({passed} = await waitFor([step.waitFor]));
+                      } else if ('waitStable' in step) {
+                        const {quietMs, timeoutMs} = step.waitStable;
+                        passed = await wait(() => {
+                          const now = performance.now();
+                          const health = screen.renderHealth(now);
+                          return now - responseAt! >= quietMs && (!health.frameCount || health.quietMs >= quietMs);
+                        }, timeoutMs);
+                      } else if ('resize' in step) {
+                        ({rows, cols} = step.resize);
+                        screen.resize(cols, rows, performance.now());
+                        responseAt = undefined;
+                        terminal.resize(cols, rows);
+                      } else {
+                        const input = writes[stepIndex]!;
+                        for (const [index, value] of input.entries()) {
+                          if (index) await delay(30, undefined, {signal: probeSignal}).catch(() => undefined);
+                          if (!terminal.alive() || probeSignal.aborted || overflow) {
+                            passed = false;
+                            break;
+                          }
+                          if (!verification?.authorizeKeys?.()) {
+                            rejectedInput = true;
+                            passed = false;
+                            break;
+                          }
+                          responseAt = undefined;
+                          terminal.write(value);
+                        }
+                      }
+                      const focusText = 'waitFor' in step && 'text' in step.waitFor ? step.waitFor.text : undefined;
+                      record(stepIndex, terminalAction(step), before, safeScreen(), focusText);
+                      if (!passed) {
+                        failedStep = stepIndex;
                         return;
                       }
-                      afterInput = bytes;
-                      terminal.write(step.keys);
                     }
+                    finishedSteps = true;
+                    const before = safeScreen();
+                    const evaluation = await waitFor(assertions);
+                    checks = evaluation.evaluated;
+                    if (!checks.length) checks = assertions.map(assertion => ({assertion, passed: false}));
+                    observed = evaluation.passed;
+                    const after = safeScreen();
+                    if (before !== after) record(steps.length, 'assertions', before, after);
+                  } finally {
+                    stoppedAt = performance.now();
                   }
-                  assertionsArmed = true;
-                  observed = await wait(assertions);
                 },
               },
               signal,
@@ -509,32 +736,40 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
                 code: 'UNSUPPORTED',
                 content: 'Could not allocate a native PTY under the current runtime and sandbox.',
               };
-            const screenText = probeText(options.redact, screen.text(), 20000);
+            const rawScreen = screen.text();
+            const safeText = safeScreen();
+            const screenText = clipBytes(safeText, 20000).text;
             const unavailable =
               rejectedInput ||
-              !assertionsArmed ||
               !bytes ||
               overflow ||
               outcome.sandboxFailed ||
               outcome.sandboxDenied ||
               ['spawn-failed', 'unconfirmed', 'cancelled'].includes(outcome.kind);
-            const checks = unavailable
-              ? []
-              : assertions.map(assertion => ({
-                  assertion,
-                  passed: rendered && bytes > afterInput && assertScreen(screen, assertion),
-                }));
-            const error = unavailable
-              ? rejectedInput
-                ? 'Terminal input permission changed.'
-                : 'The terminal screen could not be fully observed.'
-              : observed
-                ? undefined
-                : 'The terminal screen did not meet all predicates before the probe ended.';
-            const observation = {screen: screenText, rows, cols, cursorRow: screen.cursorRow(), error};
+            const error = rejectedInput
+              ? 'Terminal input permission changed.'
+              : unavailable
+                ? 'The terminal screen could not be fully observed.'
+                : failedStep !== undefined
+                  ? `Terminal step ${failedStep + 1} (${timeline.at(-1)?.action}) did not complete.`
+                  : !observed
+                    ? 'The terminal screen did not meet all predicates before the probe ended.'
+                    : undefined;
+            if (unavailable || !finishedSteps) checks = [];
+            const observation = {
+              screen: screenText,
+              rows,
+              cols,
+              cursorRow: screen.cursorRow(),
+              cursorCol: screen.cursorCol(),
+              highlighted: safeText === rawScreen ? screen.highlightedLines() : [],
+              renderHealth: screen.renderHealth(stoppedAt ?? performance.now()),
+              timeline,
+              error,
+            };
             const target = {
-              command: probeText(options.redact, input.cmd, 32768),
-              cwd: probeText(options.redact, verificationCwd(prepared.file.relative)),
+              command: probeText(redact, input.cmd, 32768),
+              cwd: probeText(redact, verificationCwd(prepared.file.relative)),
               ...outcome.verificationIdentity,
               keys: keys.join(''),
               sessionId: options.sessionId?.(),
@@ -548,7 +783,9 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
                 digest: probeDigest([target, observation, checks]),
                 excerpt: clipBytes(screenText, 4096).text,
               },
-              error ?? `Terminal ${cols}×${rows}. ${checks.length} screen assertions passed.`,
+              error
+                ? error + timelineSummary(timeline)
+                : `Terminal ${cols}×${rows}. ${checks.length} screen assertions passed.`,
               timedOut || outcome.kind === 'timeout'
                 ? 'TIMEOUT'
                 : unavailable

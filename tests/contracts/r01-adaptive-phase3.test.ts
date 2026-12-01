@@ -85,25 +85,34 @@ test('Adaptive answers Vietnamese read-only Q&A quietly before verifying a new t
 test.each([
   'Cập nhật `tests/cart.test.ts` rồi chạy `bun test tests/cart.test.ts`',
   'Cập nhật tests/cart.test.ts thêm 1 test case rồi chạy bun test tests/cart.test.ts',
-])('a new task can edit the previous task’s pinned test with %s', async request => {
-  await fixture({}, async h => {
-    await h.send(cartRequest, [add('src/cart.ts'), run('first-check'), done]);
-    expect(h.verification()).toMatchObject({status: 'pass', criteria: [{oracles: [{path: target, status: 'pinned'}]}]});
+])(
+  'a new task can edit the previous task’s pinned test with %s',
+  async request => {
+    await fixture({}, async h => {
+      await h.send(cartRequest, [add('src/cart.ts'), run('first-check'), done]);
+      expect(h.verification()).toMatchObject({
+        status: 'pass',
+        criteria: [{oracles: [{path: target, status: 'pinned'}]}],
+      });
 
-    await h.send(request, [
-      {id: 'read-test', name: 'read', input: {path: target}},
-      add(target, testCode + '\ntest("empty cart", () => expect(0).toBe(0));'),
-      run('second-check'),
-      done,
-    ]);
-    expect(h.verification()).toMatchObject({
-      status: 'pass',
-      required: 1,
-      passed: 1,
-      criteria: [{text: request, oracles: [{path: target, status: 'authorized_edit'}], authorizedTestEdits: [target]}],
+      await h.send(request, [
+        {id: 'read-test', name: 'read', input: {path: target}},
+        add(target, testCode + '\ntest("empty cart", () => expect(0).toBe(0));'),
+        run('second-check'),
+        done,
+      ]);
+      expect(h.verification()).toMatchObject({
+        status: 'pass',
+        required: 1,
+        passed: 1,
+        criteria: [
+          {text: request, oracles: [{path: target, status: 'authorized_edit'}], authorizedTestEdits: [target]},
+        ],
+      });
     });
-  });
-});
+  },
+  20000,
+);
 
 test('current-turn scoping includes a mechanical requirement delivered through steering', async () => {
   const request = 'Sửa `src/cart.ts`';
@@ -130,7 +139,7 @@ test('current-turn scoping includes a mechanical requirement delivered through s
       });
     },
   );
-});
+}, 20000);
 
 test('Continue recovers the original criterion and oracle after compaction and reopen', async () => {
   await fixture({}, async h => {

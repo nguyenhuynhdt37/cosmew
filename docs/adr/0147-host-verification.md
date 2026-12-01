@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell và 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP và 1.92 mở rộng kiểm chứng TUI. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -73,10 +73,9 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   và port. Marker khác làm phép kiểm bị chặn. Sau lần ghi mới, khởi động lại task trước khi kiểm lại.
   Linux với sandbox dùng namespace loopback riêng nên HTTP probe từ host chỉ nhận task chạy không sandbox
   theo quyền hiện có.
-- `verify_terminal` dùng cùng bước kiểm lệnh, cwd và sandbox với `exec_command`. Phím có bước duyệt
-  `process.execute` riêng, xem trước được toàn bộ và xét lại quyền trước khi gửi. PTY riêng dùng script
-  wait, keys, resize, sau đó kiểm chữ hiện/vắng hoặc hàng cursor (1-based). Dùng mô hình ô VT giới hạn
-  từ bộ fixture của sản phẩm. PTY giữ lease của lệnh, được thu hồi khi hoàn thành, hết hạn hoặc bị huỷ.
+- `verify_terminal` dùng cùng bước kiểm lệnh, cwd và sandbox với `exec_command`. Phím và chuột có bước
+  duyệt `process.execute` riêng, xem trước được toàn bộ và xét lại quyền trước mỗi lần gửi. PTY giữ
+  lease của lệnh, được thu hồi khi hoàn thành, hết hạn hoặc bị huỷ.
   Windows thử cấp phát PTY bằng Bun một lần cho mỗi runtime. Khi Bun từ chối cấp phát hoặc khởi chạy PTY,
   probe trả `UNSUPPORTED` và không công bố phiên nền.
 - Với MCP do người dùng cấu hình, danh mục tool có navigation và snapshot/screenshot sẽ được nhắc trong
@@ -280,3 +279,26 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   hoặc lỗi/timeout, probe chờ tối đa 50 ms cho log và ghi tối đa 4 KiB log đã redact từ sau cursor của request.
   Nếu đoạn mới rỗng, probe dùng phần log gần nhất. Log là dữ liệu không tin cậy và không tự thoả assertion.
   Off giữ JSONL 1.85 và không cung cấp probe, gợi ý, fingerprint hoặc sự kiện kiểm chứng.
+
+## R01 giai đoạn 2, kiểm chứng TUI sâu (contract 1.92)
+
+- `verify_terminal` nhận tối đa 32 bước `keys`, `waitFor`, `resize`, `mouse` và `waitStable`. Chuột
+  dùng SGR 1006 với tọa độ 1-based. Bản xem trước nêu thao tác, nút và tọa độ. Kéo chuột cần cả hai
+  tọa độ đích. Nhấp đúp gửi hai cặp nhấn và nhả cách nhau 30 ms, kiểm lại quyền trước cặp thứ hai.
+- `waitStable` chờ byte PTY mới sau lần gửi phím, chuột hoặc resize gần nhất, rồi quan sát khoảng im
+  `quietMs` không đổi chữ, style hoặc cursor. Bước dùng timeout riêng nếu được cấu hình và luôn chịu
+  lease chung của probe.
+- Mô hình ô VT giữ dấu kết hợp, màn hình phụ, scrolling region, cursor và style SGR. Highlight nhận
+  diện màu nền, đảo màu và dấu chọn cùng màu với nhãn trong picker. Có thêm kiểm tra
+  `cursor_col`, `highlighted_contains`, `matches_regex` và `no_flicker`. Regex được kiểm trước khi
+  duyệt, chạy trên tối đa 20.000 byte văn bản đã redact trong worker với ngân sách 250 ms mỗi lần
+  đánh giá. Regex dùng cờ Unicode và multiline.
+- Một burst bắt đầu khi có ít nhất sáu lần vẽ lại toàn màn hình trong cửa sổ 100 ms. Probe đếm burst
+  mới khi hai cửa sổ đạt ngưỡng cách nhau hơn 100 ms. `no_flicker` mặc định cho phép
+  0 burst. Biên nhận có thể lưu cột cursor, tối đa 16 vùng highlight, số frame, số burst và thời
+  gian yên. Nếu phần chữ bị redact, probe bỏ highlight của mẫu đó để tránh lộ từng phần secret
+  qua ranh giới style.
+- Timeline giữ tối đa 16 frame gần nhất, với số bước từ 0, thao tác, vị trí cursor và diff theo dòng.
+  Probe redact toàn bộ ảnh chữ trước khi cắt diff và excerpt. Khi bước hoặc assertion thất bại,
+  nội dung tool kèm tóm tắt các dòng thay đổi. Digest bao gồm quan sát mở rộng. Lịch sử cũ vẫn đọc
+  được vì các trường mới là tùy chọn. Off giữ JSONL 1.85.

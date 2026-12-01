@@ -62,6 +62,7 @@ export type PreparedTool = {
       sessionId?: string;
       toolName?: string;
       probeKeys?: string[];
+      probeInputPreview?: string[];
       observedCommand?: string;
       /** Effective sandbox of a launch; stdin carries its session's launch sandbox instead. */
       sandbox?: CommandSandbox;

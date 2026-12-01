@@ -77,14 +77,37 @@ export const httpAssertionSchema = z.discriminatedUnion('kind', [
 export const screenAssertionSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind: z.enum(['text_present', 'text_absent']), text: textLiteral}),
   z.strictObject({kind: z.literal('cursor_row'), equals: z.number().int().min(1).max(60)}),
+  z.strictObject({kind: z.literal('cursor_col'), equals: z.number().int().min(1).max(300)}),
+  z.strictObject({kind: z.literal('matches_regex'), pattern: z.string().min(1).max(200)}),
+  z.strictObject({kind: z.literal('highlighted_contains'), text: z.string().min(1).max(200)}),
+  z.strictObject({kind: z.literal('no_flicker'), maxRedrawBursts: z.number().int().min(0).max(20).optional()}),
 ]);
+const mouseCol = z.number().int().min(1).max(300);
+const mouseRow = z.number().int().min(1).max(120);
 export const terminalStepSchema = z.union([
   z.strictObject({keys: z.string().min(1).max(256)}),
   z.strictObject({
     resize: z.strictObject({cols: z.number().int().min(10).max(160), rows: z.number().int().min(5).max(60)}),
   }),
   z.strictObject({waitFor: screenAssertionSchema}),
+  z.strictObject({
+    mouse: z.strictObject({
+      action: z.enum(['click', 'double_click', 'wheel_up', 'wheel_down', 'drag']),
+      col: mouseCol,
+      row: mouseRow,
+      button: z.enum(['left', 'middle', 'right']).optional(),
+      toCol: mouseCol.optional(),
+      toRow: mouseRow.optional(),
+    }),
+  }),
+  z.strictObject({
+    waitStable: z.strictObject({
+      quietMs: z.number().int().min(50).max(5000),
+      timeoutMs: z.number().int().min(100).max(15000).optional(),
+    }),
+  }),
 ]);
+export const terminalStepsSchema = z.array(terminalStepSchema).max(32);
 export type HttpAssertion = z.infer<typeof httpAssertionSchema>;
 export type ScreenAssertion = z.infer<typeof screenAssertionSchema>;
 export type TerminalProbeStep = z.infer<typeof terminalStepSchema>;
@@ -187,6 +210,24 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
       rows: count,
       cols: count,
       cursorRow: count,
+      cursorCol: count.optional(),
+      highlighted: z.array(z.string().max(240)).max(16).optional(),
+      renderHealth: z
+        .object({frameCount: count, redrawBursts: count, flickerDetected: z.boolean(), quietMs: count})
+        .optional(),
+      timeline: z
+        .array(
+          z.object({
+            stepIndex: count,
+            action: z.string().max(100),
+            cursorRow: count,
+            cursorCol: count,
+            changedLines: z.array(z.string().max(240)).max(8),
+            screenExcerpt: z.string().max(480).optional(),
+          }),
+        )
+        .max(16)
+        .optional(),
       error: z.string().max(256).optional(),
     }),
     assertions: z.array(z.object({assertion: screenAssertionSchema, passed: z.boolean()})).max(8),

@@ -42,6 +42,7 @@ import {ProcessSupervisor} from './process';
 import {proxyEnvironment} from './proxy';
 import {likelySandboxDenied} from './sandbox-denial';
 import {SeatbeltSandbox, secretPatterns} from './seatbelt-profile';
+import {isWindowsConPtyAvailable, spawnWindowsConPty, type WindowsConPtyProcess} from './windows-conpty';
 
 export const NATIVE_LIMITS = {
   minLeaseMs: 1000,
@@ -169,7 +170,7 @@ interface NativeSession {
   taskChanged?: () => void;
   pid?: number;
   pipeChild?: ChildProcess;
-  ptyChild?: ReturnType<typeof Bun.spawn>;
+  ptyChild?: ReturnType<typeof Bun.spawn> | WindowsConPtyProcess;
   probe?: TerminalProbeControl;
 }
 
@@ -279,6 +280,7 @@ export class NativeCommandRuntime implements CommandRuntime {
 
   private readonly os: NodeJS.Platform;
   private windowsPtyAvailable?: boolean;
+  private windowsBunTerminal?: boolean;
   private readonly serviceSandbox?: NativeSandbox;
   private readonly bwrapPath?: string;
   private readonly socatPath?: string;
@@ -416,9 +418,11 @@ export class NativeCommandRuntime implements CommandRuntime {
     try {
       const terminal = new Bun.Terminal({cols: 120, rows: 40, data() {}});
       terminal.close();
+      this.windowsBunTerminal = true;
       return true;
     } catch {
-      return false;
+      this.windowsBunTerminal = false;
+      return isWindowsConPtyAvailable();
     }
   }
 
@@ -818,24 +822,40 @@ export class NativeCommandRuntime implements CommandRuntime {
     }
   }
 
-  /** PTY session: Bun allocates the terminal; the child becomes its session leader. */
+  /** PTY session: Bun allocates the terminal on POSIX; Windows falls back to native ConPTY (ADR 0153). */
   private startPty(session: NativeSession, argv: string[], cwd: string): void {
-    const child = Bun.spawn(argv, {
-      cwd,
-      env: this.sessionEnv(session),
-      terminal: {
+    const onData = (data: Uint8Array) => {
+      session.probe?.onData(data);
+      recordOutput(session, 'stdout', Buffer.from(data));
+    };
+    let child: ReturnType<typeof Bun.spawn> | WindowsConPtyProcess;
+    if (process.platform === 'win32' && this.windowsBunTerminal !== true) {
+      const searchPath = this.os === 'win32' ? this.path : (process.env.PATH ?? '');
+      const program = resolveWindowsConPtyProgram(argv[0] ?? '', searchPath);
+      if (!program) throw new FutrynError('UNSUPPORTED');
+      child = spawnWindowsConPty([program, ...argv.slice(1)], {
+        cwd,
+        env: deduplicateWindowsEnv(this.sessionEnv(session)),
         cols: 120,
         rows: 40,
-        data: (_terminal, data) => {
-          session.probe?.onData(data);
-          recordOutput(session, 'stdout', Buffer.from(data));
+        onData,
+      });
+    } else {
+      const spawned = Bun.spawn(argv, {
+        cwd,
+        env: this.sessionEnv(session),
+        terminal: {
+          cols: 120,
+          rows: 40,
+          data: (_terminal, data) => onData(data),
         },
-      },
-    });
-    if (!child.terminal) {
-      void child.exited.catch(() => {});
-      child.kill();
-      throw new FutrynError('UNSUPPORTED');
+      });
+      if (!spawned.terminal) {
+        void spawned.exited.catch(() => {});
+        spawned.kill();
+        throw new FutrynError('UNSUPPORTED');
+      }
+      child = spawned;
     }
     session.ptyChild = child;
     session.pid = child.pid;
@@ -1325,6 +1345,14 @@ function outcomeKind(session: NativeSession): CommandOutcome['kind'] {
 function signalGroup(session: NativeSession, signal: NodeJS.Signals): void {
   if (session.exitObserved || session.spawnFailed) return;
   if (process.platform === 'win32') {
+    if (session.ptyChild) {
+      try {
+        session.ptyChild.kill(signal);
+        return;
+      } catch {
+        /* fall through to taskkill */
+      }
+    }
     if (session.pid) {
       try {
         spawnSync('taskkill', ['/T', '/F', '/PID', String(session.pid)], {stdio: 'ignore', windowsHide: true});
@@ -1555,6 +1583,21 @@ export function findExecutable(
     }
   }
   return undefined;
+}
+
+function resolveWindowsConPtyProgram(program: string, searchPath: string): string | undefined {
+  if (!program) return undefined;
+  const resolved = /^[A-Za-z]:[\\/]/.test(program) ? program : findExecutable(program, searchPath, 'win32');
+  return resolved && /^[A-Za-z]:[\\/]/.test(resolved) ? resolved : undefined;
+}
+
+function deduplicateWindowsEnv(env: Record<string, string>): Record<string, string> {
+  const byUpper = new Map<string, [string, string]>();
+  for (const [key, value] of Object.entries(env)) {
+    if (!key || key.includes('=') || key.includes('\0') || typeof value !== 'string' || value.includes('\0')) continue;
+    byUpper.set(key.toUpperCase(), [key, value]);
+  }
+  return Object.fromEntries(byUpper.values());
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

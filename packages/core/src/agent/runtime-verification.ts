@@ -145,6 +145,14 @@ export function assertionLabel(assertion: HttpAssertion | ScreenAssertion): stri
       return `screen omits ${JSON.stringify(assertion.text)}`;
     case 'cursor_row':
       return `cursor at row ${assertion.equals}`;
+    case 'cursor_col':
+      return `cursor at column ${assertion.equals}`;
+    case 'matches_regex':
+      return `screen matches ${JSON.stringify(assertion.pattern)}`;
+    case 'highlighted_contains':
+      return `highlight contains ${JSON.stringify(assertion.text)}`;
+    case 'no_flicker':
+      return `at most ${assertion.maxRedrawBursts ?? 0} redraw bursts`;
   }
 }
 
