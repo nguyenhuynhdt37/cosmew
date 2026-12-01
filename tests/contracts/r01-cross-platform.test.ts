@@ -1,5 +1,6 @@
 import {expect, spyOn, test} from 'bun:test';
 import {verificationOraclePathSchema} from '@cosmew/contracts';
+import {once} from 'node:events';
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {Socket} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -12,10 +13,15 @@ import {
   inspectProc,
   linuxOwnedPids,
   matchingProcRows,
+  ownedSocket,
+  parseProcessEntry32W,
   parseProcStat,
   parseProcTcp,
+  parseWindowsTcpTableV4,
+  parseWindowsTcpTableV6,
   procSocketInode,
   windowsInspectorInvocation,
+  windowsNativeOwnedPids,
   windowsOwnedPids,
   windowsSocketOwner,
 } from '../../packages/tools/src/runtimes/verification-http-inspect';
@@ -279,6 +285,166 @@ test('Linux listener capability requires both procfs TCP tables', () => {
 });
 
 const systemRoot = String.raw`D:\Windows`;
+
+test('Windows listener capability recognizes both native DLLs on supported architectures', () => {
+  const exists = (path: string) =>
+    path === `${systemRoot}\\System32\\iphlpapi.dll` || path === `${systemRoot}\\System32\\kernel32.dll`;
+  const options = {platform: 'win32', env: {SystemRoot: systemRoot}, exists} as const;
+  expect(canInspectLocalListeners({...options, arch: 'x64'})).toBe(true);
+  expect(canInspectLocalListeners({...options, arch: 'arm64'})).toBe(true);
+  expect(canInspectLocalListeners({...options, arch: 'ia32'})).toBe(false);
+  expect(canInspectLocalListeners({...options, arch: 'x64', exists: path => path.endsWith('iphlpapi.dll')})).toBe(
+    false,
+  );
+  expect(
+    canInspectLocalListeners({...options, arch: 'x64', env: {SystemRoot: String.raw`..\Windows`}, exists: () => true}),
+  ).toBe(false);
+});
+
+test('Windows native IPv4 TCP rows decode the state, network-order ports and owning PID', () => {
+  const table = Buffer.from(
+    [
+      '03000000',
+      '02000000 7f000001 1f900000 00000000 00000000 28000000',
+      '05000000 7f000001 1f900000 7f000001 c3500000 2a000000',
+      '0b000000 7f000001 1f900000 7f000001 c3510000 2b000000',
+    ]
+      .join('')
+      .replaceAll(' ', ''),
+    'hex',
+  );
+  expect(parseWindowsTcpTableV4(table)).toEqual([
+    {state: 'LISTEN', pid: 40, local: {address: '127.0.0.1', port: 8080}, remote: {address: '0.0.0.0', port: 0}},
+    {
+      state: 'ESTABLISHED',
+      pid: 42,
+      local: {address: '127.0.0.1', port: 8080},
+      remote: {address: '127.0.0.1', port: 50000},
+    },
+  ]);
+  expect(parseWindowsTcpTableV4(table.subarray(0, -1))).toEqual([]);
+});
+
+test('Windows native IPv6 TCP rows decode loopback and mapped IPv4 without mixing scope IDs and ports', () => {
+  const loopback = '00000000000000000000000000000001';
+  const wildcard = '00000000000000000000000000000000';
+  const mapped = '00000000000000000000ffff7f000001';
+  const table = Buffer.from(
+    [
+      '02000000',
+      `${loopback} 00000000 1f900000 ${wildcard} 00000000 00000000 02000000 28000000`,
+      `${mapped} 00000000 1f900000 ${mapped} 00000000 c3500000 05000000 2a000000`,
+    ]
+      .join('')
+      .replaceAll(' ', ''),
+    'hex',
+  );
+  expect(parseWindowsTcpTableV6(table)).toEqual([
+    {state: 'LISTEN', pid: 40, local: {address: '::1', port: 8080}, remote: {address: '::', port: 0}},
+    {
+      state: 'ESTABLISHED',
+      pid: 42,
+      local: {address: '127.0.0.1', port: 8080},
+      remote: {address: '127.0.0.1', port: 50000},
+    },
+  ]);
+  expect(parseWindowsTcpTableV6(table.subarray(0, 3))).toEqual([]);
+});
+
+test('Windows native PROCESSENTRY32W uses the 568-byte 64-bit layout', () => {
+  const entry = Buffer.alloc(568, 0xcc);
+  entry.writeUInt32LE(568, 0);
+  entry.writeUInt32LE(42, 8);
+  entry.writeUInt32LE(40, 32);
+  expect(parseProcessEntry32W(entry)).toEqual({pid: 42, ppid: 40});
+  expect(parseProcessEntry32W(entry.subarray(0, 567))).toBeUndefined();
+  entry.writeUInt32LE(556, 0);
+  expect(parseProcessEntry32W(entry)).toBeUndefined();
+});
+
+test('Windows native ownership rejects older children of recycled PIDs and their subtrees', () => {
+  const created = 134300000000000000n;
+  const processes = [
+    {pid: 43, ppid: 42, created: created + 2n},
+    {pid: 40, ppid: 8, created},
+    {pid: 42, ppid: 40, created: created + 1n},
+    {pid: 50, ppid: 8, created: created + 1n},
+    {pid: 51, ppid: 40, created: created - 1n},
+    {pid: 52, ppid: 51, created: created + 3n},
+    {pid: 53, ppid: 42, created},
+  ];
+  expect([...windowsNativeOwnedPids(processes, 40)]).toEqual([40, 42, 43]);
+  expect(
+    windowsNativeOwnedPids(
+      processes.filter(row => row.pid !== 40),
+      40,
+    ).size,
+  ).toBe(0);
+});
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows finds a real child Bun server and rejects a foreign server',
+  async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response('child')});
+    console.log(server.port);
+  `,
+      ],
+      {stdout: 'pipe', stderr: 'inherit', timeout: 8000},
+    );
+    const host = '127.0.0.1';
+    const signal = AbortSignal.timeout(7000);
+    try {
+      let output = '';
+      for await (const chunk of child.stdout) {
+        output += Buffer.from(chunk).toString('utf8');
+        if (output.includes('\n')) break;
+      }
+      const childPort = Number(output.trim());
+      expect(childPort).toBeGreaterThan(0);
+      const foreign = Bun.serve({hostname: host, port: 0, fetch: () => new Response('foreign')});
+      try {
+        const foreignPort = foreign.port;
+        if (!foreignPort) throw new Error('Foreign server did not bind a port.');
+        for (const [port, pid] of [
+          [childPort, child.pid],
+          [foreignPort, undefined],
+        ] as const) {
+          const endpoint = {host, port} as const;
+          expect(await ownedSocket(child.pid, endpoint, signal)).toBe(pid);
+          const socket = new Socket();
+          try {
+            const connected = once(socket, 'connect', {signal});
+            socket.connect(port, host);
+            await connected;
+            const clientPort = socket.localPort;
+            if (!clientPort) throw new Error('Client socket did not bind a port.');
+            const serverPid = pid ?? process.pid;
+            let established = await ownedSocket(serverPid, endpoint, signal, clientPort);
+            for (let attempt = 1; attempt < 4 && established === undefined; attempt++) {
+              await Bun.sleep(25);
+              established = await ownedSocket(serverPid, endpoint, signal, clientPort);
+            }
+            expect(established).toBe(serverPid);
+            if (pid === undefined) expect(await ownedSocket(child.pid, endpoint, signal, clientPort)).toBeUndefined();
+          } finally {
+            socket.destroy();
+          }
+        }
+      } finally {
+        foreign.stop(true);
+      }
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  },
+  10000,
+);
 
 test('Windows inspector invokes a fixed PowerShell script with a clean validated environment', () => {
   const invocation = windowsInspectorInvocation(40, v4, 50000, {

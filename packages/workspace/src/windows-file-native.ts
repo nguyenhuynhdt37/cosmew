@@ -44,6 +44,11 @@ export function classifyNtStatus(status: number): 'ok' | 'missing' | 'exists' | 
   }
 }
 
+export function unsupportedNtRenameInfoClass(status: number): boolean {
+  const code = status >>> 0;
+  return code === 0xc0000003 || code === 0xc000000d || code === 0xc00000bb;
+}
+
 // Windows x64 and arm64 both align pointers to 8 bytes (LLP64).
 const layouts = {
   x64: {unicodeSize: 16, attributesSize: 48, renameSize: 24},
@@ -84,6 +89,7 @@ const ntSymbols = {
     returns: 'i32',
   },
   NtClose: {args: ['u64'], returns: 'i32'},
+  NtSetInformationFile: {args: ['u64', 'buffer', 'buffer', 'u32', 'u32'], returns: 'i32'},
 } as const;
 
 const kernelSymbols = {
@@ -101,15 +107,16 @@ const kernelSymbols = {
 const FileInfo = {
   Basic: 0,
   Standard: 1,
-  Rename: 3,
   Disposition: 4,
   AttributeTag: 9,
   FullDirectory: 14,
   FullDirectoryRestart: 15,
   Id: 18,
   DispositionEx: 21,
-  RenameEx: 22,
 } as const;
+
+const FileRenameInformation = 10;
+const FileRenameInformationEx = 65;
 
 const READ_DATA = 0x1; // FILE_LIST_DIRECTORY for directories.
 const GENERIC_WRITE = 0x40000000;
@@ -389,13 +396,22 @@ export class WindowsFiles {
 
   rename(handle: WindowsHandle, parent: WindowsHandle, name: string, replace: boolean): void {
     if (!validWindowsName(name)) throw new WindowsFileError('unsafe');
-    const info = fileRenameInfo(this.arch, parent, name, replace ? 3 : 0);
-    let error = replace ? this.set(handle, FileInfo.RenameEx, info) : this.set(handle, FileInfo.Rename, info);
-    if (replace && unsupportedInfoClass(error)) {
+    const ioStatus = Buffer.alloc(16);
+    const info = fileRenameInfo(this.arch, parent, name, replace ? 3 : 0); // REPLACE_IF_EXISTS | POSIX_SEMANTICS
+    // NtSetInformationFile accepts the pinned parent handle in RootDirectory.
+    let status = this.nt.NtSetInformationFile(
+      handle,
+      ioStatus,
+      info,
+      info.length,
+      replace ? FileRenameInformationEx : FileRenameInformation,
+    );
+    if (replace && unsupportedNtRenameInfoClass(status)) {
       info.writeUInt32LE(1); // ReplaceIfExists in the classic structure.
-      error = this.set(handle, FileInfo.Rename, info);
+      status = this.nt.NtSetInformationFile(handle, ioStatus, info, info.length, FileRenameInformation);
     }
-    if (error) throw new WindowsFileError(error === 80 || error === 183 ? 'exists' : 'failed');
+    const result = classifyNtStatus(status);
+    if (result !== 'ok') throw new WindowsFileError(result === 'missing' ? 'failed' : result);
   }
 
   delete(handle: WindowsHandle): void {

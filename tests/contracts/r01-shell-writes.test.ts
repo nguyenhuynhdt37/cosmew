@@ -1,6 +1,16 @@
 import {expect, test} from 'bun:test';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {NativeCommandRuntime} from '@cosmew/tools';
@@ -116,12 +126,11 @@ test('a check that rewrites a tracked file invalidates its own evidence', async 
 
 test('read-only shell commands preserve a passing check', async () => {
   await fixture(async h => {
-    const win = process.platform === 'win32';
     const {tools} = await h.send(request, [
       run('check'),
-      run('ls', win ? 'dir src' : 'ls src'),
-      run('cat', win ? 'type src\\x.ts' : 'cat src/x.ts'),
-      run('git', 'git status'),
+      run('ls', 'git ls-files src'),
+      run('show', 'git show HEAD:src/x.ts'),
+      run('status', 'git --no-optional-locks status'),
       done,
     ]);
     expect(tools.map(tool => tool.exitCode)).toEqual([0, 0, 0, 0]);
@@ -218,6 +227,22 @@ test('Git inspection disables repository-configured fsmonitor and clean filters'
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows workspace fingerprint accepts a junction alias for the root',
+  async () => {
+    await fixture(async h => {
+      const alias = join(h.workspace, '..', 'workspace-alias');
+      symlinkSync(h.workspace, alias, 'junction');
+      const capture = (root: string) =>
+        createWorkspaceFingerprint(root).capture([], async () => undefined, new AbortController().signal);
+      const canonical = await capture(realpathSync.native(h.workspace));
+      const aliased = await capture(alias);
+      expect(canonical.coverage).toBe('complete');
+      expect(aliased).toEqual(canonical);
+    });
+  },
+);
 
 test('write_stdin records a workspace write made by the collected process', async () => {
   const input = {session_id: '', chars: 'go\n'};

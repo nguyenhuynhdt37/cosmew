@@ -78,6 +78,13 @@ for (const [name, api] of Object.entries({workspace, persistence})) {
     expect(api.classifyNtStatus(0x00000103)).toBe('failed');
   });
 
+  test(`${name}: NT rename fallback is limited to unsupported info class statuses`, () => {
+    for (const status of [0xc0000003, 0xc000000d, 0xc00000bb])
+      expect(api.unsupportedNtRenameInfoClass(status | 0)).toBe(true);
+    for (const status of [0, 87, 0xc0000022, 0xc0000035, 0xc000050b])
+      expect(api.unsupportedNtRenameInfoClass(status | 0)).toBe(false);
+  });
+
   for (const arch of ['x64', 'arm64'] as const)
     test(`${name}: Windows ${arch} native struct layouts`, () => {
       const parent = 0x12345678n;

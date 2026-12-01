@@ -1,3 +1,4 @@
+import {dlopen} from 'bun:ffi';
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {readdir, readFile, readlink} from 'node:fs/promises';
@@ -12,25 +13,36 @@ type EndpointAddress = {address: string; port: number};
 type LinuxProcess = ProcessEntry & {pgid: number; start: string};
 type ProcRow = Omit<TcpRow, 'state'> & {state: TcpRow['state'] | 'SYN_RECV'; inode?: string};
 type WindowsRow = TcpRow & {pid: number};
+type WindowsProcess = ProcessEntry & {created: bigint};
 
 const exec = promisify(execFile);
 const MAX_WINDOWS_OUTPUT = 4 * 1024 * 1024;
+const WINDOWS_TCP_DLL = 'iphlpapi.dll';
+const WINDOWS_PROCESS_DLL = 'kernel32.dll';
 const LSOF_PATHS = ['/usr/sbin/lsof', '/usr/bin/lsof'];
 
 type InspectorOptions = {
   platform?: NodeJS.Platform;
+  arch?: NodeJS.Architecture;
   env?: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
 };
 
 export function canInspectLocalListeners({
   platform = process.platform,
+  arch = process.arch,
   env = process.env,
   exists = existsSync,
 }: InspectorOptions = {}): boolean {
   if (platform === 'win32') {
     const system = windowsSystemDirectory(env);
-    return !!system && exists(win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+    return (
+      !!system &&
+      (((arch === 'x64' || arch === 'arm64') &&
+        exists(win32.join(system, WINDOWS_TCP_DLL)) &&
+        exists(win32.join(system, WINDOWS_PROCESS_DLL))) ||
+        exists(win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')))
+    );
   }
   if (platform === 'linux') return ['/proc/self/stat', '/proc/net/tcp', '/proc/net/tcp6'].every(exists);
   return platform === 'darwin' && LSOF_PATHS.some(exists);
@@ -308,6 +320,188 @@ function windowsSystemDirectory(env: NodeJS.ProcessEnv): string | undefined {
   return root && win32.join(root, 'System32');
 }
 
+const windowsTcpSymbols = {
+  GetExtendedTcpTable: {args: ['buffer', 'buffer', 'i32', 'u32', 'i32', 'u32'], returns: 'u32'},
+} as const;
+
+const windowsProcessSymbols = {
+  CreateToolhelp32Snapshot: {args: ['u32', 'u32'], returns: 'u64'},
+  Process32FirstW: {args: ['u64', 'buffer'], returns: 'i32'},
+  Process32NextW: {args: ['u64', 'buffer'], returns: 'i32'},
+  OpenProcess: {args: ['u32', 'i32', 'u32'], returns: 'u64'},
+  GetProcessTimes: {args: ['u64', 'buffer', 'buffer', 'buffer', 'buffer'], returns: 'i32'},
+  CloseHandle: {args: ['u64'], returns: 'i32'},
+} as const;
+
+function loadWindowsNativeInspector() {
+  if (process.arch !== 'x64' && process.arch !== 'arm64') return null;
+  const system = windowsSystemDirectory(process.env);
+  if (!system) return null;
+  try {
+    const tcp = dlopen(win32.join(system, WINDOWS_TCP_DLL), windowsTcpSymbols);
+    try {
+      return {tcp, processes: dlopen(win32.join(system, WINDOWS_PROCESS_DLL), windowsProcessSymbols)};
+    } catch {
+      tcp.close();
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+type WindowsNativeInspector = NonNullable<ReturnType<typeof loadWindowsNativeInspector>>;
+type WindowsKernel = WindowsNativeInspector['processes']['symbols'];
+let windowsNativeInspector: WindowsNativeInspector | null | undefined;
+
+const AF_INET = 2;
+const AF_INET6 = 23;
+const PROCESS_ENTRY_SIZE = 568;
+const windowsTcpLayouts = {
+  [AF_INET]: {size: 24, state: 0, local: 4, localPort: 8, remote: 12, remotePort: 16, pid: 20},
+  [AF_INET6]: {size: 56, local: 0, localPort: 20, remote: 24, remotePort: 44, state: 48, pid: 52},
+} as const;
+
+function parseWindowsTcpTable(table: Buffer, family: typeof AF_INET | typeof AF_INET6): WindowsRow[] {
+  const layout = windowsTcpLayouts[family];
+  if (table.length < 4) return [];
+  const count = table.readUInt32LE();
+  if (count * layout.size > table.length - 4) return [];
+  const address = (offset: number) =>
+    family === AF_INET
+      ? table.subarray(offset, offset + 4).join('.')
+      : normalizeAddress(Array.from({length: 8}, (_, i) => table.readUInt16BE(offset + i * 2).toString(16)).join(':'))!;
+  const rows: WindowsRow[] = [];
+  for (let i = 0; i < count; i++) {
+    const row = 4 + i * layout.size;
+    const code = table.readUInt32LE(row + layout.state);
+    const state = code === 2 ? 'LISTEN' : code === 5 ? 'ESTABLISHED' : undefined;
+    const pid = table.readUInt32LE(row + layout.pid);
+    if (!state || !validPid(pid)) continue;
+    rows.push({
+      state,
+      pid,
+      local: {address: address(row + layout.local), port: table.readUInt16BE(row + layout.localPort)},
+      remote: {address: address(row + layout.remote), port: table.readUInt16BE(row + layout.remotePort)},
+    });
+  }
+  return rows;
+}
+
+export function parseWindowsTcpTableV4(table: Buffer): WindowsRow[] {
+  return parseWindowsTcpTable(table, AF_INET);
+}
+
+export function parseWindowsTcpTableV6(table: Buffer): WindowsRow[] {
+  return parseWindowsTcpTable(table, AF_INET6);
+}
+
+export function parseProcessEntry32W(entry: Buffer): ProcessEntry | undefined {
+  if (entry.length < PROCESS_ENTRY_SIZE || entry.readUInt32LE() !== PROCESS_ENTRY_SIZE) return;
+  const pid = entry.readUInt32LE(8);
+  if (!validPid(pid)) return;
+  return {pid, ppid: entry.readUInt32LE(32)};
+}
+
+export function windowsNativeOwnedPids(entries: readonly WindowsProcess[], rootPid: number): Set<number> {
+  return ownedProcessTree(entries, rootPid, (parent, child) => child.created >= parent.created);
+}
+
+function readWindowsTcpTable(
+  getTable: WindowsNativeInspector['tcp']['symbols']['GetExtendedTcpTable'],
+  family: typeof AF_INET | typeof AF_INET6,
+): WindowsRow[] | undefined {
+  const size = Buffer.alloc(4);
+  let table = Buffer.alloc(16 * 1024);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    size.writeUInt32LE(table.length);
+    const status = getTable(table, size, 0, family, 5 /* TCP_TABLE_OWNER_PID_ALL */, 0);
+    if (!status) return parseWindowsTcpTable(table, family);
+    const required = size.readUInt32LE();
+    if (status !== 122 /* ERROR_INSUFFICIENT_BUFFER */ || required <= table.length || required > 16 * 1024 * 1024)
+      return;
+    table = Buffer.alloc(required);
+  }
+}
+
+function snapshotWindowsProcesses(kernel: WindowsKernel): ProcessEntry[] | undefined {
+  const snapshot = kernel.CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
+  if (snapshot === 0xffff_ffff_ffff_ffffn) return; // INVALID_HANDLE_VALUE
+  try {
+    const entries: ProcessEntry[] = [];
+    const entry = Buffer.alloc(PROCESS_ENTRY_SIZE);
+    entry.writeUInt32LE(PROCESS_ENTRY_SIZE);
+    if (!kernel.Process32FirstW(snapshot, entry)) return;
+    do {
+      const process = parseProcessEntry32W(entry);
+      if (process) entries.push(process);
+    } while (kernel.Process32NextW(snapshot, entry));
+    return entries;
+  } finally {
+    kernel.CloseHandle(snapshot);
+  }
+}
+
+function windowsProcessCreation(kernel: WindowsKernel, pid: number): bigint | undefined {
+  const handle = kernel.OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, 0, pid);
+  if (!handle) return;
+  try {
+    const times = Buffer.alloc(32);
+    const ok = kernel.GetProcessTimes(handle, times, times.subarray(8), times.subarray(16), times.subarray(24));
+    if (ok) return times.readBigUInt64LE();
+  } finally {
+    kernel.CloseHandle(handle);
+  }
+}
+
+function inspectWindowsNative(
+  inspector: WindowsNativeInspector,
+  rootPid: number,
+  endpoint: Endpoint,
+  signal: AbortSignal,
+  clientPort?: number,
+): number | undefined {
+  const kernel = inspector.processes.symbols;
+  const rootCreated = windowsProcessCreation(kernel, rootPid);
+  if (rootCreated === undefined) return;
+  const entries = snapshotWindowsProcesses(kernel);
+  if (!entries) return;
+  const candidates = ownedProcessTree(entries, rootPid, () => true);
+  const processes = new Map<number, WindowsProcess>();
+  for (const entry of entries) {
+    if (!candidates.has(entry.pid)) continue;
+    signal.throwIfAborted();
+    const created = entry.pid === rootPid ? rootCreated : windowsProcessCreation(kernel, entry.pid);
+    if (created !== undefined) processes.set(entry.pid, {...entry, created});
+  }
+  const owned = windowsNativeOwnedPids([...processes.values()], rootPid);
+  if (!owned.size) return;
+
+  const getTable = inspector.tcp.symbols.GetExtendedTcpTable;
+  const ipv4 = endpoint.host === '127.0.0.1' ? readWindowsTcpTable(getTable, AF_INET) : [];
+  const ipv6 = readWindowsTcpTable(getTable, AF_INET6);
+  if (!ipv4 || !ipv6) return;
+  const matching = [...ipv4, ...ipv6].filter(row => owned.has(row.pid) && matchesSocket(row, endpoint, clientPort));
+  if (!matching.length) return;
+
+  // Cross-check the snapshot's parent links in case a descendant PID was recycled between
+  // the first snapshot and its first creation-time read. Check identities again after the TCP read.
+  const current = snapshotWindowsProcesses(kernel);
+  if (!current) return;
+  const parents = new Map(current.map(({pid, ppid}) => [pid, ppid]));
+  const stillOwned = (pid: number) => {
+    while (pid !== rootPid) {
+      const previous = processes.get(pid);
+      if (!previous || parents.get(pid) !== previous.ppid || windowsProcessCreation(kernel, pid) !== previous.created)
+        return false;
+      pid = previous.ppid;
+    }
+    return parents.has(rootPid) && windowsProcessCreation(kernel, rootPid) === rootCreated;
+  };
+  signal.throwIfAborted();
+  return matching.find(row => stillOwned(row.pid))?.pid;
+}
+
 const WINDOWS_INSPECT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = Join-Path $PSHOME 'Modules'
@@ -517,6 +711,15 @@ export async function ownedSocket(
   if (!validPid(rootPid)) return;
   try {
     if (process.platform === 'win32') {
+      if (
+        !validPort(endpoint.port) ||
+        (endpoint.host !== '127.0.0.1' && endpoint.host !== '::1') ||
+        (clientPort !== undefined && !validPort(clientPort))
+      )
+        return;
+      if (windowsNativeInspector === undefined) windowsNativeInspector = loadWindowsNativeInspector();
+      if (windowsNativeInspector)
+        return inspectWindowsNative(windowsNativeInspector, rootPid, endpoint, signal, clientPort);
       const invocation = windowsInspectorInvocation(rootPid, endpoint, clientPort);
       if (!invocation || !processIsAlive(rootPid)) return;
       const {file, args, cwd, env} = invocation;

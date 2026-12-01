@@ -188,7 +188,7 @@ test('same-account default and session-only model switches update the active ses
   expect(client.activeSession()?.id).toBe(sessionId);
   expect(client.status().selection).toEqual({accountId: accountA.id, modelId: 'model-b'});
   expect(app.settings.read().selection).toEqual({accountId: accountA.id, modelId: 'model-b'});
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
   expect(client.permissionMode()).toBe('default');
   expect(client.mode()).toBe('plan');
 
@@ -208,7 +208,7 @@ test('same-account default and session-only model switches update the active ses
 
   await drain(client, 'turn 3 with model-c');
   expect(mock.wire.at(-1)!.body.model).toBe('model-c');
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
   expect(client.getSession(sessionId)?.turns?.map(t => t.modelId)).toEqual(['model-a', 'model-b', 'model-c']);
 });
 
@@ -262,7 +262,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   expect(client.activeSession()?.id).toBe(originalSessionId);
   expect(client.status().sessionTitle).toBe('Pinned investigation');
   expect(client.status().selection).toEqual({accountId: accountB.id, modelId: 'model-b'});
-  expect(app.conversations.list(realpathSync(ws))).toHaveLength(1);
+  expect(app.conversations.list(realpathSync.native(ws))).toHaveLength(1);
 
   // Compact on the same session using model-b, then chat further.
   expect(await client.compact()).toMatchObject({compacted: true, strategy: 'model'});
@@ -715,7 +715,7 @@ test('cross-provider in-place switch never leaks providerReplay signatures from 
   client.selectModel('model-a', {accountId: accountA.id});
 
   const sessionId = app.conversations.create({accountId: accountA.id, modelId: 'model-a'});
-  app.conversations.bindWorkspace(sessionId, realpathSync(ws));
+  app.conversations.bindWorkspace(sessionId, realpathSync.native(ws));
   app.conversations.append(sessionId, {role: 'user', content: 'Turn A'}, 'committed');
   app.conversations.append(
     sessionId,

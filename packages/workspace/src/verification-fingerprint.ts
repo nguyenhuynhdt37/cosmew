@@ -287,11 +287,21 @@ async function gitRecords(root: string, signal: AbortSignal): Promise<GitRecords
 }
 
 export function createWorkspaceFingerprint(root: string): WorkspaceFingerprintPort {
+  let canonicalRoot = process.platform === 'win32' ? undefined : root;
   return {
     async capture(oraclePaths, readOracle, signal) {
       const deadline = performance.now() + DEADLINE_MS;
       const oracles = new Map<string, OracleRecord | null>();
       if (signal.aborted) return {coverage: 'unavailable', records: new Map(), oracles, digest: hash([])};
+      if (canonicalRoot === undefined) {
+        try {
+          // Expand DOS 8.3 paths and root junctions before comparing descendant paths.
+          canonicalRoot = realpathSync.native(root);
+        } catch {
+          canonicalRoot = root;
+        }
+      }
+      const workspaceRoot = canonicalRoot;
       const controller = new AbortController();
       const captureSignal = AbortSignal.any([signal, controller.signal]);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -302,7 +312,7 @@ export function createWorkspaceFingerprint(root: string): WorkspaceFingerprintPo
         }, DEADLINE_MS);
         captureSignal.addEventListener('abort', () => done({coverage: 'unavailable'}), {once: true});
       });
-      const git = gitRecords(root, captureSignal).catch((): GitRecords => ({coverage: 'unavailable'}));
+      const git = gitRecords(workspaceRoot, captureSignal).catch((): GitRecords => ({coverage: 'unavailable'}));
       const read = async () => {
         for (const path of [...new Set(oraclePaths)].sort()) {
           if (captureSignal.aborted) break;
@@ -310,7 +320,7 @@ export function createWorkspaceFingerprint(root: string): WorkspaceFingerprintPo
           if (captureSignal.aborted) break;
           const canonical = oracle?.canonicalPath ?? path;
           const record = oracle?.digest
-            ? {digest: oracle.digest, canonicalPath: canonical, metadata: await metadata(root, canonical)}
+            ? {digest: oracle.digest, canonicalPath: canonical, metadata: await metadata(workspaceRoot, canonical)}
             : null;
           if (!captureSignal.aborted) oracles.set(path, record);
         }

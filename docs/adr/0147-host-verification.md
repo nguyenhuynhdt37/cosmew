@@ -119,7 +119,12 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 | --- | --- | --- |
 | macOS | `/usr/sbin/lsof` hoặc `/usr/bin/lsof` đối chiếu nhóm tiến trình, listener và peer đã kết nối | **Đã xác minh live trên host macOS arm64:** HTTP loopback (GET/POST/HEAD, run marker, stale sau khi sửa, từ chối listener lạ) và native PTY (phím, resize, cursor, timeout, huỷ) đều xanh. |
 | Linux | Đọc `/proc/<pid>/stat`, symlink `fd` và cả hai bảng `/proc/net/tcp`, `tcp6`. Trước khi kết nối và ngay trước byte đánh thức, phải thấy đúng một hàng `LISTEN` khớp endpoint, kể cả bind wildcard, với cùng inode, PID giữ socket và start tick của PID đó lẫn PID gốc. Nếu task vẫn thuộc phiên, quyền còn hiệu lực và đúng tuple IP/cổng server–client xuất hiện ở trạng thái `03` (`SYN_RECV`), có thể gửi 1 byte method để đánh thức `TCP_DEFER_ACCEPT`, rồi xác thực đúng peer `ESTABLISHED` trước khi gửi phần còn lại. Nếu bước kiểm `LISTEN` thiếu bằng chứng, thấy thay đổi hoặc nhiều hàng khớp, probe đóng kết nối chưa gửi byte nào. `lsof` chỉ có thể dự phòng cho kiểm tra peer. | **Kết quả live trước khi bổ sung kiểm tra hai lần:** 139 pass, 0 fail (2 skip chỉ dành cho Windows) trên `oven/bun:1.4.4` (aarch64, không cài `lsof`), gồm HTTP loopback qua `/proc` và native Linux PTY thật. |
-| Windows | Kiểm nhanh trạng thái LISTEN bằng `System32\netstat.exe`. PowerShell từ `SystemRoot` dùng môi trường hệ thống giới hạn, lấy cây `Win32_Process` và đối chiếu bảng TCP với deadline 10 giây. CreationDate dùng UTC và invariant culture. Khi cmdlet vắng mặt, dùng netstat cho TCP/TCPv6. | Đã kiểm script dựng lệnh, cây PID và parser bằng fixture. Job `windows-verification` chạy bộ R01 trên `windows-latest`. HTTP, PTY và hành vi shell trực tiếp trên Windows còn chờ kết quả CI hoặc host Windows thật (**Needs verification**). |
+| Windows | Trên x64/arm64, đọc bảng TCP theo PID bằng `GetExtendedTcpTable` và cây tiến trình bằng Toolhelp. DLL được nạp từ đường dẫn tuyệt đối trong `System32`. Chỉ lấy FILETIME tạo tiến trình cho PID gốc và ứng viên hậu duệ, rồi kiểm lại danh tính cùng quan hệ cha–con sau khi đọc bảng TCP. Nếu DLL không nạp được, dùng đường PowerShell/NetTCPConnection với netstat dự phòng và môi trường hệ thống giới hạn. | Fixture kiểm byte layout TCP/Toolhelp và quan hệ PID. Job `windows-verification` chạy thêm smoke test với Bun server thật trên `windows-latest`. Kết quả native của bản sửa sau `4999d822` còn **Needs verification**. |
+
+Tham chiếu API Windows cho lỗi ghi nhận tại `4999d822` ngày 2026-12-01.
+[GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) ·
+[PROCESSENTRY32W](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w) ·
+[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes).
 
 Inspector đối chiếu họ địa chỉ, cả hai cổng trên kết nối đã mở và PID sở hữu socket. Bảng thiếu, task đã
 thoát, hết thời gian hay lỗi kiểm tra đều không cấp bằng chứng sở hữu. Phiên bản 1.89 nhận dấu phân cách
@@ -173,7 +178,9 @@ UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm �
   là `unknown`. Ứng viên không thể thay điều kiện kiểm chứng của một tiêu chí cụ thể.
 - Windows dùng backend file theo handle mô tả trong [ADR 0152](0152-windows-secure-file-backend.md).
   Workspace fingerprint tìm Git trong hai thư mục Program Files hoặc PATH của host, loại đường dẫn
-  thuộc workspace cả trước và sau khi phân giải. Tính tương thích live Windows còn **Needs verification**.
+  thuộc workspace cả trước và sau khi phân giải. Lần lấy fingerprint đầu tiên chuẩn hoá thư mục gốc
+  Windows để xử lý alias DOS 8.3 và junction trỏ tới gốc. Kiểm tra thư mục con vẫn từ chối symlink.
+  Tính tương thích live Windows còn **Needs verification**.
 
 ## Benchmark đối chứng R01
 

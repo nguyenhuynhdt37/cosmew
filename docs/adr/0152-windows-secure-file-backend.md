@@ -31,9 +31,10 @@ trong job R01. Kho riêng của người dùng dùng cùng kiểu duyệt theo d
   các thư mục đã chụp, ID và nội dung file trước khi ghi. File nhiều hardlink
   bị từ chối.
 - Tạo file tạm bằng `FILE_CREATE` trong thư mục cha, ghi và flush nội dung,
-  kiểm tra lại đích rồi đổi tên tương đối theo handle thư mục cha. Khi thay thế,
-  dùng `FileRenameInfoEx` với cờ replace và POSIX semantics. Nếu hệ thống file
-  không hỗ trợ lớp mở rộng, dùng `FileRenameInfo` với `ReplaceIfExists`.
+  kiểm tra lại đích rồi gọi `NtSetInformationFile` để đổi tên tương đối theo handle
+  thư mục cha. Khi thay thế, dùng `FileRenameInformationEx` (65) với cờ replace
+  và POSIX semantics. Với NTSTATUS báo lớp không hợp lệ, tham số không hợp lệ
+  hoặc không hỗ trợ, thử lại bằng `FileRenameInformation` (10) với `ReplaceIfExists`.
   Thêm mới luôn dùng đổi tên độc quyền và báo lỗi khi tên đích xuất hiện đồng thời.
   Dùng `FileDispositionInfoEx` để xoá theo handle, với fallback
   `FileDispositionInfo` khi lớp mở rộng không được hỗ trợ. API cũ có thể từ
@@ -62,6 +63,7 @@ tiến trình và round trip R07. **Needs verification** cho đến khi job Wind
 bản cập nhật 2026-05-15. Dùng Bun v1.4.4 (revision `38afee6c8`). Tài liệu xác
 nhận giao diện và ABI. Kết quả chạy native Windows vẫn chờ CI.
 [NtCreateFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile) ·
+[NtSetInformationFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntsetinformationfile) ·
 [FILE_RENAME_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info) ·
 [FILE_FULL_DIR_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_full_dir_info) ·
 [NTSTATUS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55) ·
