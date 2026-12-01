@@ -9,6 +9,8 @@ import {makeHarness} from '../fixtures/context-integrity';
 import {sandboxConfig} from '../sandbox-config';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import type {VerificationProbe} from '@cosmew/contracts';
+import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 import {deriveContinuationLedger} from '../../packages/core/src/context/continuation-ledger';
 import {
   runtimeCriterion,
@@ -533,6 +535,23 @@ test('a real stdio MCP server contributes browser provenance without trusting di
     observation: {action: 'snapshot', observed: true, urlConfirmed: true},
     digest: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
+
+  const rule = 'Tool(' + navigate + ')';
+  const denied = conversation({
+    mcp: hub,
+    tools: [navigate, snapshot],
+    toolPolicy: name => (name === navigate ? 'deny' : undefined),
+  });
+  const blocked = await denied.send('Web page `' + url + '` shows `Apple cart`.', [
+    {id: 'denied-navigate', name: navigate, input: {url}},
+    passing,
+  ]);
+  expect(blocked.requests[1]?.tools ?? []).toHaveLength(0);
+  expect(blocked.tools[0]?.verification?.probe).toMatchObject({kind: 'browser', policyDenied: rule});
+  expect(denied.verification()).toMatchObject({
+    status: 'blocked',
+    criteria: [{status: 'blocked', reason: expect.stringContaining(rule)}],
+  });
 });
 
 test('read-only permission mode refuses probes before authority is requested', async () => {
@@ -567,7 +586,232 @@ test('HTTP checks WebFetch permissions for the loopback origin before opening a 
   expect(launch.sessionId).toBeDefined();
   const result = await h.invoke('verify_http', localRequest(launch.sessionId!, 4000));
   expect(result.status).toBe('denied');
+  expect(result.verification?.probe).toMatchObject({kind: 'http', policyDenied: expect.stringContaining('WebFetch')});
   expect(prompts).toEqual(['process.execute']);
+});
+
+test('an HTTP policy denial blocks the matching endpoint without a correction', async () => {
+  const probe = {id: 'http-denied', name: 'verify_http', input: {}};
+  const h = conversation({
+    tools: 'exec_command',
+    verification: {mode: 'adaptive'},
+    networkPolicy: origin => (origin === 'http://127.0.0.1:4000' ? 'deny' : undefined),
+    onEvent(event) {
+      if (event.type === 'toolResult' && event.result.callId === 'idle') {
+        expect(event.result.sessionId).toBeDefined();
+        probe.input = localRequest(event.result.sessionId!, 4000);
+      }
+    },
+  });
+  if (windows) writeFileSync(join(h.workspace, 'idle.ts'), 'setInterval(() => {}, 1000);');
+  const result = await h.send('GET `/api/items` returns 200.', [
+    {id: 'idle', name: 'exec_command', input: {cmd: idleCommand, yield_time_ms: 250}},
+    probe,
+    passing,
+  ]);
+  expect(result.requests[2]?.tools ?? []).toHaveLength(0);
+  expect(h.verification()).toMatchObject({
+    status: 'blocked',
+    stopReason: 'unavailable',
+    budget: {corrections: 0},
+    criteria: [{status: 'blocked', reason: expect.stringContaining('WebFetch(domain:127.0.0.1)')}],
+  });
+});
+
+nativePty('a write_stdin rule blocks terminal verification and the host stops attempted retries', async () => {
+  const h = conversation({
+    tools: ['exec_command', 'write_stdin'],
+    verification: {mode: 'strict'},
+    toolPolicy: name => (name === 'write_stdin' ? 'deny' : undefined),
+  });
+  const input = {cmd: 'bun menu.ts', steps: [{keys: 'x'}], assertions: [{kind: 'text_present', text: 'Selected'}]};
+  const result = await h.send('TUI `bun menu.ts` after pressing `x` shows `Selected`.', [
+    {id: 'blocked-probe', name: 'verify_terminal', input},
+    {
+      respond: request => {
+        expect(request.tools ?? []).toHaveLength(0);
+        expect(request.messages.find(message => message.tool_call_id === 'blocked-probe')?.content).toContain(
+          declined('denied by rule Tool(write_stdin)'),
+        );
+        return {id: 'retry', name: 'exec_command', input: {cmd: 'bun menu.ts', tty: true}};
+      },
+    },
+  ]);
+  expect(result.requests).toHaveLength(2);
+  expect(result.tools.map(tool => tool.callId)).toEqual(['blocked-probe']);
+  expect(h.verification()).toMatchObject({
+    status: 'blocked',
+    stopReason: 'unavailable',
+    criteria: [{status: 'blocked', reason: expect.stringContaining('Tool(write_stdin)')}],
+    budget: {corrections: 0},
+  });
+
+  const ledger = deriveContinuationLedger(h.recovery(), Infinity, undefined, true);
+  const denied = ledger.runtimeProbes[0]!;
+  const probe = denied.probe;
+  if (probe.kind !== 'terminal') throw new Error('Expected a durable terminal denial');
+  const later = denied.seq + 2;
+  const {policyDenied: _rule, authorizationDenied: _denial, ...success} = probe;
+  ledger.runtimeProbes.push({
+    seq: later,
+    startedSeq: later,
+    callId: 'later-success',
+    probe: {...success, assertions: [{assertion: {kind: 'text_present', text: 'Selected'}, passed: true}]},
+  });
+  const runtime = runtimeCriterion('TUI `bun menu.ts` after pressing `x` shows `Selected`.')!;
+  const observations = runtimeObservations(runtime, 0, ledger, later - 1, (_ledger, seq = Infinity) =>
+    seq >= later - 1 ? later - 1 : 0,
+  );
+  expect(observations.some(({matchedStatus}) => matchedStatus === 'pass')).toBe(true);
+  expect(runtimeVerdict(runtime, observations, true)).toMatchObject({
+    status: 'blocked',
+    reason: expect.stringContaining('Tool(write_stdin)'),
+  });
+});
+
+const declined = (reason: string) =>
+  `This check was declined (${reason}). Do not retry or work around it. Report it as not verified.`;
+
+nativePty('a revoked key approval is cached by target within the dispatch turn', async () => {
+  const grants = new SessionGrants();
+  let requests = 0;
+  const h = harness({
+    grants,
+    approve: async request => {
+      if (request.reason === 'verification-terminal-keys') {
+        requests++;
+        grants.clear('process.execute');
+        return 'session';
+      }
+      return 'once';
+    },
+  });
+  const verification = {propose: async () => false};
+  const input = {cmd: 'bun menu.ts', steps: [{keys: 'x'}], assertions: [{kind: 'text_present', text: 'Selected'}]};
+  const invoke = (id: string, steps: {keys: string}[]) =>
+    h.dispatcher.invoke(
+      {id, name: 'verify_terminal', input: {...input, steps}},
+      undefined,
+      undefined,
+      undefined,
+      verification,
+    );
+  const first = await invoke('revoked', input.steps);
+  expect(first).toMatchObject({
+    status: 'denied',
+    content: declined('approval was revoked or permissions changed'),
+    verification: {probe: {kind: 'terminal', authorizationDenied: 'approval was revoked or permissions changed'}},
+  });
+  expect(await invoke('retry', [{keys: 'y'}])).toMatchObject({
+    status: first.status,
+    code: first.code,
+    content: first.content,
+    verification: first.verification,
+  });
+  expect(requests).toBe(1);
+  expect(grants.list()).toEqual([]);
+});
+
+test('the live bench key rule allows exactly the scripted x key step with no prompt', async () => {
+  const {client} = createClientFixture();
+  client.setPromptsAvailable(false);
+  client.addPermissionRule('allow', 'Bash(stdin terminal probe: ["x"])');
+  const approve = (keys: string, reason = 'verification-terminal-keys') =>
+    client.requestPermission(
+      toolPermissionRequest({
+        tool: 'verify_terminal',
+        capability: 'process.execute',
+        target: 'bun src/menu.ts',
+        reason,
+        review: {arguments: JSON.stringify([keys])},
+      }),
+    );
+  expect(await approve('x')).toBe('once');
+  expect(await approve('y')).toBe('deny');
+  expect(await approve('x', 'verification-terminal-keys-ask')).toBe('deny');
+});
+
+test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux').each([
+  [true, 'declined by you'],
+  [false, 'no one to ask in non-interactive mode'],
+] as const)('terminal authorization stops retries with prompts available = %s', async (promptsAvailable, reason) => {
+  const {client} = createClientFixture();
+  client.setPromptsAvailable(promptsAvailable);
+  let keyRequests = 0;
+  let keyPrompts = 0;
+  let answer: 'deny' | 'once' = 'deny';
+  const h = conversation({
+    tools: 'exec_command',
+    verification: {mode: 'adaptive'},
+    correctionReplies: [passing],
+    approve: async (request, signal, onPromptUnavailable) => {
+      if (request.reason !== 'verification-terminal-keys') return 'once';
+      keyRequests++;
+      const decision = client.requestPermission(toolPermissionRequest(request), signal, onPromptUnavailable);
+      const prompt = client.listPendingPermissions()[0];
+      if (prompt) {
+        keyPrompts++;
+        client.resolvePermission(prompt.approvalId, prompt.scopeHash, answer);
+      }
+      return decision;
+    },
+  });
+  const input = {
+    cmd: 'bun menu.ts',
+    steps: [{waitFor: {kind: 'text_present', text: 'Menu'}}, {keys: 'x'}],
+    assertions: [{kind: 'text_present', text: 'Selected'}],
+  };
+  const probe = {id: 'first', name: 'verify_terminal', input};
+  const prompt = 'TUI `bun menu.ts` after pressing `x` shows `Selected`.';
+  const result = await h.send(prompt, [
+    {
+      calls: [
+        probe,
+        {...probe, id: 'same-response'},
+        {id: 'workaround', name: 'exec_command', input: {cmd: input.cmd, tty: true}},
+      ],
+    },
+    {respond: () => ({...probe, id: 'report-retry'})},
+  ]);
+  expect(result.requests).toHaveLength(2);
+  expect(result.requests[1]?.tools ?? []).toHaveLength(0);
+  expect(result.tools.map(tool => [tool.callId, tool.status, tool.content])).toEqual([
+    ['first', 'denied', declined(reason)],
+    ['same-response', 'denied', declined(reason)],
+    ['workaround', 'denied', declined(reason)],
+  ]);
+  expect(keyRequests).toBe(1);
+  expect(keyPrompts).toBe(Number(promptsAvailable));
+  expect(h.verification()).toMatchObject({
+    status: 'blocked',
+    stopReason: 'unavailable',
+    budget: {corrections: 0},
+    criteria: [{status: 'blocked', reason: expect.stringContaining(reason)}],
+  });
+
+  if (promptsAvailable) {
+    await h.send('Report the current state.', [passing]);
+    expect(h.verification()?.criteria.every(c => c.status !== 'blocked')).toBe(true);
+    writeFileSync(
+      join(h.workspace, 'menu.ts'),
+      [
+        'process.stdin.setRawMode(true);',
+        'process.stdout.write("Menu");',
+        'process.stdin.on("data", () => process.stdout.write("Selected"));',
+      ].join('\n'),
+    );
+    answer = 'once';
+    const next = await h.send(prompt, [{...probe, id: 'new-turn'}, passing]);
+    expect(keyRequests).toBe(2);
+    expect(keyPrompts).toBe(2);
+    expect(next.tools[0]?.status).toBe('ok');
+    expect(
+      h
+        .verification()
+        ?.criteria.filter(c => c.runtime?.kind === 'terminal')
+        .map(c => c.status),
+    ).toEqual(['pass', 'pass']);
+  }
 });
 
 nativePty('terminal uses the native resize and cursor coordinates', async () => {

@@ -110,7 +110,7 @@ export function useFeatureDialogs(options: {
       case 'agents':
         return show(route, () => <AgentsDialog width={options.width()} />);
       case 'verification':
-        return show(route, () => <VerificationDialog width={options.width()} />);
+        return show(route, () => <VerificationDialog width={options.width()} onClose={options.closePanel} />);
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
       case 'skills':

@@ -29,7 +29,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.90. Adaptive also exits 3 when a concrete binding
+envelope version 1.85 (1.90 for goal runs). Enabled runs advertise 1.92. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -60,6 +60,13 @@ The checkpoint contains coverage, an optional SHA-256 digest of the Git state an
 when it records an unscoped change. The journal event is internal. The SDK and JSONL read coverage through
 the existing verdict events. Older journals remain readable. IPC stays at 4 and the SQLite schema stays
 unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.92 adds optional `probe.authorizationDenied` to trusted dispatcher receipts and verdict evidence.
+It records a user decline, non-interactive decline, revoked approval, or policy denial. The 1.91 field
+`probe.policyDenied` carries the redacted matched rule when available. Matching runtime criteria stay
+`blocked` for the issuing turn. The host allows at most one final model response with tools withheld.
+A later turn evaluates its own authorization. Older journals remain readable. IPC stays at 4.
+[ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

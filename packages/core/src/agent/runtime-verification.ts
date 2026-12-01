@@ -116,6 +116,19 @@ function matches(requirement: RuntimeCriterion, probe: VerificationProbe) {
   }
 }
 
+export function authorizationDenial(probe?: VerificationProbe): string | undefined {
+  return probe?.authorizationDenied ?? (probe?.policyDenied ? `denied by rule ${probe.policyDenied}` : undefined);
+}
+
+export function matchesAuthorizationDenial(requirement: RuntimeCriterion, probe: VerificationProbe): boolean {
+  if (requirement.kind === 'browser') {
+    if (probe.kind === 'http') return !!requirement.url && URL.parse(requirement.url)?.origin === probe.target.origin;
+    if (probe.kind === 'browser' && !probe.target.url) return probe.observation.action !== 'navigate';
+  }
+  if (!matches(requirement, probe)) return false;
+  return requirement.kind !== 'terminal' || (probe.kind === 'terminal' && isVerificationRoot(probe.target.cwd));
+}
+
 function asserted<T extends HttpAssertion | ScreenAssertion>(
   expected: T[],
   observed: {assertion: T; passed: boolean}[],
@@ -268,11 +281,34 @@ export function runtimeObservations(
   ledger: Ledger,
   generation: number,
   generationAt: (ledger: Ledger, seq?: number) => number,
+  openedSeq = -Infinity,
 ): RuntimeObservation[] {
   const observations = ledger.runtimeProbes
-    .filter(entry => entry.seq > acceptedSeq && matches(criterion, entry.probe))
+    .filter(
+      entry =>
+        entry.seq > acceptedSeq &&
+        (authorizationDenial(entry.probe)
+          ? entry.seq > openedSeq && matchesAuthorizationDenial(criterion, entry.probe)
+          : matches(criterion, entry.probe)),
+    )
     .map((entry): RuntimeObservation => {
       const {probe, startedSeq, seq, callId} = entry;
+      const denial = authorizationDenial(probe);
+      if (denial)
+        return {
+          matchedStatus: 'blocked',
+          item: {
+            id: `probe:${seq}`,
+            callId,
+            kind: 'check',
+            generation: generationAt(ledger, seq),
+            stale: false,
+            status: 'blocked',
+            probe,
+            digest: probe.digest,
+            reason: `Check declined (${denial}).`,
+          },
+        };
       const launch = probe.kind === 'http' ? ledger.verificationLaunches.get(probe.target.taskId) : undefined;
       const navigationId = probe.kind === 'browser' ? probe.target.navigationCallId : undefined;
       const nav = navigationId
@@ -294,6 +330,7 @@ export function runtimeObservations(
               if (
                 entry.seq >= startedSeq ||
                 entry.probe.kind !== 'http' ||
+                authorizationDenial(entry.probe) ||
                 entry.probe.target.origin !== probe.target.origin ||
                 entry.probe.observation.error ||
                 entry.probe.observation.marker === 'mismatch' ||
@@ -330,9 +367,10 @@ export function runtimeObservations(
         },
       };
     });
-  return boundedObservations(
-    observations,
-    8,
+  const denied = observations.findLast(({item}) => authorizationDenial(item.probe));
+  const bounded = boundedObservations(
+    observations.filter(({item}) => !authorizationDenial(item.probe)),
+    denied ? 7 : 8,
     ({item}) => item,
     ({item}) => {
       const probe = item.probe!;
@@ -349,6 +387,7 @@ export function runtimeObservations(
     },
     observation => observation.matchedStatus,
   );
+  return denied ? [...bounded, denied] : bounded;
 }
 
 export function runtimeVerdict(
@@ -356,6 +395,8 @@ export function runtimeVerdict(
   evidence: RuntimeObservation[],
   browserAvailable: boolean,
 ): Pick<VerificationEvidence, 'status' | 'reason' | 'flaky'> {
+  const denied = evidence.findLast(({item}) => authorizationDenial(item.probe));
+  if (denied) return {status: 'blocked', reason: denied.item.reason};
   const fresh = evidence.filter(({item}) => !item.stale);
   if (fresh.some(({item}) => item.flaky)) return {status: 'fail', flaky: true, reason: FLAKY_REASON};
   const settled = fresh.filter(({matchedStatus}) => matchedStatus === 'pass' || matchedStatus === 'fail');

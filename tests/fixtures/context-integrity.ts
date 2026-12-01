@@ -32,31 +32,31 @@ export interface WireRequest {
   max_completion_tokens?: number;
 }
 
-type WireReply = {text: string} | {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
-type Reply = WireReply | {respond(request: WireRequest): string | Promise<string>};
+type WireCall = {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
+type WireReply = {text: string} | WireCall | {calls: WireCall[]};
+type Reply = WireReply | {respond(request: WireRequest): string | WireReply | Promise<string | WireReply>};
 
 export function chatReply(reply: WireReply) {
-  const tool = 'id' in reply;
-  const delta = tool
-    ? {
-        role: 'assistant',
-        tool_calls: [
-          {
-            index: 0,
-            id: reply.id,
+  const calls = 'calls' in reply ? reply.calls : 'id' in reply ? [reply] : [];
+  const delta =
+    'text' in reply
+      ? {role: 'assistant', content: reply.text}
+      : {
+          role: 'assistant',
+          tool_calls: calls.map((call, index) => ({
+            index,
+            id: call.id,
             type: 'function',
-            function: {name: reply.name, arguments: JSON.stringify(reply.input)},
-          },
-        ],
-      }
-    : {role: 'assistant', content: reply.text};
+            function: {name: call.name, arguments: JSON.stringify(call.input)},
+          })),
+        };
   const base = {id: 'context-fixture', object: 'chat.completion.chunk', created: 1, model: 'context-fixture'};
-  const input = tool ? (reply.reportedInput ?? 10) : 10;
+  const input = calls[0]?.reportedInput ?? 10;
   const chunks = [
     {...base, choices: [{index: 0, delta, finish_reason: null}]},
     {
       ...base,
-      choices: [{index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop'}],
+      choices: [{index: 0, delta: {}, finish_reason: calls.length ? 'tool_calls' : 'stop'}],
       usage: {prompt_tokens: input, completion_tokens: 5, total_tokens: input + 5},
     },
   ];
@@ -96,6 +96,9 @@ export function makeHarness(
     memory?: string;
     rules?: string;
     deny?: (target: string) => boolean;
+    approve?: ToolDispatcherOptions['approve'];
+    toolPolicy?: ToolDispatcherOptions['toolPolicy'];
+    networkPolicy?: ToolDispatcherOptions['networkPolicy'];
     beforeReply?: (id: string) => void;
     afterModelFinished?: (steer: Conversation['steer']) => void;
     summary?: string;
@@ -223,7 +226,8 @@ export function makeHarness(
     }
     if (!reply) return Response.json({error: {message: 'Unexpected scripted model request'}}, {status: 422});
     if ('id' in reply) options.beforeReply?.(reply.id);
-    const output = 'respond' in reply ? {text: await reply.respond(body)} : reply;
+    const response = 'respond' in reply ? await reply.respond(body) : reply;
+    const output = typeof response === 'string' ? {text: response} : response;
     outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
     return chatReply(output);
   }) as typeof fetch;
@@ -266,7 +270,9 @@ export function makeHarness(
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
-        approve: async request => (options.deny?.(request.target) ? 'deny' : 'once'),
+        approve: options.approve ?? (async request => (options.deny?.(request.target) ? 'deny' : 'once')),
+        toolPolicy: options.toolPolicy,
+        networkPolicy: options.networkPolicy,
         redact: text => text,
         ...(options.archive
           ? {

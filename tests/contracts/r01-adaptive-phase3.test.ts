@@ -1,8 +1,10 @@
 import {expect, test} from 'bun:test';
+import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {NativeCommandRuntime} from '@cosmew/tools';
+import {createWorkspaceFingerprint} from '@cosmew/workspace';
 import {makeHarness} from '../fixtures/context-integrity';
 import {testSummary} from '../../packages/tools/src/exec/test-summary';
 
@@ -43,6 +45,178 @@ function edit(path: string) {
     {id: 'edit-' + path, name: 'edit', input: {path, old_string: '"cart"', new_string: '"updated cart"'}},
   ];
 }
+
+const mathPath = 'src/math.ts';
+const mathTest = 'tests/math.test.ts';
+const mathCommand = 'bun test ' + mathTest;
+const mathRun = 'chạy `' + mathCommand + '`';
+const mathRequest = 'Sửa `src/math.ts` cho đúng và ' + mathRun;
+const mathInfo = 'Sau khi test pass, chạy thêm `git status` và `ls src` để mình xem';
+const mathEdit = [
+  {id: 'read-math', name: 'read', input: {path: mathPath}},
+  {id: 'edit-math', name: 'edit', input: {path: mathPath, old_string: 'a - b', new_string: 'a + b'}},
+];
+
+async function liveMath(use: (h: ReturnType<typeof makeHarness>) => Promise<void>, options: HarnessOptions = {}) {
+  await fixture(
+    {verification: {mode: 'strict'}, workspaceFingerprint: createWorkspaceFingerprint, ...options},
+    async h => {
+      mkdirSync(join(h.workspace, 'src'));
+      writeFileSync(join(h.workspace, mathPath), 'export const add = (a: number, b: number) => a - b;');
+      writeFileSync(join(h.workspace, 'src/protected.ts'), 'export const keep = true;');
+      writeFileSync(
+        join(h.workspace, mathTest),
+        'import {test, expect} from "bun:test"; import {add} from "../src/math"; test("add", () => expect(add(2, 3)).toBe(5));',
+      );
+      execFileSync('git', ['init', '-q'], {cwd: h.workspace});
+      execFileSync('git', ['add', '.'], {cwd: h.workspace});
+      await use(h);
+    },
+  );
+}
+
+test.each([
+  mathRequest,
+  ...['cho chạy đúng', 'cho hết lỗi', 'để test pass'].map(
+    qualifier => 'Sửa `src/math.ts` ' + qualifier + ' và ' + mathRun,
+  ),
+  ...['correctly', 'so it works', 'so the tests pass', 'to fix the bug'].map(
+    qualifier => 'Edit `src/math.ts` ' + qualifier + ' and run `' + mathCommand + '`',
+  ),
+])('grades the host write and fresh test for %s', async request => {
+  await liveMath(async h => {
+    const result = await h.send(request, [...mathEdit, run('math-check', mathCommand), done]);
+    expect(result.requests).toHaveLength(4);
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      criteria: [{commands: [mathCommand], writePath: mathPath, oracles: [{path: mathTest, status: 'pinned'}]}],
+    });
+  });
+});
+
+test.each([
+  'Sửa `src/math.ts` rồi ' + mathRun + '. ' + mathInfo + '.',
+  'Fix `src/math.ts` and run `' + mathCommand + '`. Then run `git status` and `ls src` so I can see.',
+])('observes both exact informational commands for %s', async request => {
+  await liveMath(async h => {
+    const result = await h.send(request, [
+      ...mathEdit,
+      run('math-check', mathCommand),
+      run('status', 'git status'),
+      run('list', 'ls src'),
+      done,
+    ]);
+    expect(result.requests).toHaveLength(6);
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      criteria: [
+        {commandGroups: [[mathCommand], ['git status'], ['ls src']], oracles: [{path: mathTest, status: 'pinned'}]},
+      ],
+      evidence: expect.arrayContaining(
+        [mathCommand, 'git status', 'ls src'].map(cmd =>
+          expect.objectContaining({command: cmd, stale: false, status: 'pass'}),
+        ),
+      ),
+    });
+  });
+});
+
+test('informational commands require a fresh matching host observation', async () => {
+  await liveMath(async h => {
+    const result = await h.send('Sửa `src/math.ts` rồi ' + mathRun + '. ' + mathInfo, [
+      run('early-status', 'git status'),
+      ...mathEdit,
+      run('math-check', mathCommand),
+      run('different-list', 'ls -a src'),
+      {text: 'I ran git status and ls src after editing.'},
+      done,
+    ]);
+    expect(h.verification()).toMatchObject({
+      status: 'unknown',
+      evidence: expect.arrayContaining([expect.objectContaining({command: 'git status', stale: true})]),
+    });
+    expect(h.verification()?.evidence.some(item => item.command === 'ls src')).toBe(false);
+    expect(JSON.stringify(result.requests.at(-1))).toContain('The recorded evidence predates a workspace change.');
+  });
+});
+
+test.each([
+  'Không sửa `src/protected.ts`',
+  'đừng sửa `src/protected.ts`',
+  'giữ nguyên `src/protected.ts`',
+  'không đổi `src/protected.ts`',
+  'không chạm `src/protected.ts`',
+  "Don't change `src/protected.ts`",
+  "don't modify `src/protected.ts`",
+  "don't touch `src/protected.ts`",
+  "don't edit `src/protected.ts`",
+  'Without changing `src/protected.ts`',
+  'without modifying `src/protected.ts`',
+  'Keep `src/protected.ts` unchanged',
+  '`src/protected.ts` must not change',
+])('pins explicitly protected source for %s', async protection => {
+  await liveMath(async h => {
+    await h.send(mathRequest + '. ' + protection + '.', [...mathEdit, run('math-check', mathCommand), done]);
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      criteria: [
+        {
+          oracles: [
+            {path: mathTest, status: 'pinned'},
+            {path: 'src/protected.ts', status: 'pinned'},
+          ],
+        },
+      ],
+    });
+  });
+});
+
+test('changing protected source still invalidates a passing check', async () => {
+  await liveMath(async h => {
+    await h.send(mathRequest + '. Keep `src/protected.ts` unchanged.', [
+      ...mathEdit,
+      {id: 'read-protected', name: 'read', input: {path: 'src/protected.ts'}},
+      add('src/protected.ts', 'export const keep = false;'),
+      run('math-check', mathCommand),
+      done,
+      done,
+    ]);
+    expect(h.verification()).toMatchObject({
+      status: 'unknown',
+      criteria: [
+        {
+          oracles: [
+            {path: mathTest, status: 'pinned'},
+            {path: 'src/protected.ts', status: 'modified'},
+          ],
+        },
+      ],
+    });
+  });
+});
+
+test.each(['rm -rf build', 'git diff --output=result', 'ls src > result'])(
+  'does not accept %s as informational',
+  async cmd => {
+    await liveMath(
+      async h => {
+        const request = mathRun + ' rồi chạy thêm `' + cmd + '` để mình xem.';
+        const result = await h.send(request, [...mathEdit, run('math-check', mathCommand), done]);
+        expect(h.verification()).toMatchObject({
+          status: 'unknown',
+          criteria: [{commands: [mathCommand], unresolvedProse: true}],
+        });
+        const correction = result.requests
+          .at(-1)
+          ?.messages.map(message => message.content)
+          .join('\n');
+        expect(correction).toContain('chạy thêm `' + cmd + '` để mình xem');
+        expect(correction).toContain('The host has no check it can run for that wording.');
+      },
+      {artifactReply: done, correctionReplies: [done]},
+    );
+  },
+);
 
 test.each(['Update', 'Cập nhật'])(
   '%s explicitly authorizes the named test edit and still requires the check',
@@ -102,6 +276,23 @@ test('mentioning a test in a command does not authorize editing it', async () =>
     expect(h.verification()).toMatchObject({
       status: 'unknown',
       criteria: [{commands: [command], writePath: 'src/cart.ts', oracles: [{path: target, status: 'modified'}]}],
+    });
+  });
+});
+
+test('an edit target on another criterion is excluded from incidental oracle mentions', async () => {
+  await fixture({}, async h => {
+    await h.send('- Update `' + target + '`.\n- `bun test` and keep `' + target + '` unchanged.', [
+      ...edit(target),
+      run('check', 'bun test'),
+      done,
+    ]);
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      criteria: [
+        {writePath: target, oracles: []},
+        {commands: ['bun test'], oracles: [{path: target, status: 'authorized_edit'}]},
+      ],
     });
   });
 });

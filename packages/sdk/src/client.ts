@@ -4550,6 +4550,7 @@ export class FutrynClient {
       subagent?: SubagentPromptAttribution;
     },
     signal?: AbortSignal,
+    onPromptUnavailable?: () => void,
   ): Promise<PermissionResolutionScope> {
     if (signal?.aborted) return Promise.resolve('deny');
     this.reviewSettingsTrust();
@@ -4627,7 +4628,10 @@ export class FutrynClient {
       );
       return Promise.resolve(decision === 'allow' ? 'once' : 'deny');
     }
-    if (!this.promptsAvailable) return Promise.resolve('deny');
+    if (!this.promptsAvailable) {
+      onPromptUnavailable?.();
+      return Promise.resolve('deny');
+    }
     // For a command preview, sanitize the full text so a truncation cannot split a secret.
     if (commandRule && ruleTarget && ruleTarget.length > 1024 && prompt.target === `${ruleTarget.slice(0, 1023)}…`)
       prompt.target = ruleTarget;

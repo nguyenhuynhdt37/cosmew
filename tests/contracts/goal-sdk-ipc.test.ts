@@ -3,7 +3,6 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
-  CONTRACT_VERSION,
   FutrynError,
   parseGoalCommand,
   providerSchema,
@@ -477,7 +476,7 @@ test.each([
     ).toBe(code);
     const events = stdout.mock.calls.map(([chunk]) => JSON.parse(String(chunk)));
     expect(events.length).toBeGreaterThan(2);
-    expect(events.every(event => event.contractVersion === CONTRACT_VERSION)).toBe(true);
+    expect(events.every(event => event.contractVersion === '1.90')).toBe(true);
     expect(events.at(-1)).toMatchObject({
       type: 'goal',
       event: {goal: {status, maxDurationMs: 60_000, maxTurns: 1}},

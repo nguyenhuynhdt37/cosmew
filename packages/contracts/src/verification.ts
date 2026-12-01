@@ -118,6 +118,10 @@ const processTarget = z.object({
 const probeBase = {
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   excerpt: z.string().max(4096),
+  /** A dispatcher policy denial, recorded before any denied capability is used. */
+  policyDenied: z.string().min(1).max(256).optional(),
+  /** Display-safe reason for a dispatcher authorization denial in the issuing turn. */
+  authorizationDenied: z.string().min(1).max(288).optional(),
 };
 export const verificationProbeSchema = z.discriminatedUnion('kind', [
   z.object({

@@ -11,6 +11,7 @@ import type {
   UserInputOutcome,
   UserQuestion,
   PermissionDecision,
+  PermissionRuleRequest,
   PermissionPromptRequest,
   SubagentExecutionPort,
   HookPort,
@@ -121,8 +122,8 @@ export interface ToolDispatcherOptions {
   /** Plan/Review workflow restriction, checked again after awaiting approval. */
   analysisOnly?: () => boolean;
   grants: SessionGrants;
-  /** Ask the user; must resolve to 'deny' when the prompt is dismissed or cancelled. */
-  approve(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision>;
+  /** Resolve to 'deny' for a dismissed or cancelled prompt. Notify when no UI could be asked. */
+  approve(request: ApprovalRequest, signal?: AbortSignal, onPromptUnavailable?: () => void): Promise<ApprovalDecision>;
   /** Redact all outputs; incomplete prefixes must withhold any partial registered secret suffix. */
   redact(text: string, incomplete?: boolean): string;
   audit?(record: ToolAuditRecord): void;
@@ -135,6 +136,8 @@ export interface ToolDispatcherOptions {
   networkPolicy?(origin: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current named-tool rule, rechecked after agent_message approval. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
+  /** Matched user-settings rule for a verification authorization request. */
+  verificationDenyRule?(request: PermissionRuleRequest): string | undefined;
   /** Search deadline; defaults to 30 s. */
   searchDeadlineMs?: number;
   /**

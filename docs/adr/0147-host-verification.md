@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng và 1.90 theo dõi ghi qua shell và bổ sung các trường phán quyết R01 tùy chọn. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell và 1.91 lưu biên nhận probe bị rule quyền chặn. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -160,6 +160,31 @@ UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm �
   để đánh dấu bằng chứng cũ khi workspace thay đổi giữa hai lần mở phiên. Quy tắc `authorized_edit` tiếp tục
   dựa trên biên nhận sửa và digest đã được xét quyền. Off giữ nguyên byte yêu cầu, không lấy fingerprint,
   không thêm sự kiện và giữ phong bì JSONL 1.85.
+
+## Bổ sung R01 — yêu cầu và chặn quyền quan sát từ lượt live (contract 1.91)
+
+- Mệnh đề sửa tệp chấp nhận danh sách giới hạn gồm `cho đúng`, `cho chạy đúng`, `cho hết lỗi`,
+  `để test pass`, `correctly`, `so it works`, `so the tests pass` và `to fix the bug`. Văn xuôi
+  ngoài cú pháp đã hỗ trợ vẫn giữ trạng thái chưa xác minh. Host chỉ ghim đường dẫn trong backtick
+  khi đó là test, fixture, runner, cấu hình, lockfile hoặc người dùng yêu cầu giữ nguyên rõ ràng.
+  Đích được yêu cầu sửa không được ghim do chỉ nhắc tên. Test bắt buộc của lệnh kiểm vẫn giữ
+  cơ chế `authorized_edit` khi dispatcher ghi nhận lần sửa đúng đích.
+- Câu như ``Sau khi test pass, chạy thêm `git status` và `ls src` để mình xem`` cần biên nhận chạy
+  đúng từng lệnh từ gốc workspace sau lần ghi cuối. Danh sách lệnh thông tin giới hạn ở dạng đơn giản
+  của `git status/log/diff/show`, `ls`, `cat`, `pwd`, `echo`, `head`, `tail`, `wc` và `tree`. Host
+  ghi mã thoát quan sát được. Cú pháp shell ghép, chuyển hướng và cờ ghi tệp không thuộc nhóm này.
+  Các phép kiểm vẫn theo quyền hiện có. Lời nhắc bổ sung trích nội dung yêu cầu, nêu lý do chưa xác
+  minh và hướng dẫn báo phần thiếu bằng chứng khi host không có phép kiểm tương ứng.
+- Contract 1.92 ghi lý do tại `probe.authorizationDenied` khi `verify_terminal`, `verify_http` hoặc
+  probe browser bị từ chối bởi rule, người dùng, chế độ không tương tác hoặc quyền bị thu hồi.
+  Biên nhận theo rule vẫn ghi `probe.policyDenied` đã redact. Tiêu chí runtime khớp biên nhận giữ
+  `blocked` đến hết lượt, kể cả khi về sau có bằng chứng đạt trong cùng lượt. Cùng loại probe và đích
+  trong lượt đó nhận lại kết quả chặn trước khi hỏi quyền. Host bỏ vòng sửa bổ sung và cho model tối đa
+  một phản hồi cuối không có tool để báo phần chưa xác minh. Lượt mới xét quyền lại từ đầu và có thể
+  kiểm tra nếu người dùng duyệt. Off giữ byte yêu cầu và phong bì JSONL 1.85 (1.90 với lượt chạy goal).
+- Rule `Tool(write_stdin)` áp dụng cả cho phím của `verify_terminal`. Cấu hình có thể cho phép
+  chính xác chuỗi phím bằng rule `Bash(stdin terminal probe: ["x"])`. Probe vẫn phải qua quyền chạy
+  lệnh riêng, kiểm tra cwd, sandbox và các rule deny/ask hiện hành (ADR 0061).
 
 ## Cache, tính độc lập và phục hồi
 

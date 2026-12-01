@@ -472,7 +472,7 @@ test('remote backend crash rejects an active shell turn and reports the exit cal
   }
 });
 
-test('the verification panel and footer use the session mode from the IPC snapshot', async () => {
+test('verification mode apply and save redraw the panel and footer from the IPC snapshot', async () => {
   const fixture = dialogFixture();
   fixture.client.trustWorkspace();
   const remote = await connected(fixture);
@@ -487,17 +487,27 @@ test('the verification panel and footer use the session mode from the IPC snapsh
     expect(view.frame()).not.toContain('verify:');
     await view.press('/verify strict');
     await view.press('\r');
-    await wait('No verdict for this session yet.');
-    const frame = await wait('Esc closes');
-    expect(frame.replace(/\s+/g, ' ')).toContain(
-      '/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes',
-    );
+    const frame = await wait('Session override · Strict');
+    expect(frame).toContain('No verdict yet');
+    expect(frame).toContain('↑↓ move · Enter apply/expand · d save default · Esc close');
     expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'off'});
+    await view.press('\x1b[A');
+    await view.press('\r');
+    await wait('Session override · Adaptive');
+    expect(fixture.client.verification()).toMatchObject({mode: 'adaptive', settingsMode: 'off'});
+    await view.press('\x1b[A');
+    await view.press('d');
+    await wait('Default · Light');
+    expect(fixture.client.verification()).toMatchObject({mode: 'light', settingsMode: 'light'});
     await view.press('\x1b');
-    await wait('verify: strict');
+    await wait('verify: light');
     expect(
-      remote.sent.filter(message => message.type === 'call' && message.method === 'setVerificationMode'),
-    ).toHaveLength(1);
+      remote.sent.flatMap(message =>
+        message.type === 'call' && message.method === 'setVerificationMode'
+          ? [message.args.map(value => decodeWireValue(value))]
+          : [],
+      ),
+    ).toEqual([['strict'], ['adaptive', 'session'], ['light', 'user']]);
   } finally {
     await view.unmount();
     await remote.close();

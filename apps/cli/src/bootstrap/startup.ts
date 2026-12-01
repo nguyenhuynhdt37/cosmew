@@ -46,6 +46,7 @@ import {
   type Usage,
   analysisCapability,
   permissionRuleDecision,
+  type PermissionRuleRequest,
   type PlanState,
   type Provider,
   type SubagentNotice,
@@ -965,6 +966,10 @@ export function startup(
       checkpointStore.invalidateRedo(canonicalWorkspace);
     };
     let client: FutrynClient | undefined;
+    const verificationDenyRule = (request: PermissionRuleRequest) =>
+      client
+        ?.permissionRules()
+        .deny.find(rule => permissionRuleDecision({allow: [], ask: [], deny: [rule]}, request) === 'deny');
     let projectReport: ProjectContextReport | null = null;
     let contextLoader: ProjectContextLoader | undefined;
     let commandRuntime: CommandRuntime | undefined;
@@ -1775,6 +1780,7 @@ export function startup(
         },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
         networkPolicy: origin => permissionRuleDecision(client?.permissionRules(), {tool: 'WebFetch', target: origin}),
+        verificationDenyRule,
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
         commands: commands(),
@@ -1815,8 +1821,11 @@ export function startup(
         hooks: activeHooks,
         redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
         audit: record => toolAudit.append(record),
-        approve: (request, signal) =>
-          client ? client.requestPermission(toolPermissionRequest(request), signal) : Promise.resolve('deny'),
+        approve: (request, signal, onPromptUnavailable) => {
+          if (client) return client.requestPermission(toolPermissionRequest(request), signal, onPromptUnavailable);
+          onPromptUnavailable?.();
+          return Promise.resolve('deny');
+        },
       }));
 
     const loader = () =>

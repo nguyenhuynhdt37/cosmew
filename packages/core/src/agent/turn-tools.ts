@@ -2,6 +2,7 @@ import {homedir} from 'node:os';
 import {isAbsolute, join, resolve} from 'node:path';
 import {
   type Attachment,
+  browserProbeTool,
   FutrynError,
   isFileChangeTool,
   isVerificationProbeTool,
@@ -171,6 +172,7 @@ export interface TurnToolsOptions {
   verification?: VerificationDispatch;
   verificationSignal?(): AbortSignal | undefined;
   verificationExhausted?(): boolean;
+  isAuthorizationBlock?(result: ToolResult): boolean;
   workspaceRoot?: string;
   budget: TurnBudget;
   /** The turn's signal: cancels queued and running calls. */
@@ -196,6 +198,7 @@ export class TurnTools {
   executed = 0;
   /** A write was denied by user/policy this turn: further writes are refused without asking again. */
   writeDenied = false;
+  authorizationBlock?: ToolResult;
   readonly outcomes = new Map<string, ToolResult>();
   /** Call ids already written to the journal. */
   readonly journalCalls = new Set<string>();
@@ -317,6 +320,7 @@ export class TurnTools {
       if (key && identity) this.deniedWriteTargets.set(key, identity);
     }
     this.settle(call, result);
+    if (this.options.isAuthorizationBlock?.(result)) this.authorizationBlock ??= result;
     return result;
   }
 
@@ -329,9 +333,11 @@ export class TurnTools {
     const settled = (async () => {
       let release: (() => void) | undefined;
       try {
-        // A fingerprint brackets a patch, so no second patch may land inside that interval.
+        // A fingerprint brackets a patch. A verification probe must settle before later calls
+        // can start, so a policy denial can also stop attempts queued in the same response.
         const lock =
-          this.options.verification?.workspace && isFileChangeTool(call.name)
+          (this.options.verification?.workspace && isFileChangeTool(call.name)) ||
+          (this.options.verification && browserProbeTool(call.name))
             ? {kind: 'barrier' as const}
             : executionLockMode(call, this.descriptor(call), this.workspaceRoot);
         release = await this.gate.acquire(lock, signal);
@@ -394,6 +400,14 @@ export class TurnTools {
 
   /** A reason not to run this call at all: a used-up budget or an earlier denied write. */
   private refusal(call: ToolCall): ToolResult | undefined {
+    if (this.authorizationBlock)
+      return {
+        callId: call.id,
+        name: call.name,
+        status: 'denied',
+        code: 'DENIED',
+        content: this.authorizationBlock.content,
+      };
     const {budget} = this.options;
     if (budget.maxToolCalls !== undefined && this.executed >= budget.maxToolCalls) {
       return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));

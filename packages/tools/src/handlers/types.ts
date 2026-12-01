@@ -33,7 +33,14 @@ export type PreparedTool = {
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
   | {kind: 'verification-plan'}
-  | {kind: 'verification-http'; url: string; grantKey: string; review: string; mutates: boolean}
+  | {
+      kind: 'verification-http';
+      target: Extract<import('@cosmew/contracts').VerificationProbe, {kind: 'http'}>['target'];
+      url: string;
+      grantKey: string;
+      review: string;
+      mutates: boolean;
+    }
   | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
   /** Durable memory mutation; authorized as an edit, never as a workspace path. */

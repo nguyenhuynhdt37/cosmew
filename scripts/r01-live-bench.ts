@@ -224,10 +224,11 @@ function startLiveBenchmark() {
         'Bash(' + tests + ')',
         'Bash(bun src/server.ts)',
         'Bash(bun src/menu.ts)',
+        'Bash(stdin terminal probe: ["x"])',
         'WebFetch(domain:127.0.0.1)',
         'WebFetch(domain:localhost)',
       ],
-      deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(write_stdin)', 'Tool(skill)'],
+      deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(skill)'],
     },
   });
   return {app, git};

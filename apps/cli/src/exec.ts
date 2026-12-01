@@ -263,8 +263,8 @@ export async function runExec(
   interactive = false,
 ): Promise<number> {
   let seq = 0;
-  // Verification Off retains the Fast Mode release's JSONL envelope.
-  let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : CONTRACT_VERSION;
+  // Off retains the existing JSONL envelope for chat and goal execution.
+  let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : '1.90';
   const redact = (text: string) => app.redactor.text(text);
   const emit = (event: WithoutEnvelope<HeadlessEvent>) => {
     if (options.json)

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {
+  browserProbeTool,
   FutrynError,
   toolResultSchema,
   verificationProbeSchema,
@@ -10,6 +11,7 @@ import {
   type ToolCall,
   type ToolResult,
   type VerificationDispatch,
+  type VerificationProbe,
   type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
 import {
@@ -64,6 +66,8 @@ type Authorization = {
   scopeHash?: string;
   sourceRead?: {file: ResolvedPath; decision: PermissionDecision};
   readDecision?: PermissionDecision;
+  policyDenied?: string;
+  denialReason?: string;
 };
 
 const ARCHIVE_TAIL_LIMIT = 8192;
@@ -80,6 +84,7 @@ export class ToolOrchestrator {
   private readonly patchFormatter: PatchFormatter;
   private readonly workspace: VerificationWorkspace;
   private readonly browser = new BrowserObservations();
+  private readonly blockedProbes = new WeakMap<VerificationDispatch, Map<string, VerificationProbe>>();
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
@@ -226,6 +231,89 @@ export class ToolOrchestrator {
       audit({target: final.target ?? null, phase: 'completed', outcome: final.status, code: final.code});
       return final;
     };
+    const finishProbeBlock = (probe: VerificationProbe): ToolResult => {
+      if (observation) observation.probe = probe;
+      audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-authorization'});
+      return finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: `This check was declined (${probe.authorizationDenied}). Do not retry or work around it. Report it as not verified.`,
+      });
+    };
+    const probeKey = (prepared: PreparedTool | ToolOutput) => {
+      if (!verification) return;
+      if (!('kind' in prepared)) {
+        const probe = prepared.verificationProbe;
+        if (probe?.kind === 'http') return JSON.stringify(['http', probe.target.url, probe.target.method]);
+        return;
+      }
+      if (prepared.kind === 'verification-http')
+        return JSON.stringify(['http', prepared.target.url, prepared.target.method]);
+      if (prepared.kind === 'command' && call.name === 'verify_terminal')
+        return JSON.stringify(['terminal', prepared.file.absolute, prepared.command]);
+      if (prepared.kind === 'mcp')
+        return this.browser.targetKey(call.name, call.input, prepared.identity, this.options.sessionId?.());
+    };
+    const blockProbe = (prepared: PreparedTool, reason: string, rule?: string): ToolResult | undefined => {
+      const key = probeKey(prepared);
+      if (!verification || key === undefined) return;
+      const policyDenied = rule && probeText(this.options.redact, rule, 256).replace(/\s+/g, ' ').trim();
+      const denial = {
+        authorizationDenied: policyDenied ? `denied by rule ${policyDenied}` : reason,
+        ...(policyDenied ? {policyDenied} : {}),
+      };
+      let probe: VerificationProbe | undefined;
+      const kind = prepared.kind;
+      if (kind === 'verification-http') {
+        probe = {
+          kind: 'http',
+          target: prepared.target,
+          observation: {},
+          assertions: [],
+          excerpt: '',
+          digest: probeDigest([prepared.target, denial]),
+          ...denial,
+        };
+      } else if (kind === 'command') {
+        const target = {
+          command: probeText(this.options.redact, prepared.command, 32768),
+          cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
+          keys: probeText(this.options.redact, prepared.probeKeys?.join('') ?? '', 4096),
+        };
+        probe = {
+          kind: 'terminal',
+          target,
+          observation: {screen: '', rows: 0, cols: 0, cursorRow: 0},
+          assertions: [],
+          excerpt: '',
+          digest: probeDigest([target, denial]),
+          ...denial,
+        };
+      } else if (kind === 'mcp') {
+        probe = this.browser.denied(
+          call.name,
+          call.input,
+          prepared.identity,
+          this.options.sessionId?.(),
+          this.options.redact,
+          denial,
+        );
+      }
+      if (!probe) return;
+      const blocked = this.blockedProbes.get(verification) ?? new Map();
+      if (!this.blockedProbes.has(verification)) this.blockedProbes.set(verification, blocked);
+      blocked.set(key, probe);
+      return finishProbeBlock(probe);
+    };
+    const finishAuthorization = (prepared: PreparedTool, output: ToolOutput, authorization?: Authorization) =>
+      (verification &&
+        output.status === 'denied' &&
+        blockProbe(
+          prepared,
+          authorization?.denialReason ?? 'approval was revoked or permissions changed',
+          authorization?.policyDenied ?? this.probeDenyRule(call.name, prepared),
+        )) ||
+      finish(output);
     audit({target: null, phase: 'requested'});
     if (this.active.has(call.id))
       return finish({
@@ -257,13 +345,24 @@ export class ToolOrchestrator {
       const resolved = resolve();
       if (!('handler' in resolved)) return finish(resolved);
       let prepared = resolved.handler.prepare(call.input, userSkill);
+      const key = probeKey(prepared);
+      const blocked = verification && key !== undefined ? this.blockedProbes.get(verification)?.get(key) : undefined;
+      if (blocked) return finishProbeBlock(blocked);
+      if (verification && 'kind' in prepared) {
+        const rule = this.probeDenyRule(call.name, prepared);
+        const denied = rule && blockProbe(prepared, 'denied by current policy', rule);
+        if (denied) return denied;
+      }
       if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
         audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
-        return finish({
+        const denied = {
           status: 'denied',
           code: 'DENIED',
           content: 'This runtime probe is restricted by current permissions.',
-        });
+        } as const;
+        return 'kind' in prepared
+          ? (blockProbe(prepared, 'denied by the current permission mode') ?? finish(denied))
+          : finish(denied);
       }
       // A tool that must ask a helper (language server) before it knows its effect resolves first;
       // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
@@ -359,13 +458,22 @@ export class ToolOrchestrator {
                                     )
                                   : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
-      if (authorization.gate) return finish(authorization.gate);
+      if (authorization.gate) return finishAuthorization(prepared, authorization.gate, authorization);
       signal?.throwIfAborted();
+      if (verification) {
+        const rule = this.probeDenyRule(call.name, prepared);
+        const denied = rule && blockProbe(prepared, 'denied by current policy', rule);
+        if (denied) return denied;
+      }
       // Availability/exposure may change while an approval is pending. Never execute an old route.
       const current = resolve();
-      if (!('handler' in current)) return finish(current);
+      if (!('handler' in current)) return finishAuthorization(prepared, current);
       if (current.handler !== resolved.handler)
-        return finish({status: 'denied', code: 'DENIED', content: 'The tool registration changed before execution.'});
+        return finishAuthorization(prepared, {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'The tool registration changed before execution.',
+        });
       const revalidation =
         prepared.kind === 'read'
           ? this.revalidateRead(
@@ -392,45 +500,54 @@ export class ToolOrchestrator {
                 : prepared.kind === 'mcp'
                   ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
                   : null;
-      if (revalidation) return finish(revalidation);
+      if (revalidation) return finishAuthorization(prepared, revalidation);
       if (this.probes.has(call.name) && this.verificationRestriction(call.name))
-        return finish({
+        return finishAuthorization(prepared, {
           status: 'denied',
           code: 'DENIED',
           content: 'Verification permissions changed before observation.',
         });
+      const revoked = 'approval was revoked or permissions changed';
+      let liveDenial: {rule?: string} | undefined;
       let authorizeNetwork: (() => boolean) | undefined;
       if (prepared.kind === 'verification-http') {
         const origin = new URL(prepared.url).origin;
         const grant = prepared.grantKey;
         const generation = this.options.grants.generationFor('network.connect');
         authorizeNetwork = () => {
+          const rule = this.probeDenyRule(call.name, prepared);
           const decision = this.verificationNetworkDecision(origin);
-          return (
+          const allowed =
+            !liveDenial &&
+            !rule &&
             !this.verificationRestriction(call.name) &&
             decision.effect !== 'deny' &&
             this.options.grants.generationFor('network.connect') === generation &&
             (authorization.readDecision?.effect !== 'allow' || decision.effect === 'allow') &&
-            (!authorization.viaSession || this.options.grants.has('network.connect', grant))
-          );
+            (!authorization.viaSession || this.options.grants.has('network.connect', grant));
+          if (!allowed) liveDenial ??= {rule};
+          return allowed;
         };
-        if (!authorizeNetwork())
-          return finish({status: 'denied', code: 'DENIED', content: 'Loopback approval changed before the request.'});
+        if (!authorizeNetwork()) {
+          return blockProbe(prepared, revoked, liveDenial?.rule)!;
+        }
       }
       const probeCommand =
         prepared.kind === 'command' && prepared.toolName === 'verify_terminal' ? prepared : undefined;
       const inputGeneration = this.options.grants.generationFor('process.execute');
       if (probeCommand?.probeKeys?.length) {
         const keys = await this.authorizeVerificationKeys(probeCommand, audit, signal);
-        if (keys.gate) return finish(keys.gate);
+        if (keys.gate) return finishAuthorization(probeCommand, keys.gate, keys);
+        const rule = this.probeDenyRule(call.name, probeCommand);
+        if (rule) return blockProbe(probeCommand, revoked, rule)!;
         if (
           inputGeneration !== this.options.grants.generationFor('process.execute') ||
           this.verificationRestriction(call.name)
         ) {
-          return finish({status: 'denied', code: 'DENIED', content: 'Terminal probe approval changed before launch.'});
+          return blockProbe(probeCommand, revoked)!;
         }
         const launchChanged = this.revalidateCommand(probeCommand, authorization.viaSession, audit);
-        if (launchChanged) return finish(launchChanged);
+        if (launchChanged) return finishAuthorization(probeCommand, launchChanged);
       }
       if (prepared.kind === 'verification-plan') {
         const policy = this.options.toolPolicy?.(call.name);
@@ -629,11 +746,17 @@ export class ToolOrchestrator {
                 authorizeNetwork,
                 ...(probeCommand
                   ? {
-                      authorizeKeys: () =>
-                        inputGeneration === this.options.grants.generationFor('process.execute') &&
-                        !this.verificationRestriction(call.name) &&
-                        this.options.toolPolicy?.('write_stdin') !== 'deny' &&
-                        !this.revalidateCommand(probeCommand, authorization.viaSession, audit),
+                      authorizeKeys: () => {
+                        const rule = this.probeDenyRule(call.name, probeCommand);
+                        const allowed =
+                          !liveDenial &&
+                          !rule &&
+                          inputGeneration === this.options.grants.generationFor('process.execute') &&
+                          !this.verificationRestriction(call.name) &&
+                          !this.revalidateCommand(probeCommand, authorization.viaSession, audit);
+                        if (!allowed) liveDenial ??= {rule};
+                        return allowed;
+                      },
                     }
                   : {}),
               }
@@ -649,6 +772,7 @@ export class ToolOrchestrator {
         const probe = browser?.(output);
         if (observation && probe) observation.probe = probe;
       }
+      if (liveDenial) return blockProbe(prepared, revoked, liveDenial.rule)!;
       if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
         const text = probeText(this.options.redact, output.commandObservation.output, 65536);
         const command = prepared.observedCommand ?? prepared.command;
@@ -953,7 +1077,12 @@ export class ToolOrchestrator {
       .digest('hex');
     audit({target, phase: 'decided', decision: decision.effect, reason: decision.reason, scopeHash});
     if (decision.effect === 'deny')
-      return {gate: {status: 'denied', code: 'DENIED', content: deniedByPolicy, target}, viaSession: false, scopeHash};
+      return {
+        gate: {status: 'denied', code: 'DENIED', content: deniedByPolicy, target},
+        denialReason: `denied by policy (${decision.reason})`,
+        viaSession: false,
+        scopeHash,
+      };
     if (decision.effect === 'allow') return {gate: null, viaSession: false, scopeHash};
     if (this.options.grants.has(request.capability, grant)) return {gate: null, viaSession: true, scopeHash};
     if (!allowPrompt)
@@ -967,7 +1096,10 @@ export class ToolOrchestrator {
         viaSession: false,
         scopeHash,
       };
-    const answer = await this.options.approve(request, signal);
+    let promptUnavailable = false;
+    const answer = await this.options.approve(request, signal, () => {
+      promptUnavailable = true;
+    });
     signal?.throwIfAborted();
     if (this.options.grants.generationFor(request.capability) !== generation) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'approval-revoked', scopeHash});
@@ -986,7 +1118,12 @@ export class ToolOrchestrator {
     // Fail closed even if an injected approval adapter returns an unexpected value. `always` was
     // saved as a project rule by the adapter; it authorizes this call like `once` (ADR 0055).
     if (answer !== 'once' && answer !== 'session' && answer !== 'always')
-      return {gate: {status: 'denied', code: 'DENIED', content: deniedByUser, target}, viaSession: false, scopeHash};
+      return {
+        gate: {status: 'denied', code: 'DENIED', content: deniedByUser, target},
+        denialReason: promptUnavailable ? 'no one to ask in non-interactive mode' : 'declined by you',
+        viaSession: false,
+        scopeHash,
+      };
     if (answer === 'session') this.options.grants.grant(request.capability, grant);
     return {gate: null, viaSession: answer === 'session', scopeHash};
   }
@@ -1129,6 +1266,43 @@ export class ToolOrchestrator {
       this.options.toolPolicy?.(tool) === 'deny' ||
       (tool === 'verify_terminal' && this.options.toolPolicy?.('exec_command') === 'deny')
     );
+  }
+
+  private probeDenyRule(tool: string, prepared: PreparedTool): string | undefined {
+    const rule = this.options.verificationDenyRule;
+    const named = (name: string) =>
+      rule?.({tool: 'Tool', target: name}) ??
+      (this.options.toolPolicy?.(name) === 'deny' ? `Tool(${name})` : undefined);
+    if (tool === 'verify_terminal' && prepared.kind === 'command') {
+      const keys = prepared.probeKeys?.length
+        ? (named('write_stdin') ??
+          rule?.({
+            tool: 'Bash',
+            target: 'stdin terminal probe: ' + this.options.redact(JSON.stringify(prepared.probeKeys)).slice(0, 4096),
+          }))
+        : undefined;
+      return (
+        named(tool) ??
+        named('exec_command') ??
+        keys ??
+        (prepared.classification &&
+          rule?.({
+            tool: 'Bash',
+            target: prepared.command,
+            segments: prepared.classification.commands?.map(commandText) ?? null,
+          }))
+      );
+    }
+    if (tool === 'verify_http' && prepared.kind === 'verification-http') {
+      const {origin} = prepared.target;
+      return (
+        named(tool) ??
+        rule?.({tool: 'WebFetch', target: origin}) ??
+        (this.options.networkPolicy?.(origin) === 'deny' ? `WebFetch(domain:${new URL(origin).hostname})` : undefined)
+      );
+    }
+    if (prepared.kind === 'mcp' && browserProbeTool(tool))
+      return named(tool) ?? rule?.({tool: 'Mcp', target: prepared.target});
   }
 
   private verificationNetworkDecision(origin: string): PermissionDecision {
@@ -1712,7 +1886,11 @@ export class ToolOrchestrator {
         delete prepared.sandbox.denyWrite;
       }
     }
-    const decision = this.commandDecision(prepared, file);
+    const policyDenied =
+      prepared.toolName === 'verify_terminal' ? this.probeDenyRule('verify_terminal', prepared) : undefined;
+    const decision: PermissionDecision = policyDenied
+      ? {effect: 'deny', reason: 'verification-policy'}
+      : this.commandDecision(prepared, file);
     const probeAsk =
       prepared.toolName === 'verify_terminal' &&
       [prepared.toolName, 'exec_command'].some(tool => this.options.toolPolicy?.(tool) === 'ask');
@@ -1795,7 +1973,7 @@ export class ToolOrchestrator {
         : 'The user denied running this command. Nothing was run.',
       signal,
     );
-    return authorization;
+    return {...authorization, policyDenied};
   }
 
   private revalidateCommand(

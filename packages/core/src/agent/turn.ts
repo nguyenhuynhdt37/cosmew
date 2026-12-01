@@ -67,6 +67,7 @@ import {
   taskForRequest,
 } from './progress';
 import {VerificationTurn, verificationArtifactPaths, verificationGap, verificationStatusLine} from './verification';
+import {authorizationDenial} from './runtime-verification';
 import {ProgressQueue} from './progress-queue';
 import {TurnTools, stable, toolMessage, type InFlight} from './turn-tools';
 import {SAFETY_LIMITS, estimateTokens, type ActiveTurn, type TurnHost, type TurnRequest} from './turn-types';
@@ -134,6 +135,7 @@ interface PreparedRequest {
   available: ToolDescriptor[];
   tools: ModelRequest['tools'];
   offerTools: boolean;
+  reportAuthorizationBlock?: AbortSignal;
   instructions: string;
   context: RequestContext;
   integrity?: ContextIntegrityCounts;
@@ -324,6 +326,7 @@ export class TurnRun {
       ...(this.verification
         ? {
             verification: this.verification.dispatch,
+            isAuthorizationBlock: result => this.verification!.isAuthorizationBlock(result),
             verificationSignal: () => this.verification?.signal,
             verificationExhausted: () => {
               this.updateVerificationUsage();
@@ -384,8 +387,16 @@ export class TurnRun {
     let recoveredOverflow = false;
     let forceCompaction = false;
     let rejectedContext: RequestContext | undefined;
+    let reportAuthorizationBlock: AbortSignal | undefined;
     for (let round = 0, attempt = 0, requests = 0; ; requests++) {
       this.stop ??= this.budgetStop(round);
+      if (
+        reportAuthorizationBlock &&
+        (this.stop || reportAuthorizationBlock.aborted || (this.provisional && this.verificationBudgetSpent()))
+      ) {
+        yield* this.completeAuthorizationBlock();
+        return;
+      }
       if (this.provisional && (this.stop || this.verificationBudgetSpent())) {
         yield* this.completeProvisional();
         return;
@@ -400,14 +411,22 @@ export class TurnRun {
 
       let prepared: PreparedRequest;
       try {
-        prepared = await this.prepareRequest(round, forceCompaction);
+        prepared = await this.prepareRequest(round, forceCompaction, reportAuthorizationBlock);
       } catch (error) {
+        if (reportAuthorizationBlock && error instanceof FutrynError && error.code === 'CONTEXT_LIMIT') {
+          yield* this.completeAuthorizationBlock();
+          return;
+        }
         if (!this.provisional || !(error instanceof FutrynError) || error.code !== 'CONTEXT_LIMIT') throw error;
         yield* this.completeProvisional();
         return;
       }
       forceCompaction = false;
       yield* this.flushNotices();
+      if (reportAuthorizationBlock && this.stop) {
+        yield* this.completeAuthorizationBlock();
+        return;
+      }
       // Input accepted while this request was being prepared is delivered with it, keeping the
       // journal (steering before a non-first request) and the model-visible order identical.
       if (requests > 0 && this.turn.pending.length) {
@@ -419,7 +438,8 @@ export class TurnRun {
       rejectedContext = undefined;
 
       if (this.provisional && (this.stop || this.verificationBudgetSpent(prepared.context.estimateTokens))) {
-        yield* this.completeProvisional();
+        if (reportAuthorizationBlock) yield* this.completeAuthorizationBlock();
+        else yield* this.completeProvisional();
         return;
       }
       if (this.verification) this.verificationSamples++;
@@ -428,6 +448,15 @@ export class TurnRun {
         const event = this.pendingVerification;
         this.pendingVerification = undefined;
         yield event;
+      }
+      if (reportAuthorizationBlock) {
+        yield* this.completeAuthorizationBlock(sample);
+        return;
+      }
+      if (this.tools.authorizationBlock) {
+        round++;
+        reportAuthorizationBlock = this.verification!.authorizationReportSignal();
+        continue;
       }
       if (this.provisional && this.verification!.signal?.aborted && !this.signal.aborted) {
         yield* this.completeProvisional();
@@ -771,7 +800,11 @@ export class TurnRun {
    * whichever is larger. Near the limit the model answers without tools; past it the turn fails
    * honestly. Durable history stays intact; model-visible checkpoints are explicit.
    */
-  private async prepareRequest(round: number, recoveringOverflow: boolean): Promise<PreparedRequest> {
+  private async prepareRequest(
+    round: number,
+    recoveringOverflow: boolean,
+    reportAuthorizationBlock?: AbortSignal,
+  ): Promise<PreparedRequest> {
     const {host} = this;
     const {state} = host;
 
@@ -782,7 +815,10 @@ export class TurnRun {
       this.lessons.update(recovery, ledger);
       this.notices.push(...this.lessons.drainNotices());
     }
-    let offered = this.stop ? [] : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
+    let offered =
+      this.stop || reportAuthorizationBlock
+        ? []
+        : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
     const guidanceNames = offered.map(d => d.name);
     const verification = this.verification;
     if (verification) {
@@ -872,6 +908,7 @@ export class TurnRun {
 
     // Compact before considering tool withdrawal, using the same pressure threshold.
     if (
+      !reportAuthorizationBlock &&
       (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) &&
       host.options.autoCompact?.() !== false
     ) {
@@ -1020,7 +1057,17 @@ export class TurnRun {
       this.stop = 'context_window';
       throw new FutrynError('CONTEXT_LIMIT');
     }
-    return {history, available, tools, offerTools, instructions, context, integrity, lessonNotice};
+    return {
+      history,
+      available,
+      tools,
+      offerTools,
+      reportAuthorizationBlock,
+      instructions,
+      context,
+      integrity,
+      lessonNotice,
+    };
   }
 
   private modelVisibleHistory(messages: Message[]): Message[] {
@@ -1207,7 +1254,7 @@ export class TurnRun {
     const stepId = crypto.randomUUID();
     // Preemption requests another model call, so it is off once a budget or the context window has
     // stopped tool use: then steering waits (deferred) instead of bypassing the stop.
-    const preemptable = !this.stop;
+    const preemptable = !this.stop && !prepared.reportAuthorizationBlock;
     // Aborting the request closes only the model stream; dispatched tools keep the turn signal.
     const requestAbort = new AbortController();
     let requested = false;
@@ -1253,6 +1300,7 @@ export class TurnRun {
             AbortSignal.any([
               this.signal,
               requestAbort.signal,
+              ...(prepared.reportAuthorizationBlock ? [prepared.reportAuthorizationBlock] : []),
               ...(this.verification?.signal ? [this.verification.signal] : []),
             ]),
           )
@@ -1493,6 +1541,7 @@ export class TurnRun {
     if (event.type === 'context') host.store.observeTurn?.(host.id, this.revision!, receipt);
 
     if (event.type === 'toolCallComplete') {
+      if (prepared.reportAuthorizationBlock) return undefined;
       // A complete call (adapters emit it only once its arguments parsed) is dispatched now, while
       // the rest of the response streams. Incomplete argument deltas never reach here.
       if (!prepared.offerTools) throw new FutrynError('UNSUPPORTED');
@@ -1648,6 +1697,29 @@ export class TurnRun {
     yield* this.complete({...sample, text: '', providerReplay: undefined, reasoningText: ''}, next, undefined, verdict);
   }
 
+  private async *completeAuthorizationBlock(sample?: SampleResult): AsyncGenerator<ModelEvent> {
+    await this.verification!.refresh(this.signal);
+    this.signal.throwIfAborted();
+    this.updateVerificationUsage();
+    yield* this.complete(
+      {
+        text: sample?.text ?? '',
+        calls: [],
+        reasoned: false,
+        reasoningText: '',
+        preempted: false,
+        terminal: {
+          type: 'completed',
+          finishReason: 'stop',
+          usage: sample?.usage ?? {inputTokens: null, outputTokens: null, costUSD: null},
+        },
+      },
+      {kind: 'complete', needsArtifact: false, verified: false},
+      undefined,
+      this.verification!.verdict('unavailable'),
+    );
+  }
+
   private endInterruptedVerification(reason: 'cancelled' | 'interrupted'): VerificationEvent | undefined {
     if (!this.verification || this.verificationFinished || this.revision === undefined) return;
     this.updateVerificationUsage();
@@ -1674,7 +1746,9 @@ export class TurnRun {
     const deferred = this.deferPending();
     if (state.task) {
       state.task.state =
-        suffix || (verdict?.mode === 'strict' && verdict.passed < verdict.required)
+        suffix ||
+        (verdict?.mode === 'strict' && verdict.passed < verdict.required) ||
+        verdict?.evidence.some(item => authorizationDenial(item.probe))
           ? 'unfinished'
           : this.finalTaskState(next);
       if (state.task.state === 'verified') state.task.pending = [];

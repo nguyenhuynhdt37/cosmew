@@ -19,6 +19,51 @@ export class BrowserObservations {
   private readonly current = new Map<string, Navigation & {sessionId: string}>();
   private readonly inFlight = new Map<string, {overlap: boolean; count: number}>();
 
+  private probeTarget(tool: string, input: unknown, identity: string | undefined, sessionId: string | undefined) {
+    const browser = browserProbeTool(tool);
+    if (!browser) return;
+    const prior = this.current.get(browser.server);
+    const url =
+      browser.action === 'navigate'
+        ? pageURL((input as {url?: unknown} | null)?.url)
+        : prior && prior.identity === identity && prior.sessionId === sessionId
+          ? prior.url
+          : undefined;
+    return {browser, url};
+  }
+
+  targetKey(tool: string, input: unknown, identity: string | undefined, sessionId: string | undefined) {
+    const target = this.probeTarget(tool, input, identity, sessionId);
+    if (target) return JSON.stringify([tool, identity, target.url?.href]);
+  }
+
+  denied(
+    tool: string,
+    input: unknown,
+    identity: string | undefined,
+    sessionId: string | undefined,
+    redact: (text: string) => string,
+    denial: {authorizationDenied: string; policyDenied?: string},
+  ): VerificationProbe | undefined {
+    const resolved = this.probeTarget(tool, input, identity, sessionId);
+    if (!resolved) return;
+    const {browser, url} = resolved;
+    const target = {
+      server: browser.server,
+      tool,
+      sessionId,
+      ...(url && redact(url.href) === url.href ? {url: url.href, origin: url.origin} : {}),
+    };
+    return {
+      kind: 'browser',
+      target,
+      observation: {action: browser.action, observed: false, urlConfirmed: false},
+      excerpt: '',
+      digest: probeDigest([target, denial]),
+      ...denial,
+    };
+  }
+
   begin(
     tool: string,
     callId: string,

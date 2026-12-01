@@ -154,6 +154,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
       if (!task) return unavailable();
       return {
         kind: 'verification-http',
+        target,
         mutates,
         url: url.href,
         grantKey: `${url.origin} ${method} ${probeDigest([target, input.body])}`,
