@@ -6,6 +6,7 @@ export * from './limits';
 
 export {parseMemoryCitations} from './memory-citations';
 
+export type {VerificationSnapshot, VerificationVerdict, VerificationMode, VerificationEvent} from '@cosmew/contracts';
 export type {PlanProposal, PlanApprovalResolution, PlanApprovalOutcome} from '@cosmew/contracts';
 
 export type {

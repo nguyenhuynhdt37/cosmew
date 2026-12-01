@@ -471,3 +471,31 @@ test('remote backend crash rejects an active shell turn and reports the exit cal
     await remote.close();
   }
 });
+
+test('the verification panel and footer use the session mode from the IPC snapshot', async () => {
+  const fixture = dialogFixture();
+  fixture.client.trustWorkspace();
+  const remote = await connected(fixture);
+  const view = await renderSolid(() => <SolidShell client={remote.client} />, {
+    client: remote.client,
+    width: 100,
+    rows: 30,
+  });
+  const wait = (text: string) => waitForFrame({lastFrame: view.frame}, frame => frame.includes(text));
+  try {
+    await wait('manual mode');
+    expect(view.frame()).not.toContain('verify:');
+    await view.press('/verify strict');
+    await view.press('\r');
+    await wait('No verdict for this session yet.');
+    expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'off'});
+    await view.press('\x1b');
+    await wait('verify: strict');
+    expect(
+      remote.sent.filter(message => message.type === 'call' && message.method === 'setVerificationMode'),
+    ).toHaveLength(1);
+  } finally {
+    await view.unmount();
+    await remote.close();
+  }
+});

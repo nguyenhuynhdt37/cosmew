@@ -29,7 +29,7 @@ export interface WireRequest {
   tools?: unknown[];
 }
 
-type WireReply = {text: string} | {id: string; name: string; input: Record<string, string>; reportedInput?: number};
+type WireReply = {text: string} | {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
 type Reply = WireReply | {respond(request: WireRequest): string};
 
 export function chatReply(reply: WireReply) {
@@ -98,6 +98,12 @@ export function makeHarness(
     summary?: string;
     failSummary?: boolean;
     commandOutput?: string;
+    commandNames?: readonly string[];
+    codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
+    onEvent?: (event: import('@cosmew/contracts').ModelEvent) => void;
+    verification?: import('@cosmew/contracts').VerificationSettings;
+    fastMode?: boolean;
+    budget?: import('@cosmew/contracts').TurnBudget;
     archive?: boolean;
   },
 ) {
@@ -153,8 +159,9 @@ export function makeHarness(
   let summaries = 0;
   let pending: Reply[] = [];
   const requests: WireRequest[] = [];
+  const serializedRequests: string[] = [];
   const provider = providerSchema.parse({
-    id: 'context-fixture',
+    id: options.fastMode === undefined ? 'context-fixture' : 'openai',
     name: 'Context fixture',
     protocol: 'chat',
     baseURL: 'https://context-fixture.example/v1',
@@ -181,12 +188,13 @@ export function makeHarness(
       return chatReply({text: options.summary ?? SUMMARY});
     }
     requests.push(body);
+    serializedRequests.push(init.body);
     const reply = pending.shift();
     requireFixture(reply, 'unexpected main model request');
     if ('id' in reply) options.beforeReply?.(reply.id);
     return chatReply('respond' in reply ? {text: reply.respond(body)} : reply);
   }) as typeof fetch;
-  const selection = {accountId: account.id, modelId: 'context-fixture'};
+  const selection = {accountId: account.id, modelId: options.fastMode === undefined ? 'context-fixture' : 'gpt-5.4'};
   const model = new ProviderAdapter(
     new ProviderTransport(provider, account, memoryVault(), new ConfiguredNetworkPolicy(), fakeFetch),
     selection.modelId,
@@ -204,7 +212,7 @@ export function makeHarness(
       tools: [],
     }),
     async run(request) {
-      requireFixture(request.command === COMMAND, 'unexpected command');
+      requireFixture((options.commandNames ?? [COMMAND]).includes(request.command), 'unexpected command');
       return {
         kind: 'exited',
         exitCode,
@@ -220,6 +228,7 @@ export function makeHarness(
   const dispatcher = options.tools
     ? new ToolDispatcher({
         workspace: tree,
+        ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
         approve: async request => (options.deny?.(request.target) ? 'deny' : 'once'),
@@ -246,6 +255,8 @@ export function makeHarness(
   const toolPort = dispatcher && {
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
+    verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
+    verificationOracle: dispatcher.verificationOracle.bind(dispatcher),
   };
   const make = (id?: string) =>
     new Conversation(
@@ -259,8 +270,10 @@ export function makeHarness(
       {
         contextLimit: () => contextWindowTokens,
         autoCompact: () => false,
+        ...(options.budget ? {budget: () => options.budget} : {}),
         ...(options.learn ? {lessons: () => (enabled() ? lessons : undefined)} : {}),
         memories,
+        ...(options.verification ? {verification: () => options.verification} : {}),
       },
     );
   let conversation: Conversation = make();
@@ -296,13 +309,26 @@ export function makeHarness(
     set contextWindowTokens(tokens: number) {
       contextWindowTokens = tokens;
     },
-    async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false) {
+    verification: () => conversation.verification(),
+    async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false, signal?: AbortSignal) {
       pending = [...replies];
       const start = requests.length;
       const tools: ToolResult[] = [];
       let events: import('@cosmew/contracts').ModelEvent[] = [];
       try {
-        events = await Array.fromAsync(conversation.send(text));
+        for await (const event of conversation.send(
+          text,
+          signal,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          options.fastMode,
+        )) {
+          events.push(event);
+          options.onEvent?.(event);
+        }
         requireFixture(
           events.some(event => event.type === 'completed'),
           'turn never completed',
@@ -316,7 +342,7 @@ export function makeHarness(
         throw error;
       }
       requireFixture(pending.length === 0 && requests.length - start === replies.length, 'unused scripted replies');
-      return {requests: requests.slice(start), tools, events};
+      return {requests: requests.slice(start), serialized: serializedRequests.slice(start), tools, events};
     },
     async compact(expected: 'model' | 'excerpt', allowContextLimit = false) {
       const start = summaries;

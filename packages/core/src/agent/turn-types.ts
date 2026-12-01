@@ -14,6 +14,7 @@ import type {
   TurnBudget,
   SkillsPort,
   Usage,
+  VerificationSettings,
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
 import {estimateContextTokens} from '../context/builder';
@@ -45,6 +46,8 @@ export interface ConversationOptions {
   /** Main sessions only; S5 subagents must omit this injected context port. */
   memories?: {context(): string};
   lessons?: () => LessonsPort | undefined;
+  verification?: () => VerificationSettings | undefined;
+  redactVerification?: (text: string) => string;
   /**
    * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the
    * repository-context trust boundary: user-role data, never `ModelRequest.instructions`.

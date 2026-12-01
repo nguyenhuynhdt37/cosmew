@@ -62,6 +62,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     appearanceNotices: client.appearanceNotices(),
     editorMode: client.editorMode(),
     userPreferences: client.userPreferences(),
+    verification: client.verification(),
     onboardingState: client.onboardingState(),
     mode: client.mode(),
     permissionMode: client.permissionMode(),
@@ -159,7 +160,7 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
     push(event: ModelEvent) {
       if (
         (event.type !== 'textDelta' && event.type !== 'reasoningDelta') ||
-        (event.type === 'textDelta' && event.source === 'lesson-verification')
+        (event.type === 'textDelta' && event.source !== undefined)
       ) {
         flush();
         send(event);

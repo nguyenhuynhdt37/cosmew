@@ -8,6 +8,7 @@ import {
   type SubagentEvent,
   type ToolCall,
   type ToolResult,
+  type VerificationDispatch,
 } from '@cosmew/contracts';
 import {
   classifyCommand,
@@ -32,6 +33,7 @@ import {
   type ToolDispatcherOptions,
   type ToolOutput,
 } from './context';
+import {verificationPlanHandler} from './handlers/verification-plan';
 import type {PreparedTool} from './handlers/types';
 import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
@@ -93,6 +95,7 @@ export class ToolOrchestrator {
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
     userSkill = false,
     checkpointRestore?: 'rewind' | 'one-step',
+    verification?: VerificationDispatch,
   ): Promise<ToolResult> {
     signal?.throwIfAborted();
     const audit: Audit = record =>
@@ -111,11 +114,13 @@ export class ToolOrchestrator {
     let learnedTarget: ToolResult['lessonEvidence'];
     let changedPaths: string[] | undefined;
     let unscopedChange: true | undefined;
+    const observation: ToolResult['verification'] = verification ? {} : undefined;
     const learn = this.options.lessonsEnabled?.() === true;
     const finish = ({
       commandCapture,
       lessonPaths: earlyPaths,
       lessonEvidence: _producerEvidence,
+      verification: _producerVerification,
       ...result
     }: ToolOutput): ToolResult => {
       let content = this.options.redact(result.content);
@@ -180,6 +185,7 @@ export class ToolOrchestrator {
               },
             }
           : {}),
+        ...(observation && Object.keys(observation).length ? {verification: observation} : {}),
         evidenceDigest,
         evidenceOutputId,
         ...(result.skillDirectory ? {skillDirectory: this.options.redact(result.skillDirectory)} : {}),
@@ -205,7 +211,10 @@ export class ToolOrchestrator {
       return finish({status: 'denied', code: 'DENIED', content: 'Checkpoint restore is a host operation.'});
     this.active.add(call.id);
     try {
-      const resolved = this.router.resolve(call.name);
+      const verificationHandler =
+        verification && call.name === 'verification_plan' ? verificationPlanHandler(verification) : undefined;
+      const resolve = () => (verificationHandler ? {handler: verificationHandler} : this.router.resolve(call.name));
+      const resolved = resolve();
       if (!('handler' in resolved)) return finish(resolved);
       let prepared = resolved.handler.prepare(call.input, userSkill);
       // A tool that must ask a helper (language server) before it knows its effect resolves first;
@@ -216,7 +225,7 @@ export class ToolOrchestrator {
         signal?.throwIfAborted();
         const denied = this.revalidateRead(prepared.file, read.viaSession, audit, true, undefined, read.readDecision);
         if (denied) return finish(denied);
-        const current = this.router.resolve(call.name);
+        const current = resolve();
         if (!('handler' in current) || current.handler !== resolved.handler)
           return finish({status: 'denied', code: 'DENIED', content: 'The tool registration changed before execution.'});
         prepared = await prepared.resolve(signal);
@@ -283,25 +292,27 @@ export class ToolOrchestrator {
                       ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
                       : prepared.kind === 'settings-read'
                         ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
-                        : prepared.kind === 'state' || prepared.kind === 'question'
-                          ? this.authorizeState(audit, prepared.kind)
-                          : prepared.kind === 'agent'
-                            ? await this.authorizeAgent(call, prepared, audit, signal)
-                            : prepared.kind === 'mcp'
-                              ? await this.authorizeMcp(
-                                  call.name,
-                                  prepared.target,
-                                  audit,
-                                  signal,
-                                  prepared.identity,
-                                  prepared.reviewArguments,
-                                )
-                              : await this.authorizeSearch(call.name, prepared, audit, signal);
+                        : prepared.kind === 'verification-plan'
+                          ? await this.authorizeVerificationPlan(audit, signal)
+                          : prepared.kind === 'state' || prepared.kind === 'question'
+                            ? this.authorizeState(audit, prepared.kind)
+                            : prepared.kind === 'agent'
+                              ? await this.authorizeAgent(call, prepared, audit, signal)
+                              : prepared.kind === 'mcp'
+                                ? await this.authorizeMcp(
+                                    call.name,
+                                    prepared.target,
+                                    audit,
+                                    signal,
+                                    prepared.identity,
+                                    prepared.reviewArguments,
+                                  )
+                                : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
       if (authorization.gate) return finish(authorization.gate);
       signal?.throwIfAborted();
       // Availability/exposure may change while an approval is pending. Never execute an old route.
-      const current = this.router.resolve(call.name);
+      const current = resolve();
       if (!('handler' in current)) return finish(current);
       if (current.handler !== resolved.handler)
         return finish({status: 'denied', code: 'DENIED', content: 'The tool registration changed before execution.'});
@@ -332,6 +343,38 @@ export class ToolOrchestrator {
                   ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
                   : null;
       if (revalidation) return finish(revalidation);
+      if (prepared.kind === 'verification-plan') {
+        const policy = this.options.toolPolicy?.(call.name);
+        if (
+          policy === 'deny' ||
+          (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+          (authorization.viaSession && !this.options.grants.has('agent.state.write', call.name))
+        ) {
+          audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+          return finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
+        }
+      }
+      if (observation && prepared.kind === 'command') {
+        if (call.name === 'exec_command') {
+          const input = call.input as {
+            shell?: unknown;
+            login?: boolean;
+            tty?: boolean;
+            dangerouslyDisableSandbox?: boolean;
+          };
+          if (
+            prepared.file.absolute === this.options.workspace.root &&
+            !prepared.outsideCwd &&
+            input.shell === undefined &&
+            !input.login &&
+            !input.tty &&
+            !input.dangerouslyDisableSandbox
+          )
+            observation.rootCommand = true;
+        } else if (prepared.stdin && !prepared.stdin.chars && !prepared.stdin.interrupt) {
+          observation.readOnlyPoll = true;
+        }
+      }
       if (prepared.kind === 'settings-read') {
         const current = this.options.toolPolicy?.(call.name);
         if (
@@ -388,6 +431,13 @@ export class ToolOrchestrator {
               this.options.redact,
             );
             if (changedPaths.length !== changes.length) unscopedChange = true;
+          }
+          if (observation) {
+            observation.changedPaths = lessonPaths(
+              changes.map(change => change.path),
+              this.options.redact,
+            );
+            if (observation.changedPaths.length !== changes.length) observation.unscopedChange = true;
           }
           this.patchFormatter.recordWrites(changes);
         };
@@ -457,7 +507,7 @@ export class ToolOrchestrator {
         capturedEvidence = this.sanitizeCommandCapture(output, prepared.sessionId);
       }
       const executedOutput =
-        prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal) : output;
+        prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal, observation) : output;
       let postHookContext: string | undefined;
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const postOutcome = await this.options.hooks.run(
@@ -856,6 +906,7 @@ export class ToolOrchestrator {
     output: ToolOutput,
     before: Map<string, LspDiagnostic[] | undefined>,
     signal?: AbortSignal,
+    observation?: NonNullable<ToolResult['verification']>,
   ): Promise<ToolOutput> {
     if (output.status !== 'ok') return output;
     let receipt: Record<string, unknown>;
@@ -875,6 +926,14 @@ export class ToolOrchestrator {
       }
       const result = await this.options.codeIntel!.newErrors(file, baseline, signal).catch(() => undefined);
       if (!result) continue;
+      const errors = result.errors.length + result.more;
+      if (
+        errors &&
+        observation &&
+        (observation.diagnostics?.length ?? 0) < 64 &&
+        lessonPaths([path], this.options.redact).length
+      )
+        (observation.diagnostics ??= []).push({path, newErrors: errors});
       const sourceLines = result.text.split('\n');
       for (const error of result.errors)
         lines.push(
@@ -986,6 +1045,25 @@ export class ToolOrchestrator {
   private authorizeState(audit: Audit, kind: 'state' | 'question'): Authorization {
     audit({target: null, phase: 'decided', decision: 'allow', reason: kind === 'state' ? 'agent-state' : 'user-input'});
     return {gate: null, viaSession: false};
+  }
+
+  private async authorizeVerificationPlan(audit: Audit, signal?: AbortSignal): Promise<Authorization> {
+    const tool = 'verification_plan';
+    const decision: PermissionDecision = {
+      effect: this.options.toolPolicy?.(tool) ?? 'allow',
+      reason: 'verification-plan',
+    };
+    const authorization = await this.permission(
+      decision,
+      {tool, capability: 'agent.state.write', target: tool, reason: decision.reason},
+      tool,
+      tool,
+      audit,
+      'Verification proposals are denied by the tool policy.',
+      'Verification proposal permission declined.',
+      signal,
+    );
+    return {...authorization, readDecision: decision};
   }
 
   private async authorizeSettingsView(

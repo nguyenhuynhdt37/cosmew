@@ -7,6 +7,9 @@ import {
   partialAppearanceSchema,
   type AppearanceConfig,
   type PartialAppearanceConfig,
+  verificationSettingsSchema,
+  type VerificationSettings,
+  type VerificationMode,
 } from '@cosmew/contracts';
 import {
   DEFAULT_USER_PREFERENCES,
@@ -108,6 +111,21 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   read(): AppearanceConfig {
     this.load();
     return structuredClone(this.value);
+  }
+
+  readVerification(): VerificationSettings {
+    this.load();
+    if (!this.blocked && this.corrupt === undefined) {
+      const settings = verificationSettingsSchema.safeParse(this.raw.verification);
+      if (settings.success) return settings.data;
+    }
+    return {mode: 'off'};
+  }
+
+  writeVerificationMode(mode: VerificationMode): void {
+    const settings = this.readVerification();
+    this.save({...this.raw, verification: {...settings, mode}});
+    if (this.messages.length) throw new Error(this.messages[0]);
   }
 
   readPreferences(): UserPreferences {

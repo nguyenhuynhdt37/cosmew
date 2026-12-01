@@ -1,7 +1,14 @@
 import {closeSync, constants, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {BYPASS_PERMISSIONS_WARNING, CONTRACT_VERSION, FutrynError, type HeadlessEvent} from '@cosmew/contracts';
+import {
+  BYPASS_PERMISSIONS_WARNING,
+  CONTRACT_VERSION,
+  FutrynError,
+  verificationModeSchema,
+  type HeadlessEvent,
+  type VerificationMode,
+} from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {
   PERMISSION_CLI_OPTIONS,
@@ -24,6 +31,7 @@ export interface ExecOptions {
   /** Claude Code launch flags (`--permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`). */
   permissions?: LaunchPermissionFlags;
   json: boolean;
+  verify?: VerificationMode;
   account?: string;
   model?: string;
   /** Optional fallback model ID used once if the primary model fails with RATE_LIMIT/TRANSPORT before any tool executes. */
@@ -51,7 +59,7 @@ const HELP = `cosmew exec <prompt|-> [--cd|-C <dir>] [--json]
   [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
-  [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
+  [--verify off|light|strict|adaptive] [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--system-prompt <text>] [--append-system-prompt <text>]
   [--add-dir <dir>]... [--resume <session-id> | --continue]
 Explicit --cd grants folder consent. Like \`claude -p\`, there is no one to ask without a TTY: anything that would
@@ -60,7 +68,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 (bypassPermissions) approves everything without asking; the OS sandbox and deny rules still apply. Settings come from
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
-Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 provider billing, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict verification criteria unmet or provider billing, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -90,6 +98,7 @@ export async function execCli(args: string[]): Promise<number> {
         cd: {type: 'string', short: 'C'},
         ...PERMISSION_CLI_OPTIONS,
         json: {type: 'boolean'},
+        verify: {type: 'string'},
         'output-last-message': {type: 'string', short: 'o'},
         account: {type: 'string'},
         model: {type: 'string'},
@@ -146,6 +155,7 @@ export async function execCli(args: string[]): Promise<number> {
       workspace,
       permissions: permissionFlags,
       json: values.json ?? false,
+      verify: values.verify === undefined ? undefined : verificationModeSchema.parse(values.verify),
       account: values.account,
       model: values.model,
       fallbackModel: values['fallback-model'],
@@ -216,12 +226,12 @@ export async function runExec(
   interactive = false,
 ): Promise<number> {
   let seq = 0;
+  // Verification Off retains the Fast Mode release's JSONL envelope.
+  let contractVersion: HeadlessEvent['contractVersion'] = '1.85';
   const redact = (text: string) => app.redactor.text(text);
   const emit = (event: WithoutEnvelope<HeadlessEvent>) => {
     if (options.json)
-      process.stdout.write(
-        JSON.stringify(redactJsonValue({...event, contractVersion: CONTRACT_VERSION, seq: ++seq}, redact)) + '\n',
-      );
+      process.stdout.write(JSON.stringify(redactJsonValue({...event, contractVersion, seq: ++seq}, redact)) + '\n');
   };
   const failed = (error: FutrynError) => {
     emit({type: 'turn.failed', error: {code: error.code, message: error.message}});
@@ -253,6 +263,8 @@ export async function runExec(
     return 2;
   }
   try {
+    if (options.verify !== undefined) client.setVerificationMode(options.verify);
+    if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
     if (options.account) client.useAccount(options.account);
     if (options.model) client.selectModel(options.model);
   } catch {
@@ -355,12 +367,14 @@ export async function runExec(
   });
   let fallbackUsed = false;
   try {
+    let strictUnmet = false;
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
         let text = '';
         let roundStart = 0;
         let roundHadTools = false;
+        let provisionalText = '';
         for await (const event of client.sendMessage(message, {
           signal,
           ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
@@ -372,13 +386,17 @@ export async function runExec(
             roundStart = text.length;
             roundHadTools = false;
           }
+          if (event.type === 'verification.updated' && event.continuing) {
+            if (!compiledSchema && text) provisionalText += text + '\n\n';
+            text = '';
+          }
           if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
           if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
             roundHadTools = true;
             sawToolActivity = true;
           }
           if (event.type === 'textDelta') {
-            if (compiledSchema && event.source === 'lesson-verification') {
+            if (compiledSchema && event.source !== undefined) {
               process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
             } else text += event.text;
           }
@@ -387,9 +405,22 @@ export async function runExec(
             process.stderr.write(
               `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
             );
-          emit(event);
+          if (event.type === 'verification.started')
+            emit({type: 'verification', phase: 'started', verdict: event.verdict});
+          else if (event.type === 'verification.updated')
+            emit({
+              type: 'verification',
+              phase: 'updated',
+              verdict: event.verdict,
+              ...(event.continuing ? {continuing: true} : {}),
+            });
+          else if (event.type === 'verification.completed') {
+            const {verdict} = event;
+            if (verdict.mode === 'strict' && verdict.passed < verdict.required) strictUnmet = true;
+            emit({type: 'verification', phase: 'completed', verdict});
+          } else emit(event);
         }
-        return text;
+        return provisionalText + text;
       };
       try {
         return await execute();
@@ -463,9 +494,15 @@ export async function runExec(
       };
       let checked = checkOutput();
       if (!checked.ok && !signal?.aborted) {
-        finalText = await runTurn(
-          `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
-        );
+        const mode = client.verification().mode;
+        if (mode !== 'off') client.setVerificationMode('off');
+        try {
+          finalText = await runTurn(
+            `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+          );
+        } finally {
+          if (mode !== 'off') client.setVerificationMode(mode);
+        }
         checked = checkOutput();
       }
       if (!checked.ok) {
@@ -492,7 +529,7 @@ export async function runExec(
     }
     if (!options.json) process.stdout.write(text + '\n');
     emit({type: 'turn.completed'});
-    return 0;
+    return strictUnmet ? 3 : 0;
   } catch (error) {
     failed(
       signal?.aborted

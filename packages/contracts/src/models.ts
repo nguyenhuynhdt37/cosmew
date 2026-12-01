@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.85' as const;
+export const CONTRACT_VERSION = '1.86' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -458,8 +458,9 @@ export interface ContextCompaction {
   fallback?: boolean;
 }
 export type ModelEvent =
+  | import('./verification').VerificationEvent
   | {type: 'started'; requestId: string}
-  | {type: 'textDelta'; text: string; source?: 'lesson-verification'}
+  | {type: 'textDelta'; text: string; source?: 'lesson-verification' | 'host-verification'}
   | {type: 'reasoningDelta'; text: string}
   /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
   | {type: 'providerReplay'; replay: ProviderReplay}

@@ -92,9 +92,18 @@ export type InteractionEvent =
   | {type: 'question.asked'; request: import('./tools').PendingQuestion};
 
 /** One JSON object per line from `cosmew exec --json`; seq orders the entire run. */
-export type HeadlessEvent = {contractVersion: typeof import('./models').CONTRACT_VERSION; seq: number} & (
+export type HeadlessEvent = {
+  contractVersion: '1.85' | typeof import('./models').CONTRACT_VERSION;
+  seq: number;
+} & (
   | import('./models').ModelEvent
   | InteractionEvent
+  | {
+      type: 'verification';
+      phase: 'started' | 'updated' | 'completed';
+      verdict: import('./verification').VerificationVerdict;
+      continuing?: true;
+    }
   | {type: 'turn.completed'}
   | {type: 'turn.failed'; error: {code: ErrorCode; message: string}}
 );

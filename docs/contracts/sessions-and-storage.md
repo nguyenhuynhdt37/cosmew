@@ -70,3 +70,12 @@ expected file state to the active fork and records a receipt before retiring the
 snapshot in the same transaction. A crash with an unfinished intent leaves the
 snapshot ineligible for replay. The existing checkpoint file and session size
 bounds apply to redo at workspace scope. [ADR 0141](../adr/0141-one-step-undo-redo.md)
+
+
+## Host verification records (introduced in 1.86)
+
+Enabled turns store `verification.started`, `verification.updated` and `verification.completed` in the
+existing execution journal. Their typed verdicts are independent of compaction checkpoints and model prose.
+Resume reads the latest record. An incomplete verification record recovered from an interrupted turn is
+reported as interrupted. Off creates no records. The SQLite schema number is unchanged.
+[ADR 0147](../adr/0147-host-verification.md)

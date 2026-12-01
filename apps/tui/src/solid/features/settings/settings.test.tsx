@@ -629,3 +629,19 @@ test('Editor mode toggles directly through the SDK with Enter and ←/→', asyn
   expect(view.frame()).toMatch(/Editor mode +normal/);
   expect(fixture.client.editorMode()).toBe('normal');
 });
+
+test('the verification setting cycles through the user modes', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
+  await key(view, '/');
+  await key(view, 'Verify before finishing');
+  expect(view.frame()).toMatch(/Verify before finishing +Off · Finish as usual/);
+  await key(view, right);
+  expect(view.frame()).toMatch(/Verify before finishing +Light · Check available evidence/);
+  await key(view, right);
+  expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'strict'});
+  await key(view, right);
+  expect(fixture.client.verification()).toMatchObject({mode: 'adaptive', settingsMode: 'adaptive'});
+  await key(view, right);
+  expect(fixture.client.verification()).toMatchObject({mode: 'off', settingsMode: 'off'});
+});

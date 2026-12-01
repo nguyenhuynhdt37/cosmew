@@ -941,6 +941,16 @@ export class RemoteCosmewClient implements CosmewClient {
       messages: base.messages + 1,
     };
   }
+  verification(): ReturnType<FutrynClient['verification']> {
+    return this.snapshotValue(this.snapshot.verification);
+  }
+
+  setVerificationMode(
+    ..._arguments: Parameters<FutrynClient['setVerificationMode']>
+  ): ReturnType<FutrynClient['setVerificationMode']> {
+    this.unsupported('setVerificationMode');
+  }
+
   userPreferences(): UserPreferences {
     return this.snapshotValue(this.snapshot.userPreferences);
   }

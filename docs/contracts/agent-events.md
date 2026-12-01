@@ -1,5 +1,28 @@
 # Agent events và commands
 
+## Host verification (introduced in 1.86)
+
+[ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?}`, with modes
+`off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
+with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses Light's
+phase-1 policy. SDK `verification()` returns `{mode, settingsMode, verdict}`, and
+`setVerificationMode(mode, scope = 'session')` changes just the session or persists the user mode with
+`scope: 'user'`. The current turn captures its mode at start.
+
+`verification.started`, `verification.updated` and `verification.completed` carry `{verdict}` in the SDK stream
+and execution journal. An update with `continuing: true` marks the preceding answer provisional without
+discarding streamed text. The verdict identifies the turn, mode, tracked-write generation, per-criterion
+provenance/status/reason/evidence IDs, aggregate status, required/passed counts, stop reason and corrective
+budget limits/usage. A separate host status line uses `textDelta.source: 'host-verification'`.
+The journal retains verdicts across resume and context compaction. Off adds none of these events or fields.
+
+`cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
+with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
+`turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
+envelope version 1.85. Enabled runs advertise 1.86.
+
+## Earlier shared contracts
+
 Shared contract **1.85** adds optional `ModelRequest.fastMode`, SDK status fields
 `fastMode` and `fastModeSupported`, and the session setter `setFastMode(enabled)`.
 Headless JSONL advertises 1.85 with the existing event payloads.

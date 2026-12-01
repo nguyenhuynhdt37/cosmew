@@ -19,6 +19,6 @@
    Learn from mistakes  ON
    Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybind…
    Editor mode          normal
-     ↓ 42 more
+     ↓ 43 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

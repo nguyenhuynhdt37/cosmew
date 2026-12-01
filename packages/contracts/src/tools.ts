@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import type {CommandOutputChunk} from './command-runtime';
+import {verificationObservationSchema, type VerificationDispatch, type VerificationOracle} from './verification';
 import {lessonToolEvidenceSchema} from './lessons';
 import type {ToolCall} from './models';
 
@@ -152,6 +153,7 @@ export const attachmentSchema = z.strictObject({
 export type Attachment = z.infer<typeof attachmentSchema>;
 
 export const toolResultSchema = z.strictObject({
+  verification: verificationObservationSchema.optional(),
   lessonEvidence: lessonToolEvidenceSchema.optional(),
   /** Host-only canonical redacted producer evidence, before host clipping/archive references (ADR 0083). */
   evidenceDigest: z
@@ -190,10 +192,13 @@ export type ToolResult = z.infer<typeof toolResultSchema>;
 /** What `core` sees: descriptors to offer and one call to run. */
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
+  verificationPlan?(): ToolDescriptor | undefined;
+  verificationOracle?(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined>;
   invoke(
     call: ToolCall,
     signal?: AbortSignal,
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: import('./subagents').SubagentEvent | import('./hooks').HookRanEvent) => void,
+    verification?: VerificationDispatch,
   ): Promise<ToolResult>;
 }

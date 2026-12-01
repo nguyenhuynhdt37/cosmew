@@ -1,6 +1,6 @@
 # R01 — Adaptive Evidence-Driven Verification Engine (AEDVE): thiết kế
 
-Trạng thái: **thiết kế, chưa triển khai** (2026-12-01). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
+Trạng thái: **thiết kế gốc (2026-12-01)**. Giai đoạn 1 xem [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
 `file:dòng`), ghi chú nghiên cứu (`related-work.md`), R05 (ADR 0145) và thiết kế R07.
 
 ## 1. Bài toán và nguyên tắc

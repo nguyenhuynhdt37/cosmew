@@ -19,6 +19,7 @@
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode              normal
+   Verify before finishing  Off · Finish as usual.
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model
@@ -34,7 +35,6 @@
    Time budget              Unlimited
    Estimated cost budget    Unlimited
    Context / output limits  Model limits and automatic context management
-   Runtime ownership        hannes
-     ↓ 26 more
+     ↓ 27 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

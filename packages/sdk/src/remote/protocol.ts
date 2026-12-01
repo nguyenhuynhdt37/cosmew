@@ -47,7 +47,7 @@ import {
 } from '../client';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
-export const REMOTE_IPC_PROTOCOL_VERSION = 3 as const;
+export const REMOTE_IPC_PROTOCOL_VERSION = 4 as const;
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 
@@ -393,6 +393,7 @@ export interface RemoteStateSnapshot {
   appearanceNotices: readonly string[];
   editorMode: EditorMode;
   userPreferences: UserPreferences;
+  verification: ReturnType<FutrynClient['verification']>;
   onboardingState: ReturnType<FutrynClient['onboardingState']>;
   mode: AgentMode;
   permissionMode: PermissionMode;

@@ -723,6 +723,13 @@ export function reduceTranscript(state: TranscriptState, action: TranscriptActio
         item.awaitingModel = false;
         if (event.endTurn !== false) item.streaming = false;
         break;
+      case 'verification.updated':
+        if (event.continuing) {
+          const label = '\n\nHost verification found gaps. The previous response is provisional.\n\n';
+          item.content += label;
+          appendText(item, 'text', label, action.now);
+        }
+        break;
       case 'responseDiscarded': {
         const mark = responseMark ?? {parts: [], content: '', reasoning: ''};
         // Tools and hooks already ran: preempting model text cannot erase these observations.

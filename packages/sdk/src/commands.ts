@@ -47,6 +47,7 @@ export type CommandHandler =
   | 'batch'
   | 'setup-cloud'
   | 'skills'
+  | 'verify'
   | 'memory'
   | 'exit'
   | 'keybindings'
@@ -428,6 +429,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Setup Google Vertex AI',
     description: 'Connect a Google Vertex AI provider account (ADC or Service Account)',
     category: 'Providers & Models',
+  },
+  {
+    command: '/verify',
+    handler: 'verify',
+    aliases: [],
+    title: 'Verification',
+    description: 'Show the host verdict or set verification for this session',
+    category: 'Workspace & Security',
+    arguments: 'optional',
+    duringRequest: true,
   },
   {
     command: '/memory',

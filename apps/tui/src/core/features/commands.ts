@@ -4,6 +4,7 @@ import {
   FutrynError,
   PERMISSION_MODES,
   formatDurationMs,
+  verificationModeSchema,
   parseBatchCommand,
   parseLoopCommand,
   parseScheduleCommand,
@@ -620,6 +621,18 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
       case 'setup-cloud': {
         const provider = def.command === '/setup-bedrock' ? 'bedrock' : 'vertex';
         host.open('connect', provider);
+        break;
+      }
+      case 'verify': {
+        if (args) {
+          const mode = verificationModeSchema.safeParse(args.toLowerCase());
+          if (!mode.success) {
+            host.notice('Usage: /verify [off|light|strict|adaptive]');
+            break;
+          }
+          await callClient(client, 'setVerificationMode', mode.data);
+        }
+        host.open('verification');
         break;
       }
       case 'memory': {

@@ -48,6 +48,7 @@ export interface ComposerFooterProps {
   remaining?: number | null;
   context?: {usedTokens: number; modelLimitTokens: number | null};
   transcriptHint?: string;
+  verificationChip?: string;
   shortcuts?: readonly (readonly string[])[];
   width: number;
 }
@@ -64,6 +65,7 @@ const statusOrder = [
   'help',
   'tasks',
   'transcript',
+  'verification',
   'cycleMode',
 ] as const;
 type StatusField = (typeof statusOrder)[number];
@@ -125,6 +127,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
       if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
     }
+    if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
     const modelId = model();
     if (modelId && room >= 7) {
       const width = Math.max(10, Math.floor(contentWidth() / 2));

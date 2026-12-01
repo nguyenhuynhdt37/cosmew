@@ -108,6 +108,12 @@ import {
   type Provider,
   type Selection,
   type SessionRecord,
+  recoveredVerification,
+  verificationModeSchema,
+  type VerificationMode,
+  type VerificationSettings,
+  type VerificationSnapshot,
+  type VerificationVerdict,
   type SessionSummary,
   type SettingsStore,
   type SteerOutcome,
@@ -292,6 +298,8 @@ export interface UserPreferences {
 export interface UserPreferencesStore {
   readPreferences(): UserPreferences;
   writePreferences(patch: Partial<UserPreferences>): void;
+  readVerification?(): VerificationSettings;
+  writeVerificationMode?(mode: VerificationMode): void;
 }
 
 export interface FutrynBackendPorts {
@@ -1280,6 +1288,7 @@ export class FutrynClient {
       const session = this.ports.startSession();
       this.rememberSessionMode(session.id, this.currentMode);
       this.adoptPendingFastMode(session);
+      this.carryVerificationMode(session.id);
       this.currentSession = session;
     }
     const session = this.currentSession;
@@ -2688,6 +2697,7 @@ export class FutrynClient {
       this.sessionEfforts.delete(pendingKey);
     }
     if (!this.currentSession) this.adoptPendingFastMode(session);
+    this.carryVerificationMode(session.id);
     this.currentSession = session;
     this.sessionSelection = null;
     this.lastUsage = null;
@@ -2711,6 +2721,7 @@ export class FutrynClient {
     this.clearSessionAuthorization();
     this.sessionFastMode.delete('pending');
     this.currentSession = {...session, title: stored?.title};
+    this.verificationRecord = {sessionId: id, verdict: recoveredVerification(stored?.recovery)};
     this.sessionSelection = null;
     this.currentMode = mode;
     this.lastUsage = stored?.turns?.at(-1)?.usage ?? null;
@@ -2908,6 +2919,14 @@ export class FutrynClient {
         this.lastUsage = null;
         this.rememberSessionMode(next.id, this.currentMode);
       }
+      if (outcome.restored && this.verificationRecord?.sessionId === session.id) {
+        const current = this.currentSession?.id;
+        if (current)
+          this.verificationRecord = {
+            sessionId: current,
+            verdict: recoveredVerification(this.ports.getSession(current)?.recovery),
+          };
+      }
       this.notifyStateChange();
       return outcome;
     } finally {
@@ -2929,6 +2948,7 @@ export class FutrynClient {
       );
       this.rememberSessionMode(session.id, this.currentMode);
       this.adoptPendingFastMode(session);
+      this.carryVerificationMode(session.id);
       this.currentSession = session;
       this.sessionSelection = null;
       const pendingKey = `pending:${session.selection.accountId}:${session.selection.modelId}`;
@@ -3074,6 +3094,12 @@ export class FutrynClient {
             }
             break;
           }
+          case 'verification.started':
+          case 'verification.updated':
+          case 'verification.completed':
+            this.verificationRecord = {sessionId: session.id, verdict: structuredClone(event.verdict)};
+            this.notifyStateChange();
+            break;
           case 'lesson.learned':
             this.notify('lesson.learned', event.message);
             break;
@@ -3113,7 +3139,11 @@ export class FutrynClient {
     } catch (err) {
       try {
         const stored = this.ports.getSession(session.id);
-        if (stored?.recovery) session.messages = stored.recovery.messages;
+        if (stored?.recovery) {
+          session.messages = stored.recovery.messages;
+          if (this.verificationRecord?.sessionId === session.id)
+            this.verificationRecord = {sessionId: session.id, verdict: recoveredVerification(stored.recovery)};
+        }
       } catch {
         /* Preserve the original turn error if session storage is unavailable during teardown. */
       }
@@ -3768,6 +3798,44 @@ export class FutrynClient {
 
   private projectAppearance: PartialAppearanceConfig | undefined;
   private sessionPreferences: UserPreferences = {...DEFAULT_USER_PREFERENCES};
+  private verificationDefault: VerificationMode = 'off';
+  private readonly verificationOverrides = new Map<string | undefined, VerificationMode>();
+  private verificationRecord?: {sessionId: string; verdict: VerificationVerdict | null};
+
+  verification(): VerificationSnapshot {
+    const settingsMode = this.ports.userPreferencesStore?.readVerification?.().mode ?? this.verificationDefault;
+    const id = this.currentSession?.id;
+    return {
+      mode: this.verificationOverrides.get(id) ?? settingsMode,
+      settingsMode,
+      verdict:
+        this.verificationRecord?.sessionId === id && this.verificationRecord
+          ? structuredClone(this.verificationRecord.verdict)
+          : null,
+    };
+  }
+
+  setVerificationMode(mode: VerificationMode, scope: 'session' | 'user' = 'session'): VerificationSnapshot {
+    if (!verificationModeSchema.safeParse(mode).success || (scope !== 'session' && scope !== 'user'))
+      throw new FutrynError('INVALID_INPUT');
+    if (scope === 'user') {
+      this.ports.userPreferencesStore?.writeVerificationMode?.(mode);
+      this.verificationDefault = mode;
+      this.verificationOverrides.delete(this.currentSession?.id);
+    } else {
+      this.verificationOverrides.set(this.currentSession?.id, mode);
+    }
+    this.notifyStateChange();
+    return this.verification();
+  }
+
+  private carryVerificationMode(sessionId: string): void {
+    if (this.currentSession) return;
+    const mode = this.verificationOverrides.get(undefined);
+    if (mode === undefined) return;
+    this.verificationOverrides.set(sessionId, mode);
+    this.verificationOverrides.delete(undefined);
+  }
 
   userPreferences(): UserPreferences {
     return {...(this.ports.userPreferencesStore?.readPreferences() ?? this.sessionPreferences)};

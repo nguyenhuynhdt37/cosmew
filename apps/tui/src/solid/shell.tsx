@@ -219,6 +219,19 @@ export function SolidShell(props: SolidShellProps) {
     state.revision();
     return client.userPreferences();
   });
+  const verification = createMemo(() => {
+    state.revision();
+    return client.verification();
+  });
+  const verificationChip = createMemo(() => {
+    const {mode, verdict} = verification();
+    if (mode === 'off') return;
+    if (!verdict || verdict.mode !== mode) return `verify: ${mode}`;
+    if (verdict.stopReason === 'in_progress') return `verify: ${verdict.mode} …`;
+    if (verdict.status === 'pass') return `verify: ${verdict.mode} ✔ ${verdict.passed}/${verdict.required}`;
+    const unmet = verdict.required - verdict.passed;
+    return unmet ? `verify: ${verdict.mode} ⚠ ${unmet} unmet` : `verify: ${verdict.mode} ⚠ no criteria`;
+  });
   const [appliedVerbose, setAppliedVerbose] = createSignal(untrack(preferences).verbose);
   const [appliedShowTurnDuration, setAppliedShowTurnDuration] = createSignal(untrack(preferences).showTurnDuration);
   let deferredFromOverlay = false;
@@ -1086,6 +1099,7 @@ export function SolidShell(props: SolidShellProps) {
                       : undefined
                   }
                   warning={warning()}
+                  verificationChip={verificationChip()}
                   activity={
                     <Show when={activity()}>
                       {item => (

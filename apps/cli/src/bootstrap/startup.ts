@@ -236,6 +236,7 @@ interface ConversationWiring {
   /** Lower-trust context messages (custom agent catalog / definition), never ModelRequest.instructions. */
   contextNotes?: () => string[];
   budget?: () => TurnBudget | undefined;
+  verification?: () => import('@cosmew/contracts').VerificationSettings | undefined;
   /** Plan/review modes cannot be turned into mutating artifact recovery. */
   analysisOnly?: () => boolean;
   /** Trusted lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, ADR 0120). */
@@ -546,7 +547,10 @@ export function startup(
         if (cachedModel(account, modelId)?.capabilities.tools === 'unsupported') return [];
         return tools.descriptors().filter(tool => withPatch || tool.name !== 'apply_patch');
       },
-      invoke: (call, signal, onOutput, onEvent) => tools.invoke(call, signal, onOutput, onEvent),
+      invoke: (call, signal, onOutput, onEvent, verification) =>
+        tools.invoke(call, signal, onOutput, onEvent, verification),
+      verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
+      verificationPlan: () => tools.verificationPlan?.(),
     };
   };
 
@@ -598,6 +602,8 @@ export function startup(
         skills: wiring.skills,
         memories: wiring.memories,
         lessons: wiring.lessons,
+        verification: wiring.verification,
+        redactVerification: text => redactor.text(text),
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),
@@ -1798,12 +1804,18 @@ export function startup(
 
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
-      invoke: async (call, signal, onOutput, onEvent): Promise<ToolResult> => {
+      verificationOracle: (path, signal) =>
+        toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
+      verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
+      invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
         if (toolsEnabled()) {
           const analysis = ['plan', 'review'].includes(client?.mode() ?? 'chat');
-          const descriptor = tools()
-            .descriptors()
-            .find(item => item.name === call.name);
+          const descriptor =
+            verification && call.name === 'verification_plan'
+              ? tools().verificationPlan()
+              : tools()
+                  .descriptors()
+                  .find(item => item.name === call.name);
           if (analysis && !analysisCapability(descriptor?.capability))
             return {
               callId: call.id,
@@ -1813,7 +1825,7 @@ export function startup(
               content:
                 'Plan and Review modes permit only read, search, code-intelligence, plan, question and web-read tools. Nothing was executed.',
             };
-          const result = await tools().invoke(call, signal, onOutput, onEvent);
+          const result = await tools().invoke(call, signal, onOutput, onEvent, verification);
           if (result.status === 'ok' && result.target && ['edit', 'write', 'apply_patch'].includes(call.name)) {
             const id = client?.activeSession()?.id;
             if (id) {
@@ -1954,6 +1966,10 @@ export function startup(
         return catalog ? [catalog] : [];
       },
       budget: () => client?.turnBudget(),
+      verification: () => {
+        const settings = appearanceStore.readVerification();
+        return {...settings, mode: client?.verification().mode ?? settings.mode};
+      },
       analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
       hooks: activeHooks,
       modeInstructions: () => {

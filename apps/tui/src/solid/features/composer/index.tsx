@@ -154,6 +154,7 @@ export interface ComposerViewProps {
   /** Warning line between the lower rule and the footer. */
   warning?: string;
   transcriptHint?: string;
+  verificationChip?: string;
   toastInTranscript?: boolean;
 }
 
@@ -458,6 +459,7 @@ export function ComposerView(props: ComposerViewProps) {
             remaining={contextLeft(props.controller.context)}
             context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
             transcriptHint={props.transcriptHint}
+            verificationChip={props.verificationChip}
           />
         </Box>
       </Show>

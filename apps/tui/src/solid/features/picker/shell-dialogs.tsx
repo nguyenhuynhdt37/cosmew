@@ -16,6 +16,7 @@ import {HelpDialog} from '../help';
 import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
 import {AgentsDialog} from '../agents';
+import {VerificationDialog} from '../verification';
 import {MemoryDialog} from '../memory';
 import {SkillsDialog} from '../skills';
 import {McpDialog, HooksDialog, PluginsDialog, RewindDialog} from '../panels';
@@ -107,6 +108,8 @@ export function useFeatureDialogs(options: {
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
       case 'agents':
         return show(route, () => <AgentsDialog width={options.width()} />);
+      case 'verification':
+        return show(route, () => <VerificationDialog width={options.width()} />);
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
       case 'skills':

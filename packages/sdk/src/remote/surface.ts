@@ -133,6 +133,11 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   defaultTurnBudget: snap('Reads default turn budget from snapshot'),
   setDefaultTurnBudget: unsupported('setDefaultTurnBudget', 'Persists user default turn budget on backend'),
   turnBudget: snap('Reads active session turn budget from snapshot'),
+  verification: snap('Reads verification mode and the host verdict from snapshot'),
+  setVerificationMode: unsupported(
+    'setVerificationMode',
+    'Changes verification for the session or user settings on backend',
+  ),
   setTurnBudget: unsupported('setTurnBudget', 'Sets active session turn budget on backend'),
   additionalInstructions: snap('Reads session extra instructions from snapshot'),
   setAdditionalInstructions: unsupported('setAdditionalInstructions', 'Updates session extra instructions on backend'),

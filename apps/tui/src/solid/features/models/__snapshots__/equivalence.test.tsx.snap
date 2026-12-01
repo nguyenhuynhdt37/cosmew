@@ -90,6 +90,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Learn from mistakes     ON
    Terminal shortcuts      Defaults pl…
    Editor mode             normal
+   Verify before finishi…  Off · Finis…
    Provider                Sample API
    Account                 Personal
    Default model           sample-model
@@ -107,8 +108,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Context / output limi…  Model limit…
    Runtime ownership       hannes
    Terminal availability   exec_comman…
-   Permission mode         default · s…
-     ↓ 24 more
+     ↓ 25 more
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc"
 `;
@@ -258,6 +258,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
    Editor mode              normal
+   Verify before finishing  Off · Finish as usual.
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model
@@ -274,8 +275,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Estimated cost budget    Unlimited
    Context / output limits  Model limits and automatic context management
    Runtime ownership        hannes
-   Terminal availability    exec_command unavailable for this session
-     ↓ 25 more
+     ↓ 26 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;
@@ -420,6 +420,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode              normal
+   Verify before finishing  Off · Finish as usual.
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model
@@ -436,8 +437,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Estimated cost budget    Unlimited
    Context / output limits  Model limits and automatic context management
    Runtime ownership        hannes
-   Terminal availability    exec_command unavailable for this session
-     ↓ 25 more
+     ↓ 26 more
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
 `;

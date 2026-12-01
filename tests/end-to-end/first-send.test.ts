@@ -2,7 +2,7 @@ import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {CONTRACT_VERSION, providerSchema} from '@cosmew/contracts';
+import {providerSchema} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec';
 import {memoryVault} from '../fixtures';
@@ -118,7 +118,8 @@ test('headless exec reports billing and exits before starting the turn', async (
     expect(status).toBe(3);
     expect(lines.map(line => JSON.parse(line))).toEqual([
       {
-        contractVersion: CONTRACT_VERSION,
+        // Verification Off keeps the pre-R01 JSONL envelope (ADR 0147) for byte parity.
+        contractVersion: '1.85',
         seq: 1,
         type: 'turn.failed',
         error: {

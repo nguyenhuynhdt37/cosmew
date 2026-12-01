@@ -2,7 +2,7 @@ import {afterEach, expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {CONTRACT_VERSION, providerSchema, ProviderBillingError} from '@cosmew/contracts';
+import {providerSchema, ProviderBillingError} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {redactJsonValue, runExec} from '../../apps/cli/src/exec';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
@@ -156,13 +156,21 @@ test('headless runner uses real dispatcher, JSONL order and final response outpu
   } finally {
     output.mockRestore();
   }
-  const events = lines
-    .join('')
+  const jsonl = lines.join('');
+  // Compare the serialized stream with d2d3efe3, masking IDs tied to the run or temporary workspace.
+  const normalized = jsonl.replace(
+    /("(?:requestId|accountId|sessionId|authorizationScopeHash|identity)":)"[^"]+"/g,
+    '$1"<fixture-id>"',
+  );
+  expect(Bun.CryptoHasher.hash('sha256', normalized, 'hex')).toBe(
+    'a6dc057ee912acf9daefc51d44a41a382ee79ebe4dba5d4941b481e418f80895',
+  );
+  const events = jsonl
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
   expect(events.map(e => e.seq)).toEqual(events.map((_, i) => i + 1));
-  expect(events.every(e => e.contractVersion === CONTRACT_VERSION)).toBe(true);
+  expect(events.every(e => e.contractVersion === '1.85')).toBe(true);
   expect(events.some(e => e.type === 'toolResult' && e.result.content.includes('real file'))).toBe(true);
   expect(events.at(-1).type).toBe('turn.completed');
   expect(readFileSync(join(x.root, 'last.txt'), 'utf8')).toBe('FINAL [REDACTED]\n');
@@ -284,4 +292,29 @@ test('exec --json and redactJsonValue redact quotes, backslashes, and Bearer tok
   const parsed = JSON.parse(serialized) as Record<string, unknown>;
   expect(parsed['key-[REDACTED]']).toEqual(['Bearer [REDACTED]"extra', {nested: '[REDACTED]'}]);
   expect((parsed.billing as {message: string}).message).toContain('Bearer [REDACTED]"extra [REDACTED]');
+});
+
+test('headless verification emits a typed unknown verdict and Strict returns exit 3', async () => {
+  const x = await setup();
+  const lines: string[] = [];
+  const output = spyOn(process.stdout, 'write').mockImplementation(value => {
+    lines.push(String(value));
+    return true;
+  });
+  try {
+    expect(await runExec(x.app, {prompt: 'Make it better.', workspace: x.root, json: true, verify: 'strict'})).toBe(3);
+  } finally {
+    output.mockRestore();
+  }
+  const events = lines
+    .join('')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  expect(events.every(event => event.contractVersion === '1.86')).toBe(true);
+  expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
+    verdict: {mode: 'strict', status: 'unknown', required: 1, passed: 0},
+  });
+  expect(events.filter(event => event.type === 'textDelta').at(-1)).toMatchObject({source: 'host-verification'});
+  expect(events.at(-1).type).toBe('turn.completed');
 });

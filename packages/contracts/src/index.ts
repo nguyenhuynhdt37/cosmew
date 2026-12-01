@@ -29,3 +29,4 @@ export * from './mcp-management';
 export * from './mcp-names';
 export * from './plugins';
 export * from './automation';
+export * from './verification';
