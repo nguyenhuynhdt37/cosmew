@@ -1,6 +1,7 @@
-import {accessSync, constants, realpathSync, statSync} from 'node:fs';
-import {dirname, extname, isAbsolute, join} from 'node:path';
-import {SecureFiles} from '@cosmew/workspace';
+import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {basename, dirname, extname, isAbsolute, join} from 'node:path';
+import {MAX_PATCH_FILE_BYTES, SecureFiles} from '@cosmew/workspace';
 import type {ToolDispatcherOptions} from '../context';
 import {readDecision} from '../context';
 import {findExecutable, trustedFormatterPath} from '../exec/native';
@@ -32,13 +33,17 @@ export interface DetectedFormatter extends FormatterSpec {
   identity?: string;
 }
 
+function fileIdentity(real: string) {
+  const stat = statSync(real);
+  if (!stat.isFile()) throw new Error('Expected a regular formatter file');
+  return [real, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+}
+
 export function formatterExecutableIdentity(path: string): string | undefined {
   try {
     if (process.platform === 'win32' && !/\.exe$/i.test(path)) return undefined;
     accessSync(path, constants.X_OK);
-    const real = realpathSync.native(path);
-    const stat = statSync(real);
-    if (stat.isFile()) return JSON.stringify([real, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    return JSON.stringify(fileIdentity(realpathSync.native(path)));
   } catch {
     // Optional formatter is absent or inaccessible.
   }
@@ -55,21 +60,84 @@ const PRETTIER_CONFIGS = [
     ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts'].map(ext => name + '.' + ext),
   ),
 ];
+const BIOME_CONFIGS = ['biome.json', 'biome.jsonc'];
+const RUFF_CONFIGS = ['ruff.toml', '.ruff.toml'];
+const SHFMT_CONFIGS = ['.editorconfig', '.shfmt.conf'];
+const ROOT_CONFIGS = new Map<string, readonly string[]>([
+  ['prettier', [...PRETTIER_CONFIGS, 'package.json', 'package.yaml', '.editorconfig']],
+  ['biome', [...BIOME_CONFIGS, 'package.json', '.editorconfig']],
+  ['rustfmt', ['Cargo.toml', 'rustfmt.toml', '.rustfmt.toml']],
+  ['ruff', ['pyproject.toml', ...RUFF_CONFIGS]],
+  ['black', ['pyproject.toml']],
+  ['clang-format', ['.clang-format', '_clang-format']],
+  ['shfmt', SHFMT_CONFIGS],
+]);
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
 const PYTHON = ['.py', '.pyi'];
 const MAX_MARKER_BYTES = 256 * 1024;
+
+function resolveMarker(options: ToolDispatcherOptions, name: string) {
+  const {workspace} = options;
+  const file = workspace.resolve(name);
+  if (
+    file.kind === 'file' &&
+    readDecision(options, file.relative, file.absolute).effect === 'allow' &&
+    readDecision(options, name, join(workspace.root, name)).effect === 'allow'
+  )
+    return file;
+}
+
+function optionalFileIdentity(path: string) {
+  return lstatSync(path, {throwIfNoEntry: false}) ? fileIdentity(realpathSync.native(path)) : null;
+}
+
+function localPackageIdentity(root: string, spec: FormatterSpec, executable: string) {
+  const entry = realpathSync.native(executable);
+  const entryIdentity = fileIdentity(entry);
+  const [packageName, bin] = spec.id === 'biome' ? ['@biomejs/biome', 'bin/biome'] : ['prettier', 'bin/prettier.cjs'];
+  const installed = join(root, 'node_modules', packageName);
+  const installedManifest = optionalFileIdentity(join(installed, 'package.json'));
+  // Package managers may install a regular shim in .bin instead of a symlink to the package entry.
+  if (basename(dirname(entry)) === '.bin') {
+    return [entryIdentity, installedManifest, optionalFileIdentity(join(installed, bin))];
+  }
+  let directory = dirname(entry);
+  while (directory !== root && directory !== dirname(directory) && basename(directory) !== 'node_modules') {
+    const manifest = optionalFileIdentity(join(directory, 'package.json'));
+    if (manifest) return [entryIdentity, installedManifest, manifest];
+    directory = dirname(directory);
+  }
+  return [entryIdentity, installedManifest, null];
+}
+
+/** Recomputed for every invocation and again after permission is resolved. */
+export function formatterCodeFingerprint(options: ToolDispatcherOptions, spec: FormatterSpec, executable: string) {
+  try {
+    const {workspace} = options;
+    const files = new SecureFiles(workspace);
+    const hash = createHash('sha256');
+    for (const name of ROOT_CONFIGS.get(spec.id) ?? []) {
+      if (!lstatSync(join(workspace.root, name), {throwIfNoEntry: false})) {
+        hash.update(JSON.stringify([name, null]));
+        continue;
+      }
+      const file = resolveMarker(options, name);
+      if (!file) return undefined;
+      const {bytes} = files.executionBytes(file.relative, MAX_PATCH_FILE_BYTES);
+      hash.update(JSON.stringify([name, file.relative, bytes.length])).update(bytes);
+    }
+    if (spec.local) hash.update(JSON.stringify(localPackageIdentity(workspace.root, spec, executable)));
+    return hash.digest('hex');
+  } catch {
+    // A missing marker is represented above. An unsafe or incomplete read invalidates the fingerprint.
+  }
+}
 
 export function detectFormatters(options: ToolDispatcherOptions, path = process.env.PATH ?? ''): DetectedFormatter[] {
   const {workspace} = options;
   const marker = (name: string) => {
     try {
-      const file = workspace.resolve(name);
-      if (
-        file.kind === 'file' &&
-        readDecision(options, file.relative, file.absolute).effect === 'allow' &&
-        readDecision(options, name, join(workspace.root, name)).effect === 'allow'
-      )
-        return file;
+      return resolveMarker(options, name);
     } catch {
       // Missing marker.
     }
@@ -96,9 +164,7 @@ export function detectFormatters(options: ToolDispatcherOptions, path = process.
     | undefined;
   const edition =
     typeof cargo?.package?.edition === 'string' ? cargo.package.edition : cargo?.workspace?.package?.edition;
-  const ruff = Boolean(
-    (pyproject?.tool && Object.hasOwn(pyproject.tool, 'ruff')) || marker('ruff.toml') || marker('.ruff.toml'),
-  );
+  const ruff = Boolean((pyproject?.tool && Object.hasOwn(pyproject.tool, 'ruff')) || RUFF_CONFIGS.some(marker));
   const specs: FormatterSpec[] = [];
   const add = (program: string, extensions: readonly string[], args: FormatterSpec['args'], local = false) =>
     specs.push({id: program, program, extensions, args, local});
@@ -115,7 +181,7 @@ export function detectFormatters(options: ToolDispatcherOptions, path = process.
       name => ['--stdin-filepath', name],
       true,
     );
-  if (marker('biome.json') || marker('biome.jsonc'))
+  if (BIOME_CONFIGS.some(marker))
     add(
       'biome',
       [...JS, '.json', '.jsonc', '.css', '.graphql', '.html'],
@@ -135,7 +201,7 @@ export function detectFormatters(options: ToolDispatcherOptions, path = process.
     add('black', PYTHON, name => ['-q', '--stdin-filename', name, '-']);
   if (marker('.clang-format'))
     add('clang-format', ['.c', '.cc', '.cpp', '.h', '.hpp'], name => ['--assume-filename=' + name]);
-  if (marker('.editorconfig') || marker('.shfmt.conf')) add('shfmt', ['.sh'], name => ['-filename', name]);
+  if (SHFMT_CONFIGS.some(marker)) add('shfmt', ['.sh'], name => ['-filename', name]);
 
   const overrides = options.formatter?.overrides ?? [];
   const trustedPath = trustedFormatterPath(workspace.root, path);

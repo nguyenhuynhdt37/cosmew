@@ -10,8 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {type CheckpointFile} from '@cosmew/contracts';
+import {delimiter, join} from 'node:path';
+import {type CheckpointFile, type CommandRuntime, type PermissionPromptRequest} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {
   DEFAULT_SANDBOX_CONFIG,
@@ -23,6 +23,7 @@ import {
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {HostConfigStore} from '../../apps/cli/src/bootstrap/host-config';
 import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 import {permissionRuleDecision, type PermissionRuleSet} from '@cosmew/contracts';
 import {detectFormatters, formatterFor} from '../../packages/tools/src/runtimes/formatters';
 
@@ -228,7 +229,7 @@ test('a permission change during formatter approval prevents launch', async () =
 });
 
 test.skipIf(process.platform === 'win32')(
-  'the session keeps its original formatter detection and rejects changed binaries',
+  'the session keeps its original formatter detection and requires new approval for a replaced local executable',
   async () => {
     const initial = detectionFixture({'.prettierrc.json': '{}'});
     const prettier = join(initial.workspace, 'node_modules', '.bin', 'prettier');
@@ -261,8 +262,8 @@ test.skipIf(process.platform === 'win32')(
     expect(requests.filter(request => request.capability === 'process.execute')).toHaveLength(1);
     rmSync(prettier);
     symlinkSync('/bin/echo', prettier);
-    expect(JSON.parse((await write('d.ts')).content).format).toBe('Not formatted: prettier executable changed.');
-    expect(requests.filter(request => request.capability === 'process.execute')).toHaveLength(1);
+    expect((await write('d.ts')).status).toBe('ok');
+    expect(requests.filter(request => request.capability === 'process.execute')).toHaveLength(2);
   },
 );
 
@@ -307,6 +308,166 @@ function detectionFixture(markers: Record<string, string>) {
   };
   return {root, workspace, options, path};
 }
+
+function localPrettierFixture(approval?: (request: ApprovalRequest) => 'deny' | 'session') {
+  const f = detectionFixture({'.prettierrc.js': 'module.exports = {semi: false};'});
+  const pkg = join(f.workspace, 'node_modules', 'prettier');
+  const manifest = join(pkg, 'package.json');
+  const entry = join(pkg, 'bin', 'formatter');
+  const bin = join(f.workspace, 'node_modules', '.bin', 'prettier');
+  mkdirSync(join(pkg, 'bin'), {recursive: true});
+  writeFileSync(manifest, '{"name":"prettier","bin":"bin/formatter"}');
+  writeFileSync(entry, '#!/bin/sh\nexec /usr/bin/tr a-z A-Z\n', {mode: 0o755});
+  rmSync(bin);
+  symlinkSync('../prettier/bin/formatter', bin);
+  const commands = new NativeCommandRuntime({workspaceRoot: f.workspace});
+  cleanup.push(() => commands.shutdown());
+  const requests: ApprovalRequest[] = [];
+  const tools = new ToolDispatcher({
+    ...f.options,
+    commands,
+    formatter: {enabled: true, autoFormat: () => true, overrides: []},
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, enabled: false, readOnly: false}),
+    approve: async request => {
+      if (request.capability === 'process.execute') {
+        requests.push(request);
+        return approval?.(request) ?? 'session';
+      }
+      return 'once';
+    },
+  });
+  return {
+    ...f,
+    manifest,
+    requests,
+    config: join(f.workspace, '.prettierrc.js'),
+    write: (path: string) => tools.invoke({id: crypto.randomUUID(), name: 'write', input: {path, content: 'hello\n'}}),
+  };
+}
+
+test.skipIf(process.platform === 'win32')(
+  'reuses a formatter grant for unchanged code and asks after a config edit',
+  async () => {
+    const f = localPrettierFixture();
+    for (const path of ['a.ts', 'b.ts']) {
+      expect(JSON.parse((await f.write(path)).content).format).toBe('Formatted with prettier.');
+    }
+    expect(f.requests).toHaveLength(1);
+    writeFileSync(f.config, 'module.exports = {semi: true};');
+    expect(JSON.parse((await f.write('c.ts')).content).format).toBe('Formatted with prettier.');
+    expect(f.requests).toHaveLength(2);
+  },
+);
+
+test.skipIf(process.platform === 'win32')('asks again after the local formatter package manifest changes', async () => {
+  const f = localPrettierFixture();
+  expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Formatted with prettier.');
+  writeFileSync(f.manifest, '{"name":"prettier","bin":"bin/formatter","version":"2.0.0"}');
+  expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+  expect(f.requests).toHaveLength(2);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a config change while approval is pending prevents that launch',
+  async () => {
+    const f = localPrettierFixture(() => {
+      if (f.requests.length === 1) writeFileSync(f.config, 'module.exports = {semi: true};');
+      return 'session';
+    });
+    const result = await f.write('a.ts');
+    expect(result.status).toBe('ok');
+    expect(JSON.parse(result.content).format).toBe('Not formatted: prettier configuration or package changed.');
+    expect(readFileSync(join(f.workspace, 'a.ts'), 'utf8')).toBe('hello\n');
+    expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Formatted with prettier.');
+    expect(f.requests).toHaveLength(2);
+  },
+);
+
+test.skipIf(process.platform === 'win32')('a formatter decline holds after config code changes', async () => {
+  const f = localPrettierFixture(() => 'deny');
+  expect(JSON.parse((await f.write('a.ts')).content).format).toBe('Not formatted: prettier was denied.');
+  writeFileSync(f.config, 'module.exports = {semi: true};');
+  expect(JSON.parse((await f.write('b.ts')).content).format).toBe('Not formatted: prettier was denied.');
+  expect(f.requests).toHaveLength(1);
+});
+
+test.skipIf(process.platform === 'win32').each([
+  ['default', true],
+  ['bypassPermissions', false],
+] as const)(
+  'requires explicit approval for project formatters in %s mode while PATH formatters keep their policy',
+  async (permissionMode, sandboxEnabled) => {
+    const f = localPrettierFixture();
+    const {client} = createClientFixture({workspace: f.workspace, permissionMode});
+    if (permissionMode === 'bypassPermissions') client.addPermissionRule('allow', 'Bash(*)');
+    const prompts: PermissionPromptRequest[] = [];
+    cleanup.push(
+      client.onInteractionEvent(event => {
+        if (event.type !== 'permission.requested') return;
+        if (event.request.capability === 'process.execute') prompts.push(event.request);
+        client.resolvePermission(event.request.approvalId, event.request.scopeHash, 'once');
+      }),
+    );
+    // Exercise the real dispatcher and SDK permission policy without depending on a host sandbox.
+    const commands: CommandRuntime = {
+      id: 'formatter-policy-fixture',
+      label: 'Formatter policy fixture',
+      availability: () => ({ok: true}),
+      capabilities: () => ({
+        modes: ['read-only', 'danger-full-access'],
+        network: false,
+        tty: false,
+        unsandboxed: true,
+        shells: [],
+        tools: [],
+      }),
+      async run() {
+        throw new Error('Expected a filter launch');
+      },
+      async runFilter({stdin}) {
+        return {kind: 'ok', stdout: Buffer.from(stdin.toUpperCase())};
+      },
+    };
+    const tools = new ToolDispatcher({
+      ...f.options,
+      commands,
+      formatter: {enabled: true, autoFormat: () => true, overrides: []},
+      sandbox: () => ({
+        ...DEFAULT_SANDBOX_CONFIG,
+        enabled: sandboxEnabled,
+        readOnly: false,
+        permissionMode,
+        autoAllowBash: true,
+      }),
+      approve: (request, signal) => client.requestPermission(toolPermissionRequest(request), signal),
+    });
+    const pathBefore = process.env.PATH;
+    process.env.PATH = [f.path, pathBefore ?? ''].join(delimiter);
+    try {
+      for (const [path, id] of [
+        ['src/a.ts', 'prettier'],
+        ['b.go', 'gofmt'],
+      ]) {
+        const result = await tools.invoke({id: crypto.randomUUID(), name: 'write', input: {path, content: 'hello\n'}});
+        expect(JSON.parse(result.content).format).toBe(`Formatted with ${id}.`);
+      }
+      expect(prompts).toEqual([
+        expect.objectContaining({
+          target: "Run prettier from this project's node_modules to format src/a.ts?",
+          review: {
+            cwd: f.workspace,
+            target: expect.stringContaining("Run prettier from this project's node_modules to format src/a.ts?\n"),
+          },
+          reason: expect.stringContaining('It runs code from this repository (config and plugins).'),
+          decisions: ['once', 'session'],
+        }),
+      ]);
+    } finally {
+      if (pathBefore === undefined) delete process.env.PATH;
+      else process.env.PATH = pathBefore;
+    }
+  },
+);
 
 test.skipIf(process.platform === 'win32')('detects built-in ecosystems from bounded workspace marker reads', () => {
   const f = detectionFixture({

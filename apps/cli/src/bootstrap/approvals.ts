@@ -184,17 +184,23 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
     if (request.formatter) {
       const {command, namedAsk} = request.formatter;
       const sandboxed = request.commandSandbox === 'sandboxed';
+      const local = request.reason === 'workspace-formatter';
+      const reason = sandboxed
+        ? 'Runs the formatter and its project configuration with read-only files and no network.'
+        : 'Runs the formatter and its project configuration with your user permissions. The sandbox is off.';
+      const localReason = sandboxed
+        ? 'It runs code from this repository (config and plugins). Files are read-only and network access is blocked.'
+        : 'It runs code from this repository (config and plugins). The sandbox is off, so it runs with your user permissions.';
       return withSubagent({
         capability: request.capability,
         kind: kind ?? 'command',
         ruleTool: namedAsk ? 'Tool' : 'Bash',
         ruleTarget: namedAsk ?? command,
         ruleSegments: request.commands,
+        ...(local ? {requiresApproval: true, ignoreAllowRules: true} : {}),
         action: 'Format edited file',
         target: request.target,
-        reason: sandboxed
-          ? 'Runs the formatter and its project configuration with read-only files and no network.'
-          : 'Runs the formatter and its project configuration with your user permissions. The sandbox is off.',
+        reason: local ? localReason : reason,
         commandSandbox: request.commandSandbox,
         riskLevel: sandboxed ? 'medium' : 'high',
         scopeKey: request.scopeKey,
@@ -223,7 +229,11 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       : reasonText(request.reason);
     return withSubagent({
       capability: request.capability,
-      ...(outsideCwd ? {kind: 'command' as const, requiresApproval: true} : kind ? {kind} : {}),
+      ...(outsideCwd
+        ? {kind: 'command' as const, requiresApproval: request.commandSandbox !== 'disabled'}
+        : kind
+          ? {kind}
+          : {}),
       // Rules judge Codex's parsed sub-commands; an unparsed script never matches an allow rule.
       ...(request.commands !== undefined ? {ruleSegments: request.commands} : {}),
       ruleTool: 'Bash',

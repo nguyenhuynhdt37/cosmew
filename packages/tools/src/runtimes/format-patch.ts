@@ -11,7 +11,13 @@ import {
   type ToolDispatcherOptions,
 } from '../context';
 import type {PreparedTool} from '../handlers/types';
-import {detectFormatters, formatterExecutableIdentity, formatterFor, type DetectedFormatter} from './formatters';
+import {
+  detectFormatters,
+  formatterCodeFingerprint,
+  formatterExecutableIdentity,
+  formatterFor,
+  type DetectedFormatter,
+} from './formatters';
 
 type Patch = Extract<PreparedTool, {kind: 'patch'}>;
 type FormatterRequest = ApprovalRequest & {scopeKey: string};
@@ -193,9 +199,10 @@ export class PatchFormatter {
     signal?: AbortSignal,
   ): Promise<Filtered> {
     signal?.throwIfAborted();
-    const {executable, identity} = spec;
-    if (!executable || !identity) return {reason: 'is unavailable'};
-    if (formatterExecutableIdentity(executable) !== identity) return {reason: 'executable changed'};
+    const {executable} = spec;
+    if (!executable || !spec.identity) return {reason: 'is unavailable'};
+    const identity = formatterExecutableIdentity(executable);
+    if (!identity || (!spec.local && identity !== spec.identity)) return {reason: 'executable changed'};
     if (Buffer.byteLength(stdin) > MAX_PATCH_FILE_BYTES) return {reason: 'input exceeded the size limit'};
 
     const {commands, grants, workspace, stateDirectory} = this.options;
@@ -209,18 +216,24 @@ export class PatchFormatter {
     const decision = evaluateExec(command, '.', workspace.root, {
       stateDirectory,
       sandbox,
-      autoAllow: config.autoAllowBash,
+      autoAllow: !spec.local && config.autoAllowBash,
     });
     const rule = this.policy(command, segments);
-    const target = `Format ${path} with ${spec.id}`.slice(0, 1024);
+    const target = (
+      spec.local
+        ? `Run ${spec.id} from this project's node_modules to format ${path}?`
+        : `Format ${path} with ${spec.id}`
+    ).slice(0, 1024);
     const key = JSON.stringify([session, spec.id]);
     if (decision.effect === 'deny' || rule === 'deny' || this.declined.has(key)) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-policy-or-session'});
       return {reason: 'was denied'};
     }
     if (!sandbox.unsandboxed && !commands.availability().ok) return {reason: 'sandbox is unavailable'};
+    const fingerprint = formatterCodeFingerprint(this.options, spec, executable);
+    if (!fingerprint) return {reason: 'could not verify its configuration or package'};
     const scope = JSON.stringify([commands.id, sandbox, config.permissionMode, config.autoAllowBash, rule]);
-    const grant = commandGrantTarget(spec.id, workspace.root, scope, JSON.stringify([session, identity]));
+    const grant = commandGrantTarget(spec.id, workspace.root, scope, JSON.stringify([session, identity, fingerprint]));
     const generation = grants.generationFor('process.execute');
     const authorization = await this.approve(
       key,
@@ -232,10 +245,10 @@ export class PatchFormatter {
         formatter: {command, namedAsk: rule === 'exec_command' || rule === 'formatter' ? rule : undefined},
         commands: rule === 'ask' ? segments : [command],
         workdir: '.',
-        reason: decision.reason,
+        reason: spec.local ? 'workspace-formatter' : decision.reason,
         commandSandbox: sandbox.unsandboxed ? 'disabled' : 'sandboxed',
         scopeKey: grant,
-        review: {cwd: workspace.root, target: command},
+        review: {cwd: workspace.root, target: spec.local ? `${target}\n${command}` : command},
       },
       audit,
       signal,
@@ -259,6 +272,10 @@ export class PatchFormatter {
     ) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-revalidation'});
       return {reason: 'permissions or executable changed'};
+    }
+    if (formatterCodeFingerprint(this.options, spec, executable) !== fingerprint) {
+      audit({target, phase: 'decided', decision: 'deny', reason: 'formatter-code-changed'});
+      return {reason: 'configuration or package changed'};
     }
     signal?.throwIfAborted();
     audit({target, phase: 'decided', decision: 'allow', reason: 'formatter-launch'});
