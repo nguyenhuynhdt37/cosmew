@@ -103,9 +103,16 @@ export function createTranscriptBatcher(
         // Only boundaries that change the active transcript part reset it.
         if (
           action.type !== 'event' ||
-          ['started', 'steered', 'responseDiscarded', 'toolCallComplete', 'hook.ran', 'completed'].includes(
-            action.event.type,
-          )
+          [
+            'started',
+            'steered',
+            'responseDiscarded',
+            'toolCallComplete',
+            'hook.ran',
+            'verification.updated',
+            'verification.completed',
+            'completed',
+          ].includes(action.event.type)
         ) {
           kind = undefined;
           line = '';

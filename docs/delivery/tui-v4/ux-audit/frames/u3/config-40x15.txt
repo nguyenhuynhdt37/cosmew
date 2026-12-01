@@ -10,6 +10,6 @@
    Verbose              OFF
    Show turn duration   ON
    Format edited files  ON
-     ↓ 50 more
+     ↓ 51 more
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc

@@ -56,6 +56,9 @@ import {
   type ScheduledJobEvent,
   type ScheduledJobSpec,
   type ScheduledJobView,
+  type GoalEvent,
+  type GoalStartSpec,
+  type GoalView,
   type Selection,
   type SessionRecord,
   type SessionSummary,
@@ -168,6 +171,8 @@ export class RemoteCosmewClient implements CosmewClient {
   private readonly activeStreams = new Map<string, StreamQueue>();
   private readonly callbacks = new Map<string, (...args: unknown[]) => unknown>();
   private scheduledExecutorCallbackId: string | null = null;
+  private goalExecutorCallbackId: string | null = null;
+  private readonly reverseControllers = new Map<string, AbortController>();
   private uiHandlers: RemoteUiHandlers = {};
 
   private readonly reactiveListeners = new Set<(event: ReactiveAgentEvent) => void>();
@@ -177,6 +182,7 @@ export class RemoteCosmewClient implements CosmewClient {
   private readonly backgroundTaskListeners = new Set<(event: BackgroundTaskEvent) => void>();
   private readonly hookListeners = new Set<(event: HookRanEvent) => void>();
   private readonly scheduledJobListeners = new Set<(event: ScheduledJobEvent) => void>();
+  private readonly goalListeners = new Set<(event: GoalEvent) => void>();
   private readonly editorModeListeners = new Set<() => void>();
   private readonly snapshotListeners = new Set<(fields: ReadonlySet<keyof RemoteStateSnapshot>) => void>();
   private readonly backendExitedListeners = new Set<(event: BackendExitedEvent) => void>();
@@ -378,8 +384,21 @@ export class RemoteCosmewClient implements CosmewClient {
   private disposeLocal(): void {
     this.unsubscribeMessage();
     this.unsubscribeExit();
+    const error = this.exitError();
+    for (const pending of this.pendingCalls.values()) {
+      pending.cleanup();
+      pending.reject(error);
+    }
+    this.pendingCalls.clear();
     this.callbacks.clear();
+    this.abortReverseCalls();
+    this.goalListeners.clear();
     this.snapshotListeners.clear();
+  }
+
+  private abortReverseCalls(): void {
+    for (const controller of this.reverseControllers.values()) controller.abort();
+    this.reverseControllers.clear();
   }
 
   private exitError(): RemoteBackendError {
@@ -417,6 +436,7 @@ export class RemoteCosmewClient implements CosmewClient {
     }
     this.activeStreams.clear();
     this.callbacks.clear();
+    this.abortReverseCalls();
     this.snapshotListeners.clear();
 
     for (const listener of this.backendExitedListeners) {
@@ -522,6 +542,9 @@ export class RemoteCosmewClient implements CosmewClient {
         void this.handleReverseCall(message);
         return;
       }
+      case 'reverse-cancel':
+        this.reverseControllers.get(message.id)?.abort();
+        return;
     }
   }
 
@@ -611,6 +634,17 @@ export class RemoteCosmewClient implements CosmewClient {
         }
         return;
       }
+      case 'goal': {
+        const event = payload as GoalEvent;
+        for (const listener of this.goalListeners) {
+          try {
+            listener(structuredClone(event));
+          } catch {
+            // Isolate observer errors.
+          }
+        }
+        return;
+      }
       case 'editor.mode': {
         const mode = payload as EditorMode;
         if (this.snapshot) this.snapshot.editorMode = mode;
@@ -627,8 +661,16 @@ export class RemoteCosmewClient implements CosmewClient {
   }
 
   private async handleReverseCall(message: Extract<RemoteBackendMessage, {type: 'reverse-call'}>): Promise<void> {
-    const args = message.args.map(arg => decodeWireValue(arg));
     try {
+      const args = message.args.map(arg =>
+        decodeWireValue(arg, {
+          onSignal: () => {
+            const controller = this.reverseControllers.get(message.id) ?? new AbortController();
+            this.reverseControllers.set(message.id, controller);
+            return controller.signal;
+          },
+        }),
+      );
       let value: unknown;
       if (message.target === 'ui.permissionPrompt') {
         if (!this.uiHandlers.onPermissionPrompt) throw new CosmewError('UNSUPPORTED');
@@ -651,6 +693,8 @@ export class RemoteCosmewClient implements CosmewClient {
       if (!this.closed && !this.exited) {
         this.transport.send({type: 'reverse-error', id: message.id, error: serializeError(error)});
       }
+    } finally {
+      this.reverseControllers.delete(message.id);
     }
   }
 
@@ -802,6 +846,10 @@ export class RemoteCosmewClient implements CosmewClient {
     }
     return this.snapshotValue(this.snapshot.scheduledJobs);
   }
+  goal(sessionId = this.snapshot.activeSession?.id): GoalView | null {
+    const goal = this.snapshot.goal;
+    return goal && goal.sessionId === sessionId ? this.snapshotValue(goal) : null;
+  }
   permissionRules(): PermissionRuleSet {
     return this.snapshotValue(this.snapshot.permissionRules);
   }
@@ -941,6 +989,16 @@ export class RemoteCosmewClient implements CosmewClient {
       messages: base.messages + 1,
     };
   }
+  verification(): ReturnType<FutrynClient['verification']> {
+    return this.snapshotValue(this.snapshot.verification);
+  }
+
+  setVerificationMode(
+    ..._arguments: Parameters<FutrynClient['setVerificationMode']>
+  ): ReturnType<FutrynClient['setVerificationMode']> {
+    this.unsupported('setVerificationMode');
+  }
+
   userPreferences(): UserPreferences {
     return this.snapshotValue(this.snapshot.userPreferences);
   }
@@ -973,6 +1031,10 @@ export class RemoteCosmewClient implements CosmewClient {
   observeScheduledJobs(listener: (event: ScheduledJobEvent) => void): () => void {
     this.scheduledJobListeners.add(listener);
     return () => this.scheduledJobListeners.delete(listener);
+  }
+  observeGoal(listener: (event: GoalEvent) => void): () => void {
+    this.goalListeners.add(listener);
+    return () => this.goalListeners.delete(listener);
   }
   onHookRan(listener: (event: HookRanEvent) => void): () => void {
     this.hookListeners.add(listener);
@@ -1070,6 +1132,33 @@ export class RemoteCosmewClient implements CosmewClient {
       text?: string;
       costUSD?: number;
     }>;
+  }
+  setGoalTurnExecutor(executor?: Parameters<FutrynClient['setGoalTurnExecutor']>[0]): void {
+    if (this.goalExecutorCallbackId) this.callbacks.delete(this.goalExecutorCallbackId);
+    this.goalExecutorCallbackId = null;
+    if (this.closed || this.exited) return;
+    const id = `call-${++this.callSeq}`;
+    if (!executor) {
+      this.transport.send({type: 'call', id, method: 'setGoalTurnExecutor', args: []});
+      return;
+    }
+    const callbackId = `goal-${++this.callbackSeq}`;
+    this.goalExecutorCallbackId = callbackId;
+    this.callbacks.set(callbackId, (prompt, context, signal) =>
+      executor(prompt as string, context as {goal: GoalView; turn: number}, signal as AbortSignal),
+    );
+    this.transport.send({
+      type: 'call',
+      id,
+      method: 'setGoalTurnExecutor',
+      args: [{__cosmewWire: 'callback', callbackId}],
+    });
+  }
+  executeGoalTurn(...args: Parameters<FutrynClient['executeGoalTurn']>): ReturnType<FutrynClient['executeGoalTurn']> {
+    return this.invokeRpc('executeGoalTurn', args) as ReturnType<FutrynClient['executeGoalTurn']>;
+  }
+  waitForGoal(signal?: AbortSignal, sessionId?: string): Promise<GoalView | null> {
+    return this.invokeRpc('waitForGoal', [signal, sessionId]) as Promise<GoalView | null>;
   }
   runBatch(
     request: BatchRunRequest,
@@ -1329,6 +1418,18 @@ export class RemoteCosmewClient implements CosmewClient {
   stopScheduledJob(_idOrAll?: string, _sessionId?: string, _reason?: string): ScheduledJobView[] {
     this.unsupported('stopScheduledJob');
   }
+  startGoal(_spec: GoalStartSpec): GoalView {
+    this.unsupported('startGoal');
+  }
+  pauseGoal(_reason?: string, _sessionId?: string): GoalView | null {
+    this.unsupported('pauseGoal');
+  }
+  resumeGoal(_sessionId?: string): GoalView {
+    this.unsupported('resumeGoal');
+  }
+  clearGoal(_sessionId?: string): boolean {
+    this.unsupported('clearGoal');
+  }
   exportSession(_format: 'markdown' | 'json'): string {
     this.unsupported('exportSession');
   }
@@ -1449,6 +1550,10 @@ export class RemoteCosmewClient implements CosmewClient {
   }
   setReasoningEffort(_value: string, _options?: {scope: 'session'}): void {
     this.unsupported('setReasoningEffort');
+  }
+
+  setFastMode(_enabled: boolean): void {
+    this.unsupported('setFastMode');
   }
   updateUserPreferences(_patch: Partial<UserPreferences>): UserPreferences {
     this.unsupported('updateUserPreferences');

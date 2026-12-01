@@ -1,4 +1,4 @@
-# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 3`)
+# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 5`)
 
 Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Mô hình quyền theo [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md).
 
@@ -24,12 +24,30 @@ and `resetLesson`. The existing turn stream carries `lesson.learned`, `responseD
 `lesson`, and the host verification delta. Undo and user shell outcomes can include `learnedLesson`.
 [ADR 0146](../adr/0146-lessons-from-mistakes.md)
 
+SDK contract 1.85 adds `fastMode` and `fastModeSupported` to status and the remote snapshot.
+The `setFastMode(enabled)` RPC changes Fast Mode for the current idle session. The setting lives
+in memory for that session. [ADR 0148](../adr/0148-session-fast-mode.md)
+
+SDK contract 1.86 adds the `verification` snapshot, read locally by the SDK getter, and the
+`setVerificationMode(mode, scope?)` RPC. The existing turn stream carries `verification.started`,
+`verification.updated` and `verification.completed`. The host flushes pending prose before a verification
+event or the host status line, so the UI can mark a prior answer provisional in order. IPC protocol 4
+requires the `verification` snapshot field even in Off mode. The handshake rejects protocol 3 peers because
+the UI reads the field when rendering its settings and footer, and a protocol 3 backend never sends it.
+[ADR 0147](../adr/0147-host-verification.md)
+
+SDK contract 1.86 also adds the active session's `goal` snapshot field (`GoalView | null`),
+the `goal` event stream (`GoalEvent`, exposed via `observeGoal`), and the
+`startGoal`, `pauseGoal`, `resumeGoal`, `clearGoal` and `waitForGoal` RPCs.
+IPC protocol 5 requires the snapshot field and negotiates the new surface.
+[ADR 0149](../adr/0149-autonomous-goal-mode.md)
+
 ## Phiên bản
 
-- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 3` (`packages/sdk/src/remote/protocol.ts`).
+- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 5` (`packages/sdk/src/remote/protocol.ts`).
 - Handshake bắt buộc ở gói đầu tiên:
-  - Client → Backend: `{type: 'hello', protocolVersion: 3}`
-  - Backend → Client: `{type: 'hello-ack', protocolVersion: 3, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
+  - Client → Backend: `{type: 'hello', protocolVersion: 5}`
+  - Backend → Client: `{type: 'hello-ack', protocolVersion: 5, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
 - Nếu lệch phiên bản, `RemoteCosmewClient.connect()` từ chối kết nối với `RemoteBackendError` (`remoteCode: 'PROTOCOL_MISMATCH'`).
 
 ## Các loại bản tin

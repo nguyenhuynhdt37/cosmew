@@ -23,6 +23,7 @@ export const IMPLEMENTED_ACTIONS: ReadonlySet<string> = new Set([
   'diff:pageDown',
   'chat:cycleMode',
   'chat:modelPicker',
+  'chat:fastMode',
   'chat:undo',
   'chat:externalEditor',
   'chat:stash',

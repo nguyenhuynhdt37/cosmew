@@ -6,8 +6,10 @@ import {
   CONTRACT_VERSION,
   FutrynError,
   isCodingModel,
+  parseGoalCommand,
   type Account,
   type AnimationConfig,
+  type GoalView,
   type ModelInfo,
   type ThemeMode,
 } from '@cosmew/contracts';
@@ -70,7 +72,7 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
-  cosmew exec <prompt|-> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
+  cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
     [--output-last-message|-o <file>] [--account <id>] [--model <id>]
 
@@ -180,6 +182,18 @@ function output(app: Application, value: unknown, json = false) {
       ? redact(value)
       : (JSON.stringify(redactJsonValue(value, redact), null, json ? 0 : 2) ?? 'null');
   process.stdout.write(terminalText(render) + '\n');
+}
+
+function printGoal(app: Application, goal: GoalView | null): void {
+  if (!goal) {
+    output(app, 'No active goal.');
+    return;
+  }
+  const summary = goal.stopReason ?? goal.lastVerdict?.summary;
+  output(
+    app,
+    `Goal ${goal.status} (${goal.turnsCompleted}/${goal.maxTurns} turns) — ${goal.objective}${summary ? '\n' + summary : ''}`,
+  );
 }
 
 const MCP_NOTE = 'Project MCP files are not started.';
@@ -581,14 +595,19 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
   }
   let conversation: ReturnType<Application['conversation']> | undefined;
   let conversationAccountId: string | undefined;
+  let fastMode = false;
   const telemetryClient = () => {
     const client = app.createFutrynClient(resolve('.'));
     if (conversation) client.resumeSession(conversation.id);
     return client;
   };
-  const resetConversation = (resumeTarget?: string) => {
+  const clearConversation = () => {
     conversation = undefined;
     conversationAccountId = undefined;
+    fastMode = false;
+  };
+  const resetConversation = (resumeTarget?: string) => {
+    clearConversation();
     if (resumeTarget) {
       if (requestedAccount || requestedModel) {
         const nextSelection = app.router.resolve(project);
@@ -626,12 +645,16 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     let responseStart = 0;
     let final: unknown;
     const streamRedactor = app.redactor.stream();
+    const {reasoningEffort, fastModeSupported} = telemetryClient().status();
     for await (const event of conversation.send(
       message,
       signal,
       maxOutput,
       estimatedBudget,
-      telemetryClient().status().reasoningEffort ?? undefined,
+      reasoningEffort ?? undefined,
+      undefined,
+      undefined,
+      fastMode && fastModeSupported ? true : undefined,
     )) {
       if (event.type === 'started') responseStart = text.length;
       if (event.type === 'textDelta') {
@@ -669,7 +692,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     await send(message.trim());
     return;
   }
-  output(app, 'Cosmew · /login /logout /model /theme /status /clear /exit. Ctrl-C cancels and exits.');
+  output(app, 'Cosmew · /login /logout /model /fast /theme /status /goal /clear /exit. Ctrl-C cancels and exits.');
   if (!conversation) output(app, 'Chưa đăng nhập hoặc chưa chọn model. Gõ /login để bắt đầu.');
   const input = new ChatInput(signal);
   try {
@@ -711,13 +734,53 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
             effort: client.status().reasoningEffort,
             available: client.status().activeModel?.reasoningEfforts ?? [],
           });
+        } else if (parsedCommand?.definition?.handler === 'fast') {
+          const args = parsedCommand.args.toLowerCase();
+          const {fastModeSupported: supported} = telemetryClient().status();
+          if (args !== 'status') {
+            if (args && args !== 'on' && args !== 'off') throw new FutrynError('INVALID_INPUT');
+            const enabled: boolean = args ? args === 'on' : !fastMode;
+            if (enabled && !supported) throw new FutrynError('UNSUPPORTED');
+            fastMode = enabled;
+          }
+          output(app, {fastMode: fastMode && supported, supported});
+        } else if (parsedCommand?.definition?.handler === 'goal') {
+          const command = parseGoalCommand(parsedCommand.args);
+          if (command.action === 'error') {
+            output(app, command.message);
+            continue;
+          }
+          const client = telemetryClient();
+          if (command.action === 'status') printGoal(app, client.goal());
+          else if (command.action === 'pause') printGoal(app, client.pauseGoal());
+          else if (command.action === 'clear') {
+            output(app, client.clearGoal() ? 'Goal cleared.' : 'No active goal.');
+          } else {
+            client.setPromptsAvailable(false);
+            if (client.workspaceTrusted()) client.setToolsEnabled(true);
+            const stopProgress = client.observeGoal(event => {
+              if (event.type === 'goal.turn.started') output(app, `Goal turn ${event.turn}/${event.goal.maxTurns}`);
+              else if (event.type === 'goal.evaluated') {
+                const verdict = event.goal.lastVerdict;
+                if (verdict?.decision === 'continue') output(app, verdict.summary);
+              }
+            });
+            try {
+              const goal = command.action === 'start' ? client.startGoal(command.spec) : client.resumeGoal();
+              printGoal(app, await client.waitForGoal(signal));
+              conversation = app.resumeConversation(goal.sessionId);
+              conversationAccountId = app.conversations.get(goal.sessionId)?.selection.accountId;
+            } finally {
+              stopProgress();
+            }
+          }
         } else if (text.startsWith('/resume ')) {
           conversation = app.resumeConversation(parsedCommand!.args);
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
+          fastMode = false;
           output(app, 'Session resumed.');
         } else if (text === '/login' || text.startsWith('/login ') || text === '/connect') {
-          conversation = undefined;
-          conversationAccountId = undefined;
+          clearConversation();
           await loginWizard(
             app,
             input,
@@ -743,8 +806,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
               continue;
             }
             if (account.id === conversationAccountId || account.id === app.settings.read().activeAccountId) {
-              conversation = undefined;
-              conversationAccountId = undefined;
+              clearConversation();
             }
             await app.accounts.logout(account.id, true);
             output(app, `Đã đăng xuất ${account.alias} trên máy này. Gõ /login để đăng nhập lại.`);
@@ -773,8 +835,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
               ? await input.ask('Account ID/alias (empty to keep current)')
               : '';
           if (selected) {
-            conversation = undefined;
-            conversationAccountId = undefined;
+            clearConversation();
             app.accounts.use(selected);
             if (options.project)
               app.settings.update(s => {
@@ -811,8 +872,7 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
         } else if (text.startsWith('/connect ')) {
           const [, provider, alias, env, model] = text.split(/\s+/);
           if (!provider || !alias || !env) fail();
-          conversation = undefined;
-          conversationAccountId = undefined;
+          clearConversation();
           const added = await login(app, {provider, alias, env, model}, signal);
           app.accounts.use(added.id);
           output(app, 'Account connected. Use /models then /model <model-id> to start a fresh conversation.');

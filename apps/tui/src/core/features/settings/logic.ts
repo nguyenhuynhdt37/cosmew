@@ -1,6 +1,11 @@
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import {isHistoricalLimit, limitKindLabel, limitValueLabel, limitWindowLabel} from '../usage/logic';
-import {PERMISSION_MODE_LABELS, type AppearanceConfig} from '@cosmew/contracts';
+import {
+  PERMISSION_MODE_LABELS,
+  VERIFICATION_MODE_DESCRIPTIONS,
+  type AppearanceConfig,
+  type VerificationMode,
+} from '@cosmew/contracts';
 
 export interface SettingRow {
   label: string;
@@ -66,6 +71,7 @@ export type ConfigurationAction =
   | 'autoCompact'
   | 'autoFormat'
   | 'learnFromMistakes'
+  | 'verification'
   | 'budget-steps'
   | 'budget-calls'
   | 'budget-tokens'
@@ -80,6 +86,7 @@ export interface ConfigurationRow extends SettingRow {
 
 export interface ConfigurationOverrides {
   userPreferences?: Partial<ReturnType<import('@cosmew/sdk').CosmewClient['userPreferences']>>;
+  verificationMode?: VerificationMode;
   editorMode?: ReturnType<import('@cosmew/sdk').CosmewClient['editorMode']>;
   mode?: ReturnType<import('@cosmew/sdk').CosmewClient['mode']>;
   turnBudget?: {value: ReturnType<import('@cosmew/sdk').CosmewClient['turnBudget']>};
@@ -107,6 +114,7 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
     action === 'verbose' ||
     action === 'showTurnDuration' ||
     action === 'editor-mode' ||
+    action === 'verification' ||
     action === 'mode' ||
     action.startsWith('budget-')
   )
@@ -265,6 +273,7 @@ export function configurationRows(
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
+    const verification = overrides?.verificationMode ?? client.verification().settingsMode;
     return [
       {label: 'Auto-compact', value: autoCompact ? 'ON' : 'OFF', action: 'autoCompact', source: 'user'},
       {label: 'Verbose', value: verbose ? 'ON' : 'OFF', action: 'verbose', source: 'user'},
@@ -298,6 +307,13 @@ export function configurationRows(
         label: 'Editor mode',
         value: overrides?.editorMode ?? client.editorMode(),
         action: 'editor-mode',
+        source: 'user',
+      },
+      {
+        label: 'Verify before finishing',
+        value:
+          verification[0]!.toUpperCase() + verification.slice(1) + ' · ' + VERIFICATION_MODE_DESCRIPTIONS[verification],
+        action: 'verification',
         source: 'user',
       },
     ];

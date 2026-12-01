@@ -4,7 +4,9 @@ import {
   FutrynError,
   PERMISSION_MODES,
   formatDurationMs,
+  verificationModeSchema,
   parseBatchCommand,
+  parseGoalCommand,
   parseLoopCommand,
   parseScheduleCommand,
   type PermissionMode,
@@ -114,7 +116,7 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
   }
   const {definition: def, args} = parsed;
   if (!def) return;
-  if (host.busy() && (!def.duringRequest || (args && !def.argumentsDuringRequest))) {
+  if (def.handler !== 'fast' && host.busy() && (!def.duringRequest || (args && !def.argumentsDuringRequest))) {
     host.notice('Cancel the active response with Esc before changing accounts, model, mode or session.');
     return;
   }
@@ -301,6 +303,39 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           else host.notice(`Switched model to ${next.modelId}.`);
         }
         break;
+      case 'fast': {
+        const argument = args.trim().toLowerCase();
+        if (argument && argument !== 'on' && argument !== 'off' && argument !== 'status') {
+          host.notice('Usage: /fast [on|off|status]');
+          break;
+        }
+
+        const current = client.status();
+        const model = current.selection?.modelId ?? 'the active model';
+        const supportedOn = '(supported on OpenAI, ChatGPT, and Anthropic models).';
+        if (argument === 'status') {
+          host.notice(
+            !current.fastModeSupported
+              ? `Fast mode: unavailable for ${model} ${supportedOn}`
+              : current.fastMode
+                ? 'Fast mode: on (⚡ ~2× speed & usage · session only).'
+                : 'Fast mode: off.',
+          );
+          break;
+        }
+        if (host.busy()) {
+          host.notice('Cannot change fast mode while a turn is running.');
+          break;
+        }
+        const next = argument === '' ? !current.fastMode : argument === 'on';
+        if (next && !current.fastModeSupported) {
+          host.notice(`Fast mode is not supported for ${model} ${supportedOn}`);
+          break;
+        }
+        await callClient(client, 'setFastMode', next);
+        host.notice(next ? 'Fast mode on (⚡ ~2× speed & usage · session only).' : 'Fast mode off.');
+        break;
+      }
       case 'effort':
         if (!args) host.open('effort');
         else if (args === 'status')
@@ -527,6 +562,61 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
         );
         break;
       }
+      case 'goal': {
+        const parsedGoal = parseGoalCommand(args);
+        const objective = (value: string) => `${value.slice(0, 80)}${value.length > 80 ? '…' : ''}`;
+        switch (parsedGoal.action) {
+          case 'error':
+            host.notice(parsedGoal.message);
+            break;
+          case 'status': {
+            const current = client.goal?.() ?? null;
+            host.notice(
+              current
+                ? `Goal (${current.status} · turn ${current.turnsCompleted}/${current.maxTurns} · ${formatDurationMs(current.elapsedMs)}): ${objective(current.objective)}${current.stopReason ? ` · ${current.stopReason}` : ''}`
+                : 'No active goal. Usage: /goal [--max-turns N] [--max-cost USD] [--max-time 30m] <objective>',
+            );
+            break;
+          }
+          case 'pause': {
+            const paused = await callClient(client, 'pauseGoal', 'Paused by user.');
+            host.notice(
+              paused
+                ? `Goal paused at turn ${paused.turnsCompleted}/${paused.maxTurns}. Run /goal resume to continue.`
+                : 'No active goal to pause.',
+            );
+            break;
+          }
+          case 'clear': {
+            const cleared = await callClient(client, 'clearGoal');
+            host.notice(cleared ? 'Goal cleared.' : 'No active goal to clear.');
+            break;
+          }
+          case 'resume': {
+            if (host.busy()) {
+              host.notice('Wait for the active turn or press Esc before resuming a goal.');
+              break;
+            }
+            const resumed = await callClient(client, 'resumeGoal');
+            host.notice(
+              `Resumed goal (turn ${resumed.turnsCompleted}/${resumed.maxTurns}): ${objective(resumed.objective)}`,
+            );
+            break;
+          }
+          case 'start': {
+            if (host.busy()) {
+              host.notice('Wait for the active turn or pause the current goal before starting a new goal.');
+              break;
+            }
+            const started = await callClient(client, 'startGoal', parsedGoal.spec);
+            host.notice(
+              `Started goal (max ${started.maxTurns} turns, ${formatDurationMs(started.maxDurationMs)}): ${objective(started.objective)}`,
+            );
+            break;
+          }
+        }
+        break;
+      }
       case 'loop':
       case 'schedule': {
         const parsedAuto = def.handler === 'loop' ? parseLoopCommand(args) : parseScheduleCommand(args);
@@ -587,6 +677,18 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
       case 'setup-cloud': {
         const provider = def.command === '/setup-bedrock' ? 'bedrock' : 'vertex';
         host.open('connect', provider);
+        break;
+      }
+      case 'verify': {
+        if (args) {
+          const mode = verificationModeSchema.safeParse(args.toLowerCase());
+          if (!mode.success) {
+            host.notice('Usage: /verify [off|light|strict|adaptive]');
+            break;
+          }
+          await callClient(client, 'setVerificationMode', mode.data);
+        }
+        host.open('verification');
         break;
       }
       case 'memory': {

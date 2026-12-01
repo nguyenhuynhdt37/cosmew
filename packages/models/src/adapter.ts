@@ -22,6 +22,7 @@ import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
 import {
   FutrynError,
   requestSchema,
+  supportsFastMode,
   type Message,
   type Provider,
   type ProviderReplay,
@@ -706,6 +707,8 @@ export class ProviderAdapter implements ModelPort {
     }
     if (request.modelId !== this.modelId) throw new FutrynError('INVALID_INPUT');
     const p = this.transport.provider;
+    const useFastMode = request.fastMode === true && supportsFastMode(p, this.modelId);
+    const useOpenAIPriority = useFastMode && (isResponsesWire(p) || isChatWire(p));
     const effort = request.reasoningEffort;
     const thinkingProtocol = thinkingProtocolFor(p.protocol);
     const thinking =
@@ -887,6 +890,8 @@ export class ProviderAdapter implements ModelPort {
           }).chatModel(this.modelId);
     } else if (p.protocol === 'responses') {
       model = createOpenAI(settings).responses(this.modelId);
+    } else if (isChatWire(p) && useOpenAIPriority) {
+      model = createOpenAI(settings).chat(this.modelId);
     } else {
       model = createOpenAICompatible({
         ...settings,
@@ -972,6 +977,7 @@ export class ProviderAdapter implements ModelPort {
       ? {
           store: false,
           include: ['reasoning.encrypted_content'],
+          ...(useOpenAIPriority ? {serviceTier: 'priority' as const} : {}),
           ...(useDeveloperSystemMessage ? {systemMessageMode: 'developer' as const} : {}),
           ...(resolvedCacheKey ? {promptCacheKey: resolvedCacheKey} : {}),
           ...(usePromptCacheRetention ? {promptCacheRetention: '24h' as const} : {}),
@@ -988,8 +994,11 @@ export class ProviderAdapter implements ModelPort {
               ? {reasoningSummary: 'auto'}
               : {}),
         }
-      : isChatWire(p) && request.reasoningEffort
-        ? {reasoningEffort: request.reasoningEffort}
+      : isChatWire(p) && (request.reasoningEffort || useOpenAIPriority)
+        ? {
+            ...(request.reasoningEffort ? {reasoningEffort: request.reasoningEffort} : {}),
+            ...(useOpenAIPriority ? {serviceTier: 'priority' as const} : {}),
+          }
         : undefined;
     const bedrockReasoningOptions =
       p.protocol === 'bedrock' && request.reasoningEffort
@@ -1018,14 +1027,23 @@ export class ProviderAdapter implements ModelPort {
     // The OpenAI-compatible AI SDK adapter names its provider options after the configured
     // provider (`<id>.chat` -> `<id>`). This is the only generic Chat transport option we
     // pass through: model metadata must explicitly advertise the effort first (above).
-    const providerOptionsByProtocol =
-      thinking?.providerOptions ??
-      bedrockReasoningOptions ??
-      (providerOptions === undefined
-        ? undefined
-        : isResponsesWire(p)
-          ? {openai: providerOptions}
-          : {[p.id]: providerOptions});
+    const thinkingOptions = thinking?.providerOptions;
+    const providerOptionsByProtocol: Parameters<typeof streamText>[0]['providerOptions'] =
+      useFastMode && p.protocol === 'anthropic'
+        ? {
+            ...thinkingOptions,
+            anthropic: {
+              ...(thinkingOptions && 'anthropic' in thinkingOptions ? thinkingOptions.anthropic : {}),
+              speed: 'fast',
+            },
+          }
+        : (thinkingOptions ??
+          bedrockReasoningOptions ??
+          (providerOptions === undefined
+            ? undefined
+            : isResponsesWire(p) || useOpenAIPriority
+              ? {openai: providerOptions}
+              : {[p.id]: providerOptions}));
     const baseMessages = toModelMessages(request.messages, {
       protocol: p.protocol,
       supportsPdf: !isChatWire(p),

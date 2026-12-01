@@ -13,6 +13,7 @@ import {
   type ToolResult,
   type TurnBudget,
   type TurnStopReason,
+  type VerificationDispatch,
 } from '@cosmew/contracts';
 import type {ProgressQueue} from './progress-queue';
 import {ExecutionGate, type ExecutionLockMode} from './tool-runtime';
@@ -163,6 +164,9 @@ export function withoutAttachments(result: ToolResult): ToolResult {
 
 export interface TurnToolsOptions {
   port?: ToolPort;
+  verification?: VerificationDispatch;
+  verificationSignal?(): AbortSignal | undefined;
+  verificationExhausted?(): boolean;
   workspaceRoot?: string;
   budget: TurnBudget;
   /** The turn's signal: cancels queued and running calls. */
@@ -227,6 +231,7 @@ export class TurnTools {
   }
 
   descriptor(call: ToolCall) {
+    if (call.name === 'verification_plan' && this.options.verification) return this.options.port?.verificationPlan?.();
     return this.options.port?.descriptors().find(d => d.name === call.name);
   }
 
@@ -264,6 +269,7 @@ export class TurnTools {
           event.type === 'hook.ran'
             ? this.options.progress.publishHook(event)
             : this.options.progress.publishSubagent(event),
+        ...(this.options.verification ? [this.options.verification] : []),
       );
       result = toolResultSchema.parse(output);
       if (result.callId !== call.id || result.name !== call.name) throw new FutrynError('PROTOCOL');
@@ -302,7 +308,10 @@ export class TurnTools {
 
   /** Wait for the execution slot and any conflicting file locks, then run the call. */
   dispatch(call: ToolCall): InFlight {
-    const {signal} = this.options;
+    const verificationSignal = this.options.verificationSignal?.();
+    const signal = verificationSignal
+      ? AbortSignal.any([this.options.signal, verificationSignal])
+      : this.options.signal;
     const settled = (async () => {
       let release: (() => void) | undefined;
       try {
@@ -371,6 +380,12 @@ export class TurnTools {
       return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
     }
     // Codex tool_start_denial: a work budget used up while the call waited for its slot refuses it.
+    if (this.options.verificationExhausted?.())
+      return this.errorResult(
+        call,
+        'TOOL_BUDGET',
+        'The verification tool budget is used up. Report the remaining gaps.',
+      );
     const spent = this.options.workExhausted();
     if (spent) {
       return this.errorResult(

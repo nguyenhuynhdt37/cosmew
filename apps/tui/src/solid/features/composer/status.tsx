@@ -38,6 +38,7 @@ export interface ComposerFooterProps {
   interruptKey?: string;
   model?: string;
   effort?: string;
+  fastMode?: boolean;
   costUSD?: number | null;
   showHelp?: boolean;
   agents?: number;
@@ -47,6 +48,8 @@ export interface ComposerFooterProps {
   remaining?: number | null;
   context?: {usedTokens: number; modelLimitTokens: number | null};
   transcriptHint?: string;
+  verificationChip?: string;
+  goalChip?: {label: string; active: boolean};
   shortcuts?: readonly (readonly string[])[];
   width: number;
 }
@@ -55,6 +58,8 @@ const statusOrder = [
   'mode',
   'model',
   'effort',
+  'fast',
+  'goal',
   'usage',
   'interrupt',
   'shell',
@@ -62,6 +67,7 @@ const statusOrder = [
   'help',
   'tasks',
   'transcript',
+  'verification',
   'cycleMode',
 ] as const;
 type StatusField = (typeof statusOrder)[number];
@@ -80,6 +86,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
   const effort = createMemo(() => props.effort);
+  const fastMode = createMemo(() => !!props.fastMode);
   const usage = createMemo(() => compactUsage(props.context, props.costUSD));
   const contextOnly = createMemo(() => compactUsage(props.context, null));
   const tokensOnly = createMemo(() =>
@@ -122,6 +129,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
       if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
     }
+    if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
     const modelId = model();
     if (modelId && room >= 7) {
       const width = Math.max(10, Math.floor(contentWidth() / 2));
@@ -139,6 +147,9 @@ export function ComposerFooter(props: ComposerFooterProps) {
 
     const effortLabel = effort();
     if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
+    if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
+    if (props.goalChip)
+      add('goal', [text(props.goalChip.label)], props.goalChip.active ? ui.color('thinking') : theme.color('warning'));
     if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
     if (props.width >= 80 && modeInfo().hint)
       add('cycleMode', [

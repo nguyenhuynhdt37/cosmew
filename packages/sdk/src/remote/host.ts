@@ -7,7 +7,7 @@ import {
   type PlanApprovalResolution,
   type UserAnswers,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../client';
+import type {FutrynClient, GoalTurnExecutionResult} from '../client';
 import {
   REMOTE_IPC_PROTOCOL_VERSION,
   decodeWireValue,
@@ -62,6 +62,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     appearanceNotices: client.appearanceNotices(),
     editorMode: client.editorMode(),
     userPreferences: client.userPreferences(),
+    verification: client.verification(),
     onboardingState: client.onboardingState(),
     mode: client.mode(),
     permissionMode: client.permissionMode(),
@@ -100,6 +101,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     // active foreground command to the background, not a read-only getter.
     backgroundCurrentTask: undefined,
     scheduledJobs: client.scheduledJobs(),
+    goal: client.goal(),
     hooks: client.hooks(),
     plugins: client.plugins(),
     skills: client.skills(),
@@ -159,7 +161,7 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
     push(event: ModelEvent) {
       if (
         (event.type !== 'textDelta' && event.type !== 'reasoningDelta') ||
-        (event.type === 'textDelta' && event.source === 'lesson-verification')
+        (event.type === 'textDelta' && event.source !== undefined)
       ) {
         flush();
         send(event);
@@ -296,6 +298,10 @@ export class CosmewIpcHost {
         this.emitEvent('scheduled.job', event);
         this.scheduleSnapshot();
       }),
+      this.client.observeGoal(event => {
+        this.emitEvent('goal', event);
+        this.scheduleSnapshot();
+      }),
       this.client.subscribeEditorMode(() => {
         this.emitEvent('editor.mode', this.client.editorMode());
         this.scheduleSnapshot();
@@ -303,21 +309,29 @@ export class CosmewIpcHost {
     );
   }
 
-  private invokeReverse(target: string, args: unknown[]): Promise<unknown> {
-    if (this.closed || !this.handshakeDone) {
+  private invokeReverse(target: string, args: unknown[], signal?: AbortSignal): Promise<unknown> {
+    if (this.closed || !this.handshakeDone || signal?.aborted) {
       return Promise.reject(new CosmewError('CANCELLED'));
     }
     this.flushStreams();
     const id = `rev-${++this.reverseSeq}`;
+    const abort = () => {
+      const pending = this.pendingReverse.get(id);
+      if (!pending) return;
+      this.pendingReverse.delete(id);
+      this.send({type: 'reverse-cancel', id});
+      pending.reject(new CosmewError('CANCELLED'));
+    };
     return new Promise((resolve, reject) => {
       this.pendingReverse.set(id, {resolve, reject});
+      signal?.addEventListener('abort', abort, {once: true});
       this.send({
         type: 'reverse-call',
         id,
         target,
-        args: args.map(arg => encodeWireValue(arg)),
+        args: args.map(arg => encodeWireValue(arg, {onSignal: () => id})),
       });
-    });
+    }).finally(() => signal?.removeEventListener('abort', abort));
   }
 
   private async dispatchPermissionReverseRpc(request: {approvalId: string; scopeHash: string}): Promise<void> {
@@ -500,6 +514,33 @@ export class CosmewIpcHost {
       return;
     }
 
+    if (message.method === 'setGoalTurnExecutor') {
+      try {
+        const callback = message.args[0];
+        if (
+          callback &&
+          typeof callback === 'object' &&
+          '__cosmewWire' in callback &&
+          callback.__cosmewWire === 'callback' &&
+          typeof callback.callbackId === 'string'
+        ) {
+          const target = callback.callbackId;
+          this.client.setGoalTurnExecutor(
+            async (prompt, context, signal) =>
+              (await this.invokeReverse(target, [prompt, context, signal], signal)) as GoalTurnExecutionResult,
+          );
+        } else if (callback === undefined || decodeWireValue(callback) === undefined) {
+          this.client.setGoalTurnExecutor(undefined);
+        } else {
+          throw new CosmewError('INVALID_INPUT');
+        }
+        this.send({type: 'result', id: message.id, value: encodeWireValue(undefined)});
+      } catch (error) {
+        this.send({type: 'error', id: message.id, error: serializeError(error)});
+      }
+      return;
+    }
+
     const entry = COSMEW_CLIENT_SURFACE[message.method as CosmewClientMethodName];
     if (!entry || !entry.rpcCallable) {
       this.send({type: 'error', id: message.id, error: serializeError(new CosmewError('UNSUPPORTED'))});
@@ -637,6 +678,10 @@ export class CosmewIpcHost {
       pending.reject(new CosmewError('CANCELLED'));
     }
     this.pendingReverse.clear();
-    await this.options.onShutdown?.();
+    try {
+      if (this.client.goal?.()?.status === 'active') this.client.pauseGoal('Paused on backend shutdown.');
+    } finally {
+      await this.options.onShutdown?.();
+    }
   }
 }

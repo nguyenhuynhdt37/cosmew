@@ -1,0 +1,97 @@
+/** @jsxImportSource @opentui/solid */
+import {VERIFICATION_MODE_DESCRIPTIONS, type VerificationVerdict} from '@cosmew/contracts';
+import {createMemo, Show} from 'solid-js';
+import {useClientState} from '../../contexts/client';
+import {Box, ListPicker, Panel, TextLine} from '../../ui';
+import {useDialogSize, type DialogProps} from '../picker';
+
+const statusLabels: Record<VerificationVerdict['status'], string> = {
+  pass: 'Passed',
+  fail: 'Failed',
+  unknown: 'Insufficient evidence',
+  blocked: 'Check unavailable',
+};
+const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
+  in_progress: 'Checking',
+  verified: 'Verified',
+  reported: 'Finished with evidence gaps',
+  budget: 'Verification budget reached',
+  repeated_failure: 'Same evidence gap after another attempt',
+  round_limit: 'Correction finished with evidence gaps',
+  unavailable: 'Verification tools unavailable',
+  cancelled: 'Cancelled',
+  interrupted: 'Interrupted',
+};
+
+export function VerificationDialog(props: DialogProps) {
+  const state = useClientState();
+  const size = useDialogSize(props);
+  const snapshot = createMemo(() => {
+    state.revision();
+    return state.client.verification();
+  });
+  const rows = createMemo(() => {
+    const verdict = snapshot().verdict;
+    if (!verdict) return [];
+    const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
+    return verdict.criteria.flatMap(criterion => {
+      const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
+      return [
+        {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
+        ...criterion.evidenceIds.flatMap(id => {
+          const item = evidence.get(id);
+          return item
+            ? [
+                {
+                  id: `${criterion.id}:${id}`,
+                  label: item.stale ? 'Outdated evidence' : 'Evidence',
+                  description: item.reason,
+                  group,
+                },
+              ]
+            : [];
+        }),
+        ...criterion.oracles
+          .filter(o => o.status !== 'pinned')
+          .map(oracle => ({
+            id: `${criterion.id}:${oracle.path}`,
+            label: oracle.status === 'modified' ? 'Modified oracle' : 'Oracle unavailable',
+            description: oracle.path,
+            group,
+          })),
+        {id: `${criterion.id}:verdict`, label: statusLabels[criterion.status], description: criterion.reason, group},
+      ];
+    });
+  });
+  return (
+    <Panel width={size.width} title="Verification" ruleStyle="dialog">
+      <TextLine wrap="truncate-end">
+        {`${snapshot().mode.toUpperCase()} · ${VERIFICATION_MODE_DESCRIPTIONS[snapshot().mode]}`}
+      </TextLine>
+      <Show when={snapshot().verdict} fallback={<TextLine>No verdict for this session yet.</TextLine>}>
+        {verdict => (
+          <>
+            <TextLine wrap="truncate-end">
+              {`${stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
+            </TextLine>
+            <TextLine wrap="truncate-end">
+              {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}
+            </TextLine>
+            <Show when={rows().length}>
+              <Box height={1} />
+              <ListPicker
+                items={rows()}
+                filterable={false}
+                visibleRows={Math.max(1, size.visibleRows - 3)}
+                keepDescriptions
+                hint={false}
+                onSelect={() => {}}
+              />
+            </Show>
+          </>
+        )}
+      </Show>
+      <TextLine wrap="truncate-end">/verify off|light|strict|adaptive changes this session · Esc closes</TextLine>
+    </Panel>
+  );
+}

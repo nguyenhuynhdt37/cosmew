@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
+import type {GoalEvent, GoalView} from '@cosmew/contracts';
 import {createSignal} from 'solid-js';
-import {createClientFixture} from '../../../solid/testing';
+import {createClientFixture, ESC, openSolid} from '../../../solid/testing';
 import {Box, Text} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
 import {
@@ -89,6 +90,123 @@ for (const [width, rows] of [
     }
   });
 }
+
+test('Fast Mode adds a footer badge only when enabled and there is room', async () => {
+  const base: ComposerFooterProps = {
+    mode: 'default',
+    width: 80,
+    model: 'gpt-5.4',
+    effort: 'high',
+    context: {usedTokens: 42000, modelLimitTokens: 500000},
+    showHelp: true,
+  };
+  const [props, setProps] = createSignal(base);
+  const view = await renderSolid(() => <ComposerFooter {...props()} />, {width: base.width});
+  const change = async (next: ComposerFooterProps) => {
+    setProps(next);
+    await view.flush();
+    return view.frame();
+  };
+  try {
+    const original = view.frame();
+    const enabled = await change({...base, fastMode: true});
+    expect(enabled).toContain('◐ high · ⚡ fast');
+    expect(enabled.split('\n')).toHaveLength(1);
+    expect(Bun.stringWidth(enabled)).toBeLessThanOrEqual(base.width);
+    expect(await change({...base, fastMode: false})).toBe(original);
+
+    for (const narrow of [
+      {...base, width: 48},
+      {...base, width: 40, busy: true},
+    ]) {
+      const withoutBadge = await change(narrow);
+      expect(withoutBadge).toContain(narrow.busy ? 'Esc to interrupt' : '? help');
+      expect(await change({...narrow, fastMode: true})).toBe(withoutBadge);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('goal chip fits on one footer row and removing it restores the baseline', async () => {
+  const base: ComposerFooterProps = {
+    mode: 'default',
+    width: 80,
+    fastMode: true,
+    context: {usedTokens: 42000, modelLimitTokens: 500000},
+  };
+  const [props, setProps] = createSignal(base);
+  const view = await renderSolid(() => <ComposerFooter {...props()} />, {width: base.width});
+  try {
+    const baseline = view.frame();
+    for (const goalChip of [
+      {label: '◎ goal 2/12', active: true},
+      {label: '◎ goal paused 2/12', active: false},
+    ]) {
+      setProps({...base, goalChip});
+      await view.flush();
+      const frame = view.frame();
+      expect(frame).toContain(`⚡ fast · ${goalChip.label} · 42K  8%`);
+      expect(frame.split('\n')).toHaveLength(1);
+      expect(Bun.stringWidth(frame)).toBeLessThanOrEqual(base.width);
+    }
+    setProps(base);
+    await view.flush();
+    expect(view.frame()).toBe(baseline);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('the shell updates goal progress from events and pauses the active goal on Esc', async () => {
+  const sessionId = 'goal-session';
+  const timestamp = '2026-12-01T00:00:00Z';
+  let goal: GoalView = {
+    id: 'goal',
+    sessionId,
+    objective: 'Fix auth tests',
+    status: 'active',
+    turnsCompleted: 0,
+    maxTurns: 12,
+    maxDurationMs: 30 * 60_000,
+    startedAt: timestamp,
+    updatedAt: timestamp,
+    elapsedMs: 0,
+    spentCostUSD: 0,
+    stagnationCount: 0,
+  };
+  const listeners = new Set<(event: GoalEvent) => void>();
+  const emit = (type: GoalEvent['type']) => {
+    for (const listener of listeners) listener({type, goal});
+  };
+  const {client} = createClientFixture({
+    startSession: () => ({id: sessionId, selection: {accountId: 'account', modelId: 'model'}, messages: []}),
+    goal: () => goal,
+    observeGoal: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    pauseGoal: (_id, stopReason) => {
+      goal = {...goal, status: 'paused', stopReason};
+      emit('goal.paused');
+      return goal;
+    },
+  });
+  client.createSession();
+  const view = await openSolid(client, {width: 120, rows: 40});
+  try {
+    await view.waitFor('◎ goal 0/12');
+    goal = {...goal, turnsCompleted: 1};
+    emit('goal.evaluated');
+    await view.waitFor('◎ goal 1/12');
+    await view.press(ESC);
+    await view.waitFor('◎ goal paused 1/12');
+    expect(goal).toMatchObject({status: 'paused', stopReason: 'Paused on Esc; run /goal resume to continue.'});
+    await view.waitFor(goal.stopReason!);
+  } finally {
+    await view.close();
+  }
+});
 
 test('compatibility status export adds no rows', async () => {
   const client = createClientFixture().client;

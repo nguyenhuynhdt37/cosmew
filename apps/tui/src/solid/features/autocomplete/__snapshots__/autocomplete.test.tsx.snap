@@ -6,7 +6,7 @@ exports[`Autocomplete captures the plain-text frame at 40 columns 1`] = `
   ❯ /usage           Per-turn and sessi…
     /context         Model limits, outp…
     /effort          Set an effort adve…
-    /theme           Choose Auto, Dark,…"
+    /fast            Toggle fast mode (…"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 40 columns 2`] = `
@@ -22,7 +22,7 @@ exports[`Autocomplete captures the plain-text frame at 80 columns 1`] = `
   ❯ /usage                           Per-turn and session usage with coverage a…
     /context                         Model limits, output reserve, measured or …
     /effort                          Set an effort advertised by the active pro…
-    /theme                           Choose Auto, Dark, or Light"
+    /fast                            Toggle fast mode (~2× speed & usage on Ope…"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 80 columns 2`] = `
@@ -38,7 +38,7 @@ exports[`Autocomplete captures the plain-text frame at 120 columns 1`] = `
   ❯ /usage                              Per-turn and session usage with coverage and pricing provenance
     /context                            Model limits, output reserve, measured or estimated context
     /effort                             Set an effort advertised by the active provider/model
-    /theme                              Choose Auto, Dark, or Light"
+    /fast                               Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 120 columns 2`] = `

@@ -134,6 +134,8 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
   const completed = new Set<string>();
   let requestId: string | undefined;
   let requestFinished = false;
+  let verificationMode: 'light' | 'strict' | 'adaptive' | undefined;
+  let verificationFinished = false;
   let finished = false;
 
   for (const [position, event] of turn.events.entries()) {
@@ -172,6 +174,36 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
       case 'lesson.completion':
       case 'lesson.correction':
         if (!requestId || !requestFinished || !completed.has(requestId)) throw corrupt();
+        break;
+      case 'verification.started':
+        if (
+          verificationMode ||
+          verificationFinished ||
+          e.verdict.turnId !== turn.id ||
+          e.verdict.stopReason !== 'in_progress'
+        )
+          throw corrupt();
+        verificationMode = e.verdict.mode;
+        break;
+      case 'verification.updated':
+        if (
+          verificationFinished ||
+          verificationMode !== e.verdict.mode ||
+          e.verdict.turnId !== turn.id ||
+          e.verdict.stopReason !== 'in_progress'
+        )
+          throw corrupt();
+        break;
+      case 'verification.completed':
+        if (
+          verificationFinished ||
+          (verificationMode && verificationMode !== e.verdict.mode) ||
+          e.verdict.turnId !== turn.id ||
+          e.verdict.stopReason === 'in_progress' ||
+          (!verificationMode && !['cancelled', 'interrupted'].includes(e.verdict.stopReason))
+        )
+          throw corrupt();
+        verificationFinished = true;
         break;
       case 'tool.call':
         if (calls.has(e.call.id)) throw corrupt();

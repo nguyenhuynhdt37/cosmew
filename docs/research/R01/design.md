@@ -1,0 +1,101 @@
+# R01 — Adaptive Evidence-Driven Verification Engine (AEDVE): thiết kế
+
+Trạng thái: **thiết kế gốc (2026-12-01)**. Giai đoạn 1 xem [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
+`file:dòng`), ghi chú nghiên cứu (`related-work.md`), R05 (ADR 0145) và thiết kế R07.
+
+## 1. Bài toán và nguyên tắc
+
+Agent báo "xong" trong khi sản phẩm chưa đạt yêu cầu. Test/build/lint pass hay tool call thành công không đồng
+nghĩa chức năng đúng. Nghiên cứu gần đây (xem `related-work.md`) cho thấy: agent tự kiểm vẫn hay sai; LLM làm
+giám khảo có nhiễu và thiên kiến xác nhận; verifier kiểm ít → dương tính giả.
+
+Nguyên tắc thiết kế (rút từ yêu cầu + nghiên cứu):
+1. **Lời khẳng định của model là giả thuyết.** Phán quyết "đã kiểm chứng" chỉ dựa trên bằng chứng host quan
+   sát được (exit code + assertion thật, phản hồi HTTP, ô màn hình PTY, ảnh chụp), gắn với đúng phiên bản mã.
+2. **Không tự bịa tiêu chí.** Tiêu chí bắt buộc đến từ yêu cầu của user (sổ R05) hoặc nguồn user dẫn chiếu
+   (test, spec, issue). Model chỉ được *đề xuất* tách nhỏ; tiêu chí mơ hồ không được chặn hoàn thành.
+3. **Model tự chủ, host bảo đảm.** Model tự chọn cách kiểm, tự sửa; host giữ tính toàn vẹn của bằng chứng,
+   trung thực của trạng thái, quyền, sandbox, ngân sách và điểm dừng. Không áp workflow cứng.
+4. **Off = hành vi hiện tại byte-for-byte.** Có test so khớp request trên transport.
+5. **Hữu hạn.** Mọi vòng kiểm–sửa có ngân sách và điều kiện dừng; không vòng vô hạn.
+
+## 2. Phương án và tự phản biện
+
+| Phương án | Ưu | Nhược | Kết luận |
+|---|---|---|---|
+| A. Mở rộng Stop hook | Nhỏ, tận dụng hook có sẵn | Phán quyết, ngân sách, chống sửa test thành quy ước rời; khó benchmark | Giữ làm cơ chế phụ cho kiểm riêng của user |
+| B. Bộ điều khiển host trong lượt (verification controller) | Một chỗ sở hữu tiêu chí/bằng chứng/ngân sách/kết luận; dùng lại dispatcher, R05, R07 | Implementer có thể thiên kiến khi đề xuất probe | **Chọn làm nền** |
+| C. B + verifier con (context mới, tool hạn chế) | Độc lập hơn cho tiêu chí mơ hồ/rủi ro cao (R04) | Tốn token, thêm vòng đời, vẫn phải xác thực bằng chứng | Thêm ở giai đoạn 3, chỉ khi số đo chứng minh đáng |
+
+Phản biện chính đã xử lý:
+- *"Kiểm thêm sẽ tốn token vô ích"* → tái dùng bằng chứng đã có trong sổ R05 trước; chỉ probe khi có khoảng
+  trống; Adaptive chỉ kiểm sâu tiêu chí rủi ro; đo chi phí trong benchmark.
+- *"Chặn nhầm làm phiền"* → phân biệt `fail` (sản phẩm sai), `unknown` (thiếu bằng chứng), `blocked` (thiếu
+  khả năng/quyền); chỉ Strict mới không cho "verified" khi `unknown`; đo tỷ lệ chặn nhầm.
+- *"Model sửa test cho pass"* → đóng băng digest của oracle khi tiêu chí được chấp nhận; ghi chép mọi lần sửa
+  test/fixture/runner; test bị sửa mất vai trò oracle độc lập (vẫn được sửa hợp lệ bằng quyền thường).
+- *"Câu 'xong' đã stream ra người dùng trước khi kiểm"* → ở chế độ bật, câu trả lời cuối là **tạm thời**; host
+  công bố trạng thái phán quyết (TUI/SDK/JSONL) và nếu thất bại thì tiếp tục lượt để sửa; không âm thầm xoá
+  chữ đã hiện, mà đánh dấu bị thay bằng phán quyết của host.
+- *"Kiểm 'trang tải được' không phải test"* → probe phải gắn với tiêu chí cụ thể và đúng bản build (run marker).
+
+## 3. Mô hình dữ liệu
+
+| Kiểu | Trường chính |
+|---|---|
+| `Criterion` | id, version, outcome quan sát được, binding \| candidate, nguồn (R05 requirement id/span/digest hoặc file:dòng+revision), bề mặt (code/cli/http/tui/web/desktop), oracle refs |
+| `VerificationPlan` | criteria versions, target revision/env, mode, ngân sách dự trữ/còn lại, probe ứng viên + lý do |
+| `Probe` | criteria được phủ, capability, lời gọi có kiểu (qua dispatcher), kỳ vọng/oracle, ràng buộc target, chi phí ước tính, deadline, cleanup |
+| `Evidence` | probe/call/journal ref, thời điểm, fingerprint target + oracle, kết quả có kiểu, assertion, digest, excerpt/archive ref, độ tươi (dùng lại sổ R05) |
+| `Verdict` | mỗi tiêu chí `pass`/`fail`/`unknown`/`blocked` + evidence ids + lý do; tổng hợp, lý do dừng, ngân sách đã dùng |
+
+## 4. Bốn chế độ
+
+| Chế độ | Hành vi |
+|---|---|
+| **Off** (mặc định) | Đường hiện tại, không chỉ dẫn/schema/sự kiện/journal mới; test byte-identical |
+| **Light** | Dùng lại bằng chứng có sẵn; lấp khoảng trống bằng probe rẻ nếu còn ngân sách; công bố lỗi đã biết và gắn nhãn tiêu chí chưa kiểm |
+| **Strict** | Mọi tiêu chí binding phải có bằng chứng tươi, phù hợp trước khi "verified"; hành vi runtime ưu tiên probe trực tiếp; thiếu → incomplete/blocked rõ ràng; exec trả mã khác 0 khi chưa đạt |
+| **Adaptive** | Ước lượng rủi ro theo tiêu chí (bề mặt người dùng yêu cầu, phạm vi diff, interface công khai, persistence/policy, oracle độc lập, bằng chứng hiện có); kiểm sâu/độc lập chỉ ở nơi tăng độ tin cậy đáng kể; công bố lý do và khoảng trống |
+
+Ngân sách: giao giữa ngân sách người dùng đặt và giới hạn lượt hiện có (token, thời gian, tool call, chi phí);
+mặc định Adaptive hiệu chỉnh từ số đo, không hard-code; có trần an toàn hữu hạn. Dừng khi đạt ngưỡng, khi không
+probe nào cải thiện kết quả, khi hết ngân sách/khả năng, hoặc khi cùng lỗi lặp với đầu vào không đổi.
+
+## 5. Probe theo bề mặt
+
+| Bề mặt | Hôm nay | Cần thêm |
+|---|---|---|
+| CLI/test/library | `exec_command` qua dispatcher, exit code có kiểu | Gắn kết quả với assertion thật + revision; phát hiện test bị skip |
+| HTTP/API cục bộ | `web_fetch` chặn loopback (đúng cho web công khai) | Probe HTTP cục bộ có phân quyền, chỉ tới server do chính phiên khởi động (run marker), không mở rộng web_fetch |
+| TUI | PTY thật nhưng output bị bỏ ANSI | Probe PTY trả ảnh chụp ô ký tự có giới hạn (tái dùng mô hình `TerminalScreen`), phím/resize trên phiên sở hữu |
+| Web (JS) | Chỉ qua MCP do user cấu hình (Playwright/Chrome DevTools) | Capability-gated: dùng nếu có, ghi rõ khi không có; không tự cài trình duyệt |
+| Desktop | Không có | Ngoài phạm vi giai đoạn đầu (cần đồng ý OS) — ghi `blocked` |
+
+Mọi probe đi qua ToolDispatcher và policy hiện có; probe không tăng quyền; nội dung trang/terminal là dữ liệu
+không tin cậy, không thể sửa tiêu chí/phán quyết.
+
+## 6. Giai đoạn triển khai và nghiệm thu
+
+1. **Bộ điều khiển + phán quyết + Off parity**: controller chỉ tạo khi bật; tiêu chí từ R05; phán quyết từ bằng
+   chứng có sẵn; trạng thái tạm thời của câu trả lời cuối; `/config` + footer + SDK/IPC + JSONL exec; chống sửa
+   oracle. Nghiệm thu: Off byte-identical; khẳng định giả của model; ngữ cảnh bị nén; steer mâu thuẫn; ghi bị từ
+   chối; ghi trong lúc check chạy; chạy sai cwd; huỷ; khôi phục.
+2. **Probe runtime**: CLI/library, HTTP cục bộ có run marker, ô màn hình PTY; MCP trình duyệt capability-gated.
+   Nghiệm thu bằng process thật: server cũ, sẵn sàng vs thoát, không TTY, sandbox lỗi, timeout, dọn dẹp.
+3. **Adaptive + verifier con + hợp nhất R07**: xếp hạng probe theo giá trị/chi phí; verifier con khi đáng;
+   bài học R07 ảnh hưởng chọn probe nhưng không tạo/yếu tiêu chí. Nghiệm thu: sửa oracle, sửa test hợp lệ, tool
+   output độc hại, vượt ngân sách con, phán quyết mâu thuẫn, flaky, sửa lặp thất bại.
+
+## 7. Benchmark đối chứng
+
+Cùng model, effort, tool, quyền, máy và snapshot; chạy cặp Off/Light/Strict/Adaptive, đảo thứ tự, lặp. Provider
+kịch bản cho parity/giao thức; model thật (grok-4.7, ngân sách nhỏ) cho hành vi. Tách tập hiệu chỉnh và tập đánh
+giá. Họ tác vụ có oracle ẩn với implementer: CLI, library, web/API (server cục bộ + run marker), TUI (PTY + kiểm
+ô ký tự). Gồm cả sản phẩm đúng, gần đúng, test fail/skip, sai target, bằng chứng cũ, flaky, bị từ chối quyền,
+thiếu khả năng. Chỉ số: tỷ lệ báo hoàn thành sai, hoàn thành đúng, chặn nhầm, token, thời gian, CPU/RAM.
+
+## 8. Giới hạn trung thực
+
+Desktop và trình duyệt first-party ngoài phạm vi đầu; Linux/Windows PTY/sandbox cần kiểm chứng; không tuyên bố
+vượt trội khi chưa có số đo; LLM-judge chỉ dùng có bằng chứng kèm theo và không là nguồn duy nhất.

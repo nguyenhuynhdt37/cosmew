@@ -5,9 +5,11 @@ import type {
   SubagentEvent,
   ToolCall,
   ToolPort,
+  VerificationDispatch,
 } from '@cosmew/contracts';
 import {sandboxConfig, type ToolDispatcherOptions} from './context';
 import {createHandlers} from './handlers';
+import {verificationPlanDescriptor} from './handlers/verification-plan';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
 import {mcpResourceHandler} from './handlers/mcp-resource';
@@ -49,6 +51,14 @@ export class ToolDispatcher implements ToolPort {
     const remote = this.mcpTools.descriptors().filter(tool => !builtin.some(existing => existing.name === tool.name));
     return [...builtin, ...remote];
   }
+  verificationPlan() {
+    return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;
+  }
+
+  verificationOracle(path: string, signal?: AbortSignal) {
+    return this.instructions.verificationOracle(path, signal);
+  }
+
   commandsReady(): boolean {
     return this.registry.get('exec_command')?.handler.available() === true;
   }
@@ -57,8 +67,9 @@ export class ToolDispatcher implements ToolPort {
     signal?: AbortSignal,
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
+    verification?: VerificationDispatch,
   ) {
-    return this.orchestrator.invoke(call, signal, onOutput, onEvent);
+    return this.orchestrator.invoke(call, signal, onOutput, onEvent, false, undefined, verification);
   }
   previewCheckpointRestore(
     changes: CheckpointFile[],

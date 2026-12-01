@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.84' as const;
+export const CONTRACT_VERSION = '1.86' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -38,6 +38,29 @@ export const protocolSchema = z.enum([
   'vertex',
   'vertex-anthropic',
 ]);
+
+/** Whether a direct provider accepts its Fast Mode wire option for this model. */
+export function supportsFastMode(
+  provider: {id: string; protocol: string} | null | undefined,
+  modelId: string | null | undefined,
+): boolean {
+  if (!provider || !modelId) return false;
+  if (provider.protocol === 'anthropic') return true;
+  if (provider.id !== 'openai' && provider.id !== 'chatgpt-api') return false;
+  // The provider registry stores the short names for the OpenAI wire protocols.
+  if (
+    provider.protocol !== 'responses' &&
+    provider.protocol !== 'chat' &&
+    provider.protocol !== 'openai-responses' &&
+    provider.protocol !== 'openai-chat'
+  )
+    return false;
+
+  if (/^(?:gpt-4|o3(?:-|$)|o4-mini(?:-|$))/i.test(modelId)) return true;
+  const version = /^gpt-([56])(?:\.\d+)?(?:-(.+))?$/i.exec(modelId);
+  return Boolean(version && (version[1] === '6' || !/^(?:nano|chat)/i.test(version[2] ?? '')));
+}
+
 export const envNameSchema = z.string().regex(/^[A-Z_][A-Z0-9_]{0,99}$/);
 /** HTTP header name (RFC 9110 token); credentials never travel in static headers (ADR 0046). */
 export const headerNameSchema = z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/);
@@ -397,6 +420,7 @@ export const requestSchema = z.strictObject({
   /** Absent: no cap is sent (Codex); the provider uses the model's own output limit. */
   maxOutputTokens: z.number().int().min(1).optional(),
   reasoningEffort: z.string().min(1).max(40).optional(),
+  fastMode: z.boolean().optional(),
   maxEstimatedCostUSD: z.number().positive().max(1000).optional(),
   // MCP catalogs can offer many more tools than a model calls in a response.
   tools: z
@@ -434,8 +458,9 @@ export interface ContextCompaction {
   fallback?: boolean;
 }
 export type ModelEvent =
+  | import('./verification').VerificationEvent
   | {type: 'started'; requestId: string}
-  | {type: 'textDelta'; text: string; source?: 'lesson-verification'}
+  | {type: 'textDelta'; text: string; source?: 'lesson-verification' | 'host-verification'}
   | {type: 'reasoningDelta'; text: string}
   /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
   | {type: 'providerReplay'; replay: ProviderReplay}

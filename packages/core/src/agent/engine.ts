@@ -1,6 +1,7 @@
 import {
   FutrynError,
   messageSchema,
+  recoveredVerification,
   type CompactionOutcome,
   type ContextSnapshot,
   type RetractQueuedOptions,
@@ -87,6 +88,10 @@ export class Conversation {
     this.state.task = recovery?.task;
     this.state.snapshot = recovery?.compaction;
     this.state.pendingInput = recovery?.pendingInput ?? [];
+  }
+
+  verification() {
+    return recoveredVerification(this.store.recover?.(this.id));
   }
 
   history(): readonly Message[] {
@@ -245,6 +250,7 @@ export class Conversation {
     reasoningEffort?: string,
     queuedInputId?: string,
     attachments?: Attachment[],
+    fastMode?: boolean,
   ): AsyncIterable<ModelEvent> {
     if (this.running) throw new FutrynError('POLICY');
     let user: Message;
@@ -259,6 +265,7 @@ export class Conversation {
       maxOutputTokens,
       maxEstimatedCostUSD,
       reasoningEffort,
+      fastMode,
       queuedInputId,
     });
     this.running = true;

@@ -23,6 +23,7 @@ export type CommandHandler =
   | 'overlay'
   | 'redo'
   | 'effort'
+  | 'fast'
   | 'sandbox'
   | 'permissions'
   | 'backend'
@@ -46,6 +47,8 @@ export type CommandHandler =
   | 'batch'
   | 'setup-cloud'
   | 'skills'
+  | 'goal'
+  | 'verify'
   | 'memory'
   | 'exit'
   | 'keybindings'
@@ -123,11 +126,9 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/design-sync', [], 'optional'),
   unavailableClaudeCommand('/desktop', ['/app']),
   unavailableClaudeCommand('/dataviz', [], 'optional'),
-  unavailableClaudeCommand('/fast', [], 'optional'),
   unavailableClaudeCommand('/feedback', [], 'optional'),
   unavailableClaudeCommand('/fewer-permission-prompts'),
   unavailableClaudeCommand('/focus', [], 'optional'),
-  unavailableClaudeCommand('/goal', [], 'optional'),
   unavailableClaudeCommand('/heapdump'),
   unavailableClaudeCommand('/import', [], 'optional'),
   unavailableClaudeCommand('/ide'),
@@ -214,6 +215,15 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: [],
     title: 'Reasoning Effort',
     description: 'Set an effort advertised by the active provider/model',
+    category: 'Providers & Models',
+    arguments: 'optional',
+  },
+  {
+    command: '/fast',
+    handler: 'fast',
+    aliases: [],
+    title: 'Fast Mode',
+    description: 'Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)',
     category: 'Providers & Models',
     arguments: 'optional',
   },
@@ -395,6 +405,17 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     category: 'Sessions',
   },
   {
+    command: '/goal',
+    handler: 'goal',
+    aliases: [],
+    title: 'Goal',
+    description: 'Run an autonomous multi-turn goal until verified; /goal [status|pause|resume|clear]',
+    category: 'Sessions',
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
+  },
+  {
     command: '/batch',
     handler: 'batch',
     requires: 'model',
@@ -419,6 +440,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Setup Google Vertex AI',
     description: 'Connect a Google Vertex AI provider account (ADC or Service Account)',
     category: 'Providers & Models',
+  },
+  {
+    command: '/verify',
+    handler: 'verify',
+    aliases: [],
+    title: 'Verification',
+    description: 'Show the host verdict or set verification for this session',
+    category: 'Workspace & Security',
+    arguments: 'optional',
+    duringRequest: true,
   },
   {
     command: '/memory',

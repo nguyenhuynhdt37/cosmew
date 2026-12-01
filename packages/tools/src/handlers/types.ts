@@ -25,6 +25,7 @@ export type PreparedTool = {
   | {kind: 'read'; file: ResolvedPath; revalidate?: () => ResolvedPath; readDecision?: PermissionDecision}
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
+  | {kind: 'verification-plan'}
   | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
   /** Durable memory mutation; authorized as an edit, never as a workspace path. */

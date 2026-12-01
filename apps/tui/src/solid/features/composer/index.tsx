@@ -154,6 +154,8 @@ export interface ComposerViewProps {
   /** Warning line between the lower rule and the footer. */
   warning?: string;
   transcriptHint?: string;
+  verificationChip?: string;
+  goalChip?: {label: string; active: boolean};
   toastInTranscript?: boolean;
 }
 
@@ -442,6 +444,7 @@ export function ComposerView(props: ComposerViewProps) {
             interruptKey={interruptKey()}
             model={props.controller.status.selection?.modelId}
             effort={effort()}
+            fastMode={props.controller.status.fastMode}
             costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
             showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
             agents={props.controller.agents}
@@ -457,6 +460,8 @@ export function ComposerView(props: ComposerViewProps) {
             remaining={contextLeft(props.controller.context)}
             context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
             transcriptHint={props.transcriptHint}
+            verificationChip={props.verificationChip}
+            goalChip={props.goalChip}
           />
         </Box>
       </Show>

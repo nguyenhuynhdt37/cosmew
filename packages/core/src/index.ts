@@ -38,3 +38,4 @@ export {
   type ParsedAutomationCommand,
   type SessionSchedulerOptions,
 } from './automation/scheduler';
+export {GoalRunner, type GoalRunnerOptions, type GoalTurnResult} from './automation/goal-runner';

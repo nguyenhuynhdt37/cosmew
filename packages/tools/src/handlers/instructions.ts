@@ -1,4 +1,10 @@
-import {FutrynError, type ProjectInstructionReadResult} from '@cosmew/contracts';
+import {createHash} from 'node:crypto';
+import {
+  FutrynError,
+  verificationOraclePathSchema,
+  type VerificationOracle,
+  type ProjectInstructionReadResult,
+} from '@cosmew/contracts';
 import {WorkspaceDenied} from '@cosmew/workspace';
 import type {ToolAuditRecord, ToolDispatcherOptions} from '../context';
 import {ToolOrchestrator} from '../orchestrator';
@@ -11,14 +17,30 @@ export class InstructionReader {
     private readonly orchestrator: ToolOrchestrator,
     private readonly filesystem: FileSystemRuntime,
   ) {}
+  async verificationOracle(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined> {
+    if (!verificationOraclePathSchema.safeParse(path).success || this.options.redact(path) !== path) return;
+    const result = await this.readInstruction(path, 1024 * 1024, signal, true);
+    if (
+      result.status === 'ok' &&
+      !result.truncated &&
+      this.options.redact(result.canonicalPath) === result.canonicalPath
+    )
+      return {path, canonicalPath: result.canonicalPath, digest: result.content, status: 'pinned'};
+  }
+
   /** Automatic instruction reads share policy/audit but never prompt for newly required access. */
-  async readInstruction(path: string, maxBytes: number, signal?: AbortSignal): Promise<ProjectInstructionReadResult> {
+  async readInstruction(
+    path: string,
+    maxBytes: number,
+    signal?: AbortSignal,
+    fingerprint = false,
+  ): Promise<ProjectInstructionReadResult> {
     signal?.throwIfAborted();
     if (
-      !/(^|\/)(?:AGENTS(?:\.override)?|CLAUDE)\.md$/.test(path) ||
+      (!fingerprint && !/(^|\/)(?:AGENTS(?:\.override)?|CLAUDE)\.md$/.test(path)) ||
       !Number.isSafeInteger(maxBytes) ||
       maxBytes < 1 ||
-      maxBytes > 65536
+      maxBytes > (fingerprint ? 1024 * 1024 : 65536)
     )
       return {status: 'error', code: 'INVALID_INPUT'};
     const callId = crypto.randomUUID();
@@ -43,12 +65,23 @@ export class InstructionReader {
     try {
       const file = this.options.workspace.resolve(path);
       start();
+      if (fingerprint && file.root !== this.options.workspace.root) return finish({status: 'denied', code: 'DENIED'});
       if (file.kind !== 'file') return finish({status: 'error', code: 'NOT_A_FILE'});
       const authorization = await this.orchestrator.authorizeRead('read', file, audit, signal, false);
       const gate = authorization.gate ?? this.orchestrator.revalidateRead(file, authorization.viaSession, audit, false);
       if (gate) return finish({status: 'denied', code: gate.code ?? 'DENIED'});
       signal?.throwIfAborted();
       const {bytes, size} = this.filesystem.instruction(file, maxBytes);
+      if (fingerprint) {
+        signal?.throwIfAborted();
+        return finish({
+          status: 'ok',
+          content: createHash('sha256').update(bytes).digest('hex'),
+          canonicalPath: file.relative,
+          fileBytes: size,
+          truncated: size > bytes.byteLength,
+        });
+      }
       if (bytes.includes(0)) return finish({status: 'error', code: 'BINARY_FILE'});
       const truncated = size > bytes.byteLength;
       let text: string;

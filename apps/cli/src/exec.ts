@@ -1,7 +1,17 @@
 import {closeSync, constants, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {BYPASS_PERMISSIONS_WARNING, CONTRACT_VERSION, FutrynError, type HeadlessEvent} from '@cosmew/contracts';
+import {
+  BYPASS_PERMISSIONS_WARNING,
+  CONTRACT_VERSION,
+  FutrynError,
+  GOAL_LIMITS,
+  goalStartSpecSchema,
+  parseDurationMs,
+  verificationModeSchema,
+  type HeadlessEvent,
+  type VerificationMode,
+} from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {
   PERMISSION_CLI_OPTIONS,
@@ -19,11 +29,14 @@ export {redactJsonValue} from './bootstrap/headless';
 type WithoutEnvelope<T> = T extends unknown ? Omit<T, 'seq' | 'contractVersion'> : never;
 
 export interface ExecOptions {
-  prompt: string;
+  prompt?: string;
+  goal?: string;
+  maxTimeMs?: number;
   workspace?: string;
   /** Claude Code launch flags (`--permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`). */
   permissions?: LaunchPermissionFlags;
   json: boolean;
+  verify?: VerificationMode;
   account?: string;
   model?: string;
   /** Optional fallback model ID used once if the primary model fails with RATE_LIMIT/TRANSPORT before any tool executes. */
@@ -47,11 +60,12 @@ export interface ExecOptions {
   continueLatest?: boolean;
 }
 
-const HELP = `cosmew exec <prompt|-> [--cd|-C <dir>] [--json]
+const HELP = `cosmew exec <prompt|-|--goal <objective>> [--cd|-C <dir>] [--json]
   [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
-  [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
+  [--verify off|light|strict|adaptive] [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
+  [--max-time <1m..8h> (with --goal)]
   [--system-prompt <text>] [--append-system-prompt <text>]
   [--add-dir <dir>]... [--resume <session-id> | --continue]
 Explicit --cd grants folder consent. Like \`claude -p\`, there is no one to ask without a TTY: anything that would
@@ -60,7 +74,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 (bypassPermissions) approves everything without asking; the OS sandbox and deny rules still apply. Settings come from
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
-Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 provider billing, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -90,6 +104,9 @@ export async function execCli(args: string[]): Promise<number> {
         cd: {type: 'string', short: 'C'},
         ...PERMISSION_CLI_OPTIONS,
         json: {type: 'boolean'},
+        goal: {type: 'string'},
+        'max-time': {type: 'string'},
+        verify: {type: 'string'},
         'output-last-message': {type: 'string', short: 'o'},
         account: {type: 'string'},
         model: {type: 'string'},
@@ -109,7 +126,19 @@ export async function execCli(args: string[]): Promise<number> {
       process.stdout.write(HELP);
       return 0;
     }
-    if (positionals.length !== 1 || !positionals[0]?.trim()) throw new FutrynError('INVALID_INPUT');
+    if (values.goal === undefined) {
+      if (positionals.length !== 1 || !positionals[0]?.trim()) throw new FutrynError('INVALID_INPUT');
+    } else if (positionals.length || !goalStartSpecSchema.safeParse({objective: values.goal}).success) {
+      throw new FutrynError('INVALID_INPUT');
+    }
+    let maxTimeMs: number | undefined;
+    if (values['max-time'] !== undefined) {
+      maxTimeMs = parseDurationMs(values['max-time'], {
+        minIntervalMs: GOAL_LIMITS.minDurationMs,
+        maxIntervalMs: GOAL_LIMITS.maxDurationMs,
+      });
+      if (values.goal === undefined || maxTimeMs === undefined) throw new FutrynError('INVALID_INPUT');
+    }
     if (values.resume && values.continue) throw new FutrynError('INVALID_INPUT');
     const permissionFlags = resolvePermissionFlags(values);
     const workspace = values.cd === undefined ? undefined : realpathSync(resolve(values.cd));
@@ -142,10 +171,13 @@ export async function execCli(args: string[]): Promise<number> {
     const jsonSchema = values['json-schema'] !== undefined ? loadJsonSchemaArg(values['json-schema']) : undefined;
     if (jsonSchema !== undefined) compileOutputJsonSchema(jsonSchema);
     options = {
-      prompt: positionals[0]!,
+      prompt: positionals[0],
+      goal: values.goal,
+      maxTimeMs,
       workspace,
       permissions: permissionFlags,
       json: values.json ?? false,
+      verify: values.verify === undefined ? undefined : verificationModeSchema.parse(values.verify),
       account: values.account,
       model: values.model,
       fallbackModel: values['fallback-model'],
@@ -208,6 +240,21 @@ export async function execCli(args: string[]): Promise<number> {
   }
 }
 
+function writeLastMessage(path: string, text: string): void {
+  // User-chosen path relative to the caller's cwd (as `codex exec -o`). A repository-planted
+  // symlink must not redirect this host-side write, so the final component is never followed.
+  const fd = openSync(
+    resolve(path),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    writeFileSync(fd, text + '\n');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Runs the SDK agent loop; filesystem/process/network tools remain owned by ToolDispatcher. */
 export async function runExec(
   app: Application,
@@ -216,17 +263,30 @@ export async function runExec(
   interactive = false,
 ): Promise<number> {
   let seq = 0;
+  // Verification Off retains the Fast Mode release's JSONL envelope.
+  let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : CONTRACT_VERSION;
   const redact = (text: string) => app.redactor.text(text);
   const emit = (event: WithoutEnvelope<HeadlessEvent>) => {
     if (options.json)
-      process.stdout.write(
-        JSON.stringify(redactJsonValue({...event, contractVersion: CONTRACT_VERSION, seq: ++seq}, redact)) + '\n',
-      );
+      process.stdout.write(JSON.stringify(redactJsonValue({...event, contractVersion, seq: ++seq}, redact)) + '\n');
   };
   const failed = (error: FutrynError) => {
     emit({type: 'turn.failed', error: {code: error.code, message: error.message}});
     if (!options.json) process.stderr.write(JSON.stringify(redactJsonValue(error, redact)) + '\n');
   };
+  const goal =
+    options.goal === undefined
+      ? undefined
+      : goalStartSpecSchema.safeParse({
+          objective: options.goal,
+          ...(options.maxTurns !== undefined ? {maxTurns: Math.min(options.maxTurns, GOAL_LIMITS.maxTurnsCap)} : {}),
+          ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
+          ...(options.maxTimeMs !== undefined ? {maxDurationMs: options.maxTimeMs} : {}),
+        });
+  if (goal && (!goal.success || options.prompt !== undefined)) {
+    failed(new FutrynError('INVALID_INPUT'));
+    return 64;
+  }
   let compiledSchema: CompiledOutputSchema | undefined;
   if (options.jsonSchema !== undefined) {
     try {
@@ -238,7 +298,7 @@ export async function runExec(
   }
   if (!options.workspace) {
     failed(new FutrynError('POLICY'));
-    return 2;
+    return goal ? 1 : 2;
   }
   const client = app.createFutrynClient(options.workspace);
   try {
@@ -250,24 +310,26 @@ export async function runExec(
     }
   } catch {
     failed(new FutrynError('NOT_FOUND'));
-    return 2;
+    return goal ? 1 : 2;
   }
   try {
+    if (options.verify !== undefined) client.setVerificationMode(options.verify);
+    if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
     if (options.account) client.useAccount(options.account);
     if (options.model) client.selectModel(options.model);
   } catch {
     failed(new FutrynError('AUTH'));
-    return 2;
+    return goal ? 1 : 2;
   }
   if (options.addDirs?.length) {
     try {
       for (const dir of options.addDirs) client.addAdditionalDirectory(dir, {persist: false});
     } catch (error) {
       failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
-      return error instanceof FutrynError && error.code === 'POLICY' ? 2 : 64;
+      return error instanceof FutrynError && error.code === 'POLICY' ? (goal ? 1 : 2) : 64;
     }
   }
-  if (options.maxTurns !== undefined || options.maxBudgetUsd !== undefined) {
+  if (!goal && (options.maxTurns !== undefined || options.maxBudgetUsd !== undefined)) {
     try {
       client.setTurnBudget({
         ...(options.maxTurns !== undefined ? {maxSteps: options.maxTurns} : {}),
@@ -296,7 +358,7 @@ export async function runExec(
   const verified = await verifyHeadlessSelection(client, signal);
   if (verified) {
     failed(verified.error);
-    return verified.exitCode;
+    return goal ? 1 : verified.exitCode;
   }
   client.setToolsEnabled(true);
   client.setUserInputAvailable(false);
@@ -313,7 +375,7 @@ export async function runExec(
     );
   if (!client.status().toolsEnabled) {
     failed(new FutrynError('AUTH'));
-    return 2;
+    return goal ? 1 : 2;
   }
   try {
     writeMcpNotices(await app.connectMcp(signal));
@@ -355,12 +417,31 @@ export async function runExec(
   });
   let fallbackUsed = false;
   try {
+    if (goal?.success) {
+      const stopGoalEvents = client.observeGoal(event => emit({type: 'goal', event}));
+      try {
+        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        client.startGoal(goal.data);
+        const final = await client.waitForGoal(signal);
+        const summary = redact(final?.stopReason ?? final?.lastVerdict?.summary ?? 'Goal result unavailable.');
+        if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, summary);
+        else if (!options.json) process.stdout.write(summary + '\n');
+        if (signal?.aborted) return 1;
+        if (final?.status === 'completed') return 0;
+        if (final?.status === 'blocked' || final?.status === 'budget_limited') return 4;
+        return 1;
+      } finally {
+        stopGoalEvents();
+      }
+    }
+    let strictUnmet = false;
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
         let text = '';
         let roundStart = 0;
         let roundHadTools = false;
+        let provisionalText = '';
         for await (const event of client.sendMessage(message, {
           signal,
           ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
@@ -372,13 +453,17 @@ export async function runExec(
             roundStart = text.length;
             roundHadTools = false;
           }
+          if (event.type === 'verification.updated' && event.continuing) {
+            if (!compiledSchema && text) provisionalText += text + '\n\n';
+            text = '';
+          }
           if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
           if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
             roundHadTools = true;
             sawToolActivity = true;
           }
           if (event.type === 'textDelta') {
-            if (compiledSchema && event.source === 'lesson-verification') {
+            if (compiledSchema && event.source !== undefined) {
               process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
             } else text += event.text;
           }
@@ -387,9 +472,22 @@ export async function runExec(
             process.stderr.write(
               `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
             );
-          emit(event);
+          if (event.type === 'verification.started')
+            emit({type: 'verification', phase: 'started', verdict: event.verdict});
+          else if (event.type === 'verification.updated')
+            emit({
+              type: 'verification',
+              phase: 'updated',
+              verdict: event.verdict,
+              ...(event.continuing ? {continuing: true} : {}),
+            });
+          else if (event.type === 'verification.completed') {
+            const {verdict} = event;
+            if (verdict.mode === 'strict' && verdict.passed < verdict.required) strictUnmet = true;
+            emit({type: 'verification', phase: 'completed', verdict});
+          } else emit(event);
         }
-        return text;
+        return provisionalText + text;
       };
       try {
         return await execute();
@@ -414,7 +512,7 @@ export async function runExec(
         throw error;
       }
     };
-    let finalText = await runTurn(options.prompt);
+    let finalText = await runTurn(options.prompt!);
     // Headless runs drain the same durable inbox for background shell and subagent completions.
     // Wait for existing tasks, then give their notifications to the parent through its normal next turn.
     let noticed = false;
@@ -463,9 +561,15 @@ export async function runExec(
       };
       let checked = checkOutput();
       if (!checked.ok && !signal?.aborted) {
-        finalText = await runTurn(
-          `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
-        );
+        const mode = client.verification().mode;
+        if (mode !== 'off') client.setVerificationMode('off');
+        try {
+          finalText = await runTurn(
+            `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+          );
+        } finally {
+          if (mode !== 'off') client.setVerificationMode(mode);
+        }
         checked = checkOutput();
       }
       if (!checked.ok) {
@@ -476,23 +580,10 @@ export async function runExec(
       finalText = checked.canonicalText;
     }
     const text = app.redactor.text(finalText);
-    if (options.outputLastMessage) {
-      // User-chosen path relative to the caller's cwd (as `codex exec -o`). A repository-planted
-      // symlink must not redirect this host-side write, so the final component is never followed.
-      const fd = openSync(
-        resolve(options.outputLastMessage),
-        constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
-        0o600,
-      );
-      try {
-        writeFileSync(fd, text + '\n');
-      } finally {
-        closeSync(fd);
-      }
-    }
+    if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
     if (!options.json) process.stdout.write(text + '\n');
     emit({type: 'turn.completed'});
-    return 0;
+    return strictUnmet ? 3 : 0;
   } catch (error) {
     failed(
       signal?.aborted
@@ -501,7 +592,7 @@ export async function runExec(
           ? error
           : new FutrynError('STORAGE'),
     );
-    return 1;
+    return goal && !signal?.aborted && error instanceof FutrynError && error.code === 'INVALID_INPUT' ? 64 : 1;
   } finally {
     unsubscribe();
     input?.close();

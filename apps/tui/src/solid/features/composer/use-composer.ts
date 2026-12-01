@@ -896,6 +896,28 @@ export function useComposer(options: ComposerOptions) {
       report('Effort change rejected; current effort kept.');
     }
   };
+  const toggleFastMode = async () => {
+    if (busy()) {
+      flashSlot('Wait for the active turn before toggling fast mode.');
+      return;
+    }
+    const currentStatus = status();
+    const next = !currentStatus.fastMode;
+    if (next && !currentStatus.fastModeSupported) {
+      flashSlot('Fast mode is not supported for the active model.');
+      return;
+    }
+    try {
+      await callClient(client, 'setFastMode', next);
+      if (mounted) flashSlot(next ? 'Fast mode on (⚡ ~2× speed & usage)' : 'Fast mode off');
+    } catch (error) {
+      report(
+        error instanceof FutrynError && error.code === 'UNSUPPORTED'
+          ? 'Fast mode is not supported for the active model.'
+          : 'Fast mode change rejected.',
+      );
+    }
+  };
   const activeTasks = createMemo(() => {
     tick();
     reactiveRevision();
@@ -1161,7 +1183,7 @@ export function useComposer(options: ComposerOptions) {
             })();
           } else report('Not implemented: model picker is not connected.');
         }),
-        'chat:fastMode': guarded(() => flashSlot('Not implemented: fast mode (no provider API for it)')),
+        'chat:fastMode': guarded(() => void toggleFastMode()),
         'chat:thinkingToggle': guarded(() => void toggleThinking()),
         'chat:clearInput': guarded(() => bridge(options.onRedraw, 'screen redraw bridge')),
         'chat:undo': guarded(() => undoEdit()),
