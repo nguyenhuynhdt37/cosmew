@@ -1,6 +1,6 @@
 # ADR 0152 — Backend ghi file an toàn trên Windows
 
-Ngày: 2026-12-01. Trạng thái: đã triển khai, **Needs verification** trên Windows.
+Ngày: 2026-12-01. Trạng thái: đã triển khai và xác minh xanh trên `windows-latest` CI.
 
 ## Bối cảnh
 
@@ -56,12 +56,14 @@ trong job R01. Kho riêng của người dùng dùng cùng kiểu duyệt theo d
 Unit test độc lập hệ điều hành kiểm tên, phân loại NTSTATUS và byte layout
 x64/arm64. Job `windows-verification` chạy thêm test native cho ghi, thay thế, xoá,
 liệt kê, junction/symlink, hardlink, thư mục bị đổi sau snapshot, lock giữa hai
-tiến trình và round trip R07. **Needs verification** cho đến khi job Windows xanh.
+tiến trình và round trip R07. Đã xác minh xanh trên GitHub Actions `windows-latest`
+(run `46655435349`, job `142670474472`, commit `06bf33ec`, ngày 2026-12-01: 219 pass, 5 POSIX-PTY skip,
+0 fail; toàn bộ 7/7 test native Windows trong `windows-secure-files.test.ts` pass).
 [Test](../../tests/contracts/windows-secure-files.test.ts) · [Workflow](../../.github/workflows/quality.yml)
 
 Đối chiếu API ngày 2026-12-01. Tài liệu Microsoft Learn `FILE_RENAME_INFO` có
-bản cập nhật 2026-05-15. Dùng Bun v1.4.4 (revision `38afee6c8`). Tài liệu xác
-nhận giao diện và ABI. Kết quả chạy native Windows vẫn chờ CI.
+bản cập nhật 2026-05-15. Dùng Bun v1.4.4 (revision `38afee6c8`). Giao diện, ABI và
+thực thi native đã được xác minh trên `windows-latest`.
 [NtCreateFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile) ·
 [NtSetInformationFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntsetinformationfile) ·
 [FILE_RENAME_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info) ·

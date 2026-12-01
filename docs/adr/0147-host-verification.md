@@ -118,8 +118,8 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 | Nền tảng | Kiểm tra quyền sở hữu socket | Terminal và trạng thái nghiệm thu |
 | --- | --- | --- |
 | macOS | `/usr/sbin/lsof` hoặc `/usr/bin/lsof` đối chiếu nhóm tiến trình, listener và peer đã kết nối | **Đã xác minh live trên host macOS arm64:** HTTP loopback (GET/POST/HEAD, run marker, stale sau khi sửa, từ chối listener lạ) và native PTY (phím, resize, cursor, timeout, huỷ) đều xanh. |
-| Linux | Đọc `/proc/<pid>/stat`, symlink `fd` và cả hai bảng `/proc/net/tcp`, `tcp6`. Trước khi kết nối và ngay trước byte đánh thức, phải thấy đúng một hàng `LISTEN` khớp endpoint, kể cả bind wildcard, với cùng inode, PID giữ socket và start tick của PID đó lẫn PID gốc. Nếu task vẫn thuộc phiên, quyền còn hiệu lực và đúng tuple IP/cổng server–client xuất hiện ở trạng thái `03` (`SYN_RECV`), có thể gửi 1 byte method để đánh thức `TCP_DEFER_ACCEPT`, rồi xác thực đúng peer `ESTABLISHED` trước khi gửi phần còn lại. Nếu bước kiểm `LISTEN` thiếu bằng chứng, thấy thay đổi hoặc nhiều hàng khớp, probe đóng kết nối chưa gửi byte nào. `lsof` chỉ có thể dự phòng cho kiểm tra peer. | **Kết quả live trước khi bổ sung kiểm tra hai lần:** 139 pass, 0 fail (2 skip chỉ dành cho Windows) trên `oven/bun:1.4.4` (aarch64, không cài `lsof`), gồm HTTP loopback qua `/proc` và native Linux PTY thật. |
-| Windows | Trên x64/arm64, đọc bảng TCP theo PID bằng `GetExtendedTcpTable` và cây tiến trình bằng Toolhelp. DLL được nạp từ đường dẫn tuyệt đối trong `System32`. Chỉ lấy FILETIME tạo tiến trình cho PID gốc và ứng viên hậu duệ, rồi kiểm lại danh tính cùng quan hệ cha–con sau khi đọc bảng TCP. Nếu DLL không nạp được, dùng đường PowerShell/NetTCPConnection với netstat dự phòng và môi trường hệ thống giới hạn. | Fixture kiểm byte layout TCP/Toolhelp và quan hệ PID. Job `windows-verification` chạy thêm smoke test với Bun server thật trên `windows-latest`. Kết quả native của bản sửa sau `4999d822` còn **Needs verification**. |
+| Linux | Đọc `/proc/<pid>/stat`, symlink `fd` và cả hai bảng `/proc/net/tcp`, `tcp6`. Trước khi kết nối và ngay trước byte đánh thức, phải thấy đúng một hàng `LISTEN` khớp endpoint, kể cả bind wildcard, với cùng inode, PID giữ socket và start tick của PID đó lẫn PID gốc. Nếu task vẫn thuộc phiên, quyền còn hiệu lực và đúng tuple IP/cổng server–client xuất hiện ở trạng thái `03` (`SYN_RECV`), có thể gửi 1 byte method để đánh thức `TCP_DEFER_ACCEPT`, rồi xác thực đúng peer `ESTABLISHED` trước khi gửi phần còn lại. Nếu bước kiểm `LISTEN` thiếu bằng chứng, thấy thay đổi hoặc nhiều hàng khớp, probe đóng kết nối chưa gửi byte nào. `lsof` chỉ có thể dự phòng cho kiểm tra peer. | **Đã xác minh live (2026-12-01):** 212 pass, 0 fail (11 skip chỉ dành cho Windows) trên `oven/bun:1.4.4` (aarch64, cài `git`, không cài `lsof`), gồm HTTP loopback `/proc` với kiểm tra hai lần trước byte đánh thức, CRUD, workspace fingerprint và native Linux PTY thật. |
+| Windows | Trên x64/arm64, đọc bảng TCP theo PID bằng `GetExtendedTcpTable` và cây tiến trình bằng Toolhelp. DLL được nạp từ đường dẫn tuyệt đối trong `System32`. Chỉ lấy FILETIME tạo tiến trình cho PID gốc và ứng viên hậu duệ, rồi kiểm lại danh tính cùng quan hệ cha–con sau khi đọc bảng TCP. Nếu DLL không nạp được, dùng đường PowerShell/NetTCPConnection với netstat dự phòng và môi trường hệ thống giới hạn. | **Đã xác minh live trên GitHub Actions `windows-latest` (2026-12-01, run `46655435349` / job `142670474472` tại `06bf33ec`):** 219 pass, 5 POSIX-PTY skip, 0 fail trong 78.53s (gồm native HTTP loopback LISTEN/ESTABLISHED/CRUD/foreign rejection, native NTFS `SecureFiles` + locks + R07, và workspace fingerprint + junction). Native Windows PTY vẫn báo `UNSUPPORTED` theo khả năng runtime hiện tại. |
 
 Tham chiếu API Windows cho lỗi ghi nhận tại `4999d822` ngày 2026-12-01.
 [GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) ·
@@ -180,7 +180,7 @@ UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm �
   Workspace fingerprint tìm Git trong hai thư mục Program Files hoặc PATH của host, loại đường dẫn
   thuộc workspace cả trước và sau khi phân giải. Lần lấy fingerprint đầu tiên chuẩn hoá thư mục gốc
   Windows để xử lý alias DOS 8.3 và junction trỏ tới gốc. Kiểm tra thư mục con vẫn từ chối symlink.
-  Tính tương thích live Windows còn **Needs verification**.
+  Đã xác minh live trên `windows-latest` CI (run `46655435349`, commit `06bf33ec`).
 
 ## Benchmark đối chứng R01
 
@@ -237,8 +237,8 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
 - Ghi qua shell được quan sát tại các mốc lấy mẫu. Tệp bị Git bỏ qua, nội dung chưa commit bên trong
   submodule, phụ thuộc ngoài workspace và thay đổi hoàn tác giữa các mốc có thể bị bỏ sót. Cờ Git như
   `assume-unchanged` có thể ẩn ghi vào tệp ngoài tập oracle. Đường dẫn ngoài oracle ở workspace không có
-  Git nằm ngoài phạm vi `partial`. Linux và Windows cho đường
-  fingerprint mới vẫn **Needs verification**.
+  Git nằm ngoài phạm vi `partial`. Đường fingerprint mới đã xác minh live trên macOS arm64,
+  Linux (`oven/bun:1.4.4` không `lsof`) và `windows-latest` CI (run `46655435349`).
 
 - Hai lần đọc procfs phát hiện listener bị thay hoặc có nhiều listener xuất hiện trong bảng lúc kiểm.
   Nếu lần đọc sau đã thấy đúng tuple `ESTABLISHED`, probe tiếp tục kiểm quyền sở hữu peer mà không gửi
