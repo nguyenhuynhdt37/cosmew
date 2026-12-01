@@ -6,6 +6,7 @@ import {
   CONTRACT_VERSION,
   FutrynError,
   isCodingModel,
+  verificationModeSchema,
   type Account,
   type AnimationConfig,
   type ModelInfo,
@@ -26,7 +27,11 @@ import {execCli, redactJsonValue} from './exec';
 import {mcpCli, MCP_HELP} from './mcp-cli';
 import {pluginCli, PLUGIN_HELP} from './plugin-cli';
 import {runBackendHost} from './backend-host';
-import {runTuiWithBackendProcess as runRemoteTui} from './interactive-entry';
+import {
+  applyLaunchVerification,
+  runTuiWithBackendProcess as runRemoteTui,
+  type BackendTuiOptions,
+} from './interactive-entry';
 import {reportCliFailure} from './startup-error';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
@@ -66,13 +71,13 @@ ${PLUGIN_HELP.trimEnd()}
   themes remove <custom-theme-id> | reset [--project]
   cosmew resume <id> | cosmew --resume <id>
   cosmew [tui] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
-    [--allowedTools <rules>] [--disallowedTools <rules>]
+    [--allowedTools <rules>] [--disallowedTools <rules>] [--verify off|light|strict|adaptive]
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
   cosmew exec <prompt|-> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
-    [--output-last-message|-o <file>] [--account <id>] [--model <id>]
+    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify off|light|strict|adaptive]
 
 Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, --model <id>, --project.
 API keys are entered hidden, from secret-manager stdin, or referenced by environment
@@ -103,6 +108,7 @@ const stringOptions = [
   'method',
   'env',
   'model',
+  'verify',
   'timeout-ms',
   'capability',
   'max-output-tokens',
@@ -217,12 +223,7 @@ async function connectUserMcp(app: Application, signal?: AbortSignal, required =
 async function runTuiWithBackgroundMcp(
   app: Application,
   signal: AbortSignal,
-  options: {
-    initialCommand?: string;
-    account?: string;
-    model?: string;
-    continueLatest?: boolean;
-  } = {},
+  options: Omit<BackendTuiOptions, 'permissionArgs'> = {},
 ): Promise<void> {
   const mcpAbort = new AbortController();
   const abortMcp = () => mcpAbort.abort();
@@ -261,6 +262,8 @@ async function runTuiWithBackgroundMcp(
     if (latest) initialCommand = `/resume ${latest.id}`;
   }
   try {
+    if (options.verify !== undefined)
+      initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({client, initialCommand});
   } finally {
@@ -280,12 +283,7 @@ function permissionCliArgs(options: Options): string[] {
  */
 async function runTuiWithBackendProcess(
   options: Options,
-  tuiOptions: {
-    initialCommand?: string;
-    account?: string;
-    model?: string;
-    continueLatest?: boolean;
-  } = {},
+  tuiOptions: Omit<BackendTuiOptions, 'permissionArgs'> = {},
 ): Promise<void> {
   return runRemoteTui({...tuiOptions, permissionArgs: permissionCliArgs(options)});
 }
@@ -926,8 +924,11 @@ async function main() {
         resume: {type: 'string'},
       },
     });
-  } catch {
-    throw new FutrynError('INVALID_INPUT');
+  } catch (error) {
+    const invalid = new FutrynError('INVALID_INPUT');
+    if (error instanceof Error && /^Option '--verify(?: <value>)?' /.test(error.message))
+      return reportCliFailure(invalid, 64);
+    throw invalid;
   }
   const options = parsed.values as Options;
   const [group, action, argument] =
@@ -946,6 +947,8 @@ async function main() {
     );
     return;
   }
+  const verify = verificationModeSchema.optional().safeParse(str(options, 'verify'));
+  if (!verify.success) return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
   const launchPermissions = resolvePermissionFlags(options);
   if (launchPermissions.mode === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
   const useBackendProcess =
@@ -958,6 +961,8 @@ async function main() {
     !(group === 'login' && (str(options, 'provider') || (action && /^https?:\/\//i.test(action.trim()))));
   const isBareTui = !group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY));
   const isExplicitTui = group === 'tui' || options.tui === true;
+  if (verify.data !== undefined && !(isTuiCommandGroup || isBareTui || isExplicitTui))
+    return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
   if (useBackendProcess && (isTuiCommandGroup || isBareTui || isExplicitTui)) {
     const initialCommand = isExplicitTui
       ? action
@@ -970,6 +975,7 @@ async function main() {
       initialCommand,
       account: str(options, 'account'),
       model: str(options, 'model'),
+      verify: verify.data,
       continueLatest: options.continue === true && !str(options, 'resume'),
     });
     return;
@@ -1101,6 +1107,7 @@ async function main() {
         initialCommand: group ? `/${group}${action ? ' ' + action : ''}` : undefined,
         account: str(options, 'account'),
         model: str(options, 'model'),
+        verify: verify.data,
         continueLatest: options.continue === true && !str(options, 'resume'),
       });
     } else if (group === 'exit') {
@@ -1317,6 +1324,7 @@ async function main() {
         initialCommand: action ? `/${action}` : undefined,
         account: str(options, 'account'),
         model: str(options, 'model'),
+        verify: verify.data,
         continueLatest: options.continue === true && !str(options, 'resume'),
       });
     } else if (!group || group === 'chat' || group === 'run') {

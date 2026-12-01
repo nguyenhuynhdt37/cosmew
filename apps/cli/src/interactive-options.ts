@@ -1,4 +1,5 @@
 import {parseArgs} from 'node:util';
+import {verificationModeSchema} from '@cosmew/contracts';
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 import type {BackendTuiOptions} from './interactive-entry';
 
@@ -22,6 +23,7 @@ export function interactiveLaunch(
         ...PERMISSION_CLI_OPTIONS,
         account: {type: 'string'},
         model: {type: 'string'},
+        verify: {type: 'string'},
         resume: {type: 'string'},
         continue: {type: 'boolean', short: 'c'},
         tui: {type: 'boolean'},
@@ -33,6 +35,8 @@ export function interactiveLaunch(
   }
   const values = parsed.values;
   if (env.COSMEW_BACKEND_PROCESS === '0' && values['backend-process'] !== true) return;
+  const verify = verificationModeSchema.optional().safeParse(values.verify);
+  if (!verify.success) return;
   const [group, action] =
     values.resume && (!parsed.positionals.length || parsed.positionals[0] === 'tui')
       ? ['resume', values.resume]
@@ -49,6 +53,7 @@ export function interactiveLaunch(
       permissionArgs: permissionFlagsToCliArgs(permissions),
       account: values.account,
       model: values.model,
+      ...(verify.data === undefined ? {} : {verify: verify.data}),
       continueLatest: values.continue === true && !values.resume,
       initialCommand: explicitTui
         ? action

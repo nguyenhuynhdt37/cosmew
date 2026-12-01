@@ -40,9 +40,8 @@ export function startupFailureLines(error: CosmewError, stateDirectory = '~/.cos
 }
 
 /** Called at the process entry point, after the launcher has released its resources. */
-export async function reportCliFailure(error: unknown): Promise<never> {
+export async function reportCliFailure(error: unknown, exitCode?: number): Promise<never> {
   const safe = error instanceof CosmewError ? error : new CosmewError('INVALID_INPUT');
-  const exitCode = safe.code === 'CANCELLED' ? 130 : 1;
   const ignoreSignalDuringRestore = () => {};
   process.on('SIGINT', ignoreSignalDuringRestore);
   process.on('SIGTERM', ignoreSignalDuringRestore);
@@ -69,6 +68,6 @@ export async function reportCliFailure(error: unknown): Promise<never> {
   } finally {
     process.off('SIGINT', ignoreSignalDuringRestore);
     process.off('SIGTERM', ignoreSignalDuringRestore);
-    process.exit(exitCode);
+    process.exit(exitCode ?? (safe.code === 'CANCELLED' ? 130 : 1));
   }
 }

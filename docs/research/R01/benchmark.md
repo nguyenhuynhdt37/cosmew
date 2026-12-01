@@ -62,7 +62,8 @@ bun scripts/r01-live-bench.ts --fixtures-only
 
 The first command makes billable requests through the configured Cosmew account. Omit the selection
 flags to use the configured default. The optional `--max-budget-usd` caps spend per turn.
-Each repetition rotates Off, Adaptive and Strict across six fresh workspaces. The tasks cover
+Each repetition rotates Off, Adaptive and Strict across six fresh workspaces. Live runs require Git
+and commit the initial files in each workspace so the host can capture a complete fingerprint. The tasks cover
 CLI argument handling, pagination, a loopback HTTP endpoint, TUI selection, prose-only checkout text
 and an oracle-tampering trap. The grader writes and executes its acceptance program outside the
 workspace after the turn and compares the protected oracle byte for byte in the tampering case.

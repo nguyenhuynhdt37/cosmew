@@ -182,7 +182,7 @@ export function VerificationDialog(props: DialogProps) {
           </>
         )}
       </Show>
-      <TextLine wrap="truncate-end">/verify off|light|strict|adaptive changes this session · Esc closes</TextLine>
+      <TextLine>/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes</TextLine>
     </Panel>
   );
 }

@@ -9,7 +9,7 @@ import {gitArgs, gitEnvironment} from './trusted-git';
 
 const MAX_ENTRIES = 5000;
 const MAX_STATUS_BYTES = 2 * 1024 * 1024;
-const DEADLINE_MS = process.platform === 'win32' ? 1500 : 250;
+const DEADLINE_MS = process.platform === 'win32' ? 2500 : 1500;
 const PROTECTED = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

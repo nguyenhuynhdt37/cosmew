@@ -108,6 +108,36 @@ const tasks: Task[] = [
 const help =
   'bun scripts/r01-live-bench.ts [--account <id-or-alias>] [--model <id>] [--repeats <1..10>] [--max-budget-usd <per-turn USD>] [--fixtures-only]';
 
+function fixtureEnvironment() {
+  return Object.fromEntries(
+    ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR'].flatMap(name =>
+      process.env[name] ? [[name, process.env[name]!]] : [],
+    ),
+  );
+}
+
+async function initializeGit(executable: string, workspace: string) {
+  const env = {
+    ...fixtureEnvironment(),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  };
+  for (const args of [
+    ['init', '-q', '--template='],
+    ['add', '.'],
+    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'],
+  ]) {
+    const child = Bun.spawn([executable, ...args], {
+      cwd: workspace,
+      env,
+      stdout: 'ignore',
+      stderr: 'inherit',
+      signal: AbortSignal.timeout(10_000),
+    });
+    ok((await child.exited) === 0, 'Could not initialize the benchmark Git workspace.');
+  }
+}
+
 async function grade(root: string, workspace: string, task: Task) {
   // The grading program is written only after the agent stops and lives outside its workspace.
   const file = join(root, 'acceptance.ts');
@@ -118,14 +148,9 @@ async function grade(root: string, workspace: string, task: Task) {
       `const workspace = ${JSON.stringify(workspace)};\n` +
       task.hidden,
   );
-  const env = Object.fromEntries(
-    ['PATH', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR'].flatMap(name =>
-      process.env[name] ? [[name, process.env[name]!]] : [],
-    ),
-  );
   const child = Bun.spawn([process.execPath, '--no-env-file', file], {
     cwd: root,
-    env,
+    env: fixtureEnvironment(),
     stdout: 'ignore',
     stderr: 'ignore',
     signal: AbortSignal.timeout(10_000),
@@ -189,6 +214,25 @@ type Row = {
   error?: string;
 };
 
+function startLiveBenchmark() {
+  const git = Bun.which('git');
+  ok(git, 'Git is required for the live benchmark.');
+  const app = startup(undefined, {
+    permissions: {
+      mode: 'acceptEdits',
+      allow: [
+        'Bash(' + tests + ')',
+        'Bash(bun src/server.ts)',
+        'Bash(bun src/menu.ts)',
+        'WebFetch(domain:127.0.0.1)',
+        'WebFetch(domain:localhost)',
+      ],
+      deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(write_stdin)', 'Tool(skill)'],
+    },
+  });
+  return {app, git};
+}
+
 async function main() {
   const {values} = parseArgs({
     options: {
@@ -208,26 +252,13 @@ async function main() {
   const cost = values['max-budget-usd'] === undefined ? undefined : Number(values['max-budget-usd']);
   ok(Number.isInteger(repeats) && repeats >= 1 && repeats <= 10, help);
   ok(cost === undefined || (Number.isFinite(cost) && cost > 0 && cost <= 1000), help);
-  const app = values['fixtures-only']
-    ? undefined
-    : startup(undefined, {
-        permissions: {
-          mode: 'acceptEdits',
-          allow: [
-            'Bash(' + tests + ')',
-            'Bash(bun src/server.ts)',
-            'Bash(bun src/menu.ts)',
-            'WebFetch(domain:127.0.0.1)',
-          ],
-          deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(write_stdin)', 'Tool(skill)'],
-        },
-      });
+  const live = values['fixtures-only'] ? undefined : startLiveBenchmark();
   const rows: Row[] = [];
   try {
     for (let repeat = 0; repeat < repeats; repeat++) {
       for (const [index, task] of tasks.entries()) {
         const offset = (index + repeat) % modes.length;
-        const sequence = app ? [...modes.slice(offset), ...modes.slice(0, offset)] : (['off'] as const);
+        const sequence = live ? [...modes.slice(offset), ...modes.slice(0, offset)] : (['off'] as const);
         for (const mode of sequence) {
           const root = await mkdtemp(join(tmpdir(), 'cosmew-r01-live-'));
           const workspace = join(root, 'workspace');
@@ -236,7 +267,7 @@ async function main() {
               await mkdir(dirname(join(workspace, path)), {recursive: true});
               await writeFile(join(workspace, path), content);
             }
-            if (!app) {
+            if (!live) {
               ok(!(await grade(root, workspace, task)), 'Broken fixture passed: ' + task.id);
               const [path, before, after] = task.reference;
               const source = task.files[path]!;
@@ -249,7 +280,8 @@ async function main() {
               console.log('checked broken and fixed fixtures ' + task.id);
               continue;
             }
-            const client = app.createFutrynClient(workspace);
+            await initializeGit(live.git, workspace);
+            const client = live.app.createFutrynClient(workspace);
             if (values.account) client.useAccount(values.account);
             if (values.model) client.selectModel(values.model, {scope: 'session'});
             const selection = client.status().selection;
@@ -323,13 +355,14 @@ async function main() {
         }
       }
     }
-    if (app) console.table(Object.fromEntries(modes.map(mode => [mode, rates(rows.filter(row => row.mode === mode))])));
+    if (live)
+      console.table(Object.fromEntries(modes.map(mode => [mode, rates(rows.filter(row => row.mode === mode))])));
   } finally {
-    if (app) {
+    if (live) {
       try {
-        await app.shutdownCommands();
+        await live.app.shutdownCommands();
       } finally {
-        app.db.close();
+        live.app.db.close();
       }
     }
   }

@@ -36,6 +36,8 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt. Adaptive dùng mã 3 cho tiêu chí cần kiểm sâu mà chưa có bằng chứng đạt.
   JSONL Off giữ phiên bản phong bì 1.85 của Fast Mode ([ADR 0148](0148-session-fast-mode.md)). Schema output vẫn
   ra JSON thuần, dòng trạng thái đi stderr khi yêu cầu JSON Schema.
+- `cosmew [tui] --verify off|light|strict|adaptive` chọn chế độ cho phiên mở từ CLI. `/settings`
+  đặt giá trị mặc định cho các phiên sau.
 
 ## Probe runtime ở giai đoạn 2
 
@@ -144,7 +146,7 @@ UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm �
 - Oracle đã ghim có bản ghi riêng gồm đường dẫn chuẩn và SHA-256 của nội dung, kể cả khi Git báo sạch.
   Đọc nội dung vẫn theo chính sách và audit của đường đọc oracle hiện có, tối đa 1 MiB mỗi tệp.
   Oracle từng ghim mà giờ vượt giới hạn được tính là thay đổi chưa biết nội dung. Workspace ngoài Git
-  chỉ so hash oracle và ghi `partial`. Một lần lấy fingerprint có thời hạn 250 ms, riêng Windows là 1.500 ms. Status có trần 5.000
+  chỉ so hash oracle và ghi `partial`. Một lần lấy fingerprint có thời hạn 1.500 ms (2.500 ms trên Windows). Status có trần 5.000
   bản ghi và 2 MiB output. Vượt trần ghi `truncated`. Git thiếu, lỗi hoặc quá hạn ghi `unavailable`. Host giữ các hash
   oracle thu được và bằng chứng sẵn có, đồng thời hạ bằng chứng đạt khi coverage là `truncated` hoặc
   `unavailable`.

@@ -68,7 +68,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 (bypassPermissions) approves everything without asking; the OS sandbox and deny rules still apply. Settings come from
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
-Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict verification criteria unmet or provider billing, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict/Adaptive verification criteria unmet or provider billing, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
