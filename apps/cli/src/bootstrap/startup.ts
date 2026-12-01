@@ -1,3 +1,4 @@
+import {createVerificationReviewer} from './verification-reviewer';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
 import {FileAppearanceStore} from './user-settings';
@@ -606,6 +607,17 @@ export function startup(
         lessons: wiring.lessons,
         verification: wiring.verification,
         redactVerification: text => redactor.text(text),
+        ...(wiring.verification
+          ? {
+              verificationReviewer: createVerificationReviewer(selection.modelId, (request, signal) =>
+                new ProviderAdapter(
+                  transport(account),
+                  selection.modelId,
+                  cachedModel(account, selection.modelId) ?? info,
+                ).streamOnce(request, signal),
+              ),
+            }
+          : {}),
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),

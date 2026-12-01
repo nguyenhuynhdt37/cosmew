@@ -698,6 +698,7 @@ export class ProviderAdapter implements ModelPort {
     signal?: AbortSignal,
     disablePromptCacheRetention = false,
     onPromptCacheRetentionSent?: () => void,
+    requestMaxRetries?: number,
   ) {
     let request: ModelRequest;
     try {
@@ -779,7 +780,7 @@ export class ProviderAdapter implements ModelPort {
           body = JSON.stringify(payload);
         }
       }
-      return this.requestWithRetries(url, {...init, headers, body}, idle.touch).then(response => {
+      return this.requestWithRetries(url, {...init, headers, body}, idle.touch, requestMaxRetries).then(response => {
         responseHeaders.value = response.headers;
         return response;
       });
@@ -819,12 +820,15 @@ export class ProviderAdapter implements ModelPort {
         delete bodyObj.model;
         bodyObj.anthropic_version = 'vertex-2023-10-16';
         const endpoint = `${p.baseURL.replace(/\/$/, '')}/models/${encodeURIComponent(modelName)}:${isStream ? 'streamRawPredict' : 'rawPredict'}`;
-        return this.requestWithRetries(endpoint, {...init, headers, body: JSON.stringify(bodyObj)}, idle.touch).then(
-          response => {
-            responseHeaders.value = response.headers;
-            return response;
-          },
-        );
+        return this.requestWithRetries(
+          endpoint,
+          {...init, headers, body: JSON.stringify(bodyObj)},
+          idle.touch,
+          requestMaxRetries,
+        ).then(response => {
+          responseHeaders.value = response.headers;
+          return response;
+        });
       }) as typeof fetch;
       model = createAnthropic({baseURL: p.baseURL, apiKey: 'cosmew-vertex-anthropic', fetch: vertexAnthropicFetch})(
         this.modelId,
@@ -844,7 +848,7 @@ export class ProviderAdapter implements ModelPort {
           headers.delete('authorization');
           headers.delete('x-goog-api-key');
         }
-        return this.requestWithRetries(url, {...init, headers}, idle.touch).then(response => {
+        return this.requestWithRetries(url, {...init, headers}, idle.touch, requestMaxRetries).then(response => {
           responseHeaders.value = response.headers;
           return response;
         });
@@ -864,7 +868,7 @@ export class ProviderAdapter implements ModelPort {
           bedrockOutputCap !== undefined && reasoningConfig && 'budgetTokens' in reasoningConfig
             ? capBedrockThinking(init?.body, bedrockOutputCap)
             : init?.body;
-        return this.requestWithRetries(url, {...init, headers, body}, idle.touch).then(response => {
+        return this.requestWithRetries(url, {...init, headers, body}, idle.touch, requestMaxRetries).then(response => {
           responseHeaders.value = response.headers;
           return response;
         });
@@ -1093,7 +1097,12 @@ export class ProviderAdapter implements ModelPort {
    * that fails before its response streams is resent with backoff; a failed stream is the agent
    * loop's to re-sample.
    */
-  private async requestWithRetries(url: string | URL | Request, init: RequestInit, activity: () => void) {
+  private async requestWithRetries(
+    url: string | URL | Request,
+    init: RequestInit,
+    activity: () => void,
+    maxRetries = this.transport.provider.requestMaxRetries ?? GENERATION_LIMITS.requestMaxRetries,
+  ) {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.transport.request(url, init, Infinity, activity);
@@ -1102,13 +1111,18 @@ export class ProviderAdapter implements ModelPort {
           error instanceof FutrynError &&
           error.code === 'TRANSPORT' &&
           error.retryable &&
-          attempt < (this.transport.provider.requestMaxRetries ?? GENERATION_LIMITS.requestMaxRetries) &&
+          attempt < maxRetries &&
           !init.signal?.aborted;
         if (!retry) throw error;
         activity();
         await wait(error.retryAfterMs ?? codexBackoffMs(attempt + 1), init.signal ?? undefined);
       }
     }
+  }
+
+  /** Single bounded review sample, without provider compatibility replays. */
+  streamOnce(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
+    return this.doStream(request, signal, false, true, undefined, 0);
   }
 
   async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
@@ -1175,8 +1189,15 @@ export class ProviderAdapter implements ModelPort {
     skipStarted = false,
     disablePromptCacheRetention = false,
     onPromptCacheRetentionSent?: () => void,
+    requestMaxRetries?: number,
   ): AsyncIterable<ModelEvent> {
-    const options = await this.options(request, signal, disablePromptCacheRetention, onPromptCacheRetentionSent);
+    const options = await this.options(
+      request,
+      signal,
+      disablePromptCacheRetention,
+      onPromptCacheRetentionSent,
+      requestMaxRetries,
+    );
     let complete = false;
     const calls = new Set<string>();
     const pending = new Set<string>();

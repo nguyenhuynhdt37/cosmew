@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import type {TurnBudget, usageSchema} from './telemetry';
 
 export const verificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptive']);
 export type VerificationMode = z.infer<typeof verificationModeSchema>;
@@ -18,10 +19,10 @@ export const verificationSettingsSchema = z.strictObject({
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
 export const VERIFICATION_MODE_DESCRIPTIONS: Record<VerificationMode, string> = {
-  off: 'Finish as usual.',
-  light: 'Check available evidence and identify anything still uncertain.',
-  strict: 'Require fresh evidence for each user requirement before marking the work verified.',
-  adaptive: 'Check available evidence and identify gaps, like Light in this release.',
+  off: 'Finish without an extra verification step.',
+  light: 'Use the evidence already gathered and follow up on clear failures.',
+  strict: 'Look for up-to-date evidence for every requirement before calling it verified.',
+  adaptive: 'Check routine work lightly and look for stronger evidence when the risk is higher.',
 };
 
 export const verificationOraclePathSchema = z
@@ -47,7 +48,8 @@ const oracle = z.object({
   path: z.string(),
   canonicalPath: z.string().optional(),
   digest: z.string().optional(),
-  status: z.enum(['pinned', 'modified', 'unavailable']),
+  editSeq: count.optional(),
+  status: z.enum(['pinned', 'modified', 'unavailable', 'authorized_edit']),
 });
 export type VerificationOracle = z.infer<typeof oracle>;
 const criterionStatus = z.enum(['pass', 'fail', 'unknown', 'blocked']);
@@ -205,6 +207,27 @@ export function isVerificationProbeTool(name: string): boolean {
   return (VERIFICATION_PROBE_TOOLS as readonly string[]).includes(name);
 }
 
+const riskLevel = z.enum(['low', 'medium', 'high']);
+const probePriority = z.enum(['ledger', 'diagnostics', 'command', 'http', 'terminal', 'browser', 'reviewer']);
+export type VerificationRisk = z.infer<typeof riskLevel>;
+export type VerificationProbePriority = z.infer<typeof probePriority>;
+export const VERIFICATION_PROBE_LABELS: Record<VerificationProbePriority, string> = {
+  ledger: 'Existing evidence',
+  diagnostics: 'Language server diagnostics',
+  command: 'Commands and tests',
+  http: 'HTTP check',
+  terminal: 'Terminal check',
+  browser: 'Browser check',
+  reviewer: 'Independent review',
+};
+
+export const verificationFindingSchema = z.strictObject({
+  status: criterionStatus.exclude(['blocked']),
+  summary: z.string().trim().min(1).max(600),
+  evidenceIds: z.array(z.string().max(120)).max(12),
+});
+export type VerificationFinding = z.infer<typeof verificationFindingSchema>;
+
 const criterion = z.object({
   id: z.string(),
   sourceId: z.string(),
@@ -213,8 +236,16 @@ const criterion = z.object({
   text: z.string(),
   binding: z.boolean(),
   commands: z.array(z.string()).optional(),
+  commandGroups: z.array(z.array(z.string())).optional(),
   runtime: runtimeCriterion.optional(),
   writePath: z.string().optional(),
+  writePaths: z.array(z.string()).optional(),
+  unresolvedProse: z.literal(true).optional(),
+  risk: riskLevel.optional(),
+  riskReasons: z.array(z.string()).optional(),
+  probePriority: z.array(probePriority).optional(),
+  requiresFreshEvidence: z.boolean().optional(),
+  flaky: z.literal(true).optional(),
   oracles: z.array(oracle),
   status: criterionStatus,
   reason: z.string(),
@@ -227,6 +258,7 @@ const evidence = z.object({
   kind: z.enum(['check', 'write', 'diagnostic']),
   generation: count,
   stale: z.boolean(),
+  flaky: z.literal(true).optional(),
   status: criterionStatus,
   reason: z.string(),
   command: z.string().optional(),
@@ -240,6 +272,15 @@ export type VerificationEvidence = z.infer<typeof evidence>;
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
   mode: enabledModeSchema,
+  risk: riskLevel.optional(),
+  riskReasons: z.array(z.string()).optional(),
+  probePriority: z.array(probePriority).optional(),
+  reviewer: verificationFindingSchema
+    .extend({
+      disagreement: z.literal(true).optional(),
+      note: z.string().optional(),
+    })
+    .optional(),
   status: criterionStatus,
   stopReason: z.enum([
     'in_progress',
@@ -270,6 +311,21 @@ export const verificationVerdictSchema = z.object({
   }),
 });
 export type VerificationVerdict = z.infer<typeof verificationVerdictSchema>;
+export interface VerificationReviewRequest {
+  /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
+  observationPacket: string;
+  budget: TurnBudget & {maxSteps: 1; maxToolCalls: 0; maxTokens: number; maxDurationMs: number};
+  maxOutputTokens?: number;
+}
+
+export interface VerificationReviewerPort {
+  /** One provider request, with no tools, no conversation state and no retry. */
+  review(
+    request: VerificationReviewRequest,
+    signal: AbortSignal,
+  ): Promise<{finding?: VerificationFinding; usage: z.infer<typeof usageSchema>; started?: false}>;
+}
+
 export interface VerificationSnapshot {
   mode: VerificationMode;
   settingsMode: VerificationMode;

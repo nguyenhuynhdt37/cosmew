@@ -367,7 +367,7 @@ export async function runExec(
   });
   let fallbackUsed = false;
   try {
-    let strictUnmet = false;
+    let verificationUnmet = false;
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
@@ -416,7 +416,14 @@ export async function runExec(
             });
           else if (event.type === 'verification.completed') {
             const {verdict} = event;
-            if (verdict.mode === 'strict' && verdict.passed < verdict.required) strictUnmet = true;
+            if (
+              (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
+              (verdict.mode === 'adaptive' &&
+                verdict.criteria.some(
+                  criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
+                ))
+            )
+              verificationUnmet = true;
             emit({type: 'verification', phase: 'completed', verdict});
           } else emit(event);
         }
@@ -529,7 +536,7 @@ export async function runExec(
     }
     if (!options.json) process.stdout.write(text + '\n');
     emit({type: 'turn.completed'});
-    return strictUnmet ? 3 : 0;
+    return verificationUnmet ? 3 : 0;
   } catch (error) {
     failed(
       signal?.aborted

@@ -7,11 +7,12 @@ function totals(text: string): Counts | undefined {
   for (const match of text.matchAll(
     /\b(\d+)\s+(passed|failed|skipped|ignored|pending|todo|xfailed|xpassed|deselected|filtered out|errors?)\b/gi,
   )) {
-    const [, number, label] = match;
+    const [, number, rawLabel] = match;
+    const label = rawLabel!.toLowerCase();
     const kind =
       label === 'passed'
         ? 'passed'
-        : label === 'failed' || /^errors?$/i.test(label!) || label === 'xpassed'
+        : label === 'failed' || /^errors?$/.test(label) || label === 'xpassed'
           ? 'failed'
           : 'skipped';
     counts[kind] += Number(number);
@@ -54,7 +55,7 @@ const RUNNERS = [
   {
     name: 'pytest',
     summary:
-      /^(?:=+\s*)?\d+ (?:passed|failed|skipped|xfailed|xpassed|deselected|filtered out|errors?)\b[^\n]* in \d+(?:\.\d+)?s(?:\s*=+)?$/gm,
+      /^(?:=+\s*)?\d+ (?:passed|failed|skipped|xfailed|xpassed|deselected|filtered out|errors?)\b[^\n]* in \d+(?:\.\d+)?s(?:\s*=+)?$/gim,
     empty: /^(?:=+\s*)?(?:no tests ran|collected 0 items)\b/im,
     read: totals,
   },

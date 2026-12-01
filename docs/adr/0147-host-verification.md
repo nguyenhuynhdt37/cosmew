@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày: 2026-12-01. Trạng thái: áp dụng cho R01 giai đoạn 1 và 2. Giới thiệu trong contract 1.86, bổ sung probe runtime trong 1.87, giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime và 1.88 thêm Adaptive. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -9,7 +9,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 
 - Host khởi tạo bộ điều khiển theo lượt khi chế độ là Light, Strict hoặc Adaptive. Off là mặc định và đi theo
   đường thực thi cũ. `/config` lưu cấu hình người dùng. `/verify <mode>` đổi chế độ phiên. `cosmew exec --verify
-  <mode>` ưu tiên hơn cấu hình người dùng. Adaptive dùng chính sách Light trong giai đoạn này.
+  <mode>` ưu tiên hơn cấu hình người dùng.
 - Tiêu chí binding giữ nguyên văn yêu cầu đang hoạt động của R05 cùng id và digest. Danh sách rõ ràng do người
   dùng viết giữ nguyên từng dòng và cùng id nguồn. Một lệnh kiểm đơn giản được người dùng nêu đích danh hoặc
   yêu cầu sửa đúng một tệp có thể đối chiếu cơ học. Ngôn ngữ mơ hồ giữ trạng thái `unknown`.
@@ -23,7 +23,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   Việc sửa hợp lệ vẫn đi qua quyền hiện có. Kiểm qua oracle đã sửa chỉ là bằng chứng hỗ trợ. Một phép kiểm thay
   thế do người dùng chỉ rõ có thể chứng minh yêu cầu nếu các oracle của phép kiểm đó còn nguyên.
 - Khi câu trả lời có thể kết thúc sau artifact correction và Stop hook, host đánh giá trước khi hoàn tất lượt.
-  Light và Adaptive có thể thử sửa một lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu.
+  Light có thể thử sửa một lỗi rõ. Strict có thể tiếp tục khi một tiêu chí binding còn thiếu. Adaptive chọn khoảng trống theo rủi ro.
   Tối đa một đợt tiếp tục, có thể gồm nhiều yêu cầu model trong phần ngân sách đã giới hạn. Lời vừa stream
   được giữ và đánh dấu tạm thời ở sự kiện chuyển tiếp. Kết luận bền vững và dòng trạng thái do host ghi.
   R01 sở hữu cổng hoàn tất này khi bật. R07 giữ phần nhắc bài học và hành vi hoàn tất cũ khi Off.
@@ -33,7 +33,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   `verification.budget` chỉ có thể hạ trần. Chi phí và token thực tế có thể chỉ biết sau khi provider trả usage.
 - Nhật ký ghi `verification.started/updated/completed` trong lượt có bật. IPC tăng lên 4 vì UI đọc trường
   `verification` bắt buộc trong snapshot ngay cả khi Off. Backend giao thức 3 không gửi trường này.
-  Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt.
+  Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt. Adaptive dùng mã 3 cho tiêu chí cần kiểm sâu mà chưa có bằng chứng đạt.
   JSONL Off giữ phiên bản phong bì 1.85 của Fast Mode ([ADR 0148](0148-session-fast-mode.md)). Schema output vẫn
   ra JSON thuần, dòng trạng thái đi stderr khi yêu cầu JSON Schema.
 
@@ -74,15 +74,44 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   thông tin định danh vẫn cung cấp quan sát hỗ trợ. Khi thiếu browser MCP, giao diện báo cách thêm ở
   `/mcp`. Fixture stdio xác nhận đường tích hợp. Playwright và Chrome DevTools MCP thật:
   **Needs verification**.
-- Strict yêu cầu quan sát runtime đúng đích cho tiêu chí hành vi. Light/Adaptive dùng cùng phép đối chiếu
-  khi có bằng chứng, với chính sách tiếp tục của Light. Tiêu chí literal phải đến từ yêu cầu người dùng.
+- Strict yêu cầu quan sát runtime đúng đích cho tiêu chí hành vi. Light và Adaptive dùng cùng phép đối chiếu khi có bằng chứng. Tiêu chí literal phải đến từ yêu cầu người dùng.
   Ví dụ HTTP là câu ``GET /api/items returns 200 and body contains `apple`.`` và ví dụ PTY là
   ``TUI `bun menu.ts` after pressing `x` shows `Selected`.``
   Câu mô tả chưa đủ để đối chiếu cơ học giữ khoảng trống trong phán quyết. `/verify` hiện từng quan sát,
   loại probe, assertion và trạng thái cũ/thiếu khả năng.
 
+## Adaptive và tình huống thực tế ở giai đoạn 3
+
+- Bộ phân tích nhận câu tiếng Việt và tiếng Anh có lệnh kiểm cụ thể, đường dẫn sửa và điều kiện HTTP, CLI,
+  PTY hoặc browser. Câu “Sửa `src/cart.ts` rồi chạy `bun test tests/cart.test.ts`” cần cả biên nhận sửa và
+  lần chạy phù hợp. Các lệnh nối bằng “và” đều phải được kiểm, còn lựa chọn “hoặc” cho phép một phép kiểm
+  đạt với oracle riêng. Câu mơ hồ giữ `unknown`. Chuỗi trong backtick được giữ nguyên khi tách mệnh đề.
+- `authorized_edit` ghi lần sửa đã quan sát đúng đường dẫn mà người dùng yêu cầu sửa rõ ràng. Dispatcher vẫn
+  xét quyền như thường lệ. Host cần fingerprint đọc được và kết quả kiểm mới sau khi sửa. Việc nhắc tên test
+  trong lệnh chạy không cho phép sửa test. Oracle được dẫn chiếu và các tệp test, fixture, cấu hình runner hoặc
+  lockfile khác bị sửa theo dõi đều có thể làm mất tính độc lập của phép kiểm.
+- Adaptive chấm điểm xác định theo bề mặt, đường dẫn nhạy cảm hoặc interface công khai, số tệp được ghi trong
+  lượt, bài học R07 đang hoạt động, và chất lượng bằng chứng R05. Phạm vi từ 4 tệp có thể nâng lên trung bình,
+  từ 8 tệp có thể nâng lên cao. R07 chỉ cung cấp tín hiệu đọc cho việc xếp hạng. Nó không thêm tiêu chí hay thay
+  đổi điều kiện đạt. Mỗi tiêu chí có mức rủi ro, lý do và thứ tự quan sát phù hợp. Thứ tự chi phí tăng từ sổ R05,
+  chẩn đoán LSP, lệnh/test, HTTP/PTY, browser MCP đến reviewer.
+- Rủi ro thấp dùng chính sách Light. Adaptive có thể tiếp tục một lần để xử lý lỗi rõ hoặc thiếu bằng chứng
+  phù hợp ở tiêu chí cơ học rủi ro trung bình/cao. Thiếu browser MCP được báo là thiếu khả năng. Một yêu cầu
+  mơ hồ kèm theo giữ trạng thái chưa xác minh và không tự buộc chạy thêm công cụ.
+- CLI inject `VerificationReviewerPort` vào core. Ở rủi ro cao với khoảng trống phù hợp hoặc oracle cần kiểm
+  tra, reviewer nhận một gói quan sát giới hạn và đã redact trong một yêu cầu model riêng. Yêu cầu đó không có
+  lịch sử chat, kết luận của agent chính hay tool. Reviewer có thể trích dẫn ID trong gói và không được gọi tiến
+  trình hoặc ghi file. Còn đủ ngân sách mới gửi, tối đa một yêu cầu mỗi lượt, dùng chung trần thời gian/token/chi
+  phí với phần sửa. Khi provider thiếu usage, host dùng ước tính bảo thủ. Khi có bất đồng, host giữ kết quả có
+  kiểu và công bố lý do trong verdict. Chữ trong output probe vẫn là dữ liệu không tin cậy.
+- Hai kết quả đạt và trượt cho cùng đích quan sát trong một thế hệ ghi tạo cảnh báo `flaky`. Chạy lại nhiều
+  lần trong cùng thế hệ không xoá lần trượt. Một kết quả mới sau lần ghi là bằng chứng của thế hệ mới. `/verify`
+  hiển thị dấu hiệu này, tình trạng oracle, thứ tự probe và nhận định độc lập. Contract 1.88 thêm các trường
+  tùy chọn vào verdict. JSONL Off vẫn mang phong bì 1.85.
+
 ## Phạm vi bằng chứng
 
-Mức chứng minh vẫn phụ thuộc oracle được ghim, các lần ghi có theo dõi và phạm vi quan sát đã giới hạn.
-Thay đổi qua shell, tệp ngoài phạm vi và phụ thuộc ngầm có thể chưa được host quan sát. Giai đoạn tiếp theo
-tập trung vào xếp hạng rủi ro Adaptive và agent kiểm chứng độc lập.
+Mức chứng minh phụ thuộc oracle được ghim, lần ghi được theo dõi và phép quan sát có kiểu. Host có thể bỏ sót
+ghi qua shell hoặc phụ thuộc ngầm. Kích thước input và giá của provider được ước tính trước khi gửi. Các ca chạy
+có provider kịch bản và tiến trình thật được ghi ở [benchmark đối chứng](../research/R01/benchmark.md).
+Reviewer trên provider trực tiếp, HTTP loopback ngoài macOS và browser MCP thực tế vẫn **Needs verification**.

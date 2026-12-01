@@ -635,9 +635,9 @@ test('the verification setting cycles through the user modes', async () => {
   const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
   await key(view, '/');
   await key(view, 'Verify before finishing');
-  expect(view.frame()).toMatch(/Verify before finishing +Off · Finish as usual/);
+  expect(view.frame()).toMatch(/Verify before finishing +Off · Finish without an extra verification step/);
   await key(view, right);
-  expect(view.frame()).toMatch(/Verify before finishing +Light · Check available evidence/);
+  expect(view.frame()).toMatch(/Verify before finishing +Light · Use the evidence already gathered/);
   await key(view, right);
   expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'strict'});
   await key(view, right);

@@ -16,6 +16,7 @@ import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolDispatcherOptions} from '@cosmew/tools';
 import {ProjectContextLoader, WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
+import {createVerificationReviewer} from '../../apps/cli/src/bootstrap/verification-reviewer';
 
 interface WireMessage {
   role: string;
@@ -27,6 +28,8 @@ interface WireMessage {
 export interface WireRequest {
   messages: WireMessage[];
   tools?: unknown[];
+  max_tokens?: number;
+  max_completion_tokens?: number;
 }
 
 type WireReply = {text: string} | {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
@@ -100,11 +103,16 @@ export function makeHarness(
     commandOutput?: string;
     commandNames?: readonly string[];
     commandRuntime?: (workspace: string) => CommandRuntime;
+    correctionReplies?: readonly Reply[];
+    artifactReply?: WireReply;
     mcp?: ToolDispatcherOptions['mcp'];
     codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
     onEvent?: (event: import('@cosmew/contracts').ModelEvent) => void;
     verification?: import('@cosmew/contracts').VerificationSettings;
     fastMode?: boolean;
+    reviewer?:
+      | import('@cosmew/contracts').VerificationReviewerPort
+      | ((request: WireRequest, signal?: AbortSignal | null) => WireReply | Promise<WireReply>);
     budget?: import('@cosmew/contracts').TurnBudget;
     archive?: boolean;
   },
@@ -162,6 +170,10 @@ export function makeHarness(
   let pending: Reply[] = [];
   const requests: WireRequest[] = [];
   const serializedRequests: string[] = [];
+  const reviewRequests: WireRequest[] = [];
+  const serializedReviews: string[] = [];
+  const outputEstimate: number[] = [];
+  let artifactReplies = 0;
   const provider = providerSchema.parse({
     id: options.fastMode === undefined ? 'context-fixture' : 'openai',
     name: 'Context fixture',
@@ -184,6 +196,18 @@ export function makeHarness(
     requireFixture(typeof init?.body === 'string', 'expected a serialized chat request');
     const body = JSON.parse(init.body) as WireRequest;
     const last = body.messages.at(-1);
+    if (
+      typeof options.reviewer === 'function' &&
+      body.messages.some(message =>
+        message.content?.startsWith('You are an independent, read-only verification reviewer.'),
+      )
+    ) {
+      reviewRequests.push(body);
+      serializedReviews.push(init.body);
+      const reply = await options.reviewer(body, init.signal);
+      outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(reply)) / 3));
+      return chatReply(reply);
+    }
     if (last?.role === 'user' && last.content?.startsWith(COMPACTION_PROMPT.slice(0, 30))) {
       summaries++;
       if (options.failSummary) return Response.json({error: {message: 'Scripted summarizer rejection'}}, {status: 422});
@@ -191,10 +215,16 @@ export function makeHarness(
     }
     requests.push(body);
     serializedRequests.push(init.body);
-    const reply = pending.shift();
-    requireFixture(reply, 'unexpected main model request');
+    let reply = pending.shift();
+    if (!reply && options.artifactReply && last?.content?.includes('Artifact progress correction:')) {
+      reply = options.artifactReply;
+      artifactReplies++;
+    }
+    if (!reply) return Response.json({error: {message: 'Unexpected scripted model request'}}, {status: 422});
     if ('id' in reply) options.beforeReply?.(reply.id);
-    return chatReply('respond' in reply ? {text: reply.respond(body)} : reply);
+    const output = 'respond' in reply ? {text: reply.respond(body)} : reply;
+    outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
+    return chatReply(output);
   }) as typeof fetch;
   const selection = {accountId: account.id, modelId: options.fastMode === undefined ? 'context-fixture' : 'gpt-5.4'};
   const model = new ProviderAdapter(
@@ -281,6 +311,14 @@ export function makeHarness(
         ...(options.learn ? {lessons: () => (enabled() ? lessons : undefined)} : {}),
         memories,
         ...(options.verification ? {verification: () => options.verification} : {}),
+        ...(options.reviewer
+          ? {
+              verificationReviewer:
+                typeof options.reviewer === 'function'
+                  ? createVerificationReviewer(selection.modelId, model.streamOnce.bind(model))
+                  : options.reviewer,
+            }
+          : {}),
       },
     );
   let conversation: Conversation = make();
@@ -317,9 +355,15 @@ export function makeHarness(
       contextWindowTokens = tokens;
     },
     verification: () => conversation.verification(),
+    reviewRequests,
+    serializedReviews,
     async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false, signal?: AbortSignal) {
       pending = [...replies];
       const start = requests.length;
+      const startReview = reviewRequests.length;
+      const outputStart = outputEstimate.length;
+      let expected = replies.length;
+      const startArtifacts = artifactReplies;
       const tools: ToolResult[] = [];
       let events: import('@cosmew/contracts').ModelEvent[] = [];
       try {
@@ -334,6 +378,10 @@ export function makeHarness(
           options.fastMode,
         )) {
           events.push(event);
+          if (event.type === 'verification.updated' && event.continuing && options.correctionReplies) {
+            pending.push(...options.correctionReplies);
+            expected += options.correctionReplies.length;
+          }
           options.onEvent?.(event);
         }
         requireFixture(
@@ -348,8 +396,21 @@ export function makeHarness(
         }
         throw error;
       }
-      requireFixture(pending.length === 0 && requests.length - start === replies.length, 'unused scripted replies');
-      return {requests: requests.slice(start), serialized: serializedRequests.slice(start), tools, events};
+      requireFixture(
+        pending.length === 0 && requests.length - start === expected + artifactReplies - startArtifacts,
+        'unused scripted replies',
+      );
+      return {
+        requests: requests.slice(start),
+        serialized: serializedRequests.slice(start),
+        estimatedTokens:
+          [...serializedRequests.slice(start), ...serializedReviews.slice(startReview)].reduce(
+            (sum, request) => sum + Math.ceil(Buffer.byteLength(request) / 3),
+            0,
+          ) + outputEstimate.slice(outputStart).reduce((sum, count) => sum + count, 0),
+        tools,
+        events,
+      };
     },
     async compact(expected: 'model' | 'excerpt', allowContextLimit = false) {
       const start = summaries;

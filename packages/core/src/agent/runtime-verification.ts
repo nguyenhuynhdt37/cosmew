@@ -10,10 +10,12 @@ import {
   type VerificationProbe,
 } from '@cosmew/contracts';
 import type {Ledger} from '../context/continuation-ledger';
+import {boundedObservations, FLAKY_REASON} from './verification-flaky';
+import {splitVerificationProse} from './verification-prose';
 
 function httpClause(text: string): HttpAssertion | undefined {
-  const status = /^(?:returns? (?:status )?|status (?:is |equals )?)(\d{3})$/i.exec(text);
-  const body = /^body contains `([^`]+)`$/i.exec(text);
+  const status = /^(?:returns? (?:status )?|status (?:is |equals )?|trả về (?:mã |status )?)(\d{3})$/i.exec(text);
+  const body = /^(?:body contains|body chứa|nội dung chứa) `([^`]+)`$/i.exec(text);
   const header = /^header `([^`]+)` equals `([^`]+)`$/i.exec(text);
   const json = /^JSON `([^`]*)` equals `([^`]+)`$/i.exec(text);
   try {
@@ -47,7 +49,10 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
   if (request) {
     const [, method, quoted, bare, conditions] = request;
     const target = quoted ?? bare!;
-    const assertions = (conditions?.split(/ and (?=(?:status |body |header |JSON ))/i) ?? []).map(httpClause);
+    const assertions = splitVerificationProse(
+      conditions!,
+      / +(?:and|và) +(?=(?:status |body |header |JSON |nội dung ))/gi,
+    ).map(httpClause);
     return {
       kind: 'http',
       method: method!.toUpperCase() as 'GET' | 'POST' | 'HEAD',
@@ -56,7 +61,7 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
     };
   }
   const terminal =
-    /^(?:the )?(?:TUI|terminal)(?: command)? `([^`]+)` (?:(?:after pressing `([^`]+)`,? )?)(shows|contains|does not show|does not contain|has cursor row) (?:`([^`]+)`|(\d+))$/i.exec(
+    /^(?:the )?(?:TUI|terminal)(?: command)? `([^`]+)` (?:(?:(?:after pressing|sau khi bấm|sau khi nhấn) `([^`]+)`,? )?)(shows|contains|does not show|does not contain|has cursor row|không hiển thị|không chứa|hiển thị|chứa) (?:`([^`]+)`|(\d+))$/i.exec(
       text,
     );
   if (terminal) {
@@ -64,7 +69,7 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
     const assertion = screenAssertionSchema.safeParse(
       predicate?.toLowerCase() === 'has cursor row'
         ? {kind: 'cursor_row', equals: Number(row ?? literal)}
-        : {kind: /^does not/i.test(predicate!) ? 'text_absent' : 'text_present', text: literal},
+        : {kind: /^(?:does not|không)/i.test(predicate!) ? 'text_absent' : 'text_present', text: literal},
     ).data;
     return {
       kind: 'terminal',
@@ -74,21 +79,15 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
     };
   }
   const browser =
-    /^(?:the )?(?:web page|browser(?: page)?) (?:`([^`]+)`|(https?:\/\/\S+)) (?:shows|contains|displays) `([^`]+)`$/i.exec(
+    /^(?:the )?(?:web page|browser(?: page)?|trang web|trình duyệt) (?:`([^`]+)`|(https?:\/\/\S+)) (?:shows|contains|displays|hiển thị|chứa) `([^`]+)`$/i.exec(
       text,
     );
   if (browser) return {kind: 'browser', url: webURL(browser[1] ?? browser[2]!), text: boundedLiteral(browser[3])};
   const cli =
-    /^(?:the )?(?:CLI(?: command)?|command|run) `([^`]+)` (?:prints|outputs|shows|(?:and (?:the )?)?output contains) `([^`]+)`$/i.exec(
+    /^(?:the )?(?:CLI(?: command)?|command|run|lệnh|chạy) `([^`]+)` (?:prints|outputs|shows|in ra|xuất ra|(?:and (?:the )?)?output contains) `([^`]+)`$/i.exec(
       text,
     );
   if (cli) return {kind: 'command', command: cli[1], text: boundedLiteral(cli[2])};
-
-  if (/\b(browser|web page|web app|web UI|website|playwright|devtools|trang web|trình duyệt)\b/i.test(text))
-    return {kind: 'browser'};
-  if (/\b(API|HTTP|endpoint)\b/i.test(text)) return {kind: 'http', assertions: []};
-  if (/\b(TUI|PTY|terminal screen|màn hình terminal)\b/i.test(text)) return {kind: 'terminal', assertions: []};
-  if (/\b(CLI|stdout|stderr|command output)\b/i.test(text)) return {kind: 'command'};
 }
 
 function boundedLiteral(text?: string): string | undefined {
@@ -197,8 +196,13 @@ function runtimeResult(
     };
   }
   if (probe.kind === 'command' && criterion.kind === 'command') {
+    const tests = probe.observation.tests;
     const status =
-      !root || !criterion.command || !criterion.text
+      !root ||
+      !criterion.command ||
+      !criterion.text ||
+      probe.observation.exitCode === null ||
+      (tests?.passed === 0 && tests.failed === 0)
         ? 'unknown'
         : probe.observation.exitCode !== 0
           ? 'fail'
@@ -258,10 +262,9 @@ export function runtimeObservations(
   generation: number,
   generationAt: (ledger: Ledger, seq?: number) => number,
 ): RuntimeObservation[] {
-  return ledger.runtimeProbes
+  const observations = ledger.runtimeProbes
     .filter(entry => entry.seq > acceptedSeq && matches(criterion, entry.probe))
-    .slice(-8)
-    .map(entry => {
+    .map((entry): RuntimeObservation => {
       const {probe, startedSeq, seq, callId} = entry;
       const launch = probe.kind === 'http' ? ledger.verificationLaunches.get(probe.target.taskId) : undefined;
       const navigationId = probe.kind === 'browser' ? probe.target.navigationCallId : undefined;
@@ -306,7 +309,7 @@ export function runtimeObservations(
           kind: 'check',
           generation: observed,
           stale,
-          status: executionStatus(probe),
+          status: status === 'unknown' ? executionStatus(probe) : status,
           probe,
           digest: probe.digest,
           reason: stale
@@ -315,14 +318,34 @@ export function runtimeObservations(
         },
       };
     });
+  return boundedObservations(
+    observations,
+    8,
+    ({item}) => item,
+    ({item}) => {
+      const probe = item.probe!;
+      switch (probe.kind) {
+        case 'http':
+          return JSON.stringify([probe.target.url, probe.target.method]);
+        case 'terminal':
+          return JSON.stringify([probe.target.command, probe.target.keys]);
+        case 'command':
+          return probe.target.command;
+        case 'browser':
+          return JSON.stringify([probe.target.server, probe.target.url]);
+      }
+    },
+    observation => observation.matchedStatus,
+  );
 }
 
 export function runtimeVerdict(
   criterion: RuntimeCriterion,
   evidence: RuntimeObservation[],
   browserAvailable: boolean,
-): Pick<VerificationEvidence, 'status' | 'reason'> {
+): Pick<VerificationEvidence, 'status' | 'reason' | 'flaky'> {
   const fresh = evidence.filter(({item}) => !item.stale);
+  if (fresh.some(({item}) => item.flaky)) return {status: 'fail', flaky: true, reason: FLAKY_REASON};
   const settled = fresh.filter(({matchedStatus}) => matchedStatus === 'pass' || matchedStatus === 'fail');
   if (
     criterion.kind === 'http' &&

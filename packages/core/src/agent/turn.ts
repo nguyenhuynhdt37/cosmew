@@ -66,7 +66,7 @@ import {
   steerTask,
   taskForRequest,
 } from './progress';
-import {VerificationTurn, verificationGap, verificationStatusLine} from './verification';
+import {VerificationTurn, verificationArtifactPaths, verificationGap, verificationStatusLine} from './verification';
 import {ProgressQueue} from './progress-queue';
 import {TurnTools, stable, toolMessage, type InFlight} from './turn-tools';
 import {SAFETY_LIMITS, estimateTokens, type ActiveTurn, type TurnHost, type TurnRequest} from './turn-types';
@@ -244,6 +244,7 @@ export class TurnRun {
   private readonly verification?: VerificationTurn;
   private provisional?: {sample: SampleResult; next: Extract<NextStep, {kind: 'complete'}>};
   private verificationSamples = 0;
+  private verificationReviews = 0;
   private pendingVerification?: VerificationEvent;
   private verificationFinished = false;
   private lessonCorrection?: string;
@@ -294,6 +295,8 @@ export class TurnRun {
           this.pendingVerification = event;
         },
         host.options.redactVerification ?? (text => text),
+        (paths, commands) => this.lessons?.verificationSignals(paths, commands) ?? [],
+        host.options.verificationReviewer,
       );
     }
     this.turn = {
@@ -542,7 +545,30 @@ export class TurnRun {
           continue;
         }
         this.updateVerificationUsage();
-        const draft = this.verification.verdict('in_progress');
+        let draft = this.verification.verdict('in_progress');
+        if (this.verification.mode === 'adaptive' && !this.stop && !this.budgetStop(round)) {
+          const usage = await this.verification.review(
+            draft,
+            this.signal,
+            this.window,
+            this.maxOutputTokens,
+            this.request.maxEstimatedCostUSD,
+          );
+          if (usage) {
+            this.verificationReviews++;
+            this.addChildUsage(attributeUsage(usage, {sessionId: this.host.id}));
+            this.updateVerificationUsage();
+            yield {type: 'usage', usage: this.receipt.usage!};
+            this.signal.throwIfAborted();
+            await this.verification.refresh(this.signal);
+            this.updateVerificationUsage();
+            draft = this.verification.verdict('in_progress');
+          }
+          if (this.turn.pending.length && !this.stop) {
+            this.steps.push(this.sampleMessage(sample));
+            continue;
+          }
+        }
         const correction = verificationGap(draft);
         const continuationTokens =
           prepared.context.estimateTokens +
@@ -584,6 +610,10 @@ export class TurnRun {
       !!recovered?.turns.some(t => ['interrupted', 'failed', 'cancelled'].includes(t.state));
     const userIsSynthetic = isSyntheticSystemNotification(this.user.content);
     state.task = userIsSynthetic ? previousTask : taskForRequest(this.user.content, previousTask);
+    if (this.verification && !userIsSynthetic && state.task) {
+      const paths = verificationArtifactPaths(this.user.content);
+      if (paths) state.task.artifactTargets = paths;
+    }
     state.snapshot = recovered?.compaction ?? state.snapshot;
     if (recovered) state.pendingInput = recovered.pendingInput ?? [];
 
@@ -692,8 +722,9 @@ export class TurnRun {
       this.maxOutputTokens = Math.min(this.maxOutputTokens, outputLimit);
     this.window = Math.max(1, contextLimit - (this.maxOutputTokens ?? 0));
     if (this.verification) {
-      this.verification.configure(this.budget, this.window);
-      if (this.promptHookBlocked === undefined) await this.verification.sync(this.verificationLedger(), this.signal);
+      const ledger = this.verificationLedger();
+      this.verification.configure(this.budget, this.window, ledger?.cursor);
+      if (this.promptHookBlocked === undefined) await this.verification.sync(ledger, this.signal);
     }
   }
 
@@ -715,6 +746,10 @@ export class TurnRun {
           this.corrections = 0;
           const staleNotice = this.runtimeNotices.findIndex(notice => notice.artifact);
           if (staleNotice !== -1) this.runtimeNotices.splice(staleNotice, 1);
+        }
+        if (this.verification) {
+          const paths = verificationArtifactPaths(state.task.objective);
+          if (paths) state.task.artifactTargets = paths;
         }
         store.saveTask?.(id, state.task);
       }
@@ -1568,7 +1603,12 @@ export class TurnRun {
   }
 
   private updateVerificationUsage(): void {
-    this.verification?.updateUsage(this.verificationSamples, this.tools.executed, this.startedAt, this.receipt.usage);
+    this.verification?.updateUsage(
+      this.verificationSamples + this.verificationReviews,
+      this.tools.executed,
+      this.startedAt,
+      this.receipt.usage,
+    );
   }
 
   private verificationBudgetSpent(estimate = 0): boolean {
@@ -1821,7 +1861,7 @@ export class TurnRun {
   /** A user budget that is used up, checked before each model round. */
   private budgetStop(round: number): TurnStopReason | undefined {
     const {budget} = this;
-    if (budget.maxSteps !== undefined && round >= budget.maxSteps) return 'budget_steps';
+    if (budget.maxSteps !== undefined && round + this.verificationReviews >= budget.maxSteps) return 'budget_steps';
     if (budget.maxToolCalls !== undefined && this.tools.executed >= budget.maxToolCalls) return 'budget_tool_calls';
     return this.workExhausted();
   }

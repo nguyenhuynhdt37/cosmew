@@ -1,6 +1,6 @@
 # R01 — Adaptive Evidence-Driven Verification Engine (AEDVE): thiết kế
 
-Trạng thái: **thiết kế gốc (2026-12-01)**. Giai đoạn 1–2 xem [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
+Cập nhật 2026-12-01. Giai đoạn 1–3 đã triển khai trong [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
 `file:dòng`), ghi chú nghiên cứu (`related-work.md`), R05 (ADR 0145) và thiết kế R07.
 
 ## 1. Bài toán và nguyên tắc
@@ -31,7 +31,7 @@ Phản biện chính đã xử lý:
 - *"Kiểm thêm sẽ tốn token vô ích"* → tái dùng bằng chứng đã có trong sổ R05 trước; chỉ probe khi có khoảng
   trống; Adaptive chỉ kiểm sâu tiêu chí rủi ro; đo chi phí trong benchmark.
 - *"Chặn nhầm làm phiền"* → phân biệt `fail` (sản phẩm sai), `unknown` (thiếu bằng chứng), `blocked` (thiếu
-  khả năng/quyền); chỉ Strict mới không cho "verified" khi `unknown`; đo tỷ lệ chặn nhầm.
+  khả năng/quyền). Strict yêu cầu bằng chứng cho mọi tiêu chí. Adaptive chỉ yêu cầu kiểm sâu ở tiêu chí phù hợp.
 - *"Model sửa test cho pass"* → đóng băng digest của oracle khi tiêu chí được chấp nhận; ghi chép mọi lần sửa
   test/fixture/runner; test bị sửa mất vai trò oracle độc lập (vẫn được sửa hợp lệ bằng quyền thường).
 - *"Câu 'xong' đã stream ra người dùng trước khi kiểm"* → ở chế độ bật, câu trả lời cuối là **tạm thời**; host
@@ -59,7 +59,7 @@ Phản biện chính đã xử lý:
 | **Adaptive** | Ước lượng rủi ro theo tiêu chí (bề mặt người dùng yêu cầu, phạm vi diff, interface công khai, persistence/policy, oracle độc lập, bằng chứng hiện có); kiểm sâu/độc lập chỉ ở nơi tăng độ tin cậy đáng kể; công bố lý do và khoảng trống |
 
 Ngân sách: giao giữa ngân sách người dùng đặt và giới hạn lượt hiện có (token, thời gian, tool call, chi phí);
-mặc định Adaptive hiệu chỉnh từ số đo, không hard-code; có trần an toàn hữu hạn. Dừng khi đạt ngưỡng, khi không
+Adaptive giai đoạn 3 dùng ngưỡng xác định để có thể lặp lại phép đo đối chứng. Tất cả chế độ bật có trần hữu hạn. Dừng khi đạt ngưỡng, khi không
 probe nào cải thiện kết quả, khi hết ngân sách/khả năng, hoặc khi cùng lỗi lặp với đầu vào không đổi.
 
 ## 5. Probe theo bề mặt
@@ -89,6 +89,8 @@ không tin cậy, không thể sửa tiêu chí/phán quyết.
 
 ## 7. Benchmark đối chứng
 
+Kết quả suite có kiểm soát và cách chạy lại nằm ở [benchmark.md](benchmark.md).
+
 Cùng model, effort, tool, quyền, máy và snapshot; chạy cặp Off/Light/Strict/Adaptive, đảo thứ tự, lặp. Provider
 kịch bản cho parity/giao thức; model thật (grok-4.7, ngân sách nhỏ) cho hành vi. Tách tập hiệu chỉnh và tập đánh
 giá. Họ tác vụ có oracle ẩn với implementer: CLI, library, web/API (server cục bộ + run marker), TUI (PTY + kiểm
@@ -108,4 +110,10 @@ vượt trội khi chưa có số đo; LLM-judge chỉ dùng có bằng chứng 
   task cùng phiên, ô màn hình PTY và quan sát MCP trình duyệt. `/verify` hiện bằng chứng theo tiêu chí.
   Mỗi quan sát dùng thế hệ ghi, định danh đích và assertion từ yêu cầu gốc để đối chiếu. ADR 0147
   mô tả marker, giới hạn và các trường hợp cần kiểm chứng thêm. Xem [báo cáo triển khai giai đoạn 2](../../../report-r01p2.md).
-- **Giai đoạn 3.** Xếp hạng probe theo rủi ro và đánh giá verifier độc lập.
+- **Giai đoạn 3 (contract 1.88).** Adaptive đọc sổ R05 và tín hiệu R07 để xếp mức rủi ro theo từng tiêu chí
+  và toàn lượt. Chạy thấp như Light. Khoảng trống cơ học ở mức trung bình/cao có thể dùng một đợt sửa như
+  Strict. Tái dùng bằng chứng mới đủ sức chứng minh và bỏ qua request bổ sung khi đã đạt. CLI reviewer dùng
+  một request cô lập, chỉ đọc gói quan sát có giới hạn. Khi reviewer mâu thuẫn với host, verdict giữ phán quyết
+  của host và kèm ghi chú bất đồng. Câu ghép Việt/Anh có thể yêu cầu cả sửa tệp và chạy lệnh. Oracle sửa đúng
+  yêu cầu có trạng thái `authorized_edit`, và kết quả trái ngược cùng thế hệ ghi có dấu `flaky`. Số đo
+  dùng provider kịch bản. Hiệu quả reviewer với provider live cần nghiệm thu riêng.

@@ -4,8 +4,8 @@
 
 [ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?}`, with modes
 `off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
-with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses Light's
-phase-1 policy. SDK `verification()` returns `{mode, settingsMode, verdict}`, and
+with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses risk to
+select concrete requirements for deeper verification. SDK `verification()` returns `{mode, settingsMode, verdict}`, and
 `setVerificationMode(mode, scope = 'session')` changes just the session or persists the user mode with
 `scope: 'user'`. The current turn captures its mode at start.
 
@@ -19,7 +19,8 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.87.
+envelope version 1.85. Enabled runs advertise 1.88. Adaptive also exits 3 when a concrete binding
+criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
 probe carries a target identity, a typed observation, assertions for HTTP/terminal, a SHA-256 digest
@@ -27,6 +28,13 @@ and a bounded excerpt. Evidence retains its tracked-write generation and freshne
 `tool.result.verification.probe` supplies observations to the ledger. Journal formats from 1.86
 remain readable because the new fields are optional. IPC stays at protocol 4 with these additive
 snapshot fields.
+
+Contract 1.88 adds optional `risk`, `riskReasons` and `probePriority` on Adaptive verdicts and criteria.
+Criteria can record compound command groups and requested write paths. Oracle status
+`authorized_edit` records an explicit path edit. Same-generation conflicting results can mark
+the criterion and evidence `flaky`. A bounded advisory `reviewer` finding can cite evidence IDs and
+carry a `disagreement` flag with a host explanation. Its request and usage count toward the existing
+verification budget. Older verdicts remain readable and the SQLite schema stays unchanged.
 
 ## Earlier shared contracts
 

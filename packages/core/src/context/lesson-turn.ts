@@ -174,6 +174,21 @@ export class LessonTurn {
       };
   }
 
+  /** Read-only signals for ranking checks. Lesson text and commands grant no authority. */
+  verificationSignals(paths: readonly string[], commands: readonly string[]): Lesson['kind'][] {
+    return [
+      ...new Set(
+        [...this.latest.values()].flatMap(lesson => {
+          const scope = lesson.scope;
+          return (scope.kind === 'path' && paths.some(path => pathMatches(scope.glob, path))) ||
+            (lesson.checkCommand && commands.includes(lesson.checkCommand.label))
+            ? [lesson.kind]
+            : [];
+        }),
+      ),
+    ];
+  }
+
   markShown(ids: string[]): void {
     for (const id of ids) this.shown.add(id);
   }

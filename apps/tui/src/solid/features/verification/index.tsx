@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {VERIFICATION_MODE_DESCRIPTIONS, type VerificationVerdict} from '@cosmew/contracts';
+import {VERIFICATION_MODE_DESCRIPTIONS, VERIFICATION_PROBE_LABELS, type VerificationVerdict} from '@cosmew/contracts';
 import {createMemo, Show} from 'solid-js';
 import {useClientState} from '../../contexts/client';
 import {Box, ListPicker, Panel, TextLine} from '../../ui';
@@ -37,46 +37,96 @@ export function VerificationDialog(props: DialogProps) {
     const verdict = snapshot().verdict;
     if (!verdict) return [];
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
-    return verdict.criteria.flatMap(criterion => {
-      const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
-      return [
-        {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
-        ...criterion.evidenceIds.flatMap(id => {
-          const item = evidence.get(id);
-          return item
-            ? [
-                {
-                  id: `${criterion.id}:${id}`,
-                  label: item.probe
-                    ? `${item.stale ? '⚠' : evidenceIcons[item.status]} ${probeLabels[item.probe.kind]}${item.stale ? ' · outdated' : ''}`
-                    : item.stale
-                      ? 'Outdated evidence'
-                      : 'Evidence',
-                  description: item.reason,
-                  group,
-                },
-              ]
-            : [];
-        }),
-        ...criterion.oracles
-          .filter(o => o.status !== 'pinned')
-          .map(oracle => ({
-            id: `${criterion.id}:${oracle.path}`,
-            label: oracle.status === 'modified' ? 'Modified oracle' : 'Oracle unavailable',
-            description: oracle.path,
+    const overview = [
+      ...(verdict.risk
+        ? [
+            {
+              id: 'risk',
+              label: `Adaptive risk is ${verdict.risk}`,
+              description: verdict.riskReasons?.join(' ') ?? '',
+              group: 'Verification overview',
+            },
+            {
+              id: 'priority',
+              label: 'Check order',
+              description: verdict.probePriority?.map(probe => VERIFICATION_PROBE_LABELS[probe]).join(' → ') ?? '',
+              group: 'Verification overview',
+            },
+          ]
+        : []),
+      ...(verdict.reviewer
+        ? [
+            {
+              id: 'review',
+              label: `Independent review · ${verdict.reviewer.status}`,
+              description: verdict.reviewer.summary,
+              group: 'Verification overview',
+            },
+            ...(verdict.reviewer.note
+              ? [
+                  {
+                    id: 'review-note',
+                    label: verdict.reviewer.disagreement ? 'Reviewer and host disagree' : 'Review scope',
+                    description: verdict.reviewer.note,
+                    group: 'Verification overview',
+                  },
+                ]
+              : []),
+          ]
+        : []),
+    ];
+    return [
+      ...overview,
+      ...verdict.criteria.flatMap(criterion => {
+        const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
+        return [
+          {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
+          ...criterion.evidenceIds.flatMap(id => {
+            const item = evidence.get(id);
+            return item
+              ? [
+                  {
+                    id: `${criterion.id}:${id}`,
+                    label: item.flaky
+                      ? 'Flaky result'
+                      : item.probe
+                        ? `${item.stale ? '⚠' : evidenceIcons[item.status]} ${probeLabels[item.probe.kind]}${item.stale ? ' · outdated' : ''}`
+                        : item.stale
+                          ? 'Outdated evidence'
+                          : 'Evidence',
+                    description: item.reason,
+                    group,
+                  },
+                ]
+              : [];
+          }),
+          ...criterion.oracles
+            .filter(o => o.status !== 'pinned')
+            .map(oracle => ({
+              id: `${criterion.id}:${oracle.path}`,
+              label:
+                oracle.status === 'modified'
+                  ? 'Modified oracle (untrusted)'
+                  : oracle.status === 'authorized_edit'
+                    ? 'Authorized test edit'
+                    : 'Oracle unavailable',
+              description: oracle.path,
+              group,
+            })),
+          {
+            id: `${criterion.id}:verdict`,
+            label:
+              criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
+                ? '⚠ Browser'
+                : criterion.flaky
+                  ? 'Flaky check'
+                  : statusLabels[criterion.status],
+            description: [criterion.reason, ...(criterion.riskReasons ?? [])].join(' '),
             group,
-          })),
-        {
-          id: `${criterion.id}:verdict`,
-          label:
-            criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
-              ? '⚠ Browser'
-              : statusLabels[criterion.status],
-          description: criterion.reason,
-          group,
-        },
-      ];
-    });
+          },
+        ];
+      }),
+    ];
   });
   return (
     <Panel width={size.width} title="Verification" ruleStyle="dialog">
