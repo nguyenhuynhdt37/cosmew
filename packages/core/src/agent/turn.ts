@@ -766,6 +766,7 @@ export class TurnRun {
     if (this.verification && offered.length) {
       const plan = host.tools?.verificationPlan?.();
       if (plan) offered.push(plan);
+      if (!host.options.analysisOnly?.()) offered.push(...(host.tools?.verificationProbes?.() ?? []));
     }
     const guidanceNames = offered.map(d => d.name);
     const offeredSchemas = requestTools(offered);
@@ -1103,7 +1104,7 @@ export class TurnRun {
       base =
         'No project tools are available in this request. You can answer questions, but cannot inspect files, run commands, install MCP servers, or start background work. State this limitation for action requests; do not claim work is running or promise to continue after this response ends.';
 
-    const verification = this.verification?.instruction(offeredNames.includes('verification_plan'));
+    const verification = this.verification?.instruction(offeredNames);
     return [base, ...(recovering ? [RECOVERY_INSTRUCTION] : []), ...(verification ? [verification] : [])]
       .filter(Boolean)
       .join('\n');

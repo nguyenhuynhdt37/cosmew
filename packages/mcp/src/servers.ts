@@ -53,6 +53,7 @@ export interface McpPromptRecord {
 }
 
 export interface McpToolRecord {
+  configurationOrigin?: McpServerSpec['configurationOrigin'];
   /** `mcp__server__tool`, the permission-rule target and the model-facing tool name. */
   name: string;
   server: string;
@@ -199,6 +200,7 @@ export class McpHub {
         ? (entry.live?.tools ?? []).map(tool => ({
             ...tool,
             inputSchema: structuredClone(tool.inputSchema),
+            ...(entry.spec.configurationOrigin ? {configurationOrigin: entry.spec.configurationOrigin} : {}),
             identity: `${this.identity}:${entry.identity}:${entry.generation}:${entry.toolsEpoch}`,
           }))
         : [],

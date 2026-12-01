@@ -10,6 +10,7 @@ import {
   type RecoveredConversation,
   type ToolCall,
   type ToolResult,
+  type VerificationProbe,
 } from '@cosmew/contracts';
 import {contextHash, estimateContextTokens} from './builder';
 
@@ -35,6 +36,7 @@ export interface Check {
   command: string;
   learnedCommand?: LessonCommand;
   verificationRoot?: true;
+  probe?: Extract<VerificationProbe, {kind: 'command'}>;
   blocked?: boolean;
   exitCode?: number | null;
   status: 'passed' | 'failed' | 'running' | 'unknown';
@@ -146,6 +148,8 @@ export function deriveContinuationLedger(
     diagnostics?: NonNullable<ToolResult['verification']>['diagnostics'];
     digest?: string;
   }[] = [];
+  const runtimeProbes: {seq: number; startedSeq: number; callId: string; probe: VerificationProbe}[] = [];
+  const verificationLaunches = new Map<string, number>();
   const open = new Map<string, Check[]>();
   const running = new Map<string, {call: ToolCall; key: string; check: Check}>();
   let cursor = 0;
@@ -250,7 +254,15 @@ export function deriveContinuationLedger(
     const replacement = all.get(`history:${source.supersededBy}`);
     if (replacement) (replacement.supersedes ??= []).push(`history:${index + 1}`);
   }
-  return {requirements: [...all.values()], checks, writes, verificationWrites, cursor};
+  return {
+    requirements: [...all.values()],
+    checks,
+    writes,
+    verificationWrites,
+    runtimeProbes,
+    verificationLaunches,
+    cursor,
+  };
 
   function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string, intent?: number): void {
     if (result.status === 'ok' && (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
@@ -266,6 +278,10 @@ export function deriveContinuationLedger(
       writes.push({seq, paths: changed, unscoped: result.lessonEvidence?.unscopedChange});
     const verification = result.verification;
     if (observeVerification) {
+      const probe = verification?.probe;
+      if (probe) runtimeProbes.push({seq, startedSeq: intent ?? seq, callId: call.id, probe});
+      if (call.name === 'exec_command' && result.sessionId && result.status === 'ok')
+        verificationLaunches.set(result.sessionId, intent ?? seq);
       const verificationPaths = verification?.changedPaths ?? changed;
       if (
         (isFileChangeTool(result.name) || result.name === 'restore_checkpoint') &&
@@ -292,6 +308,7 @@ export function deriveContinuationLedger(
       check.learnedCommand = result.lessonEvidence?.command;
       if (observeVerification) {
         check.verificationRoot = verification?.rootCommand;
+        if (verification?.probe?.kind === 'command') check.probe = verification.probe;
         check.blocked =
           result.status === 'denied' ||
           ['TOOL_UNAVAILABLE', 'TOOLS_DISABLED', 'SANDBOX_FAILED', 'SANDBOX_UNAVAILABLE'].includes(result.code ?? '');
@@ -307,7 +324,10 @@ export function deriveContinuationLedger(
       if (prior && typeof result.exitCode === 'number') {
         const check = checkFromResult(call, result, seq, at, commandText(prior.call));
         check.learnedCommand = prior.check.learnedCommand;
-        if (observeVerification) check.verificationRoot = prior.check.verificationRoot;
+        if (observeVerification) {
+          check.verificationRoot = prior.check.verificationRoot;
+          if (verification?.probe?.kind === 'command') check.probe = verification.probe;
+        }
         check.startedSeq = prior.check.startedSeq;
         prior.check.resolved = true;
         prior.check.resolvedBy = check.id;

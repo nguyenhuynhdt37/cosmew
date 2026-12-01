@@ -240,3 +240,11 @@ Direct dependency pinned in `packages/models/package.json`:
 Nguồn: `apps/tui/package.json`, package.json/README của các package đã cài trong
 `node_modules/.bun/` (đọc ngày 2026-11-29). Không thêm dependency ngoài danh sách
 được duyệt cho foundation.
+
+## Tiện ích host cho R01
+
+- `lsof` bản hệ thống, macOS `/usr/sbin/lsof` revision 4.91 quan sát bằng `lsof -v` ngày
+  2026-12-01. Giấy phép lsof (SPDX `lsof`). Probe HTTP dùng bản hệ
+  thống từ đường dẫn tuyệt đối để kiểm tra nhóm tiến trình sở hữu socket TCP, không đóng
+  gói binary. Linux với `/usr/sbin/lsof` hoặc `/usr/bin/lsof`: **Needs verification**.
+  [Giấy phép lsof](https://spdx.org/licenses/lsof.html)

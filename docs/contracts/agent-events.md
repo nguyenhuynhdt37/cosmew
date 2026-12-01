@@ -19,7 +19,14 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.86.
+envelope version 1.85. Enabled runs advertise 1.87.
+
+Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
+probe carries a target identity, a typed observation, assertions for HTTP/terminal, a SHA-256 digest
+and a bounded excerpt. Evidence retains its tracked-write generation and freshness. Trusted
+`tool.result.verification.probe` supplies observations to the ledger. Journal formats from 1.86
+remain readable because the new fields are optional. IPC stays at protocol 4 with these additive
+snapshot fields.
 
 ## Earlier shared contracts
 

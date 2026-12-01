@@ -1,3 +1,4 @@
+import {isVerificationProbeTool} from '@cosmew/contracts';
 import {homedir} from 'node:os';
 import {isAbsolute, join, resolve} from 'node:path';
 import {
@@ -231,7 +232,11 @@ export class TurnTools {
   }
 
   descriptor(call: ToolCall) {
-    if (call.name === 'verification_plan' && this.options.verification) return this.options.port?.verificationPlan?.();
+    if (this.options.verification) {
+      if (call.name === 'verification_plan') return this.options.port?.verificationPlan?.();
+      if (isVerificationProbeTool(call.name))
+        return this.options.port?.verificationProbes?.().find(d => d.name === call.name);
+    }
     return this.options.port?.descriptors().find(d => d.name === call.name);
   }
 

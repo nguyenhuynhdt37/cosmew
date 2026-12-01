@@ -9,6 +9,8 @@ import type {
 } from '@cosmew/contracts';
 import {sandboxConfig, type ToolDispatcherOptions} from './context';
 import {createHandlers} from './handlers';
+import {verificationHttpHandler, verificationTerminalHandler} from './handlers/verification-probes';
+import type {ToolHandler} from './handlers/types';
 import {verificationPlanDescriptor} from './handlers/verification-plan';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
@@ -34,13 +36,22 @@ export class ToolDispatcher implements ToolPort {
   private readonly mcpTools: McpToolSource;
   private readonly orchestrator: ToolOrchestrator;
   private readonly instructions: InstructionReader;
+  private readonly probes: Map<string, ToolHandler>;
   constructor(private readonly options: ToolDispatcherOptions) {
     const filesystem = new FileSystemRuntime(options);
     this.mcpTools = new McpToolSource(options);
     for (const handler of createHandlers(options, filesystem)) this.registry.register(handler);
     this.registry.register(toolSearchHandler(options, this.mcpTools));
     this.registry.register(mcpResourceHandler(options));
-    this.orchestrator = new ToolOrchestrator(options, new ToolRouter(this.registry, this.mcpTools));
+    this.probes = new Map(
+      [verificationHttpHandler(options), verificationTerminalHandler(options)].map(handler => [
+        handler.descriptor.name,
+        handler,
+      ]),
+    );
+    this.orchestrator = new ToolOrchestrator(options, new ToolRouter(this.registry, this.mcpTools), this.probes, () =>
+      this.verificationBrowserTools(),
+    );
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
   }
   descriptors() {
@@ -53,6 +64,23 @@ export class ToolDispatcher implements ToolPort {
   }
   verificationPlan() {
     return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;
+  }
+
+  verificationProbes() {
+    const config = sandboxConfig(this.options);
+    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
+    return [...this.probes.values()]
+      .filter(
+        handler =>
+          handler.available() &&
+          this.options.toolPolicy?.(handler.descriptor.name) !== 'deny' &&
+          (handler.descriptor.name !== 'verify_terminal' || this.options.toolPolicy?.('exec_command') !== 'deny'),
+      )
+      .map(handler => handler.descriptor);
+  }
+
+  verificationBrowserTools() {
+    return this.mcpTools.verificationBrowserTools();
   }
 
   verificationOracle(path: string, signal?: AbortSignal) {

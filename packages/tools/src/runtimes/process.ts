@@ -39,6 +39,13 @@ export function commandOutcomeResult(
     target,
     truncated: truncated || undefined,
     durationMs,
+    commandObservation: {
+      output: outcome.capturedOutput
+        ? outcome.capturedOutput.stdout + '\n' + outcome.capturedOutput.stderr
+        : outcome.output,
+      truncated: (outcome.capturedOutput?.omittedBytes ?? outcome.omittedBytes) > 0 || incomplete,
+      identity: outcome.verificationIdentity,
+    },
     ...(outcome.capturedOutput ? {commandCapture: {...outcome.capturedOutput, incomplete}} : {}),
   };
   switch (outcome.kind) {

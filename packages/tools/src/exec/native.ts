@@ -27,6 +27,8 @@ import {
   type CommandRuntimeCapabilities,
   type CommandSandbox,
   type CommandSessionInfo,
+  type RunningVerificationTask,
+  type TerminalProbeControl,
   type RuntimeAvailability,
   type ServiceProcess,
 } from '@cosmew/contracts';
@@ -136,6 +138,7 @@ interface NativeSession {
   pid?: number;
   pipeChild?: ChildProcess;
   ptyChild?: ReturnType<typeof Bun.spawn>;
+  probe?: TerminalProbeControl;
 }
 
 /**
@@ -209,7 +212,11 @@ export class NativeCommandRuntime implements CommandRuntime {
   backgroundCurrentTask(sessionId?: string): BackgroundTask | undefined {
     const session = [...this.sessions.values()].find(
       value =>
-        value.busy && !value.ended && !value.background && (!sessionId || value.request.taskSessionId === sessionId),
+        value.busy &&
+        !value.ended &&
+        !value.background &&
+        !value.probe &&
+        (!sessionId || value.request.taskSessionId === sessionId),
     );
     if (!session) return undefined;
     this.moveToBackground(session);
@@ -613,7 +620,40 @@ export class NativeCommandRuntime implements CommandRuntime {
     };
   }
 
-  async run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
+  verificationTask(id: string, ownerSessionId: string): RunningVerificationTask | undefined {
+    const session = this.sessions.get(id);
+    if (
+      !session?.background ||
+      session.ended ||
+      session.exitObserved ||
+      session.stop ||
+      !session.pid ||
+      session.request.taskSessionId !== ownerSessionId
+    )
+      return;
+    // A network namespace with its own loopback cannot be reached by a host-side probe.
+    if (process.platform === 'linux' && !session.sandbox.unsandboxed) return;
+    return {
+      cwd: session.request.cwd,
+      processId: session.pid,
+      startedAt: session.start,
+      runMarker: session.request.verificationRunMarker,
+    };
+  }
+
+  run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
+    return this.runSession(request, signal);
+  }
+
+  runTerminalProbe(request: CommandRequest, control: TerminalProbeControl, signal?: AbortSignal) {
+    return this.runSession({...request, tty: true}, signal, control);
+  }
+
+  private async runSession(
+    request: CommandRequest,
+    signal?: AbortSignal,
+    probe?: TerminalProbeControl,
+  ): Promise<CommandOutcome> {
     if (this.closed || this.invalidWorkspaceReason) throw new FutrynError('UNSUPPORTED');
     const sandbox = request.sandbox ?? READ_ONLY;
     if (!sandbox.unsandboxed && !this.availability().ok) throw new FutrynError('UNSUPPORTED');
@@ -645,6 +685,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     const baseArgv = shellArgvForPlatform(request, execOs, execPath);
     const argv = sandbox.unsandboxed === true ? baseArgv : this.sandbox!.wrap(baseArgv, sandbox, cwd.absolute);
     const session = createSession({...request, cwd: cwd.absolute}, sandbox);
+    session.probe = probe;
 
     try {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
@@ -670,6 +711,31 @@ export class NativeCommandRuntime implements CommandRuntime {
     signal?.addEventListener('abort', abort, {once: true});
     session.releaseAbort = () => signal?.removeEventListener('abort', abort);
 
+    if (probe) {
+      let outcome: CommandOutcome;
+      const deadline = AbortSignal.timeout(request.timeoutMs);
+      const controlSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      try {
+        await probe.run(
+          {
+            alive: () => !session.ended && !session.exitObserved && !session.stop,
+            write: keys => {
+              if (!session.ended && !session.stop) sendInput(session, keys);
+            },
+            resize: (cols, rows) => this.resize(session.id, cols, rows),
+          },
+          controlSignal,
+        );
+        outcome = this.outcome(session);
+      } finally {
+        await this.stop(session, deadline.aborted ? 'timeout' : 'cancelled');
+        session.releaseAbort?.();
+        this.sessions.delete(session.id);
+      }
+      signal?.throwIfAborted();
+      if (session.unconfirmed || session.stop === 'timeout') outcome = this.outcome(session);
+      return {...outcome, sessionId: undefined};
+    }
     try {
       return await this.collect(session, request.yieldTimeMs ?? request.timeoutMs + 2500, signal);
     } finally {
@@ -681,8 +747,15 @@ export class NativeCommandRuntime implements CommandRuntime {
   private startPty(session: NativeSession, argv: string[], cwd: string): void {
     const child = Bun.spawn(argv, {
       cwd,
-      env: this.env(true, session.sandbox.unsandboxed === true, session.sandbox),
-      terminal: {cols: 120, rows: 40, data: (_terminal, data) => recordOutput(session, 'stdout', Buffer.from(data))},
+      env: this.sessionEnv(session),
+      terminal: {
+        cols: 120,
+        rows: 40,
+        data: (_terminal, data) => {
+          session.probe?.onData(data);
+          recordOutput(session, 'stdout', Buffer.from(data));
+        },
+      },
     });
     session.ptyChild = child;
     session.pid = child.pid;
@@ -695,11 +768,17 @@ export class NativeCommandRuntime implements CommandRuntime {
     });
   }
 
+  private sessionEnv(session: NativeSession) {
+    const env = this.env(session.tty, session.sandbox.unsandboxed === true, session.sandbox);
+    const marker = session.request.verificationRunMarker;
+    return marker ? {...env, COSMEW_VERIFY_RUN: marker} : env;
+  }
+
   /** Pipe session: a detached process group on POSIX (hidden console on Windows) so the whole tree can be stopped. */
   private startPipes(session: NativeSession, argv: string[], cwd: string): void {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
-      env: this.env(false, session.sandbox.unsandboxed === true, session.sandbox),
+      env: this.sessionEnv(session),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       ...(process.platform === 'win32' ? {windowsHide: true} : {}),
@@ -823,6 +902,16 @@ export class NativeCommandRuntime implements CommandRuntime {
       // Once a shell yields, even a short or empty window participates in archive redaction.
       ...(session.capture && (omittedBytes || !session.ended || session.yielded)
         ? {capturedOutput: session.capture.result()}
+        : {}),
+      ...(session.request.verificationRunMarker || session.probe
+        ? {
+            verificationIdentity: {
+              processSessionId: session.id,
+              processId: session.pid,
+              startedAt: session.start,
+              runMarker: session.request.verificationRunMarker,
+            },
+          }
         : {}),
       durationMs: Date.now() - session.start,
       lifecycle: {

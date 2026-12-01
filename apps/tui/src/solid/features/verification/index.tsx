@@ -11,6 +11,9 @@ const statusLabels: Record<VerificationVerdict['status'], string> = {
   unknown: 'Insufficient evidence',
   blocked: 'Check unavailable',
 };
+const probeLabels = {command: 'Command', http: 'HTTP', terminal: 'Terminal', browser: 'Browser'} as const;
+const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
+
 const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
   in_progress: 'Checking',
   verified: 'Verified',
@@ -44,7 +47,11 @@ export function VerificationDialog(props: DialogProps) {
             ? [
                 {
                   id: `${criterion.id}:${id}`,
-                  label: item.stale ? 'Outdated evidence' : 'Evidence',
+                  label: item.probe
+                    ? `${item.stale ? '⚠' : evidenceIcons[item.status]} ${probeLabels[item.probe.kind]}${item.stale ? ' · outdated' : ''}`
+                    : item.stale
+                      ? 'Outdated evidence'
+                      : 'Evidence',
                   description: item.reason,
                   group,
                 },
@@ -59,7 +66,15 @@ export function VerificationDialog(props: DialogProps) {
             description: oracle.path,
             group,
           })),
-        {id: `${criterion.id}:verdict`, label: statusLabels[criterion.status], description: criterion.reason, group},
+        {
+          id: `${criterion.id}:verdict`,
+          label:
+            criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
+              ? '⚠ Browser'
+              : statusLabels[criterion.status],
+          description: criterion.reason,
+          group,
+        },
       ];
     });
   });

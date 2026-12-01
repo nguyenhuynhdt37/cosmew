@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày: 2026-12-01. Trạng thái: áp dụng cho R01 giai đoạn 1. Giới thiệu trong contract 1.86, giữ schema SQLite hiện tại.
+Ngày: 2026-12-01. Trạng thái: áp dụng cho R01 giai đoạn 1 và 2. Giới thiệu trong contract 1.86, bổ sung probe runtime trong 1.87, giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -37,9 +37,52 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   JSONL Off giữ phiên bản phong bì 1.85 của Fast Mode ([ADR 0148](0148-session-fast-mode.md)). Schema output vẫn
   ra JSON thuần, dòng trạng thái đi stderr khi yêu cầu JSON Schema.
 
+## Probe runtime ở giai đoạn 2
+
+- Controller dùng biên nhận đã định kiểu của ToolDispatcher. Bằng chứng lưu loại `command`, `http`,
+  `terminal` hoặc `browser`, định danh đích, SHA-256, quan sát/assertion có kiểu và trích đoạn đã redact.
+  Thế hệ ghi trong bằng chứng là sequence của lần ghi có theo dõi gần nhất tại lúc bắt đầu quan sát.
+  Với HTTP, lần khởi động task phải thuộc cùng thế hệ. Với snapshot trình duyệt, lần điều hướng cũng phải
+  thuộc thế hệ đó. Lời nhắc, nội dung màn hình và chuỗi như `VERDICT: PASS` chỉ là dữ liệu quan sát.
+- `exec_command` và lần collect chỉ đọc giữ nguyên đường cấp quyền. Host đọc dòng tổng kết của Bun,
+  Vitest, Jest, pytest, Go và Cargo. Zero-run/skip-only có tổng kết nhận diện được cho kết quả thiếu bằng
+  chứng. Với Bun, lưu thêm số lần gọi `expect()` khi runner báo. Quiet mode hoặc reporter tuỳ biến có thể
+  thiếu số đo. Exit code vẫn là phép kiểm khi người dùng yêu cầu một lệnh kiểm cụ thể.
+- `verify_http` hỗ trợ GET, HEAD và POST JSON. Đích chỉ có thể là `http://127.0.0.1`, `http://localhost`
+  hoặc `http://[::1]`. `localhost` dùng trực tiếp hai địa chỉ loopback cố định. Dispatcher áp quy tắc
+  WebFetch cho origin và duyệt quyền `network.connect` theo đúng task, phương thức, URL và payload.
+  Native runtime xác nhận task nền còn sống và thuộc phiên đang gọi. Host dùng `lsof` hệ thống để xác nhận
+  listener thuộc nhóm tiến trình của task và kiểm lại peer trên đúng kết nối TCP trước khi gửi byte HTTP.
+  Timeout bao gồm chờ listener, chờ peer và nhận phản hồi. Transport dùng socket đã kiểm tra cho đúng một
+  yêu cầu, với header nội bộ, không cookie, thông tin đăng nhập, DNS ngoài máy hay redirect. Đọc tối đa
+  64 KiB body. Assertion gồm status, header, chuỗi body và JSON Pointer RFC 6901.
+- Command khởi động khi kiểm chứng bật nhận `COSMEW_VERIFY_RUN`. Ứng dụng có thể trả giá trị đó qua
+  `X-Cosmew-Verify-Run`. Khi không có header, bằng chứng HTTP ghi task, PID listener, thời gian khởi động
+  và port. Marker khác làm phép kiểm bị chặn. Sau lần ghi mới, khởi động lại task trước khi kiểm lại.
+  Linux với sandbox dùng namespace loopback riêng nên HTTP host từ chối đích đó. HTTP trên host Linux
+  và Windows: **Needs verification**.
+- `verify_terminal` dùng cùng bước kiểm lệnh, cwd và sandbox với `exec_command`. Phím có bước duyệt
+  `process.execute` riêng, xem trước được toàn bộ và xét lại quyền trước khi gửi. PTY riêng dùng script
+  wait, keys, resize, sau đó kiểm chữ hiện/vắng hoặc hàng cursor (1-based). Dùng mô hình ô VT giới hạn
+  từ bộ fixture của sản phẩm. PTY giữ lease của lệnh, được thu hồi khi hoàn thành, hết hạn hoặc bị huỷ.
+  macOS đã được chạy với fixture PTY thật. PTY Linux/Windows: **Needs verification**.
+- Với MCP do người dùng cấu hình, danh mục tool có navigation và snapshot/screenshot sẽ được nhắc trong
+  guidance, kể cả khi phải tải qua `tool_search`. Call giữ nguyên quyền MCP. Bằng chứng ghi tên server,
+  tool, URL đã gắn với navigation trong cùng phiên, digest và trích đoạn. Để chứng minh literal trên
+  trang, snapshot phải báo đúng URL và chứa literal. Đích loopback còn cần marker của một HTTP probe
+  đã xác nhận quyền sở hữu và marker đó phải xuất hiện trong snapshot. Screenshot và snapshot thiếu
+  thông tin định danh vẫn cung cấp quan sát hỗ trợ. Khi thiếu browser MCP, giao diện báo cách thêm ở
+  `/mcp`. Fixture stdio xác nhận đường tích hợp. Playwright và Chrome DevTools MCP thật:
+  **Needs verification**.
+- Strict yêu cầu quan sát runtime đúng đích cho tiêu chí hành vi. Light/Adaptive dùng cùng phép đối chiếu
+  khi có bằng chứng, với chính sách tiếp tục của Light. Tiêu chí literal phải đến từ yêu cầu người dùng.
+  Ví dụ HTTP là câu ``GET /api/items returns 200 and body contains `apple`.`` và ví dụ PTY là
+  ``TUI `bun menu.ts` after pressing `x` shows `Selected`.``
+  Câu mô tả chưa đủ để đối chiếu cơ học giữ khoảng trống trong phán quyết. `/verify` hiện từng quan sát,
+  loại probe, assertion và trạng thái cũ/thiếu khả năng.
+
 ## Phạm vi bằng chứng
 
-Exit code xác nhận kết quả lệnh, còn số assertion chạy hoặc test bị skip cần một oracle mạnh hơn. Tệp và
-phụ thuộc được nêu rõ có bảo vệ digest, còn dữ liệu ngoài phạm vi ghi có theo dõi hoặc phụ thuộc ngầm của runner
-có thể đổi mà host chưa thấy. HTTP/PTY/browser, đánh giá rủi ro Adaptive và agent kiểm chứng độc lập dành cho
-các giai đoạn sau.
+Mức chứng minh vẫn phụ thuộc oracle được ghim, các lần ghi có theo dõi và phạm vi quan sát đã giới hạn.
+Thay đổi qua shell, tệp ngoài phạm vi và phụ thuộc ngầm có thể chưa được host quan sát. Giai đoạn tiếp theo
+tập trung vào xếp hạng rủi ro Adaptive và agent kiểm chứng độc lập.

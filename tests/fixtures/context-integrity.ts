@@ -1,4 +1,4 @@
-/** Shared by the R05 contract tests and the B0/B1 benchmark. No network or child processes. */
+/** Scripted provider fixture for the continuation and verification contract tests. */
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,7 +13,7 @@ import {
   SqliteToolOutputArchive,
 } from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
-import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';
+import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolDispatcherOptions} from '@cosmew/tools';
 import {ProjectContextLoader, WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
 
@@ -99,6 +99,8 @@ export function makeHarness(
     failSummary?: boolean;
     commandOutput?: string;
     commandNames?: readonly string[];
+    commandRuntime?: (workspace: string) => CommandRuntime;
+    mcp?: ToolDispatcherOptions['mcp'];
     codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
     onEvent?: (event: import('@cosmew/contracts').ModelEvent) => void;
     verification?: import('@cosmew/contracts').VerificationSettings;
@@ -223,6 +225,7 @@ export function makeHarness(
       };
     },
   };
+  const commandRuntime = options.commandRuntime?.(workspace);
   let permissionContext = 'original-rules';
   let archive = options.archive ? new SqliteToolOutputArchive(db) : undefined;
   const dispatcher = options.tools
@@ -244,11 +247,13 @@ export function makeHarness(
               },
             }
           : {}),
-        commands: toolNames.includes('exec_command') ? commands : undefined,
+        ...(options.mcp ? {mcp: options.mcp} : {}),
+        ...(commandRuntime || options.mcp ? {sessionId: () => conversation.id} : {}),
+        commands: toolNames.includes('exec_command') ? (commandRuntime ?? commands) : undefined,
         sandbox: () => ({
           ...DEFAULT_SANDBOX_CONFIG,
           enabled: false,
-          ...(toolNames.includes('write') || toolNames.includes('edit') ? {readOnly: false} : {}),
+          ...(commandRuntime || toolNames.includes('write') || toolNames.includes('edit') ? {readOnly: false} : {}),
         }),
       })
     : undefined;
@@ -256,6 +261,8 @@ export function makeHarness(
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
+    verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
+    verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),
     verificationOracle: dispatcher.verificationOracle.bind(dispatcher),
   };
   const make = (id?: string) =>

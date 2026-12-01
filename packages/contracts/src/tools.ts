@@ -193,6 +193,8 @@ export type ToolResult = z.infer<typeof toolResultSchema>;
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
   verificationPlan?(): ToolDescriptor | undefined;
+  verificationProbes?(): ToolDescriptor[];
+  verificationBrowserTools?(): string[];
   verificationOracle?(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined>;
   invoke(
     call: ToolCall,

@@ -1,0 +1,344 @@
+import {isDeepStrictEqual} from 'node:util';
+import {
+  BROWSER_PROBE_HINT,
+  httpAssertionSchema,
+  screenAssertionSchema,
+  type HttpAssertion,
+  type RuntimeCriterion,
+  type ScreenAssertion,
+  type VerificationEvidence,
+  type VerificationProbe,
+} from '@cosmew/contracts';
+import type {Ledger} from '../context/continuation-ledger';
+
+function httpClause(text: string): HttpAssertion | undefined {
+  const status = /^(?:returns? (?:status )?|status (?:is |equals )?)(\d{3})$/i.exec(text);
+  const body = /^body contains `([^`]+)`$/i.exec(text);
+  const header = /^header `([^`]+)` equals `([^`]+)`$/i.exec(text);
+  const json = /^JSON `([^`]*)` equals `([^`]+)`$/i.exec(text);
+  try {
+    const assertion = status
+      ? {kind: 'status', equals: Number(status[1])}
+      : body
+        ? {kind: 'body_contains', text: body[1]}
+        : header
+          ? {kind: 'header', name: header[1]!.toLowerCase(), equals: header[2]}
+          : json
+            ? {kind: 'json_equals', path: json[1], equals: JSON.parse(json[2]!)}
+            : undefined;
+    return httpAssertionSchema.safeParse(assertion).data;
+  } catch {
+    return undefined;
+  }
+}
+
+function webURL(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    // Free-form requirements can still be shown as unevaluated.
+  }
+}
+
+export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
+  const text = raw.trim().replace(/[.!]$/, '');
+  const request = /^(?:(?:the )?(?:local )?(?:HTTP|API) )?(GET|POST|HEAD) (?:`([^`]+)`|(\S+)) (.+)$/i.exec(text);
+  if (request) {
+    const [, method, quoted, bare, conditions] = request;
+    const target = quoted ?? bare!;
+    const assertions = (conditions?.split(/ and (?=(?:status |body |header |JSON ))/i) ?? []).map(httpClause);
+    return {
+      kind: 'http',
+      method: method!.toUpperCase() as 'GET' | 'POST' | 'HEAD',
+      ...(target.startsWith('/') ? {path: target} : {url: webURL(target)}),
+      assertions: assertions.length <= 8 && assertions.every(a => a !== undefined) ? assertions : [],
+    };
+  }
+  const terminal =
+    /^(?:the )?(?:TUI|terminal)(?: command)? `([^`]+)` (?:(?:after pressing `([^`]+)`,? )?)(shows|contains|does not show|does not contain|has cursor row) (?:`([^`]+)`|(\d+))$/i.exec(
+      text,
+    );
+  if (terminal) {
+    const [, command, keys, predicate, literal, row] = terminal;
+    const assertion = screenAssertionSchema.safeParse(
+      predicate?.toLowerCase() === 'has cursor row'
+        ? {kind: 'cursor_row', equals: Number(row ?? literal)}
+        : {kind: /^does not/i.test(predicate!) ? 'text_absent' : 'text_present', text: literal},
+    ).data;
+    return {
+      kind: 'terminal',
+      command,
+      ...(keys && keys.length <= 256 ? {keys} : {}),
+      assertions: assertion && (!keys || keys.length <= 256) ? [assertion] : [],
+    };
+  }
+  const browser =
+    /^(?:the )?(?:web page|browser(?: page)?) (?:`([^`]+)`|(https?:\/\/\S+)) (?:shows|contains|displays) `([^`]+)`$/i.exec(
+      text,
+    );
+  if (browser) return {kind: 'browser', url: webURL(browser[1] ?? browser[2]!), text: boundedLiteral(browser[3])};
+  const cli =
+    /^(?:the )?(?:CLI(?: command)?|command|run) `([^`]+)` (?:prints|outputs|shows|(?:and (?:the )?)?output contains) `([^`]+)`$/i.exec(
+      text,
+    );
+  if (cli) return {kind: 'command', command: cli[1], text: boundedLiteral(cli[2])};
+
+  if (/\b(browser|web page|web app|web UI|website|playwright|devtools|trang web|trình duyệt)\b/i.test(text))
+    return {kind: 'browser'};
+  if (/\b(API|HTTP|endpoint)\b/i.test(text)) return {kind: 'http', assertions: []};
+  if (/\b(TUI|PTY|terminal screen|màn hình terminal)\b/i.test(text)) return {kind: 'terminal', assertions: []};
+  if (/\b(CLI|stdout|stderr|command output)\b/i.test(text)) return {kind: 'command'};
+}
+
+function boundedLiteral(text?: string): string | undefined {
+  return text && text.length <= 512 ? text : undefined;
+}
+
+function matches(requirement: RuntimeCriterion, probe: VerificationProbe) {
+  switch (requirement.kind) {
+    case 'http': {
+      if (probe.kind !== 'http') return false;
+      const url = new URL(probe.target.url);
+      return (
+        (!requirement.url || requirement.url === url.href) &&
+        (!requirement.path || requirement.path === url.pathname + url.search) &&
+        (!requirement.method || requirement.method === probe.target.method)
+      );
+    }
+    case 'terminal':
+      return probe.kind === 'terminal' && (!requirement.command || requirement.command === probe.target.command);
+    case 'browser':
+      return probe.kind === 'browser' && (!requirement.url || requirement.url === probe.target.url);
+    case 'command':
+      return probe.kind === 'command' && (!requirement.command || requirement.command === probe.target.command);
+  }
+}
+
+function asserted<T extends HttpAssertion | ScreenAssertion>(
+  expected: T[],
+  observed: {assertion: T; passed: boolean}[],
+): 'unknown' | 'fail' | 'pass' {
+  const checks = expected.map(assertion =>
+    observed.find(check =>
+      Object.entries(assertion).every(([key, value]) => isDeepStrictEqual(Reflect.get(check.assertion, key), value)),
+    ),
+  );
+  if (!checks.length || checks.some(check => !check)) return 'unknown';
+  return checks.every(check => check?.passed) ? 'pass' : 'fail';
+}
+
+export function assertionLabel(assertion: HttpAssertion | ScreenAssertion): string {
+  switch (assertion.kind) {
+    case 'status':
+      return `status equals ${assertion.equals}`;
+    case 'header':
+      return `header ${assertion.name} equals ${JSON.stringify(assertion.equals)}`;
+    case 'body_contains':
+      return `body contains ${JSON.stringify(assertion.text)}`;
+    case 'json_equals':
+      return `JSON ${assertion.path || '(root)'} equals ${JSON.stringify(assertion.equals)}`;
+    case 'text_present':
+      return `screen contains ${JSON.stringify(assertion.text)}`;
+    case 'text_absent':
+      return `screen omits ${JSON.stringify(assertion.text)}`;
+    case 'cursor_row':
+      return `cursor at row ${assertion.equals}`;
+  }
+}
+
+const statusHint: Record<RuntimeCriterion['kind'], string> = {
+  command: 'No fresh observation of the requested command output.',
+  http: 'No fresh HTTP observation establishes the requested endpoint and assertions.',
+  terminal: 'No fresh terminal observation establishes the requested command and screen predicates.',
+  browser: 'No fresh browser observation establishes the requested page and behaviour.',
+};
+
+function runtimeResult(
+  criterion: RuntimeCriterion,
+  probe: VerificationProbe,
+  root: boolean,
+  localBrowserMarker?: string,
+): {status: VerificationEvidence['status']; reason: string} {
+  if (probe.kind === 'http' && criterion.kind === 'http') {
+    const observed = probe.observation;
+    const status =
+      observed.error || observed.marker === 'mismatch'
+        ? 'blocked'
+        : root && (criterion.url || criterion.path)
+          ? asserted(criterion.assertions, probe.assertions)
+          : 'unknown';
+    const details = probe.assertions.map(check => `${check.passed ? '✔' : '✗'} ${assertionLabel(check.assertion)}`);
+    return {
+      status,
+      reason: [
+        `HTTP ${probe.target.method} ${new URL(probe.target.url).pathname}${observed.status === undefined ? '' : ' → ' + observed.status}`,
+        ...(observed.error
+          ? [observed.error]
+          : observed.marker === 'mismatch'
+            ? ['The run marker did not match.']
+            : details),
+      ].join(', '),
+    };
+  }
+  if (probe.kind === 'terminal' && criterion.kind === 'terminal') {
+    const status =
+      root && criterion.command && (criterion.keys ?? '') === (probe.target.keys ?? '')
+        ? asserted(criterion.assertions, probe.assertions)
+        : 'unknown';
+    const details = probe.assertions.map(check => `${check.passed ? '✔' : '✗'} ${assertionLabel(check.assertion)}`);
+    return {
+      status: probe.observation.error && !details.length ? 'blocked' : status,
+      reason: [
+        `Terminal ${probe.observation.cols}×${probe.observation.rows}`,
+        ...details,
+        ...(probe.observation.error ? [probe.observation.error] : []),
+      ].join(', '),
+    };
+  }
+  if (probe.kind === 'command' && criterion.kind === 'command') {
+    const status =
+      !root || !criterion.command || !criterion.text
+        ? 'unknown'
+        : probe.observation.exitCode !== 0
+          ? 'fail'
+          : probe.excerpt.includes(criterion.text)
+            ? 'pass'
+            : probe.observation.truncated
+              ? 'unknown'
+              : 'fail';
+    return {status, reason: `Command output · exit ${probe.observation.exitCode ?? 'unconfirmed'}`};
+  }
+  if (probe.kind === 'browser' && criterion.kind === 'browser') {
+    const url = probe.target.url ? new URL(probe.target.url) : undefined;
+    // A loopback browser snapshot needs an application run marker correlated with an owned HTTP probe.
+    const loopback = url && /^(?:localhost\.?$|127\.|\[::1\]$|\[::ffff:7f)/i.test(url.hostname);
+    const snapshot = probe.excerpt.split(/(?:^|\n)### (?:Snapshot|Page snapshot)\s*\n/i)[1];
+    const matched =
+      root &&
+      (!loopback || (!!localBrowserMarker && !!snapshot?.includes(localBrowserMarker))) &&
+      probe.observation.urlConfirmed &&
+      criterion.text &&
+      probe.observation.observed &&
+      probe.observation.action === 'snapshot' &&
+      snapshot?.includes(criterion.text);
+    return {
+      status: matched ? 'pass' : 'unknown',
+      reason: `Browser ${probe.observation.action} via ${probe.target.server}${url ? ' · ' + url.origin + url.pathname : ''}`,
+    };
+  }
+  return {status: 'unknown', reason: statusHint[criterion.kind]};
+}
+
+export interface RuntimeObservation {
+  item: VerificationEvidence;
+  matchedStatus: VerificationEvidence['status'];
+}
+
+function executionStatus(probe: VerificationProbe): VerificationEvidence['status'] {
+  switch (probe.kind) {
+    case 'http':
+      if (probe.observation.error || probe.observation.marker === 'mismatch') return 'blocked';
+      return probe.assertions.every(check => check.passed) ? 'pass' : 'fail';
+    case 'terminal':
+      if (!probe.assertions.length) return 'blocked';
+      return probe.assertions.every(check => check.passed) ? 'pass' : 'fail';
+    case 'command':
+      if (probe.observation.exitCode === null) return 'unknown';
+      return probe.observation.exitCode === 0 ? 'pass' : 'fail';
+    case 'browser':
+      return probe.observation.observed ? 'unknown' : 'blocked';
+  }
+}
+
+export function runtimeObservations(
+  criterion: RuntimeCriterion,
+  acceptedSeq: number,
+  ledger: Ledger,
+  generation: number,
+  generationAt: (ledger: Ledger, seq?: number) => number,
+): RuntimeObservation[] {
+  return ledger.runtimeProbes
+    .filter(entry => entry.seq > acceptedSeq && matches(criterion, entry.probe))
+    .slice(-8)
+    .map(entry => {
+      const {probe, startedSeq, seq, callId} = entry;
+      const launch = probe.kind === 'http' ? ledger.verificationLaunches.get(probe.target.taskId) : undefined;
+      const navigationId = probe.kind === 'browser' ? probe.target.navigationCallId : undefined;
+      const nav = navigationId
+        ? ledger.runtimeProbes.findLast(entry => entry.callId === navigationId && entry.seq < startedSeq)
+        : undefined;
+      const observed = generationAt(ledger, (launch ?? nav?.startedSeq ?? startedSeq) - 1);
+      const stale = observed !== generation || generationAt(ledger, seq) !== observed;
+      const root =
+        probe.kind === 'http'
+          ? launch !== undefined && probe.target.workspaceScoped
+          : probe.kind === 'terminal'
+            ? probe.target.cwd === '.'
+            : probe.kind === 'command'
+              ? ledger.checks.some(check => check.callId === callId && check.verificationRoot)
+              : nav !== undefined;
+      const localBrowserMarker =
+        probe.kind === 'browser' && probe.target.origin
+          ? (ledger.runtimeProbes.findLast(entry => {
+              if (
+                entry.seq >= startedSeq ||
+                entry.probe.kind !== 'http' ||
+                entry.probe.target.origin !== probe.target.origin ||
+                entry.probe.observation.marker !== 'matched' ||
+                !entry.probe.target.workspaceScoped
+              )
+                return false;
+              const source = ledger.verificationLaunches.get(entry.probe.target.taskId);
+              return (
+                source !== undefined &&
+                generationAt(ledger, source - 1) === observed &&
+                generationAt(ledger, entry.seq) === observed
+              );
+            })?.probe as Extract<VerificationProbe, {kind: 'http'}> | undefined)
+          : undefined;
+      const {status, reason} = runtimeResult(criterion, probe, root, localBrowserMarker?.target.runMarker);
+      return {
+        matchedStatus: status,
+        item: {
+          id: `probe:${seq}`,
+          callId,
+          kind: 'check',
+          generation: observed,
+          stale,
+          status: executionStatus(probe),
+          probe,
+          digest: probe.digest,
+          reason: stale
+            ? `${reason} · Workspace changed. ${probe.kind === 'http' ? 'Restart the server and probe again.' : 'Observe the target again.'}`
+            : reason,
+        },
+      };
+    });
+}
+
+export function runtimeVerdict(
+  criterion: RuntimeCriterion,
+  evidence: RuntimeObservation[],
+  browserAvailable: boolean,
+): Pick<VerificationEvidence, 'status' | 'reason'> {
+  const fresh = evidence.filter(({item}) => !item.stale);
+  const settled = fresh.filter(({matchedStatus}) => matchedStatus === 'pass' || matchedStatus === 'fail');
+  if (
+    criterion.kind === 'http' &&
+    criterion.path &&
+    new Set(settled.flatMap(({item}) => (item.probe?.kind === 'http' ? [item.probe.target.origin] : []))).size > 1
+  )
+    return {status: 'unknown', reason: 'Multiple origins served this route. The requirement needs a specific origin.'};
+  const selected = settled.at(-1) ?? fresh.findLast(item => item.matchedStatus === 'blocked');
+  if (selected) return {status: selected.matchedStatus, reason: selected.item.reason};
+  if (criterion.kind === 'browser' && !browserAvailable)
+    return {status: 'blocked', reason: `Not checked in a browser. ${BROWSER_PROBE_HINT}.`};
+  return {
+    status: 'unknown',
+    reason:
+      evidence.length && !fresh.length
+        ? 'The matching observation predates a tracked workspace change.'
+        : statusHint[criterion.kind],
+  };
+}

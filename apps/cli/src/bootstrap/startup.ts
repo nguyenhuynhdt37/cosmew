@@ -551,6 +551,8 @@ export function startup(
         tools.invoke(call, signal, onOutput, onEvent, verification),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
+      verificationProbes: () => tools.verificationProbes?.() ?? [],
+      verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
     };
   };
 
@@ -1666,6 +1668,7 @@ export function startup(
           }
         },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
+        networkPolicy: origin => permissionRuleDecision(client?.permissionRules(), {tool: 'WebFetch', target: origin}),
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
         commands: commands(),
@@ -1807,15 +1810,17 @@ export function startup(
       verificationOracle: (path, signal) =>
         toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
       verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
+      verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
+      verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
       invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
         if (toolsEnabled()) {
           const analysis = ['plan', 'review'].includes(client?.mode() ?? 'chat');
           const descriptor =
             verification && call.name === 'verification_plan'
               ? tools().verificationPlan()
-              : tools()
-                  .descriptors()
-                  .find(item => item.name === call.name);
+              : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
+                  item => item.name === call.name,
+                );
           if (analysis && !analysisCapability(descriptor?.capability))
             return {
               callId: call.id,

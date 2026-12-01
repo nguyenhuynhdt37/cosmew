@@ -55,6 +55,8 @@ export interface CommandRequest {
   maxOutputBytes: number;
   /** Host requests a separate bounded capture for authorized evidence archival. */
   captureOutput?: boolean;
+  /** Generated only by the verification dispatcher. */
+  verificationRunMarker?: string;
   /** Wait before returning a running session (Codex yield_time_ms). Omitted: wait for exit or lease. */
   yieldTimeMs?: number;
   /** Defaults to `{mode:'read-only',network:false}` for runtimes that predate ADR 0034. */
@@ -85,6 +87,8 @@ export interface CommandOutcome {
   omittedBytes: number;
   /** Internal capture for the dispatcher to sanitize and archive. Never emitted as live or tool result output. */
   capturedOutput?: {stdout: string; stderr: string; omittedBytes: number};
+  /** Host-owned launch identity for verification receipts, including completed one-shot runs. */
+  verificationIdentity?: {processSessionId: string; processId?: number; startedAt: number; runMarker?: string};
   durationMs: number;
   lifecycle?: CommandLifecycle;
   /** The sandbox wrapper itself failed (bad profile, missing binary); the command never ran. */
@@ -147,6 +151,25 @@ export type CommandFilterOutcome =
   | {kind: 'exited'; exitCode: number | null}
   | {kind: 'timeout' | 'oversized' | 'unavailable'};
 
+export interface RunningVerificationTask {
+  cwd: string;
+  processId: number;
+  startedAt: number;
+  runMarker?: string;
+}
+
+export interface TerminalProbeControl {
+  onData(data: Uint8Array): void;
+  run(
+    terminal: {
+      write(keys: string): void;
+      resize(cols: number, rows: number): void;
+      alive(): boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<void>;
+}
+
 export interface CommandRuntime {
   readonly id: string;
   /** Human description shown in the approval prompt. */
@@ -157,6 +180,12 @@ export interface CommandRuntime {
   /** Bounded, direct argv with no shell, PTY, live output or network in the OS sandbox. */
   runFilter?(request: CommandFilterRequest, signal?: AbortSignal): Promise<CommandFilterOutcome>;
   session?(id: string): CommandSessionInfo | undefined;
+  verificationTask?(id: string, ownerSessionId: string): RunningVerificationTask | undefined;
+  runTerminalProbe?(
+    request: CommandRequest,
+    control: TerminalProbeControl,
+    signal?: AbortSignal,
+  ): Promise<CommandOutcome>;
   writeStdin?(
     id: string,
     chars: string,

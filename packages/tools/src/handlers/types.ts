@@ -1,6 +1,7 @@
 import type {CommandClassification} from '@cosmew/security';
 import type {
   CommandRuntime,
+  CommandRequest,
   CommandOutputChunk,
   CommandSandbox,
   ToolDescriptor,
@@ -19,6 +20,12 @@ export type PreparedTool = {
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: SubagentEvent) => void,
     callId?: string,
+    verification?: {
+      enabled: boolean;
+      authorizeKeys?: () => boolean;
+      authorizeNetwork?: () => boolean;
+      run?: (request: CommandRequest) => Promise<ToolOutput>;
+    },
   ): ToolOutput | Promise<ToolOutput>;
 } & (
   | {kind: 'patch'; plan: PatchPlan; runtime: ApplyPatchRuntime}
@@ -26,6 +33,7 @@ export type PreparedTool = {
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
   | {kind: 'verification-plan'}
+  | {kind: 'verification-http'; url: string; grantKey: string; review: string; mutates: boolean}
   | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
   /** Durable memory mutation; authorized as an edit, never as a workspace path. */
@@ -53,6 +61,8 @@ export type PreparedTool = {
       executionKey?: string;
       sessionId?: string;
       toolName?: string;
+      probeKeys?: string[];
+      observedCommand?: string;
       /** Effective sandbox of a launch; stdin carries its session's launch sandbox instead. */
       sandbox?: CommandSandbox;
       justification?: string;

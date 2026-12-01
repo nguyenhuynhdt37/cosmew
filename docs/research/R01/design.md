@@ -1,6 +1,6 @@
 # R01 — Adaptive Evidence-Driven Verification Engine (AEDVE): thiết kế
 
-Trạng thái: **thiết kế gốc (2026-12-01)**. Giai đoạn 1 xem [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
+Trạng thái: **thiết kế gốc (2026-12-01)**. Giai đoạn 1–2 xem [ADR 0147](../../adr/0147-host-verification.md). Nguồn: khảo sát chỉ đọc A3 (`survey.md`, bằng chứng
 `file:dòng`), ghi chú nghiên cứu (`related-work.md`), R05 (ADR 0145) và thiết kế R07.
 
 ## 1. Bài toán và nguyên tắc
@@ -99,3 +99,13 @@ thiếu khả năng. Chỉ số: tỷ lệ báo hoàn thành sai, hoàn thành �
 
 Desktop và trình duyệt first-party ngoài phạm vi đầu; Linux/Windows PTY/sandbox cần kiểm chứng; không tuyên bố
 vượt trội khi chưa có số đo; LLM-judge chỉ dùng có bằng chứng kèm theo và không là nguồn duy nhất.
+
+## 9. Trạng thái triển khai
+
+- **Giai đoạn 1 (contract 1.86).** Bộ điều khiển host, bằng chứng từ journal, oracle được ghim và
+  Off parity.
+- **Giai đoạn 2 (contract 1.87).** ToolDispatcher thu thập tổng kết runner, HTTP trên listener thuộc
+  task cùng phiên, ô màn hình PTY và quan sát MCP trình duyệt. `/verify` hiện bằng chứng theo tiêu chí.
+  Mỗi quan sát dùng thế hệ ghi, định danh đích và assertion từ yêu cầu gốc để đối chiếu. ADR 0147
+  mô tả marker, giới hạn và các trường hợp cần kiểm chứng thêm. Xem [báo cáo triển khai giai đoạn 2](../../../report-r01p2.md).
+- **Giai đoạn 3.** Xếp hạng probe theo rủi ro và đánh giá verifier độc lập.
