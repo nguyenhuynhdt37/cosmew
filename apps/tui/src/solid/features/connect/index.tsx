@@ -109,9 +109,13 @@ export function ConnectDialog(input: ConnectDialogProps) {
   const {revision} = useDialogRefresh();
   const task = useDialogTask();
 
-  const initialIntegration = initialProviderId
-    ? client.listIntegrations().find(i => (i.providerIds ?? [i.provider.id]).includes(initialProviderId))
-    : undefined;
+  const integrations = createMemo(() => {
+    revision();
+    return client.listIntegrations();
+  });
+  const integrationFor = (id?: string) =>
+    id ? integrations().find(i => i.provider.id === id || i.providerIds?.includes(id)) : undefined;
+  const initialIntegration = initialProviderId ? integrationFor(initialProviderId) : undefined;
   const initialAccount = accountId ? client.listAccounts().find(a => a.id === accountId) : undefined;
   const startStep: ConnectStep =
     accountId && action
@@ -274,7 +278,8 @@ export function ConnectDialog(input: ConnectDialogProps) {
   ) => {
     const provider =
       client.listProviders().find(p => p.id === s.providerId) ??
-      client.listProviderPresets().find(p => p.id === s.providerId);
+      client.listProviderPresets().find(p => p.id === s.providerId) ??
+      integrationFor(s.providerId)?.provider;
     // Reuse existing non-billable checks only (never trigger a billable generation probe during /login).
     const shouldValidate = provider?.catalog !== 'manual';
     const trimmed = secret.trim();
@@ -571,7 +576,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
           });
           return;
         }
-        const integration = client.listIntegrations().find(i => i.provider.id === id);
+        const integration = integrationFor(id);
         pushStep('method', {
           providerId: id,
           providerLabel: integration?.provider.name ?? id,
@@ -591,10 +596,8 @@ export function ConnectDialog(input: ConnectDialogProps) {
           pushStep('confirm-remove-provider');
           return;
         }
-        const method = client
-          .listIntegrations()
-          .find(i => (i.providerIds ?? [i.provider.id]).includes(st.providerId!))
-          ?.methods.find(m => m.id === id);
+        const integration = integrationFor(st.providerId);
+        const method = integration?.methods.find(m => m.id === id);
         if (!method) return;
         if (method.available === false) {
           task.setMessage(method.diagnostic ?? 'Authentication unavailable.');
@@ -636,7 +639,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
             providerId,
             method: method.id,
             aliasDraft: nextState.aliasDraft,
-            draft: defaultEnvKeyForProvider(providerId, provider),
+            draft: integration?.modelsDev?.env[0] ?? defaultEnvKeyForProvider(providerId, provider),
           });
         } else {
           pushStep('secret', {
@@ -901,7 +904,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
     revision();
     const entries = connectionChoices(
       state(),
-      client.listIntegrations(),
+      integrations(),
       client.listAccounts(),
       client.status().activeAccount?.id,
     );
@@ -1001,8 +1004,18 @@ export function ConnectDialog(input: ConnectDialogProps) {
 
   const info = () => {
     const st = state();
+    const integration = ['method', 'secret', 'env'].includes(st.step) ? integrationFor(st.providerId) : undefined;
+    const catalog = integration?.modelsDev;
     return (
       <>
+        {catalog && integration ? (
+          <>
+            <TextLine>{`Your key is sent only to ${integration.provider.baseURL}`}</TextLine>
+            {catalog.env.length ? (
+              <TextLine>{`or use ${catalog.env.map(name => `$${name}`).join(' or ')}`}</TextLine>
+            ) : null}
+          </>
+        ) : null}
         {st.verificationSummary && st.step === 'done' ? (
           <TextLine color={theme.color('success')}>{st.verificationSummary}</TextLine>
         ) : null}
@@ -1075,13 +1088,20 @@ export function ConnectDialog(input: ConnectDialogProps) {
 
     if (choices().length || st.step === 'accounts') {
       const searchable = st.step === 'provider' || st.step === 'accounts';
+      const showCatalogCounts = st.step === 'provider' && integrations().some(i => i.modelsDev);
       return (
         <PickerDialog
           title={stepTitle(st)}
           {...props}
           {...onboardingPicker}
+          visibleRows={
+            showCatalogCounts && terminal().rows < 18
+              ? Math.min(onboardingPicker.visibleRows ?? 8, Math.max(1, terminal().rows - 12))
+              : onboardingPicker.visibleRows
+          }
           filterable={searchable}
           showSearch={st.step === 'provider'}
+          keepDescriptions={showCatalogCounts}
           placeholder={st.step === 'provider' ? 'Search providers' : 'Search accounts'}
           hint={hintFor(st.step)}
           message={message()}

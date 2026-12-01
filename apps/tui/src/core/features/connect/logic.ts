@@ -151,13 +151,15 @@ export function connectionChoices(
         return a.provider.name.localeCompare(b.provider.name);
       });
       const popularItems: PickerItem[] = [];
+      const catalogItems: PickerItem[] = [];
       const otherItems: PickerItem[] = [];
       const customItems: PickerItem[] = [];
       for (const item of sorted) {
         const linked = connectedAccountsForIntegration(item, accounts);
         const connected = linked.length > 0;
-        const group =
-          item.provider.id in POPULAR_PROVIDER_PRIORITY
+        const group = item.modelsDev
+          ? 'More providers (models.dev)'
+          : item.provider.id in POPULAR_PROVIDER_PRIORITY
             ? 'Popular'
             : item.provider.source === 'config'
               ? 'Custom'
@@ -165,18 +167,21 @@ export function connectionChoices(
         const pickerItem: PickerItem = {
           id: item.provider.id,
           label: connected ? `✓ ${item.provider.name}` : item.provider.name,
-          description: connected
-            ? linked.length > 1
-              ? `Connected (${linked.length})`
-              : 'Connected'
-            : item.provider.source === 'config'
-              ? item.provider.baseURL
-              : undefined,
+          description: item.modelsDev
+            ? `${item.modelsDev.modelCount} model${item.modelsDev.modelCount === 1 ? '' : 's'}`
+            : connected
+              ? linked.length > 1
+                ? `Connected (${linked.length})`
+                : 'Connected'
+              : item.provider.source === 'config'
+                ? item.provider.baseURL
+                : undefined,
           descriptionTone: connected ? 'success' : 'dim',
-          keywords: `${item.provider.id} ${item.provider.baseURL} ${item.methods.map(m => m.name).join(' ')}`,
+          keywords: `${item.provider.id} ${item.provider.baseURL} ${item.providerIds?.join(' ') ?? ''} ${item.methods.map(m => m.name).join(' ')}`,
           group,
         };
         if (group === 'Popular') popularItems.push(pickerItem);
+        else if (item.modelsDev) catalogItems.push(pickerItem);
         else if (group === 'Custom') customItems.push(pickerItem);
         else otherItems.push(pickerItem);
       }
@@ -187,7 +192,7 @@ export function connectionChoices(
         keywords: 'custom openai anthropic gateway endpoint litellm 9router vllm local',
         group: 'Custom',
       });
-      return [...popularItems, ...otherItems, ...customItems];
+      return [...popularItems, ...catalogItems, ...otherItems, ...customItems];
     }
 
     case 'method': {

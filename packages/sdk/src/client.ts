@@ -2216,13 +2216,15 @@ export class FutrynClient {
 
   async connectAccount(input: ConnectAccountInput, signal?: AbortSignal): Promise<Account> {
     if (this.sending) throw new FutrynError('POLICY');
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
     const existingProvider = this.ports.listProviders().find(p => p.id === input.providerId);
     if (!existingProvider) {
-      const preset = this.ports.listProviderPresets().find(p => p.id === input.providerId);
-      if (!preset) throw new FutrynError('NOT_FOUND');
-      this.ports.addProvider(preset);
+      const provider =
+        this.ports.listProviderPresets().find(p => p.id === input.providerId) ??
+        this.listIntegrations().find(i => i.modelsDev && i.provider.id === input.providerId)?.provider;
+      if (!provider) throw new FutrynError('NOT_FOUND');
+      this.ports.addProvider(provider);
     }
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
     let account: Account | undefined;
     try {
       let credential = input.credential;
@@ -4051,7 +4053,7 @@ export class FutrynClient {
       scopeKey?: string;
       diffPreview?: string;
       kind?: PermissionKind;
-      /** Ask even in acceptEdits. External command cwd also asks in bypass while sandboxing remains enabled. */
+      /** Ask even in acceptEdits. For commands, combine with ignoreAllowRules to also ask in bypass. */
       requiresApproval?: boolean;
       /** Approvals offered (ADR 0055); default once + session. */
       decisions?: PermissionPromptRequest['decisions'];
@@ -4129,11 +4131,7 @@ export class FutrynClient {
     if (input.capability === 'network.search' && target !== null)
       ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'web_search'}));
     const mode = this.permissionModeValue;
-    const explicitCommandApproval =
-      input.capability === 'process.execute' &&
-      requiresApproval &&
-      ignoreAllowRules &&
-      input.commandSandbox !== 'disabled';
+    const explicitCommandApproval = input.capability === 'process.execute' && requiresApproval && ignoreAllowRules;
     let decision: 'allow' | 'ask' | 'deny';
     if (ruled === 'deny') decision = 'deny';
     // Plan mode refuses writes and execution whatever an allow rule says.

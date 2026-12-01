@@ -51,7 +51,7 @@ const exceptions: Exception[] = [
     reason: 'Persisted theme ids and import/export sourceFormat values must remain readable.',
   },
   {
-    files: /^packages\/(?:contracts\/src\/models|sdk\/src\/client|models\/src\/registry)\.ts$/,
+    files: /^packages\/(?:contracts\/src\/models|sdk\/src\/client|models\/src\/(?:registry|provider-presets))\.ts$/,
     tokens: /(['"`])hannes\1/g,
     reason: 'Persisted execution backend and loop/tool owner ids are unchanged.',
   },

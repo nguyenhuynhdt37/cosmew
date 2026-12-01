@@ -312,13 +312,11 @@ async function login(app: Application, options: Options, signal: AbortSignal) {
   let providerId =
     str(options, 'provider') ??
     existing?.providerId ??
-    (await ask('Provider ID (openai, anthropic, gemini, xai, openrouter, ollama or configured gateway)'));
+    (await ask('Provider ID (for example openai, anthropic or fireworks-ai)'));
   if (existing && existing.providerId !== providerId) throw new FutrynError('POLICY');
   let provider = app.registry.list().find(p => p.id === providerId);
   if (!provider) {
-    const preset = providerPresets.find(p => p.id === providerId);
-    if (!preset) throw new FutrynError('NOT_FOUND');
-    provider = app.registry.add(preset);
+    provider = app.registry.add(app.integrations.get(providerId).provider);
   }
   const requestedMethod = str(options, 'method');
   const group = app.integrations.list().find(i => (i.providerIds ?? [i.provider.id]).includes(provider!.id));

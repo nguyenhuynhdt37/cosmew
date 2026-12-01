@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.81' as const;
+export const CONTRACT_VERSION = '1.82' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -207,6 +207,8 @@ export interface Integration {
   providerIds?: string[];
   methods: AuthMethod[];
   notice: string;
+  /** Display metadata from the reviewed models.dev provider snapshot. */
+  modelsDev?: {modelCount: number; env: readonly string[]};
 }
 
 export const credentialRefSchema = z.discriminatedUnion('kind', [

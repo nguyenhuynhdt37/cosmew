@@ -180,6 +180,11 @@ export async function loginWizard(
   if (reuse) account = existing;
   else {
     const integration = app.integrations.list().find(i => (i.providerIds ?? [i.provider.id]).includes(provider.id));
+    if (integration?.modelsDev) {
+      print(`Your key is sent only to ${provider.baseURL}`);
+      const env = integration.modelsDev.env.map(name => `$${name}`).join(' or ');
+      if (env) print(`or use ${env}`);
+    }
     // User-configured gateways are not integration catalog entries. They still have the ordinary
     // API-key/none choices and must not crash the wizard while looking up vendor methods.
     const methods: {id: string; name: string; providerId?: string}[] =

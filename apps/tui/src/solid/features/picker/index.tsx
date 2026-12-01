@@ -97,6 +97,7 @@ export function PickerDialog<T extends PickerItem>(
     hint?: string | false;
     filterable?: boolean;
     showSearch?: boolean;
+    keepDescriptions?: boolean;
     onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
     onQueryChange?: (query: string) => void;
     initialItem?: string;
@@ -133,6 +134,7 @@ export function PickerDialog<T extends PickerItem>(
             hint={props.hint}
             filterable={props.filterable}
             showSearch={props.showSearch}
+            keepDescriptions={props.keepDescriptions}
             onTextKey={props.onTextKey}
             onQueryChange={props.onQueryChange}
             placeholder={props.placeholder}

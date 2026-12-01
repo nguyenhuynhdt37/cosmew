@@ -1,6 +1,8 @@
 # Agent events và commands
 
-Current shared contract **1.81** adds the user preference `autoFormat` (default true) and the optional native `CommandRuntime.runFilter` port used by the existing file-edit tools. Event envelopes are unchanged. [ADR 0143](../adr/0143-auto-format-edited-files.md).
+Current shared contract **1.82** adds optional `Integration.modelsDev` display metadata. Event envelopes are unchanged. [ADR 0144](../adr/0144-models-dev-provider-snapshot.md)
+
+Previous shared contract **1.81** adds the user preference `autoFormat` (default true) and the optional native `CommandRuntime.runFilter` port used by the existing file-edit tools. [ADR 0143](../adr/0143-auto-format-edited-files.md)
 
 Previous shared contract **1.80** adds the SDK commands for one-step undo and redo. [ADR 0141](../adr/0141-one-step-undo-redo.md).
 

@@ -1,6 +1,6 @@
 # Audit khoảng trống Codex CLI / OpenCode / Cosmew
 
-> Cập nhật 2026-12-01: Vim mode, executable hooks, plugin host, MCP OAuth/registry/`tool_search`/`mcp_resource`, one-step `/undo`/`/redo` (ADR 0141), ACP (`cosmew acp`, ADR 0142) và formatter tự động (ADR 0143) đã có; các mục tương ứng bên dưới là lịch sử. Số đo cùng kịch bản với OpenCode 2.4.1 trên host: token input 50,3k so với 82,2k (`scripts/token-bench.ts`, ADR 0140), CPU cả cây khi stream 8,3–8,4% so với 11–13,4%, output terminal ~177 KB so với ~2,16 MB, sẵn sàng 2,6 s so với 6,4–8,0 s (`.superpowers/profile/bench.ts`). Còn thiếu so với OpenCode: share link (cần dịch vụ lưu trữ công khai, chưa làm vì quyền riêng tư), HTTP server/web/desktop UI và catalog provider rộng ngang Models.dev ở mức cài sẵn.
+> Cập nhật 2026-12-01: Vim mode, executable hooks, plugin host, MCP OAuth/registry/`tool_search`/`mcp_resource`, one-step `/undo`/`/redo` (ADR 0141), ACP (`cosmew acp`, ADR 0142), formatter tự động (ADR 0143) và catalog provider models.dev từ snapshot đã review (ADR 0144) đã có; các mục tương ứng bên dưới là lịch sử. Số đo cùng kịch bản với OpenCode 2.4.1 trên host: token input 50,3k so với 82,2k (`scripts/token-bench.ts`, ADR 0140), CPU cả cây khi stream 8,3–8,4% so với 11–13,4%, output terminal ~177 KB so với ~2,16 MB, sẵn sàng 2,6 s so với 6,4–8,0 s (`.superpowers/profile/bench.ts`). Còn thiếu so với OpenCode: share link (cần dịch vụ lưu trữ công khai, chưa làm vì quyền riêng tư) và HTTP server/web/desktop UI.
 
 Ngày audit: 2026-11-21
 
@@ -56,7 +56,6 @@ Thiếu:
 - Archived scripted runs.
 - Artifacts/static HTML publishing.
 - Usage stats/export dashboards.
-- Provider catalog breadth comparable to Models.dev.
 - Automatic formatter/LSP/provider discovery.
 
 OpenCode hiện có permission-controlled tools, custom tools/MCP và plugin runtime. [Tools](https://github.com/anomalyco/opencode/blob/dev/packages/web/src/content/docs/tools.mdx), [plugins](https://github.com/anomalyco/opencode/blob/dev/packages/web/src/content/docs/plugins.mdx), [config/providers/worktrees](https://github.com/anomalyco/opencode/blob/dev/services/site/src/docs/content/config.mdx).
@@ -171,9 +170,8 @@ Thiếu toàn bộ:
 1. GUI/web/desktop.
 2. Artifacts/static publishing.
 3. Persistent background terminals.
-4. Provider catalog rộng kiểu Models.dev.
-5. Memory auto-extraction/consolidation.
-6. Skills registry/admin distribution.
+4. Memory auto-extraction/consolidation.
+5. Skills registry/admin distribution.
 
 ## Ranh giới thiết kế cần giữ
 

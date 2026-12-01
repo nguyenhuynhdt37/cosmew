@@ -24,6 +24,8 @@ Runtime arrows to injected implementations do not add compile-time package depen
 
 Type `/login` or `/connect` to search providers. Popular providers appear first, and a `✓` marks providers with an active connection. Choose API key, an environment variable name, or browser sign-in where supported. The key field accepts terminal paste, Cmd+V, Ctrl+V, and Ctrl+Shift+V. Cosmew trims the pasted key before saving it in the OS keyring. Esc returns to the previous step. Sign-in uses available non-billable checks and shows the result in the dialog.
 
+**More providers (models.dev)** lists providers from the bundled catalog and shows how many models each advertises. Select a provider to see where Cosmew sends your API key and the suggested environment-variable names. [ADR 0144](../adr/0144-models-dev-provider-snapshot.md)
+
 `/model` searches recent selections, connected accounts, and models available after sign-in. Choose a dimmed entry to connect its provider. When changing accounts with a conversation open, confirm whether to start fresh or continue with committed history. Use `Ctrl+R` to refresh the highlighted account's catalog, `Ctrl+A` to add a manual model ID, and `Ctrl+E` or `/effort` to set reasoning effort.
 
 Once a model is selected, the first generation request from the TUI uses your message. Provider errors appear in the transcript, and Up recalls the submitted text. [ADR 0086](../adr/0086-first-run-onboarding.md#first-interactive-message)

@@ -1,14 +1,106 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {FutrynError, providerSchema, type Provider} from '@cosmew/contracts';
+import {FutrynError, providerSchema, type Integration, type Provider} from '@cosmew/contracts';
 import {render, routed, key} from '../models/testing';
-import {settle} from '../../../solid/testing';
+import {openSolid, settle} from '../../../solid/testing';
 import {dialogFixture, provider, account, model, selection} from '../../../core/features/picker/test-fixture';
 import {ConnectDialog} from '.';
 
 const down = '\x1b[B';
 const enter = '\r';
 const esc = '\x1b';
+
+for (const [width, rows] of [
+  [40, 15],
+  [80, 24],
+  [120, 40],
+]) {
+  test(`models.dev provider search and credential destination render at ${width}x${rows}`, async () => {
+    const fireworks = {
+      ...provider,
+      id: 'fireworks-ai',
+      name: 'Fireworks AI',
+      baseURL: 'https://api.fireworks.ai/inference/v1',
+    };
+    const catalog = (p: Provider): Integration => ({
+      provider: p,
+      notice: '',
+      methods: [
+        {id: 'api-key', name: 'API key', description: 'Stored securely in the OS keyring.'},
+        {id: 'env', name: 'Environment variable', description: 'Use an existing environment variable.'},
+      ],
+      modelsDev: {modelCount: 42, env: ['FIREWORKS_API_KEY']},
+    });
+    const filler = Array.from({length: 285}, (_, index) =>
+      catalog({
+        ...fireworks,
+        id: `provider-${index}`,
+        name: `Provider ${index}`,
+        baseURL: 'https://fixture.example/v1',
+      }),
+    );
+    const fixture = dialogFixture({
+      listIntegrations: () => [
+        ...filler,
+        catalog(fireworks),
+        {provider: {...provider, id: 'openai', name: 'OpenAI'}, notice: '', methods: []},
+      ],
+    });
+    const view = await routed(() => <ConnectDialog />, fixture, {width, rows});
+    expect(view.lastFrame()).toContain('Popular');
+    expect(view.lastFrame()).toContain('OpenAI');
+    expect(view.lastFrame()).toContain('More providers (models.dev)');
+    expect(view.lastFrame()).toContain('Fireworks AI');
+    expect(view.lastFrame()).toContain('42 models');
+    await key(view, 'works');
+    expect(view.lastFrame()).toContain('Fireworks AI');
+    expect(view.lastFrame()).not.toContain('Provider 0');
+    await key(view, enter);
+    const methodFrame = view.lastFrame();
+    expect(methodFrame).toContain('Your key is sent only to');
+    expect(methodFrame.replace(/\s+/g, '')).toContain(fireworks.baseURL);
+    expect(methodFrame).toContain('or use $FIREWORKS_API_KEY');
+    expect(methodFrame).toContain('Environment variable');
+    await key(view, enter);
+    expect(view.lastFrame()).toContain('API key (OS keyring)');
+    expect(view.lastFrame().replace(/\s+/g, '')).toContain(fireworks.baseURL);
+    await key(view, esc);
+    await key(view, down);
+    await key(view, enter);
+    expect(view.lastFrame()).toContain('FIREWORKS_API_KEY');
+    await view.unmount();
+  });
+}
+
+test('/login exposes the catalog and its key destination in the 40x15 shell', async () => {
+  const fireworks = {
+    ...provider,
+    id: 'fireworks-ai',
+    name: 'Fireworks AI',
+    baseURL: 'https://api.fireworks.ai/inference/v1',
+  };
+  const fixture = dialogFixture({
+    listIntegrations: () => [
+      {
+        provider: fireworks,
+        notice: '',
+        methods: [{id: 'api-key', name: 'API key', description: 'Secure key'}],
+        modelsDev: {modelCount: 42, env: ['FIREWORKS_API_KEY']},
+      },
+    ],
+  });
+  const shell = await openSolid(fixture.client, {width: 40, rows: 15});
+  try {
+    await shell.executeSlashCommand('/login');
+    expect(shell.frame()).toContain('More providers (models.dev)');
+    expect(shell.frame()).toContain('42 models');
+    await shell.press(enter);
+    expect(shell.frame().replace(/\s+/g, '')).toContain(fireworks.baseURL);
+    expect(shell.frame()).toContain('or use $FIREWORKS_API_KEY');
+  } finally {
+    await shell.close();
+  }
+});
 
 test('connect masks API keys with last 4 chars, clears failed credential and keeps raw error secret', async () => {
   const secret = 'sk-private-api-key-9876543210abcd';
