@@ -4,7 +4,6 @@ import {
   isSyntheticSystemNotification,
   messageSchema,
   providerReplaySchema,
-  recoveredVerification,
   type VerificationEvent,
   type VerificationVerdict,
   type ProviderReplay,
@@ -66,7 +65,13 @@ import {
   steerTask,
   taskForRequest,
 } from './progress';
-import {VerificationTurn, verificationArtifactPaths, verificationGap, verificationStatusLine} from './verification';
+import {
+  VerificationTurn,
+  shouldAppendVerificationStatus,
+  verificationArtifactPaths,
+  verificationGap,
+  verificationStatusLine,
+} from './verification';
 import {ProgressQueue} from './progress-queue';
 import {TurnTools, stable, toolMessage, type InFlight} from './turn-tools';
 import {SAFETY_LIMITS, estimateTokens, type ActiveTurn, type TurnHost, type TurnRequest} from './turn-types';
@@ -641,9 +646,7 @@ export class TurnRun {
     state.pendingInput = state.pendingInput.filter(p => !carry.includes(p));
     if (state.task) store.saveTask?.(host.id, state.task);
     this.initialRecoveryMessage = this.recoveryMessage();
-    if (this.verification) {
-      this.verification.restore(recoveredVerification(recovered));
-    }
+    this.verification?.restore(recovered);
 
     // The turn is durable: from here it is the one active owner and may receive steering.
     this.signal.addEventListener('abort', this.onAbortFlush, {once: true});
@@ -728,8 +731,10 @@ export class TurnRun {
       this.maxOutputTokens = Math.min(this.maxOutputTokens, outputLimit);
     this.window = Math.max(1, contextLimit - (this.maxOutputTokens ?? 0));
     if (this.verification) {
-      const ledger = this.verificationLedger();
-      this.verification.configure(this.budget, this.window, ledger?.cursor);
+      const recovery = store.recover?.(host.id);
+      const ledger = this.verificationLedger(recovery);
+      const opened = recovery?.turns.findLast(turn => turn.id === this.receipt.requestId)?.events[0];
+      this.verification.configure(this.budget, this.window, opened?.seq ?? ledger?.cursor);
       if (this.promptHookBlocked === undefined) await this.verification.sync(ledger, this.signal);
     }
   }
@@ -786,7 +791,7 @@ export class TurnRun {
     const guidanceNames = offered.map(d => d.name);
     const verification = this.verification;
     if (verification) {
-      if (round > 0) await verification.sync(ledger, this.signal);
+      if (round > 0 || this.deliveredSteering.size) await verification.sync(ledger, this.signal);
       const verificationOffers = this.tools.setVerificationOffers(
         offered.length
           ? verification.toolOffers(!host.options.analysisOnly?.(), !!ledger?.verificationLaunches.size)
@@ -1609,8 +1614,7 @@ export class TurnRun {
     return {kind: 'complete', needsArtifact, verified};
   }
 
-  private verificationLedger() {
-    const recovery = this.host.store.recover?.(this.host.id);
+  private verificationLedger(recovery = this.host.store.recover?.(this.host.id)) {
     return recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, true);
   }
 
@@ -1683,7 +1687,10 @@ export class TurnRun {
     receipt.outcome = 'completed';
     receipt.stopReason = stop ?? 'completed';
     receipt.finishedAt = new Date().toISOString();
-    const hostSuffix = verdict ? `\n\n${verificationStatusLine(verdict)}` : undefined;
+    const hostSuffix =
+      verdict && shouldAppendVerificationStatus(verdict, this.verification?.hasTurnWrites(verdict.generation) ?? false)
+        ? `\n\n${verificationStatusLine(verdict)}`
+        : undefined;
     const answer: Message = {
       role: 'assistant',
       content: sample.text + (suffix ?? '') + (hostSuffix ?? ''),

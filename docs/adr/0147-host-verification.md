@@ -14,6 +14,10 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   dùng viết giữ nguyên từng dòng và cùng id nguồn. Một lệnh kiểm đơn giản được người dùng nêu đích danh hoặc
   yêu cầu sửa đúng một tệp có thể đối chiếu cơ học. Ngôn ngữ mơ hồ giữ trạng thái `unknown`.
   `verification_plan` qua ToolDispatcher chỉ ghi ứng viên gắn với id nguồn đang hoạt động.
+- Khi lượt hiện tại (gồm cả steering) có phép kiểm cơ học, host chỉ chấm các yêu cầu của lượt đó.
+  Khi lượt hiện tại thiếu phép kiểm cơ học, host giữ thêm các yêu cầu còn hoạt động có phép kiểm từ
+  những lượt trước. Lời hỏi đáp và câu tiếp tục thuần văn xuôi của lượt trước được bỏ qua. `Continue`
+  dùng lại digest nguồn và oracle đã ghim trong journal sau compaction, mở lại phiên hoặc đổi model.
 - Lệnh kiểm phải khớp với lệnh đã nêu và được dispatcher chạy từ gốc workspace. Host dùng mã thoát có kiểu,
   biên nhận ghi được áp dụng và lỗi mới do LSP báo. Mỗi bằng chứng có id và thế hệ ghi. Ghi trong khi kiểm
   hoặc sau đó làm bằng chứng cũ. Một lệnh tiếp tục qua stdin chỉ giữ tư cách bằng chứng khi mọi lần collect
@@ -27,6 +31,10 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   Tối đa một đợt tiếp tục, có thể gồm nhiều yêu cầu model trong phần ngân sách đã giới hạn. Lời vừa stream
   được giữ và đánh dấu tạm thời ở sự kiện chuyển tiếp. Kết luận bền vững và dòng trạng thái do host ghi.
   R01 sở hữu cổng hoàn tất này khi bật. R07 giữ phần nhắc bài học và hành vi hoàn tất cũ khi Off.
+- Light và Adaptive bỏ dòng trạng thái trong câu trả lời thuần đọc khi kết luận `unknown`, rủi ro thấp
+  hoặc chưa được đánh giá, và không có phép kiểm, ứng viên, bằng chứng, ghi workspace, vấn đề lấy
+  fingerprint, thay đổi oracle hay reviewer đã chạy. Host vẫn lưu kết luận và phát `verification.completed`
+  để `/verify` và SDK đọc được. Strict luôn hiện dòng trạng thái khi hoàn tất lượt.
 - Phần sửa bổ sung dùng 25% giới hạn đã đặt của lượt (làm tròn lên với số nguyên), bị chặn bởi phần còn lại của lượt. Trần là 4 yêu cầu model,
   8 tool call, 60 giây và 256.000 token có báo cáo. Khi lượt chưa đặt giới hạn token, trần được hạ theo cửa sổ
   khả dụng nhân số yêu cầu tối đa. Chi phí đã biết chịu phần ngân sách chi phí tương ứng khi có. Cài đặt
@@ -90,7 +98,8 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 
 - Bộ phân tích nhận câu tiếng Việt và tiếng Anh có lệnh kiểm cụ thể, đường dẫn sửa và điều kiện HTTP, CLI,
   PTY hoặc browser. Câu “Sửa `src/cart.ts` rồi chạy `bun test tests/cart.test.ts`” cần cả biên nhận sửa và
-  lần chạy phù hợp. Các lệnh nối bằng “và” đều phải được kiểm, còn lựa chọn “hoặc” cho phép một phép kiểm
+  lần chạy phù hợp. Câu “Cập nhật tests/cart.test.ts thêm 1 test case rồi chạy bun test tests/cart.test.ts”
+  xác định rõ tệp test được phép sửa. Các lệnh nối bằng “và” đều phải được kiểm, còn lựa chọn “hoặc” cho phép một phép kiểm
   đạt với oracle riêng. Câu mơ hồ giữ `unknown`. Chuỗi trong backtick được giữ nguyên khi tách mệnh đề.
 - `authorized_edit` ghi lần sửa đã quan sát đúng đường dẫn mà người dùng yêu cầu sửa rõ ràng. Dispatcher vẫn
   xét quyền như thường lệ. Host cần fingerprint đọc được và kết quả kiểm mới sau khi sửa. Việc nhắc tên test

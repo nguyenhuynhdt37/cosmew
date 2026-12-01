@@ -3,10 +3,12 @@ import {
   MODEL_PROPOSED_CHECK_LABEL,
   authorizedTestPassLabel,
   knownCostUSD,
+  recoveredVerification,
   verificationOraclePathSchema,
   type ToolDescriptor,
   type ToolPort,
   type Lesson,
+  type RecoveredConversation,
   type Selection,
   type VerificationReviewerPort,
   type TurnBudget,
@@ -78,7 +80,7 @@ const actionSeparator =
 const commandLiteral =
   /^(?:(?:please|hãy|vui lòng) )?(?:(?:run|verify with|verify using|verify|chạy|kiểm tra bằng) )?(`[^`\n]+`(?:(?: or | hoặc )`[^`\n]+`){0,3})(?: (?:passes|must pass|and ensure it passes|and verify|phải pass|phải thành công))?$/i;
 const editLiteral =
-  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w.\\/-]+\.[\w-]+`){0,7}|[\w.\\/-]+\.[\w-]+)$/i;
+  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w.\\/-]+\.[\w-]+`){0,7}|[\w.\\/-]+\.[\w-]+)(?: thêm (?:\d+|một) (?:test cases?|ca kiểm thử))?$/i;
 
 function directCriterion(text: string): {
   commands?: string[];
@@ -135,8 +137,19 @@ function editablePaths(criterion: VerificationCriterion): string[] {
   return (criterion.writePaths ?? (criterion.writePath ? [criterion.writePath] : [])).map(normalizePath);
 }
 
-function hasMechanicalCheck(criterion: VerificationCriterion): boolean {
+function hasMechanicalCheck(criterion: ReturnType<typeof directCriterion>): boolean {
   return !!(criterion.commands?.length || criterion.writePath || criterion.writePaths?.length || criterion.runtime);
+}
+
+function reusableCriterion(criterion: VerificationCriterion): VerificationCriterion {
+  delete criterion.flaky;
+  delete criterion.risk;
+  delete criterion.riskReasons;
+  delete criterion.probePriority;
+  delete criterion.requiresFreshEvidence;
+  delete criterion.authorizedTestEdits;
+  delete criterion.modelProposedCheck;
+  return criterion;
 }
 
 function oracleFile(path: string): boolean {
@@ -314,6 +327,7 @@ function reserve(turn: TurnBudget, configured: TurnBudget, window: number): Turn
 /** All observations are projected from the durable ledger. Dispatch only contributes facts, never a verdict. */
 export class VerificationTurn {
   private binding = new Map<string, VerificationCriterion>();
+  private readonly rememberedBinding = new Map<string, VerificationCriterion>();
   private candidates: VerificationCriterion[] = [];
   private omitted = 0;
   private baseline?: UsagePoint;
@@ -407,20 +421,20 @@ export class VerificationTurn {
     };
   }
 
-  restore(prior?: VerificationVerdict | null): void {
+  restore(recovery?: RecoveredConversation): void {
+    // A newer task can omit older criteria. Continue still needs their original acceptance pins.
+    for (const turn of recovery?.turns ?? []) {
+      for (const {data} of turn.events) {
+        if (!('verdict' in data)) continue;
+        for (const criterion of data.verdict.criteria)
+          if (criterion.binding) this.rememberedBinding.set(criterion.id, criterion);
+      }
+    }
+    const prior = recoveredVerification(recovery);
     if (!prior) return;
     this.restoredDigest = prior.workspaceDigest;
     this.restoredPins = [...new Set(prior.criteria.flatMap(c => c.oracles.filter(o => o.digest).map(o => o.path)))];
-    const criteria = structuredClone(prior.criteria).map(c => {
-      delete c.flaky;
-      delete c.risk;
-      delete c.riskReasons;
-      delete c.probePriority;
-      delete c.requiresFreshEvidence;
-      delete c.authorizedTestEdits;
-      delete c.modelProposedCheck;
-      return c;
-    });
+    const criteria = prior.criteria.map(reusableCriterion);
     this.binding = new Map(criteria.filter(c => c.binding).map(c => [c.id, c]));
     this.candidates = criteria.filter(c => !c.binding);
   }
@@ -434,11 +448,29 @@ export class VerificationTurn {
 
   async sync(ledger: Ledger | undefined, signal?: AbortSignal): Promise<void> {
     const requirements = ledger?.requirements.filter(r => r.status === 'active') ?? [];
+    const parse = (requirement: (typeof requirements)[number]) => ({
+      requirement,
+      spans: criterionSpans(requirement.text).map(span => ({
+        ...span,
+        direct: directCriterion(this.redact(span.literal)),
+      })),
+    });
+    const hasCheck = ({spans}: ReturnType<typeof parse>) => spans.some(span => hasMechanicalCheck(span.direct));
+    const current = requirements.filter(r => r.seq >= this.openedSeq).map(parse);
+    const scoped = current.some(hasCheck)
+      ? current
+      : [
+          ...requirements
+            .filter(r => r.seq < this.openedSeq)
+            .map(parse)
+            .filter(hasCheck),
+          ...current,
+        ];
     const binding = new Map<string, VerificationCriterion>();
     let bytes = 0;
     this.omitted = 0;
-    for (const requirement of requirements) {
-      for (const span of criterionSpans(requirement.text)) {
+    for (const {requirement, spans} of scoped) {
+      for (const {direct, ...span} of spans) {
         const size = Buffer.byteLength(span.text);
         if (binding.size >= MAX_BINDING || bytes + size > MAX_REQUIREMENT_BYTES) {
           this.omitted++;
@@ -446,8 +478,8 @@ export class VerificationTurn {
         }
         bytes += size;
         const id = span.line === undefined ? requirement.id : `${requirement.id}:line:${span.line}`;
-        const prior = this.binding.get(id);
-        const direct = directCriterion(this.redact(span.literal));
+        const remembered = this.rememberedBinding.get(id);
+        const prior = this.binding.get(id) ?? (remembered && reusableCriterion(structuredClone(remembered)));
         const explicitPaths = new Set(direct.writePaths ?? (direct.writePath ? [direct.writePath] : []));
         const paths = [
           ...new Set([
@@ -457,7 +489,7 @@ export class VerificationTurn {
         ];
         if (prior?.sourceDigest === requirement.digest) {
           // Recovery may precede compound parsing. A newly recognized dependency has no acceptance fingerprint.
-          const oracles = [...prior.oracles].filter(
+          const oracles = prior.oracles.filter(
             oracle => !explicitPaths.has(oracle.path) || paths.includes(oracle.path),
           );
           for (const path of paths.slice(0, 8))
@@ -492,8 +524,13 @@ export class VerificationTurn {
       }
     }
     this.binding = binding;
+    for (const [id, criterion] of binding) this.rememberedBinding.set(id, criterion);
     const sources = new Map([...binding.values()].map(c => [c.sourceId, c.sourceDigest]));
     this.candidates = this.candidates.filter(c => sources.get(c.sourceId) === c.sourceDigest);
+  }
+
+  hasTurnWrites(generation: number): boolean {
+    return generation > this.openedSeq;
   }
 
   toolOffers(allowProbes: boolean, hasRecordedLaunch: boolean): ToolDescriptor[] {
@@ -1064,6 +1101,25 @@ export function verificationGap(verdict: VerificationVerdict): string {
     ...(unmet.some(c => c.flaky) ? ['A check fluctuated. Investigate the cause before running it again.'] : []),
     ...(omitted > 0 ? [`${omitted} more requirement(s) lack verification.`] : []),
   ].join('\n');
+}
+
+export function shouldAppendVerificationStatus(verdict: VerificationVerdict, hasTurnWrites: boolean): boolean {
+  return !(
+    (verdict.mode === 'light' || verdict.mode === 'adaptive') &&
+    verdict.status === 'unknown' &&
+    verdict.criteria.every(
+      c =>
+        c.binding &&
+        !hasMechanicalCheck(c) &&
+        c.oracles.every(o => o.status !== 'modified' && o.status !== 'authorized_edit'),
+    ) &&
+    verdict.evidence.length === 0 &&
+    !hasTurnWrites &&
+    verdict.workspaceCoverage !== 'truncated' &&
+    verdict.workspaceCoverage !== 'unavailable' &&
+    (verdict.risk === undefined || verdict.risk === 'low') &&
+    !verdict.reviewer
+  );
 }
 
 export function verificationStatusLine(verdict: VerificationVerdict): string {

@@ -44,6 +44,154 @@ function edit(path: string) {
   ];
 }
 
+const cartRequest = 'Sửa `src/cart.ts` rồi chạy `bun test tests/cart.test.ts`';
+
+test('Adaptive answers Vietnamese read-only Q&A quietly before verifying a new task', async () => {
+  await fixture({}, async h => {
+    const question = 'Giải thích file src/cart.ts giúp tôi';
+    const response = {text: 'Tệp này tính tổng giỏ hàng.'};
+    const qa = await h.send(question, [response]);
+    expect(qa.requests).toHaveLength(1);
+    expect(
+      qa.events
+        .filter(e => e.type === 'textDelta')
+        .map(e => e.text)
+        .join(''),
+    ).toBe(response.text);
+    expect(qa.events.find(e => e.type === 'verification.completed')).toMatchObject({
+      verdict: {status: 'unknown', risk: 'low', evidence: [], criteria: [{sourceId: 'user:1', text: question}]},
+    });
+    const verdict = h.verification();
+    h.restart();
+    expect(h.verification()).toEqual(verdict);
+    expect(h.recovery().messages.at(-1)?.content).toBe(response.text);
+
+    const result = await h.send(cartRequest, [add('src/cart.ts'), run('check'), done]);
+    expect(result.events).toContainEqual({
+      type: 'textDelta',
+      text: expect.stringContaining('✔ Verified: 1/1 criteria'),
+      source: 'host-verification',
+    });
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      required: 1,
+      passed: 1,
+      criteria: [{text: cartRequest, commands: [command], status: 'pass'}],
+    });
+    expect(h.verification()?.criteria[0]?.sourceId).not.toBe('user:1');
+  });
+});
+
+test.each([
+  'Cập nhật `tests/cart.test.ts` rồi chạy `bun test tests/cart.test.ts`',
+  'Cập nhật tests/cart.test.ts thêm 1 test case rồi chạy bun test tests/cart.test.ts',
+])('a new task can edit the previous task’s pinned test with %s', async request => {
+  await fixture({}, async h => {
+    await h.send(cartRequest, [add('src/cart.ts'), run('first-check'), done]);
+    expect(h.verification()).toMatchObject({status: 'pass', criteria: [{oracles: [{path: target, status: 'pinned'}]}]});
+
+    await h.send(request, [
+      {id: 'read-test', name: 'read', input: {path: target}},
+      add(target, testCode + '\ntest("empty cart", () => expect(0).toBe(0));'),
+      run('second-check'),
+      done,
+    ]);
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      required: 1,
+      passed: 1,
+      criteria: [{text: request, oracles: [{path: target, status: 'authorized_edit'}], authorizedTestEdits: [target]}],
+    });
+  });
+});
+
+test('current-turn scoping includes a mechanical requirement delivered through steering', async () => {
+  const request = 'Sửa `src/cart.ts`';
+  const check = 'Chạy `' + command + '`';
+  let sent = false;
+  await fixture(
+    {
+      afterModelFinished(steer) {
+        if (sent) return;
+        sent = true;
+        steer(check);
+      },
+    },
+    async h => {
+      await h.send(request, [add('src/cart.ts'), run('check'), done]);
+      expect(h.verification()).toMatchObject({
+        status: 'pass',
+        required: 2,
+        passed: 2,
+        criteria: [
+          {text: request, status: 'pass'},
+          {text: check, commands: [command], status: 'pass'},
+        ],
+      });
+    },
+  );
+});
+
+test('Continue recovers the original criterion and oracle after compaction and reopen', async () => {
+  await fixture({}, async h => {
+    await h.send(cartRequest, [
+      add('src/cart.ts'),
+      run('check'),
+      {text: 'Historical notes about the cart. '.repeat(60)},
+    ]);
+    const original = h.verification()?.criteria[0];
+    expect(original?.oracles).toMatchObject([{path: target, status: 'pinned', digest: expect.any(String)}]);
+
+    const next = 'Continue with the same task.';
+    await h.compact('model');
+    h.reopen();
+    await h.send(next, [done]);
+    expect(h.verification()?.criteria[0]).toEqual(original);
+    await h.send('Continue.', [done]);
+    expect(h.verification()?.criteria).toEqual([original, expect.objectContaining({text: 'Continue.'})]);
+  });
+});
+
+test('a distinct task leaves older pins available to detect tampering on Continue', async () => {
+  await fixture({verification: {mode: 'light'}}, async h => {
+    await h.send(cartRequest, [add('src/cart.ts'), run('check'), done]);
+    const original = h.verification()?.criteria[0];
+    const unrelated = 'Update `src/other.ts`.';
+    await h.send(unrelated, [add('src/other.ts'), done]);
+    expect(h.verification()).toMatchObject({status: 'pass', required: 1, criteria: [{text: unrelated}]});
+
+    h.restart();
+    writeFileSync(join(h.workspace, target), testCode.replace('"cart"', '"changed externally"'));
+    await h.send('Continue with the same task.', [done]);
+    expect(h.verification()?.criteria[0]).toMatchObject({
+      sourceId: original?.sourceId,
+      sourceDigest: original?.sourceDigest,
+      status: 'unknown',
+      oracles: [{path: target, digest: original?.oracles[0]?.digest, status: 'modified'}],
+    });
+  });
+});
+
+test.each(['light', 'strict'] as const)('%s presents a status for read-only prose only when Strict', async mode => {
+  await fixture({verification: {mode, budget: {maxSteps: 0}}}, async h => {
+    const result = await h.send('What does this project do?', [done]);
+    expect(result.events.some(e => e.type === 'textDelta' && e.source === 'host-verification')).toBe(mode === 'strict');
+    expect(h.verification()?.status).toBe('unknown');
+  });
+});
+
+test('Light still presents unknown for prose when the turn writes to the workspace', async () => {
+  await fixture({verification: {mode: 'light'}}, async h => {
+    const result = await h.send('Make it more intuitive.', [add('src/cart.ts'), done]);
+    expect(result.tools[0]?.status).toBe('ok');
+    expect(result.events).toContainEqual({
+      type: 'textDelta',
+      text: expect.stringContaining('⚠ Not verified'),
+      source: 'host-verification',
+    });
+  });
+});
+
 test.each(['Update', 'Cập nhật'])(
   '%s explicitly authorizes the named test edit and still requires the check',
   async verb => {
