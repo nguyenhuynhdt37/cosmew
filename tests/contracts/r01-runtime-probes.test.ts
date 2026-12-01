@@ -297,7 +297,7 @@ function fixtureServer(root: string) {
   writeFileSync(
     join(root, 'server.ts'),
     [
-      'const server = Bun.serve({hostname: "127.0.0.1", port: 0, async fetch(req) {',
+      'const server = Bun.serve({hostname: "127.0.0.1", port: 0, idleTimeout: 30, async fetch(req) {',
       '  if (req.headers.has("authorization") || req.headers.has("cookie")) return new Response("credential", {status: 400});',
       '  const url = new URL(req.url);',
       '  if (url.pathname === "/hang") await new Promise(() => {});',
@@ -401,7 +401,7 @@ test('loopback HTTP refuses a foreign listener and sends each CRUD mutation exac
   const timedOut = await h.invoke('verify_http', {
     ...input,
     url: `http://127.0.0.1:${port}/hang`,
-    timeout_ms: windows ? 12000 : 1500,
+    timeout_ms: 1500,
   });
   expect(timedOut.code).toBe('TIMEOUT');
 }, 120000);
