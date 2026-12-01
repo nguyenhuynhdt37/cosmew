@@ -81,10 +81,19 @@ export function runtimeCriterion(raw: string): RuntimeCriterion | undefined {
     };
   }
   const browser =
-    /^(?:the )?(?:web page|browser(?: page)?|trang web|trình duyệt) (?:`([^`]+)`|(https?:\/\/\S+)) (?:shows|contains|displays|hiển thị|chứa) `([^`]+)`$/i.exec(
+    /^(?:the )?(?:web page|browser(?: page)?|trang web|trình duyệt) (?:`([^`]+)`|(https?:\/\/\S+|\/(?!\/)\S*)) (?:shows|contains|displays|hiển thị|chứa) `([^`]+)`$/i.exec(
       text,
     );
-  if (browser) return {kind: 'browser', url: webURL(browser[1] ?? browser[2]!), text: boundedLiteral(browser[3])};
+  if (browser) {
+    const target = browser[1] ?? browser[2]!;
+    const path = /^\/(?!\/)[^\s\\]*$/.test(target);
+    const url = path ? target : webURL(target);
+    return {
+      kind: 'browser',
+      url,
+      text: url ? boundedLiteral(browser[3]) : undefined,
+    };
+  }
   const cli =
     /^(?:the )?(?:CLI(?: command)?|command|run|lệnh|chạy) `([^`]+)` (?:prints|outputs|shows|in ra|xuất ra|(?:and (?:the )?)?output contains) `([^`]+)`$/i.exec(
       text,
@@ -109,8 +118,18 @@ function matches(requirement: RuntimeCriterion, probe: VerificationProbe) {
     }
     case 'terminal':
       return probe.kind === 'terminal' && (!requirement.command || requirement.command === probe.target.command);
-    case 'browser':
-      return probe.kind === 'browser' && (!requirement.url || requirement.url === probe.target.url);
+    case 'browser': {
+      if (probe.kind !== 'browser') return false;
+      if (!requirement.url) return true;
+      if (!probe.target.url || !URL.canParse(probe.target.url)) return false;
+      const url = new URL(probe.target.url);
+      if (requirement.url.startsWith('/')) {
+        const search = requirement.url.includes('?') ? url.search : '';
+        const hash = requirement.url.includes('#') ? url.hash : '';
+        return requirement.url === url.pathname + search + hash;
+      }
+      return requirement.url === url.href || requirement.url === url.origin || requirement.url === `${url.origin}/`;
+    }
     case 'command':
       return probe.kind === 'command' && (!requirement.command || requirement.command === probe.target.command);
   }
@@ -163,11 +182,68 @@ const statusHint: Record<RuntimeCriterion['kind'], string> = {
   browser: 'No fresh browser observation establishes the requested page and behaviour.',
 };
 
+type BrowserProbe = Extract<VerificationProbe, {kind: 'browser'}>;
+type RuntimeProbeEntry = Ledger['runtimeProbes'][number];
+
+function browserFailure(probe: BrowserProbe, expected: string | undefined): string | undefined {
+  const {pageErrors, consoleErrors, failedRequests, visual} = probe.observation;
+  const unexpected = (error: string) => !expected || !error.includes(expected);
+  const page = pageErrors?.find(unexpected);
+  if (page) return `Browser · page error · ${page}`;
+  const consoleError = consoleErrors?.find(unexpected);
+  if (consoleError) return `Browser · console error · ${consoleError}`;
+  for (const request of failedRequests ?? []) {
+    const httpFailure = (request.status ?? 0) >= 500;
+    if (!httpFailure && !request.error) continue;
+    const expectedStatus = expected?.toUpperCase() === `HTTP ${request.status}`;
+    if ((!httpFailure || expectedStatus) && (!request.error || !unexpected(request.error))) continue;
+    const status = request.status === undefined ? '' : ' ' + request.status;
+    return `Browser · failed request${status} · ${[request.method, request.url, request.error].filter(Boolean).join(' ')}`;
+  }
+  if (visual?.blankScreen && unexpected('blank screen detected')) return 'Browser · blank screen detected';
+  if (visual?.visionStatus === 'fail') {
+    const detail = visual.visionSummary || visual.visionIssues?.[0]?.description;
+    if (unexpected(detail ?? 'visual inspection failed'))
+      return 'Browser · visual inspection failed' + (detail ? ' · ' + detail : '');
+  }
+}
+
+function browserNavigation(ledger: Ledger, entry: RuntimeProbeEntry) {
+  const {probe, startedSeq} = entry;
+  if (probe.kind !== 'browser' || !probe.target.origin) return;
+  if (probe.observation.action === 'navigate') return probe.observation.observed ? entry : undefined;
+  const {navigationCallId, server, sessionId, origin} = probe.target;
+  if (!navigationCallId) return;
+  return ledger.runtimeProbes.findLast(
+    candidate =>
+      candidate.callId === navigationCallId &&
+      candidate.seq < startedSeq &&
+      candidate.probe.kind === 'browser' &&
+      candidate.probe.observation.action === 'navigate' &&
+      candidate.probe.observation.observed &&
+      candidate.probe.target.server === server &&
+      candidate.probe.target.sessionId === sessionId &&
+      candidate.probe.target.origin === origin,
+  );
+}
+
+function browserSnapshot(excerpt: string) {
+  const section = /(?:^|\n)#{2,3} (?:(?:Latest )?Page )?Snapshot[^\S\n]*\n([\s\S]*?)(?=\n#{2,3} |$)/i.exec(
+    excerpt,
+  )?.[1];
+  if (!section) return;
+  const fence = /^(```+|~~~+)[^\n]*\n/.exec(section);
+  if (!fence) return section;
+  const body = section.slice(fence[0].length);
+  return body.split('\n' + fence[1], 1)[0];
+}
+
 function runtimeResult(
   criterion: RuntimeCriterion,
   probe: VerificationProbe,
   root: boolean,
   localBrowserProbe?: Extract<VerificationProbe, {kind: 'http'}>,
+  attachedBrowser = false,
 ): {status: VerificationEvidence['status']; reason: string} {
   if (probe.kind === 'http' && criterion.kind === 'http') {
     const observed = probe.observation;
@@ -236,12 +312,16 @@ function runtimeResult(
     return {status, reason: `Command output · exit ${probe.observation.exitCode ?? 'unconfirmed'}`};
   }
   if (probe.kind === 'browser' && criterion.kind === 'browser') {
-    const url = probe.target.url ? new URL(probe.target.url) : undefined;
+    const url = probe.target.url && URL.canParse(probe.target.url) ? new URL(probe.target.url) : undefined;
+    if (root && probe.observation.observed && (probe.observation.urlConfirmed || attachedBrowser)) {
+      const reason = browserFailure(probe, criterion.text);
+      if (reason) return {status: 'fail', reason};
+    }
     // The owned HTTP probe attests the server; an echoed run marker can also attest the snapshot.
     const loopback =
       url &&
       /(?:^|\.)localhost\.?$|^127(?:\.\d+){3}$|^\[(?:::1|::ffff:7f[\da-f]{2}:[\da-f]{1,4})\]$/i.test(url.hostname);
-    const snapshot = probe.excerpt.split(/(?:^|\n)### (?:Snapshot|Page snapshot)\s*\n/i)[1];
+    const snapshot = browserSnapshot(probe.excerpt);
     const marker = localBrowserProbe?.target.runMarker;
     const displayedMarker = snapshot && /\bCOSMEW_VERIFY_RUN\b\s*[:=]\s*([\da-f-]{36})\b/i.exec(snapshot)?.[1];
     const matched =
@@ -289,15 +369,36 @@ export function runtimeObservations(
   generation: number,
   generationAt: (ledger: Ledger, seq?: number) => number,
 ): RuntimeObservation[] {
+  const confirmed = new Set<RuntimeProbeEntry>();
+  const navigation = new Map<RuntimeProbeEntry, RuntimeProbeEntry>();
+  if (criterion.kind === 'browser') {
+    for (const entry of ledger.runtimeProbes) {
+      const {probe} = entry;
+      if (entry.seq <= acceptedSeq || probe.kind !== 'browser' || !probe.observation.observed) continue;
+      const nav = browserNavigation(ledger, entry);
+      if (!nav) continue;
+      navigation.set(entry, nav);
+      if (
+        probe.observation.urlConfirmed &&
+        matches(criterion, probe) &&
+        generationAt(ledger, nav.startedSeq - 1) === generation &&
+        generationAt(ledger, entry.seq) === generation
+      )
+        confirmed.add(nav);
+    }
+  }
+  const attached = (entry: RuntimeProbeEntry) => {
+    if (entry.probe.kind !== 'browser' || !['telemetry', 'screenshot'].includes(entry.probe.observation.action))
+      return false;
+    const nav = navigation.get(entry);
+    return !!nav && confirmed.has(nav);
+  };
   const observations = ledger.runtimeProbes
-    .filter(entry => entry.seq > acceptedSeq && matches(criterion, entry.probe))
+    .filter(entry => entry.seq > acceptedSeq && (matches(criterion, entry.probe) || attached(entry)))
     .map((entry): RuntimeObservation => {
       const {probe, startedSeq, seq, callId} = entry;
       const launch = probe.kind === 'http' ? ledger.verificationLaunches.get(probe.target.taskId) : undefined;
-      const navigationId = probe.kind === 'browser' ? probe.target.navigationCallId : undefined;
-      const nav = navigationId
-        ? ledger.runtimeProbes.findLast(entry => entry.callId === navigationId && entry.seq < startedSeq)
-        : undefined;
+      const nav = navigation.get(entry);
       const observed = generationAt(ledger, (launch ?? nav?.startedSeq ?? startedSeq) - 1);
       const stale = observed !== generation || generationAt(ledger, seq) !== observed;
       const root =
@@ -315,6 +416,9 @@ export function runtimeObservations(
                 entry.seq >= startedSeq ||
                 entry.probe.kind !== 'http' ||
                 entry.probe.target.origin !== probe.target.origin ||
+                (entry.probe.target.sessionId &&
+                  probe.target.sessionId &&
+                  entry.probe.target.sessionId !== probe.target.sessionId) ||
                 entry.probe.observation.error ||
                 entry.probe.observation.marker === 'mismatch' ||
                 entry.probe.observation.status === undefined ||
@@ -332,7 +436,7 @@ export function runtimeObservations(
               );
             })?.probe as Extract<VerificationProbe, {kind: 'http'}> | undefined)
           : undefined;
-      const {status, reason} = runtimeResult(criterion, probe, root, localBrowserProbe);
+      const {status, reason} = runtimeResult(criterion, probe, root, localBrowserProbe, attached(entry));
       return {
         matchedStatus: status,
         item: {
@@ -350,6 +454,12 @@ export function runtimeObservations(
         },
       };
     });
+  if (criterion.kind === 'browser') {
+    const recent = observations.slice(-8);
+    // A clean DOM observation cannot erase actionable failures in the same generation.
+    const failure = observations.findLast(evidence => !evidence.item.stale && evidence.matchedStatus === 'fail');
+    return failure && !recent.includes(failure) ? [failure, ...recent] : recent;
+  }
   return boundedObservations(
     observations,
     8,
@@ -364,7 +474,7 @@ export function runtimeObservations(
         case 'command':
           return probe.target.command;
         case 'browser':
-          return JSON.stringify([probe.target.server, probe.target.url]);
+          return probe.target.server;
       }
     },
     observation => observation.matchedStatus,
@@ -385,7 +495,9 @@ export function runtimeVerdict(
     new Set(settled.flatMap(({item}) => (item.probe?.kind === 'http' ? [item.probe.target.origin] : []))).size > 1
   )
     return {status: 'unknown', reason: 'Multiple origins served this route. The requirement needs a specific origin.'};
-  const selected = settled.at(-1) ?? fresh.findLast(item => item.matchedStatus === 'blocked');
+  const browserFailure =
+    criterion.kind === 'browser' ? settled.findLast(item => item.matchedStatus === 'fail') : undefined;
+  const selected = browserFailure ?? settled.at(-1) ?? fresh.findLast(item => item.matchedStatus === 'blocked');
   if (selected) return {status: selected.matchedStatus, reason: selected.item.reason};
   if (criterion.kind === 'browser' && !browserAvailable)
     return {status: 'blocked', reason: `Not checked in a browser. ${BROWSER_PROBE_HINT}.`};

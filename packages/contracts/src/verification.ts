@@ -148,6 +148,72 @@ const processTarget = z.object({
   startedAt: count.optional(),
   runMarker: z.string().uuid().optional(),
 });
+const browserAction = z.enum(['navigate', 'interact', 'snapshot', 'telemetry', 'screenshot']);
+export type BrowserProbeAction = z.infer<typeof browserAction>;
+const browserObservation = z.object({
+  action: browserAction,
+  observed: z.boolean(),
+  urlConfirmed: z.boolean(),
+  actionTrail: z.array(z.string().max(120)).max(16).optional(),
+  consoleErrors: z.array(z.string().max(240)).max(12).optional(),
+  pageErrors: z.array(z.string().max(240)).max(8).optional(),
+  failedRequests: z
+    .array(
+      z.object({
+        method: z.string().max(16).optional(),
+        url: z.string().max(512),
+        status: count.optional(),
+        error: z.string().max(160).optional(),
+      }),
+    )
+    .max(12)
+    .optional(),
+  layoutIssues: z
+    .array(
+      z.object({
+        kind: z.enum(['horizontal_overflow', 'overlap', 'clipped_text', 'broken_image', 'empty_container']),
+        detail: z.string().max(240),
+        viewport: z.string().max(32).optional(),
+      }),
+    )
+    .max(12)
+    .optional(),
+  serverLogs: z.string().max(4096).optional(),
+  visual: z
+    .object({
+      width: count.optional(),
+      height: count.optional(),
+      format: z.string().max(16).optional(),
+      decoded: z.boolean().optional(),
+      blankScreen: z.boolean().optional(),
+      blankKind: z.enum(['white', 'black', 'solid']).optional(),
+      dominantColor: z.string().max(16).optional(),
+      pixelDiffRatio: z.number().min(0).max(1).optional(),
+      unchangedAfterAction: z.boolean().optional(),
+      imageDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+      referenceDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+      visionStatus: z.enum(['pass', 'fail', 'uncertain', 'unavailable']).optional(),
+      visionSummary: z.string().max(480).optional(),
+      visionIssues: z
+        .array(
+          z.object({
+            severity: z.enum(['low', 'medium', 'high']),
+            area: z.string().max(80),
+            description: z.string().max(240),
+          }),
+        )
+        .max(8)
+        .optional(),
+      matchesReference: z.boolean().optional(),
+    })
+    .optional(),
+});
 const probeBase = {
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   excerpt: z.string().max(4096),
@@ -243,27 +309,55 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
       sessionId: z.string().max(160).optional(),
       navigationCallId: z.string().max(200).optional(),
     }),
-    observation: z.object({
-      action: z.enum(['navigate', 'snapshot', 'screenshot']),
-      observed: z.boolean(),
-      urlConfirmed: z.boolean(),
-    }),
+    observation: browserObservation,
   }),
 ]);
 export type VerificationProbe = z.infer<typeof verificationProbeSchema>;
 export type ProbeKind = VerificationProbe['kind'];
 
-const BROWSER_ACTIONS = {
-  navigate: new Set(['browser_navigate', 'navigate_page', 'navigate']),
+const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
+  navigate: new Set(['browser_navigate', 'navigate_page', 'browser_navigate_back', 'navigate']),
+  interact: new Set([
+    'browser_click',
+    'browser_type',
+    'browser_fill_form',
+    'browser_select_option',
+    'browser_press_key',
+    'browser_hover',
+    'browser_drag',
+    'browser_handle_dialog',
+    'browser_file_upload',
+    'browser_resize',
+    'click',
+    'fill',
+    'fill_form',
+    'hover',
+    'press_key',
+    'type_text',
+    'select_option',
+    'drag',
+    'handle_dialog',
+    'resize_page',
+    'upload_file',
+  ]),
   snapshot: new Set(['browser_snapshot', 'take_snapshot', 'snapshot']),
+  telemetry: new Set([
+    'browser_console_messages',
+    'list_console_messages',
+    'get_console_message',
+    'browser_network_requests',
+    'list_network_requests',
+    'get_network_request',
+  ]),
   screenshot: new Set(['browser_take_screenshot', 'take_screenshot', 'screenshot']),
 };
 
 export function browserProbeTool(name: string) {
-  const match = /^mcp__([\w-]{1,32})__([\w-]{1,64})$/.exec(name);
+  const match = /^mcp__([\w-]{1,32}?)__([\w-]{1,64})$/.exec(name);
   if (!match) return;
-  for (const [action, tools] of Object.entries(BROWSER_ACTIONS)) {
-    if (tools.has(match[2]!)) return {server: match[1]!, action: action as 'navigate' | 'snapshot' | 'screenshot'};
+  const tool = match[2]!;
+  for (const action of browserAction.options) {
+    if (BROWSER_ACTIONS[action].has(tool)) return {server: match[1]!, action};
   }
 }
 

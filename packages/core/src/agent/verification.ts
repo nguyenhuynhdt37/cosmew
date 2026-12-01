@@ -601,7 +601,7 @@ export class VerificationTurn {
         : '',
       adaptive && (adaptive.risk !== 'low' || this.correcting) ? adaptiveInstruction(adaptive).trim() : '',
       browser?.length
-        ? `Browser probes: ${browser.join(', ')}. Navigate, then snapshot the same URL.`
+        ? `Browser probes: ${browser.join(', ')}. Navigate, exercise the requested flow, then snapshot the resulting page. Check browser errors when available.`
         : browser
           ? BROWSER_PROBE_HINT + '.'
           : '',

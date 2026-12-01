@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP và 1.92 mở rộng kiểm chứng TUI. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI và 1.93 mở rộng kiểm chứng trình duyệt. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -302,3 +302,23 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   Probe redact toàn bộ ảnh chữ trước khi cắt diff và excerpt. Khi bước hoặc assertion thất bại,
   nội dung tool kèm tóm tắt các dòng thay đổi. Digest bao gồm quan sát mở rộng. Lịch sử cũ vẫn đọc
   được vì các trường mới là tùy chọn. Off giữ JSONL 1.85.
+
+## R01 giai đoạn 3, kiểm chứng trình duyệt (contract 1.93)
+
+- Danh mục MCP do người dùng cấu hình cần ít nhất một tool điều hướng và một tool snapshot, telemetry
+  hoặc screenshot được phép. Host đưa vào danh mục kiểm chứng các thao tác điều hướng, snapshot,
+  tương tác, telemetry và screenshot được phép của server đó. Mọi lệnh gọi tiếp tục qua ToolDispatcher.
+- Chuỗi quan sát gắn với server, kết nối, phiên và lần điều hướng. Call chồng lấn, đổi chủ sở hữu,
+  tool MCP ngoài nhóm trình duyệt hoặc URL khác origin làm mất chuỗi trước đó. URL cùng origin do
+  tool điều hướng, tương tác hoặc snapshot báo có thể cập nhật đích. Action trail giữ tối đa 16 mục
+  đã redact. Snapshot xác nhận đích cụ thể, đường dẫn hoặc origin nêu trong tiêu chí. Snapshot loopback
+  vẫn cần bằng chứng HTTP từ task do phiên sở hữu.
+- Quan sát có thể ghi lỗi console và JavaScript, request thất bại, cảnh báo layout và trường visual tùy
+  chọn. Bằng chứng cùng lần điều hướng và thế hệ ghi có thể làm tiêu chí thất bại khi có lỗi console,
+  lỗi trang, HTTP 5xx, lỗi mạng, màn hình trống hoặc kết quả visual báo lỗi. Tiêu chí có thể yêu cầu
+  chính chuỗi lỗi đó.
+- Với lỗi mạng hoặc HTTP 5xx đến loopback, hoặc lỗi trang trên loopback, host tìm đúng một task nền
+  đang chạy do phiên sở hữu có dòng công bố URL khớp origin và cổng trong output. Host kiểm lại task
+  trước khi đọc tối đa 4 KiB log gần nhất và áp dụng bộ redact cho credential đã đăng ký và test auth.
+  Có bằng chứng log qua fixture task. Playwright và Chrome DevTools MCP thật vẫn **Needs verification**.
+- Các trường quan sát mới là tùy chọn khi đọc lịch sử. Off giữ JSONL 1.85 và đường thực thi cũ.

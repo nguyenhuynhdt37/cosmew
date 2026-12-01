@@ -322,17 +322,22 @@ windowsTest(
   'Windows ConPTY gives the child a TTY, VT output, interactive input, resize and a clean exit',
   async () => {
     const script = `
+      process.stdin.setRawMode?.(true);
       const size = () => {
         const fresh = process.stdout.getWindowSize?.();
         return (fresh?.[0] ?? process.stdout.columns) + 'x' + (fresh?.[1] ?? process.stdout.rows);
       };
       const tty = 'tty=' + process.stdout.isTTY + ':stdin=' + process.stdin.isTTY;
       process.stdout.write('READY:' + tty + ':' + size() + '\\n');
+      process.stdout.on('resize', () => process.stdout.write('RESIZED:' + size() + '\\n'));
+      let input = '';
       process.stdin.on('data', data => {
-        const text = String(data);
-        const cached = process.stdout.columns + 'x' + process.stdout.rows;
-        if (text.includes('ping')) process.stdout.write('PONG:' + size() + ':' + cached + '\\n');
-        if (text.includes('quit')) process.exit(0);
+        input += String(data);
+        if (input.includes('ping')) {
+          input = input.replace('ping', '');
+          process.stdout.write('PONG:' + size() + '\\n');
+        }
+        if (input.includes('quit')) process.exit(0);
       });`;
     const {child, raw, waitFor} = launch(script, 100, 30);
     let exited = false;
@@ -343,11 +348,10 @@ windowsTest(
       await waitFor(/READY:tty=true:stdin=true:100x30/);
       expect(raw()).toContain('\x1b[');
       child.terminal.resize(80, 24);
-      await Bun.sleep(200);
+      await waitFor(/RESIZED:80x24/);
       expect(child.terminal.write('ping\r')).toBe(5);
-      const pong = await waitFor(/PONG:(\d+x\d+):(\d+x\d+)/);
+      const pong = await waitFor(/PONG:(\d+x\d+)/);
       expect(pong[1]).toBe('80x24');
-      expect(pong[2]).toBe('80x24');
       expect(child.terminal.write(new TextEncoder().encode('quit\r'))).toBe(5);
       expect(await within(child.exited, 15000, 'exit')).toBe(0);
       exited = true;

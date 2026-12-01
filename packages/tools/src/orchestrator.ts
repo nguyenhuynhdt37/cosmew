@@ -38,7 +38,7 @@ import {
 import {probeDigest, probeText, verificationCwd} from './handlers/verification-probes';
 import {testSummary} from './exec/test-summary';
 import {NativeCommandRuntime} from './exec/native';
-import {BrowserObservations} from './exec/verification-browser';
+import {BrowserObservations, browserScreenshotInspection, browserServerLogs} from './exec/verification-browser';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
 import type {PreparedTool} from './handlers/types';
@@ -80,7 +80,7 @@ export class ToolOrchestrator {
   private readonly archiveTails = new Map<string, ArchiveTails>();
   private readonly patchFormatter: PatchFormatter;
   private readonly workspace: VerificationWorkspace;
-  private readonly browser = new BrowserObservations();
+  private readonly browser: BrowserObservations;
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly router: ToolRouter,
@@ -89,6 +89,10 @@ export class ToolOrchestrator {
     readOracle: NonNullable<import('@cosmew/contracts').ToolPort['verificationOracle']>,
   ) {
     this.workspace = new VerificationWorkspace(options, readOracle);
+    this.browser = new BrowserObservations({
+      inspectScreenshot: browserScreenshotInspection,
+      serverLogs: (observation, url, sessionId) => browserServerLogs(options, observation, url, sessionId),
+    });
     this.patchFormatter = new PatchFormatter(options, (decision, request, audit, signal) =>
       this.permission(
         decision,
@@ -652,7 +656,9 @@ export class ToolOrchestrator {
         } else if (verification && prepared.kind === 'patch') {
           await this.workspace.observe(verification, appliedPaths);
         }
-        const probe = browser?.(output);
+        const probe = browser?.(
+          !verification || signal?.aborted || this.verificationRestriction(call.name) ? undefined : output,
+        );
         if (observation && probe) observation.probe = probe;
       }
       if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {

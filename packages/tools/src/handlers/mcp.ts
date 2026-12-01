@@ -14,6 +14,7 @@ export const MCP_DEFER_TOOL_THRESHOLD = 16;
 export const MCP_DEFER_SCHEMA_BYTES = 12_288;
 const MAX_DEFERRED_SESSIONS = 32;
 const MAX_ACTIVATED_PER_SESSION = 64;
+const BROWSER_TOOL_ORDER = {navigate: 0, snapshot: 1, interact: 2, telemetry: 3, screenshot: 4};
 
 export interface McpSearchMatch {
   name: string;
@@ -58,8 +59,15 @@ export class McpToolSource {
       .filter(name => this.options.toolPolicy?.(name) !== 'deny')
       .map(name => ({name, ...browserProbeTool(name)!}));
     const navigators = new Set(candidates.filter(tool => tool.action === 'navigate').map(tool => tool.server));
-    const observers = new Set(candidates.filter(tool => tool.action !== 'navigate').map(tool => tool.server));
-    return candidates.filter(tool => navigators.has(tool.server) && observers.has(tool.server)).map(tool => tool.name);
+    const observers = new Set(
+      candidates
+        .filter(tool => tool.action === 'snapshot' || tool.action === 'screenshot' || tool.action === 'telemetry')
+        .map(tool => tool.server),
+    );
+    return candidates
+      .filter(tool => navigators.has(tool.server) && observers.has(tool.server))
+      .sort((a, b) => BROWSER_TOOL_ORDER[a.action] - BROWSER_TOOL_ORDER[b.action] || (a.name < b.name ? -1 : 1))
+      .map(tool => tool.name);
   }
 
   isDeferred(): boolean {

@@ -66,6 +66,17 @@ const terminalInput = execInput.pick({cmd: true, workdir: true, shell: true, log
 const invalid = (content: string): ToolOutput => ({status: 'error', code: 'INVALID_INPUT', content});
 type SafeText = (value: string) => string;
 export const probeDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// A later request can fall back to a tail containing an earlier credential echo.
+// Keep masks in memory for the lifetime of the owned task, with a bounded fail-closed log policy.
+const taskMasks = new WeakMap<RunningVerificationTask, Map<string, SafeText> | null>();
+
+export function redactVerificationTaskLogs(task: RunningVerificationTask, text: string, redact: SafeText): string {
+  const masks = taskMasks.get(task);
+  if (masks === null) return text ? '[REDACTED]' : '';
+  for (const mask of masks?.values() ?? []) text = mask(text);
+  return redact(text);
+}
+
 export const probeText = (redact: SafeText, value: string, bytes = 4096) =>
   clipBytes(redact(plainTerminalText(value)), bytes).text;
 
@@ -197,9 +208,6 @@ function requestHeaders(input: z.infer<typeof httpInput>, url: URL, redact: Safe
 }
 
 export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHandler {
-  // A later request can fall back to a tail containing an earlier credential echo.
-  // Keep masks in memory for the lifetime of the owned task, with a bounded fail-closed log policy.
-  const taskMasks = new WeakMap<RunningVerificationTask, Map<string, SafeText> | null>();
   return {
     descriptor: {
       name: 'verify_http',
@@ -293,12 +301,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
               else masks.set(request.authDigest, request.mask);
             }
           }
-          const redact = (text: string) => {
-            const masks = taskMasks.get(task);
-            if (masks === null) return text ? '[REDACTED]' : '';
-            for (const mask of masks?.values() ?? []) text = mask(text);
-            return options.redact(text);
-          };
+          const redact = (text: string) => redactVerificationTaskLogs(task, text, options.redact);
           const logBefore = task.logCursor?.();
           const serverLogs = async () => {
             if (!task.readLogs) return;
