@@ -142,6 +142,10 @@ export function openPrivateDatabase(directory: string): Database {
         state TEXT NOT NULL CHECK(state IN ('undoing','ready','redoing','invalidated')), data TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS redo_snapshots_workspace ON redo_snapshots(workspace);
         CREATE INDEX IF NOT EXISTS rewind_events_target ON rewind_events(target_session_id,scope);`);
+      db.exec(`CREATE TABLE IF NOT EXISTS session_goals (
+        conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,
+        updated_at TEXT NOT NULL);`);
       // v10 (ADR 0074): explicit workspace identity and prompt time; unknown legacy data stays NULL.
       const conversationColumns = db.query('PRAGMA table_info(conversations)').all() as {name: string}[];
       if (!conversationColumns.some(c => c.name === 'workspace'))

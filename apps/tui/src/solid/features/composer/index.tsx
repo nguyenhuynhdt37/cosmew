@@ -155,6 +155,7 @@ export interface ComposerViewProps {
   warning?: string;
   transcriptHint?: string;
   verificationChip?: string;
+  goalChip?: {label: string; active: boolean};
   toastInTranscript?: boolean;
 }
 
@@ -460,6 +461,7 @@ export function ComposerView(props: ComposerViewProps) {
             context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
             transcriptHint={props.transcriptHint}
             verificationChip={props.verificationChip}
+            goalChip={props.goalChip}
           />
         </Box>
       </Show>

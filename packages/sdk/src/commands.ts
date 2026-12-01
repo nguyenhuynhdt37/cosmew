@@ -47,6 +47,7 @@ export type CommandHandler =
   | 'batch'
   | 'setup-cloud'
   | 'skills'
+  | 'goal'
   | 'verify'
   | 'memory'
   | 'exit'
@@ -128,7 +129,6 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/feedback', [], 'optional'),
   unavailableClaudeCommand('/fewer-permission-prompts'),
   unavailableClaudeCommand('/focus', [], 'optional'),
-  unavailableClaudeCommand('/goal', [], 'optional'),
   unavailableClaudeCommand('/heapdump'),
   unavailableClaudeCommand('/import', [], 'optional'),
   unavailableClaudeCommand('/ide'),
@@ -403,6 +403,17 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Schedule Prompt',
     description: 'Run a prompt in-session every <dur> or once in <dur>; /schedule list · /schedule stop [id|all]',
     category: 'Sessions',
+  },
+  {
+    command: '/goal',
+    handler: 'goal',
+    aliases: [],
+    title: 'Goal',
+    description: 'Run an autonomous multi-turn goal until verified; /goal [status|pause|resume|clear]',
+    category: 'Sessions',
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
   },
   {
     command: '/batch',

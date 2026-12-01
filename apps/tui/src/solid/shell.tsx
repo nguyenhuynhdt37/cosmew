@@ -232,6 +232,13 @@ export function SolidShell(props: SolidShellProps) {
     const unmet = verdict.required - verdict.passed;
     return unmet ? `verify: ${verdict.mode} ⚠ ${unmet} unmet` : `verify: ${verdict.mode} ⚠ no criteria`;
   });
+  const goalChip = createMemo(() => {
+    state.revision();
+    const goal = typeof client.goal === 'function' ? client.goal() : null;
+    if (goal?.status === 'active') return {label: `◎ goal ${goal.turnsCompleted}/${goal.maxTurns}`, active: true};
+    if (goal?.status === 'paused')
+      return {label: `◎ goal paused ${goal.turnsCompleted}/${goal.maxTurns}`, active: false};
+  });
   const [appliedVerbose, setAppliedVerbose] = createSignal(untrack(preferences).verbose);
   const [appliedShowTurnDuration, setAppliedShowTurnDuration] = createSignal(untrack(preferences).showTurnDuration);
   let deferredFromOverlay = false;
@@ -431,7 +438,7 @@ export function SolidShell(props: SolidShellProps) {
     }
     if (!dialogs.open(route, args)) commandNotice(`Not implemented: ${safeText(route)}`);
   };
-  const commandBusy = () => submission.busy() || composer.busy;
+  const commandBusy = () => submission.busy() || composer.busy || goalChip()?.active === true;
   const command = async (raw: string) => {
     if (!ready() || closing) return false;
     const abort = new AbortController();
@@ -725,6 +732,24 @@ export function SolidShell(props: SolidShellProps) {
         });
     }),
   );
+  if (typeof client.observeGoal === 'function')
+    onCleanup(
+      client.observeGoal(event => {
+        if (!mounted) return;
+        changed();
+        const {goal} = event;
+        if (event.type === 'goal.completed') {
+          notices.addNotice({
+            text: `◎ Goal completed in ${goal.turnsCompleted} turn${goal.turnsCompleted === 1 ? '' : 's'}.`,
+            severity: 'success',
+          });
+        } else if (event.type === 'goal.stopped' && (goal.status === 'blocked' || goal.status === 'budget_limited')) {
+          notices.addNotice({text: goal.stopReason ?? goal.status, severity: 'warning'});
+        } else if (event.type === 'goal.paused') {
+          notices.addNotice(goal.stopReason ?? 'Goal paused. Run /goal resume to continue.');
+        }
+      }),
+    );
   const closeOverlay = () => {
     const info = opened;
     if (info && overlay.active?.id === info.id) {
@@ -773,6 +798,8 @@ export function SolidShell(props: SolidShellProps) {
     }
   };
   const stopWork = () => {
+    if (typeof client.goal === 'function' && client.goal()?.status === 'active')
+      void callClient(client, 'pauseGoal', 'Paused on Esc; run /goal resume to continue.').catch(() => {});
     if (!composer.interrupt()) submission.cancel();
     if (!submission.busy() && !shellCall()) for (const abort of commands.keys()) abort.abort();
   };
@@ -1100,6 +1127,7 @@ export function SolidShell(props: SolidShellProps) {
                   }
                   warning={warning()}
                   verificationChip={verificationChip()}
+                  goalChip={goalChip()}
                   activity={
                     <Show when={activity()}>
                       {item => (

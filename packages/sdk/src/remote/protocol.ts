@@ -26,6 +26,7 @@ import {
   type ProjectContextReport,
   type Provider,
   type ScheduledJobView,
+  type GoalView,
   type Selection,
   type SessionSummary,
   type SkillsReport,
@@ -47,7 +48,7 @@ import {
 } from '../client';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
-export const REMOTE_IPC_PROTOCOL_VERSION = 4 as const;
+export const REMOTE_IPC_PROTOCOL_VERSION = 5 as const;
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 
@@ -371,6 +372,7 @@ export type RemoteEventChannel =
   | 'background.task'
   | 'hook.ran'
   | 'scheduled.job'
+  | 'goal'
   | 'editor.mode';
 
 export interface BackendExitedEvent {
@@ -430,6 +432,7 @@ export interface RemoteStateSnapshot {
   backgroundTasks: BackgroundTask[];
   backgroundCurrentTask: BackgroundTask | undefined;
   scheduledJobs: ScheduledJobView[];
+  goal: GoalView | null;
   hooks: HooksSnapshot;
   plugins: PluginSnapshot;
   skills: SkillsReport;
@@ -477,6 +480,7 @@ export type RemoteBackendMessage =
   | {type: 'snapshot'; revision: number; state: WireValue}
   | {type: 'event'; seq: number; channel: RemoteEventChannel; payload: WireValue}
   | {type: 'reverse-call'; id: string; target: string; args: WireValue[]}
+  | {type: 'reverse-cancel'; id: string}
   | {type: 'shutdown-ack'};
 
 export interface RemoteClientTransport {

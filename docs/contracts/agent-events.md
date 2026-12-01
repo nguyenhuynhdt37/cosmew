@@ -1,5 +1,14 @@
 # Agent events và commands
 
+## Autonomous Goal Mode (contract 1.86)
+
+`client.observeGoal(listener)` emits `GoalEvent` objects with a `goal: GoalView` and
+optional `turn` and `message`. Event types are `goal.started`, `goal.turn.started`,
+`goal.evaluated`, `goal.paused`, `goal.resumed`, `goal.completed` and `goal.stopped`.
+`cosmew exec --goal <objective> --json` emits these as `HeadlessEvent` payloads
+`{type: 'goal', event}` with the 1.86 JSONL envelope. It exits with code 4 when
+the goal is `blocked` or `budget_limited`. [ADR 0149](../adr/0149-autonomous-goal-mode.md)
+
 ## Host verification (introduced in 1.86)
 
 [ADR 0147](../adr/0147-host-verification.md) adds user-only `verification: {mode, budget?}`, with modes

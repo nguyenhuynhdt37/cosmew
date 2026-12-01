@@ -25,6 +25,12 @@ import {
   type ScheduledJobSpec,
   type ScheduledJobView,
   type ScheduledJobEvent,
+  type GoalEvent,
+  type GoalHostCheck,
+  type GoalHostEvidence,
+  type GoalStartSpec,
+  type GoalView,
+  type ErrorCode,
   type BatchRunRequest,
   type BatchTaskItemView,
   type BatchRunResult,
@@ -302,6 +308,13 @@ export interface UserPreferencesStore {
   writeVerificationMode?(mode: VerificationMode): void;
 }
 
+export interface GoalTurnExecutionResult {
+  text: string;
+  costUSD?: number;
+  evidence?: GoalHostEvidence;
+  errorCode?: ErrorCode;
+}
+
 export interface FutrynBackendPorts {
   /** User-only preferences; embeddings without a store apply changes in memory. */
   userPreferencesStore?: UserPreferencesStore;
@@ -338,6 +351,13 @@ export interface FutrynBackendPorts {
   stopScheduledJob?(idOrAll: string, sessionId?: string, reason?: string): ScheduledJobView[];
   observeScheduledJobs?(listener: (event: ScheduledJobEvent) => void): () => void;
   notifyScheduledIdle?(sessionId: string): void;
+  goal?(sessionId?: string): GoalView | null;
+  startGoal?(sessionId: string, spec: GoalStartSpec): GoalView;
+  pauseGoal?(sessionId: string, reason?: string): GoalView | null;
+  resumeGoal?(sessionId: string): GoalView;
+  clearGoal?(sessionId: string): boolean;
+  waitForGoal?(sessionId: string, signal?: AbortSignal): Promise<GoalView | null>;
+  observeGoal?(listener: (event: GoalEvent) => void): () => void;
   /** Parallel multi-subagent fan-out (`/batch`, ADR 0125). */
   runBatch?(
     request: BatchRunRequest,
@@ -570,6 +590,21 @@ function pickSync(patch: PartialAppearanceConfig): PartialAppearanceConfig {
   };
 }
 
+function goalChangedPaths(result: ToolResult): string[] {
+  const observed = result.verification?.changedPaths ?? result.lessonEvidence?.changedPaths;
+  if (observed?.length) return observed;
+  // The file tools share apply_patch's receipt, including when verification and lessons are off.
+  try {
+    const receipt = JSON.parse(result.content) as {status?: unknown; changes?: unknown} | null;
+    if (receipt?.status === 'applied' && Array.isArray(receipt.changes)) {
+      return receipt.changes.flatMap(change => (typeof change?.path === 'string' ? [change.path] : []));
+    }
+  } catch {
+    // A single-file tool may return plain text with a normalized result target.
+  }
+  return result.target ? [result.target] : [];
+}
+
 export class FutrynClient {
   private imageSequence = 0;
   private imageGeneration = 0;
@@ -580,6 +615,11 @@ export class FutrynClient {
     iteration: number,
     signal: AbortSignal,
   ) => Promise<{text?: string; costUSD?: number}>;
+  private goalTurnExecutor?: (
+    prompt: string,
+    context: {goal: GoalView; turn: number},
+    signal: AbortSignal,
+  ) => Promise<GoalTurnExecutionResult>;
 
   /** Stage validated MCP prompt media attachments for the immediately following sendMessage. */
   stagePromptAttachments(attachments: readonly Attachment[] | undefined): void {
@@ -673,6 +713,7 @@ export class FutrynClient {
     ports.observeBackgroundTasks?.(event => this.handleBackgroundTaskEvent(event));
     this.settingsPort = ports.permissionSettings ?? memoryPermissionSettings();
     this.permissionModeValue = this.initialPermissionMode();
+    ports.observeGoal?.(() => this.notifyStateChange());
   }
 
   /** The starting mode (ADR 0061): the launch flag, else `permissions.defaultMode`, else `default`. */
@@ -1098,6 +1139,123 @@ export class FutrynClient {
     }
     const costAfter = this.status().usage?.costUSD ?? costBefore;
     return {text, costUSD: Math.max(0, costAfter - costBefore)};
+  }
+
+  goal(sessionId = this.currentSession?.id): GoalView | null {
+    return sessionId ? structuredClone(this.ports.goal?.(sessionId) ?? null) : null;
+  }
+
+  startGoal(spec: GoalStartSpec): GoalView {
+    if (!this.ports.startGoal) throw new FutrynError('UNSUPPORTED');
+    if (!this.status().selection) throw new FutrynError('AUTH');
+    const session = this.currentSession ?? this.createSession();
+    const goal = this.ports.startGoal(session.id, spec);
+    this.notifyStateChange();
+    return structuredClone(goal);
+  }
+
+  pauseGoal(reason?: string, sessionId = this.currentSession?.id): GoalView | null {
+    if (!sessionId || !this.ports.pauseGoal) return null;
+    const goal = this.ports.pauseGoal(sessionId, reason);
+    this.notifyStateChange();
+    return structuredClone(goal);
+  }
+
+  resumeGoal(sessionId = this.currentSession?.id): GoalView {
+    if (!this.ports.resumeGoal) throw new FutrynError('UNSUPPORTED');
+    if (!sessionId) throw new FutrynError('INVALID_INPUT');
+    if (!this.status().selection) throw new FutrynError('AUTH');
+    const goal = this.ports.resumeGoal(sessionId);
+    this.notifyStateChange();
+    return structuredClone(goal);
+  }
+
+  clearGoal(sessionId = this.currentSession?.id): boolean {
+    if (!sessionId || !this.ports.clearGoal) return false;
+    const cleared = this.ports.clearGoal(sessionId);
+    this.notifyStateChange();
+    return cleared;
+  }
+
+  async waitForGoal(signal?: AbortSignal, sessionId = this.currentSession?.id): Promise<GoalView | null> {
+    if (!sessionId || !this.ports.waitForGoal) return null;
+    const goal = await this.ports.waitForGoal(sessionId, signal);
+    this.notifyStateChange();
+    return structuredClone(goal);
+  }
+
+  observeGoal(listener: (event: GoalEvent) => void): () => void {
+    return this.ports.observeGoal?.(event => listener(structuredClone(event))) ?? (() => {});
+  }
+
+  setGoalTurnExecutor(executor?: FutrynClient['goalTurnExecutor']): void {
+    this.goalTurnExecutor = executor;
+  }
+
+  async executeGoalTurn(
+    prompt: string,
+    context: {goal: GoalView; turn: number},
+    signal: AbortSignal,
+  ): Promise<GoalTurnExecutionResult> {
+    if (this.goalTurnExecutor) return this.goalTurnExecutor(prompt, context, signal);
+    const costBefore = this.usage().costUSD ?? 0;
+    const modifiedFiles = new Set<string>();
+    const commands = new Map<string, {cmd: string; workdir?: string}>();
+    const failedChecks = new Map<string, GoalHostCheck>();
+    let verificationStatus: GoalHostEvidence['verificationStatus'] = 'unknown';
+    let text = '';
+    let errorCode: ErrorCode | undefined;
+    try {
+      for await (const event of this.sendMessage(prompt, {signal})) {
+        if (event.type === 'responseDiscarded') text = '';
+        else if (event.type === 'textDelta') text += event.text;
+        else if (event.type === 'toolCallComplete' && event.call.name === 'exec_command') {
+          const input = event.call.input as {cmd?: unknown; workdir?: unknown} | null;
+          if (typeof input?.cmd === 'string')
+            commands.set(event.call.id, {
+              cmd: input.cmd.trim(),
+              ...(typeof input.workdir === 'string' ? {workdir: input.workdir} : {}),
+            });
+        } else if (event.type === 'toolResult') {
+          const {result} = event;
+          if (result.status === 'ok' && ['write', 'edit', 'multiedit', 'apply_patch'].includes(result.name)) {
+            for (const path of goalChangedPaths(result)) modifiedFiles.add(path);
+          }
+          if (result.name === 'exec_command') {
+            const command = commands.get(result.callId);
+            commands.delete(result.callId);
+            if (command && result.status !== 'denied' && result.exitCode !== undefined) {
+              const key = JSON.stringify(command);
+              if (result.exitCode === 0) failedChecks.delete(key);
+              else failedChecks.set(key, {command: this.ports.sanitizeText(command.cmd), exitCode: result.exitCode});
+            }
+          }
+        } else if (event.type === 'verification.completed') {
+          const {verdict} = event;
+          if (verdict.criteria.some(criterion => criterion.oracles.some(oracle => oracle.status === 'modified'))) {
+            verificationStatus = 'unverified_modified_oracle';
+          } else if (verdict.status === 'pass') verificationStatus = 'verified';
+          else if (verdict.status === 'fail' || verdict.status === 'blocked') verificationStatus = 'failed';
+          else verificationStatus = 'unknown';
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) throw new FutrynError('CANCELLED');
+      if (!(error instanceof FutrynError)) throw error;
+      errorCode = error.code;
+    }
+    if (signal.aborted) throw new FutrynError('CANCELLED');
+    return {
+      text,
+      costUSD: Math.max(0, (this.usage().costUSD ?? costBefore) - costBefore),
+      evidence: {modifiedFiles: [...modifiedFiles], openFailedChecks: [...failedChecks.values()], verificationStatus},
+      ...(errorCode ? {errorCode} : {}),
+    };
+  }
+
+  private pauseActiveGoal(reason: string): void {
+    const id = this.currentSession?.id;
+    if (id && this.ports.goal?.(id)?.status === 'active') this.ports.pauseGoal?.(id, reason);
   }
 
   /** Fan out parallel subagent tasks (`/batch`, ADR 0125) bounded by `SubagentScheduler`. */
@@ -2244,6 +2402,7 @@ export class FutrynClient {
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     const result = await this.ports.quickConnectProvider(input, signal);
     if (signal?.aborted) throw new FutrynError('CANCELLED');
+    this.pauseActiveGoal('Account changed.');
     this.clearSessionAuthorization();
     this.sessionFastMode.clear();
     this.currentSession = null;
@@ -2328,6 +2487,7 @@ export class FutrynClient {
         const selected = this.ports.selectModel(refreshed, chosen);
         this.recordRecentModel(selected);
       }
+      this.pauseActiveGoal('Account changed.');
       this.clearSessionAuthorization();
       this.sessionFastMode.clear();
       this.currentSession = null;
@@ -2341,6 +2501,7 @@ export class FutrynClient {
       if (account) await this.ports.logoutAccount(account.id, !input.reauthenticateAccountId);
       if (account && this.sessionSelection?.accountId === account.id) this.sessionSelection = null;
       if (account && this.currentSession?.selection.accountId === account.id) {
+        this.pauseActiveGoal('Account logged out.');
         this.clearSessionAuthorization();
         this.sessionFastMode.delete(this.currentSession.id);
         this.currentSession = null;
@@ -2435,6 +2596,7 @@ export class FutrynClient {
     if (this.status().activeAccount?.id === target.id) return target;
     if (this.sending) throw new FutrynError('POLICY');
     const account = this.ports.useAccount(idOrAlias);
+    this.pauseActiveGoal('Account switched.');
     this.clearSessionAuthorization();
     this.sessionFastMode.clear();
     this.currentSession = null;
@@ -2455,6 +2617,7 @@ export class FutrynClient {
     if (this.status().activeAccount?.id === target.id) this.sessionFastMode.clear();
     if (this.sessionSelection?.accountId === target.id) this.sessionSelection = null;
     if (this.currentSession?.selection.accountId === target.id) {
+      this.pauseActiveGoal('Account logged out.');
       this.clearSessionAuthorization();
       this.currentSession = null;
       this.lastUsage = null;
@@ -2604,6 +2767,7 @@ export class FutrynClient {
           this.lastUsage = null;
         } else if (this.ports.forkSession) {
           const fork = this.ports.forkSession(this.currentSession.id, selection);
+          this.pauseActiveGoal('Session changed.');
           this.transientSessionModes.set(fork.id, this.currentMode);
           this.clearSessionAuthorization();
           this.currentSession = fork;
@@ -2650,6 +2814,7 @@ export class FutrynClient {
       previousSelection &&
       (previousSelection.accountId !== selection.accountId || previousSelection.modelId !== selection.modelId)
     ) {
+      this.pauseActiveGoal('Model selection changed.');
       this.clearSessionAuthorization();
       this.currentSession = null;
       this.lastUsage = null;
@@ -2679,6 +2844,7 @@ export class FutrynClient {
   createSession(projectScoped = false): {id: string; selection: Selection; messages: Message[]} {
     if (this.sending) throw new FutrynError('POLICY');
     if (this.currentSession) {
+      this.pauseActiveGoal('Session changed.');
       this.ports.stopScheduledJob?.('all', this.currentSession.id, 'Session changed');
     }
     const session = this.ports.startSession(
@@ -2712,6 +2878,7 @@ export class FutrynClient {
   resumeSession(id: string): {id: string; selection: Selection; messages: Message[]} {
     if (this.sending) throw new FutrynError('POLICY');
     if (this.currentSession && this.currentSession.id !== id) {
+      this.pauseActiveGoal('Session switched.');
       this.ports.stopScheduledJob?.('all', this.currentSession.id, 'Session switched');
     }
     const mode = this.transientSessionModes.get(id) ?? this.ports.settings.read().sessionModes?.[id] ?? 'chat';
@@ -2747,6 +2914,7 @@ export class FutrynClient {
         : (this.transientSessionModes.get(id) ?? this.ports.settings.read().sessionModes?.[id] ?? 'chat');
     const fork = this.ports.forkSession(id, source.selection);
     this.rememberSessionMode(fork.id, mode);
+    this.pauseActiveGoal('Session changed.');
     this.clearSessionAuthorization();
     this.sessionFastMode.delete('pending');
     this.currentSession = fork;
@@ -2758,6 +2926,7 @@ export class FutrynClient {
 
   deleteSession(id: string): boolean {
     if (this.currentSession?.id === id && this.sending) throw new FutrynError('POLICY');
+    if (this.currentSession?.id === id) this.pauseActiveGoal('Session deleted.');
     const deleted = this.ports.deleteSession(id);
     if (!deleted) return false;
     this.claimedNextTurn.delete(id);
@@ -2780,6 +2949,7 @@ export class FutrynClient {
 
   clearSessionView(): void {
     if (this.sending) throw new FutrynError('POLICY');
+    this.pauseActiveGoal('Session cleared.');
     if (this.currentSession) this.claimedNextTurn.delete(this.currentSession.id);
     this.clearSessionAuthorization();
     this.currentSession = null;
@@ -2913,6 +3083,7 @@ export class FutrynClient {
       if (outcome.restored && outcome.sessionId && outcome.sessionId !== session.id) {
         const next = this.ports.resumeSession(outcome.sessionId);
         const mode = this.permissionModeValue;
+        this.pauseActiveGoal('Session changed.');
         this.clearSessionAuthorization();
         if (keepPermissionMode) this.permissionModeValue = mode;
         this.currentSession = next;
@@ -3784,6 +3955,7 @@ export class FutrynClient {
       }
       throw error;
     }
+    this.pauseActiveGoal('Account switched.');
     this.sessionSelection = null;
     this.clearSessionAuthorization();
     if (initialActiveId !== target.id) this.sessionFastMode.clear();

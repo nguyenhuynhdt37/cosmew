@@ -105,5 +105,6 @@ export type HeadlessEvent = {
       continuing?: true;
     }
   | {type: 'turn.completed'}
+  | {type: 'goal'; event: import('./goals').GoalEvent}
   | {type: 'turn.failed'; error: {code: ErrorCode; message: string}}
 );

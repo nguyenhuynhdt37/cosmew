@@ -49,6 +49,7 @@ export interface ComposerFooterProps {
   context?: {usedTokens: number; modelLimitTokens: number | null};
   transcriptHint?: string;
   verificationChip?: string;
+  goalChip?: {label: string; active: boolean};
   shortcuts?: readonly (readonly string[])[];
   width: number;
 }
@@ -58,6 +59,7 @@ const statusOrder = [
   'model',
   'effort',
   'fast',
+  'goal',
   'usage',
   'interrupt',
   'shell',
@@ -146,6 +148,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
     const effortLabel = effort();
     if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
     if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
+    if (props.goalChip)
+      add('goal', [text(props.goalChip.label)], props.goalChip.active ? ui.color('thinking') : theme.color('warning'));
     if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
     if (props.width >= 80 && modeInfo().hint)
       add('cycleMode', [
