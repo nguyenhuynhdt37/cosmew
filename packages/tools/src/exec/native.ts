@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import {spawn, spawnSync, type ChildProcess} from 'node:child_process';
 import {homedir, tmpdir} from 'node:os';
-import {delimiter, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32} from 'node:path';
 import {
   FutrynError,
   type BackgroundTask,
@@ -246,6 +246,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private closed = false;
 
   private readonly os: NodeJS.Platform;
+  private windowsPtyAvailable?: boolean;
   private readonly serviceSandbox?: NativeSandbox;
   private readonly bwrapPath?: string;
   private readonly socatPath?: string;
@@ -355,14 +356,43 @@ export class NativeCommandRuntime implements CommandRuntime {
   }
 
   capabilities(): CommandRuntimeCapabilities {
+    const platform = process.platform;
+    const shellPath = platform === this.os ? this.path : (process.env.PATH ?? '');
     return {
       modes: ['read-only', 'workspace-write', 'danger-full-access'],
       network: true,
-      tty: true,
+      tty:
+        platform === 'win32'
+          ? (this.windowsPtyAvailable ??= this.probeWindowsPty())
+          : ['darwin', 'linux'].includes(platform),
       unsandboxed: true,
-      shells: ['bash', 'sh'],
+      shells:
+        platform === 'win32'
+          ? (['bash', 'sh'] as const).filter(shell => {
+              const [file] = shellArgvForPlatform({command: '', shell}, 'win32', shellPath);
+              return (
+                !!file &&
+                (isPlatformAbsolute(file, 'win32') ? existsSync(file) : !!findExecutable(file, shellPath, 'win32'))
+              );
+            })
+          : ['bash', 'sh'],
       tools: [],
     };
+  }
+
+  private probeWindowsPty(): boolean {
+    try {
+      const terminal = new Bun.Terminal({cols: 120, rows: 40, data() {}});
+      terminal.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** An unquoted backslash survives the Windows native shell but is consumed by Bash. */
+  preservesVerificationPathSeparators(shell?: string): boolean {
+    return process.platform === 'win32' && (shell === 'sh' || !findWindowsBash(this.path, process.env));
   }
 
   /**
@@ -658,6 +688,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     const sandbox = request.sandbox ?? READ_ONLY;
     if (!sandbox.unsandboxed && !this.availability().ok) throw new FutrynError('UNSUPPORTED');
     signal?.throwIfAborted();
+    if (request.tty && process.platform === 'win32' && !this.capabilities().tty) throw new FutrynError('UNSUPPORTED');
     // Completed background tasks already have bounded snapshots; reclaim their terminal slots
     // when admission needs one, without consuming any live session's pending output.
     if (this.sessions.size >= NATIVE_LIMITS.maxSessions) {
@@ -691,6 +722,7 @@ export class NativeCommandRuntime implements CommandRuntime {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
       else this.startPipes(session, argv, cwd.absolute);
     } catch {
+      if (session.tty && process.platform === 'win32') this.windowsPtyAvailable = false;
       throw new FutrynError('UNSUPPORTED');
     }
 
@@ -728,9 +760,14 @@ export class NativeCommandRuntime implements CommandRuntime {
         );
         outcome = this.outcome(session);
       } finally {
-        await this.stop(session, deadline.aborted ? 'timeout' : 'cancelled');
-        session.releaseAbort?.();
-        this.sessions.delete(session.id);
+        try {
+          await this.stop(session, deadline.aborted ? 'timeout' : 'cancelled');
+          const terminal = session.ptyChild?.terminal;
+          if (terminal && !terminal.closed) terminal.close();
+        } finally {
+          session.releaseAbort?.();
+          this.sessions.delete(session.id);
+        }
       }
       signal?.throwIfAborted();
       if (session.unconfirmed || session.stop === 'timeout') outcome = this.outcome(session);
@@ -757,6 +794,11 @@ export class NativeCommandRuntime implements CommandRuntime {
         },
       },
     });
+    if (!child.terminal) {
+      void child.exited.catch(() => {});
+      child.kill();
+      throw new FutrynError('UNSUPPORTED');
+    }
     session.ptyChild = child;
     session.pid = child.pid;
     void child.exited.then(() => {
@@ -1281,7 +1323,7 @@ export function shellArgvForPlatform(
 ): string[] {
   if (os === 'win32') {
     if (request.shell === 'bash') {
-      const bash = findExecutable('bash', path, 'win32');
+      const bash = findWindowsBash(path, env);
       if (bash) return [bash, ...(request.login ? ['--login'] : ['--noprofile', '--norc']), '-c', request.command];
     }
     const pwsh = findExecutable('pwsh', path, 'win32') ?? findExecutable('powershell', path, 'win32');
@@ -1293,10 +1335,28 @@ export function shellArgvForPlatform(
   return ['/bin/bash', ...(request.login ? ['--login'] : ['--noprofile', '--norc']), '-c', request.command];
 }
 
+function findWindowsBash(path: string, env: Record<string, string | undefined>): string | undefined {
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+  const wslDirectories = new Set(
+    ['System32', 'Sysnative', 'SysWOW64'].map(dir => win32.resolve(systemRoot, dir).toLowerCase()),
+  );
+  // The OS bash.exe is the WSL launcher. Its processes and paths are outside the Windows host runtime.
+  const nativePath = path
+    .split(';')
+    .filter(dir => !wslDirectories.has(win32.resolve(dir).toLowerCase()))
+    .join(';');
+  return findExecutable('bash', nativePath, 'win32');
+}
+
 function isPlatformAbsolute(dir: string, os: NodeJS.Platform): boolean {
   if (!dir) return false;
   if (os === 'win32') return /^[A-Za-z]:[\\/]/.test(dir) || dir.startsWith('\\\\');
   return isAbsolute(dir);
+}
+
+function isStrictDescendant(root: string, dir: string): boolean {
+  const rel = relative(root, dir);
+  return rel !== '' && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 }
 
 /**
@@ -1306,7 +1366,7 @@ function isPlatformAbsolute(dir: string, os: NodeJS.Platform): boolean {
 function toolchainDirectories(pathDirectories: string[], home: string): string[] {
   const rustHomes = new Set([realPath(join(home, '.cargo')), realPath(join(home, '.rustup'))]);
   const candidates = pathDirectories.flatMap(dir => [dir, dirname(dir)]).map(realPath);
-  return [...new Set(candidates.filter(dir => dir.startsWith(home + '/') && !rustHomes.has(dir)))];
+  return [...new Set(candidates.filter(dir => isStrictDescendant(home, dir) && !rustHomes.has(dir)))];
 }
 
 /**
@@ -1321,7 +1381,7 @@ function rustToolchainDirectories(
   scratch: string,
   os: NodeJS.Platform = process.platform,
 ): {rustupHome?: string; cargoHome?: string; readable: string[]} {
-  const under = (dir: string) => dir.startsWith(home + '/');
+  const under = (dir: string) => isStrictDescendant(home, dir);
   const rustupShim =
     findExecutable('rustup', path, os) !== undefined ||
     pathDirectories.some(dir => under(realPath(dir)) && existsSync(join(dir, 'rustup')));
@@ -1344,7 +1404,7 @@ function rustToolchainDirectories(
       if (!existsSync(source)) continue;
       const target = realPath(source);
       if (!under(target)) continue;
-      symlinkSync(target, join(cargoHome, name));
+      symlinkSync(target, join(cargoHome, name), os === 'win32' ? 'junction' : undefined);
       readable.push(target);
     }
   }

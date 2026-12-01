@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {isAbsolute} from 'node:path';
+import {win32} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
   FutrynError,
@@ -7,7 +7,10 @@ import {
   httpMethodSchema,
   screenAssertionSchema,
   terminalStepSchema,
+  type CommandRequest,
+  type CommandRuntime,
   type ScreenAssertion,
+  type TerminalProbeControl,
   type VerificationProbe,
 } from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
@@ -20,6 +23,16 @@ import {clipBytes} from '../limits';
 import {assertHttp, canInspectLocalListeners, localProbeURL, observeLocalHttp} from '../runtimes/verification-http';
 import {commandHandler} from './command';
 import type {ToolHandler} from './types';
+
+export function verificationCwd(relative: string, platform = process.platform): string {
+  const path = platform === 'win32' ? relative.replaceAll('\\', '/') : relative;
+  return path === '' || /^(?:\.\/)+$/.test(path) ? '.' : path;
+}
+
+export function isWorkspaceScoped(relative: string): boolean {
+  const path = verificationCwd(relative, 'win32');
+  return !win32.isAbsolute(path) && !/^[a-z]:/i.test(path) && !path.split('/').includes('..');
+}
 
 const timeout = z.number().int().min(1000).max(30000).optional();
 const httpInput = z.strictObject({
@@ -80,7 +93,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
       inputSchema: z.toJSONSchema(httpInput),
       parallel: false,
     },
-    available: () => canInspectLocalListeners && !!options.commands?.verificationTask && !!options.sessionId?.(),
+    available: () => canInspectLocalListeners() && !!options.commands?.verificationTask && !!options.sessionId?.(),
     unavailable: {
       status: 'error',
       code: 'UNSUPPORTED',
@@ -110,12 +123,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
           ? options.commands?.verificationTask?.(input.task_id, owner)
           : undefined;
       const task = getTask();
-      const launchDirectory = task && options.workspace.relativeOf(task.cwd);
-      const workspaceScoped =
-        !!launchDirectory &&
-        launchDirectory !== '..' &&
-        !launchDirectory.startsWith('../') &&
-        !isAbsolute(launchDirectory);
+      const workspaceScoped = !!task && isWorkspaceScoped(options.workspace.relativeOf(task.cwd));
       const target = {
         taskId: input.task_id,
         sessionId: owner,
@@ -147,7 +155,7 @@ export function verificationHttpHandler(options: ToolDispatcherOptions): ToolHan
         grantKey: `${url.origin} ${method} ${probeDigest([target, input.body])}`,
         review: `${method} ${url.href}${input.body === undefined ? '' : '\nJSON body: ' + input.body}`,
         execute: async (signal, _onOutput, _onEvent, _callId, verification) => {
-          const deadline = AbortSignal.timeout(input.timeout_ms ?? 5000);
+          const deadline = AbortSignal.timeout(input.timeout_ms ?? (process.platform === 'win32' ? 15000 : 5000));
           const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
           try {
             const {response, processId} = await observeLocalHttp(
@@ -218,6 +226,21 @@ function assertScreen(screen: TerminalScreen, assertion: ScreenAssertion): boole
   return assertion.kind === 'text_present' ? present : !present;
 }
 
+async function runTerminalProbe(
+  runtime: CommandRuntime,
+  request: CommandRequest,
+  control: TerminalProbeControl,
+  signal?: AbortSignal,
+) {
+  try {
+    return await runtime.runTerminalProbe!(request, control, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof FutrynError && error.code === 'UNSUPPORTED') return;
+    throw error;
+  }
+}
+
 export function verificationTerminalHandler(options: ToolDispatcherOptions): ToolHandler {
   const command = commandHandler(options);
   return {
@@ -267,7 +290,8 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
             let timedOut = false;
             let rendered = false;
             const screen = new TerminalScreen(cols, rows);
-            const outcome = await prepared.runtime.runTerminalProbe!(
+            const outcome = await runTerminalProbe(
+              prepared.runtime,
               request,
               {
                 onData(data) {
@@ -315,11 +339,7 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
                 },
               },
               signal,
-            ).catch((error: unknown) => {
-              signal?.throwIfAborted();
-              if (error instanceof FutrynError && error.code === 'UNSUPPORTED') return undefined;
-              throw error;
-            });
+            );
             if (!outcome)
               return {
                 status: 'error',
@@ -351,7 +371,7 @@ export function verificationTerminalHandler(options: ToolDispatcherOptions): Too
             const observation = {screen: screenText, rows, cols, cursorRow: screen.cursorRow(), error};
             const target = {
               command: probeText(options.redact, input.cmd, 32768),
-              cwd: probeText(options.redact, prepared.file.relative),
+              cwd: probeText(options.redact, verificationCwd(prepared.file.relative)),
               ...outcome.verificationIdentity,
               keys: keys.join(''),
               sessionId: options.sessionId?.(),

@@ -29,3 +29,29 @@ jobs:
           uname -a
       - name: Typecheck, lint and all product tests
         run: bun run quality
+
+  windows-verification:
+    name: R01 verification (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Run verification contracts
+        run: >-
+          bun test
+          tests/contracts/r01-verification.test.ts
+          tests/contracts/r01-runtime-probes.test.ts
+          tests/contracts/r01-adaptive-phase3.test.ts
+          tests/contracts/r01-cross-platform.test.ts
+          tests/contracts/r01-benchmark.test.ts
+          tests/contracts/terminal-screen.test.ts
+          tests/contracts/branding-guard.test.ts

@@ -22,7 +22,7 @@ function totals(text: string): Counts | undefined {
 }
 
 function bunCounts(line: string, output: string): Counts & {assertions?: number} {
-  const assertions = /^[ \t]*(\d+) expect\(\) calls?[ \t]*$/m.exec(output)?.[1];
+  const assertions = /^[ \t]*(\d+) expect\(\) calls?[ \t]*\r?$/m.exec(output)?.[1];
   return {
     passed: Number(/^\s*(\d+) pass/m.exec(line)?.[1] ?? 0),
     failed: Number(/^\s*(\d+) fail/m.exec(line)?.[1] ?? 0),
@@ -35,8 +35,8 @@ const RUNNERS = [
   {
     name: 'bun',
     header: /^bun test v[\d.]+\b/m,
-    command: /(?:^|\/|\s)bun test(?:\s|$)/,
-    summary: /^\s*(\d+) pass\s*\n(?:(?:\s*\d+ (?:skip|todo))\s*\n)*\s*\d+ fail[ \t]*$/gm,
+    command: /(?:^|[\\/\s])bun(?:\.exe)?['\x22]?\s+test(?:\s|$)/i,
+    summary: /^\s*(\d+) pass\s*\n(?:(?:\s*\d+ (?:skip|todo))\s*\n)*\s*\d+ fail[ \t]*\r?$/gm,
     read: bunCounts,
     empty: /^(?:No tests(?: found\b|!| ran\b)|0 tests ran\b)/im,
   },

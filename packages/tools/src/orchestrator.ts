@@ -34,8 +34,9 @@ import {
   type ToolDispatcherOptions,
   type ToolOutput,
 } from './context';
-import {probeDigest, probeText} from './handlers/verification-probes';
+import {probeDigest, probeText, verificationCwd} from './handlers/verification-probes';
 import {testSummary} from './exec/test-summary';
+import {NativeCommandRuntime} from './exec/native';
 import {BrowserObservations} from './exec/verification-browser';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
@@ -444,7 +445,11 @@ export class ToolOrchestrator {
             input.shell === undefined &&
             !input.login &&
             !input.tty &&
-            !input.dangerouslyDisableSandbox
+            !input.dangerouslyDisableSandbox &&
+            (process.platform !== 'win32' ||
+              !prepared.command.includes('\\') ||
+              (prepared.runtime instanceof NativeCommandRuntime &&
+                prepared.runtime.preservesVerificationPathSeparators(prepared.shell)))
           )
             observation.rootCommand = true;
         } else if (
@@ -631,7 +636,7 @@ export class ToolOrchestrator {
           processSessionId: prepared.sessionId,
           ...output.commandObservation.identity,
           command: probeText(this.options.redact, command, 32768),
-          cwd: probeText(this.options.redact, prepared.file.relative),
+          cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
         };
         const commandRecord = {
           exitCode: output.exitCode,

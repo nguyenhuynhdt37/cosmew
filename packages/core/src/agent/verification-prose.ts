@@ -10,3 +10,12 @@ export function splitVerificationProse(text: string, separator: RegExp): string[
   clauses.push(text.slice(start).trim());
   return clauses;
 }
+
+// Normalize only values already identified as paths. Keep shell syntax and observed text literal.
+export const normalizePath = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+
+// On POSIX a backslash in a filesystem receipt can be part of a filename.
+export const normalizeObservedPath = (path: string) =>
+  process.platform === 'win32' ? normalizePath(path) : path.replace(/^(?:\.\/)+/, '');
+
+export const isVerificationRoot = (cwd: string) => !!cwd && (normalizeObservedPath(cwd) || '.') === '.';

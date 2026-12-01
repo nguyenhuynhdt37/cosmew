@@ -311,7 +311,7 @@ test('headless verification emits a typed unknown verdict and Strict returns exi
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
-  expect(events.every(event => event.contractVersion === '1.88')).toBe(true);
+  expect(events.every(event => event.contractVersion === '1.89')).toBe(true);
   expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
     verdict: {mode: 'strict', status: 'unknown', required: 1, passed: 0},
   });
@@ -340,7 +340,7 @@ test.each([
     .split('\n')
     .map(line => JSON.parse(line));
   expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
-    contractVersion: '1.88',
+    contractVersion: '1.89',
     verdict: {mode: 'adaptive', status, risk},
   });
 });

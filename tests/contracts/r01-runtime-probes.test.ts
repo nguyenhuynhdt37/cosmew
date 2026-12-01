@@ -9,6 +9,8 @@ import {makeHarness} from '../fixtures/context-integrity';
 import {sandboxConfig} from '../sandbox-config';
 import {WorkspaceRoot} from '@cosmew/workspace';
 
+const nativePty = test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux');
+
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -75,7 +77,7 @@ test('verify_http rejects a non-loopback destination before asking for permissio
   expect(result.code).toBe('INVALID_INPUT');
 });
 
-test.skipIf(process.platform !== 'darwin')('verify_terminal drives a native PTY and observes cells', async () => {
+nativePty('verify_terminal drives a native PTY and observes cells', async () => {
   const h = harness();
   writeFileSync(
     join(h.root, 'menu.ts'),
@@ -115,7 +117,17 @@ const localRequest = (taskId: string, port: number) => ({
   ],
 });
 
-const executable = "'" + process.execPath.replaceAll("'", "'\\''") + "'";
+const windows = process.platform === 'win32';
+const executable = windows ? 'bun' : "'" + process.execPath.replaceAll("'", "'\\''") + "'";
+const idleCommand = windows ? 'bun idle.ts' : 'exec sleep 20';
+const launchServer = windows ? 'bun server.ts' : `exec ${executable} server.ts`;
+const serverYield = windows ? 1500 : 350;
+
+function launchIdle(h: ReturnType<typeof harness>) {
+  if (windows) writeFileSync(join(h.root, 'idle.ts'), 'setInterval(() => {}, 1000);');
+  return h.invoke('exec_command', {cmd: idleCommand, yield_time_ms: 250});
+}
+
 function conversation(options: Parameters<typeof makeHarness>[1]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-r01-conversation-')));
   cleanups.push(() => rmSync(root, {recursive: true, force: true}));
@@ -197,7 +209,7 @@ test('Off neither offers nor runs verification-only probe tools', async () => {
 test('HTTP refuses another session’s task before prompting', async () => {
   let owner = 'original-session';
   const h = harness({sessionId: () => owner});
-  const launch = await h.invoke('exec_command', {cmd: 'exec sleep 20', yield_time_ms: 250});
+  const launch = await launchIdle(h);
   expect(launch.sessionId).toBeDefined();
   owner = 'another-session';
   const result = await h.invoke('verify_http', localRequest(launch.sessionId!, 4000));
@@ -206,7 +218,7 @@ test('HTTP refuses another session’s task before prompting', async () => {
 
 test('HTTP readiness wait expires when the owned process never listens', async () => {
   const h = harness();
-  const launch = await h.invoke('exec_command', {cmd: 'exec sleep 20', yield_time_ms: 250});
+  const launch = await launchIdle(h);
   expect(launch.sessionId).toBeDefined();
   const result = await h.invoke('verify_http', {...localRequest(launch.sessionId!, 4000), timeout_ms: 1000});
   expect(result.code).toBe('TIMEOUT');
@@ -235,7 +247,7 @@ test('loopback HTTP uses the real owned server and checks freshness across track
   const first = {id: 'http-first', name: 'verify_http', input: {}};
   const stale = {id: 'http-stale', name: 'verify_http', input: {}};
   const restarted = {id: 'http-restarted', name: 'verify_http', input: {}};
-  const launch = {id: 'launch-first', name: 'exec_command', input: {cmd: 'exec bun server.ts', yield_time_ms: 350}};
+  const launch = {id: 'launch-first', name: 'exec_command', input: {cmd: launchServer, yield_time_ms: serverYield}};
   const h = conversation({
     tools: ['exec_command', 'write'],
     onEvent(event) {
@@ -267,7 +279,7 @@ test('loopback HTTP uses the real owned server and checks freshness across track
     {callId: stale.id, stale: true},
     {callId: restarted.id, stale: false, status: 'pass'},
   ]);
-}, 12000);
+}, 45000);
 
 test('loopback HTTP refuses a foreign listener even with an owned idle task and handles POST and HEAD', async () => {
   const h = harness();
@@ -283,14 +295,14 @@ test('loopback HTTP refuses a foreign listener even with an owned idle task and 
   cleanups.push(() => {
     foreign.stop(true);
   });
-  const idle = await h.invoke('exec_command', {cmd: 'exec sleep 20', yield_time_ms: 250});
+  const idle = await launchIdle(h);
   expect(idle.sessionId).toBeDefined();
   expect(
     (await h.invoke('verify_http', {...localRequest(idle.sessionId!, foreign.port!), timeout_ms: 1000})).code,
   ).toBe('TIMEOUT');
   expect(foreignRequests).toBe(0);
   fixtureServer(h.root);
-  const launch = await h.invoke('exec_command', {cmd: `exec ${executable} server.ts`, yield_time_ms: 350});
+  const launch = await h.invoke('exec_command', {cmd: launchServer, yield_time_ms: serverYield});
   const port = /PROBE_PORT=(\d+)/.exec(launch.content)?.[1];
   expect(launch.sessionId).toBeDefined();
   expect(port).toBeDefined();
@@ -315,10 +327,10 @@ test('loopback HTTP refuses a foreign listener even with an owned idle task and 
   const timedOut = await h.invoke('verify_http', {
     ...input,
     url: `http://127.0.0.1:${port}/hang`,
-    timeout_ms: 1500,
+    timeout_ms: windows ? 12000 : 1500,
   });
   expect(timedOut.code).toBe('TIMEOUT');
-}, 12000);
+}, 45000);
 
 test('terminal reports unavailable on a runtime without a PTY', async () => {
   const h = harness({commands: new UnsupportedRuntime('No native terminal')});
@@ -332,6 +344,25 @@ test('terminal reports unavailable on a runtime without a PTY', async () => {
     ).code,
   ).toBe('UNSUPPORTED');
 });
+
+test.skipIf(!windows)(
+  'native Windows terminal follows the runtime PTY capability',
+  async () => {
+    const h = harness();
+    writeFileSync(join(h.root, 'terminal.ts'), 'console.log("R01 PTY ready"); setInterval(() => {}, 1000);');
+    const tty = h.runtime.capabilities().tty;
+    const result = await h.invoke('verify_terminal', {
+      cmd: 'bun terminal.ts',
+      assertions: [{kind: 'text_present', text: 'R01 PTY ready'}],
+      timeout_ms: 5000,
+    });
+    if (tty) expect(result.verification?.probe).toMatchObject({assertions: [{passed: true}]});
+    else expect(result).toMatchObject({status: 'error', code: 'UNSUPPORTED'});
+    expect(result.sessionId).toBeUndefined();
+    expect(h.runtime.backgroundTasks()).toEqual([]);
+  },
+  10000,
+);
 
 function watchTerminal(root: string) {
   writeFileSync(
@@ -347,7 +378,6 @@ function watchTerminal(root: string) {
   return {cmd: `exec ${executable} watch.ts`, assertions: [{kind: 'text_present', text: 'never printed'}]};
 }
 
-const nativePty = test.skipIf(process.platform !== 'darwin');
 nativePty('terminal timeout returns the screen and closes the owned process', async () => {
   const h = harness();
   const result = await h.invoke('verify_terminal', {...watchTerminal(h.root), timeout_ms: 1000});
@@ -459,7 +489,7 @@ test('HTTP checks WebFetch permissions for the loopback origin before opening a 
       return 'once';
     },
   });
-  const launch = await h.invoke('exec_command', {cmd: 'exec sleep 20', yield_time_ms: 250});
+  const launch = await launchIdle(h);
   expect(launch.sessionId).toBeDefined();
   const result = await h.invoke('verify_http', localRequest(launch.sessionId!, 4000));
   expect(result.status).toBe('denied');
@@ -500,7 +530,9 @@ test.each([
 ] as const)('command parser recognizes the %s zero-run summary format', async (runner, summary) => {
   const h = harness();
   writeFileSync(join(h.root, 'summary.txt'), summary + '\n');
-  const result = await h.invoke('exec_command', {cmd: 'cat summary.txt'});
+  if (windows)
+    writeFileSync(join(h.root, 'summary.ts'), 'console.log(require("node:fs").readFileSync("summary.txt", "utf8"));');
+  const result = await h.invoke('exec_command', {cmd: windows ? 'bun summary.ts' : 'cat summary.txt'});
   expect(result.verification?.probe).toMatchObject({
     kind: 'command',
     observation: {tests: {runner, passed: 0, failed: 0}},

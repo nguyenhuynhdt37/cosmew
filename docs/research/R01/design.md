@@ -99,8 +99,8 @@ thiếu khả năng. Chỉ số: tỷ lệ báo hoàn thành sai, hoàn thành �
 
 ## 8. Giới hạn trung thực
 
-Desktop và trình duyệt first-party ngoài phạm vi đầu; Linux/Windows PTY/sandbox cần kiểm chứng; không tuyên bố
-vượt trội khi chưa có số đo; LLM-judge chỉ dùng có bằng chứng kèm theo và không là nguồn duy nhất.
+Desktop và trình duyệt first-party ngoài phạm vi đầu. Kết quả benchmark dùng để đo chất lượng bằng chứng.
+Reviewer chỉ nhận gói bằng chứng và kết quả reviewer phụ thuộc vào các quan sát host cung cấp.
 
 ## 9. Trạng thái triển khai
 
@@ -117,3 +117,16 @@ vượt trội khi chưa có số đo; LLM-judge chỉ dùng có bằng chứng 
   của host và kèm ghi chú bất đồng. Câu ghép Việt/Anh có thể yêu cầu cả sửa tệp và chạy lệnh. Oracle sửa đúng
   yêu cầu có trạng thái `authorized_edit`, và kết quả trái ngược cùng thế hệ ghi có dấu `flaky`. Số đo
   dùng provider kịch bản. Hiệu quả reviewer với provider live cần nghiệm thu riêng.
+
+## 10. Probe đa nền tảng
+
+| Nền tảng | HTTP loopback đã triển khai | PTY và bằng chứng |
+| --- | --- | --- |
+| macOS | `lsof` hệ thống kiểm nhóm tiến trình và TCP peer của đúng socket đã mở. | **Đã xác minh live trên host macOS arm64** (HTTP loopback thật + native PTY thật). |
+| Linux | Procfs kiểm PID, PGID, cây tiến trình, inode trong `fd` và hàng TCP/TCPv6 (hỗ trợ `TCP_DEFER_ACCEPT` bằng 1 byte method trước khi gửi path/header/body). Chỉ thử `lsof` khi không đọc được procfs cần thiết. | **Đã xác minh live trên Linux (`oven/bun:1.4.4`, không cài `lsof`)**: 139 pass, 0 fail (HTTP loopback `/proc` thật + native Linux PTY thật). |
+| Windows | PowerShell hệ thống dùng `Win32_Process` và `Get-NetTCPConnection`. Nếu thiếu cmdlet, dùng `netstat.exe` của hệ thống. | Fixture kiểm cây tiến trình, tuple TCP và tham số gọi trình kiểm tra. Job `windows-verification` nhắm `windows-latest`. HTTP và PTY live còn chờ runner/host Windows (**Needs verification**). |
+
+Cả ba đường kiểm xác nhận listener trước khi kết nối và peer của chính kết nối đó trước khi gửi HTTP.
+Windows thử cấp phát PTY của Bun và báo `UNSUPPORTED` nếu runtime không cấp phát được. Contract 1.89 nhận
+đường dẫn oracle tương đối có dấu gạch chéo ngược, chuẩn hóa khi đối chiếu lần ghi và nhận tên runner
+Windows trong ngữ pháp lệnh kiểm đơn giản. Off giữ hành vi và phong bì JSONL 1.85.

@@ -11,7 +11,7 @@ import {
 } from '@cosmew/contracts';
 import type {Ledger} from '../context/continuation-ledger';
 import {boundedObservations, FLAKY_REASON} from './verification-flaky';
-import {splitVerificationProse} from './verification-prose';
+import {isVerificationRoot, splitVerificationProse} from './verification-prose';
 
 function httpClause(text: string): HttpAssertion | undefined {
   const status = /^(?:returns? (?:status )?|status (?:is |equals )?|trả về (?:mã |status )?)(\d{3})$/i.exec(text);
@@ -277,7 +277,7 @@ export function runtimeObservations(
         probe.kind === 'http'
           ? launch !== undefined && probe.target.workspaceScoped
           : probe.kind === 'terminal'
-            ? probe.target.cwd === '.'
+            ? isVerificationRoot(probe.target.cwd)
             : probe.kind === 'command'
               ? ledger.checks.some(check => check.callId === callId && check.verificationRoot)
               : nav !== undefined;

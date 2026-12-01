@@ -19,6 +19,8 @@ export class InstructionReader {
   ) {}
   async verificationOracle(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined> {
     if (!verificationOraclePathSchema.safeParse(path).success || this.options.redact(path) !== path) return;
+    path = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+    if (this.options.redact(path) !== path) return;
     const result = await this.readInstruction(path, 1024 * 1024, signal, true);
     if (
       result.status === 'ok' &&

@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime và 1.88 thêm Adaptive. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–3. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive và 1.89 bổ sung đường dẫn oracle đa nền tảng. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -51,21 +51,22 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
 - `verify_http` hỗ trợ GET, HEAD và POST JSON. Đích chỉ có thể là `http://127.0.0.1`, `http://localhost`
   hoặc `http://[::1]`. `localhost` dùng trực tiếp hai địa chỉ loopback cố định. Dispatcher áp quy tắc
   WebFetch cho origin và duyệt quyền `network.connect` theo đúng task, phương thức, URL và payload.
-  Native runtime xác nhận task nền còn sống và thuộc phiên đang gọi. Host dùng `lsof` hệ thống để xác nhận
-  listener thuộc nhóm tiến trình của task và kiểm lại peer trên đúng kết nối TCP trước khi gửi byte HTTP.
+  Native runtime xác nhận task nền còn sống và thuộc phiên đang gọi. Inspector của hệ điều hành kiểm quyền
+  sở hữu listener rồi kiểm lại peer trên đúng kết nối TCP đã mở trước khi gửi byte HTTP.
   Timeout bao gồm chờ listener, chờ peer và nhận phản hồi. Transport dùng socket đã kiểm tra cho đúng một
   yêu cầu, với header nội bộ, không cookie, thông tin đăng nhập, DNS ngoài máy hay redirect. Đọc tối đa
   64 KiB body. Assertion gồm status, header, chuỗi body và JSON Pointer RFC 6901.
 - Command khởi động khi kiểm chứng bật nhận `COSMEW_VERIFY_RUN`. Ứng dụng có thể trả giá trị đó qua
   `X-Cosmew-Verify-Run`. Khi không có header, bằng chứng HTTP ghi task, PID listener, thời gian khởi động
   và port. Marker khác làm phép kiểm bị chặn. Sau lần ghi mới, khởi động lại task trước khi kiểm lại.
-  Linux với sandbox dùng namespace loopback riêng nên HTTP host từ chối đích đó. HTTP trên host Linux
-  và Windows: **Needs verification**.
+  Linux với sandbox dùng namespace loopback riêng nên HTTP probe từ host chỉ nhận task chạy không sandbox
+  theo quyền hiện có.
 - `verify_terminal` dùng cùng bước kiểm lệnh, cwd và sandbox với `exec_command`. Phím có bước duyệt
   `process.execute` riêng, xem trước được toàn bộ và xét lại quyền trước khi gửi. PTY riêng dùng script
   wait, keys, resize, sau đó kiểm chữ hiện/vắng hoặc hàng cursor (1-based). Dùng mô hình ô VT giới hạn
   từ bộ fixture của sản phẩm. PTY giữ lease của lệnh, được thu hồi khi hoàn thành, hết hạn hoặc bị huỷ.
-  macOS đã được chạy với fixture PTY thật. PTY Linux/Windows: **Needs verification**.
+  Windows thử cấp phát PTY bằng Bun một lần cho mỗi runtime. Khi Bun từ chối cấp phát hoặc khởi chạy PTY,
+  probe trả `UNSUPPORTED` và không công bố phiên nền.
 - Với MCP do người dùng cấu hình, danh mục tool có navigation và snapshot/screenshot sẽ được nhắc trong
   guidance, kể cả khi phải tải qua `tool_search`. Call giữ nguyên quyền MCP. Bằng chứng ghi tên server,
   tool, URL đã gắn với navigation trong cùng phiên, digest và trích đoạn. Để chứng minh literal trên
@@ -109,9 +110,23 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   hiển thị dấu hiệu này, tình trạng oracle, thứ tự probe và nhận định độc lập. Contract 1.88 thêm các trường
   tùy chọn vào verdict. JSONL Off vẫn mang phong bì 1.85.
 
+## Nghiệm thu đa nền tảng
+
+| Nền tảng | Kiểm tra quyền sở hữu socket | Terminal và trạng thái nghiệm thu |
+| --- | --- | --- |
+| macOS | `/usr/sbin/lsof` hoặc `/usr/bin/lsof` đối chiếu nhóm tiến trình, listener và peer đã kết nối | **Đã xác minh live trên host macOS arm64:** HTTP loopback (GET/POST/HEAD, run marker, stale sau khi sửa, từ chối listener lạ) và native PTY (phím, resize, cursor, timeout, huỷ) đều xanh. |
+| Linux | Đọc `/proc/<pid>/stat`, symlink `fd`, `/proc/net/tcp` và `tcp6` (gửi đúng 1 byte method đầu tiên nếu listener dùng `TCP_DEFER_ACCEPT` như `Bun.serve` để đánh thức `accept()` trước khi gửi đường dẫn/header/body, sau đó xác thực đúng peer `ESTABLISHED`). Chỉ dùng `lsof` cố định khi không đọc được procfs. | **Đã xác minh live trong container Linux `oven/bun:1.4.4` (aarch64, không cài `lsof`):** 139 pass, 0 fail (2 skip chỉ dành cho Windows), gồm HTTP loopback qua `/proc` thuần và native Linux PTY thật. |
+| Windows | PowerShell từ đường dẫn cố định dưới `SystemRoot`, nhận PID và tham số đích qua môi trường giới hạn. Một lần gọi lấy cây `Win32_Process` và bảng TCP. Khi cmdlet vắng mặt, dùng `System32\netstat.exe` cho TCP/TCPv6. | Đã kiểm script dựng lệnh, cây PID và parser bằng fixture. Job `windows-verification` chạy bộ R01 trên `windows-latest`. HTTP, PTY và hành vi shell trực tiếp trên Windows còn chờ kết quả CI hoặc host Windows thật (**Needs verification**). |
+
+Inspector đối chiếu họ địa chỉ, cả hai cổng trên kết nối đã mở và PID sở hữu socket. Bảng thiếu, task đã
+thoát, hết thời gian hay lỗi kiểm tra đều không cấp bằng chứng sở hữu. Phiên bản 1.89 nhận dấu phân cách
+`/` và `\` cho oracle tương đối đã kiểm tra cú pháp, giữ hạn chế với đường tuyệt đối, tiền tố ổ đĩa,
+UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm đơn giản nhận thêm `bun.exe`,
+`node.exe`, `python.exe` và `npm.cmd` theo cú pháp runner tương ứng. Phong bì JSONL của Off vẫn là 1.85.
+
 ## Phạm vi bằng chứng
 
 Mức chứng minh phụ thuộc oracle được ghim, lần ghi được theo dõi và phép quan sát có kiểu. Host có thể bỏ sót
 ghi qua shell hoặc phụ thuộc ngầm. Kích thước input và giá của provider được ước tính trước khi gửi. Các ca chạy
 có provider kịch bản và tiến trình thật được ghi ở [benchmark đối chứng](../research/R01/benchmark.md).
-Reviewer trên provider trực tiếp, HTTP loopback ngoài macOS và browser MCP thực tế vẫn **Needs verification**.
+Reviewer trên provider trực tiếp và browser MCP thực tế vẫn **Needs verification**.

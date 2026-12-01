@@ -18,7 +18,7 @@ import {adaptiveAssessment, adaptiveInstruction, UNRESOLVED_PROSE} from './verif
 import {advisoryFinding, reviewPacket, untilAborted} from './verification-review';
 import {runtimeCriterion, runtimeObservations, runtimeVerdict} from './runtime-verification';
 import {boundedObservations, FLAKY_REASON} from './verification-flaky';
-import {splitVerificationProse} from './verification-prose';
+import {normalizeObservedPath, normalizePath, splitVerificationProse} from './verification-prose';
 import type {Check, Ledger} from '../context/continuation-ledger';
 
 type EnabledSettings = VerificationSettings & {mode: VerificationVerdict['mode']};
@@ -31,38 +31,39 @@ const MAX_REQUIREMENT_BYTES = 24_000;
 const RESERVE_FRACTION = 1 / 4;
 const LIMITS = {maxSteps: 4, maxToolCalls: 8, maxTokens: 256_000, maxDurationMs: 60_000} as const;
 const EMPTY_USAGE: UsagePoint = {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0};
-const normalizePath = (path: string) => path.replace(/^(?:\.\/)+/, '');
+const packageScript = /^(?:bun(?:\.exe)?|npm(?:\.cmd)?|pnpm|yarn) run /;
+const verificationScript = /^(?:test|typecheck|lint|check|build)(?::[\w-]+)?$/;
 
-function testCommand(text: string): string | undefined {
+function testCommand(text: string, allowWindowsPaths = true): string | undefined {
   // Only simple runner invocations. Shell composition, substitutions, options and arbitrary
   // programs cannot borrow a user criterion's exit-code oracle.
-  if (/^(?:bun|npm|pnpm|yarn) run (?:test|typecheck|lint|check|build)(?::[\w-]+)?$/.test(text)) return text;
+  if (!allowWindowsPaths && text.includes('\\')) return;
+  const script = packageScript.exec(text);
+  if (script && verificationScript.test(text.slice(script[0].length))) return text;
   if (
-    /^(?:bun test|vitest(?: run)?|jest|pytest|python(?:3)? -m pytest|go test(?: -v)?(?: \.\/\.\.\.)?|cargo test)$/.test(
+    /^(?:bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: run)?|jest|pytest|python(?:3)?(?:\.exe)? -m pytest|go test(?: -v)?(?: \.\/\.\.\.)?|cargo test)$/.test(
       text,
     )
   )
     return text;
   const match =
-    /^(?:bun test|node --test|vitest(?: run)?|jest|pytest|python(?:3)? -m pytest) ([\w./-]+(?: [\w./-]+){0,7})$/.exec(
+    /^(bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: run)?|jest|pytest|python(?:3)?(?:\.exe)? -m pytest) ([\w.\\/-]+(?: [\w.\\/-]+){0,7})$/.exec(
       text,
     );
-  if (
-    match?.[1]
-      ?.split(' ')
-      .every(
-        path =>
-          !path.startsWith('-') && verificationOraclePathSchema.safeParse(path).success && /\.[a-zA-Z0-9]+$/.test(path),
-      )
-  )
-    return text;
+  if (!match) return;
+  const paths = match[2]!.split(' ');
+  if (paths.every(path => verificationOraclePathSchema.safeParse(path).success && /\.[a-zA-Z0-9]+$/.test(path))) {
+    const normalized = paths.map(normalizePath);
+    if (normalized.every(path => !path.startsWith('-'))) return [match[1], ...normalized].join(' ');
+  }
 }
 
 function commandOracles(command: string | undefined): string[] {
   if (!command) return [];
-  if (/^(?:bun|npm|pnpm|yarn) run /.test(command)) return ['package.json'];
+  if (packageScript.test(command)) return ['package.json'];
   return command
     .split(' ')
+    .slice(1)
     .filter(part => /\.[a-zA-Z0-9]+$/.test(part))
     .map(normalizePath);
 }
@@ -72,7 +73,7 @@ const actionSeparator =
 const commandLiteral =
   /^(?:(?:please|hãy|vui lòng) )?(?:(?:run|verify with|verify using|verify|chạy|kiểm tra bằng) )?(`[^`\n]+`(?:(?: or | hoặc )`[^`\n]+`){0,3})(?: (?:passes|must pass|and ensure it passes|and verify|phải pass|phải thành công))?$/i;
 const editLiteral =
-  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w./-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w./-]+\.[\w-]+`){0,7}|[\w./-]+\.[\w-]+)$/i;
+  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w.\\/-]+\.[\w-]+`){0,7}|[\w.\\/-]+\.[\w-]+)$/i;
 
 function directCriterion(text: string): {
   commands?: string[];
@@ -126,7 +127,7 @@ function directCriterion(text: string): {
 }
 
 function editablePaths(criterion: VerificationCriterion): string[] {
-  return criterion.writePaths ?? (criterion.writePath ? [criterion.writePath] : []);
+  return (criterion.writePaths ?? (criterion.writePath ? [criterion.writePath] : [])).map(normalizePath);
 }
 
 function oracleFile(path: string): boolean {
@@ -155,11 +156,13 @@ export function verificationArtifactPaths(text: string): string[] | undefined {
 }
 
 function mentionedOracles(text: string): string[] {
-  const literals = [...text.matchAll(/`([\w./-]+\.[\w-]+)`/g)].map(match => match[1]!);
-  const names = (text.match(/[\w./-]+/g) ?? [])
+  const literals = [...text.matchAll(/`([\w.\\/-]+\.[\w-]+)`/g)].map(match => match[1]!);
+  const names = (text.match(/[\w.:\\/-]+/g) ?? [])
     .map(path => path.replace(/\.$/, ''))
     .filter(path =>
-      /(?:^|\/)(?:tests?|fixtures?|__tests__|__fixtures__|scripts)\/.+\.[\w-]+$|\.(?:test|spec)\.[\w-]+$/.test(path),
+      /(?:^|\/)(?:tests?|fixtures?|__tests__|__fixtures__|scripts)\/.+\.[\w-]+$|\.(?:test|spec)\.[\w-]+$/.test(
+        normalizePath(path),
+      ),
     );
   return [...literals, ...names]
     .filter(path => verificationOraclePathSchema.safeParse(path).success)
@@ -482,12 +485,15 @@ export class VerificationTurn {
         // Also account for runner, fixture and test changes that were not named in the request.
         const additional = new Map<string, number>();
         for (const write of writes) {
-          for (const path of write.paths ?? [])
+          for (const rawPath of write.paths ?? []) {
+            const path = normalizeObservedPath(rawPath);
             if (oracleFile(path) || knownOracles.has(path))
               additional.set(path, Math.min(additional.get(path) ?? Infinity, write.seq));
+          }
         }
         const otherPaths = [...additional.keys()].filter(
-          path => !criterion.oracles.some(o => o.path === path || o.canonicalPath === path),
+          path =>
+            !criterion.oracles.some(o => o.path === path || normalizeObservedPath(o.canonicalPath ?? '') === path),
         );
         const room = Math.max(0, 16 - criterion.oracles.length);
         for (const path of otherPaths.slice(0, room))
@@ -503,8 +509,12 @@ export class VerificationTurn {
       }
       for (const oracle of criterion.oracles) {
         if (oracle.status === 'modified') continue;
-        const changes = writes.filter(
-          write => write.paths?.includes(oracle.canonicalPath ?? oracle.path) || write.paths?.includes(oracle.path),
+        const canonical = oracle.canonicalPath && normalizeObservedPath(oracle.canonicalPath);
+        const changes = writes.filter(write =>
+          write.paths?.some(rawPath => {
+            const path = normalizeObservedPath(rawPath);
+            return path === oracle.path || path === canonical;
+          }),
         );
         const allowedSince = authorized.get(oracle.path) ?? Infinity;
         if (writes.some(write => write.unscoped) || changes.some(write => write.seq <= allowedSince)) {
@@ -516,11 +526,14 @@ export class VerificationTurn {
         if (!fingerprints.has(oracle.path))
           fingerprints.set(oracle.path, await this.port?.verificationOracle?.(oracle.path, signal));
         const current = fingerprints.get(oracle.path);
-        if (!current) oracle.status = 'unavailable';
-        else if (edit && edit.seq !== oracle.editSeq && current.canonicalPath === oracle.path) {
+        if (!current) {
+          oracle.status = 'unavailable';
+          continue;
+        }
+        const currentCanonical = current.canonicalPath && normalizeObservedPath(current.canonicalPath);
+        if (edit && edit.seq !== oracle.editSeq && currentCanonical === oracle.path) {
           Object.assign(oracle, current, {status: 'authorized_edit', editSeq: edit.seq});
-        } else if (current.digest !== oracle.digest || current.canonicalPath !== oracle.canonicalPath)
-          oracle.status = 'modified';
+        } else if (current.digest !== oracle.digest || currentCanonical !== canonical) oracle.status = 'modified';
         else oracle.status = edit ? 'authorized_edit' : 'pinned';
       }
     }
@@ -669,10 +682,10 @@ export class VerificationTurn {
             check =>
               check.seq > acceptedSeq &&
               (check.verificationRoot || check.blocked) &&
-              check.command === command &&
+              testCommand(check.command, process.platform === 'win32') === command &&
               check.status !== 'running',
           )
-          .map(check => checkEvidence(check, ledger, generation)),
+          .map(check => ({...checkEvidence(check, ledger, generation), command})),
         4,
         item => item,
         () => command,
@@ -688,7 +701,9 @@ export class VerificationTurn {
     generation: number,
   ): VerificationEvidence[] {
     if (!ledger) return [];
-    const write = ledger.verificationWrites.findLast(write => write.seq > acceptedSeq && write.paths?.includes(path));
+    const write = ledger.verificationWrites.findLast(
+      write => write.seq > acceptedSeq && write.paths?.some(observed => normalizeObservedPath(observed) === path),
+    );
     if (!write) return [];
     const observed = generationAt(ledger, write.seq);
     // A scoped write to a different path cannot undo this write receipt.
@@ -704,7 +719,7 @@ export class VerificationTurn {
       reason: 'The dispatcher recorded an applied change to this file.',
       digest: write.digest,
     };
-    const errors = write.diagnostics?.find(diagnostic => diagnostic.path === path)?.newErrors;
+    const errors = write.diagnostics?.find(diagnostic => normalizeObservedPath(diagnostic.path) === path)?.newErrors;
     return errors
       ? [
           result,

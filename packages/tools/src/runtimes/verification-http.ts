@@ -1,17 +1,14 @@
-import {execFile} from 'node:child_process';
-import {existsSync} from 'node:fs';
 import {Agent, request, type IncomingHttpHeaders} from 'node:http';
 import {connect, type Socket} from 'node:net';
-import {promisify, isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {HttpAssertion, RunningVerificationTask} from '@cosmew/contracts';
 
-const inspect = promisify(execFile);
+import {canInspectLocalListeners, ownedSocket, type Endpoint} from './verification-http-inspect';
+
+export {canInspectLocalListeners} from './verification-http-inspect';
 const RESPONSE_LIMIT = 64 * 1024;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
-const LSOF = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(existsSync);
-export const canInspectLocalListeners = !!LSOF && ['darwin', 'linux'].includes(process.platform);
-
 export function localProbeURL(raw: string): URL | undefined {
   // Check the input spelling as well as the canonical URL: WHATWG accepts alternative numeric IP encodings.
   if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?(?:[/?]|$)/i.test(raw) || /[\s\\]/.test(raw))
@@ -32,60 +29,6 @@ export function localProbeURL(raw: string): URL | undefined {
   }
 }
 
-type Endpoint = {host: '127.0.0.1' | '::1'; port: number};
-const socketName = ({host, port}: Endpoint) => (host === '::1' ? `[::1]:${port}` : `127.0.0.1:${port}`);
-
-async function ownedSocket(
-  task: RunningVerificationTask,
-  endpoint: Endpoint,
-  signal: AbortSignal,
-  clientPort?: number,
-): Promise<number | undefined> {
-  if (!LSOF || process.platform === 'win32') return;
-  try {
-    const established = clientPort !== undefined;
-    const {stdout} = await inspect(
-      LSOF,
-      [
-        '-nP',
-        '-a',
-        '-g',
-        String(task.processId),
-        `-iTCP:${endpoint.port}`,
-        established ? '-sTCP:ESTABLISHED' : '-sTCP:LISTEN',
-        '-Fpgtn',
-      ],
-      {timeout: 750, signal, maxBuffer: 64 * 1024, env: {LC_ALL: 'C', PATH: '/usr/bin:/bin'}},
-    );
-    const local = socketName(endpoint);
-    let pid = 0;
-    let group = 0;
-    let family = '';
-    for (const line of stdout.split('\n')) {
-      const field = line[0];
-      const value = line.slice(1);
-      if (field === 'p') {
-        pid = Number(value);
-        group = 0;
-      } else if (field === 'g') group = Number(value);
-      else if (field === 't') family = value;
-      else if (field === 'n' && pid > 0 && group === task.processId) {
-        const ipv4Mapped = value.replace(/\[::ffff:(?:127\.0\.0\.1|7f00:1)\]/gi, '127.0.0.1');
-        if (
-          established
-            ? ipv4Mapped === `${local}->${socketName({...endpoint, port: clientPort})}`
-            : value === local ||
-              (value === `*:${endpoint.port}` && (endpoint.host === '::1' || family === 'IPv4' || family === 'IPv6'))
-        )
-          return pid;
-      }
-    }
-  } catch {
-    signal.throwIfAborted();
-    // lsof exits 1 for a target with no matching socket. Inspection errors also fail closed.
-  }
-}
-
 function openSocket(endpoint: Endpoint, signal: AbortSignal): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connect({...endpoint, signal});
@@ -95,13 +38,51 @@ function openSocket(endpoint: Endpoint, signal: AbortSignal): Promise<Socket> {
 }
 
 type Response = {status: number; headers: IncomingHttpHeaders; body: string; truncated: boolean};
+function skipSentPrefix(socket: Socket, prefix: string): void {
+  const expected = prefix.charCodeAt(0);
+  const originalWrite = socket.write.bind(socket);
+  let pending = true;
+  (socket as unknown as {write: (...args: unknown[]) => boolean}).write = (
+    chunk: unknown,
+    ...rest: unknown[]
+  ): boolean => {
+    if (pending) {
+      if (typeof chunk === 'string' && chunk.length > 0 && chunk.charCodeAt(0) === expected) {
+        pending = false;
+        socket.write = originalWrite;
+        const remainder = chunk.slice(1);
+        if (!remainder.length) {
+          const callback = rest.find((arg): arg is () => void => typeof arg === 'function');
+          if (callback) queueMicrotask(callback);
+          return true;
+        }
+        return (originalWrite as (...args: unknown[]) => boolean)(remainder, ...rest);
+      }
+      if (chunk instanceof Uint8Array && chunk.byteLength > 0 && chunk[0] === expected) {
+        pending = false;
+        socket.write = originalWrite;
+        const remainder = chunk.subarray(1);
+        if (!remainder.byteLength) {
+          const callback = rest.find((arg): arg is () => void => typeof arg === 'function');
+          if (callback) queueMicrotask(callback);
+          return true;
+        }
+        return (originalWrite as (...args: unknown[]) => boolean)(remainder, ...rest);
+      }
+    }
+    return (originalWrite as (...args: unknown[]) => boolean)(chunk, ...rest);
+  };
+}
+
 function observeResponse(
   socket: Socket,
   url: URL,
   method: string,
   body: string | undefined,
   signal: AbortSignal,
+  sentPrefix?: string,
 ): Promise<Response> {
+  if (sentPrefix) skipSentPrefix(socket, sentPrefix);
   // The agent may use only the connection whose accepted peer we already identified.
   const agent = new Agent();
   agent.createConnection = () => socket;
@@ -159,7 +140,7 @@ export async function observeLocalHttp(
   permitted: () => boolean,
   signal: AbortSignal,
 ): Promise<{response: Response; processId: number}> {
-  if (!canInspectLocalListeners) throw new Error('Port ownership inspection is unavailable on this host.');
+  if (!canInspectLocalListeners()) throw new Error('Port ownership inspection is unavailable on this host.');
   const task = getTask();
   if (!task) throw new Error('The background task is no longer owned and running.');
   const stillOwned = () => {
@@ -177,21 +158,33 @@ export async function observeLocalHttp(
   while (stillOwned()) {
     signal.throwIfAborted();
     for (const endpoint of endpoints) {
-      if (!(await ownedSocket(task, endpoint, signal)) || !stillOwned()) continue;
+      if (!(await ownedSocket(task.processId, endpoint, signal)) || !stillOwned()) continue;
       const socket = await openSocket(endpoint, signal).catch(() => undefined);
       if (!socket) continue;
       try {
         // The listen-to-connect race can connect to a replacement listener. Verify the accepted
-        // peer of this exact socket before sending any HTTP bytes, even when there is no run marker.
+        // peer of this exact socket before sending the HTTP request, even with no run marker.
+        // On Linux, listeners using TCP_DEFER_ACCEPT (such as Bun.serve/uSockets) remain in
+        // SYN_RECV without a server fd/inode until the client writes at least 1 byte; writing only
+        // the first method byte wakes accept() without sending any path, header, or body.
         let peer: number | undefined;
+        let sentPrefix: string | undefined;
+        const swallowPreRequestError = () => {};
+        socket.on('error', swallowPreRequestError);
         for (let attempt = 0; attempt < 4 && socket.localPort && !socket.destroyed && stillOwned(); attempt++) {
-          peer = await ownedSocket(task, endpoint, signal, socket.localPort);
+          peer = await ownedSocket(task.processId, endpoint, signal, socket.localPort);
           if (peer) break;
+          const first = method[0];
+          if (attempt === 0 && process.platform === 'linux' && first && !sentPrefix) {
+            sentPrefix = first;
+            socket.write(first);
+          }
           await delay(25, undefined, {signal});
         }
+        socket.off('error', swallowPreRequestError);
         if (!peer || !stillOwned() || socket.destroyed) continue;
         // Send exactly once, including POST. Never redirect or retry a sent request.
-        const response = await observeResponse(socket, url, method, body, signal);
+        const response = await observeResponse(socket, url, method, body, signal, sentPrefix);
         if (!permitted()) throw new Error('HTTP verification permission changed.');
         return {response, processId: peer};
       } finally {

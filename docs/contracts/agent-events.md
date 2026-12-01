@@ -19,7 +19,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.88. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.89. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -35,6 +35,10 @@ Criteria can record compound command groups and requested write paths. Oracle st
 the criterion and evidence `flaky`. A bounded advisory `reviewer` finding can cite evidence IDs and
 carry a `disagreement` flag with a host explanation. Its request and usage count toward the existing
 verification budget. Older verdicts remain readable and the SQLite schema stays unchanged.
+
+Contract 1.89 accepts backslashes in validated relative oracle paths submitted to `verification_plan`.
+Oracle identities use workspace-relative forward slashes. Earlier paths and verdicts remain readable.
+The event payloads, IPC version and SQLite schema stay unchanged. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

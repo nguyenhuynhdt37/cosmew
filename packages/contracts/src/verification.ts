@@ -29,10 +29,10 @@ export const verificationOraclePathSchema = z
   .string()
   .min(1)
   .max(240)
-  .refine(
-    path =>
-      /^[\w./-]+$/.test(path) && !path.startsWith('/') && !path.split('/').some(part => part === '..' || part === ''),
-  );
+  .refine(path => {
+    const relative = path.replaceAll('\\', '/');
+    return /^[\w./-]+$/.test(relative) && !relative.split('/').some(part => part === '..' || part === '');
+  });
 export const verificationProposalSchema = z.strictObject({
   sourceId: z
     .string()
