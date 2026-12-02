@@ -121,6 +121,12 @@ Ngân sách tuỳ chọn mỗi con: `~/.futryn/config.toml` `[agents] max_child_
 
 Khi con xong: không đổi gì (status sạch và HEAD = commit gốc) thì worktree + nhánh bị xoá; có thay đổi (hoặc không kiểm tra được) thì giữ lại và kết quả tool/thông báo nền nói rõ `Worktree kept with changes: <path> (branch <branch>)`. Con nền chỉ kết thúc worktree khi hết vòng lặp (idle); `agent_message` mở lại con cách ly mở lại worktree còn đó hoặc tạo mới (cột `subagent_sessions.isolation`). Sau restart, worktree giữ lại vẫn mở được (`GitWorktrees.open`), không tự xoá.
 
+Lời gọi `agent` có `isolation: "worktree"` dùng khoá chia sẻ của lượt cha và có
+thể chạy song song trong giới hạn slot và ngân sách. Host tạo và dọn worktree
+đồng bộ theo ID của từng con, và đăng ký ngân sách đã đặt trước khi bắt đầu
+lượt con. Agent dùng workspace chung ngoài hai vai trò `explore` và `plan`
+giữ khoá độc quyền của lượt cha.
+
 ### Sửa phụ từ review
 
 `agent_message` mở lại con idle bằng vòng lặp nền nay bị từ chối `UNSUPPORTED` khi quản lý ở độ sâu >= 1, như `run()` (trước đó con độ sâu 1 có thể khởi động vòng lặp nền).

@@ -58,6 +58,7 @@ jobs:
           tests/contracts/r01-phase9-proactive-qa.test.ts
           tests/contracts/r01-phase10-rerun-and-llm-qa-report.test.ts
           tests/contracts/r01-phase11-live-qa-reliability.test.ts
+          tests/contracts/parallel-qa-and-worktree-subagents.test.ts
           tests/contracts/r01-phase6-tools-hardening.test.ts
           tests/contracts/r01-runtime-probes.test.ts
           tests/contracts/r01-adaptive-phase3.test.ts

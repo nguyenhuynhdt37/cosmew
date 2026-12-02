@@ -653,3 +653,9 @@ QA báo 0/0 khi thiếu verdict và giới hạn số kịch bản đã chạy t
 số thao tác thành công. `verify_qa` nhận `focus` tối đa 800 ký tự và tối đa tám
 kịch bản, mỗi kịch bản tối đa 400 ký tự. Lỗi xác thực nêu trường sai đầu tiên
 và tránh lặp lại dữ liệu đã gửi. Hành vi này dùng contract hiện có.
+
+QA chạy các lượt đọc workspace và HTTP GET, HEAD, OPTIONS không có body liền kề
+theo nhóm tối đa bốn lời gọi. Probe MCP, terminal và các lời gọi còn lại chạy
+tuần tự tại đúng vị trí. Host cấp ngân sách trước mỗi nhóm và ghi kết quả, bằng
+chứng và lời nhắc browser theo thứ tự lời gọi của model. Khi một probe bị từ
+chối quyền, host dùng kết quả từ chối cho các vị trí sau và dừng cấp probe mới.

@@ -74,6 +74,20 @@ const DENIED_CAPABILITIES: ReadonlySet<ToolCapability> = new Set(['fs.write', 'a
 const READ_ONLY_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const WORKSPACE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'list_directory']);
+const MAX_QA_PARALLEL = 4;
+
+function isParallelSafeQaCall(call: ToolCall): boolean {
+  if (WORKSPACE_READ_TOOLS.has(call.name)) return true;
+  if (call.name !== 'verify_http') return false;
+  const {input} = call;
+  if (input === undefined) return true;
+  if (input === null || typeof input !== 'object') return false;
+  const prototype = Object.getPrototypeOf(input);
+  if ((prototype !== Object.prototype && prototype !== null) || 'body' in input) return false;
+  return (
+    !('method' in input) || (typeof input.method === 'string' && READ_ONLY_HTTP_METHODS.has(input.method.toUpperCase()))
+  );
+}
 
 export interface QaInvocationPolicy {
   allowedTerminalCommands?: readonly string[];
@@ -113,6 +127,7 @@ const MAX_TOOL_CALLS = 12;
 const STEP_OUTPUT_TOKENS = 768;
 const MIN_OUTPUT_TOKENS = 32;
 const TOOL_RESULT_CHARS = 4000;
+const CANCELLED_TOOL_CONTENT = 'Refused: exploration was cancelled.';
 const MAX_TEXT = 8192;
 const MAX_EVIDENCE_IDS = 12;
 const MAX_FINDINGS = 8;
@@ -159,6 +174,9 @@ export interface ExploratoryToolHost {
     attachments?: Attachment[];
   }>;
 }
+
+type QaToolObservation = Awaited<ReturnType<ExploratoryToolHost['invoke']>>;
+type QaToolOutput = {content: string; attachments?: Attachment[]};
 
 export type ExploratoryReviewInput = VerificationReviewRequest;
 
@@ -730,13 +748,44 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         content: clean(redact(text)).slice(0, MAX_TEXT),
         toolCalls: calls.map(call => ({...call, input: replayInput(call.input, redact)})),
       });
-      for (const call of calls) {
-        const result = await runCall(call, step + 1);
-        messages.push({role: 'tool', toolCallId: call.id, toolName: call.name, ...result});
+      for (let index = 0; index < calls.length;) {
+        const start = index++;
+        if (isParallelSafeQaCall(calls[start]!)) {
+          while (index < calls.length && index - start < MAX_QA_PARALLEL && isParallelSafeQaCall(calls[index]!))
+            index++;
+        }
+        const wave = calls.slice(start, index);
+        // Reserve capacity in provider order before any call in the wave reaches the host.
+        let availableCalls = callCap - toolCalls;
+        const plans = wave.map(call => {
+          const plan = prepareCall(call, availableCalls);
+          if ('toolHost' in plan) availableCalls--;
+          return plan;
+        });
+        const results = plans.map((plan, offset) =>
+          'toolHost' in plan ? invokeCall(plan.toolHost, wave[offset]!, step + 1) : plan,
+        );
+        try {
+          // Publish evidence and update denial and nudge state as each ordered result becomes available.
+          for (const [offset, pending] of results.entries()) {
+            const result = await pending;
+            const call = wave[offset]!;
+            const output = deniedProbeContent
+              ? {content: deniedProbeContent}
+              : 'dispatchedId' in result
+                ? finishCall(call, result.dispatchedId, result.observation)
+                : result;
+            messages.push({role: 'tool', toolCallId: call.id, toolName: call.name, ...output});
+          }
+        } catch (error) {
+          // If result handling fails, drain the calls already dispatched before leaving the wave.
+          await Promise.allSettled(results);
+          throw error;
+        }
       }
     }
 
-    async function runCall(call: ToolCall, step: number): Promise<{content: string; attachments?: Attachment[]}> {
+    function prepareCall(call: ToolCall, availableCalls: number): {content: string} | {toolHost: ExploratoryToolHost} {
       if (deniedProbeContent) return {content: deniedProbeContent};
       const refused = refusal(
         call,
@@ -749,26 +798,39 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         if (refused.write) blockedWriteAttempts++;
         return {content: clean(redact(refused.message)).slice(0, TOOL_RESULT_CHARS)};
       }
-      if (!host || toolCalls >= callCap) return {content: 'Refused: the exploration tool-call limit was reached.'};
-      if (signal.aborted) return {content: 'Refused: exploration was cancelled.'};
+      if (!host || availableCalls <= 0) return {content: 'Refused: the exploration tool-call limit was reached.'};
+      if (signal.aborted) return {content: CANCELLED_TOOL_CONTENT};
       if (spentTokens >= budget.maxTokens || (usage.costUSD ?? 0) >= (budget.maxCostUSD ?? Infinity))
         return {content: 'Refused: the exploration usage limit was reached.'};
-      toolCalls++;
-      const workspaceRead = WORKSPACE_READ_TOOLS.has(call.name);
+      return {toolHost: host};
+    }
+
+    async function invokeCall(
+      toolHost: ExploratoryToolHost,
+      call: ToolCall,
+      step: number,
+    ): Promise<{dispatchedId: string; observation?: QaToolObservation} | {content: string}> {
+      if (signal.aborted) return {content: CANCELLED_TOOL_CONTENT};
       const dispatched = qaMode ? {...call, id: crypto.randomUUID()} : call;
-      let result: Awaited<ReturnType<ExploratoryToolHost['invoke']>>;
+      toolCalls++;
       try {
         progress('probing', step, call.name);
-        result = await host.invoke(dispatched, signal, qaMode);
-        if (!workspaceRead && result.status !== 'denied') liveProbesExecuted++;
+        if (signal.aborted) return {content: CANCELLED_TOOL_CONTENT};
+        return {dispatchedId: dispatched.id, observation: await toolHost.invoke(dispatched, signal, qaMode)};
       } catch {
         // No observation was produced, so this does not count as a run scenario.
-        result = {status: 'error', content: 'The tool failed without a result.'};
+        return {dispatchedId: dispatched.id};
       }
+    }
+
+    function finishCall(call: ToolCall, dispatchedId: string, observation?: QaToolObservation): QaToolOutput {
+      const workspaceRead = WORKSPACE_READ_TOOLS.has(call.name);
+      if (!workspaceRead && observation && observation.status !== 'denied') liveProbesExecuted++;
+      const result = observation ?? {status: 'error', content: 'The tool failed without a result.'};
       const authorizationDenied =
         result.status === 'denied' && (result.probe?.authorizationDenied || result.probe?.policyDenied);
       if (qaMode && !signal.aborted && result.probe && (result.status !== 'denied' || authorizationDenied)) {
-        input.onProbe?.(dispatched.id, result.probe, result.status);
+        input.onProbe?.(dispatchedId, result.probe, result.status);
         if (authorizationDenied) {
           deniedProbeContent = `status: denied\nevidenceId: none (not citable)\n${clean(redact(result.content)).slice(0, TOOL_RESULT_CHARS)}`;
           return {content: deniedProbeContent};

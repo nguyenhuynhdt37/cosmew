@@ -120,8 +120,11 @@ function executionLockMode(call: ToolCall, descriptor?: ToolDescriptor, workspac
     case 'mcp.call':
       return {kind: 'shared'};
     case 'agent.spawn':
-      // Built-in read-only roles can still reach the subagent scheduler concurrently.
-      if (call.name === 'agent' && (args?.agent_type === 'explore' || args?.agent_type === 'plan')) {
+      // Read-only and worktree-isolated children can reach the subagent scheduler concurrently.
+      if (
+        call.name === 'agent' &&
+        (args?.agent_type === 'explore' || args?.agent_type === 'plan' || args?.isolation === 'worktree')
+      ) {
         return {kind: 'shared'};
       }
   }
