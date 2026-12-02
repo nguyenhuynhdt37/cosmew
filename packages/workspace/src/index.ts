@@ -21,6 +21,7 @@ export {
 } from './files';
 export {
   ProjectContextLoader,
+  MAX_PROJECT_RULE_DEPTH,
   nestedLabel,
   ruleLabel,
   parseRuleFrontmatter,

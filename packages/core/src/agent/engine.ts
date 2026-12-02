@@ -22,6 +22,7 @@ import {
 import {contextSize, normalizeHistory} from '../context/builder';
 import {continuationHistory, useContextSnapshot} from '../context/compaction';
 import {deriveContinuationLedger} from '../context/continuation-ledger';
+import {CacheTelemetry, type CacheRequestTelemetry} from './cache-telemetry';
 import {compactConversation} from './compact';
 import {estimateInitialContext} from './request-context';
 import {TurnRun, markNonPreemptivePending} from './turn';
@@ -54,6 +55,7 @@ export class Conversation {
   readonly id: string;
   private readonly state: ConversationState = {messages: [], pendingInput: []};
   private running = false;
+  private readonly cacheTracker = new CacheTelemetry();
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
@@ -97,6 +99,11 @@ export class Conversation {
 
   history(): readonly Message[] {
     return this.state.messages.map(m => ({...m}));
+  }
+
+  /** Completed main requests for this live conversation, in request order. */
+  cacheTelemetry(): readonly CacheRequestTelemetry[] {
+    return this.cacheTracker.entries();
   }
 
   previewContext(draft: Message | undefined, projectBytes: number) {
@@ -290,7 +297,9 @@ export class Conversation {
     if (this.running) throw new FutrynError('POLICY');
     this.running = true;
     try {
-      return await compactConversation(this.host(), instructions, signal);
+      const outcome = await compactConversation(this.host(), instructions, signal);
+      if (outcome.compacted) this.cacheTracker.markCompacted();
+      return outcome;
     } finally {
       this.running = false;
     }
@@ -308,6 +317,7 @@ export class Conversation {
       options: this.options,
       onToolsRejected: this.onToolsRejected,
       state: this.state,
+      cacheTracker: this.cacheTracker,
       activate: turn => {
         this.active = turn;
       },

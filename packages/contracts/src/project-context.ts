@@ -1,3 +1,5 @@
+export type ProjectInstructionKind = 'instruction' | 'import' | 'rule';
+
 /** Project guidance is user-scoped request context, never a permission grant. */
 export interface ProjectContextOptions {
   workingDirectory?: string;
@@ -13,7 +15,7 @@ export interface ProjectInstructionSource {
   fileBytes: number;
   truncated: boolean;
   /** Origin kind of this instruction file (Contract 1.69, ADR 0124). */
-  kind?: 'instruction' | 'import' | 'rule';
+  kind?: ProjectInstructionKind;
   /** Optional path globs for path-scoped rule files (`.cosmew/rules/*.md`). */
   paths?: string[];
 }
@@ -43,5 +45,10 @@ export type ProjectInstructionReadResult =
   | {status: 'ok'; content: string; canonicalPath: string; fileBytes: number; truncated: boolean}
   | {status: 'missing' | 'denied' | 'error'; code: string};
 export interface ProjectInstructionReader {
-  read(path: string, maxBytes: number, signal?: AbortSignal): Promise<ProjectInstructionReadResult>;
+  read(
+    path: string,
+    maxBytes: number,
+    signal?: AbortSignal,
+    kind?: ProjectInstructionKind,
+  ): Promise<ProjectInstructionReadResult>;
 }

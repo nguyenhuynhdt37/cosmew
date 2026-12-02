@@ -2071,9 +2071,9 @@ export function startup(
       (contextLoader ??= new ProjectContextLoader(
         workspaceTree(),
         {
-          read: (path, budget, readSignal) => {
+          read: (path, budget, readSignal, kind) => {
             if (!toolsEnabled()) return Promise.resolve({status: 'denied', code: 'WORKSPACE_NOT_APPROVED'});
-            return tools().readInstruction(path, budget, readSignal);
+            return tools().readInstruction(path, budget, readSignal, kind);
           },
         },
         contextBudget,

@@ -60,6 +60,7 @@ import {
   retainRecentUserMessages,
   summarizeWithModel,
 } from '../context/model-compaction';
+import type {CacheProjection, CacheRequestPrefix} from './cache-telemetry';
 import {budgetExhaustedNotice} from './guidance';
 import {offeredTools, requestContextTokens, requestInstructions, requestTools, toolGuidance} from './request-context';
 import {
@@ -150,6 +151,7 @@ interface PreparedRequest {
   instructions: string;
   additionalInstructions?: string;
   context: RequestContext;
+  cacheProjection: CacheProjection;
   integrity?: ContextIntegrityCounts;
   lessonNotice?: {message: Message; ids: string[]; correction: boolean};
 }
@@ -163,6 +165,7 @@ interface SampleResult {
   providerReplay?: ProviderReplay;
   usage?: Usage;
   terminal?: Extract<ModelEvent, {type: 'completed'}>;
+  cachePrefix?: CacheRequestPrefix;
   calls: ToolCall[];
   /** Codex InstantInterrupt: accepted steering stopped this response; its unfinished items are void. */
   preempted: boolean;
@@ -484,7 +487,7 @@ export class TurnRun {
         this.verification.startCorrection();
         this.verificationSamples++;
       }
-      const sample = yield* this.sample(prepared, requests);
+      const sample = yield* this.sample(prepared, requests, round);
       if (this.pendingVerification) {
         const event = this.pendingVerification;
         this.pendingVerification = undefined;
@@ -946,8 +949,9 @@ export class TurnRun {
     }
     const normalized = normalizeHistory(state.messages);
     const stepsWithNotices = this.stepsWithRuntimeNotices(0);
-    const current = normalizeHistory([...this.carried, this.user, ...stepsWithNotices]);
     const taskMessage = this.initialRecoveryMessage;
+    const ephemeral = new Set([...this.runtimeNotices.map(notice => notice.message), ...taskMessage]);
+    const current = normalizeHistory([...this.carried, this.user, ...stepsWithNotices], ephemeral);
     const checkpoint = () =>
       recovery && ledger
         ? continuationHistory(normalized, recovery, ledger, this.window, state.snapshot)
@@ -965,7 +969,7 @@ export class TurnRun {
         ...this.projectMessages,
         ...this.base.messages,
         ...taskMessage,
-        ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed)),
+        ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed), ephemeral),
       ];
     };
     let source = compose();
@@ -1069,6 +1073,7 @@ export class TurnRun {
         }
       }
       if (strategy) {
+        host.cacheTracker.markCompacted();
         this.inheritedHistory = undefined;
         source = compose();
         history = this.modelVisibleHistory(source);
@@ -1121,6 +1126,12 @@ export class TurnRun {
     const calculateSize = (messages: Message[]) =>
       requestContextTokens(estimateTokens(messages), tools, instructionsWithExtra);
     let estimate = calculateSize(history);
+    const runtimeNotices = new Set<number>();
+    const prunedHistory = new Set<number>();
+    for (const [index, message] of source.entries()) {
+      if (ephemeral.has(message)) runtimeNotices.add(index);
+      if (this.prunedToolOutputs.has(message) || this.truncatedToolOutputs.has(message)) prunedHistory.add(index);
+    }
     let integrity: ContextIntegrityCounts | undefined;
     if (ledger) {
       const checkpointFrame = this.base ? this.base.frame : visible.frame;
@@ -1142,6 +1153,7 @@ export class TurnRun {
       }
       integrity = {...counts, restored: items.length, missing: 0};
       if (restored) {
+        runtimeNotices.add(history.length);
         history = supplemented;
         estimate = size;
         this.integrityFrames.push(restored);
@@ -1158,6 +1170,7 @@ export class TurnRun {
         const supplemented = [...history, message];
         const size = calculateSize(supplemented);
         if (size < this.window) {
+          runtimeNotices.add(history.length);
           lessonNotice = {message, ids: hints.ids, correction: this.lessonCorrection !== undefined};
           history = supplemented;
           estimate = size;
@@ -1183,6 +1196,7 @@ export class TurnRun {
       instructions,
       additionalInstructions,
       context,
+      cacheProjection: {runtimeNotices, prunedHistory},
       integrity,
       lessonNotice,
     };
@@ -1363,7 +1377,11 @@ export class TurnRun {
    * Stream one model response. Complete tool calls are dispatched as they arrive; live tool output
    * is interleaved with model events; arriving steering may preempt the response.
    */
-  private async *sample(prepared: PreparedRequest, requests: number): AsyncGenerator<ModelEvent, SampleResult> {
+  private async *sample(
+    prepared: PreparedRequest,
+    requests: number,
+    round: number,
+  ): AsyncGenerator<ModelEvent, SampleResult> {
     const {host} = this;
     const result: SampleResult = {
       text: '',
@@ -1414,26 +1432,33 @@ export class TurnRun {
             projectMessages: prepared.history.slice(0, this.projectMessages.length),
             messages: prepared.history,
           });
+        const request: ModelRequest = {
+          requestId: requests === 0 ? this.receipt.requestId : crypto.randomUUID(),
+          modelId: host.selection.modelId,
+          messages: prepared.history,
+          maxOutputTokens: this.provisional
+            ? Math.min(
+                this.maxOutputTokens ?? Infinity,
+                this.verification!.outputLimit(prepared.context.estimateTokens),
+              )
+            : this.maxOutputTokens,
+          maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
+          reasoningEffort: this.request.reasoningEffort,
+          ...(this.request.fastMode ? {fastMode: true} : {}),
+          ...(this.verification ? {reportHiddenVerificationCalls: true} : {}),
+          tools: prepared.tools,
+          ...(instructions ? {instructions} : {}),
+          cacheKey,
+        };
+        result.cachePrefix = host.cacheTracker.begin(
+          request,
+          round,
+          this.projectMessages.length,
+          prepared.cacheProjection,
+        );
         const iterator = host.model
           .stream(
-            {
-              requestId: requests === 0 ? this.receipt.requestId : crypto.randomUUID(),
-              modelId: host.selection.modelId,
-              messages: prepared.history,
-              maxOutputTokens: this.provisional
-                ? Math.min(
-                    this.maxOutputTokens ?? Infinity,
-                    this.verification!.outputLimit(prepared.context.estimateTokens),
-                  )
-                : this.maxOutputTokens,
-              maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
-              reasoningEffort: this.request.reasoningEffort,
-              ...(this.request.fastMode ? {fastMode: true} : {}),
-              ...(this.verification ? {reportHiddenVerificationCalls: true} : {}),
-              tools: prepared.tools,
-              ...(instructions ? {instructions} : {}),
-              cacheKey,
-            },
+            request,
             AbortSignal.any([
               this.signal,
               requestAbort.signal,
@@ -1691,7 +1716,10 @@ export class TurnRun {
     // Only Cosmew runs tools: a provider stream can never report a tool result.
     if (event.type === 'toolResult') throw new FutrynError('PROTOCOL');
 
-    if (event.type === 'completed') result.terminal = event;
+    if (event.type === 'completed') {
+      result.terminal = event;
+      host.cacheTracker.finish(result.cachePrefix, event.usage);
+    }
     if (event.type === 'usage' || (event.type === 'completed' && usageChanged))
       return {type: 'usage', usage: receipt.usage!};
     if (event.type === 'completed') return undefined;

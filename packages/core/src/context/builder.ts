@@ -50,7 +50,7 @@ export const estimateContextTokens = (value: unknown) => {
 };
 
 /** Repair only the protocol envelope, never execution. Missing results explicitly mean unknown. */
-export function normalizeHistory(messages: readonly Message[]): Message[] {
+export function normalizeHistory(messages: readonly Message[], preserveIdentity?: ReadonlySet<Message>): Message[] {
   const out: Message[] = [];
   for (let start = 0; start < messages.length;) {
     let end = start + 1;
@@ -65,7 +65,7 @@ export function normalizeHistory(messages: readonly Message[]): Message[] {
       }
     for (const message of segment)
       if (message.role !== 'tool') {
-        out.push({...message});
+        out.push(preserveIdentity?.has(message) ? message : {...message});
         for (const call of message.toolCalls ?? []) {
           if (calls.has(call.id)) throw new FutrynError('PROTOCOL');
           calls.add(call.id);
@@ -110,9 +110,9 @@ export const PRUNE_MIN_MESSAGE_CHARS = 512;
 
 const PROTECTED_PRUNE_TOOLS: ReadonlySet<string> = new Set([
   'skill',
-  'plan_update',
+  'update_plan',
   'memory',
-  'question',
+  'request_user_input',
   'exit_plan_mode',
   'tool_search',
   ...FILE_CHANGE_TOOLS,

@@ -3,7 +3,6 @@ import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {
   BYPASS_PERMISSIONS_WARNING,
-  CONTRACT_VERSION,
   FutrynError,
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
@@ -355,7 +354,7 @@ export async function runExec(
     if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
     else if (options.verifyQa && options.verifyQa !== 'off' && client.verification().mode === 'off')
       client.setVerificationMode('adaptive', 'run');
-    if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
+    if (client.verification().mode !== 'off') contractVersion = '1.98';
   } catch {
     failed(new FutrynError('AUTH'));
     return goal ? 1 : 2;

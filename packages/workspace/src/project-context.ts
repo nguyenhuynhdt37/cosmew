@@ -38,7 +38,7 @@ export const MAX_NESTED_INSTRUCTION_DIRECTORIES = 64;
 const MAX_IMPORT_DEPTH = 5;
 const MAX_IMPORTS_PER_FILE = 16;
 const MAX_RULE_FILES = 64;
-const MAX_RULE_DEPTH = 4;
+export const MAX_PROJECT_RULE_DEPTH = 4;
 
 /** Parse optional YAML frontmatter `paths:` list from a `.cosmew/rules/*.md` file (ADR 0124). */
 export function parseRuleFrontmatter(text: string): {paths?: string[]; body: string} {
@@ -297,7 +297,7 @@ export class ProjectContextLoader {
       const base = join(rootReal, dirName);
       if (!existsSync(base)) continue;
       const walk = (dir: string, depth: number) => {
-        if (depth > MAX_RULE_DEPTH || found.length >= MAX_RULE_FILES) return;
+        if (depth > MAX_PROJECT_RULE_DEPTH || found.length >= MAX_RULE_FILES) return;
         let stat;
         try {
           stat = lstatSync(dir);
@@ -356,7 +356,7 @@ export class ProjectContextLoader {
       if (knownRulePaths.has(rulePath)) continue;
       let result;
       try {
-        result = await this.reader.read(rulePath, Math.min(this.fileBudget, this.budget), signal);
+        result = await this.reader.read(rulePath, Math.min(this.fileBudget, this.budget), signal, 'rule');
       } catch (error) {
         if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED'))
           throw new FutrynError('CANCELLED');
@@ -497,7 +497,7 @@ export class ProjectContextLoader {
       }
       let result;
       try {
-        result = await this.reader.read(resolvedPath, Math.min(this.fileBudget, this.budget), signal);
+        result = await this.reader.read(resolvedPath, Math.min(this.fileBudget, this.budget), signal, 'import');
       } catch (error) {
         if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED'))
           throw new FutrynError('CANCELLED');
@@ -537,7 +537,7 @@ export class ProjectContextLoader {
       signal?.throwIfAborted();
       let result;
       try {
-        result = await this.reader.read(rulePath, Math.min(this.fileBudget, this.budget), signal);
+        result = await this.reader.read(rulePath, Math.min(this.fileBudget, this.budget), signal, 'rule');
       } catch (error) {
         if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED'))
           throw new FutrynError('CANCELLED');

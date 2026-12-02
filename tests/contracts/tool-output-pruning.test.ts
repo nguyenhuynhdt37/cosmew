@@ -90,9 +90,9 @@ test('both latest tool-call rounds stay verbatim even when one output alone fill
 test('pruning skips stateful and guidance tools, attachments, small outputs, and earlier pressure truncations', () => {
   const preserved = [
     'skill',
-    'plan_update',
+    'update_plan',
     'memory',
-    'question',
+    'request_user_input',
     'exit_plan_mode',
     'tool_search',
     'edit',
@@ -236,6 +236,13 @@ test('turn pruning stays byte-identical across requests, restores reread evidenc
     expect(events.some(event => event.type === 'context.compacted')).toBe(false);
     expect(summaryRequests).toBe(0);
     expect(requests).toHaveLength(5);
+    expect(conversation.cacheTelemetry().map(entry => entry.invalidationReason)).toEqual([
+      'initial',
+      'stable_append',
+      'stable_append',
+      'pruned_history',
+      'stable_append',
+    ]);
     const before = requests[2]!;
     const pruned = requests[3]!;
     const next = requests[4]!;

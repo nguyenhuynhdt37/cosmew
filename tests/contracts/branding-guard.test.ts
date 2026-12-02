@@ -132,7 +132,7 @@ const exceptions: Exception[] = [
   },
   {
     files:
-      /^(?:reports\/Xử lý ngữ cảnh agent\.md|research_notes\/(?:Codex OpenCode Futryn audit\/repo|Xử lý ngữ cảnh agent\/(?:claude|codex|opencode))\.md)$/,
+      /^(?:P01_TOKEN_RUNTIME_AUDIT|reports\/Xử lý ngữ cảnh agent|research_notes\/(?:Codex OpenCode Futryn audit\/repo|Xử lý ngữ cảnh agent\/(?:claude|codex|opencode)))\.md$/,
     tokens: /(?:futryn|hannes)/gi,
     reason: 'Dated read-only research/audit evidence retains its original subject and local paths.',
   },

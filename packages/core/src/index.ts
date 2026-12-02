@@ -5,10 +5,12 @@ export {
   type ConversationOptions,
   type TurnLimitsSnapshot,
 } from './agent/engine';
+export type {CacheInvalidationReason, CacheRequestPrefix, CacheRequestTelemetry} from './agent/cache-telemetry';
 export {explorationGuidance, budgetExhaustedNotice} from './agent/guidance';
 export {ExecutionGate} from './agent/tool-runtime';
 export {estimateInitialContext, requestInstructions} from './agent/request-context';
 
+export * from './context/optimization-flags';
 export {normalizeHistory, estimateContextTokens} from './context/builder';
 export {compactHistory, useContextSnapshot, DeterministicCompactor, type ContextCompactor} from './context/compaction';
 export {

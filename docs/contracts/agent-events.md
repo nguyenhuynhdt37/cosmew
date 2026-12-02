@@ -1,5 +1,13 @@
 # Agent events và commands
 
+## Live cache diagnostics (contract 1.99)
+
+`Conversation.cacheTelemetry()` returns the latest 256 completed main model requests for the live
+conversation. It reports common-prefix length and invalidation reason alongside provider usage.
+The ratio uses the previous request as the baseline. Compaction summaries are excluded. The
+provider request, `requestContext`, turn receipts, event payloads, JSONL envelopes, and durable
+storage keep their existing shapes. [ADR 0154](../adr/0154-cache-telemetry-and-instruction-reads.md)
+
 ## Autonomous Goal Mode (contract 1.86)
 
 `client.observeGoal(listener)` emits `GoalEvent` objects with a `goal: GoalView` and

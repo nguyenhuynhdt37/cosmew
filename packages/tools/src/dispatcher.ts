@@ -2,6 +2,7 @@ import type {
   CheckpointFile,
   CommandOutputChunk,
   HookRanEvent,
+  ProjectInstructionKind,
   SubagentEvent,
   ToolCall,
   ToolDescriptor,
@@ -214,7 +215,7 @@ export class ToolDispatcher implements ToolPort {
       true,
     );
   }
-  readInstruction(path: string, maxBytes: number, signal?: AbortSignal) {
-    return this.instructions.readInstruction(path, maxBytes, signal);
+  readInstruction(path: string, maxBytes: number, signal?: AbortSignal, kind?: ProjectInstructionKind) {
+    return this.instructions.readInstruction(path, maxBytes, signal, kind);
   }
 }
