@@ -540,3 +540,36 @@ TUI giữ nguồn của delta từ host qua bước gộp stream để cùng m�
 chứng chỉ hiển thị một lần. Nội dung cảnh báo vẫn nằm trong transcript.
 IPC giữ v6. JSONL bật kiểm chứng dùng 1.98, Off dùng 1.85 và Goal với kiểm chứng
 Off dùng 1.90.
+
+## R01 giai đoạn 8B, chuẩn bị máy chủ và hiển thị lỗi QA
+
+Ngày 2026-12-02. Host dò manifest ở gốc, rồi trong `apps/*`, `packages/*` và
+các thư mục con cấp một còn lại. Tên thư mục được sắp xếp trước khi duyệt.
+Host bỏ qua symlink, thư mục ẩn và các thư mục dependency, build, cache và log
+đã định danh. Toàn bộ lượt dò dùng chung giới hạn 100 ms và 16 manifest.
+
+Khi QA tương tác nhận diện lượt web hoặc API từ profile, URL người dùng cấu hình
+hoặc đường dẫn đã đổi, agent nhận lời nhắc giữ máy chủ dev/preview loopback chạy
+nền. Với workspace nhận diện được web và có gợi ý launch, host có thể dành đúng
+một vòng sửa để yêu cầu agent khởi động máy chủ bằng `exec_command`. Điều kiện
+gồm có tệp đã đổi, công cụ browser và shell khả dụng, tiêu chí cơ học đã đạt,
+không có từ chối lệnh hay ghi tệp, còn ngân sách, và chưa có URL từ tác vụ đang
+chạy, cấu hình hoặc tiêu chí browser. Gợi ý launch là dữ liệu manifest không tin
+cậy. Host lọc bí mật trước khi cắt ngắn gợi ý. Agent dùng luồng quyền và sandbox
+của phiên để chạy lệnh.
+Lượt hỏi đáp chỉ đọc vẫn giữ hành vi QA tự động hiện có. Nếu vòng sửa không có
+máy chủ chạy, QA tiếp tục kiểm tra tĩnh bằng các công cụ đọc được cấp và báo
+phần kiểm tra browser còn thiếu.
+
+QA đánh dấu lỗi chức năng, tính toàn vẹn dữ liệu, rollback, runtime, luồng tương
+tác, giao diện nghiêm trọng hoặc bảo mật là `blocking` khi có biên nhận host còn
+mới hoặc đã đọc tệp và trích dẫn dòng. Finding chặn phải đi cùng verdict
+`fail` để host có thể mở vòng sửa. Gợi ý nhỏ về kiểu mã, đặt tên, tinh chỉnh
+hoặc tối ưu tự chọn là `advisory`. QA có thể báo lượt kiểm tra tĩnh đạt sau khi
+đọc mã đã sửa. Tiêu chí runtime vẫn cần bằng chứng runtime tương ứng.
+
+Transcript hiển thị số finding và tối đa năm dòng đã lọc bí mật, cùng lý do
+riêng khi QA chưa chạy kịch bản nào. Trong `/verify`, dùng ↑↓ để chọn finding,
+Enter để xem kịch bản, mức độ, vị trí và triệu chứng xuống dòng, Esc để thu gọn
+trước khi đóng. Phím `c` trên finding kiểm tra lại tất cả khi verdict cần xử lý.
+IPC v6, JSONL 1.98, Off 1.85 và Goal với verification Off 1.90 giữ nguyên.

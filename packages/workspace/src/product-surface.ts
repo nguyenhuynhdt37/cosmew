@@ -7,6 +7,21 @@ import {SecureFiles} from './secure-files';
 const MAX_BYTES = 64 * 1024;
 const MAX_MANIFESTS = 16;
 const DEADLINE_MS = 100;
+const IGNORED_TOP_LEVEL = new Set([
+  'apps',
+  'packages',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  'target',
+  'vendor',
+  '__pycache__',
+  'tmp',
+  'temp',
+  'logs',
+]);
 const RUNTIME_FILES = [
   'server.ts',
   'server.js',
@@ -65,6 +80,7 @@ export async function detectProductSurface(
   root: string,
   signal?: AbortSignal,
   canRead?: (relative: string, absolute: string) => boolean,
+  redact = (text: string) => text,
 ): Promise<ProductSurfaceProfile> {
   const deadline = performance.now() + DEADLINE_MS;
   const surfaces = new Set<ProductSurfaceKind>();
@@ -76,7 +92,7 @@ export async function detectProductSurface(
   const add = (kind: ProductSurfaceKind, evidence: string) => {
     if (stopped()) return;
     surfaces.add(kind);
-    if (signals.size < 12) signals.add(clean(evidence, 120));
+    if (signals.size < 12) signals.add(clean(redact(evidence), 120));
   };
 
   async function scan() {
@@ -144,7 +160,7 @@ export async function detectProductSurface(
           for (const name of LAUNCH_SCRIPTS) {
             const script = scripts[name];
             if (typeof script === 'string' && script.trim() && launchHints.size < 6 && !stopped())
-              launchHints.add(clean(label('package.json') + ' scripts.' + name + ': ' + script, 160));
+              launchHints.add(clean(redact(label('package.json') + ' scripts.' + name + ': ' + script), 160));
           }
         } catch {
           // Malformed manifests contribute no dependency evidence.
@@ -176,19 +192,29 @@ export async function detectProductSurface(
       }
     };
 
-    await scanScope('');
-    for (const group of ['apps', 'packages']) {
-      if (stopped() || inspected >= MAX_MANIFESTS) break;
-      const directory = join(canonicalRoot, group);
+    const scanChildren = async (parent: string) => {
+      if (stopped() || inspected >= MAX_MANIFESTS) return;
+      const directory = join(canonicalRoot, parent);
       const stat = await lstat(directory).catch(() => undefined);
-      if (!stat?.isDirectory() || !(await canonical(directory)) || stopped()) continue;
+      if (!stat?.isDirectory() || !(await canonical(directory)) || stopped()) return;
       const entries = await opendir(directory).catch(() => undefined);
-      if (!entries) continue;
+      if (!entries) return;
+      const children: string[] = [];
       for await (const entry of entries) {
-        if (stopped() || inspected >= MAX_MANIFESTS) break;
-        if (entry.isDirectory() && !entry.name.startsWith('.')) await scanScope(group + '/' + entry.name);
+        if (stopped()) return;
+        if (entry.isDirectory() && !entry.name.startsWith('.') && (parent || !IGNORED_TOP_LEVEL.has(entry.name)))
+          children.push(entry.name);
       }
-    }
+      for (const name of children.sort()) {
+        if (stopped() || inspected >= MAX_MANIFESTS) break;
+        const child = join(directory, name);
+        const stat = await lstat(child).catch(() => undefined);
+        if (stat?.isDirectory() && (await canonical(child))) await scanScope(parent ? parent + '/' + name : name);
+      }
+    };
+
+    await scanScope('');
+    for (const parent of ['apps', 'packages', '']) await scanChildren(parent);
   }
 
   let finish!: () => void;

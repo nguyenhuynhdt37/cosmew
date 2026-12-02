@@ -747,6 +747,72 @@ describe('VerificationDialog QA', () => {
     }
   });
 
+  test.each([
+    [40, 18],
+    [80, 24],
+    [120, 40],
+  ])('expands and collapses a selectable QA finding at %ix%i', async (width, rows) => {
+    const {client} = dialogFixture();
+    const symptom =
+      'Submitting the payment twice leaves the order in a pending state. ' +
+      'The rollback should release reserved stock and restore the available quantity. ' +
+      'The final inventory count stays wrong.';
+    const exploratory = blockedExploratory({
+      findings: [finding(0, {...findings[0], symptom, evidenceId: 'ev-rollback'}), findings[2]!],
+    });
+    const spy = spyOn(client, 'verification').mockReturnValue(snap({verdict: {...blockedVerdict(), exploratory}}));
+    const close = spyOn({run() {}}, 'run');
+    const rechecks: (string | undefined)[] = [];
+    const view = await renderSolid(() => <VerificationDialog onClose={close} onRecheck={id => rechecks.push(id)} />, {
+      client,
+      width,
+      rows,
+    });
+    const frame = () => {
+      const lines = view.frame().split('\n');
+      expect(lines.length).toBeLessThanOrEqual(rows);
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+      return flat(view.frame());
+    };
+    try {
+      // Adaptive starts above Strict, then the findings precede the requirements.
+      await view.press('\x1b[B');
+      await view.press('\x1b[B');
+      expect(frame()).toContain('[blocking] Checkout');
+      await view.press('c');
+      expect(rechecks).toEqual([undefined]);
+      await view.press('\r');
+      const detail = frame();
+      expect(detail).toContain('Scenario · Checkout with empty cart');
+      expect(detail).toContain('Severity · blocking');
+      expect(detail).toContain('Location · src/cart.ts:42');
+      expect(detail).toContain('evidence ev-rollback');
+      expect(detail).toContain(`Symptom · ${symptom}`);
+      for (let i = 0; i < 10; i++) await view.press('\x1b[B');
+      expect(frame()).toContain('The final inventory count stays wrong.');
+      await view.press('\x1b');
+      expect(frame()).toContain(HINT);
+      expect(frame()).not.toContain('Severity · blocking');
+      expect(close).not.toHaveBeenCalled();
+      await view.press('\x1b[B');
+      await view.press('\r');
+      expect(frame()).toContain('Location · src/auth.ts');
+      await view.press('\x1b');
+      spy.mockReturnValue(snap({verdict: verdict({exploratory: {...exploratory, status: 'pass', blocking: false}})}));
+      await client.setVerificationOptions({qaBlocking: false});
+      await view.flush();
+      expect(frame()).toContain('❯ [blocking] Guest login');
+      expect(frame()).not.toContain(RECHECK_HINT);
+      await view.press('c');
+      expect(rechecks).toEqual([undefined]);
+      await view.press('\x1b');
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      await view.unmount();
+    }
+  });
+
   test('keeps the list inside a short dialog when the live line is shown', async () => {
     const fixture = dialogFixture();
     const spy = spyOn(fixture.client, 'verification').mockReturnValue(

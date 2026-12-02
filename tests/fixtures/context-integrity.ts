@@ -114,6 +114,7 @@ export function makeHarness(
     codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
     onEvent?: (event: import('@cosmew/contracts').ModelEvent) => void;
     verification?: import('@cosmew/contracts').VerificationSettings;
+    redactVerification?: (text: string) => string;
     fastMode?: boolean;
     reviewer?:
       | import('@cosmew/contracts').VerificationReviewerPort
@@ -327,6 +328,7 @@ export function makeHarness(
         ...(options.learn ? {lessons: () => (enabled() ? lessons : undefined)} : {}),
         memories,
         ...(options.verification ? {verification: () => options.verification} : {}),
+        ...(options.redactVerification ? {redactVerification: options.redactVerification} : {}),
         ...(options.reviewer
           ? {
               verificationReviewer:

@@ -71,6 +71,67 @@ test('skips denied manifests and distinguishes Solid terminal dependencies from 
   expect((await detectProductSurface(root)).surfaces).toEqual(['web']);
 });
 
+test('finds custom top-level apps in sorted order and skips generated directories and symlinks', async () => {
+  const root = workspace();
+  const outside = workspace();
+  write(root, 'opencode/package.json', '{"bin":"cli.ts","scripts":{"start":"bun cli.ts"}}');
+  write(root, 'cosmew/package.json', '{"dependencies":{"next":"*"},"scripts":{"dev":"next dev"}}');
+  for (const directory of [
+    '.hidden',
+    'node_modules',
+    'dist',
+    'build',
+    'out',
+    'coverage',
+    'target',
+    'vendor',
+    '__pycache__',
+    'tmp',
+    'temp',
+    'logs',
+  ]) {
+    write(root, directory + '/package.json', '{"dependencies":{"hono":"*"},"scripts":{"dev":"ignored"}}');
+  }
+  write(outside, 'package.json', '{"dependencies":{"electron":"*"}}');
+  symlinkSync(outside, join(root, 'a-external'), 'junction');
+  symlinkSync(join(root, 'cosmew'), join(root, 'a-alias'), 'junction');
+  expect(await detectProductSurface(root)).toEqual({
+    surfaces: ['web', 'cli'],
+    multiSurface: true,
+    signals: ['cosmew:next', 'opencode/package.json:bin'],
+    launchHints: ['cosmew/package.json scripts.dev: next dev', 'opencode/package.json scripts.start: bun cli.ts'],
+  });
+});
+
+test('custom scopes share the 16-manifest cap with root and monorepo scopes', async () => {
+  const root = workspace();
+  for (const scope of ['', 'apps/site/', 'packages/cli/']) {
+    for (const manifest of ['package.json', 'requirements.txt', 'Cargo.toml', 'go.mod', 'pubspec.yaml']) {
+      write(root, scope + manifest, '');
+    }
+  }
+  write(root, 'cosmew/package.json', '{"dependencies":{"next":"*"},"scripts":{"dev":"next dev"}}');
+  write(root, 'z-over-cap/package.json', '{"dependencies":{"electron":"*"}}');
+  expect(await detectProductSurface(root)).toMatchObject({
+    surfaces: ['web'],
+    launchHints: ['cosmew/package.json scripts.dev: next dev'],
+  });
+});
+
+test('launch hints redact a secret that would otherwise be clipped at the display limit', async () => {
+  const root = workspace();
+  const secret = 'registered-fixture-secret-'.repeat(8);
+  const redactor = new Redactor();
+  redactor.register(secret);
+  write(
+    root,
+    'cosmew/package.json',
+    JSON.stringify({dependencies: {next: '*'}, scripts: {dev: `next dev --token ${secret}`}}),
+  );
+  const profile = await detectProductSurface(root, undefined, undefined, text => redactor.text(text));
+  expect(profile.launchHints).toEqual(['cosmew/package.json scripts.dev: next dev --token [REDACTED]']);
+});
+
 function native(root: string) {
   const runtime = new NativeCommandRuntime({workspaceRoot: root});
   cleanup.push(() => runtime.shutdown());

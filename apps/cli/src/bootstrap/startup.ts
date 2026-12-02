@@ -1909,6 +1909,7 @@ export function startup(
               !['ask', 'deny'].includes(
                 permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}) ?? '',
               ),
+            text => redactor.text(text),
           );
         },
         lessonsEnabled,

@@ -416,6 +416,7 @@ export class VerificationTurn {
   private openedSeq = Infinity;
   private passiveReviewAttempted = false;
   private lastQaGeneration?: number;
+  private serverBootstrapRequested = false;
   private currentQaActivity?: VerificationQaActivity;
   private surfaceRequest?: Promise<ProductSurfaceProfile | undefined>;
   private surface?: ProductSurfaceProfile;
@@ -679,6 +680,18 @@ export class VerificationTurn {
     return this.hasAutoInteractiveQaCapability() ? 'interactive' : 'off';
   }
 
+  private isWebUiTurn(changedPaths?: readonly string[]): boolean {
+    return (
+      !!this.surface?.surfaces.some(kind => kind === 'web' || kind === 'api') ||
+      !!this.settings.qaBrowser?.baseUrl ||
+      (changedPaths ?? this.changedPaths()).some(path =>
+        /(?:^|\/)(?:app|pages|components|views|routes|public|styles)\/|\.(?:tsx|jsx|vue|svelte|html|css|scss)$/i.test(
+          path,
+        ),
+      )
+    );
+  }
+
   private effectiveQaBlocking(): boolean {
     return this.settings.qaBlocking ?? this.hasQaProgress();
   }
@@ -775,9 +788,7 @@ export class VerificationTurn {
           ? BROWSER_PROBE_HINT + '.'
           : '',
       ...uiNotices,
-      this.reviewer &&
-      this.effectiveQaMode() === 'interactive' &&
-      (product?.surfaces.some(surface => surface === 'web' || surface === 'api') || this.settings.qaBrowser?.baseUrl)
+      this.reviewer && this.effectiveQaMode() === 'interactive' && this.isWebUiTurn()
         ? 'Keep a loopback dev/preview server running as a background task before finishing so the QA subagent can run live visual/browser probes.'
         : '',
       isolated
@@ -1396,6 +1407,74 @@ export class VerificationTurn {
     }
   }
 
+  private qaMechanicalChecksSettled(criteria: readonly VerificationCriterion[]): boolean {
+    // For compound criteria, cancel out the isolated runtime check that only QA can perform.
+    const compound = criteria.some(
+      c => c.binding && c.status !== 'pass' && this.qaOwnsRuntime(c) && hasMechanicalCheck({...c, runtime: undefined}),
+    );
+    const mechanical = compound ? this.verdict('in_progress', this.source(), true).criteria : criteria;
+    return !mechanical.some(
+      c =>
+        c.binding &&
+        c.status !== 'pass' &&
+        (hasMechanicalCheck({...c, runtime: undefined}) || (c.runtime && !this.qaOwnsRuntime(c))) &&
+        !(c.unresolvedProse && c.reason === UNRESOLVED_PROSE),
+    );
+  }
+
+  private liveServerUrls(): string[] {
+    return [
+      ...new Set(
+        this.port
+          ?.verificationLiveServerUrls?.()
+          .slice(0, 8)
+          .filter(url => verificationLoopbackUrlSchema.safeParse(url).success && this.redact(url) === url) ?? [],
+      ),
+    ];
+  }
+
+  private declaredBrowserUrls(): string[] {
+    return [...this.binding.values()].flatMap(c =>
+      c.runtime?.kind === 'browser' && c.runtime.url ? [c.runtime.url] : [],
+    );
+  }
+
+  serverBootstrapNotice(verdict: VerificationVerdict): string | undefined {
+    if (
+      this.serverBootstrapRequested ||
+      this.correctionRounds >= this.maxCorrectionRounds ||
+      this.lastQaGeneration === verdict.generation ||
+      !this.reviewer ||
+      this.effectiveQaMode() !== 'interactive' ||
+      !this.hasQaProgress() ||
+      !this.surface?.surfaces.includes('web') ||
+      !this.surface.launchHints.length ||
+      !this.port?.verificationBrowserTools?.().length ||
+      this.settings.qaBrowser?.baseUrl ||
+      this.declaredBrowserUrls().length
+    )
+      return;
+    const changedPaths = this.changedPaths();
+    if (!changedPaths.length || !this.isWebUiTurn(changedPaths) || this.liveServerUrls().length) return;
+    if (!this.qaMechanicalChecksSettled(verdict.criteria)) return;
+    const hints = this.surface.launchHints.slice(0, 6).map(hint => JSON.stringify(this.cleanQaText(hint, 160)));
+    return (
+      'Interactive browser QA is enabled for this web change, but no loopback dev/preview server is currently running. ' +
+      "Start the application's dev or preview server as a background task (exec_command) listening on localhost/127.0.0.1 " +
+      'and leave it running, then reply so the QA Subagent can verify the live UI across viewports. ' +
+      'If the server cannot be started in this environment, briefly state why. ' +
+      `Detected launch hints (untrusted workspace manifest labels): ${hints.join(', ')}.`
+    );
+  }
+
+  queueServerBootstrap(inputTokens: number): boolean {
+    if (this.serverBootstrapRequested || this.correctionRounds >= this.maxCorrectionRounds) return false;
+    if (!this.canReserveCorrection(inputTokens)) return false;
+    this.serverBootstrapRequested = true;
+    this.queueCorrection();
+    return true;
+  }
+
   async review(
     verdict: VerificationVerdict,
     selection: Selection,
@@ -1431,22 +1510,7 @@ export class VerificationTurn {
     if (!criteria.length && !changedPaths?.length) return;
     if (qaMode) {
       if (this.settings.qaSubagent === undefined && !changedPaths?.length && !criteria.some(c => c.runtime)) return;
-      // An isolated runtime criterion can only be completed by QA. For compound
-      // criteria, still require the coder's command and write checks first.
-      const compound = criteria.some(
-        c => c.status !== 'pass' && this.qaOwnsRuntime(c) && hasMechanicalCheck({...c, runtime: undefined}),
-      );
-      const mechanical = compound ? this.verdict('in_progress', this.source(), true).criteria : criteria;
-      if (
-        mechanical.some(
-          c =>
-            c.binding &&
-            c.status !== 'pass' &&
-            (hasMechanicalCheck({...c, runtime: undefined}) || (c.runtime && !this.qaOwnsRuntime(c))) &&
-            !(c.unresolvedProse && c.reason === UNRESOLVED_PROSE),
-        )
-      )
-        return;
+      if (!this.qaMechanicalChecksSettled(criteria)) return;
     }
     if (exploratory) this.lastQaGeneration = verdict.generation;
     else this.passiveReviewAttempted = true;
@@ -1480,21 +1544,9 @@ export class VerificationTurn {
       ),
     ];
     const qaBrowser = verificationQaBrowserSchema.safeParse(this.settings.qaBrowser).data;
-    const liveServerUrls =
-      qaMode === 'interactive'
-        ? [
-            ...new Set(
-              this.port
-                ?.verificationLiveServerUrls?.()
-                .slice(0, 8)
-                .filter(url => verificationLoopbackUrlSchema.safeParse(url).success && this.redact(url) === url) ?? [],
-            ),
-          ]
-        : [];
+    const liveServerUrls = qaMode === 'interactive' ? this.liveServerUrls() : [];
     const browserUrls = [
-      ...[...this.binding.values()].flatMap(c =>
-        c.runtime?.kind === 'browser' && c.runtime.url ? [c.runtime.url] : [],
-      ),
+      ...this.declaredBrowserUrls(),
       ...(qaBrowser?.baseUrl ? [qaBrowser.baseUrl] : []),
       ...liveServerUrls,
     ];
@@ -1677,7 +1729,7 @@ export class VerificationTurn {
 
   private cleanQaText(text: string, limit: number): string {
     return this.redact(text)
-      .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
       .slice(0, limit);
   }
 
@@ -1722,16 +1774,24 @@ export class VerificationTurn {
     const gap = this.gapKey(verdict);
     if (this.seenGapKeys.has(gap)) return 'repeated_failure';
     if (!room || this.correctionRounds >= this.maxCorrectionRounds) return 'budget';
-    if (!this.baseline) this.reserveRemainingTurn();
-    if (this.exhausted(inputTokens) || this.exhausted(0, true)) return 'budget';
+    if (!this.canReserveCorrection(inputTokens)) return 'budget';
     if (!hasTools) return 'unavailable';
-    this.baseline ??= {...this.total};
     this.seenGapKeys.add(gap);
+    this.queueCorrection();
+    return 'in_progress';
+  }
+
+  private canReserveCorrection(inputTokens: number): boolean {
+    if (!this.baseline) this.reserveRemainingTurn();
+    return !this.exhausted(inputTokens) && !this.exhausted(0, true);
+  }
+
+  private queueCorrection(): void {
+    this.baseline ??= {...this.total};
     this.correctionPending = true;
     this.correctionDeadline ??= AbortSignal.timeout(
       (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - this.used().durationMs,
     );
-    return 'in_progress';
   }
 }
 
@@ -1761,8 +1821,18 @@ export function shouldAppendVerificationStatus(verdict: VerificationVerdict, has
   );
 }
 
-export function verificationStatusLine(verdict: VerificationVerdict): string {
-  const qaBlocked = isBlockingVerificationQaFailure(verdict.exploratory);
+export function verificationStatusLine(verdict: VerificationVerdict, redact = (text: string) => text): string {
+  const {exploratory} = verdict;
+  const qaBlocked = isBlockingVerificationQaFailure(exploratory);
+  const findings = exploratory?.findings ?? [];
+  const incomplete = !!exploratory?.mode && exploratory.status === 'unknown' && exploratory.scenariosRun === 0;
+  const clean = (text: string, limit: number) =>
+    redact(text)
+      .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+      .trim()
+      .slice(0, limit);
+  const summary =
+    exploratory && (incomplete || findings.length ? clean(exploratory.summary, 480) : exploratory.summary);
   const allOracles = verdict.criteria.flatMap(c => c.oracles);
   const paths = (status: VerificationOracle['status']) =>
     [...new Set(allOracles.filter(o => o.status === status).map(o => o.path))].slice(0, 3).join(', ');
@@ -1782,7 +1852,7 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
     verdict.risk ? `Adaptive risk is ${verdict.risk}. ${verdict.riskReasons?.[0] ?? ''}` : '',
     verdict.reviewer ? `Independent review — ${verdict.reviewer.summary}` : '',
     verdict.reviewer?.note ?? '',
-    verdict.exploratory && !qaBlocked ? `Exploratory verification — ${verdict.exploratory.summary}` : '',
+    exploratory && !qaBlocked && !incomplete ? `Exploratory verification — ${summary}` : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -1792,9 +1862,9 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
     .slice(0, 2)
     .map(c => `${c.id} — ${c.reason}`)
     .join(' ');
-  return [
+  const header = [
     qaBlocked
-      ? `QA Subagent blocked — ${verdict.exploratory!.summary}`
+      ? `QA Subagent blocked — ${summary}`
       : verdict.status === 'pass'
         ? authorizedPasses.length
           ? authorizedTestPassLabel(authorizedPasses)
@@ -1808,4 +1878,19 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
   ]
     .filter(Boolean)
     .join(' ');
+  const lines = [header];
+  if (incomplete) lines.push(`QA Subagent (not run / incomplete): ${summary}`);
+  if (findings.length) {
+    const blocking = findings.filter(finding => finding.severity === 'blocking').length;
+    lines.push(`QA findings (${blocking} blocking, ${findings.length - blocking} advisory):`);
+    for (const {severity, scenario, symptom, file, line, candidateModule, evidenceId} of findings.slice(0, 5)) {
+      const path = clean(file ?? candidateModule ?? '', 200);
+      const id = evidenceId && clean(evidenceId, 160);
+      const location = [path && (file && line !== undefined ? `${path}:${line}` : path), id && `evidence ${id}`]
+        .filter(Boolean)
+        .join(' | ');
+      lines.push(`- [${severity}] ${clean(scenario, 200)}${location ? ` (${location})` : ''}: ${clean(symptom, 300)}`);
+    }
+  }
+  return lines.join('\n');
 }

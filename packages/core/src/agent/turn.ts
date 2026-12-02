@@ -601,7 +601,29 @@ export class TurnRun {
         }
         this.updateVerificationUsage();
         let draft = this.verification.verdict('in_progress');
+        const continuationTokens = (notice: string) =>
+          prepared.context.estimateTokens +
+          estimateTokens([this.sampleMessage(sample), {role: 'user', content: notice}]);
+        const contextLimit = this.window * SAFETY_LIMITS.contextReserve;
         if (!this.stop && !this.budgetStop(round)) {
+          if (
+            prepared.available.some(tool => tool.name === 'exec_command') &&
+            !this.tools.writeDenied &&
+            !this.tools.authorizationBlock &&
+            !draft.evidence.some(item => authorizationDenial(item.probe)) &&
+            ![...this.tools.outcomes.values()].some(
+              result => result.status === 'denied' && (result.name === 'exec_command' || result.name === 'write_stdin'),
+            )
+          ) {
+            const notice = this.verification.serverBootstrapNotice(draft);
+            if (notice) {
+              const tokens = continuationTokens(notice);
+              if (tokens < contextLimit && this.verification.queueServerBootstrap(tokens)) {
+                yield this.continueVerification(sample, next, notice, this.verification.verdict('in_progress'));
+                continue;
+              }
+            }
+          }
           const review = yield* this.reviewVerification(this.verification, draft);
           if (review) {
             this.verificationReviewSteps += review.stepsUsed;
@@ -627,26 +649,19 @@ export class TurnRun {
         }
         draft = this.verification.withDiagnostics(draft);
         const correction = this.verification.correction(draft);
-        const continuationTokens =
-          prepared.context.estimateTokens +
-          estimateTokens([this.sampleMessage(sample), {role: 'user', content: correction}]);
+        const tokens = continuationTokens(correction);
         const reason = this.verification.decide(
           draft,
-          !this.stop && !this.budgetStop(round) && continuationTokens < this.window * SAFETY_LIMITS.contextReserve,
+          !this.stop && !this.budgetStop(round) && tokens < contextLimit,
           prepared.available.length > 0,
-          continuationTokens,
+          tokens,
         );
         const verdict = {
           ...this.verification.verdict(reason),
           ...(draft.diagnostic ? {diagnostic: draft.diagnostic} : {}),
         };
         if (reason === 'in_progress') {
-          this.provisional = {sample, next};
-          this.steps.push(this.sampleMessage(sample));
-          this.pushRuntimeNotice(correction);
-          const event = {type: 'verification.updated', verdict, continuing: true} as const;
-          this.record(event);
-          yield event;
+          yield this.continueVerification(sample, next, correction, verdict);
           continue;
         }
         yield* this.complete(sample, next, suffix, verdict);
@@ -655,6 +670,20 @@ export class TurnRun {
       yield* this.complete(sample, next, suffix);
       return;
     }
+  }
+
+  private continueVerification(
+    sample: SampleResult,
+    next: Extract<NextStep, {kind: 'complete'}>,
+    notice: string,
+    verdict: VerificationVerdict,
+  ) {
+    this.provisional = {sample, next};
+    this.steps.push(this.sampleMessage(sample));
+    this.pushRuntimeNotice(notice);
+    const event = {type: 'verification.updated', verdict, continuing: true} as const;
+    this.record(event);
+    return event;
   }
 
   /** Recover durable state, journal the user message, become the active turn, load project context. */
@@ -1825,7 +1854,7 @@ export class TurnRun {
     receipt.finishedAt = new Date().toISOString();
     const hostSuffix =
       verdict && shouldAppendVerificationStatus(verdict, this.verification?.hasTurnWrites(verdict.generation) ?? false)
-        ? `\n\n${verificationStatusLine(verdict)}`
+        ? `\n\n${verificationStatusLine(verdict, host.options.redactVerification)}`
         : undefined;
     const answer: Message = {
       role: 'assistant',

@@ -47,12 +47,14 @@ import {
   verificationModes,
 } from './presentation';
 
-type Choice = {kind: 'mode'; mode: VerificationMode} | {kind: 'requirement'; criterion: VerificationCriterion};
+type Choice =
+  | {kind: 'mode'; mode: VerificationMode}
+  | {kind: 'requirement'; criterion: VerificationCriterion}
+  | {kind: 'finding'; finding: VerificationQaFinding; index: number};
 type Row =
   | Choice
   | {kind: 'summary'; verdict: VerificationVerdict}
   | {kind: 'line' | 'detail' | 'item'; text: string}
-  | {kind: 'finding'; finding: VerificationQaFinding}
   | {kind: 'section'; text: string}
   | {kind: 'gap'};
 
@@ -70,8 +72,16 @@ const browserEngines: readonly VerificationBrowserEngine[] = [
   'brave',
   'arc',
 ];
-const choiceId = (choice: Choice) =>
-  choice.kind === 'mode' ? `mode:${choice.mode}` : `requirement:${choice.criterion.id}`;
+function choiceId(choice: Choice): string {
+  switch (choice.kind) {
+    case 'mode':
+      return `mode:${choice.mode}`;
+    case 'requirement':
+      return `requirement:${choice.criterion.id}`;
+    case 'finding':
+      return `finding:${choice.index}`;
+  }
+}
 const oneLine = (text: string) => safeText(text).replace(/\s+/g, ' ').trim();
 /** `Status: ✔ 2/2` from the shared report helpers reads `Status · ✔ 2/2` in the panel. */
 const detailLine = (line: string) => line.replace(/^([A-Za-z][A-Za-z ]*): /, '$1 · ');
@@ -123,14 +133,19 @@ export function VerificationDialog(props: VerificationDialogProps) {
   const requirements = createMemo(() =>
     (verdict()?.criteria ?? []).map(criterion => ({kind: 'requirement', criterion}) as const),
   );
-  const choices = createMemo((): Choice[] => [...modes, ...requirements()]);
+  const findings = createMemo(() =>
+    (verdict()?.exploratory?.findings ?? [])
+      .slice(0, LIST_ROWS)
+      .map((finding, index) => ({kind: 'finding', finding, index}) as const),
+  );
+  const choices = createMemo((): Choice[] => [...modes, ...findings(), ...requirements()]);
   const [focus, setFocus] = createSignal(`mode:${snapshot().mode}`);
   const selected = createMemo(
     () =>
       choices().find(choice => choiceId(choice) === focus()) ?? modes.find(choice => choice.mode === snapshot().mode)!,
   );
   const [expandedId, setExpandedId] = createSignal<string>();
-  const expanded = () => selected().kind === 'requirement' && expandedId() === choiceId(selected());
+  const expanded = () => selected().kind !== 'mode' && expandedId() === choiceId(selected());
   const [detailOffset, setDetailOffset] = createSignal(0);
   const select = (choice: Choice) => {
     setExpandedId(undefined);
@@ -139,12 +154,27 @@ export function VerificationDialog(props: VerificationDialogProps) {
   };
   const detailLines = createMemo(() => {
     const choice = selected();
-    if (!expanded() || choice.kind !== 'requirement') return [];
-    const {criterion} = choice;
-    const evidence = new Map(verdict()?.evidence.map(item => [item.id, item]));
-    const details = requirementDetails(criterion, evidence);
-    const icon = verdictLabels[criterion.status].icon;
-    if (2 + stringCells(`${icon} ${requirementLabel(criterion)}`) > width()) details.unshift(oneLine(criterion.text));
+    if (!expanded() || choice.kind === 'mode') return [];
+    let details: string[];
+    if (choice.kind === 'finding') {
+      const {finding} = choice;
+      const location = verificationQaFindingLocation(finding);
+      details = [
+        `Scenario · ${finding.scenario}`,
+        `Severity · ${finding.severity}`,
+        ...(location ? [`Location · ${location}`] : []),
+        ...(finding.file && finding.candidateModule && finding.candidateModule !== finding.file
+          ? [`Candidate module · ${finding.candidateModule}`]
+          : []),
+        `Symptom · ${finding.symptom}`,
+      ];
+    } else {
+      const {criterion} = choice;
+      const evidence = new Map(verdict()?.evidence.map(item => [item.id, item]));
+      details = requirementDetails(criterion, evidence);
+      const icon = verdictLabels[criterion.status].icon;
+      if (2 + stringCells(`${icon} ${requirementLabel(criterion)}`) > width()) details.unshift(oneLine(criterion.text));
+    }
     return details.flatMap(line => wrapText(oneLine(line), Math.max(1, width() - 4)));
   });
 
@@ -201,10 +231,15 @@ export function VerificationDialog(props: VerificationDialogProps) {
       exploratory && `Exploratory verification · ${exploratory.status} · ${exploratory.summary}`,
     ])
       if (text) rows.push({kind: 'line', text});
-    const findings = exploratory?.findings ?? [];
-    if (findings.length) {
+    const appendChoice = (choice: Choice) => {
+      rows.push(choice);
+      if (expanded() && expandedId() === choiceId(choice)) {
+        for (const text of detailLines()) rows.push({kind: 'detail', text});
+      }
+    };
+    if (findings().length) {
       rows.push({kind: 'section', text: 'QA Subagent'});
-      for (const finding of findings.slice(0, LIST_ROWS)) rows.push({kind: 'finding', finding});
+      for (const finding of findings()) appendChoice(finding);
     }
     for (const [title, items] of [
       ['Observed evidence', diagnostic?.symptoms ?? []],
@@ -215,12 +250,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
       for (const text of items.slice(0, LIST_ROWS)) rows.push({kind: 'item', text});
     }
     if (requirements().length) rows.push({kind: 'section', text: 'Requirements'});
-    for (const requirement of requirements()) {
-      rows.push(requirement);
-      if (expandedId() === choiceId(requirement) && expanded()) {
-        rows.push(...detailLines().map(text => ({kind: 'detail', text}) as const));
-      }
-    }
+    for (const requirement of requirements()) appendChoice(requirement);
     return rows;
   });
 
@@ -277,7 +307,8 @@ export function VerificationDialog(props: VerificationDialogProps) {
   const start = createMemo((previous: number) => {
     if (selected().kind === 'mode') return 0;
     const at = selectedRow();
-    const preview = Math.min(3, detailLines().length, height() - 1);
+    const detailRows = detailLines().length;
+    const preview = Math.min(selected().kind === 'finding' ? detailRows : Math.min(3, detailRows), height() - 1);
     return Math.max(0, at + preview - height() + 1, Math.min(previous, at, lastStart()));
   }, 0);
   const detailScrollLimit = () => Math.max(0, selectedRow() + detailLines().length - height() + 1 - start());
@@ -400,16 +431,19 @@ export function VerificationDialog(props: VerificationDialogProps) {
         return <Box height={1} flexShrink={0} />;
       case 'finding': {
         const {severity, scenario, symptom} = row.finding;
+        const title = `[${severity}] ${oneLine(scenario)}`;
         const detail = [oneLine(symptom), oneLine(verificationQaFindingLocation(row.finding))].filter(Boolean);
-        return (
-          <Box paddingLeft={2} minWidth={0}>
-            <Text wrap="truncate-end" color={muted()}>
+        return renderChoice(row, {
+          id: choiceId(row),
+          label: [title, ...detail].join(' · '),
+          content: () => (
+            <>
               <Text color={color(severity === 'blocking' ? 'warning' : 'foregroundMuted')}>{`[${severity}] `}</Text>
               <Text>{oneLine(scenario)}</Text>
-              {detail.length ? ` · ${detail.join(' · ')}` : ''}
-            </Text>
-          </Box>
-        );
+              <Text color={muted()}>{detail.length ? ` · ${detail.join(' · ')}` : ''}</Text>
+            </>
+          ),
+        });
       }
       case 'item':
         return (

@@ -202,6 +202,12 @@ const QA_INSTRUCTIONS = [
   'Return one JSON object with status (pass, fail, or unknown), summary, evidenceIds, scenariosPlanned, scenariosRun,',
   'and findings (up to 8). Each finding has scenario, symptom, severity (blocking or advisory), and',
   'a fresh host evidenceId or an observed workspace-relative file with optional line and candidateModule.',
+  'Classify functional or logic bugs, data loss, incorrect transaction or rollback behavior, crashes, unhandled errors,',
+  'HTTP 5xx, broken API contracts, console or page runtime errors, broken interactive flows, severe layout or',
+  'overflow defects, and authentication or security flaws as blocking when backed by a fresh host evidenceId',
+  'or a file and line observed through a workspace read.',
+  'Classify naming, style, minor polish, and optional optimizations as advisory when behavior and data integrity are intact.',
+  'If you find any blocking defect, set status to "fail" so the host can request an automatic correction.',
   'Report only defects backed by those observations. Use unknown for inconclusive cases.',
 ].join(' ');
 
@@ -381,6 +387,7 @@ function browserPacket(
     !input.surface?.surfaces.some(surface => surface === 'web' || surface === 'api')
   )
     return [];
+  const hasTarget = !!config?.baseUrl || urls.length > 0 || !!input.allowedBrowserOrigins?.length;
   return [
     'Browser QA targets (untrusted data): ' +
       JSON.stringify({
@@ -390,9 +397,11 @@ function browserPacket(
         ...(config?.headless === undefined ? {} : {headless: config.headless}),
         viewports: (config?.viewports ?? DEFAULT_QA_VIEWPORTS).map(view => `${view.width}x${view.height}`).join(', '),
       }),
-    'With the offered browser tools, navigate to the target URL and exercise the requested behavior. ' +
-      'Resize with browser_resize or resize_page across the listed viewports and take screenshots for visual inspection. ' +
-      'Check console and network errors, and report blocking defects with a fresh host evidenceId.',
+    hasTarget
+      ? 'With the offered browser tools, navigate to the target URL and exercise the requested behavior. ' +
+        'Resize with browser_resize or resize_page across the listed viewports and take screenshots for visual inspection. ' +
+        'Check console and network errors, and report blocking defects with a fresh host evidenceId.'
+      : 'No browser target was supplied. Inspect the changed code with the offered workspace tools and report live browser scenarios as unchecked.',
   ];
 }
 
@@ -808,7 +817,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         ].slice(0, MAX_EVIDENCE_IDS);
         const unsupported =
           (result.status === 'fail' && !findings.some(f => f.severity === 'blocking') && !verified.size) ||
-          (result.status === 'pass' && !evidenceIds.length && !findings.length);
+          (result.status === 'pass' && !evidenceIds.length && !findings.length && !readVerifiedFiles.size);
         return {
           usage,
           stepsUsed,

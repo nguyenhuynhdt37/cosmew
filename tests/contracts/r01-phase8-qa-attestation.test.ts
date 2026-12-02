@@ -1,19 +1,21 @@
 import {expect, test} from 'bun:test';
-import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {
   BackgroundTask,
+  ModelEvent,
   ToolDescriptor,
   VerificationProbe,
   VerificationQaBrowser,
   VerificationReviewRequest,
   VerificationReviewerPort,
   VerificationSettings,
+  VerificationQaFinding,
 } from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {WorkspaceRoot, detectProductSurface} from '@cosmew/workspace';
 import {
   createExploratoryVerifier,
   isAllowedQaBrowserNavigateUrl,
@@ -35,6 +37,355 @@ const snapshot = 'mcp__playwright__browser_snapshot';
 const browserTools = () =>
   [navigate, snapshot].map(name => ({name, description: name, inputSchema: {type: 'object'}, identity: 'playwright'}));
 const writeDashboard = (content: string) => ({id: content, name: 'write', input: {path: 'dashboard.ts', content}});
+const secret = 'fixture-qa-secret';
+const redactVerification = (text: string) => text.replaceAll(secret, '[REDACTED]');
+const hostStatus = (events: ModelEvent[]) =>
+  events
+    .flatMap(event => (event.type === 'textDelta' && event.source === 'host-verification' ? [event.text] : []))
+    .join('');
+
+test.each([
+  'server starts',
+  'server stays down',
+  'no writes',
+  'no shell tool',
+  'budget exhausted',
+  'no correction rounds',
+  'failed mechanical check',
+  'configured URL',
+  'declared URL',
+  'command denied',
+  'write denied',
+] as const)('interactive web QA server bootstrap: %s', async scenario => {
+  const root = scratch();
+  const reviews: VerificationReviewRequest[] = [];
+  let running = false;
+  const url = 'http://localhost:3000/';
+  const sessionId = crypto.randomUUID();
+  const bootstrap = scenario === 'server starts' || scenario === 'server stays down';
+  const shell = {id: 'launch-server', name: 'exec_command', input: {cmd: 'bun run dev', workdir: 'cosmew'}};
+  const done = {text: 'Updated the dashboard.'};
+  const h = makeHarness(root, {
+    tools: ['write', navigate, ...(scenario === 'no shell tool' ? [] : ['exec_command'])],
+    verificationSurface: workspace => () => detectProductSurface(workspace),
+    redactVerification,
+    verification: {
+      mode: 'adaptive',
+      maxCorrectionRounds: scenario === 'no correction rounds' ? 0 : 2,
+      ...(scenario === 'budget exhausted' ? {budget: {maxToolCalls: 0}} : {}),
+      ...(scenario === 'configured URL' ? {qaBrowser: {baseUrl: url}} : {}),
+    },
+    approve: async request =>
+      (scenario === 'command denied' && request.capability === 'process.execute') ||
+      (scenario === 'write denied' && request.target.endsWith('denied.ts'))
+        ? 'deny'
+        : 'once',
+    mcp: {
+      tools: browserTools,
+      async call() {
+        throw new Error('Browser calls belong to QA.');
+      },
+    },
+    correctionReplies: round => {
+      expect(round).toBe(1);
+      if (scenario === 'declared URL') {
+        expect(reviews[0]?.allowedBrowserOrigins).toEqual(['http://localhost:3000']);
+        return [{text: 'The browser check could not be completed.'}];
+      }
+      expect(reviews).toHaveLength(0);
+      if (scenario === 'failed mechanical check')
+        return [{id: 'recheck', name: 'exec_command', input: {cmd: 'bun test'}}, done];
+      expect(bootstrap).toBe(true);
+      return scenario === 'server starts' ? [shell, {text: 'The dev server is ready.'}] : [{text: 'No dev server.'}];
+    },
+    commandRuntime: workspace => ({
+      id: 'qa-bootstrap-fixture',
+      label: 'QA bootstrap fixture',
+      availability: () => ({ok: true}),
+      capabilities: () => ({
+        modes: ['danger-full-access'],
+        network: true,
+        tty: false,
+        unsandboxed: true,
+        shells: ['bash'],
+        tools: ['bun'],
+      }),
+      async run(request) {
+        if (request.command === 'bun run dev') {
+          running = true;
+          return {
+            kind: 'running',
+            exitCode: null,
+            signal: null,
+            output: `Listening on ${url}`,
+            sessionId,
+            omittedBytes: 0,
+            durationMs: 1,
+          };
+        }
+        return {kind: 'exited', exitCode: 1, signal: null, output: 'Failed tests.', omittedBytes: 0, durationMs: 1};
+      },
+      backgroundTasks: () =>
+        running
+          ? [
+              {
+                id: sessionId,
+                kind: 'shell',
+                description: 'serve',
+                status: 'running',
+                startedAt: new Date(0).toISOString(),
+                outputTail: `Listening on ${url}`,
+              },
+            ]
+          : [],
+      verificationTask: id => (running && id === sessionId ? {cwd: workspace, processId: 1, startedAt: 1} : undefined),
+    }),
+    reviewer: {
+      async review(request) {
+        reviews.push(request);
+        return {
+          usage,
+          exploratory: {
+            status: 'unknown',
+            scenariosPlanned: 0,
+            scenariosRun: 0,
+            summary: 'No browser observations.',
+            evidenceIds: [],
+          },
+        };
+      },
+    },
+  });
+  try {
+    mkdirSync(join(h.workspace, 'cosmew'));
+    writeFileSync(
+      join(h.workspace, 'cosmew/package.json'),
+      JSON.stringify({dependencies: {next: '*'}, scripts: {dev: 'next dev', start: `next start --token ${secret}`}}),
+    );
+    const write = writeDashboard('export const heading = "Welcome";');
+    const prompt =
+      scenario === 'declared URL'
+        ? 'Web page `http://localhost:3000/` shows `Welcome`.'
+        : scenario === 'failed mechanical check'
+          ? 'Run `bun test`.'
+          : 'Make the dashboard feel welcoming.';
+    const extra =
+      scenario === 'command denied' || scenario === 'failed mechanical check'
+        ? [{id: 'check', name: 'exec_command', input: {cmd: 'bun test'}}]
+        : scenario === 'write denied'
+          ? [{id: 'denied', name: 'write', input: {path: 'denied.ts', content: ''}}]
+          : [];
+    const result = await h.send(prompt, scenario === 'no writes' ? [done] : [write, ...extra, done]);
+    const updates = result.events.filter(event => event.type === 'verification.updated' && event.continuing);
+    expect(updates).toHaveLength(
+      Number(bootstrap || scenario === 'failed mechanical check' || scenario === 'declared URL'),
+    );
+    if (bootstrap) {
+      expect(JSON.stringify(result.requests[2]?.messages)).toContain(
+        'no loopback dev/preview server is currently running',
+      );
+      expect(JSON.stringify(result.requests[2]?.messages)).toContain('cosmew/package.json scripts.dev: next dev');
+      expect(JSON.stringify(result.requests[2]?.messages)).toContain('scripts.start: next start --token [REDACTED]');
+      expect(h.verification()?.correctionRounds).toBe(1);
+      if (scenario === 'server starts')
+        expect(result.tools.at(-1)).toMatchObject({name: 'exec_command', status: 'ok', sessionId});
+    } else {
+      expect(JSON.stringify(result.requests)).not.toContain('no loopback dev/preview server is currently running');
+    }
+    expect(JSON.stringify(result.requests)).not.toContain(secret);
+    if (scenario === 'no writes') expect(result.requests).toHaveLength(1);
+    if (scenario === 'command denied' || scenario === 'write denied')
+      expect(result.tools.some(tool => tool.status === 'denied')).toBe(true);
+    if (scenario === 'failed mechanical check') {
+      expect(updates[0]).toMatchObject({verdict: {status: 'fail', criteria: [{status: 'fail'}]}});
+    }
+    if (scenario === 'no writes' || scenario === 'failed mechanical check') expect(reviews).toHaveLength(0);
+    else {
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]?.liveServerUrls).toEqual(scenario === 'server starts' ? [url] : undefined);
+    }
+  } finally {
+    h.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('a web UI edit adds the server reminder when no surface profile is available', async () => {
+  const root = scratch();
+  const h = makeHarness(root, {
+    tools: ['write'],
+    verification: {mode: 'adaptive', qaSubagent: 'interactive'},
+    reviewer: {
+      async review() {
+        return {usage};
+      },
+    },
+  });
+  try {
+    const result = await h.send('Edit Page.tsx', [
+      {id: 'write-ui', name: 'write', input: {path: 'Page.tsx', content: 'export const Page = () => <main />;'}},
+      {text: 'Updated the page.'},
+    ]);
+    const reminder = 'Keep a loopback dev/preview server running as a background task';
+    expect(JSON.stringify(result.requests[0]?.messages)).not.toContain(reminder);
+    expect(JSON.stringify(result.requests[1]?.messages)).toContain(reminder);
+  } finally {
+    h.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('an attested static rollback defect reopens the turn and the corrected code passes QA', async () => {
+  const root = scratch();
+  const path = 'src/checkout.ts';
+  const write = (id: string, action: string) => ({
+    id,
+    name: 'write',
+    input: {path, content: `export async function recover(tx: Transaction) {\n  await tx.${action}();\n}\n`},
+  });
+  let reviews = 0;
+  const reviewer = createExploratoryVerifier({
+    async *stream(request) {
+      const read = request.messages.find(message => message.role === 'tool');
+      if (!read) {
+        reviews++;
+        expect(request.instructions).toContain('incorrect transaction or rollback behavior');
+        expect(request.instructions).toContain('set status to "fail"');
+        yield {type: 'toolCallComplete', call: {id: 'inspect-checkout', name: 'read', input: {path}}};
+      } else {
+        const broken = read.content.includes('await tx.commit()');
+        if (!broken) expect(read.content).toContain('await tx.rollback()');
+        yield {
+          type: 'textDelta',
+          text: JSON.stringify({
+            status: broken ? 'fail' : 'pass',
+            summary: broken ? 'The error path commits the transaction.' : 'The error path rolls back the transaction.',
+            evidenceIds: [],
+            scenariosPlanned: 1,
+            scenariosRun: 1,
+            findings: broken
+              ? [
+                  {
+                    scenario: 'Write fails',
+                    severity: 'blocking',
+                    file: path,
+                    line: 2,
+                    symptom: 'Partial checkout changes are committed.',
+                  },
+                ]
+              : [],
+          }),
+        };
+      }
+      yield {type: 'completed', finishReason: read ? 'stop' : 'tool_calls', usage};
+    },
+    tools: {
+      descriptors: () => dispatcher.descriptors().filter(tool => tool.name === 'read'),
+      async invoke(call, signal) {
+        const result = await dispatcher.invoke(call, signal, undefined, undefined, {
+          propose: async () => false,
+          qaReadPaths: true,
+        });
+        return {status: result.status, content: result.content, verifiedFiles: result.verification?.readPaths};
+      },
+    },
+  });
+  const h = makeHarness(root, {
+    tools: ['write'],
+    verification: {mode: 'strict', qaSubagent: 'interactive', maxCorrectionRounds: 1},
+    correctionReplies: [write('repair', 'rollback'), {text: 'Fixed the rollback.'}],
+    reviewer,
+  });
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(h.workspace),
+    grants: new SessionGrants(),
+    approve: async () => 'once',
+    redact: text => text,
+  });
+  try {
+    mkdirSync(join(h.workspace, 'src'));
+    const result = await h.send('Edit src/checkout.ts', [write('initial', 'commit'), {text: 'Updated checkout.'}]);
+    expect(reviews).toBe(2);
+    expect(result.events.find(event => event.type === 'verification.updated' && event.continuing)).toMatchObject({
+      verdict: {status: 'fail', exploratory: {findings: [{severity: 'blocking', file: path, line: 2}]}},
+    });
+    expect(JSON.stringify(result.requests[2]?.messages)).toContain('Partial checkout changes are committed.');
+    expect(h.verification()).toMatchObject({
+      status: 'pass',
+      correctionRounds: 1,
+      exploratory: {status: 'pass', scenariosRun: 1, findings: []},
+    });
+    expect(hostStatus(result.events).trim()).not.toContain('\n');
+  } finally {
+    h.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test.each(['blocking', 'advisory', 'incomplete', 'pass'] as const)(
+  'transcript renders structured host QA status for %s',
+  async outcome => {
+    const root = scratch();
+    const path = 'dashboard.ts';
+    const findings: VerificationQaFinding[] = Array.from({length: 6}, (_, index) => ({
+      severity: index === 0 && outcome === 'blocking' ? 'blocking' : 'advisory',
+      scenario: index === 0 ? 'Order\ncheckout' : `Scenario ${index}`,
+      symptom: index === 0 ? `Pending\u202e order\u2028 leaked. ${secret}` : 'Polish the button.',
+      file: path,
+      line: 1,
+      ...(index === 0 ? {evidenceId: probe.digest} : {}),
+    }));
+    const h = makeHarness(root, {
+      tools: ['write'],
+      redactVerification,
+      verification: {mode: 'strict', qaSubagent: 'interactive', maxCorrectionRounds: 0},
+      reviewer: {
+        async review() {
+          return {
+            usage,
+            verifiedReadFiles: [path],
+            exploratory: {
+              status: outcome === 'blocking' ? 'fail' : outcome === 'incomplete' ? 'unknown' : 'pass',
+              scenariosPlanned: 1,
+              scenariosRun: outcome === 'incomplete' ? 0 : 1,
+              summary: outcome === 'incomplete' ? 'No server was available.' : 'QA checked the change.',
+              evidenceIds: [probe.digest],
+              findings: outcome === 'blocking' || outcome === 'advisory' ? findings : [],
+            },
+          };
+        },
+      },
+    });
+    try {
+      const result = await h.send('Edit dashboard.ts', [
+        writeDashboard('export const heading = "Welcome";'),
+        {text: 'Done.'},
+      ]);
+      const lines = hostStatus(result.events).trim().split('\n');
+      if (outcome === 'blocking' || outcome === 'advisory') {
+        expect(lines).toHaveLength(7);
+        expect(lines[0]).toStartWith(outcome === 'blocking' ? 'QA Subagent blocked — ' : '✔ Verified: ');
+        expect(lines[1]).toBe(
+          outcome === 'blocking' ? 'QA findings (1 blocking, 5 advisory):' : 'QA findings (0 blocking, 6 advisory):',
+        );
+        expect(lines[2]).toBe(
+          `- [${outcome}] Order checkout (dashboard.ts:1 | evidence ${probe.digest}): Pending order leaked. [REDACTED]`,
+        );
+        expect(lines[6]).toBe('- [advisory] Scenario 4 (dashboard.ts:1): Polish the button.');
+      } else if (outcome === 'incomplete') {
+        expect(lines).toEqual([
+          '✔ Verified: 1/1 criteria',
+          'QA Subagent (not run / incomplete): No server was available.',
+        ]);
+      } else {
+        expect(lines).toEqual(['✔ Verified: 1/1 criteria Exploratory verification — QA checked the change.']);
+      }
+    } finally {
+      h.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
 
 test.each(['adaptive', 'strict'] as const)(
   '%s automatically isolates browser QA, corrects blocking findings, and attests prose from fresh observations',
