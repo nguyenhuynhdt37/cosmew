@@ -10,6 +10,8 @@ type AttachmentVisual = NonNullable<Extract<VerificationProbe, {kind: 'browser'}
 export const MAX_SCREENSHOT_BYTES = 16 * 1024 * 1024;
 export const MAX_SCREENSHOT_DIMENSION = 4096;
 export const MAX_SCREENSHOT_PIXELS = 16_777_216;
+// Base64 needs 4 characters per 3 bytes. The slack covers padding. Line breaks are not counted.
+export const MAX_SCREENSHOT_BASE64 = Math.ceil((MAX_SCREENSHOT_BYTES * 4) / 3) + 64;
 const FULL_SCAN_PIXELS = 250_000;
 const BLANK_SHARE = 0.992;
 const BLANK_ENTROPY = 0.15;
@@ -433,6 +435,27 @@ function loadForDiff(bytes: Uint8Array, label: string): DecodedImage | DecodeFai
 const option = (value: number | undefined, max: number, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : fallback;
 
+/** Structural trailer/size checks so truncated non-PNG captures never form byte-identical baselines. */
+function isCompleteNonPng(bytes: Uint8Array, format: ImageFormat): boolean {
+  if (format === 'jpeg')
+    return bytes.length >= 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+  if (format === 'gif') return bytes.length >= 14 && bytes[bytes.length - 1] === 0x3b;
+  if (format === 'webp') {
+    if (bytes.length < 20) return false;
+    const riffSize = u32le(bytes, 4);
+    const chunkSize = u32le(bytes, 16);
+    return (
+      riffSize >= 12 &&
+      riffSize <= MAX_SCREENSHOT_BYTES &&
+      bytes.length >= 8 + riffSize &&
+      chunkSize > 0 &&
+      12 + chunkSize <= riffSize &&
+      20 + chunkSize <= bytes.length
+    );
+  }
+  return false;
+}
+
 /** Pixel diff of two PNG screenshots, tolerant of antialiasing jitter up to `channelThreshold` per channel. */
 export function diffScreenshots(
   before: Uint8Array,
@@ -450,7 +473,8 @@ export function diffScreenshots(
     sniffed.format !== 'png' &&
     sniffed.width &&
     sniffed.height &&
-    after.byteLength <= MAX_SCREENSHOT_BYTES
+    after.byteLength <= MAX_SCREENSHOT_BYTES &&
+    isCompleteNonPng(after, sniffed.format)
   ) {
     const size = {width: sniffed.width, height: sniffed.height};
     return {
@@ -559,6 +583,14 @@ const viewportSchema = z.union([
 ]);
 const DIAGNOSTIC_LINE =
   /^\s*(?:[-*•]\s+)?(?:layout issue\s*)?\[?(horizontal_overflow|overlap|clipped_text|broken_image|empty_container)\]?(?:\s*\(([^()\n]{1,64})\))?\s*[:=\-–—]\s+(\S.*)$/gim;
+// Tools also print clean results in the diagnostic shape ("overlap: 0", "horizontal_overflow: none").
+const NEGATIVE_LAYOUT_DETAIL =
+  /^(?:0+(?:\.0+)?(?:px|%)?|zero|none|nothing|no|false|n\/a|ok)(?:\s+(?:horizontal|overflows?|overlaps?|overlapping|clipped|clipping|text|broken|images?|empty|containers?|issues?|problems?|elements?|items?|found|detected|present|px))*\s*[.!]?$/i;
+
+/** True when a diagnostic value states that no layout issue of its kind was found. */
+export function negativeLayoutDetail(detail: string): boolean {
+  return NEGATIVE_LAYOUT_DETAIL.test(detail.trim());
+}
 
 type Record_ = Record<string, unknown>;
 const isRecord = (value: unknown): value is Record_ =>
@@ -643,7 +675,7 @@ class LayoutIssueCollector {
   }
 
   add(kind: LayoutIssueKind, detail: string | undefined, viewport?: string) {
-    if (this.full || !detail) return;
+    if (this.full || !detail || negativeLayoutDetail(detail)) return;
     const safeDetail = this.safe(detail, MAX_LAYOUT_DETAIL);
     const safeViewport = viewport ? this.safe(viewport, 80) : '';
     const key = `${kind}\0${safeDetail}\0${safeViewport}`;
@@ -697,18 +729,26 @@ class LayoutIssueCollector {
 
   private text(raw: string, depth: number, viewport?: string) {
     const text = raw.slice(0, MAX_LAYOUT_TEXT);
-    const fenced = [...text.matchAll(/```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi)].map(match => match[1]!);
-    const start = text.search(/[{[]/);
-    const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
-    const candidates = fenced.length
-      ? fenced
-      : [text.trim(), start >= 0 && end > start ? text.slice(start, end + 1) : ''];
-    for (const candidate of candidates) {
+    // Every JSON (or untagged) fence is a candidate. Other fences (HTML, YAML) are removed, so a
+    // bare JSON document beside them is still read.
+    const fenced: string[] = [];
+    const bare = text
+      .replace(/```([\w+-]*)[^\S\r\n]*\r?\n([\s\S]*?)```/g, (_block, language: string, body: string) => {
+        if (!language || /^json$/i.test(language)) fenced.push(body);
+        return '\n';
+      })
+      .trim();
+    const start = bare.search(/[{[]/);
+    const end = Math.max(bare.lastIndexOf('}'), bare.lastIndexOf(']'));
+    const visit = (candidate: string) => {
       const parsed = parseJson(candidate);
-      if (parsed === undefined || (typeof parsed === 'string' && depth >= MAX_LAYOUT_DEPTH)) continue;
+      if (parsed === undefined || (typeof parsed === 'string' && depth >= MAX_LAYOUT_DEPTH)) return false;
       this.collect(parsed, depth + 1, viewport);
-      if (!fenced.length) break;
-    }
+      return true;
+    };
+    for (const candidate of fenced) visit(candidate);
+    // The whole remainder first, then its outermost bracketed span. One parse is enough.
+    if (!visit(bare) && start >= 0 && end > start) visit(bare.slice(start, end + 1));
     for (const match of text.matchAll(DIAGNOSTIC_LINE)) {
       if (this.full) return;
       this.add(match[1] as LayoutIssueKind, match[3], match[2] ?? viewport);
@@ -741,7 +781,13 @@ export function inspectScreenshotAttachment(
 ): {visual: AttachmentVisual | undefined; image?: Uint8Array} {
   const attachment = output.attachments?.find(item => item.mime.startsWith('image/'));
   if (!attachment) return {visual: undefined};
-  const bytes = new Uint8Array(Buffer.from(attachment.data, 'base64'));
+  if (!base64Within(attachment.data, MAX_SCREENSHOT_BASE64)) {
+    // Never decode an oversized payload. Its header still identifies the declared format.
+    const {format, width, height} = sniffImage(Buffer.from(attachment.data.slice(0, 64), 'base64'));
+    return {visual: {...(width && height ? {width, height} : {}), format, decoded: false}};
+  }
+  // Buffer is a Uint8Array. Decoding once avoids a second full-size copy.
+  const bytes = Buffer.from(attachment.data, 'base64');
   const inspected = inspectScreenshot(bytes);
   const diff = previous ? diffScreenshots(previous, bytes) : undefined;
   const visual: AttachmentVisual = {
@@ -758,5 +804,26 @@ export function inspectScreenshotAttachment(
       : {}),
     imageDigest: inspected.digest,
   };
-  return {visual, image: inspected.decoded ? bytes : undefined};
+  // Decoded PNGs support pixel diffs. Well-formed JPEG, WebP and GIF captures support the
+  // byte-identical comparison in diffScreenshots.
+  const comparable =
+    !inspected.error &&
+    (inspected.decoded ||
+      (['jpeg', 'webp', 'gif'].includes(inspected.format) &&
+        !!inspected.width &&
+        !!inspected.height &&
+        isCompleteNonPng(bytes, inspected.format)));
+  return {visual, ...(comparable ? {image: bytes} : {})};
+}
+
+function base64Within(data: string, limit: number): boolean {
+  if (data.length <= limit) return true;
+  // MIME-wrapped base64 adds about 3% whitespace. A payload twice the limit is not scanned.
+  if (data.length > limit * 2) return false;
+  let significant = 0;
+  for (let i = 0; i < data.length; i++) {
+    const code = data.charCodeAt(i);
+    if (code !== 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && ++significant > limit) return false;
+  }
+  return true;
 }

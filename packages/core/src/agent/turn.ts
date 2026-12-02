@@ -249,7 +249,8 @@ export class TurnRun {
   private readonly verification?: VerificationTurn;
   private provisional?: {sample: SampleResult; next: Extract<NextStep, {kind: 'complete'}>};
   private verificationSamples = 0;
-  private verificationReviews = 0;
+  private verificationReviewSteps = 0;
+  private verificationReviewCalls = 0;
   private pendingVerification?: VerificationEvent;
   private verificationFinished = false;
   private lessonCorrection?: string;
@@ -373,10 +374,11 @@ export class TurnRun {
   private async *loop(): AsyncGenerator<ModelEvent> {
     await this.begin();
     if (this.verification) {
-      this.record({type: 'verification.started', verdict: this.verification.verdict('in_progress')});
-      if (this.promptHookBlocked === undefined) await this.verification.sampleWorkspace();
+      if (this.promptHookBlocked === undefined) await this.verification.refresh(this.signal);
       this.signal.throwIfAborted();
-      yield {type: 'verification.started', verdict: this.verification.verdict('in_progress')};
+      const started = {type: 'verification.started', verdict: this.verification.verdict('in_progress')} as const;
+      this.record(started);
+      yield started;
     }
     if (this.promptHookBlocked !== undefined) {
       yield* this.flushNotices();
@@ -562,7 +564,7 @@ export class TurnRun {
         this.updateVerificationUsage();
         let draft = this.verification.verdict('in_progress');
         if (!this.stop && !this.budgetStop(round)) {
-          const usage = await this.verification.review(
+          const review = await this.verification.review(
             draft,
             this.host.selection,
             this.signal,
@@ -570,9 +572,10 @@ export class TurnRun {
             this.maxOutputTokens,
             this.request.maxEstimatedCostUSD,
           );
-          if (usage) {
-            this.verificationReviews++;
-            this.addChildUsage(attributeUsage(usage, {sessionId: this.host.id}));
+          if (review) {
+            this.verificationReviewSteps += review.stepsUsed;
+            this.verificationReviewCalls += review.toolCallsUsed;
+            this.addChildUsage(attributeUsage(review.usage, {sessionId: this.host.id}));
             this.updateVerificationUsage();
             yield {type: 'usage', usage: this.receipt.usage!};
             this.signal.throwIfAborted();
@@ -1629,8 +1632,8 @@ export class TurnRun {
 
   private updateVerificationUsage(): void {
     this.verification?.updateUsage(
-      this.verificationSamples + this.verificationReviews,
-      this.tools.executed,
+      this.verificationSamples + this.verificationReviewSteps,
+      this.tools.executed + this.verificationReviewCalls,
       this.startedAt,
       this.receipt.usage,
     );
@@ -1897,8 +1900,9 @@ export class TurnRun {
   /** A user budget that is used up, checked before each model round. */
   private budgetStop(round: number): TurnStopReason | undefined {
     const {budget} = this;
-    if (budget.maxSteps !== undefined && round + this.verificationReviews >= budget.maxSteps) return 'budget_steps';
-    if (budget.maxToolCalls !== undefined && this.tools.executed >= budget.maxToolCalls) return 'budget_tool_calls';
+    if (budget.maxSteps !== undefined && round + this.verificationReviewSteps >= budget.maxSteps) return 'budget_steps';
+    if (budget.maxToolCalls !== undefined && this.tools.executed + this.verificationReviewCalls >= budget.maxToolCalls)
+      return 'budget_tool_calls';
     return this.workExhausted();
   }
 

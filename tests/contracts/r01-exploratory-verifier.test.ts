@@ -1,5 +1,12 @@
 import {describe, expect, test} from 'bun:test';
-import type {ModelEvent, ModelRequest, ToolCall, ToolDescriptor, Usage} from '@cosmew/contracts';
+import {
+  verificationExploratorySchema,
+  type ModelEvent,
+  type ModelRequest,
+  type ToolCall,
+  type ToolDescriptor,
+  type Usage,
+} from '@cosmew/contracts';
 import {
   createExploratoryVerifier,
   isExplorerToolAllowed,
@@ -57,6 +64,9 @@ const HOST_TOOLS: ToolDescriptor[] = [
   descriptor('verify_http', 'network.fetch'),
   descriptor('verify_terminal', 'process.execute'),
   descriptor('mcp__browser__browser_navigate', 'mcp.call'),
+  descriptor('mcp__browser__browser_snapshot', 'mcp.call'),
+  descriptor('mcp__browser__browser_click', 'mcp.call'),
+  descriptor('mcp__browser__browser_file_upload', 'mcp.call'),
   descriptor('mcp__browser__browser_evaluate', 'mcp.call'),
   descriptor('mcp__db__insert_rows', 'mcp.call'),
 ];
@@ -78,8 +88,8 @@ function fakeHost(handler: (call: ToolCall) => HostResult | Promise<HostResult>,
 }
 
 const budget = (maxTokens = 60_000, extra: {maxCostUSD?: number; maxDurationMs?: number} = {}) => ({
-  maxSteps: 1 as const,
-  maxToolCalls: 0 as const,
+  maxSteps: 8,
+  maxToolCalls: 12,
   maxTokens,
   maxDurationMs: extra.maxDurationMs ?? 30_000,
   ...(extra.maxCostUSD === undefined ? {} : {maxCostUSD: extra.maxCostUSD}),
@@ -110,22 +120,13 @@ const total = (usage: Usage) => (usage.inputTokens ?? 0) + (usage.outputTokens ?
 
 describe('read-only explorer tool policy', () => {
   test('the allowlist admits only read-only inspection and recognised host probes', () => {
-    expect([...READ_ONLY_EXPLORER_TOOL_ALLOWLIST]).toEqual([
-      'read',
-      'grep',
-      'glob',
-      'list_directory',
-      'verify_http',
-      'verify_terminal',
-    ]);
+    expect([...READ_ONLY_EXPLORER_TOOL_ALLOWLIST]).toEqual(['read', 'grep', 'glob', 'list_directory', 'verify_http']);
     for (const name of [
       'read',
       'grep',
       'glob',
       'list_directory',
       'verify_http',
-      'verify_terminal',
-      'mcp__browser__browser_navigate',
       'mcp__browser__browser_snapshot',
       'mcp__chrome__take_screenshot',
       'mcp__desktop__desktop_accessibility_tree',
@@ -145,6 +146,11 @@ describe('read-only explorer tool policy', () => {
       'memory_write',
       'agent',
       'web_fetch',
+      'verify_terminal',
+      'mcp__browser__browser_navigate',
+      'mcp__browser__browser_click',
+      'mcp__browser__browser_file_upload',
+      'mcp__desktop__desktop_click',
       'mcp__browser__browser_evaluate',
       'mcp__browser__browser_run_code_unsafe',
       'mcp__chrome__evaluate_script',
@@ -171,6 +177,9 @@ describe('read-only explorer tool policy', () => {
       call('c7', 'verify_http', {url: 'http://127.0.0.1:3000/api/orders/1', method: 'delete'}),
       call('c8', 'verify_http', {url: 'http://127.0.0.1:3000/api/orders', body: '{}'}),
       call('c9', 'verify_http', {url: 'http://127.0.0.1:3000/api/orders', method: ['GET']}),
+      call('c10', 'verify_terminal'),
+      call('c11', 'mcp__browser__browser_click'),
+      call('c12', 'mcp__browser__browser_file_upload'),
     ];
     const {stream, requests} = fakeStream([
       {calls: attempts},
@@ -188,7 +197,7 @@ describe('read-only explorer tool policy', () => {
     expect(result.exploratory?.scenariosRun).toBe(0);
     // Only filtered read-only/probe schemas were ever offered to the explorer model.
     expect(requests[0]!.tools.map(t => t.name).sort()).toEqual(
-      ['glob', 'grep', 'mcp__browser__browser_navigate', 'read', 'verify_http', 'verify_terminal'].sort(),
+      ['glob', 'grep', 'mcp__browser__browser_snapshot', 'read', 'verify_http'].sort(),
     );
     const refusals = toolMessages(requests[1]);
     expect(refusals).toHaveLength(attempts.length);
@@ -276,7 +285,7 @@ describe('active bug discovery', () => {
     const {host, invoked} = fakeHost(c =>
       c.name === 'read'
         ? {status: 'ok', content: 'export const limit = (n: number) => orders.slice(0, n);'}
-        : {status: 'error', content: stack, evidenceId: 'ev-live-500'},
+        : {status: 'ok', content: stack, evidenceId: 'ev-live-500'},
     );
     return {stream, requests, host, invoked};
   }
@@ -403,18 +412,62 @@ describe('anti-fabrication', () => {
       'ev-live-200',
     );
     expect(result.finding?.status).toBe('fail');
-    expect(result.finding?.evidenceIds).toEqual(['ev-live-200', 'ev-test-1']);
+    expect(result.finding?.evidenceIds).toEqual(['ev-live-200']);
     expect(result.finding?.summary).toContain('Observed [ev-live-200] limit=1: returned 3 orders');
     expect(result.finding?.summary).not.toContain('stack overflow');
     // src/db.ts was neither changed nor read, so the root-cause guess is not carried.
     expect(result.finding?.summary).not.toContain('src/db.ts');
   });
 
-  test('known host evidence from the packet may back a verdict', async () => {
+  test('packet evidence cannot back a verdict without a fresh observation', async () => {
     const {stream} = fakeStream([verdict({status: 'pass', summary: 'Tests pass.', evidenceIds: ['ev-test-1']})]);
     const {host} = fakeHost(() => ({status: 'ok', content: ''}));
     const result = await createExploratoryVerifier({stream, tools: host}).review(input(), new AbortController().signal);
-    expect(result.finding).toEqual({status: 'pass', summary: 'Tests pass.', evidenceIds: ['ev-test-1']});
+    expect(result.finding).toBeUndefined();
+  });
+
+  test('finding citations contribute fresh evidence and summaries fit the journal schema', async () => {
+    const result = await claim(
+      {
+        status: 'fail',
+        summary: 'x'.repeat(475) + SECRET + 'x'.repeat(120),
+        evidenceIds: [],
+        findings: [{scenario: 'fresh scenario', symptom: 'failed', evidenceId: 'ev-live-200'}],
+      },
+      'ev-live-200',
+    );
+    expect(result.exploratory?.summary).toHaveLength(480);
+    expect(result.exploratory?.summary).not.toContain(SECRET.slice(0, 4));
+    expect(verificationExploratorySchema.safeParse(result.exploratory).success).toBe(true);
+    expect(result.finding?.evidenceIds).toEqual(['ev-live-200']);
+  });
+
+  test('denied results produce no observations and call replay scrubs sensitive arguments', async () => {
+    const args = {
+      url: 'http://localhost:3000/',
+      test_auth: {value: 'raw-fixture-auth'},
+      headers: {Authorization: 'raw-fixture-authorization', cookie: 'raw-fixture-cookie'},
+      nested: {value: SECRET},
+    };
+    const {stream, requests} = fakeStream([
+      {calls: [call('h1', 'verify_http', args)]},
+      verdict({status: 'pass', summary: 'Claims a denied probe passed.', evidenceIds: ['denied-id'], scenariosRun: 1}),
+    ]);
+    const {host, invoked} = fakeHost(() => ({
+      status: 'denied',
+      content: 'Policy denied the call.',
+      evidenceId: 'denied-id',
+    }));
+    const result = await createExploratoryVerifier({stream, tools: host, redact}).review(
+      input(),
+      new AbortController().signal,
+    );
+    expect(invoked[0]?.input).toEqual(args);
+    const replay = JSON.stringify(requests[1]);
+    for (const secret of [SECRET, 'raw-fixture-auth', 'raw-fixture-authorization', 'raw-fixture-cookie'])
+      expect(replay).not.toContain(secret);
+    expect(result.finding).toBeUndefined();
+    expect(result).toMatchObject({toolCallsUsed: 1, exploratory: {scenariosRun: 0, evidenceIds: []}});
   });
 
   test('free text and malformed verdicts have no standing', async () => {
@@ -453,12 +506,13 @@ describe('budget and cancellation', () => {
     expect(requests[2]!.tools).toEqual([]);
     expect(requests[2]!.messages.at(-1)?.content).toContain('Do not call tools');
     expect(result.finding?.status).toBe('unknown');
+    expect(result).toMatchObject({stepsUsed: 3, toolCallsUsed: 2});
   });
 
-  test('maxSteps is hard capped at 8 and the default is 5', async () => {
+  test('maxSteps is hard capped at 8 and honors the turn limit', async () => {
     for (const [maxSteps, expected] of [
       [50, 8],
-      [undefined, 5],
+      [undefined, 8],
       [0, 1],
     ] as const) {
       const {stream, requests} = fakeStream(alwaysRead);
@@ -469,6 +523,29 @@ describe('budget and cancellation', () => {
       );
       expect(requests).toHaveLength(expected);
     }
+  });
+
+  test('a zero tool budget withdraws descriptors and rejects unsolicited calls', async () => {
+    const {stream, requests} = fakeStream([{calls: [call('r1', 'read')]}]);
+    const {host, invoked} = fakeHost(() => ({status: 'ok', content: 'unexpected'}));
+    const result = await createExploratoryVerifier({stream, tools: host}).review(
+      input({budget: {...budget(), maxToolCalls: 0}}),
+      new AbortController().signal,
+    );
+    expect(requests.map(request => request.tools)).toEqual([[]]);
+    expect(invoked).toHaveLength(0);
+    expect(result).toMatchObject({stepsUsed: 1, toolCallsUsed: 0});
+  });
+
+  test('dispatch checks current usage even when the provider exceeds its estimated budget', async () => {
+    const {stream} = fakeStream([{calls: [call('r1', 'read')], usage: {costUSD: 0.02}}]);
+    const {host, invoked} = fakeHost(() => ({status: 'ok', content: 'unexpected'}));
+    const result = await createExploratoryVerifier({stream, tools: host}).review(
+      input({budget: budget(60_000, {maxCostUSD: 0.01})}),
+      new AbortController().signal,
+    );
+    expect(invoked).toHaveLength(0);
+    expect(result.toolCallsUsed).toBe(0);
   });
 
   test('a model that keeps calling tools after the budget ends gets no verdict and no execution', async () => {

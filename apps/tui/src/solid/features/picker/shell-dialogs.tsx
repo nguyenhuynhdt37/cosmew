@@ -103,13 +103,20 @@ export function useFeatureDialogs(options: {
       case 'sandbox':
         return show(route, () => <SandboxDialog width={options.width()} />);
       case 'sessions':
-        return show(route, () => <SessionsDialog width={options.width()} onChanged={options.changed} />);
+        return show(route, () => (
+          <SessionsDialog width={options.width()} onChanged={options.changed} onNotice={options.notice} />
+        ));
       case 'background-tasks':
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
       case 'agents':
         return show(route, () => <AgentsDialog width={options.width()} />);
       case 'verification':
-        return show(route, () => <VerificationDialog width={options.width()} />);
+        return show(route, () => (
+          <VerificationDialog
+            width={options.width()}
+            onRecheck={criterionId => options.command(`/verify check ${criterionId}`)}
+          />
+        ));
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
       case 'skills':

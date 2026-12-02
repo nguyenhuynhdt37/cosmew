@@ -10,6 +10,19 @@ import {createMemo, Show} from 'solid-js';
 import {useClientState} from '../../contexts/client';
 import {Box, ListPicker, Panel, TextLine} from '../../ui';
 import {useDialogSize, type DialogProps} from '../picker';
+import type {PickerItem} from '../../../core/ui/list-picker-types';
+import {
+  verificationOptionsLine,
+  verificationProgressLine,
+  verificationStatusLine,
+} from '../../../core/features/verification/logic';
+
+/** Rows that belong to a criterion carry its id so Enter can re-check just that criterion. */
+type VerificationRow = PickerItem & {criterionId?: string};
+
+export interface VerificationDialogProps extends DialogProps {
+  onRecheck?: (criterionId: string) => void;
+}
 
 const statusLabels: Record<VerificationVerdict['status'], string> = {
   pass: 'Passed',
@@ -46,14 +59,16 @@ const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
   interrupted: 'Interrupted',
 };
 
-export function VerificationDialog(props: DialogProps) {
+export function VerificationDialog(props: VerificationDialogProps) {
   const state = useClientState();
   const size = useDialogSize(props);
   const snapshot = createMemo(() => {
     state.revision();
     return state.client.verification();
   });
-  const rows = createMemo(() => {
+  const options = createMemo(() => verificationOptionsLine(snapshot().options));
+  const progress = createMemo(() => verificationProgressLine(snapshot().rounds));
+  const rows = createMemo((): VerificationRow[] => {
     const verdict = snapshot().verdict;
     if (!verdict) return [];
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
@@ -133,7 +148,7 @@ export function VerificationDialog(props: DialogProps) {
       })) ?? []),
       ...verdict.criteria.flatMap(criterion => {
         const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
-        return [
+        const criterionRows: VerificationRow[] = [
           {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
           ...criterion.evidenceIds.flatMap(id => {
             const item = evidence.get(id);
@@ -182,6 +197,7 @@ export function VerificationDialog(props: DialogProps) {
             group,
           },
         ];
+        return criterionRows.map(row => ({...row, criterionId: criterion.id}));
       }),
     ];
   });
@@ -190,27 +206,44 @@ export function VerificationDialog(props: DialogProps) {
       <TextLine wrap="truncate-end">
         {`${snapshot().mode.toUpperCase()} · ${VERIFICATION_MODE_DESCRIPTIONS[snapshot().mode]}`}
       </TextLine>
+      <Show when={options()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
       <Show when={snapshot().verdict} fallback={<TextLine>No verdict for this session yet.</TextLine>}>
         {verdict => (
           <>
             <TextLine wrap="truncate-end">
               {`${verdict().status === 'pass' && verdict().criteria.some(c => c.authorizedTestEdits?.length) ? 'Passed' : stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
             </TextLine>
+            <TextLine wrap="truncate-end">{verificationStatusLine(snapshot())}</TextLine>
             <TextLine wrap="truncate-end">
               {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}
             </TextLine>
             <Show when={verdict().correctionRounds}>
-              {rounds => <TextLine wrap="truncate-end">{`Rounds: ${rounds()}`}</TextLine>}
+              {rounds => (
+                <TextLine wrap="truncate-end">
+                  {`Rounds: ${rounds()}${verdict().maxCorrectionRounds !== undefined ? `/${verdict().maxCorrectionRounds}` : ''}`}
+                </TextLine>
+              )}
             </Show>
+            <Show when={progress()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
             <Show when={rows().length}>
               <Box height={1} />
               <ListPicker
                 items={rows()}
                 filterable={false}
-                visibleRows={Math.max(1, size.visibleRows - 3 - (verdict().correctionRounds ? 1 : 0))}
+                visibleRows={Math.max(
+                  1,
+                  // Header, status, budget and hint lines plus each optional line above the list.
+                  size.visibleRows -
+                    4 -
+                    (verdict().correctionRounds ? 1 : 0) -
+                    (progress() ? 1 : 0) -
+                    (options() ? 1 : 0),
+                )}
                 keepDescriptions
                 hint={false}
-                onSelect={() => {}}
+                onSelect={item => {
+                  if (item.criterionId) props.onRecheck?.(item.criterionId);
+                }}
               />
             </Show>
           </>

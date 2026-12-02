@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–5. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, và 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–6. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, và 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy. Giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -361,3 +361,39 @@ chỉ đọc. Reviewer port nhận cờ này, profile bề mặt, tệp đã s�
 trong gói. Kết quả exploratory có trạng thái, số kịch bản và bằng chứng tham chiếu.
 Tiêu chí do host đánh giá quyết định verdict tổng hợp. Các trường mới là tùy chọn.
 IPC giữ phiên bản 4, schema SQLite giữ nguyên và Off vẫn dùng JSONL 1.85.
+
+## R01 giai đoạn 6A, độ mới khi mở lại phiên và kiểm tra cơ học (contract 1.96)
+
+Ngày 2026-12-02. Chế độ kiểm chứng đặt cho phiên được lưu trong phần thiết lập
+người dùng và giữ tối đa 200 phiên theo lần cập nhật gần nhất. Khi mở lại, SDK
+ưu tiên giá trị trong bộ nhớ, giá trị đã lưu của phiên, rồi chế độ mặc định.
+Phiên fork mang theo chế độ của phiên nguồn. Giới hạn vòng sửa, exploratory và
+independent review có thể điều chỉnh cho phiên. Các tùy chọn này áp dụng cho lượt
+tiếp theo trong client hiện tại.
+
+Phiên mở đồng bộ với verdict cũ. Host kiểm tra workspace fingerprint chỉ đọc với
+hạn 1.500 ms và hủy kết quả khi phiên hoặc verdict đã đổi. Bằng chứng runtime
+cũ cần quan sát mới. Verdict từng đạt nhưng chưa đối chiếu xong, đã đổi, hoặc
+không xác nhận được thì hiện cần kiểm tra lại. Nhật ký và stream ghi cùng
+`verification.started` sau khi lấy baseline. Khi baseline lúc mở lại đã đổi,
+bằng chứng trước đó mất hiệu lực. Tiêu chí có oracle của lệnh được pin và khớp
+SHA-256 vẫn có thể đạt bằng bằng chứng chạy mới. Oracle bị sửa hoặc workspace
+bị cắt cụt vẫn chặn kết luận đạt. Tiêu chí đã đạt được phục hồi vào phần phát
+hiện hồi quy.
+
+`/verify check` chạy lệnh cơ học đã lưu qua ToolDispatcher theo quyền, phê duyệt
+và sandbox hiện hành. SDK kiểm tra oracle trước và sau lệnh, rồi tổng hợp kết quả
+với trạng thái workspace hiện tại. Các tiêu chí cần model hoặc quan sát UI có
+thể tiếp tục qua `/verify rerun`. REPL hỗ trợ `/verify status`,
+`/verify rounds <0-3>`, `/verify exploratory on|off` và `/verify review on|off`.
+Headless resume bật kiểm chứng phát sự kiện `restored` hoặc in thông báo trên stderr.
+
+Explorer chỉ nhận thao tác đọc tệp, HTTP đọc mặc định, browser snapshot,
+telemetry và screenshot, cùng UI snapshot, screenshot và logs. Lượt và tool
+call dùng phần ngân sách còn lại. Kết quả tool bị từ chối hoặc lỗi không tạo
+bằng chứng mới. Các tham số nhạy cảm được che trước khi replay lên provider.
+Tóm tắt giới hạn 480 ký tự. Trích dẫn chẩn đoán được cắt trước khi mã hóa JSON.
+
+IPC giữ phiên bản 4, với các RPC mới dùng luồng kiểm tra method hiện có. Schema
+SQLite giữ nguyên. Chế độ Off giữ JSONL 1.85 và phiên không có verdict cũ không
+lấy fingerprint hoặc phát sự kiện kiểm chứng.

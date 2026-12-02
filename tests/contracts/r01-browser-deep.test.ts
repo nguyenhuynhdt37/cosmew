@@ -137,6 +137,8 @@ test('Chrome selected-page reports confirm SPA routes and bounded structured dia
       '```',
       'uid=1 heading "Account dashboard"',
       '```',
+      // Snapshot text is page content until the next report heading, even after its fence closes.
+      '## Result',
       '```json',
       '{"layoutIssues": [{"kind":"broken_image","detail":"fixture-secret","viewport":"1200x800"}]}',
       '```',
@@ -444,9 +446,9 @@ test('browser screenshot attachments run Tier 1 blank-screen and before/after pi
     approve: async () => 'once',
     sandbox: () => sandboxConfig({enabled: false}),
     mcp: {
-      tools: () => specs(['browser_navigate', 'browser_snapshot', 'browser_take_screenshot']),
+      tools: () => specs(['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_take_screenshot']),
       async call(name) {
-        if (name === tool('browser_navigate')) return page(dashboard);
+        if (name === tool('browser_navigate') || name === tool('browser_click')) return page(dashboard);
         if (name === tool('browser_snapshot'))
           return (
             page(dashboard) +
@@ -489,6 +491,13 @@ test('browser screenshot attachments run Tier 1 blank-screen and before/after pi
     undefined,
     dispatch,
   );
+  await dispatcher.invoke(
+    {id: 'click', name: tool('browser_click'), input: {}},
+    undefined,
+    undefined,
+    undefined,
+    dispatch,
+  );
   const third = await dispatcher.invoke(
     {id: 'shot-3', name: tool('browser_take_screenshot'), input: {}},
     undefined,
@@ -509,10 +518,10 @@ test('browser screenshot attachments run Tier 1 blank-screen and before/after pi
       visual: {format: 'png', decoded: true, blankScreen: true, blankKind: 'white', dominantColor: '#ffffff'},
     },
   });
-  expect(second.verification?.probe).toMatchObject({
-    kind: 'browser',
-    observation: {visual: {pixelDiffRatio: 0, unchangedAfterAction: true}},
-  });
+  // Two captures with no interaction between them do not attest an unchanged action result.
+  expect(second.verification?.probe).toMatchObject({kind: 'browser', observation: {visual: {pixelDiffRatio: 0}}});
+  const secondProbe = second.verification?.probe;
+  expect(secondProbe?.kind === 'browser' && secondProbe.observation.visual).not.toHaveProperty('unchangedAfterAction');
   expect(third.verification?.probe).toMatchObject({
     kind: 'browser',
     observation: {visual: {blankKind: 'black', pixelDiffRatio: 1, unchangedAfterAction: false}},

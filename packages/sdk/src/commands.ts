@@ -435,7 +435,7 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     handler: 'verify',
     aliases: [],
     title: 'Verification',
-    description: 'Show the host verdict or set verification for this session',
+    description: 'Show the host verdict, set verification for this session, or check, rerun and report it',
     category: 'Workspace & Security',
     arguments: 'optional',
     duringRequest: true,

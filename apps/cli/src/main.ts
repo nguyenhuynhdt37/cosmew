@@ -5,6 +5,8 @@ import {
   BYPASS_PERMISSIONS_WARNING,
   CONTRACT_VERSION,
   FutrynError,
+  formatResumeVerificationNotice,
+  projectVerificationCheckStatus,
   isCodingModel,
   verificationModeSchema,
   type Account,
@@ -580,12 +582,48 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
   let conversation: ReturnType<Application['conversation']> | undefined;
   let conversationAccountId: string | undefined;
   let fastMode = false;
+  let sessionClient: ReturnType<Application['createFutrynClient']> | undefined;
+  let replInput: ChatInput | undefined;
+  let legacyTurnSent = false;
   const telemetryClient = () => {
-    const client = app.createFutrynClient(resolve('.'));
-    if (conversation) client.resumeSession(conversation.id);
-    return client;
+    if (!sessionClient || sessionClient.activeSession()?.id !== conversation?.id) {
+      sessionClient = app.createFutrynClient(resolve('.'));
+      if (conversation) sessionClient.resumeSession(conversation.id);
+      const launchMode = verificationModeSchema.safeParse(str(options, 'verify'));
+      if (launchMode.success) sessionClient.setVerificationMode(launchMode.data, 'run');
+    }
+    return sessionClient;
+  };
+  const showResumeVerification = () => {
+    const notice = formatResumeVerificationNotice(telemetryClient().verification());
+    if (notice) output(app, notice);
+  };
+  const watchVerificationPermissions = (client: ReturnType<typeof telemetryClient>) => {
+    const interactive = Boolean(replInput && process.stdin.isTTY);
+    client.setPromptsAvailable(interactive);
+    client.setSettingsTrustPrompts(false);
+    return client.onInteractionEvent(event => {
+      if (event.type !== 'permission.requested') return;
+      const {request} = event;
+      void (async () => {
+        let allowed = false;
+        try {
+          const prompt = app.redactor.text(`${request.action} → ${request.target}. Allow once? [y/N]`);
+          allowed = Boolean(interactive && /^y(?:es)?$/i.test(await replInput!.ask(prompt)) && !signal.aborted);
+        } catch {
+          // EOF or cancellation denies the pending operation.
+        }
+        try {
+          client.resolvePermission(request.approvalId, request.scopeHash, allowed ? 'once' : 'deny');
+        } catch {
+          // The backend may already have closed an expired prompt.
+        }
+      })();
+    });
   };
   const clearConversation = () => {
+    sessionClient = undefined;
+    legacyTurnSent = false;
     conversation = undefined;
     conversationAccountId = undefined;
     fastMode = false;
@@ -629,37 +667,55 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     let responseStart = 0;
     let final: unknown;
     const streamRedactor = app.redactor.stream();
-    const {reasoningEffort, fastModeSupported} = telemetryClient().status();
-    for await (const event of conversation.send(
-      message,
-      signal,
-      maxOutput,
-      estimatedBudget,
-      reasoningEffort ?? undefined,
-      undefined,
-      undefined,
-      fastMode && fastModeSupported ? true : undefined,
-    )) {
-      if (event.type === 'started') responseStart = text.length;
-      if (event.type === 'textDelta') {
-        text += event.text;
-        if (!options.json) process.stdout.write(terminalText(streamRedactor.push(event.text)));
+    const client = telemetryClient();
+    const {reasoningEffort, fastModeSupported} = client.status();
+    const verificationEnabled = client.verification().mode !== 'off';
+    const unsubscribe = verificationEnabled ? watchVerificationPermissions(client) : undefined;
+    try {
+      if (verificationEnabled) {
+        if (legacyTurnSent) client.resumeSession(conversation.id);
+        legacyTurnSent = false;
+        if (client.workspaceTrusted()) client.setToolsEnabled(true);
+        if (fastModeSupported) client.setFastMode(fastMode);
       }
-      // Printed text cannot be unprinted: mark it void so it is never read as part of the answer (ADR 0033).
-      if (event.type === 'responseDiscarded') {
-        text = text.slice(0, responseStart);
-        if (!options.json)
-          process.stdout.write(
-            terminalText(streamRedactor.finish()) +
-              `\n[${event.reason === 'retry' ? `Reconnecting... ${event.attempt ?? 1}/${event.maxRetries ?? '?'}; partial output above discarded` : 'preempted; partial output above discarded'}]\n`,
+      const events = verificationEnabled
+        ? client.sendMessage(message, {signal, maxOutputTokens: maxOutput, maxEstimatedCostUSD: estimatedBudget})
+        : conversation.send(
+            message,
+            signal,
+            maxOutput,
+            estimatedBudget,
+            reasoningEffort ?? undefined,
+            undefined,
+            undefined,
+            fastMode && fastModeSupported ? true : undefined,
           );
+      for await (const event of events) {
+        if (event.type === 'started') responseStart = text.length;
+        if (event.type === 'textDelta') {
+          text += event.text;
+          if (!options.json) process.stdout.write(terminalText(streamRedactor.push(event.text)));
+        }
+        // Printed text cannot be unprinted: mark it void so it is never read as part of the answer (ADR 0033).
+        if (event.type === 'responseDiscarded') {
+          text = text.slice(0, responseStart);
+          if (!options.json)
+            process.stdout.write(
+              terminalText(streamRedactor.finish()) +
+                `\n[${event.reason === 'retry' ? `Reconnecting... ${event.attempt ?? 1}/${event.maxRetries ?? '?'}; partial output above discarded` : 'preempted; partial output above discarded'}]\n`,
+            );
+        }
+        if (event.type === 'inputDeferred' && process.stderr.isTTY)
+          process.stderr.write(
+            `[${event.steerIds.length} accepted instruction(s) deferred to the next turn: ${event.reason}]\n`,
+          );
+        if (event.type === 'completed') final = event;
       }
-      if (event.type === 'inputDeferred' && process.stderr.isTTY)
-        process.stderr.write(
-          `[${event.steerIds.length} accepted instruction(s) deferred to the next turn: ${event.reason}]\n`,
-        );
-      if (event.type === 'completed') final = event;
+    } finally {
+      unsubscribe?.();
     }
+    if (verificationEnabled) conversation = app.resumeConversation(conversation.id);
+    else legacyTurnSent = true;
     if (options.json) output(app, {conversationId: conversation.id, text, result: final}, true);
     else {
       process.stdout.write(terminalText(streamRedactor.finish()) + '\n');
@@ -676,9 +732,10 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     await send(message.trim());
     return;
   }
-  output(app, 'Cosmew · /login /logout /model /fast /theme /status /clear /exit. Ctrl-C cancels and exits.');
+  output(app, 'Cosmew · /login /logout /model /fast /theme /status /verify /clear /exit. Ctrl-C cancels and exits.');
+  if (conversation && (resumeId || options.continue === true)) showResumeVerification();
   if (!conversation) output(app, 'Chưa đăng nhập hoặc chưa chọn model. Gõ /login để bắt đầu.');
-  const input = new ChatInput(signal);
+  const input = (replInput = new ChatInput(signal));
   try {
     while (true) {
       const line = await input.line('cosmew> ');
@@ -728,11 +785,46 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
             fastMode = enabled;
           }
           output(app, {fastMode: fastMode && supported, supported});
+        } else if (parsedCommand?.definition?.handler === 'verify') {
+          const client = telemetryClient();
+          const [command = 'status', value, ...extra] = parsedCommand.args.toLowerCase().split(/\s+/).filter(Boolean);
+          if (extra.length) fail();
+          const mode = verificationModeSchema.safeParse(command);
+          if (mode.success && value === undefined) {
+            client.setVerificationMode(mode.data);
+          } else if (command === 'check' && value === undefined) {
+            const stopWatching = watchVerificationPermissions(client);
+            try {
+              if (client.verification().verdict) client.setToolsEnabled(true);
+              const snapshot = await client.recheckVerification(undefined, signal);
+              if (snapshot.recheck?.skippedReason) output(app, snapshot.recheck.skippedReason);
+            } finally {
+              stopWatching();
+            }
+          } else if (command === 'rounds' && value && /^[0-3]$/.test(value)) {
+            await client.setVerificationOptions({maxCorrectionRounds: Number(value)});
+          } else if ((command === 'exploratory' || command === 'review') && (value === 'on' || value === 'off')) {
+            await client.setVerificationOptions(
+              command === 'exploratory' ? {exploratory: value === 'on'} : {independentReview: value === 'on'},
+            );
+          } else if (command === 'rerun' && value === undefined) {
+            if (client.verification().mode === 'off') {
+              output(app, 'Choose a verification mode with /verify before running verification.');
+              continue;
+            }
+            await send(
+              '<task-notification>\nVerification rerun requested\nRe-run verification for the current session requirements using fresh evidence.\n</task-notification>',
+            );
+          } else if (command !== 'status' || value !== undefined) fail();
+          const snapshot = client.verification();
+          const check = projectVerificationCheckStatus(snapshot);
+          output(app, `Verification (${snapshot.mode}) ${check.shortLabel}. ${check.detail}`);
         } else if (text.startsWith('/resume ')) {
           conversation = app.resumeConversation(parsedCommand!.args);
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
           fastMode = false;
           output(app, 'Session resumed.');
+          showResumeVerification();
         } else if (text === '/login' || text.startsWith('/login ') || text === '/connect') {
           clearConversation();
           await loginWizard(

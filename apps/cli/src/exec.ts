@@ -5,9 +5,12 @@ import {
   BYPASS_PERMISSIONS_WARNING,
   CONTRACT_VERSION,
   FutrynError,
+  formatResumeVerificationNotice,
+  projectVerificationCheckStatus,
   verificationModeSchema,
   type HeadlessEvent,
   type VerificationMode,
+  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {
@@ -263,10 +266,10 @@ export async function runExec(
     return 2;
   }
   try {
-    if (options.verify !== undefined) client.setVerificationMode(options.verify);
-    if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
     if (options.account) client.useAccount(options.account);
     if (options.model) client.selectModel(options.model);
+    if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
+    if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
   } catch {
     failed(new FutrynError('AUTH'));
     return 2;
@@ -336,6 +339,22 @@ export async function runExec(
     }
     process.stderr.write('Notice: MCP servers were not started.\n');
   }
+  if (contractVersion !== '1.85' && (options.resume || options.continueLatest) && client.activeSession()) {
+    const recovered = await client.checkVerificationFreshness();
+    if (recovered.verdict) {
+      if (options.json)
+        emit({
+          type: 'verification',
+          phase: 'restored',
+          verdict: recovered.verdict,
+          freshness: recovered.freshness,
+        });
+      else {
+        const notice = formatResumeVerificationNotice(recovered);
+        if (notice) process.stderr.write(redact(notice) + '\n');
+      }
+    }
+  }
   let input: ChatInput | undefined;
   let approvals = Promise.resolve();
   const unsubscribe = client.onInteractionEvent(event => {
@@ -367,7 +386,8 @@ export async function runExec(
   });
   let fallbackUsed = false;
   try {
-    let verificationUnmet = false;
+    let gatingVerdict: VerificationVerdict | undefined;
+    let latestVerdict: VerificationVerdict | undefined;
     const runTurn = async (message: string) => {
       let sawToolActivity = false;
       const execute = async () => {
@@ -397,7 +417,8 @@ export async function runExec(
           }
           if (event.type === 'textDelta') {
             if (compiledSchema && event.source !== undefined) {
-              process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
+              if (event.source !== 'host-verification')
+                process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
             } else text += event.text;
           }
           if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
@@ -416,6 +437,7 @@ export async function runExec(
             });
           else if (event.type === 'verification.completed') {
             const {verdict} = event;
+            latestVerdict = verdict;
             if (
               (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
               (verdict.mode === 'adaptive' &&
@@ -423,7 +445,7 @@ export async function runExec(
                   criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
                 ))
             )
-              verificationUnmet = true;
+              gatingVerdict ??= verdict;
             emit({type: 'verification', phase: 'completed', verdict});
           } else emit(event);
         }
@@ -491,6 +513,15 @@ export async function runExec(
       signal?.removeEventListener('abort', abortWake);
     }
     if (signal?.aborted) throw new FutrynError('CANCELLED');
+    const verdict = gatingVerdict ?? latestVerdict;
+    if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
+      const check = projectVerificationCheckStatus({
+        mode: verdict.mode,
+        settingsMode: client.verification().settingsMode,
+        verdict,
+      });
+      process.stderr.write(redact(`Verification (${verdict.mode}) ${check.shortLabel}. ${check.detail}`) + '\n');
+    }
     if (compiledSchema) {
       const checkOutput = () => {
         const extracted = extractStructuredJson(finalText);
@@ -502,13 +533,13 @@ export async function runExec(
       let checked = checkOutput();
       if (!checked.ok && !signal?.aborted) {
         const mode = client.verification().mode;
-        if (mode !== 'off') client.setVerificationMode('off');
+        if (mode !== 'off') client.setVerificationMode('off', 'run');
         try {
           finalText = await runTurn(
             `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
           );
         } finally {
-          if (mode !== 'off') client.setVerificationMode(mode);
+          if (mode !== 'off') client.setVerificationMode(mode, 'run');
         }
         checked = checkOutput();
       }
@@ -536,7 +567,7 @@ export async function runExec(
     }
     if (!options.json) process.stdout.write(text + '\n');
     emit({type: 'turn.completed'});
-    return verificationUnmet ? 3 : 0;
+    return gatingVerdict ? 3 : 0;
   } catch (error) {
     failed(
       signal?.aborted

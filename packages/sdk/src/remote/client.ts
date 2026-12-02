@@ -951,6 +951,22 @@ export class RemoteCosmewClient implements CosmewClient {
     this.unsupported('setVerificationMode');
   }
 
+  checkVerificationFreshness(): ReturnType<FutrynClient['checkVerificationFreshness']> {
+    return this.call('checkVerificationFreshness');
+  }
+
+  recheckVerification(
+    ...args: Parameters<FutrynClient['recheckVerification']>
+  ): ReturnType<FutrynClient['recheckVerification']> {
+    return this.call('recheckVerification', ...args);
+  }
+
+  setVerificationOptions(
+    ...args: Parameters<FutrynClient['setVerificationOptions']>
+  ): ReturnType<FutrynClient['setVerificationOptions']> {
+    return this.call('setVerificationOptions', ...args);
+  }
+
   userPreferences(): UserPreferences {
     return this.snapshotValue(this.snapshot.userPreferences);
   }

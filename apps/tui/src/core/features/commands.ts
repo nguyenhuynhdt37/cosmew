@@ -1,9 +1,11 @@
-import {callClient} from '../../client-call';
+import {callClient, isRemoteClient} from '../../client-call';
 import {themeSelection} from '../../theme/theme';
 import {
   FutrynError,
   PERMISSION_MODES,
   formatDurationMs,
+  formatResumeVerificationNotice,
+  projectVerificationCheckStatus,
   verificationModeSchema,
   parseBatchCommand,
   parseLoopCommand,
@@ -11,6 +13,7 @@ import {
   type PermissionMode,
 } from '@cosmew/contracts';
 import {parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
+import {verificationRerunPrompt, verificationReport, verificationStatusNotice} from './verification/logic';
 
 export interface CommandHost {
   client: CosmewClient;
@@ -381,6 +384,8 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
         else {
           await callClient(client, 'resumeSession', args);
           host.reset();
+          const resumed = formatResumeVerificationNotice(client.verification());
+          if (resumed) host.notice(resumed);
         }
         break;
       case 'fork':
@@ -626,10 +631,8 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
       case 'verify': {
         if (args) {
           const mode = verificationModeSchema.safeParse(args.toLowerCase());
-          if (!mode.success) {
-            host.notice('Usage: /verify [off|light|strict|adaptive]');
-            break;
-          }
+          // `return await` keeps subcommand failures inside the shared command error notice.
+          if (!mode.success) return await verifyCommand(host, args);
           await callClient(client, 'setVerificationMode', mode.data);
         }
         host.open('verification');
@@ -733,6 +736,112 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           : `Command failed [${error instanceof FutrynError ? error.code : 'ERROR'}].`,
     );
   }
+}
+
+export const VERIFY_USAGE =
+  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify exploratory|review <on|off> · /verify report [md|json]';
+
+function recheckFailure(error: unknown): string {
+  const code = error instanceof FutrynError ? error.code : 'ERROR';
+  if (code === 'POLICY') return 'Cannot re-check verification while a response or another check is running.';
+  if (code === 'CANCELLED') return 'Verification re-check cancelled: the session changed.';
+  if (code === 'UNSUPPORTED') return 'Verification re-check is unavailable for this backend. Use /verify rerun.';
+  return `Verification re-check failed [${code}]. Use /verify rerun for a full review.`;
+}
+
+/** `/verify <subcommand>`; the bare and mode forms stay in routeCommand so their behavior is unchanged. */
+async function verifyCommand(host: CommandHost, args: string): Promise<boolean | void> {
+  const {client} = host;
+  const [rawSub = '', ...rest] = args.trim().split(/\s+/);
+  const sub = rawSub.toLowerCase();
+  const target = rest.join(' ').trim();
+  const toggle = target.toLowerCase();
+  switch (sub) {
+    case 'check': {
+      await host.beforeWork?.();
+      let result;
+      try {
+        result =
+          !isRemoteClient(client) && host.signal
+            ? await callClient(client, 'recheckVerification', target || undefined, host.signal)
+            : await callClient(client, 'recheckVerification', target || undefined);
+      } catch (error) {
+        host.notice(host.signal?.aborted ? 'Command cancelled.' : recheckFailure(error));
+        return;
+      }
+      if (host.signal?.aborted) return;
+      const ran = result.recheck?.ran ?? 0;
+      if (!ran) {
+        const reason = result.recheck?.skippedReason ?? 'No mechanical check could run.';
+        host.notice(
+          `Verification re-check skipped: ${reason}${/\/verify rerun/.test(reason) ? '' : ' Use /verify rerun for a full review.'}`,
+        );
+        return;
+      }
+      const status = projectVerificationCheckStatus(result);
+      host.notice(
+        `Re-ran ${ran} check${ran === 1 ? '' : 's'}${target ? ` for ${target}` : ''}: ${status.shortLabel} · ${status.detail}${status.needsAction && status.state !== 'unmet' ? ' Use /verify rerun for a full review.' : ''}`,
+      );
+      return;
+    }
+    case 'rerun': {
+      if (host.busy()) {
+        host.notice('Cancel the active response with Esc before re-running verification.');
+        return;
+      }
+      const built = verificationRerunPrompt(client.verification(), target || undefined);
+      if ('error' in built) {
+        host.notice(built.error);
+        return;
+      }
+      return host.submit(built.prompt, `/verify rerun${target ? ` ${target}` : ''}`);
+    }
+    case 'status': {
+      if (target) break;
+      await host.beforeWork?.();
+      host.notice(verificationStatusNotice(await callClient(client, 'checkVerificationFreshness')));
+      return;
+    }
+    case 'rounds': {
+      if (!/^[0-3]$/.test(target)) break;
+      await callClient(client, 'setVerificationOptions', {maxCorrectionRounds: Number(target)});
+      host.notice(`Verification correction rounds set to ${target} for this session.`);
+      return;
+    }
+    case 'exploratory':
+    case 'review': {
+      if (toggle !== 'on' && toggle !== 'off') break;
+      const value = toggle === 'on';
+      await callClient(
+        client,
+        'setVerificationOptions',
+        sub === 'review' ? {independentReview: value} : {exploratory: value},
+      );
+      host.notice(
+        `${sub === 'review' ? 'Independent review' : 'Exploratory verification'} ${toggle} for this session.`,
+      );
+      return;
+    }
+    case 'report': {
+      const format =
+        !toggle || toggle === 'md' || toggle === 'markdown' ? 'md' : toggle === 'json' ? 'json' : undefined;
+      if (!format) break;
+      const snapshot = client.verification();
+      if (!snapshot.verdict) {
+        host.notice('No verification result to report yet.');
+        return;
+      }
+      const status = projectVerificationCheckStatus(snapshot);
+      const copied = (await host.copyText?.(verificationReport(snapshot, format))) ?? false;
+      host.notice(
+        copied
+          ? `Verification report (${format === 'md' ? 'Markdown' : 'JSON'}) copied to clipboard · ${snapshot.verdict.mode} · ${status.shortLabel} · ${snapshot.verdict.criteria.length} criteria.`
+          : 'Clipboard is unavailable.',
+      );
+      return;
+    }
+  }
+  host.notice(VERIFY_USAGE);
 }
 
 async function saveCommandText(host: CommandHost, filename: string, content: string): Promise<void> {

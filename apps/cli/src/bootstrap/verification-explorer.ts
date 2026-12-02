@@ -29,14 +29,7 @@ import {createVerificationReviewer} from './verification-reviewer';
  */
 
 /** Exact read-only workspace tools and host verification probes. MCP probes are matched separately. */
-export const READ_ONLY_EXPLORER_TOOL_ALLOWLIST = [
-  'read',
-  'grep',
-  'glob',
-  'list_directory',
-  'verify_http',
-  'verify_terminal',
-] as const;
+export const READ_ONLY_EXPLORER_TOOL_ALLOWLIST = ['read', 'grep', 'glob', 'list_directory', 'verify_http'] as const;
 
 /** Denied even if a future allowlist or probe table were to match them (defense in depth). */
 const HARD_DENIED_TOOLS = new Set([
@@ -66,7 +59,6 @@ const HARD_DENIED_MCP_SUFFIX =
 const DENIED_CAPABILITIES: ReadonlySet<ToolCapability> = new Set(['fs.write', 'agent.spawn', 'agent.state.write']);
 const READ_ONLY_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-const DEFAULT_MAX_STEPS = 5;
 const HARD_MAX_STEPS = 8;
 const MAX_TOOL_CALLS = 12;
 const STEP_OUTPUT_TOKENS = 768;
@@ -81,7 +73,16 @@ export function isExplorerToolAllowed(name: string): boolean {
   if ((READ_ONLY_EXPLORER_TOOL_ALLOWLIST as readonly string[]).includes(name)) return true;
   const mcp = /^mcp__[\w-]{1,32}?__([\w-]{1,64})$/.exec(name);
   if (!mcp || HARD_DENIED_MCP_SUFFIX.test(mcp[1]!)) return false;
-  return !!browserProbeTool(name) || !!uiProbeTool(name);
+  const browser = browserProbeTool(name)?.action;
+  const ui = uiProbeTool(name)?.action;
+  return (
+    browser === 'snapshot' ||
+    browser === 'telemetry' ||
+    browser === 'screenshot' ||
+    ui === 'snapshot' ||
+    ui === 'screenshot' ||
+    ui === 'logs'
+  );
 }
 
 export interface ExploratoryToolHost {
@@ -118,7 +119,7 @@ export type ExploratoryReviewOutcome = Awaited<ReturnType<VerificationReviewerPo
 export interface ExploratoryVerifierOptions {
   stream: (request: ModelRequest, signal: AbortSignal, selection: Selection) => ReturnType<ModelPort['stream']>;
   tools?: ExploratoryToolHost;
-  /** Model requests in the exploration loop, including the final verdict. Default 5, capped at 8. */
+  /** Model requests in the exploration loop, including the final verdict. Capped by the turn budget and the hard maximum. */
   maxSteps?: number;
   /** Allow POST/PUT/PATCH/DELETE through `verify_http` (isolated test endpoints only). Default false. */
   allowMutatingHttpProbes?: boolean;
@@ -159,9 +160,29 @@ type ExplorerVerdict = {
 
 /** Strips control and format characters (terminal escapes, bidi overrides) but keeps line structure. */
 const clean = (text: string) => text.replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, ' ');
-const bounded = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : undefined);
+const bounded = (value: unknown, max: number, redact: (text: string) => string) =>
+  typeof value === 'string' ? redact(value).slice(0, max) : undefined;
 
-function parseVerdict(text: string): ExplorerVerdict | undefined {
+function replayInput(value: unknown, redact: (text: string) => string, depth = 0): unknown {
+  if (typeof value === 'string') return redact(value).slice(0, MAX_TEXT);
+  if (!value || typeof value !== 'object') return value;
+  if (depth >= 12) return '[truncated]';
+  if (Array.isArray(value)) return value.slice(0, 64).map(item => replayInput(item, redact, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 64)
+      .map(([key, item]) => [
+        redact(key).slice(0, 200),
+        /^(?:test[_-]?auth|headers|authorization|proxy-authorization|set-cookie|cookie|password|token|secret|api[_-]?key)$/i.test(
+          key,
+        )
+          ? '[REDACTED]'
+          : replayInput(item, redact, depth + 1),
+      ]),
+  );
+}
+
+function parseVerdict(text: string, redact: (text: string) => string): ExplorerVerdict | undefined {
   const body = text
     .trim()
     .replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/, '$1')
@@ -186,11 +207,11 @@ function parseVerdict(text: string): ExplorerVerdict | undefined {
     for (const item of value.findings.slice(0, MAX_FINDINGS)) {
       if (!item || typeof item !== 'object') continue;
       const f = item as Record<string, unknown>;
-      const scenario = bounded(f.scenario, 200);
-      const symptom = bounded(f.symptom, 300);
-      const evidenceId = bounded(f.evidenceId, 120);
+      const scenario = bounded(f.scenario, 200, redact);
+      const symptom = bounded(f.symptom, 300, redact);
+      const evidenceId = bounded(f.evidenceId, 120, redact);
       if (!scenario?.trim() || !symptom?.trim() || !evidenceId) continue;
-      const candidateModule = bounded(f.candidateModule, 240);
+      const candidateModule = bounded(f.candidateModule, 240, redact);
       findings.push({scenario, symptom, evidenceId, ...(candidateModule ? {candidateModule} : {})});
     }
   }
@@ -198,7 +219,7 @@ function parseVerdict(text: string): ExplorerVerdict | undefined {
   const scenariosRun = count('scenariosRun');
   return {
     status: value.status,
-    summary: value.summary.slice(0, 2000),
+    summary: redact(value.summary),
     evidenceIds: (value.evidenceIds as string[]).slice(0, 32),
     ...(scenariosPlanned === undefined ? {} : {scenariosPlanned}),
     ...(scenariosRun === undefined ? {} : {scenariosRun}),
@@ -260,7 +281,6 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       return '[redaction failed]';
     }
   };
-  const maxSteps = Math.max(1, Math.min(HARD_MAX_STEPS, Math.floor(options.maxSteps ?? DEFAULT_MAX_STEPS) || 1));
   const allowMutatingHttpProbes = options.allowMutatingHttpProbes === true;
 
   async function passiveReview(
@@ -331,15 +351,15 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       description: d.description.slice(0, 2000),
       inputSchema: d.inputSchema,
     }));
-    // The passive contract pins maxSteps 1 / maxToolCalls 0 for its single request; only larger values tighten here.
-    const declaredSteps = (budget as {maxSteps?: number}).maxSteps;
-    const declaredCalls = (budget as {maxToolCalls?: number}).maxToolCalls;
-    const stepCap = declaredSteps !== undefined && declaredSteps > 1 ? Math.min(maxSteps, declaredSteps) : maxSteps;
-    const callCap =
-      declaredCalls !== undefined && declaredCalls > 0 ? Math.min(MAX_TOOL_CALLS, declaredCalls) : MAX_TOOL_CALLS;
+    const stepCap = Math.min(
+      HARD_MAX_STEPS,
+      Math.max(1, Math.trunc(budget.maxSteps)),
+      Math.max(1, Math.trunc(options.maxSteps ?? HARD_MAX_STEPS)),
+    );
+    const callCap = Math.min(MAX_TOOL_CALLS, Math.max(0, Math.trunc(budget.maxToolCalls)));
 
     const verified = new Set<string>();
-    for (const id of input.knownEvidenceIds ?? []) if (validId(id)) verified.add(id);
+    const historicalIds = (input.knownEvidenceIds ?? []).filter(id => validId(id) && redact(id) === id);
     const changedPaths = (input.changedPaths ?? [])
       .filter(path => typeof path === 'string' && path.length > 0)
       .slice(0, 32)
@@ -352,7 +372,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       '',
       `Changed paths: ${changedPaths.join(', ') || 'none reported'}.`,
       describeSurface(input.surface, redact),
-      `Host evidence IDs already observed: ${[...verified].slice(0, 64).join(', ') || 'none'}.`,
+      `Host evidence IDs already observed: ${historicalIds.slice(0, 64).join(', ') || 'none'}.`,
     ].join('\n');
     const messages: Message[] = [{role: 'user', content: packet}];
 
@@ -360,6 +380,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     const unknownCost = {value: false};
     let spentTokens = 0;
     let started = false;
+    let stepsUsed = 0;
     let toolCalls = 0;
     let executed = 0;
     let blockedWriteAttempts = 0;
@@ -408,6 +429,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       let stepStarted = false;
       let stepUsage: Usage = {inputTokens, outputTokens, costUSD: null};
       try {
+        stepsUsed++;
         for await (const event of options.stream(request, signal, selection)) {
           stepStarted = started = true;
           if (event.type === 'usage' || event.type === 'completed') {
@@ -417,8 +439,9 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
               outputTokens: event.usage.outputTokens ?? outputTokens,
             };
             if (event.type === 'completed') complete = event.finishReason === 'stop' || calls.length > 0;
-          } else if (event.type === 'textDelta') text = (text + event.text).slice(0, MAX_TEXT + 1);
-          else if (event.type === 'toolCallComplete' && calls.length < 16) calls.push(event.call);
+          } else if (event.type === 'textDelta') {
+            if (text.length <= MAX_TEXT) text = redact(text + event.text).slice(0, MAX_TEXT + 1);
+          } else if (event.type === 'toolCallComplete' && calls.length < 16) calls.push(event.call);
         }
       } catch {
         stop = signal.aborted ? 'Exploration was cancelled.' : 'The explorer request failed.';
@@ -433,7 +456,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         break;
       }
       if (!calls.length) {
-        if (text.length <= MAX_TEXT) verdict = parseVerdict(text);
+        if (text.length <= MAX_TEXT) verdict = parseVerdict(text, redact);
         if (!verdict) stop = 'The explorer returned no usable verdict.';
         break;
       }
@@ -444,7 +467,11 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         break;
       }
 
-      messages.push({role: 'assistant', content: clean(redact(text.slice(0, MAX_TEXT))), toolCalls: calls});
+      messages.push({
+        role: 'assistant',
+        content: clean(redact(text)).slice(0, MAX_TEXT),
+        toolCalls: calls.map(call => ({...call, input: replayInput(call.input, redact)})),
+      });
       for (const call of calls) {
         const content = await runCall(call);
         messages.push({role: 'tool', toolCallId: call.id, toolName: call.name, content});
@@ -455,10 +482,12 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       const refused = refusal(call, offeredNames, allowMutatingHttpProbes);
       if (refused) {
         if (refused.write) blockedWriteAttempts++;
-        return refused.message;
+        return clean(redact(refused.message)).slice(0, TOOL_RESULT_CHARS);
       }
       if (toolCalls >= callCap) return 'Refused: the exploration tool-call limit was reached.';
       if (signal.aborted) return 'Refused: exploration was cancelled.';
+      if (spentTokens >= budget.maxTokens || (usage.costUSD ?? 0) >= (budget.maxCostUSD ?? Infinity))
+        return 'Refused: the exploration usage limit was reached.';
       toolCalls++;
       let result: Awaited<ReturnType<ExploratoryToolHost['invoke']>>;
       try {
@@ -467,10 +496,13 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         // No observation was produced, so this does not count as a run scenario.
         return 'status: error\nevidenceId: none (not citable)\nThe tool failed without a result.';
       }
-      executed++;
-      const ids = [result?.evidenceId, result?.probe?.digest].filter(validId);
+      if (result.status === 'ok') executed++;
+      const ids =
+        result.status === 'ok'
+          ? ([result.evidenceId, result.probe?.digest].filter(id => validId(id) && redact(id) === id) as string[])
+          : [];
       for (const id of ids) verified.add(id);
-      if (call.name === 'read' && call.input && typeof call.input === 'object') {
+      if (result.status === 'ok' && call.name === 'read' && call.input && typeof call.input === 'object') {
         const args = call.input as Record<string, unknown>;
         for (const key of ['path', 'file_path', 'filePath'])
           if (typeof args[key] === 'string') readPaths.add(normalizePath(args[key] as string));
@@ -485,6 +517,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       return {
         usage: {inputTokens: 0, outputTokens: 0, costUSD: 0},
         started: false,
+        stepsUsed,
+        toolCallsUsed: toolCalls,
         exploratory: {
           status: 'unknown',
           scenariosPlanned: 0,
@@ -501,6 +535,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     function settle(result: ExplorerVerdict | undefined, reason: string | undefined): ExploratoryReviewOutcome {
       const unknown = (summary: string): ExploratoryReviewOutcome => ({
         usage,
+        stepsUsed,
+        toolCallsUsed: toolCalls,
         exploratory: {
           status: 'unknown',
           scenariosPlanned: result?.scenariosPlanned ?? 0,
@@ -511,22 +547,23 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         },
       });
       if (!result) return unknown(reason ?? 'The explorer returned no usable verdict.');
-      const evidenceIds = [...new Set(result.evidenceIds.filter(id => verified.has(id)))].slice(0, MAX_EVIDENCE_IDS);
+      const findings = (result.findings ?? []).filter(f => verified.has(f.evidenceId));
+      const evidenceIds = [
+        ...new Set([...result.evidenceIds, ...findings.map(f => f.evidenceId)].filter(id => verified.has(id))),
+      ].slice(0, MAX_EVIDENCE_IDS);
       // Anti-fabrication: a pass or fail must rest on evidence the host itself observed.
       if (result.status !== 'unknown' && !evidenceIds.length)
         return unknown('The exploratory verdict was discarded: it cited no evidence observed by the host.');
       const changed = new Set(changedPaths.map(normalizePath));
-      const findings = (result.findings ?? []).filter(f => verified.has(f.evidenceId));
       const observed = findings.map(f => {
         const module = f.candidateModule && normalizePath(f.candidateModule);
         const hypothesis = module && (changed.has(module) || readPaths.has(module)) ? ` (hypothesis: ${module})` : '';
         return ` Observed [${f.evidenceId}] ${f.scenario}: ${f.symptom}${hypothesis}.`;
       });
-      for (const id of findings.map(f => f.evidenceId)) if (!evidenceIds.includes(id)) evidenceIds.push(id);
       const summary = clean(redact(result.summary + observed.join('')))
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 600);
+        .slice(0, 480);
       const planned = result.scenariosPlanned ?? 0;
       const run = Math.min(result.scenariosRun ?? executed, executed);
       const candidate = {status: result.status, summary, evidenceIds: evidenceIds.slice(0, MAX_EVIDENCE_IDS)};
@@ -534,6 +571,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       if (!finding) return unknown('The exploratory verdict was malformed.');
       return {
         usage,
+        stepsUsed,
+        toolCallsUsed: toolCalls,
         finding,
         exploratory: {
           status: finding.status,

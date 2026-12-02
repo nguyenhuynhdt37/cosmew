@@ -13,7 +13,12 @@ import {
 } from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
-import {BYPASS_PERMISSIONS_WARNING, type ToolCall} from '@cosmew/contracts';
+import {
+  BYPASS_PERMISSIONS_WARNING,
+  formatResumeVerificationNotice,
+  type ToolCall,
+  type VerificationFreshness,
+} from '@cosmew/contracts';
 import {parseMemoryCitations, parseSlashCommand} from '@cosmew/sdk';
 import {useStatus, useClientState, useClientEvents, type CosmewClient} from './contexts/client';
 import {InputScope} from './contexts/input-scope';
@@ -57,6 +62,8 @@ import {callClient} from '../client-call';
 import {createExternalEditor} from './editor';
 import {onSelectionCopied} from './selection-copy';
 import {installRemotePrompts} from './hooks/remote-prompts';
+import {verificationChipLabel} from '../core/features/status/verification';
+import {verificationDriftNotice} from '../core/features/verification/logic';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -223,15 +230,7 @@ export function SolidShell(props: SolidShellProps) {
     state.revision();
     return client.verification();
   });
-  const verificationChip = createMemo(() => {
-    const {mode, verdict} = verification();
-    if (mode === 'off') return;
-    if (!verdict || verdict.mode !== mode) return `verify: ${mode}`;
-    if (verdict.stopReason === 'in_progress') return `verify: ${verdict.mode} …`;
-    if (verdict.status === 'pass') return `verify: ${verdict.mode} ✔ ${verdict.passed}/${verdict.required}`;
-    const unmet = verdict.required - verdict.passed;
-    return unmet ? `verify: ${verdict.mode} ⚠ ${unmet} unmet` : `verify: ${verdict.mode} ⚠ no criteria`;
-  });
+  const verificationChip = createMemo(() => verificationChipLabel(verification()));
   const [appliedVerbose, setAppliedVerbose] = createSignal(untrack(preferences).verbose);
   const [appliedShowTurnDuration, setAppliedShowTurnDuration] = createSignal(untrack(preferences).showTurnDuration);
   let deferredFromOverlay = false;
@@ -337,7 +336,30 @@ export function SolidShell(props: SolidShellProps) {
   let shutdownTask: Promise<void> | undefined;
   const externalEditor = createExternalEditor({suspend: props.suspend});
   const editPlan = props.onEditPlan ?? (text => externalEditor(text, true));
+  // Report once per active session/turn/state when a resumed verdict's freshness settles as drifted.
+  const driftReported = new Set<string>();
+  const [driftResetTick, setDriftResetTick] = createSignal(0);
+  let observedSessionId: string | undefined = untrack(() => client.status().activeSessionId) ?? undefined;
+  let observedFreshness: {key: string; freshness?: VerificationFreshness} | undefined;
+  const markResumeDriftNotice = (text: string) => {
+    const freshness: VerificationFreshness | undefined = text.includes(
+      'The workspace changed since the last verification.',
+    )
+      ? 'changed'
+      : text.includes('Could not confirm that the workspace still matches.')
+        ? 'unavailable'
+        : undefined;
+    if (!freshness) return;
+    const sessionId = untrack(() => client.status().activeSessionId) ?? undefined;
+    const turnId = untrack(verification).verdict?.turnId;
+    if (!sessionId || !turnId) return;
+    observedSessionId = sessionId;
+    driftReported.add(`${sessionId}:${turnId}:${freshness}`);
+  };
   const reset = () => {
+    driftReported.clear();
+    observedSessionId = client.status().activeSessionId ?? undefined;
+    observedFreshness = undefined;
     transcript.reset();
     notifications.reset(client.status().activeSessionId ?? undefined);
     setSession(client.status().activeSessionId ?? undefined);
@@ -345,6 +367,10 @@ export function SolidShell(props: SolidShellProps) {
     setDiffFocused(false);
     autoDiffOpened = false;
     notices.clearNotices();
+    // Re-evaluate drift after any synchronous resume notice emitted right after reset().
+    queueMicrotask(() => {
+      if (mounted) setDriftResetTick(tick => tick + 1);
+    });
   };
   const changed = () => {
     if ((client.status().activeSessionId ?? undefined) !== session()) reset();
@@ -378,7 +404,10 @@ export function SolidShell(props: SolidShellProps) {
     width: () => terminal().columns,
     ready,
     busy: submission.busy,
-    notice: notices.addNotice,
+    notice: text => {
+      markResumeDriftNotice(text);
+      notices.addNotice(text);
+    },
     command: raw => {
       void command(raw);
     },
@@ -447,6 +476,7 @@ export function SolidShell(props: SolidShellProps) {
       busy: commandBusy,
       open,
       notice: text => {
+        markResumeDriftNotice(text);
         if (resetToHero) notices.addNotice(text);
         else if (id) lines.push(safeText(text));
         else commandNotice(text);
@@ -683,7 +713,42 @@ export function SolidShell(props: SolidShellProps) {
     if (ready() && !started) {
       started = true;
       if (props.initialCommand) void command(props.initialCommand);
+      else {
+        // A launcher may resume before mounting (e.g. --resume with --verify); only a resume sets these fields.
+        const snapshot = untrack(verification);
+        const resumed =
+          snapshot.freshness || snapshot.resumedFromMode ? formatResumeVerificationNotice(snapshot) : null;
+        if (resumed) {
+          markResumeDriftNotice(resumed);
+          notices.addNotice(resumed);
+        }
+      }
     }
+  });
+  createEffect(() => {
+    driftResetTick();
+    const snapshot = verification();
+    const sessionId = untrack(() => client.status().activeSessionId) ?? undefined;
+    if (sessionId !== observedSessionId) {
+      driftReported.clear();
+      observedSessionId = sessionId;
+      observedFreshness = undefined;
+    }
+    const turnId = snapshot.verdict?.turnId;
+    if (!sessionId || !turnId) {
+      observedFreshness = undefined;
+      return;
+    }
+    const key = `${sessionId}:${turnId}`;
+    const previous = observedFreshness?.key === key ? observedFreshness.freshness : undefined;
+    observedFreshness = {key, freshness: snapshot.freshness};
+    // Sending a new turn also invalidates freshness; that is not workspace drift.
+    if (previous === snapshot.freshness || untrack(() => client.isSending())) return;
+    const text = verificationDriftNotice(snapshot.freshness);
+    const reported = `${key}:${snapshot.freshness}`;
+    if (!text || driftReported.has(reported)) return;
+    driftReported.add(reported);
+    notices.addNotice({text, severity: 'warning'});
   });
   createEffect(() => {
     if (diffOpen() && terminal().columns < 110) {

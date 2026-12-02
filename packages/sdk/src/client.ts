@@ -109,6 +109,12 @@ import {
   type Selection,
   type SessionRecord,
   recoveredVerification,
+  verificationOptionsSchema,
+  type RecoveredConversation,
+  type VerificationCoverage,
+  type VerificationFreshness,
+  type VerificationOptions,
+  type VerificationRoundDelta,
   verificationModeSchema,
   type VerificationMode,
   type VerificationSettings,
@@ -300,11 +306,26 @@ export interface UserPreferencesStore {
   writePreferences(patch: Partial<UserPreferences>): void;
   readVerification?(): VerificationSettings;
   writeVerificationMode?(mode: VerificationMode): void;
+  readSessionVerificationModes?(): Record<string, VerificationMode>;
+  writeSessionVerificationMode?(sessionId: string, mode?: VerificationMode): void;
 }
 
 export interface FutrynBackendPorts {
   /** User-only preferences; embeddings without a store apply changes in memory. */
   userPreferencesStore?: UserPreferencesStore;
+  checkVerificationFreshness?(
+    input: {
+      workspaceDigest: string;
+      pinnedOracles: string[];
+      coverage?: VerificationCoverage;
+      hasRuntimeEvidence?: boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<VerificationFreshness>;
+  recheckVerification?(
+    input: {sessionId: string; verdict: VerificationVerdict; criterionId?: string},
+    signal?: AbortSignal,
+  ): Promise<{verdict: VerificationVerdict; ran: number; skippedReason?: string; freshness?: VerificationFreshness}>;
   /** Host-owned user appearance storage; absent ports retain legacy embedding behavior. */
   appearanceStore?: AppearanceStore;
   workspace: string;
@@ -2176,7 +2197,7 @@ export class FutrynClient {
   }
 
   updateProvider(previousId: string, provider: Provider): Provider {
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (!this.ports.updateProvider) throw new FutrynError('UNSUPPORTED');
     const updated = this.ports.updateProvider(previousId, provider);
     this.notifyStateChange();
@@ -2677,7 +2698,7 @@ export class FutrynClient {
   }
 
   createSession(projectScoped = false): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (this.currentSession) {
       this.ports.stopScheduledJob?.('all', this.currentSession.id, 'Session changed');
     }
@@ -2710,7 +2731,7 @@ export class FutrynClient {
   }
 
   resumeSession(id: string): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (this.currentSession && this.currentSession.id !== id) {
       this.ports.stopScheduledJob?.('all', this.currentSession.id, 'Session switched');
     }
@@ -2721,7 +2742,7 @@ export class FutrynClient {
     this.clearSessionAuthorization();
     this.sessionFastMode.delete('pending');
     this.currentSession = {...session, title: stored?.title};
-    this.verificationRecord = {sessionId: id, verdict: recoveredVerification(stored?.recovery)};
+    this.restoreVerification(id, stored?.recovery, true);
     this.sessionSelection = null;
     this.currentMode = mode;
     this.lastUsage = stored?.turns?.at(-1)?.usage ?? null;
@@ -2735,7 +2756,7 @@ export class FutrynClient {
 
   /** Copy committed conversation history; the persistence port never replays tools or grants. */
   forkSession(id = this.currentSession?.id): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (!this.ports.forkSession) throw new FutrynError('UNSUPPORTED');
     if (!id) throw new FutrynError('NOT_FOUND');
     const source = this.ports.getSession(id);
@@ -2747,9 +2768,14 @@ export class FutrynClient {
         : (this.transientSessionModes.get(id) ?? this.ports.settings.read().sessionModes?.[id] ?? 'chat');
     const fork = this.ports.forkSession(id, source.selection);
     this.rememberSessionMode(fork.id, mode);
+    const verificationMode = this.sessionVerificationMode(id);
+    if (verificationMode !== undefined) this.rememberVerificationMode(fork.id, verificationMode);
+    const verificationOptions = this.verificationOptions.get(id);
+    if (verificationOptions) this.verificationOptions.set(fork.id, {...verificationOptions});
     this.clearSessionAuthorization();
     this.sessionFastMode.delete('pending');
     this.currentSession = fork;
+    this.restoreVerification(fork.id, this.ports.getSession(fork.id)?.recovery, true);
     this.currentMode = mode;
     this.lastUsage = null;
     this.notifyStateChange();
@@ -2757,12 +2783,14 @@ export class FutrynClient {
   }
 
   deleteSession(id: string): boolean {
-    if (this.currentSession?.id === id && this.sending) throw new FutrynError('POLICY');
+    if (this.currentSession?.id === id && (this.sending || this.verificationRecheck)) throw new FutrynError('POLICY');
     const deleted = this.ports.deleteSession(id);
     if (!deleted) return false;
     this.claimedNextTurn.delete(id);
     this.sessionFastMode.delete(id);
     this.transientSessionModes.delete(id);
+    this.verificationOverrides.delete(id);
+    this.verificationOptions.delete(id);
     if (this.currentSession?.id === id) {
       this.clearSessionAuthorization();
       this.currentSession = null;
@@ -2772,6 +2800,7 @@ export class FutrynClient {
       this.ports.settings.update(settings => {
         delete settings.sessionModes?.[id];
       });
+      this.rememberVerificationMode(id);
     } finally {
       this.notifyStateChange();
     }
@@ -2779,7 +2808,7 @@ export class FutrynClient {
   }
 
   clearSessionView(): void {
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (this.currentSession) this.claimedNextTurn.delete(this.currentSession.id);
     this.clearSessionAuthorization();
     this.currentSession = null;
@@ -2904,7 +2933,8 @@ export class FutrynClient {
     change: (sessionId: string) => Promise<T>,
     keepPermissionMode = false,
   ): Promise<T> {
-    if (this.sending || this.backgroundTasks().some(task => task.status === 'running')) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck || this.backgroundTasks().some(task => task.status === 'running'))
+      throw new FutrynError('POLICY');
     const session = this.currentSession;
     if (!session) throw new FutrynError('NOT_FOUND');
     this.sending = true;
@@ -2921,11 +2951,7 @@ export class FutrynClient {
       }
       if (outcome.restored && this.verificationRecord?.sessionId === session.id) {
         const current = this.currentSession?.id;
-        if (current)
-          this.verificationRecord = {
-            sessionId: current,
-            verdict: recoveredVerification(this.ports.getSession(current)?.recovery),
-          };
+        if (current) this.restoreVerification(current, this.ports.getSession(current)?.recovery);
       }
       this.notifyStateChange();
       return outcome;
@@ -2940,7 +2966,7 @@ export class FutrynClient {
   ): AsyncIterable<ModelEvent> {
     const trimmed = [content.trim(), ...this.pendingImages.map(i => i.view.label)].filter(Boolean).join('\n');
     if (!trimmed) throw new FutrynError('INVALID_INPUT');
-    if (this.sending) throw new FutrynError('POLICY');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
     if (!this.currentSession) {
       const session = this.ports.startSession(
         options?.projectScoped ? this.ports.workspace : undefined,
@@ -2969,6 +2995,10 @@ export class FutrynClient {
     const queuedInputId = claimed?.content === trimmed ? claimed.id : undefined;
     this.sandboxBlockedOperations = 0;
     this.sandboxDeniedCalls.clear();
+    if (this.verificationRecord?.sessionId === session.id && this.verificationRecord.verdict) {
+      if (this.verificationRecord.freshness) this.verificationRecord.freshness = 'unavailable';
+      this.abortVerificationFreshness();
+    }
     this.sending = true;
     const sendAbort = new AbortController();
     this.sendAbort = sendAbort;
@@ -3097,7 +3127,7 @@ export class FutrynClient {
           case 'verification.started':
           case 'verification.updated':
           case 'verification.completed':
-            this.verificationRecord = {sessionId: session.id, verdict: structuredClone(event.verdict)};
+            this.recordVerification(session.id, event.verdict);
             this.notifyStateChange();
             break;
           case 'lesson.learned':
@@ -3141,8 +3171,7 @@ export class FutrynClient {
         const stored = this.ports.getSession(session.id);
         if (stored?.recovery) {
           session.messages = stored.recovery.messages;
-          if (this.verificationRecord?.sessionId === session.id)
-            this.verificationRecord = {sessionId: session.id, verdict: recoveredVerification(stored.recovery)};
+          if (this.verificationRecord?.sessionId === session.id) this.restoreVerification(session.id, stored.recovery);
         }
       } catch {
         /* Preserve the original turn error if session storage is unavailable during teardown. */
@@ -3151,6 +3180,20 @@ export class FutrynClient {
       throw err;
     } finally {
       flushUsage();
+      const unsettled =
+        this.verificationRecord?.sessionId === session.id &&
+        this.verificationRecord.verdict?.stopReason === 'in_progress'
+          ? this.verificationRecord.verdict
+          : undefined;
+      if (unsettled) {
+        try {
+          this.restoreVerification(session.id, this.ports.getSession(session.id)?.recovery);
+        } catch {
+          // The durable journal may be unavailable during teardown.
+        }
+        if (!this.verificationRecord?.verdict || this.verificationRecord.verdict.stopReason === 'in_progress')
+          this.recordVerification(session.id, {...unsettled, status: 'unknown', stopReason: 'interrupted'});
+      }
       // Reservations are transient; the inbox row is acknowledged atomically by the backend.
       // If acceptance failed, the durable row remains available for a later explicit retry.
       this.claimedNextTurn.delete(session.id);
@@ -3160,6 +3203,7 @@ export class FutrynClient {
       this.streamingText = '';
       this.streamingSteps = [];
       this.ports.notifyScheduledIdle?.(session.id);
+      if (unsettled) this.notifyStateChange();
     }
   }
 
@@ -3800,41 +3844,259 @@ export class FutrynClient {
   private sessionPreferences: UserPreferences = {...DEFAULT_USER_PREFERENCES};
   private verificationDefault: VerificationMode = 'off';
   private readonly verificationOverrides = new Map<string | undefined, VerificationMode>();
-  private verificationRecord?: {sessionId: string; verdict: VerificationVerdict | null};
+  private readonly verificationOptions = new Map<string | undefined, VerificationOptions>();
+  private persistPendingVerificationMode = false;
+  private verificationRecord?: {
+    sessionId: string;
+    verdict: VerificationVerdict | null;
+    freshness?: VerificationFreshness;
+    resumedMode?: VerificationMode;
+    rounds?: VerificationRoundDelta[];
+  };
+  private verificationFreshnessTask?: {controller: AbortController; promise: Promise<void>};
+  private verificationRecheck?: AbortController;
+  private resumeEpoch = 0;
+
+  private sessionVerificationMode(id: string | undefined): VerificationMode | undefined {
+    const override = this.verificationOverrides.get(id);
+    if (override !== undefined || id === undefined) return override;
+    const modes =
+      this.ports.userPreferencesStore?.readSessionVerificationModes?.() ??
+      this.ports.settings.read().sessionVerificationModes;
+    return modes?.[id];
+  }
 
   verification(): VerificationSnapshot {
-    const settingsMode = this.ports.userPreferencesStore?.readVerification?.().mode ?? this.verificationDefault;
+    const settings = this.ports.userPreferencesStore?.readVerification?.();
+    const settingsMode = settings?.mode ?? this.verificationDefault;
     const id = this.currentSession?.id;
+    const mode = this.sessionVerificationMode(id) ?? settingsMode;
+    const record = this.verificationRecord?.sessionId === id ? this.verificationRecord : undefined;
+    const options = {
+      ...verificationOptionsSchema.strip().parse(settings ?? {}),
+      ...this.verificationOptions.get(id),
+    };
     return {
-      mode: this.verificationOverrides.get(id) ?? settingsMode,
+      mode,
       settingsMode,
-      verdict:
-        this.verificationRecord?.sessionId === id && this.verificationRecord
-          ? structuredClone(this.verificationRecord.verdict)
-          : null,
+      verdict: structuredClone(record?.verdict ?? null),
+      ...(record?.freshness ? {freshness: record.freshness} : {}),
+      ...(record?.resumedMode && record.resumedMode !== mode ? {resumedFromMode: record.resumedMode} : {}),
+      ...(Object.keys(options).length ? {options} : {}),
+      ...(record?.rounds?.length ? {rounds: structuredClone(record.rounds)} : {}),
     };
   }
 
-  setVerificationMode(mode: VerificationMode, scope: 'session' | 'user' = 'session'): VerificationSnapshot {
-    if (!verificationModeSchema.safeParse(mode).success || (scope !== 'session' && scope !== 'user'))
+  setVerificationMode(mode: VerificationMode, scope: 'session' | 'user' | 'run' = 'session'): VerificationSnapshot {
+    if (!verificationModeSchema.safeParse(mode).success || !['session', 'user', 'run'].includes(scope))
       throw new FutrynError('INVALID_INPUT');
+    const id = this.currentSession?.id;
     if (scope === 'user') {
       this.ports.userPreferencesStore?.writeVerificationMode?.(mode);
+      if (id && this.sessionVerificationMode(id) !== undefined) this.rememberVerificationMode(id);
       this.verificationDefault = mode;
-      this.verificationOverrides.delete(this.currentSession?.id);
+      this.verificationOverrides.delete(id);
     } else {
-      this.verificationOverrides.set(this.currentSession?.id, mode);
+      if (scope === 'session' && id) this.rememberVerificationMode(id, mode);
+      if (!id) this.persistPendingVerificationMode = scope === 'session';
+      this.verificationOverrides.set(id, mode);
     }
     this.notifyStateChange();
     return this.verification();
   }
 
+  async setVerificationOptions(patch: VerificationOptions): Promise<VerificationSnapshot> {
+    const parsed = verificationOptionsSchema.safeParse(patch);
+    if (!parsed.success) throw new FutrynError('INVALID_INPUT');
+    const id = this.currentSession?.id;
+    this.verificationOptions.set(id, {...this.verificationOptions.get(id), ...parsed.data});
+    this.notifyStateChange();
+    return this.verification();
+  }
+
+  private rememberVerificationMode(sessionId: string, mode?: VerificationMode): void {
+    const preferences = this.ports.userPreferencesStore;
+    if (preferences?.writeSessionVerificationMode) {
+      preferences.writeSessionVerificationMode(sessionId, mode);
+      return;
+    }
+    this.ports.settings.update(settings => {
+      const modes = {...settings.sessionVerificationModes};
+      delete modes[sessionId];
+      if (mode !== undefined) modes[sessionId] = mode;
+      if (Object.keys(modes).length)
+        settings.sessionVerificationModes = Object.fromEntries(Object.entries(modes).slice(-200));
+      else delete settings.sessionVerificationModes;
+    });
+  }
+
   private carryVerificationMode(sessionId: string): void {
     if (this.currentSession) return;
     const mode = this.verificationOverrides.get(undefined);
-    if (mode === undefined) return;
-    this.verificationOverrides.set(sessionId, mode);
-    this.verificationOverrides.delete(undefined);
+    if (mode !== undefined) {
+      if (this.persistPendingVerificationMode) this.rememberVerificationMode(sessionId, mode);
+      this.verificationOverrides.set(sessionId, mode);
+      this.verificationOverrides.delete(undefined);
+      this.persistPendingVerificationMode = false;
+    }
+    const options = this.verificationOptions.get(undefined);
+    if (options) {
+      this.verificationOptions.set(sessionId, options);
+      this.verificationOptions.delete(undefined);
+    }
+  }
+
+  private recordVerification(sessionId: string, verdict: VerificationVerdict): void {
+    const prior = this.verificationRecord?.sessionId === sessionId ? this.verificationRecord : undefined;
+    const sameTurn = prior?.verdict?.turnId === verdict.turnId;
+    const rounds = sameTurn ? [...(prior?.rounds ?? [])] : [];
+    if (verdict.stopReason !== 'in_progress' || sameTurn || verdict.correctionRounds) {
+      const round = verdict.correctionRounds ?? 0;
+      const previousStatuses = new Map((sameTurn ? prior?.verdict?.criteria : [])?.map(c => [c.id, c.status]));
+      const previousRound = rounds.at(-1);
+      const changed = new Set(previousRound?.round === round ? previousRound.changedCriteria : []);
+      if (previousStatuses.size)
+        for (const c of verdict.criteria) if (previousStatuses.get(c.id) !== c.status) changed.add(c.id);
+      const delta = {
+        round,
+        passed: verdict.passed,
+        required: verdict.required,
+        status: verdict.status,
+        ...(changed.size ? {changedCriteria: [...changed]} : {}),
+      };
+      if (previousRound?.round === round) rounds.pop();
+      rounds.push(delta);
+    }
+    this.verificationRecord = {sessionId, verdict: structuredClone(verdict), rounds: rounds.slice(-8)};
+  }
+
+  private restoreVerification(sessionId: string, recovery?: RecoveredConversation, resumed = false): void {
+    this.abortVerificationFreshness();
+    this.verificationRecheck?.abort();
+    const verdict = recoveredVerification(recovery);
+    this.verificationRecord = {sessionId, verdict: null};
+    if (!verdict) return;
+    const turn = recovery?.turns.find(item => item.id === verdict.turnId);
+    for (const {data} of turn?.events ?? [])
+      if (data.type === 'verification.updated' || data.type === 'verification.started')
+        this.recordVerification(sessionId, data.verdict);
+    this.recordVerification(sessionId, verdict);
+    if (resumed) {
+      this.verificationRecord.resumedMode = verdict.mode;
+      this.startVerificationFreshness();
+    }
+  }
+
+  private abortVerificationFreshness(): void {
+    this.resumeEpoch++;
+    this.verificationFreshnessTask?.controller.abort();
+    this.verificationFreshnessTask = undefined;
+  }
+
+  private startVerificationFreshness(): void {
+    const record = this.verificationRecord;
+    const verdict = record?.verdict;
+    if (!record || !verdict || record.sessionId !== this.currentSession?.id) return;
+    const hasRuntimeEvidence = verdict.evidence.some(
+      item => !item.stale && item.probe && item.probe.kind !== 'command',
+    );
+    if (!verdict.workspaceDigest && !hasRuntimeEvidence) {
+      record.freshness = 'unavailable';
+      return;
+    }
+    record.freshness = 'pending';
+    const controller = new AbortController();
+    const epoch = this.resumeEpoch;
+    const promise = Promise.resolve().then(async () => {
+      let freshness: VerificationFreshness = hasRuntimeEvidence ? 'changed' : 'unavailable';
+      try {
+        if (!controller.signal.aborted && this.ports.checkVerificationFreshness)
+          freshness = await this.ports.checkVerificationFreshness(
+            {
+              workspaceDigest: verdict.workspaceDigest ?? '',
+              coverage: verdict.workspaceCoverage,
+              pinnedOracles: [
+                ...new Set(verdict.criteria.flatMap(c => c.oracles.filter(o => o.digest).map(o => o.path))),
+              ],
+              hasRuntimeEvidence,
+            },
+            controller.signal,
+          );
+      } catch {
+        freshness = 'unavailable';
+      }
+      if (
+        epoch !== this.resumeEpoch ||
+        this.verificationRecord !== record ||
+        this.currentSession?.id !== record.sessionId
+      )
+        return;
+      record.freshness = freshness === 'pending' ? 'unavailable' : freshness;
+      this.verificationFreshnessTask = undefined;
+      this.notifyStateChange();
+    });
+    this.verificationFreshnessTask = {controller, promise};
+  }
+
+  async checkVerificationFreshness(): Promise<VerificationSnapshot> {
+    if (!this.sending && !this.verificationRecheck && !this.verificationFreshnessTask)
+      this.startVerificationFreshness();
+    await this.verificationFreshnessTask?.promise;
+    return this.verification();
+  }
+
+  async recheckVerification(criterionId?: string, signal?: AbortSignal): Promise<VerificationSnapshot> {
+    if (criterionId !== undefined && (typeof criterionId !== 'string' || !criterionId))
+      throw new FutrynError('INVALID_INPUT');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    const record = this.verificationRecord;
+    const port = this.ports.recheckVerification;
+    if (!record?.verdict || record.sessionId !== this.currentSession?.id || !port)
+      return {
+        ...this.verification(),
+        recheck: {ran: 0, skippedReason: 'No mechanical check is available. Use /verify rerun.'},
+      };
+    await this.verificationFreshnessTask?.promise;
+    if (record !== this.verificationRecord || this.currentSession?.id !== record.sessionId)
+      throw new FutrynError('CANCELLED');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
+    const controller = new AbortController();
+    const operationSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    this.verificationRecheck = controller;
+    try {
+      const {verdict, ran, skippedReason, freshness} = await port(
+        {
+          sessionId: record.sessionId,
+          verdict: structuredClone(record.verdict),
+          criterionId,
+        },
+        operationSignal,
+      );
+      if (operationSignal.aborted || record !== this.verificationRecord || this.currentSession?.id !== record.sessionId)
+        throw new FutrynError('CANCELLED');
+      if (
+        ran > 0 ||
+        (freshness !== undefined && freshness !== record.freshness) ||
+        verdict.status !== record.verdict.status ||
+        verdict.criteria.some((criterion, index) => {
+          const prior = record.verdict?.criteria[index];
+          return (
+            criterion.status !== prior?.status ||
+            criterion.reason !== prior.reason ||
+            criterion.oracles.some((oracle, index) => oracle.status !== prior.oracles[index]?.status)
+          );
+        })
+      ) {
+        this.recordVerification(record.sessionId, verdict);
+        this.verificationRecord!.freshness = freshness ?? (ran > 0 ? 'current' : record.freshness);
+        this.verificationRecord!.resumedMode = record.resumedMode;
+        this.notifyStateChange();
+      }
+      return {...this.verification(), recheck: {ran, ...(skippedReason ? {skippedReason} : {})}};
+    } finally {
+      if (this.verificationRecheck === controller) this.verificationRecheck = undefined;
+    }
   }
 
   userPreferences(): UserPreferences {

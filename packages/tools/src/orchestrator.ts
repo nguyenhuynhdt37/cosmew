@@ -96,7 +96,7 @@ export class ToolOrchestrator {
   ) {
     this.workspace = new VerificationWorkspace(options, readOracle);
     this.ui = UiObservations.forConnection(options.mcp);
-    this.browser = new BrowserObservations({
+    this.browser = BrowserObservations.forConnection(options.mcp, {
       inspectScreenshot: inspectScreenshotAttachment,
       serverLogs: (observation, url, sessionId) => browserServerLogs(options, observation, url, sessionId),
     });

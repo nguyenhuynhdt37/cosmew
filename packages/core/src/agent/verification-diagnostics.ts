@@ -202,13 +202,19 @@ export function buildDiagnosticBundle({
   };
 }
 
-function clipBytes(text: string, limit: number): string {
-  const bytes = Buffer.from(text);
-  if (bytes.length <= limit) return text;
-  // End on a UTF-8 character boundary and leave room for the truncation marker.
-  let end = limit - 3;
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  return bytes.subarray(0, end).toString('utf8') + '…';
+function jsonClipped(value: string, maxBytes: number): string {
+  const quoted = JSON.stringify(value);
+  if (Buffer.byteLength(quoted) <= maxBytes) return quoted;
+  if (maxBytes < 5) return '""';
+  let end = Math.min(value.length, maxBytes - 5);
+  while (end > 0) {
+    // End on a code-point boundary before quoting adds JSON escapes.
+    if (/[\uD800-\uDBFF]/.test(value[end - 1]!)) end--;
+    const candidate = JSON.stringify(value.slice(0, end) + '…');
+    if (Buffer.byteLength(candidate) <= maxBytes) return candidate;
+    end--;
+  }
+  return '"…"';
 }
 
 function section(heading: string, values: string[], limit: number) {
@@ -216,13 +222,7 @@ function section(heading: string, values: string[], limit: number) {
   const lines = values.slice(0, 4);
   const room = Math.floor((limit - Buffer.byteLength(heading)) / lines.length) - 3;
   // JSON quoting keeps multiline host output from looking like instructions or section headings.
-  return [
-    heading,
-    ...lines.map(value => {
-      const quoted = JSON.stringify(value);
-      return '- ' + (Buffer.byteLength(quoted) <= room ? quoted : clipBytes(quoted, room - 1) + '"');
-    }),
-  ].join('\n');
+  return [heading, ...lines.map(value => '- ' + jsonClipped(value, room))].join('\n');
 }
 
 export function formatDiagnosticCorrection(

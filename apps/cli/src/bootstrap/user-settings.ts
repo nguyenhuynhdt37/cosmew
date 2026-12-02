@@ -8,6 +8,7 @@ import {
   type AppearanceConfig,
   type PartialAppearanceConfig,
   verificationSettingsSchema,
+  verificationModeSchema,
   type VerificationSettings,
   type VerificationMode,
 } from '@cosmew/contracts';
@@ -125,6 +126,29 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   writeVerificationMode(mode: VerificationMode): void {
     const settings = this.readVerification();
     this.save({...this.raw, verification: {...settings, mode}});
+    if (this.messages.length) throw new Error(this.messages[0]);
+  }
+
+  readSessionVerificationModes(): Record<string, VerificationMode> {
+    this.load();
+    const modes = this.raw.sessionVerificationModes;
+    if (this.blocked || this.corrupt !== undefined || !record(modes)) return {};
+    const entries = Object.entries(modes).flatMap(([id, mode]) => {
+      const value = verificationModeSchema.safeParse(mode);
+      return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) && value.success ? [[id, value.data] as const] : [];
+    });
+    return Object.fromEntries(entries.slice(-200));
+  }
+
+  writeSessionVerificationMode(sessionId: string, mode?: VerificationMode): void {
+    const modes = this.readSessionVerificationModes();
+    if (mode === undefined && !Object.hasOwn(modes, sessionId)) return;
+    delete modes[sessionId];
+    if (mode !== undefined) modes[sessionId] = mode;
+    const raw = {...this.raw};
+    if (Object.keys(modes).length) raw.sessionVerificationModes = Object.fromEntries(Object.entries(modes).slice(-200));
+    else delete raw.sessionVerificationModes;
+    this.save(raw);
     if (this.messages.length) throw new Error(this.messages[0]);
   }
 

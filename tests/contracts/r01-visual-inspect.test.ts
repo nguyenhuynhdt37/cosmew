@@ -489,7 +489,13 @@ describe('non-PNG dimension sniffing', () => {
     ['WebP VP8', riff('VP8 ', [0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x00, 0x03, 0x00, 0x04, 0, 0]), 'webp', 768, 1024],
     ['JPEG SOF0', jpeg(0xc0, 1280, 800), 'jpeg', 1280, 800],
     ['JPEG SOF2', jpeg(0xc2, 390, 844), 'jpeg', 390, 844],
-    ['GIF89a', Buffer.from([...Buffer.from('GIF89a', 'latin1'), 0x40, 0x01, 0xc8, 0x00, 0, 0, 0]), 'gif', 320, 200],
+    [
+      'GIF89a',
+      Buffer.from([...Buffer.from('GIF89a', 'latin1'), 0x40, 0x01, 0xc8, 0x00, 0, 0, 0, 0x3b]),
+      'gif',
+      320,
+      200,
+    ],
   ];
   for (const [name, bytes, format, width, height] of cases)
     test(`${name} reports dimensions honestly without pixel statistics`, () => {

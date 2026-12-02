@@ -24,7 +24,7 @@ export function reviewPacket(
       id: c.id,
       requirement: redact(c.text).slice(0, 600),
       hostStatus: c.status,
-      reason: c.reason.slice(0, 240),
+      reason: redact(c.reason).slice(0, 240),
       oracles: c.oracles.slice(0, 8).map(o => ({path: redact(o.path), status: o.status})),
     });
     if (!fits()) {
@@ -44,8 +44,8 @@ export function reviewPacket(
       status: item.status,
       stale: item.stale,
       flaky: item.flaky,
-      reason: item.reason.slice(0, 240),
-      ...(item.probe ? {output: item.probe.excerpt.slice(0, 320)} : {}),
+      reason: redact(item.reason).slice(0, 240),
+      ...(item.probe ? {output: redact(item.probe.excerpt).slice(0, 320)} : {}),
     });
     if (fits()) ids.add(id);
     else observations.pop();

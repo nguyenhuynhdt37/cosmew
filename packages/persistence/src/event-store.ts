@@ -14,6 +14,7 @@ import {
   type RecoveredConversation,
   type StoredMessage,
   type TurnState,
+  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {groupEvents, reconstructConversation, type EventRow, type TurnRow} from './journal-reconstruction';
 const owner = crypto.randomUUID();
@@ -196,6 +197,31 @@ export class ExecutionJournal {
         this.append(id, row.id, {type: 'requirement.superseded', id: requirementId, byId});
       })
       .immediate();
+  }
+  recordVerification(id: string, turnId: string, verdict: VerificationVerdict): number {
+    try {
+      return this.db
+        .transaction(() => {
+          this.abandonDead(id);
+          if (
+            this.db
+              .query("SELECT 1 FROM execution_turns WHERE conversation=? AND state IN ('pending','running')")
+              .get(id)
+          )
+            throw new FutrynError('POLICY');
+          const row = this.db
+            .query('SELECT id,state FROM execution_turns WHERE conversation=? AND id=?')
+            .get(id, turnId) as Pick<TurnRow, 'id' | 'state'> | null;
+          if (!row) throw new FutrynError('NOT_FOUND');
+          if (row.state === 'pending' || row.state === 'running') throw new FutrynError('POLICY');
+          if (verdict.turnId !== row.id || verdict.stopReason === 'in_progress') throw new FutrynError('INVALID_INPUT');
+          return this.append(id, row.id, {type: 'verification.completed', verdict});
+        })
+        .immediate();
+    } catch (e) {
+      if (e instanceof FutrynError) throw e;
+      throw new FutrynError('STORAGE');
+    }
   }
   finish(id: string, revision: number, state: TurnState, errorCode?: string): void {
     const row = this.db

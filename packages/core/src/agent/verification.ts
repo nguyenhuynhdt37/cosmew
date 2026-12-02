@@ -17,6 +17,7 @@ import {
   type TurnBudget,
   type Usage,
   type VerificationCriterion,
+  type VerificationCoverage,
   type VerificationDispatch,
   type VerificationEvidence,
   type VerificationOracle,
@@ -349,6 +350,7 @@ export class VerificationTurn {
   private surfaceRequest?: Promise<ProductSurfaceProfile | undefined>;
   private surface?: ProductSurfaceProfile;
   private restoredDigest?: string;
+  private restoredCoverage?: VerificationCoverage;
   private restoredPins: string[] = [];
   private reviewed?: {generation: number; finding: NonNullable<VerificationVerdict['reviewer']>};
   private explored?: {generation: number; finding: NonNullable<VerificationVerdict['exploratory']>};
@@ -382,12 +384,10 @@ export class VerificationTurn {
                 [...this.binding.values(), ...this.candidates].flatMap(c => c.oracles.filter(oracle => oracle.digest)),
               previous: () => {
                 const checkpoint = this.source()?.verificationWorkspace;
-                return (
-                  checkpoint && {
-                    ...checkpoint,
-                    workspaceDigest: checkpoint.workspaceDigest ?? this.restoredDigest,
-                  }
-                );
+                if (checkpoint)
+                  return {...checkpoint, workspaceDigest: checkpoint.workspaceDigest ?? this.restoredDigest};
+                if (this.restoredDigest)
+                  return {coverage: this.restoredCoverage ?? 'complete', workspaceDigest: this.restoredDigest};
               },
               restoredPins: () => this.restoredPins,
               record: recordWorkspace,
@@ -450,6 +450,8 @@ export class VerificationTurn {
     const prior = recoveredVerification(recovery);
     if (!prior) return;
     this.restoredDigest = prior.workspaceDigest;
+    this.restoredCoverage = prior.workspaceCoverage;
+    for (const criterion of prior.criteria) if (criterion.status === 'pass') this.everPassedCriteria.add(criterion.id);
     this.restoredPins = [...new Set(prior.criteria.flatMap(c => c.oracles.filter(o => o.digest).map(o => o.path)))];
     const criteria = prior.criteria.map(reusableCriterion);
     this.binding = new Map(criteria.filter(c => c.binding).map(c => [c.id, c]));
@@ -518,6 +520,7 @@ export class VerificationTurn {
             if (!oracles.some(oracle => oracle.path === path)) oracles.push({path, status: 'unavailable'});
           binding.set(id, {
             ...prior,
+            text: this.redact(prior.text),
             commands: direct.commands,
             commandGroups: direct.commandGroups,
             writePath: direct.writePath,
@@ -535,7 +538,7 @@ export class VerificationTurn {
           sourceId: requirement.id,
           sourceDigest: requirement.digest,
           acceptedSeq: requirement.seq,
-          text: span.text,
+          text: this.redact(span.text),
           binding: true,
           ...direct,
           oracles,
@@ -652,6 +655,10 @@ export class VerificationTurn {
     const ledger = this.source();
     if (!ledger) return;
     const fingerprints = new Map<string, VerificationOracle | undefined>();
+    const fingerprint = async (path: string) => {
+      if (!fingerprints.has(path)) fingerprints.set(path, await this.port?.verificationOracle?.(path, signal));
+      return fingerprints.get(path);
+    };
     const authorized = new Map<string, number>();
     for (const criterion of this.binding.values()) {
       for (const path of editablePaths(criterion))
@@ -662,9 +669,27 @@ export class VerificationTurn {
     );
     for (const criterion of [...this.binding.values(), ...this.candidates]) {
       const writes = ledger.verificationWrites.filter(write => write.seq > criterion.acceptedSeq);
-      const unknownPaths = writes.some(
+      const incompleteWrites = writes.filter(
         write => write.unscoped && (!write.workspace || write.workspace.pathsIncomplete),
       );
+      const reopened =
+        incompleteWrites.length > 0 &&
+        incompleteWrites.every(write => write.workspace?.reopenedBaseline && write.workspace.coverage !== 'truncated');
+      const paths = [...new Set(criterion.commands?.flatMap(commandOracles))];
+      let pinned = reopened && paths.length > 0;
+      if (pinned) {
+        for (const path of paths) {
+          const pin = criterion.oracles.find(
+            oracle => oracle.path === path && oracle.status === 'pinned' && oracle.digest,
+          );
+          const current = pin && (await fingerprint(path));
+          if (!current || current.digest !== pin?.digest || current.canonicalPath !== pin.canonicalPath) {
+            pinned = false;
+            break;
+          }
+        }
+      }
+      const unknownPaths = incompleteWrites.length > 0 && !pinned;
       const unknownScopedWrite = writes.some(write => write.unscoped && !write.workspace);
       if (criterion.commands?.length || criterion.runtime) {
         // Also account for runner, fixture and test changes that were not named in the request.
@@ -714,9 +739,7 @@ export class VerificationTurn {
         }
         const edit = changes.at(-1);
         if (!oracle.digest && !edit) continue;
-        if (!fingerprints.has(oracle.path))
-          fingerprints.set(oracle.path, await this.port?.verificationOracle?.(oracle.path, signal));
-        const current = fingerprints.get(oracle.path);
+        const current = await fingerprint(oracle.path);
         if (!current) {
           oracle.status = 'unavailable';
           continue;
@@ -913,6 +936,7 @@ export class VerificationTurn {
       passed,
       ...(this.explored?.generation === generation ? {exploratory: this.explored.finding} : {}),
       ...(this.correctionRounds ? {correctionRounds: this.correctionRounds} : {}),
+      maxCorrectionRounds: this.maxCorrectionRounds,
       budget: {limits: {...this.limits}, used: this.used(), corrections: this.correctionRounds},
     };
   }
@@ -1096,7 +1120,7 @@ export class VerificationTurn {
     window: number,
     maxOutputTokens?: number,
     maxEstimatedCostUSD?: number,
-  ): Promise<Usage | undefined> {
+  ): Promise<{usage: Usage; stepsUsed: number; toolCallsUsed: number} | undefined> {
     const exploratory = this.settings.exploratory === true;
     if (
       this.reviewAttempted ||
@@ -1117,6 +1141,10 @@ export class VerificationTurn {
     if (!this.baseline) this.reserveRemainingTurn();
     const preparingAt = Date.now();
     const used = this.used();
+    const remainingSteps = Math.max(1, (this.limits.maxSteps ?? LIMITS.maxSteps) - used.steps);
+    const remainingCalls = Math.max(0, (this.limits.maxToolCalls ?? LIMITS.maxToolCalls) - used.toolCalls);
+    const maxSteps = exploratory ? Math.min(5, remainingSteps) : 1;
+    const maxToolCalls = exploratory ? Math.min(12, remainingCalls) : 0;
     const tokens = Math.min(window, (this.limits.maxTokens ?? LIMITS.maxTokens) - used.tokens);
     const timeAvailable = (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - used.durationMs;
     const cost = Math.min((this.limits.maxCostUSD ?? Infinity) - used.knownCostUSD, maxEstimatedCostUSD ?? Infinity);
@@ -1140,8 +1168,8 @@ export class VerificationTurn {
               selection,
               observationPacket: packet.packet,
               budget: {
-                maxSteps: 1,
-                maxToolCalls: 0,
+                maxSteps,
+                maxToolCalls,
                 maxTokens: tokens,
                 maxDurationMs: duration,
                 ...(Number.isFinite(cost) ? {maxCostUSD: Math.min(cost, 1000)} : {}),
@@ -1199,7 +1227,7 @@ export class VerificationTurn {
               }
             : advisoryFinding(response?.finding, allowedReviewIds, packet.audited, verdict.evidence, this.redact),
       };
-    return usage;
+    return {usage, stepsUsed: response?.stepsUsed ?? 1, toolCallsUsed: response?.toolCallsUsed ?? 0};
   }
 
   private gapKey(verdict: VerificationVerdict): string {
@@ -1292,6 +1320,7 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
     verdict.risk ? `Adaptive risk is ${verdict.risk}. ${verdict.riskReasons?.[0] ?? ''}` : '',
     verdict.reviewer ? `Independent review — ${verdict.reviewer.summary}` : '',
     verdict.reviewer?.note ?? '',
+    verdict.exploratory ? `Exploratory verification — ${verdict.exploratory.summary}` : '',
   ]
     .filter(Boolean)
     .join(' ');

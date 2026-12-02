@@ -136,6 +136,7 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
   let requestFinished = false;
   let verificationMode: 'light' | 'strict' | 'adaptive' | undefined;
   let verificationFinished = false;
+  let verificationBaseline = false;
   let finished = false;
 
   for (const [position, event] of turn.events.entries()) {
@@ -144,6 +145,17 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
     // Idle host mutations are ordered journal metadata, outside the turn's execution lifecycle.
     if (e.type === 'requirement.superseded') {
       if (!finished) throw corrupt();
+      continue;
+    }
+    if (e.type === 'verification.completed' && finished) {
+      if (
+        e.verdict.turnId !== turn.id ||
+        e.verdict.stopReason === 'in_progress' ||
+        (verificationMode && verificationMode !== e.verdict.mode)
+      )
+        throw corrupt();
+      verificationMode ??= e.verdict.mode;
+      verificationFinished = true;
       continue;
     }
     if (finished) throw corrupt();
@@ -195,7 +207,9 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
           throw corrupt();
         break;
       case 'verification.workspace':
-        if (!verificationMode || verificationFinished) throw corrupt();
+        // The first workspace sample contributes to the published starting verdict.
+        if (verificationFinished || (!verificationMode && (requested.size || verificationBaseline))) throw corrupt();
+        if (!verificationMode) verificationBaseline = true;
         break;
       case 'verification.completed':
         if (
@@ -206,6 +220,7 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
           (!verificationMode && !['cancelled', 'interrupted'].includes(e.verdict.stopReason))
         )
           throw corrupt();
+        verificationMode ??= e.verdict.mode;
         verificationFinished = true;
         break;
       case 'tool.call':

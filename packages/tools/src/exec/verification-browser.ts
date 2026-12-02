@@ -2,7 +2,7 @@ import {browserProbeTool, type VerificationProbe} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {probeDigest, probeText, redactVerificationTaskLogs} from '../handlers/verification-probes';
-import {parseDomLayoutIssues} from './visual-inspect';
+import {negativeLayoutDetail, parseDomLayoutIssues} from './visual-inspect';
 
 type BrowserProbe = Extract<VerificationProbe, {kind: 'browser'}>;
 type BrowserObservation = BrowserProbe['observation'];
@@ -34,28 +34,37 @@ const NETWORK_ERROR = /\b(?:net::)?(?:ERR_[A-Z][A-Z0-9_]*|ECONNREFUSED|ECONNRESE
 const HTTP_FAILURE =
   /(?:\[(?:(?:failed|success)\s*-\s*)?|\bstatus(?:\s+code)?(?:\s+of|\s*[:=])\s*(?:\[(?:failed\s*-\s*)?)?|\bHTTP(?:\/\d+(?:\.\d+)?)?\s+)([45]\d\d)\b/i;
 const HTTP_URL = /https?:\/\/[^\s<>"'`]+/gi;
-const SNAPSHOT_SECTION = /^#{2,3} (?:(?:latest )?(?:page )?snapshot|ran playwright code)\s*$/i;
+const SNAPSHOT_SECTION = /^#{2,3}[ \t]+(?:(?:latest )?(?:page )?snapshot|ran playwright code)\s*$/i;
+// Playwright also lists the snapshot as the final item of its page state.
+const SNAPSHOT_ITEM = /^[ \t]*-[ \t]+Page Snapshot:?[ \t]*$/i;
+const REPORT_HEADING = /^#{2,3}[ \t]+\S/;
 const METHOD = '(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)';
 const REQUEST_METHOD = new RegExp('(?:^|\\s)\\[?' + METHOD + '\\]?(?=\\s|$)', 'i');
 const LAYOUT_KIND = /^(?:horizontal_overflow|overlap|clipped_text|broken_image|empty_container)$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const WILDCARD = new Set(['0.0.0.0', '[::]']);
+// Inputs are parsed before they are bounded, so long snapshots cannot push metadata out of view.
+const REPORT_INPUT_BYTES = 256 * 1024;
+const REPORT_BYTES = 64 * 1024;
+const EXCERPT_BYTES = 24000;
+const MAX_PREVIOUS_IMAGE = 1024 * 1024;
 
 // Playwright reports a page heading and Chrome DevTools reports the selected page. Keep
 // snapshot text and generated code out of the metadata from which we read URLs and errors.
-function browserReport(raw: string) {
+// Snapshot text is untrusted page content. A fence line in it can close the fence early, so a
+// snapshot section ends only at a report heading outside its fences, or at the end of the text.
+export function browserReport(raw: string) {
   const lines: string[] = [];
   let section = false;
   let fence: string | undefined;
   for (const line of raw.split('\n')) {
     if (fence) {
-      if (line.trim() === fence) {
-        fence = undefined;
-        section = false;
-      }
+      if (line.trim() === fence) fence = undefined;
       continue;
     }
-    if (/^#{2,3} /.test(line)) section = SNAPSHOT_SECTION.test(line);
-    if (section) fence = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (REPORT_HEADING.test(line)) section = SNAPSHOT_SECTION.test(line);
+    else if (!section && SNAPSHOT_ITEM.test(line)) section = true;
+    if (section) fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     else lines.push(line);
   }
   return lines.join('\n');
@@ -69,22 +78,60 @@ function reportedPage(report: string): string | undefined {
   if (urls.size) return urls.size === 1 ? urls.values().next().value : '';
 }
 
-function browserRedactor(redact: Redact): Redact {
+function decodeParam(value: string) {
+  try {
+    return decodeURIComponent(value.replaceAll('+', ' '));
+  } catch {
+    return value;
+  }
+}
+
+const isSensitiveUrlParamKey = (key: string) => isSensitiveConfigKey(key) || key.toLowerCase() === 'code';
+
+// Masks each sensitive `key=value` pair and keeps the encoding of the others. Undefined means unchanged.
+function redactParams(query: string, redact: Redact): string | undefined {
+  let changed = false;
+  const pairs = query.split('&').map(pair => {
+    const split = pair.indexOf('=');
+    const key = split < 0 ? pair : pair.slice(0, split);
+    const decoded = decodeParam(key);
+    if (redact(decoded) !== decoded) {
+      changed = true;
+      return '[REDACTED]';
+    }
+    const value = split < 0 ? undefined : decodeParam(pair.slice(split + 1));
+    if (value === undefined || !(isSensitiveUrlParamKey(decoded) || redact(value) !== value)) return pair;
+    changed = true;
+    return key + '=[REDACTED]';
+  });
+  return changed ? pairs.join('&') : undefined;
+}
+
+/** Masks URL credentials, plus sensitive query parameters, including those of SPA hash routes. */
+export function browserRedactor(redact: Redact): Redact {
   return text =>
     redact(text).replace(HTTP_URL, raw => {
-      if (!/[?#]/.test(raw) || !URL.canParse(raw)) return raw;
+      if (!/[?#@]/.test(raw) || !URL.canParse(raw)) return raw;
       const url = new URL(raw);
-      for (const name of [...url.searchParams.keys()]) {
-        if (isSensitiveConfigKey(name) || url.searchParams.getAll(name).some(value => redact(value) !== value))
-          url.searchParams.set(name, '[REDACTED]');
+      const credentials = !!(url.username || url.password);
+      let changed = credentials;
+      url.username = url.password = '';
+      const search = url.search ? redactParams(url.search.slice(1), redact) : undefined;
+      if (search !== undefined) {
+        url.search = '?' + search;
+        changed = true;
       }
-      const fragment = new URLSearchParams(url.hash.slice(1));
-      if (
-        url.hash.includes('=') &&
-        [...fragment].some(([key, value]) => isSensitiveConfigKey(key) || redact(value) !== value)
-      )
-        url.hash = '[REDACTED]';
-      return url.href;
+      // `#/route?token=…` (SPA routers) or `#access_token=…` (OAuth implicit flow).
+      const hash = url.hash.slice(1);
+      const query = hash.indexOf('?');
+      const route = query >= 0 ? hash.slice(0, query + 1) : hash.includes('=') ? '' : hash;
+      const fragment = route === hash ? undefined : redactParams(hash.slice(route.length), redact);
+      if (fragment !== undefined) {
+        url.hash = route + fragment;
+        changed = true;
+      }
+      if (!changed) return raw;
+      return credentials ? url.href.replace(/^(https?:\/\/)/i, '$1[REDACTED]@') : url.href;
     });
 }
 
@@ -133,6 +180,7 @@ function browserTelemetry(report: string, action: BrowserObservation['action'], 
   };
   const layout = (kind: unknown, detail: unknown, viewport: unknown) => {
     if (typeof kind !== 'string' || !LAYOUT_KIND.test(kind) || typeof detail !== 'string') return;
+    if (negativeLayoutDetail(detail)) return;
     add(
       layoutIssues,
       {
@@ -274,6 +322,8 @@ type Navigation = {
   sessionId: string;
   actionTrail: string[];
   previousImage?: Uint8Array;
+  // An interaction since previousImage. Without one, an unchanged capture proves nothing.
+  actedSinceImage?: boolean;
 };
 
 interface BrowserObservationHooks {
@@ -284,12 +334,41 @@ interface BrowserObservationHooks {
   serverLogs?(observation: BrowserObservation, url: URL, sessionId: string): string | undefined;
 }
 
-export class BrowserObservations {
-  // Current focus belongs to the server connection, which can be shared between Cosmew sessions.
-  private readonly current = new Map<string, Navigation>();
-  private readonly inFlight = new Map<string, {overlap: boolean; count: number}>();
+type BrowserState = {
+  current: Map<string, Navigation>;
+  inFlight: Map<string, {overlap: boolean; count: number}>;
+};
 
-  constructor(private readonly hooks: BrowserObservationHooks = {}) {}
+const browserState = (): BrowserState => ({current: new Map(), inFlight: new Map()});
+
+export class BrowserObservations {
+  private static readonly byConnection = new WeakMap<object, BrowserState>();
+
+  /**
+   * Dispatchers that share an MCP connection share one browser, so they share navigation state.
+   * Hooks stay per dispatcher, because server log correlation belongs to its own session.
+   */
+  static forConnection(connection: object | undefined, hooks: BrowserObservationHooks = {}): BrowserObservations {
+    if (!connection) return new BrowserObservations(hooks);
+    let state = this.byConnection.get(connection);
+    if (!state) {
+      state = browserState();
+      this.byConnection.set(connection, state);
+    }
+    return new BrowserObservations(hooks, state);
+  }
+
+  // Current focus belongs to the server connection, which can be shared between Cosmew sessions.
+  private readonly current: Map<string, Navigation>;
+  private readonly inFlight: Map<string, {overlap: boolean; count: number}>;
+
+  constructor(
+    private readonly hooks: BrowserObservationHooks = {},
+    state: BrowserState = browserState(),
+  ) {
+    this.current = state.current;
+    this.inFlight = state.inFlight;
+  }
 
   begin(
     tool: string,
@@ -321,8 +400,13 @@ export class BrowserObservations {
       }
       const observed = output.status === 'ok';
       const redactBrowser = browserRedactor(redact);
-      const raw = probeText(redactBrowser, output.content, 24000);
-      const report = browserReport(probeText(text => text, output.content, 24000));
+      const raw = probeText(redactBrowser, output.content, EXCERPT_BYTES);
+      // Separate the snapshot first, then bound the metadata that remains.
+      const report = probeText(
+        text => text,
+        browserReport(probeText(text => text, output.content, REPORT_INPUT_BYTES)),
+        REPORT_BYTES,
+      );
       const reported = reportedPage(report);
       const actual = safePageURL(reported, redactBrowser);
       const name = tool.slice(`mcp__${server}__`.length);
@@ -354,24 +438,33 @@ export class BrowserObservations {
         );
         const previous = action === 'navigate' ? undefined : priorNav;
         const actionTrail = [...(previous?.actionTrail ?? []), entry].slice(-16);
-        const navigation = {
+        const navigation: Navigation = {
           url,
           callId: previous?.callId ?? callId,
           identity,
           sessionId,
           actionTrail,
           previousImage: previous?.previousImage,
+          actedSinceImage: !!previous?.actedSinceImage || action === 'interact',
         };
         observation.actionTrail = actionTrail;
-        if (action === 'screenshot' && this.hooks.inspectScreenshot) {
+        if (action === 'screenshot') {
+          let image: Uint8Array | undefined;
           try {
-            const inspected = this.hooks.inspectScreenshot(output, navigation.previousImage);
-            if (inspected.visual) observation.visual = inspected.visual;
-            if (inspected.image && inspected.image.byteLength <= 1024 * 1024)
-              navigation.previousImage = inspected.image.slice();
+            const inspected = this.hooks.inspectScreenshot?.(output, navigation.previousImage);
+            if (inspected?.visual) {
+              // A diff between two captures with no interaction between them is not an action result.
+              if (!navigation.actedSinceImage) delete inspected.visual.unchangedAfterAction;
+              observation.visual = inspected.visual;
+            }
+            if (inspected?.image && inspected.image.byteLength <= MAX_PREVIOUS_IMAGE) image = inspected.image.slice();
           } catch {
             // Inspection is ancillary. A failed inspection cannot attest a visual result.
           }
+          // A capture that cannot be retained ends the comparison chain, so the next capture is
+          // never diffed against an image from before it.
+          navigation.previousImage = image;
+          navigation.actedSinceImage = false;
         }
         const logs = this.hooks.serverLogs?.(observation, url, sessionId);
         if (logs) observation.serverLogs = logs;
@@ -399,14 +492,26 @@ export class BrowserObservations {
   }
 }
 
+const effectivePort = (url: URL) => url.port || (url.protocol === 'https:' ? '443' : '80');
+
+// `localhost` resolves to either loopback address, so it names the same server as each of them.
+function loopbackKeys(url: URL, announced = false): string[] {
+  const key = (host: string) => `${url.protocol}//${host}:${effectivePort(url)}`;
+  if (url.hostname === 'localhost') return [key('127.0.0.1'), key('[::1]')];
+  // A wildcard listener accepts loopback connections on its port.
+  if (announced && WILDCARD.has(url.hostname)) return [key('127.0.0.1'), key('[::1]')];
+  return LOOPBACK.has(url.hostname) ? [key(url.hostname)] : [];
+}
+
 function announcedOrigin(output: string, origins: ReadonlySet<string>) {
   return output.split('\n').some(line => {
+    // Dev servers often follow the URL with timing or a hint: `Local: http://localhost:3000 (ready in 120ms)`.
     const announcement =
-      /^(?:[-➜]\s*)?(?:(?:Local|Server|Ready):|(?:Server (?:is )?)?Listening (?:on|at)|Server running (?:at|on))\s*(https?:\/\/\S+)\s*$/i.exec(
+      /^(?:[-➜]\s*)?(?:(?:Local|Server|Ready):|(?:Server (?:is )?)?Listening (?:on|at)|Server running (?:at|on))\s*(https?:\/\/[^\s<>"'`]+)(?:\s.*)?$/i.exec(
         line.trim(),
       );
-    const url = pageURL(announcement?.[1]);
-    return url && origins.has(url.origin);
+    const url = pageURL(announcement?.[1]?.replace(/[),.;]+$/, ''));
+    return !!url && loopbackKeys(url, true).some(key => origins.has(key));
   });
 }
 
@@ -421,7 +526,7 @@ export function browserServerLogs(
     .filter(request => (request.status ?? 0) >= 500 || request.error)
     .map(request => pageURL(request.url));
   if (observation.pageErrors?.length) urls.push(page);
-  const origins = new Set(urls.flatMap(url => (url && LOOPBACK.has(url.hostname) ? [url.origin] : [])));
+  const origins = new Set(urls.flatMap(url => (url ? loopbackKeys(url) : [])));
   if (!origins.size) return;
   try {
     const matches = (options.commands.backgroundTasks?.() ?? []).flatMap(snapshot => {

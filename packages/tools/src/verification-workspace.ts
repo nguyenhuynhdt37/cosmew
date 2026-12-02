@@ -91,21 +91,23 @@ export class VerificationWorkspace {
       tracker.last = current;
 
       const changed = new Set<string>();
-      let unknown = !!(
-        !before &&
-        prior &&
-        'workspaceDigest' in prior &&
-        prior.workspaceDigest &&
-        prior.coverage === current.coverage &&
-        restoredDigest &&
-        restoredDigest !== prior.workspaceDigest
-      );
+      const reopenedBaseline =
+        !!(
+          !before &&
+          prior &&
+          'workspaceDigest' in prior &&
+          prior.workspaceDigest &&
+          restoredDigest &&
+          restoredDigest !== prior.workspaceDigest
+        ) ||
+        (!before && !!prior?.gitDigest && prior.gitDigest !== current.gitDigest);
+      let unknown = reopenedBaseline;
       if (prior?.gitDigest && current.gitDigest && prior.gitDigest !== current.gitDigest) {
         if (before?.gitDigest) {
           for (const path of new Set([...before.records.keys(), ...current.records.keys()]))
             if (before.records.get(path) !== current.records.get(path)) changed.add(path);
           unknown = before.head !== current.head;
-        } else unknown = true;
+        }
       }
       for (const [path, pin] of current.oracles) {
         const previous = before?.oracles.get(path);
@@ -138,6 +140,7 @@ export class VerificationWorkspace {
           coverage: current.coverage,
           ...(current.gitDigest ? {gitDigest: current.gitDigest} : {}),
           ...(workspaceDigest ? {workspaceDigest} : {}),
+          ...(reopenedBaseline ? {reopenedBaseline: true} : {}),
           ...(unknown || changedPaths.length !== changed.size ? {pathsIncomplete: true} : {}),
         },
         ...(unknown || changed.size || coverageChanged ? {unscopedChange: true, changedPaths} : {}),

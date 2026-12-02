@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
+import {formatResumeVerificationNotice} from '@cosmew/contracts';
 import {callClient} from '../../hooks/client-call';
+import {sessionVerificationLine} from '../../../core/features/verification/logic';
 import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
@@ -10,6 +12,7 @@ import {PickerDialog, useDialogRefresh, useDialogSize, useDialogTask, type Dialo
 
 export interface SessionsDialogProps extends DialogProps {
   onChanged?: () => void;
+  onNotice?: (text: string) => void;
 }
 
 function NewSessionKey(props: {onNew: () => void}) {
@@ -135,10 +138,14 @@ export function SessionsDialog(props: SessionsDialogProps) {
                 void task.run(async () => {
                   await callClient(client, 'resumeSession', t().id);
                   done();
+                  // After done(): resuming resets the shell's notices.
+                  const notice = formatResumeVerificationNotice(client.verification());
+                  if (notice) props.onNotice?.(notice);
                 });
             }}
           >
             <TextLine>{t().preview}</TextLine>
+            <Show when={sessionVerificationLine(t().verification)}>{line => <TextLine>{line()}</TextLine>}</Show>
           </PickerDialog>
         )}
       </Match>

@@ -52,6 +52,16 @@ function comparable(field: Field, left: string, right: string) {
   return field === 'deviceId' ? left === right : left.toLowerCase() === right.toLowerCase();
 }
 
+const dimension = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+
+// A viewport is `WIDTHxHEIGHT` with positive integer sides, from {width, height} or a string.
+function viewportValue(raw: unknown): string | undefined {
+  const size = record(raw);
+  const match = typeof raw === 'string' ? /^\s*(\d{1,7})\s*[x×]\s*(\d{1,7})\s*$/i.exec(raw) : undefined;
+  const [width, height] = size ? [size.width, size.height] : match ? [Number(match[1]), Number(match[2])] : [];
+  if (dimension(width) && dimension(height)) return `${width}x${height}`;
+}
+
 function readFields(records: Record<string, unknown>[], redact: Redact, preview = false) {
   const values: Fields = {};
   let invalid = false;
@@ -60,10 +70,9 @@ function readFields(records: Record<string, unknown>[], redact: Redact, preview 
       const field = fieldKey(key);
       if (!field) continue;
       if (raw === undefined || raw === null) continue;
-      const size = field === 'viewport' ? record(raw) : undefined;
       const value =
-        size && Number.isSafeInteger(size.width) && Number.isSafeInteger(size.height)
-          ? `${size.width}x${size.height}`
+        field === 'viewport'
+          ? viewportValue(raw)
           : typeof raw === 'number' && normalizedKey(key) === 'windowid'
             ? String(raw)
             : raw;
@@ -159,6 +168,14 @@ function snapshotBody(report: Record<string, unknown> | undefined) {
   );
 }
 
+// The tree of a JSON text report, without the target fields that describe it.
+function envelopeBody(envelope: Record<string, unknown>) {
+  const body = snapshotBody(envelope);
+  if (body !== undefined) return reportText(body);
+  const tree = Object.fromEntries(Object.entries(envelope).filter(([key]) => key !== 'target' && key !== 'metadata'));
+  return Object.keys(tree).length ? reportText(tree) : undefined;
+}
+
 function uiReport(output: ToolOutput, action: UiObservation['action'], redact: Redact) {
   const text = probeText(value => value, output.mcpReport?.text ?? output.content, maxReport).trimStart();
   const structured = record(output.mcpReport?.structuredContent);
@@ -186,7 +203,10 @@ function uiReport(output: ToolOutput, action: UiObservation['action'], redact: R
   const metadata = readFields([...(action !== 'snapshot' || separated ? header : []), ...targetRecords(json)], redact);
   const excerpt =
     action === 'snapshot'
-      ? (reportText(snapshotBody(json)) ?? (header.length && !separated ? text : body))
+      ? (reportText(snapshotBody(json)) ??
+        // A JSON tree whose metadata travels separately, or that declares none, is the snapshot.
+        (envelope ? envelopeBody(envelope) : undefined) ??
+        (header.length && !separated ? text : body))
       : action === 'screenshot'
         ? (reportText(json?.visibleText ?? json?.visible_text) ?? '')
         : body;
@@ -215,12 +235,11 @@ function confirms(platform: UiProbePlatform, target: Fields, report: Fields) {
 
 function screenshotVisual(output: ToolOutput, focus: Focus) {
   const {visual, image} = inspectScreenshotAttachment(output, focus.previousImage);
-  if (!visual) return;
-  if (!focus.actedSinceImage) delete visual.unchangedAfterAction;
-  if (image) {
-    focus.previousImage = image.byteLength <= maxPreviousImage ? image.slice() : undefined;
-    focus.actedSinceImage = false;
-  }
+  if (visual && !focus.actedSinceImage) delete visual.unchangedAfterAction;
+  // A capture that cannot be retained ends the comparison chain. Diffing the next capture
+  // against an older image would attribute every change in between to the next action.
+  focus.previousImage = image && image.byteLength <= maxPreviousImage ? image.slice() : undefined;
+  focus.actedSinceImage = false;
   return visual;
 }
 

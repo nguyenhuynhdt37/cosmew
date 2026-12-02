@@ -602,6 +602,7 @@ export const verificationWorkspaceCheckpointSchema = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   pathsIncomplete: z.literal(true).optional(),
+  reopenedBaseline: z.literal(true).optional(),
 });
 export type VerificationWorkspaceCheckpoint = z.infer<typeof verificationWorkspaceCheckpointSchema>;
 
@@ -643,6 +644,7 @@ export const verificationVerdictSchema = z.object({
   probePriority: z.array(probePriority).optional(),
   diagnostic: verificationDiagnosticSchema.optional(),
   correctionRounds: count.optional(),
+  maxCorrectionRounds: z.number().int().min(0).max(3).optional(),
   exploratory: verificationExploratorySchema.optional(),
   reviewer: verificationFindingSchema
     .extend({
@@ -690,7 +692,7 @@ export interface VerificationReviewRequest {
   selection: Selection;
   /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
   observationPacket: string;
-  budget: TurnBudget & {maxSteps: 1; maxToolCalls: 0; maxTokens: number; maxDurationMs: number};
+  budget: TurnBudget & {maxSteps: number; maxToolCalls: number; maxTokens: number; maxDurationMs: number};
   maxOutputTokens?: number;
   exploratory?: boolean;
   surface?: ProductSurfaceProfile;
@@ -710,13 +712,108 @@ export interface VerificationReviewerPort {
     exploratory?: VerificationExploratory;
     usage: z.infer<typeof usageSchema>;
     started?: false;
+    stepsUsed?: number;
+    toolCallsUsed?: number;
   }>;
 }
+
+export const verificationFreshnessSchema = z.enum(['current', 'pending', 'changed', 'unavailable']);
+export type VerificationFreshness = z.infer<typeof verificationFreshnessSchema>;
+export const verificationCheckStateSchema = z.enum(['verified', 'unmet', 'needs_recheck', 'unchecked', 'checking']);
+export type VerificationCheckState = z.infer<typeof verificationCheckStateSchema>;
+export const verificationRoundDeltaSchema = z.object({
+  round: count,
+  passed: count,
+  required: count,
+  status: criterionStatus,
+  changedCriteria: z.array(z.string()).optional(),
+});
+export type VerificationRoundDelta = z.infer<typeof verificationRoundDeltaSchema>;
+export const verificationOptionsSchema = verificationSettingsSchema.pick({
+  maxCorrectionRounds: true,
+  exploratory: true,
+  independentReview: true,
+});
+export type VerificationOptions = z.infer<typeof verificationOptionsSchema>;
 
 export interface VerificationSnapshot {
   mode: VerificationMode;
   settingsMode: VerificationMode;
   verdict: VerificationVerdict | null;
+  freshness?: VerificationFreshness;
+  resumedFromMode?: VerificationMode;
+  options?: VerificationOptions;
+  rounds?: VerificationRoundDelta[];
+  recheck?: {ran: number; skippedReason?: string};
+}
+
+export function projectVerificationCheckStatus(snapshot: VerificationSnapshot): {
+  state: VerificationCheckState;
+  shortLabel: string;
+  detail: string;
+  needsAction: boolean;
+} {
+  const {verdict, freshness} = snapshot;
+  if (verdict?.stopReason === 'in_progress') {
+    const round = verdict.correctionRounds;
+    const limit = verdict.maxCorrectionRounds;
+    return {
+      state: 'checking',
+      shortLabel: round !== undefined && limit !== undefined ? `… r${round}/${limit}` : '…',
+      detail: 'Verification is in progress.',
+      needsAction: false,
+    };
+  }
+  if (!verdict)
+    return {
+      state: 'unchecked',
+      shortLabel: 'Unchecked',
+      detail: 'This session has no verification result.',
+      needsAction: false,
+    };
+  const recheck = (shortLabel: string, detail: string) =>
+    ({state: 'needs_recheck', shortLabel, detail, needsAction: true}) as const;
+  if (freshness === 'changed') return recheck('↻ re-check', 'The workspace changed since the last verification.');
+  if (verdict.stopReason === 'interrupted' || verdict.stopReason === 'cancelled')
+    return recheck('⏸ interrupted', 'The previous verification was interrupted.');
+  if (freshness === 'unavailable')
+    return recheck('↻ re-check', 'Could not confirm the freshness of the previous verification.');
+  if (verdict.status === 'pass') {
+    if (freshness === 'pending')
+      return recheck('… checking drift', 'Checking whether the previous passing result still applies.');
+    const ratio = `${verdict.passed}/${verdict.required}`;
+    return {state: 'verified', shortLabel: `✔ ${ratio}`, detail: `${ratio} criteria passed.`, needsAction: false};
+  }
+  const count = Math.max(0, verdict.required - verdict.passed);
+  return {
+    state: 'unmet',
+    shortLabel: verdict.required ? `⚠ ${count} unmet` : '⚠ no criteria',
+    detail: verdict.required
+      ? `${verdict.passed}/${verdict.required} criteria passed.`
+      : 'No binding criteria were available.',
+    needsAction: true,
+  };
+}
+
+export function formatResumeVerificationNotice(snapshot: VerificationSnapshot): string | null {
+  const {verdict, resumedFromMode, mode, freshness} = snapshot;
+  if (!verdict && !resumedFromMode) return null;
+  const statusText = {pass: 'passed', fail: 'failed', blocked: 'was blocked', unknown: 'was inconclusive'};
+  const prior = verdict
+    ? `Previous verification ${statusText[verdict.status]} (${verdict.passed}/${verdict.required}).`
+    : 'This session has no previous verification result.';
+  const driftText = {
+    current: 'The workspace matches the previous check.',
+    changed: 'The workspace changed since the last verification.',
+    unavailable: 'Could not confirm the freshness of the previous verification.',
+    pending: 'Checking whether the previous result still applies.',
+  };
+  const interrupted = verdict?.stopReason === 'interrupted' || verdict?.stopReason === 'cancelled';
+  const drift = freshness ? ` ${driftText[freshness]}` : '';
+  const interruption = interrupted ? ' The previous verification was interrupted.' : '';
+  const modeChange =
+    resumedFromMode && resumedFromMode !== mode ? ` Verification mode changed from ${resumedFromMode} to ${mode}.` : '';
+  return `${prior}${interruption}${drift}${modeChange} Use /verify check for mechanical checks or /verify rerun for a full review.`;
 }
 export type VerificationEvent =
   | {type: 'verification.started'; verdict: VerificationVerdict}
@@ -751,16 +848,19 @@ export function recoveredVerification(
   recovery?: import('./recovery').RecoveredConversation,
 ): VerificationVerdict | null {
   for (const turn of [...(recovery?.turns ?? [])].reverse()) {
-    const data = turn.events.findLast(
+    const finishedIndex = turn.events.findIndex(e => e.data.type === 'turn.finished');
+    const eventIndex = turn.events.findLastIndex(
       e =>
         e.data.type === 'verification.completed' ||
         e.data.type === 'verification.updated' ||
         e.data.type === 'verification.started',
-    )?.data;
+    );
+    const data = eventIndex >= 0 ? turn.events[eventIndex]?.data : undefined;
     if (!data || !('verdict' in data)) continue;
     if (
       data.type === 'verification.completed' &&
       (turn.state === 'completed' ||
+        (finishedIndex >= 0 && eventIndex > finishedIndex) ||
         data.verdict.stopReason === 'cancelled' ||
         data.verdict.stopReason === 'interrupted')
     )

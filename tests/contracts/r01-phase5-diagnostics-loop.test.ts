@@ -237,6 +237,8 @@ test.each(['strict', 'off'] as const)('exploratory reviewer metadata and results
           requests.push(request);
           return {
             usage: {inputTokens: 30, outputTokens: 10, costUSD: null},
+            stepsUsed: 3,
+            toolCallsUsed: 2,
             exploratory: {
               status: 'fail',
               scenariosPlanned: 2,
@@ -263,12 +265,12 @@ test.each(['strict', 'off'] as const)('exploratory reviewer metadata and results
         surface,
         changedPaths: [fixA],
         knownEvidenceIds: verdict.criteria[0]!.evidenceIds,
-        budget: {maxSteps: 1, maxToolCalls: 0},
+        budget: {maxSteps: 4, maxToolCalls: 8},
       });
       expect(verdict).toMatchObject({
         status: 'pass',
         exploratory: {status: 'fail', scenariosRun: 1},
-        budget: {used: {steps: 1}},
+        budget: {used: {steps: 3, toolCalls: 2}},
         diagnostic: {
           symptoms: expect.arrayContaining(['Exploratory verification: A read-only scenario reported a failure.']),
         },

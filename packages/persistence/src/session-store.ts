@@ -336,6 +336,13 @@ export class SqliteConversations implements ConversationStore {
     this.journal.supersede(id, requirementId, byId);
     this.invalidate(id);
   }
+  recordVerification(id: string, turnId: string, verdict: import('@cosmew/contracts').VerificationVerdict): number {
+    try {
+      return this.journal.recordVerification(id, turnId, verdict);
+    } finally {
+      this.invalidate(id);
+    }
+  }
 
   recover(id: string): import('@cosmew/contracts').RecoveredConversation {
     const cached = this.recoverCache.get(id);

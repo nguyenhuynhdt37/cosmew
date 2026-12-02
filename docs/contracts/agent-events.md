@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.95. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.96. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -114,6 +114,27 @@ tracked changed paths and evidence IDs from its packet. A host with an explorato
 can return an advisory `exploratory` summary with scenario counts and evidence IDs. Host criteria
 still determine the verification status.
 [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.96 reports the freshness of a recovered verdict as `pending`, `current`,
+`changed`, or `unavailable`. Resume is synchronous. The host checks the saved workspace
+fingerprint in the background. Runtime observations of a prior host process or server
+require a fresh check. An enabled headless resume with a verdict emits
+`{type: 'verification', phase: 'restored', verdict, freshness}` before the next turn.
+Plain output reports the recovered state on stderr. If headless drains multiple turns, the
+stderr verdict and verification exit code use the first verdict that failed the gate.
+
+`VerificationSnapshot` can include `freshness`, `resumedFromMode`, session `options` and
+up to eight `rounds` for the current or recovered turn. `SessionSummary.verification`
+provides mode, status, passed and required counts, and stop reason when a verdict exists.
+`projectVerificationCheckStatus` and `formatResumeVerificationNotice` share the same
+state across clients. Session mode overrides survive a restart and carry to forks.
+`checkVerificationFreshness`, `recheckVerification(criterionId?)` and
+`setVerificationOptions` use the existing IPC 4 call mechanism. Earlier hosts report
+unsupported for these methods. A mechanical recheck uses ToolDispatcher authorization and
+does not spend provider tokens. Its optional `recheck` result reports the number of commands
+run and a reason when an eligible command was skipped. IPC 4 and SQLite schemas stay unchanged.
+Off runs retain the 1.85 JSONL envelope. Off sessions without a historical verdict perform no
+verification freshness work. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

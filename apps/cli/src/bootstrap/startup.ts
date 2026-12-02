@@ -1,4 +1,5 @@
 import {createExploratoryVerifier, isExplorerToolAllowed} from './verification-explorer';
+import {createVerificationSessionChecks, sessionVerification} from './verification-session';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
 import {FileAppearanceStore} from './user-settings';
@@ -620,10 +621,14 @@ export function startup(
               verificationReviewer: createExploratoryVerifier({
                 stream: (request, signal, currentSelection) => {
                   const {account: activeAccount, info: activeInfo} = requireSessionSelection(currentSelection);
-                  return new ProviderAdapter(transport(activeAccount), currentSelection.modelId, activeInfo).streamOnce(
-                    request,
-                    signal,
-                  );
+                  const adapter = new ProviderAdapter(transport(activeAccount), currentSelection.modelId, activeInfo);
+                  return redactModel(
+                    {
+                      stream: (request, signal) => adapter.streamOnce(request, signal),
+                      generate: (request, signal) => adapter.generate(request, signal),
+                    },
+                    redactor,
+                  ).stream(request, signal);
                 },
                 ...(conversationTools
                   ? {
@@ -645,8 +650,12 @@ export function startup(
                           return {
                             status: result.status,
                             content: result.content,
-                            evidenceId: result.verification?.probe?.digest ?? result.evidenceDigest,
-                            probe: result.verification?.probe,
+                            ...(result.status === 'ok'
+                              ? {
+                                  evidenceId: result.verification?.probe?.digest ?? result.evidenceDigest,
+                                  probe: result.verification?.probe,
+                                }
+                              : {}),
                           };
                         },
                       },
@@ -1639,10 +1648,12 @@ export function startup(
         toolsEnabled() ? hookExecutor.run(input, signal) : Promise.resolve({action: 'continue', events: []}),
     };
 
+    let fingerprint: ReturnType<typeof createWorkspaceFingerprint> | undefined;
+    const workspaceFingerprint = () => (fingerprint ??= createWorkspaceFingerprint(workspaceTree().root));
     const tools = () =>
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
-        workspaceFingerprint: createWorkspaceFingerprint(workspaceTree().root),
+        workspaceFingerprint: workspaceFingerprint(),
         verificationSurface: async () => {
           const rules = client?.permissionRules();
           const read = permissionRuleDecision(rules, {tool: 'Tool', target: 'read'});
@@ -1932,6 +1943,12 @@ export function startup(
       },
     };
 
+    const verificationSession = createVerificationSessionChecks(
+      workspaceFingerprint,
+      (path, signal) => tools().verificationOracle(path, signal),
+      toolPort.invoke,
+    );
+
     const projectContext: ProjectContextPort = {
       load: async signal => {
         if (!toolsEnabled()) return null;
@@ -2051,7 +2068,8 @@ export function startup(
       budget: () => client?.turnBudget(),
       verification: () => {
         const settings = appearanceStore.readVerification();
-        return {...settings, mode: client?.verification().mode ?? settings.mode};
+        const snapshot = client?.verification();
+        return {...settings, ...snapshot?.options, mode: snapshot?.mode ?? settings.mode};
       },
       analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
       hooks: activeHooks,
@@ -2775,7 +2793,41 @@ export function startup(
       },
 
       // Sessions
-      listSessions: () => conversations.list(canonicalWorkspace),
+      listSessions: () =>
+        conversations.list(canonicalWorkspace).map(summary => {
+          try {
+            const verification = sessionVerification(conversations.recover(summary.id));
+            return verification ? {...summary, verification} : summary;
+          } catch {
+            return summary;
+          }
+        }),
+      checkVerificationFreshness: verificationSession.checkFreshness,
+      recheckVerification: (input, signal) =>
+        withSession(input.sessionId, async () => {
+          const result = await verificationSession.recheck(input, signal);
+          const verdictChanged =
+            result.ran > 0 ||
+            result.verdict.status !== input.verdict.status ||
+            result.verdict.stopReason !== input.verdict.stopReason ||
+            result.verdict.workspaceDigest !== input.verdict.workspaceDigest ||
+            result.verdict.criteria.some((criterion, index) => {
+              const prior = input.verdict.criteria[index];
+              return (
+                criterion.status !== prior?.status ||
+                criterion.reason !== prior.reason ||
+                criterion.oracles.some((oracle, oracleIndex) => oracle.status !== prior.oracles[oracleIndex]?.status)
+              );
+            });
+          if (!signal?.aborted && verdictChanged) {
+            try {
+              conversations.recordVerification(input.sessionId, result.verdict.turnId, result.verdict);
+            } catch (error) {
+              if (!(error instanceof FutrynError) || !['POLICY', 'NOT_FOUND'].includes(error.code)) throw error;
+            }
+          }
+          return result;
+        }),
       renameSession: (id, title) => {
         assertSessionWorkspace(id, canonicalWorkspace);
         return conversations.rename(id, title);
@@ -2842,7 +2894,9 @@ export function startup(
       getSession: id => {
         if (conversations.getSubagentSession(id)) assertSubagentWorkspace(id);
         else if (conversations.workspace(id) !== undefined) assertSessionWorkspace(id, canonicalWorkspace);
-        return conversations.get(id);
+        const record = conversations.get(id);
+        const verification = sessionVerification(record?.recovery);
+        return record && verification ? {...record, verification} : record;
       },
       deleteSession: id => {
         if (conversations.workspace(id) !== undefined) assertSessionWorkspace(id, canonicalWorkspace);

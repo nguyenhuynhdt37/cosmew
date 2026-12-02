@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.95' as const;
+export const CONTRACT_VERSION = '1.96' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -703,6 +703,7 @@ export const settingsSchema = z
     projects: z.record(z.string(), selectionSchema),
     catalogs: z.array(cacheSchema).max(200),
     reasoningPreferences: z.record(z.string(), z.string().min(1).max(40)).optional(),
+    sessionVerificationModes: z.record(z.string().uuid(), z.enum(['off', 'light', 'strict', 'adaptive'])).optional(),
     sessionModes: z.record(z.string().uuid(), z.enum(['chat', 'plan', 'review'])).optional(),
     agentPreferences: z.strictObject({turnBudget: turnBudgetSchema.optional()}).optional(),
     appearance: appearanceSchema.optional(),

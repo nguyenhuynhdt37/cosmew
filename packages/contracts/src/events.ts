@@ -104,6 +104,7 @@ export type HeadlessEvent = {
     | '1.92'
     | '1.93'
     | '1.94'
+    | '1.95'
     | typeof import('./models').CONTRACT_VERSION;
   seq: number;
 } & (
@@ -111,7 +112,8 @@ export type HeadlessEvent = {
   | InteractionEvent
   | {
       type: 'verification';
-      phase: 'started' | 'updated' | 'completed';
+      phase: 'started' | 'updated' | 'completed' | 'restored';
+      freshness?: import('./verification').VerificationFreshness;
       verdict: import('./verification').VerificationVerdict;
       continuing?: true;
     }
