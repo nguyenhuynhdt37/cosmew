@@ -14,7 +14,7 @@
    Workspace            /fixture
    Active directory     /fixture
    Shell                Runtime-selected shell
-   Notifications        Unavailable
+   Notifications        ON
    Language             English interface
    Learn from mistakes  ON
    Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybind…

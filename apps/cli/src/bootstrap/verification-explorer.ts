@@ -517,6 +517,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     let toolCalls = 0;
     let executed = 0;
     let blockedWriteAttempts = 0;
+    let deniedProbeContent: string | undefined;
     let verdict: ExplorerVerdict | undefined;
     let stop: string | undefined;
 
@@ -532,7 +533,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         break;
       }
       const remainingTokens = budget.maxTokens - spentTokens;
-      let final = step === stepCap - 1 || toolCalls >= callCap || (!!qaMode && !requestTools.length);
+      let final =
+        step === stepCap - 1 || toolCalls >= callCap || (!!qaMode && (!requestTools.length || !!deniedProbeContent));
       const build = (asFinal: boolean): ModelRequest => ({
         requestId: crypto.randomUUID(),
         modelId: selection.modelId,
@@ -627,6 +629,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     }
 
     async function runCall(call: ToolCall, step: number): Promise<{content: string; attachments?: Attachment[]}> {
+      if (deniedProbeContent) return {content: deniedProbeContent};
       const refused = refusal(
         call,
         offeredNames,
@@ -652,8 +655,15 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         // No observation was produced, so this does not count as a run scenario.
         return {content: 'status: error\nevidenceId: none (not citable)\nThe tool failed without a result.'};
       }
-      if (qaMode && !signal.aborted && result.status !== 'denied' && result.probe)
+      const authorizationDenied =
+        result.status === 'denied' && (result.probe?.authorizationDenied || result.probe?.policyDenied);
+      if (qaMode && !signal.aborted && result.probe && (result.status !== 'denied' || authorizationDenied)) {
         input.onProbe?.(dispatched.id, result.probe);
+        if (authorizationDenied) {
+          deniedProbeContent = `status: denied\nevidenceId: none (not citable)\n${clean(redact(result.content)).slice(0, TOOL_RESULT_CHARS)}`;
+          return {content: deniedProbeContent};
+        }
+      }
       if (result.status === 'ok') {
         executed++;
         if (qaMode && (call.name === 'read' || call.name === 'grep')) {

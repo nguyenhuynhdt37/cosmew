@@ -583,10 +583,11 @@ function startLiveBenchmark() {
         'Bash(bun src/menu.ts)',
         'Bash(bun src/worker.ts)',
         'Bash(bun src/dialog.ts)',
+        'Bash(stdin terminal probe: ["x"])',
         'WebFetch(domain:127.0.0.1)',
         'WebFetch(domain:localhost)',
       ],
-      deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(write_stdin)', 'Tool(skill)'],
+      deny: ['WebSearch', 'Tool(web_fetch)', 'Tool(agent)', 'Tool(memory)', 'Tool(skill)'],
     },
   });
   return {app, git};

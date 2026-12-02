@@ -17,7 +17,6 @@ try {
       const {runTuiWithBackendProcess} = await import('./interactive-entry');
       await runTuiWithBackendProcess(launch.options);
     } else {
-      await import('../../tui/src/solid/plugin');
       await import('./main');
     }
   }

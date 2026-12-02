@@ -94,8 +94,9 @@ export function PermissionRequestDialog({
   request,
   toolName,
   onDenied,
+  dismissOnUnmount = true,
   ...props
-}: PermissionsDialogProps & {request: PermissionPromptRequest}) {
+}: PermissionsDialogProps & {request: PermissionPromptRequest; dismissOnUnmount?: boolean}) {
   const client = useFutrynClient();
   const router = useOverlay();
   const owner = router.active?.content;
@@ -119,7 +120,7 @@ export function PermissionRequestDialog({
   const [cursor, setCursor] = createSignal(safeFirst ? items.length - 1 : 0);
   const [amending, setAmending] = createSignal(false);
   onCleanup(() => {
-    if (client.listPendingPermissions().some(r => r.approvalId === request.approvalId))
+    if (dismissOnUnmount && client.listPendingPermissions().some(r => r.approvalId === request.approvalId))
       void callClient(client, 'dismissPermissionDialog', request.approvalId).catch(() => {});
   });
   const resolve = (decision: PermissionResolutionScope, reason = '') =>

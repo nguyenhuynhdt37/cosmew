@@ -364,7 +364,10 @@ test('UI approval previews expose target fields, redact secrets, and cannot run 
   ] as const) {
     const result = await invoke(tool, target);
     expect(result).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
-    expect(result.verification?.probe).toBeUndefined();
+    expect(result.verification?.probe).toMatchObject({
+      authorizationDenied: 'denied by the current permission mode',
+      observation: {observed: false},
+    });
   }
   expect(calls).toBe(2);
   expect(requests).toHaveLength(2);

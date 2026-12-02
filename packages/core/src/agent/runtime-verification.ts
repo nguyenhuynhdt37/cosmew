@@ -171,6 +171,19 @@ function matches(requirement: RuntimeCriterion, probe: VerificationProbe) {
   }
 }
 
+export function authorizationDenial(probe?: VerificationProbe): string | undefined {
+  return probe?.authorizationDenied ?? (probe?.policyDenied ? `denied by rule ${probe.policyDenied}` : undefined);
+}
+
+export function matchesAuthorizationDenial(requirement: RuntimeCriterion, probe: VerificationProbe): boolean {
+  if (requirement.kind === 'browser') {
+    if (probe.kind === 'http') return !!requirement.url && URL.parse(requirement.url)?.origin === probe.target.origin;
+    if (probe.kind === 'browser' && !probe.target.url) return probe.observation.action !== 'navigate';
+  }
+  if (!matches(requirement, probe)) return false;
+  return requirement.kind !== 'terminal' || (probe.kind === 'terminal' && isVerificationRoot(probe.target.cwd));
+}
+
 function asserted<T extends HttpAssertion | ScreenAssertion>(
   expected: T[],
   observed: {assertion: T; passed: boolean}[],
@@ -462,6 +475,7 @@ export function runtimeObservations(
   ledger: Ledger,
   generation: number,
   generationAt: (ledger: Ledger, seq?: number) => number,
+  openedSeq = -Infinity,
 ): RuntimeObservation[] {
   const confirmed = new Set<RuntimeProbeEntry>();
   const navigation = new Map<RuntimeProbeEntry, RuntimeProbeEntry>();
@@ -508,9 +522,31 @@ export function runtimeObservations(
     return !!nav && confirmed.has(nav);
   };
   const observations = ledger.runtimeProbes
-    .filter(entry => entry.seq > acceptedSeq && (matches(criterion, entry.probe) || attached(entry)))
+    .filter(
+      entry =>
+        entry.seq > acceptedSeq &&
+        (authorizationDenial(entry.probe)
+          ? entry.seq > openedSeq && matchesAuthorizationDenial(criterion, entry.probe)
+          : matches(criterion, entry.probe) || attached(entry)),
+    )
     .map((entry): RuntimeObservation => {
       const {probe, startedSeq, seq, callId} = entry;
+      const denial = authorizationDenial(probe);
+      if (denial)
+        return {
+          matchedStatus: 'blocked',
+          item: {
+            id: `probe:${seq}`,
+            callId,
+            kind: 'check',
+            generation: generationAt(ledger, seq),
+            stale: false,
+            status: 'blocked',
+            probe,
+            digest: probe.digest,
+            reason: `Check declined (${denial}).`,
+          },
+        };
       const launch = probe.kind === 'http' ? ledger.verificationLaunches.get(probe.target.taskId) : undefined;
       const nav = navigation.get(entry);
       const focus = focusEntries.get(entry);
@@ -530,6 +566,7 @@ export function runtimeObservations(
               if (
                 entry.seq >= startedSeq ||
                 entry.probe.kind !== 'http' ||
+                authorizationDenial(entry.probe) ||
                 entry.probe.target.origin !== probe.target.origin ||
                 (entry.probe.target.sessionId &&
                   probe.target.sessionId &&
@@ -576,21 +613,23 @@ export function runtimeObservations(
         },
       };
     });
+  const denied = observations.findLast(({item}) => authorizationDenial(item.probe));
+  const allowed = observations.filter(({item}) => !authorizationDenial(item.probe));
   if (criterion.kind === 'browser' || uiCriterion) {
-    const recent = observations.slice(-8);
+    const recent = allowed.slice(denied ? -7 : -8);
     // A clean observation cannot erase actionable failures in the same generation.
-    const failure = observations.findLast(evidence => !evidence.item.stale && evidence.matchedStatus === 'fail');
+    const failure = allowed.findLast(evidence => !evidence.item.stale && evidence.matchedStatus === 'fail');
     const pass = uiCriterion
-      ? observations.findLast(evidence => !evidence.item.stale && evidence.matchedStatus === 'pass')
+      ? allowed.findLast(evidence => !evidence.item.stale && evidence.matchedStatus === 'pass')
       : undefined;
     const retained = [failure, pass].filter(
       (evidence): evidence is RuntimeObservation => evidence !== undefined && !recent.includes(evidence),
     );
-    return [...retained, ...recent];
+    return [...retained, ...recent, ...(denied ? [denied] : [])];
   }
-  return boundedObservations(
-    observations,
-    8,
+  const bounded = boundedObservations(
+    allowed,
+    denied ? 7 : 8,
     ({item}) => item,
     ({item}) => {
       const probe = item.probe!;
@@ -609,6 +648,7 @@ export function runtimeObservations(
     },
     observation => observation.matchedStatus,
   );
+  return denied ? [...bounded, denied] : bounded;
 }
 
 export function runtimeVerdict(
@@ -618,6 +658,8 @@ export function runtimeVerdict(
   desktopAvailable = false,
   mobileAvailable = false,
 ): Pick<VerificationEvidence, 'status' | 'reason' | 'flaky'> {
+  const denied = evidence.findLast(({item}) => authorizationDenial(item.probe));
+  if (denied) return {status: 'blocked', reason: denied.item.reason};
   if ((criterion.kind === 'desktop' && !desktopAvailable) || (criterion.kind === 'mobile' && !mobileAvailable))
     return {status: 'blocked', reason: UI_PROBE_HINTS[criterion.kind]};
   const fresh = evidence.filter(({item}) => !item.stale);

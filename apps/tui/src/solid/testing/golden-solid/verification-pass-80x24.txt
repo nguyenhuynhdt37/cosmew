@@ -1,0 +1,15 @@
+────────────────────────────────────────────────────────────────────────────────
+ Verification
+ Default · Off │ Session override · Adaptive
+     Off · No extra requests · Finish without an extra verification step.
+     Light · Cheapest · Use the evidence already gathered and follow up on cle…
+ ❯ ✓ Adaptive · Recommended · Check routine work lightly and look for stronger…
+     Strict · May block · Look for up-to-date evidence for every requirement b…
+
+ ✔ Passed · 1/1 requirements
+ All required checks passed
+ Extra · 1 request · 2 tool calls · 340 tokens
+ Requirements
+   ✔ Fix src/x.ts and run the focused tests
+
+ ↑↓ move · Enter apply/expand · d save default · Esc close

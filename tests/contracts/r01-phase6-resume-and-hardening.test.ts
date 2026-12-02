@@ -402,20 +402,20 @@ test('mechanical recheck respects plan and deny rules, then updates evidence wit
   });
 }, 25_000);
 
-test('IPC v4 carries verification options, freshness and a zero-token recheck', async () => {
+test('IPC v6 carries verification options, freshness and a zero-token recheck', async () => {
   await fixture(async f => {
     const {client} = await f.seed();
     const requests = new Set<(message: RemoteClientMessage) => void>();
     const responses = new Set<(message: RemoteBackendMessage) => void>();
     const host = new CosmewIpcHost(client, {
-      send: message => responses.forEach(listener => listener(message)),
+      send: message => responses.forEach(listener => listener(JSON.parse(JSON.stringify(message)))),
       onMessage(listener) {
         requests.add(listener);
         return () => requests.delete(listener);
       },
     });
     const remote = await RemoteCosmewClient.connect({
-      send: message => requests.forEach(listener => listener(message)),
+      send: message => requests.forEach(listener => listener(JSON.parse(JSON.stringify(message)))),
       onMessage(listener) {
         responses.add(listener);
         return () => responses.delete(listener);
@@ -424,9 +424,15 @@ test('IPC v4 carries verification options, freshness and a zero-token recheck', 
       close: () => responses.clear(),
     });
     try {
-      expect(await remote.setVerificationOptions({maxCorrectionRounds: 3})).toMatchObject({
-        options: {maxCorrectionRounds: 3},
+      expect(
+        await remote.setVerificationOptions({maxCorrectionRounds: 3, qaModel: {modelId: 'qa-fixture'}}),
+      ).toMatchObject({
+        options: {maxCorrectionRounds: 3, qaModel: {modelId: 'qa-fixture'}},
       });
+      const reset = await remote.setVerificationOptions({qaModel: null});
+      expect(reset.options).toMatchObject({maxCorrectionRounds: 3});
+      expect(reset.options?.qaModel).toBeUndefined();
+      expect(remote.verification().options?.qaModel).toBeUndefined();
       expect(await remote.checkVerificationFreshness()).toMatchObject({freshness: 'current'});
       const modelRequests = f.modelRequests;
       const runs = f.commandRuns;

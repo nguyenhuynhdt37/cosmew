@@ -11,6 +11,7 @@ import {
   verificationQaModelSchema,
   type VerificationQaModel,
   parseBatchCommand,
+  parseGoalCommand,
   parseLoopCommand,
   parseScheduleCommand,
   type PermissionMode,
@@ -567,6 +568,61 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
         host.notice(
           `Reloaded ${snap.plugins.length} plugin${snap.plugins.length === 1 ? '' : 's'}${snap.untrustedCount ? ` (${snap.untrustedCount} awaiting SHA-256 trust)` : ''}.`,
         );
+        break;
+      }
+      case 'goal': {
+        const parsedGoal = parseGoalCommand(args);
+        const objective = (value: string) => `${value.slice(0, 80)}${value.length > 80 ? '…' : ''}`;
+        switch (parsedGoal.action) {
+          case 'error':
+            host.notice(parsedGoal.message);
+            break;
+          case 'status': {
+            const current = client.goal?.() ?? null;
+            host.notice(
+              current
+                ? `Goal (${current.status} · turn ${current.turnsCompleted}/${current.maxTurns} · ${formatDurationMs(current.elapsedMs)}): ${objective(current.objective)}${current.stopReason ? ` · ${current.stopReason}` : ''}`
+                : 'No active goal. Usage: /goal [--max-turns N] [--max-cost USD] [--max-time 30m] <objective>',
+            );
+            break;
+          }
+          case 'pause': {
+            const paused = await callClient(client, 'pauseGoal', 'Paused by user.');
+            host.notice(
+              paused
+                ? `Goal paused at turn ${paused.turnsCompleted}/${paused.maxTurns}. Run /goal resume to continue.`
+                : 'No active goal to pause.',
+            );
+            break;
+          }
+          case 'clear': {
+            const cleared = await callClient(client, 'clearGoal');
+            host.notice(cleared ? 'Goal cleared.' : 'No active goal to clear.');
+            break;
+          }
+          case 'resume': {
+            if (host.busy()) {
+              host.notice('Wait for the active turn or press Esc before resuming a goal.');
+              break;
+            }
+            const resumed = await callClient(client, 'resumeGoal');
+            host.notice(
+              `Resumed goal (turn ${resumed.turnsCompleted}/${resumed.maxTurns}): ${objective(resumed.objective)}`,
+            );
+            break;
+          }
+          case 'start': {
+            if (host.busy()) {
+              host.notice('Wait for the active turn or pause the current goal before starting a new goal.');
+              break;
+            }
+            const started = await callClient(client, 'startGoal', parsedGoal.spec);
+            host.notice(
+              `Started goal (max ${started.maxTurns} turns, ${formatDurationMs(started.maxDurationMs)}): ${objective(started.objective)}`,
+            );
+            break;
+          }
+        }
         break;
       }
       case 'loop':

@@ -34,7 +34,7 @@ export interface WireRequest {
 
 type WireToolReply = {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
 type WireReply = {text: string} | WireToolReply | {calls: readonly WireToolReply[]};
-type Reply = WireReply | {respond(request: WireRequest): string | Promise<string>};
+type Reply = WireReply | {respond(request: WireRequest): string | WireReply | Promise<string | WireReply>};
 
 export function chatReply(reply: WireReply) {
   const calls = 'calls' in reply ? reply.calls : 'id' in reply ? [reply] : [];
@@ -96,6 +96,9 @@ export function makeHarness(
     memory?: string;
     rules?: string;
     deny?: (target: string) => boolean;
+    approve?: ToolDispatcherOptions['approve'];
+    toolPolicy?: ToolDispatcherOptions['toolPolicy'];
+    networkPolicy?: ToolDispatcherOptions['networkPolicy'];
     beforeReply?: (id: string) => void;
     afterModelFinished?: (steer: Conversation['steer']) => void;
     summary?: string;
@@ -224,7 +227,8 @@ export function makeHarness(
     }
     if (!reply) return Response.json({error: {message: 'Unexpected scripted model request'}}, {status: 422});
     if ('id' in reply) options.beforeReply?.(reply.id);
-    const output = 'respond' in reply ? {text: await reply.respond(body)} : reply;
+    const response = 'respond' in reply ? await reply.respond(body) : reply;
+    const output = typeof response === 'string' ? {text: response} : response;
     outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
     return chatReply(output);
   }) as typeof fetch;
@@ -268,7 +272,9 @@ export function makeHarness(
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
-        approve: async request => (options.deny?.(request.target) ? 'deny' : 'once'),
+        approve: options.approve ?? (async request => (options.deny?.(request.target) ? 'deny' : 'once')),
+        toolPolicy: options.toolPolicy,
+        networkPolicy: options.networkPolicy,
         redact: text => text,
         ...(options.archive
           ? {

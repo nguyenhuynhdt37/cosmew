@@ -375,6 +375,87 @@ test('permission plan mode refuses even an otherwise valid interactive QA tool a
   }
 });
 
+test('a declined isolated UI probe blocks the criterion and stops QA tool calls', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cosmew-r01-qa-denied-')));
+  const name = 'mcp__desktop__desktop_accessibility_tree';
+  const mcp = {
+    tools: () => [{name, description: 'Observe a window', inputSchema: {type: 'object'}, identity: 'fixture'}],
+    async call() {
+      throw new Error('A declined probe must never reach the adapter');
+    },
+  };
+  let prompts = 0;
+  let requests = 0;
+  let dispatches = 0;
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    sandbox: () => sandboxConfig({enabled: false}),
+    sessionId: () => 'qa-denial-fixture',
+    approve: async () => {
+      prompts++;
+      return 'deny';
+    },
+    redact: text => text,
+    mcp,
+  });
+  const reviewer = createExploratoryVerifier({
+    async *stream(request) {
+      if (++requests === 1) {
+        expect(request.tools?.map(tool => tool.name)).toContain(name);
+        for (const id of ['probe', 'retry'])
+          yield {type: 'toolCallComplete', call: {id, name, input: {window: 'Settings'}}};
+      } else {
+        expect(request.tools).toEqual([]);
+        expect(request.messages.filter(message => message.role === 'tool')).toHaveLength(2);
+        expect(request.messages.find(message => message.role === 'tool')?.content).toContain(
+          'Do not retry or work around it',
+        );
+        yield {type: 'textDelta', text: qaVerdict('pass', [])};
+      }
+      yield {
+        type: 'completed',
+        finishReason: requests === 1 ? 'tool_calls' : 'stop',
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          costUSD: 0,
+        },
+      };
+    },
+    tools: {
+      descriptors: () => dispatcher.verificationMcpDescriptors(),
+      async invoke(call, signal) {
+        dispatches++;
+        const result = await dispatcher.invoke(call, signal, undefined, undefined, {propose: async () => false});
+        return {status: result.status, content: result.content, probe: result.verification?.probe};
+      },
+    },
+  });
+  const h = makeHarness(root, {
+    tools: ['write'],
+    verification: {mode: 'strict', qaSubagent: 'interactive'},
+    reviewer,
+    mcp,
+  });
+  try {
+    await h.send('Desktop window `Settings` shows `Dark mode`.', [{text: 'Check the window.'}]);
+    expect(prompts).toBe(1);
+    expect(dispatches).toBe(1);
+    expect(requests).toBe(2);
+    expect(h.verification()).toMatchObject({
+      status: 'blocked',
+      stopReason: 'unavailable',
+      criteria: [{status: 'blocked', reason: 'Check declined (declined by you).'}],
+      evidence: [{probe: {kind: 'desktop', authorizationDenied: 'declined by you'}}],
+      exploratory: {evidenceIds: [], scenariosRun: 0},
+    });
+  } finally {
+    h.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 function git(root: string, args: string[]) {
   const result = Bun.spawnSync(['git', ...args], {cwd: root});
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());

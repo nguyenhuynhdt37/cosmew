@@ -19,3 +19,27 @@ export const normalizeObservedPath = (path: string) =>
   process.platform === 'win32' ? normalizePath(path) : path.replace(/^(?:\.\/)+/, '');
 
 export const isVerificationRoot = (cwd: string) => !!cwd && (normalizeObservedPath(cwd) || '.') === '.';
+
+// This grammar identifies verification evidence only. Shell permissions are still decided by
+// the dispatcher. Admit literal operands and a small set of flags without write destinations.
+export function informationalCommand(command: string): boolean {
+  const [program, ...args] = command.split(/ +/);
+  const operand = (arg: string) => /^(?!-)[\w./@:+,-]+$/.test(arg);
+  if (program === 'git') {
+    const [subcommand, ...rest] = args;
+    return (
+      ['status', 'log', 'diff', 'show'].includes(subcommand ?? '') &&
+      rest.every(
+        arg =>
+          operand(arg) ||
+          /^(?:--|-[sbp]|-\d+|--short|--porcelain|--oneline|--stat|--name-only|--name-status|--cached|--staged)$/.test(
+            arg,
+          ),
+      )
+    );
+  }
+  if (program === 'pwd') return args.length === 0;
+  if (program === 'echo') return args.every(operand);
+  if (!['ls', 'cat', 'head', 'tail', 'wc', 'tree'].includes(program ?? '')) return false;
+  return args.every(arg => operand(arg) || /^(?:--|-[alhAnbcLwmls]+|-\d+)$/.test(arg));
+}

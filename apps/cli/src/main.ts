@@ -8,10 +8,12 @@ import {
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
   isCodingModel,
+  parseGoalCommand,
   verificationModeSchema,
   verificationQaModeSchema,
   type Account,
   type AnimationConfig,
+  type GoalView,
   type ModelInfo,
   type ThemeMode,
 } from '@cosmew/contracts';
@@ -73,12 +75,13 @@ ${PLUGIN_HELP.trimEnd()}
   themes export [<theme-id>]
   themes remove <custom-theme-id> | reset [--project]
   cosmew resume <id> | cosmew --resume <id>
-  cosmew [tui] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
+  cosmew [tui] [--standalone] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
     [--allowedTools <rules>] [--disallowedTools <rules>] [--verify off|light|strict|adaptive]
+    --standalone uses a backend tied to this TUI (also COSMEW_STANDALONE=1).
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
-  cosmew exec <prompt|-> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
+  cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
     [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify off|light|strict|adaptive]
     [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
@@ -158,6 +161,7 @@ const booleanOptions = [
   'replay-reasoning',
   'azure-deployment-urls',
   'backend-process',
+  'standalone',
 ];
 type Options = Record<string, string | string[] | boolean | undefined>;
 const list = (options: Options, key: string): string[] =>
@@ -190,6 +194,18 @@ function output(app: Application, value: unknown, json = false) {
       ? redact(value)
       : (JSON.stringify(redactJsonValue(value, redact), null, json ? 0 : 2) ?? 'null');
   process.stdout.write(terminalText(render) + '\n');
+}
+
+function printGoal(app: Application, goal: GoalView | null): void {
+  if (!goal) {
+    output(app, 'No active goal.');
+    return;
+  }
+  const summary = goal.stopReason ?? goal.lastVerdict?.summary;
+  output(
+    app,
+    `Goal ${goal.status} (${goal.turnsCompleted}/${goal.maxTurns} turns) — ${goal.objective}${summary ? '\n' + summary : ''}`,
+  );
 }
 
 const MCP_NOTE = 'Project MCP files are not started.';
@@ -283,13 +299,17 @@ function permissionCliArgs(options: Options): string[] {
 
 /**
  * Default split-process interactive TUI (`COSMEW_BACKEND_PROCESS=0` opts out; ADR 0129 §2.2).
- * Spawns `cosmew __backend` in a separate Bun child process and hands a `RemoteCosmewClient` to the UI.
+ * Connects the UI to the local workspace backend or to a standalone Bun IPC child.
  */
 async function runTuiWithBackendProcess(
   options: Options,
   tuiOptions: Omit<BackendTuiOptions, 'permissionArgs'> = {},
 ): Promise<void> {
-  return runRemoteTui({...tuiOptions, permissionArgs: permissionCliArgs(options)});
+  return runRemoteTui({
+    ...tuiOptions,
+    permissionArgs: permissionCliArgs(options),
+    standalone: options.standalone === true,
+  });
 }
 
 async function progress<T>(label: string, work: () => Promise<T>): Promise<T> {
@@ -738,7 +758,10 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     await send(message.trim());
     return;
   }
-  output(app, 'Cosmew · /login /logout /model /fast /theme /status /verify /clear /exit. Ctrl-C cancels and exits.');
+  output(
+    app,
+    'Cosmew · /login /logout /model /fast /theme /status /verify /goal /clear /exit. Ctrl-C cancels and exits.',
+  );
   if (conversation && (resumeId || options.continue === true)) showResumeVerification();
   if (!conversation) output(app, 'Chưa đăng nhập hoặc chưa chọn model. Gõ /login để bắt đầu.');
   const input = (replInput = new ChatInput(signal));
@@ -843,6 +866,36 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           const snapshot = client.verification();
           const check = projectVerificationCheckStatus(snapshot);
           output(app, `Verification (${snapshot.mode}) ${check.shortLabel}. ${check.detail}`);
+        } else if (parsedCommand?.definition?.handler === 'goal') {
+          const command = parseGoalCommand(parsedCommand.args);
+          if (command.action === 'error') {
+            output(app, command.message);
+            continue;
+          }
+          const client = telemetryClient();
+          if (command.action === 'status') printGoal(app, client.goal());
+          else if (command.action === 'pause') printGoal(app, client.pauseGoal());
+          else if (command.action === 'clear') {
+            output(app, client.clearGoal() ? 'Goal cleared.' : 'No active goal.');
+          } else {
+            client.setPromptsAvailable(false);
+            if (client.workspaceTrusted()) client.setToolsEnabled(true);
+            const stopProgress = client.observeGoal(event => {
+              if (event.type === 'goal.turn.started') output(app, `Goal turn ${event.turn}/${event.goal.maxTurns}`);
+              else if (event.type === 'goal.evaluated') {
+                const verdict = event.goal.lastVerdict;
+                if (verdict?.decision === 'continue') output(app, verdict.summary);
+              }
+            });
+            try {
+              const goal = command.action === 'start' ? client.startGoal(command.spec) : client.resumeGoal();
+              printGoal(app, await client.waitForGoal(signal));
+              conversation = app.resumeConversation(goal.sessionId);
+              conversationAccountId = app.conversations.get(goal.sessionId)?.selection.accountId;
+            } finally {
+              stopProgress();
+            }
+          }
         } else if (text.startsWith('/resume ')) {
           conversation = app.resumeConversation(parsedCommand!.args);
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
@@ -1070,7 +1123,10 @@ async function main() {
   const useBackendProcess =
     process.stdin.isTTY &&
     process.stdout.isTTY &&
-    (options['backend-process'] === true || process.env.COSMEW_BACKEND_PROCESS !== '0');
+    (options.standalone === true ||
+      process.env.COSMEW_STANDALONE === '1' ||
+      options['backend-process'] === true ||
+      process.env.COSMEW_BACKEND_PROCESS !== '0');
   const isTuiCommandGroup =
     ['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
     !(group === 'model' && action === 'doctor') &&

@@ -413,7 +413,7 @@ describe('VerificationDialog', () => {
         ],
       }),
     );
-    const rechecked: string[] = [];
+    const rechecked: (string | undefined)[] = [];
     const view = await renderSolid(() => <VerificationDialog onRecheck={id => rechecked.push(id)} />, {
       client: fixture.client,
       width: 120,
@@ -421,15 +421,21 @@ describe('VerificationDialog', () => {
     });
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Options: max rounds 3 · exploratory on');
-      expect(frame).toContain('Status: ✔ 2/2 · current');
+      expect(frame).toContain('Options · max rounds 3 · exploratory on');
+      expect(frame).toContain('Status · ✔ 2/2 · current');
       expect(frame).toContain('Rounds: 2/3');
-      expect(frame).toContain('Progress: R0 0/2 → R1 1/2 → R2 2/2');
-      expect(frame).toContain(
-        '/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes',
-      );
-      await view.press('\r');
+      expect(frame).toContain('Progress · R0 0/2 → R1 1/2 → R2 2/2');
+      // A current pass needs no action, so `c` is only offered once a requirement is highlighted.
+      expect(frame).toContain('↑↓ move · Enter apply/expand · d save default · Esc close');
+      await view.press('c');
+      expect(rechecked).toEqual([]);
+      await view.press('\x1b[B');
+      expect(flat(view.frame())).toContain('c re-check · d save default · Esc close');
+      await view.press('c');
       expect(rechecked).toEqual(['c1']);
+      await view.press('\x1b[B');
+      await view.press('c');
+      expect(rechecked).toEqual(['c1', 'c2']);
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -444,18 +450,20 @@ describe('VerificationDialog', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Status: ↻ re-check · The workspace changed since the last verification.');
+      expect(frame).toContain('Status · ↻ re-check · The workspace changed since the last verification.');
       expect(frame).toContain('Rounds: 2 ');
       expect(frame).not.toContain('Rounds: 2/');
-      expect(frame).not.toContain('Progress:');
-      expect(frame).not.toContain('Options:');
+      expect(frame).not.toContain('Progress');
+      expect(frame).not.toContain('Options');
+      // Drift needs action, so the re-check key is offered from the mode list too.
+      expect(frame).toContain('c re-check');
     } finally {
       spy.mockRestore();
       await view.unmount();
     }
   });
 
-  test('Enter on a criterion in the shell panel runs recheckVerification for it', async () => {
+  test('c on a criterion in the shell panel runs recheckVerification for it', async () => {
     const fixture = dialogFixture();
     const spy = spyOn(fixture.client, 'verification').mockReturnValue(snap({verdict: unmetVerdict()}));
     const recheck = spyOn(fixture.client, 'recheckVerification').mockResolvedValue({
@@ -466,8 +474,12 @@ describe('VerificationDialog', () => {
     try {
       await view.press('/verify');
       await view.press('\r');
-      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Status: ⚠ 1 unmet'));
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Status · ⚠ 1 unmet'));
+      // Enter still expands the requirement; `c` re-checks it.
+      await view.press('\x1b[B');
       await view.press('\r');
+      expect(view.frame()).toContain('Host · Checked.');
+      await view.press('c');
       await settle();
       expect(recheck).toHaveBeenCalledWith('c1', expect.any(AbortSignal));
     } finally {

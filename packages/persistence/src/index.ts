@@ -37,6 +37,7 @@ export {
   removeRuntimeProfiles,
 } from './runtime-removal';
 export {SqliteConversations} from './session-store';
+export {SqliteGoalStore} from './goals';
 export {ToolAuditStore, type ToolAuditEntry} from './tool-audit';
 
 function invalidStoredSettings(path: readonly PropertyKey[]): FutrynError {

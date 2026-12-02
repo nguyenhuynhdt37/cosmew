@@ -1,5 +1,7 @@
 import {
   CosmewError,
+  desktopNotificationSchema,
+  type DesktopNotificationEvent,
   type Account,
   type AgentTypesReport,
   type AppearanceConfig,
@@ -56,6 +58,9 @@ import {
   type ScheduledJobEvent,
   type ScheduledJobSpec,
   type ScheduledJobView,
+  type GoalEvent,
+  type GoalStartSpec,
+  type GoalView,
   type Selection,
   type SessionRecord,
   type SessionSummary,
@@ -105,7 +110,9 @@ import {
   serializeError,
   type BackendExitedEvent,
   type RemoteBackendMessage,
+  type RemoteClientMessage,
   type RemoteClientTransport,
+  type RemoteEventChannel,
   type RemoteStateSnapshot,
   type WireValue,
 } from './protocol';
@@ -122,7 +129,15 @@ export interface RemoteUiHandlers {
   onPlanApproval?: (proposal: PlanProposal) => Promise<PlanApprovalResolution> | PlanApprovalResolution;
 }
 
+/** Local subscription controls. Only `signal` can cancel the backend turn. */
+export interface RemoteStreamOptions {
+  signal?: AbortSignal;
+  detachSignal?: AbortSignal;
+  cancelOnReturn?: boolean;
+}
+
 export interface RemoteCosmewClientOptions {
+  restartWhenIdle?: boolean;
   handshakeTimeoutMs?: number;
   /** UI-only immutable reads reuse a decoded snapshot until the backend replaces it.
    * Default getters retain defensive-copy semantics for other SDK consumers. */
@@ -168,15 +183,19 @@ export class RemoteCosmewClient implements CosmewClient {
   private readonly activeStreams = new Map<string, StreamQueue>();
   private readonly callbacks = new Map<string, (...args: unknown[]) => unknown>();
   private scheduledExecutorCallbackId: string | null = null;
+  private goalExecutorCallbackId: string | null = null;
+  private readonly reverseControllers = new Map<string, AbortController>();
   private uiHandlers: RemoteUiHandlers = {};
 
   private readonly reactiveListeners = new Set<(event: ReactiveAgentEvent) => void>();
   private readonly interactionListeners = new Set<(event: InteractionEvent) => void>();
   private readonly planListeners = new Set<(proposal: PlanProposal) => void>();
   private readonly subagentNoticeListeners = new Set<(notice: SubagentNotice) => void>();
+  private readonly desktopNotificationListeners = new Set<(event: DesktopNotificationEvent) => void>();
   private readonly backgroundTaskListeners = new Set<(event: BackgroundTaskEvent) => void>();
   private readonly hookListeners = new Set<(event: HookRanEvent) => void>();
   private readonly scheduledJobListeners = new Set<(event: ScheduledJobEvent) => void>();
+  private readonly goalListeners = new Set<(event: GoalEvent) => void>();
   private readonly editorModeListeners = new Set<() => void>();
   private readonly snapshotListeners = new Set<(fields: ReadonlySet<keyof RemoteStateSnapshot>) => void>();
   private readonly backendExitedListeners = new Set<(event: BackendExitedEvent) => void>();
@@ -288,7 +307,11 @@ export class RemoteCosmewClient implements CosmewClient {
       unsubExit = detachExit;
 
       try {
-        transport.send({type: 'hello', protocolVersion: REMOTE_IPC_PROTOCOL_VERSION});
+        transport.send({
+          type: 'hello',
+          protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
+          ...(options.restartWhenIdle ? {restartWhenIdle: true} : {}),
+        });
       } catch (error) {
         finish(() => {
           client.disposeLocal();
@@ -309,6 +332,16 @@ export class RemoteCosmewClient implements CosmewClient {
   /** Monotonic snapshot revision received from the backend. */
   snapshotRevision(): number {
     return this.revision;
+  }
+
+  /** Report a terminal focus transition to the host. */
+  reportFocus(focused: boolean): void {
+    if (this.closed || this.exited) return;
+    try {
+      this.transport.send({type: 'client-focus', focused});
+    } catch {
+      // The backend exit handler owns disconnect cleanup.
+    }
   }
 
   /** Registers reverse-RPC UI handlers for backend permission/question/plan prompts. */
@@ -334,6 +367,15 @@ export class RemoteCosmewClient implements CosmewClient {
       }
     }
     return () => this.backendExitedListeners.delete(listener);
+  }
+
+  /** Close this connection while leaving backend work owned by the host. */
+  detach(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.handleBackendExit({exitCode: null, signalCode: null, reason: 'UI detached.'});
+    this.disposeLocal();
+    this.transport.close();
   }
 
   /** Gracefully flushes backend persistence and closes the IPC channel. */
@@ -378,8 +420,21 @@ export class RemoteCosmewClient implements CosmewClient {
   private disposeLocal(): void {
     this.unsubscribeMessage();
     this.unsubscribeExit();
+    const error = this.exitError();
+    for (const pending of this.pendingCalls.values()) {
+      pending.cleanup();
+      pending.reject(error);
+    }
+    this.pendingCalls.clear();
     this.callbacks.clear();
+    this.abortReverseCalls();
+    this.goalListeners.clear();
     this.snapshotListeners.clear();
+  }
+
+  private abortReverseCalls(): void {
+    for (const controller of this.reverseControllers.values()) controller.abort();
+    this.reverseControllers.clear();
   }
 
   private exitError(): RemoteBackendError {
@@ -417,6 +472,7 @@ export class RemoteCosmewClient implements CosmewClient {
     }
     this.activeStreams.clear();
     this.callbacks.clear();
+    this.abortReverseCalls();
     this.snapshotListeners.clear();
 
     for (const listener of this.backendExitedListeners) {
@@ -515,17 +571,34 @@ export class RemoteCosmewClient implements CosmewClient {
         return;
       }
       case 'event': {
-        this.dispatchEvent(message.channel, decodeWireValue(message.payload));
+        if ('event' in message) {
+          if (message.event?.type !== 'notification') return;
+          const parsed = desktopNotificationSchema.safeParse(message.event.notification);
+          if (parsed.success) {
+            for (const listener of [...this.desktopNotificationListeners]) {
+              try {
+                listener(structuredClone(parsed.data));
+              } catch {
+                // Isolate observer errors.
+              }
+            }
+          }
+        } else {
+          this.dispatchEvent(message.channel, decodeWireValue(message.payload));
+        }
         return;
       }
       case 'reverse-call': {
         void this.handleReverseCall(message);
         return;
       }
+      case 'reverse-cancel':
+        this.reverseControllers.get(message.id)?.abort();
+        return;
     }
   }
 
-  private dispatchEvent(channel: Extract<RemoteBackendMessage, {type: 'event'}>['channel'], payload: unknown): void {
+  private dispatchEvent(channel: RemoteEventChannel, payload: unknown): void {
     switch (channel) {
       case 'reactive': {
         const event = payload as ReactiveAgentEvent;
@@ -611,6 +684,17 @@ export class RemoteCosmewClient implements CosmewClient {
         }
         return;
       }
+      case 'goal': {
+        const event = payload as GoalEvent;
+        for (const listener of this.goalListeners) {
+          try {
+            listener(structuredClone(event));
+          } catch {
+            // Isolate observer errors.
+          }
+        }
+        return;
+      }
       case 'editor.mode': {
         const mode = payload as EditorMode;
         if (this.snapshot) this.snapshot.editorMode = mode;
@@ -627,8 +711,16 @@ export class RemoteCosmewClient implements CosmewClient {
   }
 
   private async handleReverseCall(message: Extract<RemoteBackendMessage, {type: 'reverse-call'}>): Promise<void> {
-    const args = message.args.map(arg => decodeWireValue(arg));
     try {
+      const args = message.args.map(arg =>
+        decodeWireValue(arg, {
+          onSignal: () => {
+            const controller = this.reverseControllers.get(message.id) ?? new AbortController();
+            this.reverseControllers.set(message.id, controller);
+            return controller.signal;
+          },
+        }),
+      );
       let value: unknown;
       if (message.target === 'ui.permissionPrompt') {
         if (!this.uiHandlers.onPermissionPrompt) throw new CosmewError('UNSUPPORTED');
@@ -651,6 +743,8 @@ export class RemoteCosmewClient implements CosmewClient {
       if (!this.closed && !this.exited) {
         this.transport.send({type: 'reverse-error', id: message.id, error: serializeError(error)});
       }
+    } finally {
+      this.reverseControllers.delete(message.id);
     }
   }
 
@@ -801,6 +895,10 @@ export class RemoteCosmewClient implements CosmewClient {
       return this.snapshot.scheduledJobs.filter(job => job.sessionId === sessionId);
     }
     return this.snapshotValue(this.snapshot.scheduledJobs);
+  }
+  goal(sessionId = this.snapshot.activeSession?.id): GoalView | null {
+    const goal = this.snapshot.goal;
+    return goal && goal.sessionId === sessionId ? this.snapshotValue(goal) : null;
   }
   permissionRules(): PermissionRuleSet {
     return this.snapshotValue(this.snapshot.permissionRules);
@@ -1000,9 +1098,17 @@ export class RemoteCosmewClient implements CosmewClient {
     this.scheduledJobListeners.add(listener);
     return () => this.scheduledJobListeners.delete(listener);
   }
+  observeGoal(listener: (event: GoalEvent) => void): () => void {
+    this.goalListeners.add(listener);
+    return () => this.goalListeners.delete(listener);
+  }
   onHookRan(listener: (event: HookRanEvent) => void): () => void {
     this.hookListeners.add(listener);
     return () => this.hookListeners.delete(listener);
+  }
+  onDesktopNotification(listener: (event: DesktopNotificationEvent) => void): () => void {
+    this.desktopNotificationListeners.add(listener);
+    return () => this.desktopNotificationListeners.delete(listener);
   }
   onBackgroundTaskEvent(listener: (event: BackgroundTaskEvent) => void): () => void {
     this.backgroundTaskListeners.add(listener);
@@ -1096,6 +1202,33 @@ export class RemoteCosmewClient implements CosmewClient {
       text?: string;
       costUSD?: number;
     }>;
+  }
+  setGoalTurnExecutor(executor?: Parameters<FutrynClient['setGoalTurnExecutor']>[0]): void {
+    if (this.goalExecutorCallbackId) this.callbacks.delete(this.goalExecutorCallbackId);
+    this.goalExecutorCallbackId = null;
+    if (this.closed || this.exited) return;
+    const id = `call-${++this.callSeq}`;
+    if (!executor) {
+      this.transport.send({type: 'call', id, method: 'setGoalTurnExecutor', args: []});
+      return;
+    }
+    const callbackId = `goal-${++this.callbackSeq}`;
+    this.goalExecutorCallbackId = callbackId;
+    this.callbacks.set(callbackId, (prompt, context, signal) =>
+      executor(prompt as string, context as {goal: GoalView; turn: number}, signal as AbortSignal),
+    );
+    this.transport.send({
+      type: 'call',
+      id,
+      method: 'setGoalTurnExecutor',
+      args: [{__cosmewWire: 'callback', callbackId}],
+    });
+  }
+  executeGoalTurn(...args: Parameters<FutrynClient['executeGoalTurn']>): ReturnType<FutrynClient['executeGoalTurn']> {
+    return this.invokeRpc('executeGoalTurn', args) as ReturnType<FutrynClient['executeGoalTurn']>;
+  }
+  waitForGoal(signal?: AbortSignal, sessionId?: string): Promise<GoalView | null> {
+    return this.invokeRpc('waitForGoal', [signal, sessionId]) as Promise<GoalView | null>;
   }
   runBatch(
     request: BatchRunRequest,
@@ -1221,80 +1354,111 @@ export class RemoteCosmewClient implements CosmewClient {
   // Streaming method (1 method)
   // ============================================================================
 
+  activeStreamId(): string | null {
+    return this.snapshot.activeStreamId ?? null;
+  }
+
+  activeStreamPrompt(): string | null {
+    return this.snapshot.activeStreamPrompt ?? null;
+  }
+
+  attachActiveStream(
+    id = this.activeStreamId(),
+    options: RemoteStreamOptions = {},
+  ): AsyncGenerator<ModelEvent, void, void> {
+    return this.readStream(id ? {type: 'stream-attach', id} : undefined, {
+      ...options,
+      cancelOnReturn: options.cancelOnReturn ?? false,
+    });
+  }
+
   sendMessage(
     content: string,
-    options: Parameters<FutrynClient['sendMessage']>[1] = {},
+    options: NonNullable<Parameters<FutrynClient['sendMessage']>[1]> & RemoteStreamOptions = {},
   ): AsyncGenerator<ModelEvent, void, void> {
-    const id = `stream-${++this.callSeq}`;
-    const self = this;
+    const id =
+      this.snapshot.activeStreamId === undefined ? `stream-${++this.callSeq}` : `stream-${crypto.randomUUID()}`;
+    const {signal, detachSignal, cancelOnReturn, ...turnOptions} = options;
+    return this.readStream(
+      {
+        type: 'stream-open',
+        id,
+        method: 'sendMessage',
+        args: [
+          encodeWireValue(content),
+          encodeWireValue({...turnOptions, ...(signal ? {signal} : {})}, {onSignal: () => id}),
+        ],
+      },
+      {signal, detachSignal, cancelOnReturn},
+    );
+  }
 
-    return (async function* (): AsyncGenerator<ModelEvent, void, void> {
-      if (self.closed || self.exited) throw self.exitError();
-      const signal = options.signal;
-      if (signal?.aborted) throw new CosmewError('CANCELLED');
+  private async *readStream(
+    request: ({id: string} & RemoteClientMessage) | undefined,
+    {signal, detachSignal, cancelOnReturn = true}: RemoteStreamOptions,
+  ): AsyncGenerator<ModelEvent, void, void> {
+    if (!request || detachSignal?.aborted) return;
+    if (this.closed || this.exited) throw this.exitError();
+    if (signal?.aborted) {
+      if (request.type === 'stream-attach') this.transport.send({type: 'cancel', id: request.id});
+      throw new CosmewError('CANCELLED');
+    }
+    const {id} = request;
+    if (this.activeStreams.has(id)) throw new CosmewError('POLICY');
 
-      let cancelled = false;
-      const sendCancel = () => {
-        if (cancelled || self.closed || self.exited) return;
-        cancelled = true;
-        try {
-          self.transport.send({type: 'cancel', id});
-        } catch {
-          // Ignore transport errors on cancel.
-        }
-      };
-
-      const onAbort = () => sendCancel();
-      signal?.addEventListener('abort', onAbort, {once: true});
-
-      const queue: StreamQueue = {
-        items: [],
-        waiters: [],
-        rejectWaiters: [],
-        ended: false,
-        error: null,
-        cleanup: () => {
-          signal?.removeEventListener('abort', onAbort);
-        },
-      };
-      self.activeStreams.set(id, queue);
-
-      const wireArgs = [content, options].map(arg =>
-        encodeWireValue(arg, {
-          onSignal: () => id,
-        }),
-      );
-
+    let released = false;
+    const release = (type: 'cancel' | 'stream-detach') => {
+      if (released || this.closed || this.exited) return;
+      released = true;
       try {
-        self.transport.send({type: 'stream-open', id, method: 'sendMessage', args: wireArgs});
-      } catch (error) {
-        self.activeStreams.delete(id);
-        queue.cleanup();
-        throw error instanceof Error ? error : self.exitError();
+        this.transport.send({type, id});
+      } catch {
+        // The transport may be closing concurrently.
       }
+    };
+    const onAbort = () => release('cancel');
+    const onDetach = () => {
+      release('stream-detach');
+      queue.items.length = 0;
+      this.handleBackendMessage({type: 'stream-end', id});
+    };
+    const queue: StreamQueue = {
+      items: [],
+      waiters: [],
+      rejectWaiters: [],
+      ended: false,
+      error: null,
+      cleanup: () => {
+        signal?.removeEventListener('abort', onAbort);
+        detachSignal?.removeEventListener('abort', onDetach);
+      },
+    };
+    this.activeStreams.set(id, queue);
+    signal?.addEventListener('abort', onAbort, {once: true});
+    detachSignal?.addEventListener('abort', onDetach, {once: true});
 
-      try {
-        while (true) {
-          if (queue.items.length > 0) {
-            yield queue.items.shift()!;
-            continue;
-          }
-          if (queue.error) throw queue.error;
-          if (queue.ended) return;
-
-          const next = await new Promise<IteratorResult<ModelEvent>>((resolve, reject) => {
-            queue.waiters.push(resolve);
-            queue.rejectWaiters.push(reject);
-          });
-          if (next.done) return;
-          yield next.value;
+    try {
+      this.transport.send(request);
+      while (!detachSignal?.aborted) {
+        if (queue.items.length > 0) {
+          yield queue.items.shift()!;
+          continue;
         }
-      } finally {
-        if (!queue.ended) sendCancel();
-        queue.cleanup();
-        self.activeStreams.delete(id);
+        if (queue.error) throw queue.error;
+        if (queue.ended) return;
+
+        const next = await new Promise<IteratorResult<ModelEvent>>((resolve, reject) => {
+          queue.waiters.push(resolve);
+          queue.rejectWaiters.push(reject);
+        });
+        if (next.done || detachSignal?.aborted) return;
+        yield next.value;
       }
-    })();
+    } finally {
+      if (!queue.ended) release(cancelOnReturn ? 'cancel' : 'stream-detach');
+      queue.cleanup();
+      if (this.activeStreams.get(id) === queue) this.activeStreams.delete(id);
+    }
   }
 
   // ============================================================================
@@ -1354,6 +1518,18 @@ export class RemoteCosmewClient implements CosmewClient {
   }
   stopScheduledJob(_idOrAll?: string, _sessionId?: string, _reason?: string): ScheduledJobView[] {
     this.unsupported('stopScheduledJob');
+  }
+  startGoal(_spec: GoalStartSpec): GoalView {
+    this.unsupported('startGoal');
+  }
+  pauseGoal(_reason?: string, _sessionId?: string): GoalView | null {
+    this.unsupported('pauseGoal');
+  }
+  resumeGoal(_sessionId?: string): GoalView {
+    this.unsupported('resumeGoal');
+  }
+  clearGoal(_sessionId?: string): boolean {
+    this.unsupported('clearGoal');
   }
   exportSession(_format: 'markdown' | 'json'): string {
     this.unsupported('exportSession');

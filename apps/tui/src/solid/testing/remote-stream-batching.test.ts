@@ -97,6 +97,7 @@ test('the host coalesces a 25-second stream and flushes before tools, questions 
       .filter(
         message =>
           message.type === 'event' &&
+          'channel' in message &&
           message.channel === 'reactive' &&
           (decodeWireValue(message.payload) as {kind: string}).kind === 'streaming',
       ).length;

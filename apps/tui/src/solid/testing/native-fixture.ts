@@ -10,6 +10,7 @@ const {client} = dialogFixture({
   validateAccount: async () => ({models: 1, validation: 'synthetic'}),
   startSession: () => ({
     id: 'synthetic-resume',
+    title: 'Native\n\x1b]0;Injected\x07\u202e fixture',
     selection,
     messages: [
       {role: 'user', content: 'SYNTHETIC_HISTORY_ONCE'},
@@ -21,6 +22,7 @@ const {client} = dialogFixture({
       {role: 'tool', toolCallId: 'read-history', toolName: 'read', content: '1\tsafe historical line'},
     ],
   }),
+  renameSession: () => true,
   getPlan: () => plan,
   compactSession: async () => {
     await Bun.sleep(120);

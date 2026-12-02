@@ -1,16 +1,34 @@
 /** @jsxImportSource @opentui/solid */
 import {
-  MODEL_PROPOSED_CHECK_LABEL,
   VERIFICATION_MODE_DESCRIPTIONS,
-  VERIFICATION_PROBE_LABELS,
-  authorizedTestPassLabel,
+  projectVerificationCheckStatus,
+  type VerificationCriterion,
+  type VerificationMode,
+  type VerificationQaFinding,
+  type VerificationSnapshot,
   type VerificationVerdict,
 } from '@cosmew/contracts';
-import {createMemo, Show} from 'solid-js';
+import {createMemo, createSignal, For, Show} from 'solid-js';
 import {useClientState} from '../../contexts/client';
-import {Box, ListPicker, Panel, TextLine} from '../../ui';
-import {useDialogSize, type DialogProps} from '../picker';
-import type {PickerItem} from '../../../core/ui/list-picker-types';
+import {useOverlay} from '../../contexts/overlay';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTheme} from '../../contexts/theme';
+import {callClient} from '../../hooks/client-call';
+import {createKeybindings, useBindingLabel} from '../../hooks/use-keymap';
+import {
+  Box,
+  KeyHint,
+  Panel,
+  SectionHeader,
+  Text,
+  TextLine,
+  safeText,
+  stringCells,
+  useDialogRows,
+  wrapText,
+} from '../../ui';
+import {OptionList, type OptionItem} from '../../ui/option-list';
+import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {
   verificationOptionsLine,
   verificationProgressLine,
@@ -18,254 +36,372 @@ import {
   verificationQaFindingLocation,
   verificationStatusLine,
 } from '../../../core/features/verification/logic';
+import {
+  modeLabels,
+  requirementDetails,
+  stopLabels,
+  verdictLabels,
+  verdictNotes,
+  verificationModes,
+} from './presentation';
 
-/** Rows that belong to a criterion carry its id so Enter can re-check just that criterion. */
-type VerificationRow = PickerItem & {criterionId?: string};
+type Choice = {kind: 'mode'; mode: VerificationMode} | {kind: 'requirement'; criterion: VerificationCriterion};
+type Row =
+  | Choice
+  | {kind: 'summary'; verdict: VerificationVerdict}
+  | {kind: 'line' | 'detail' | 'item'; text: string}
+  | {kind: 'finding'; finding: VerificationQaFinding}
+  | {kind: 'section'; text: string}
+  | {kind: 'gap'};
 
-export interface VerificationDialogProps extends DialogProps {
-  onRecheck?: (criterionId: string) => void;
+/** Rows shown per evidence list; `/verify report` keeps the full bounded lists. */
+const LIST_ROWS = 4;
+
+const modes = verificationModes.map(mode => ({kind: 'mode', mode}) as const);
+const choiceId = (choice: Choice) =>
+  choice.kind === 'mode' ? `mode:${choice.mode}` : `requirement:${choice.criterion.id}`;
+const oneLine = (text: string) => safeText(text).replace(/\s+/g, ' ').trim();
+/** `Status: ✔ 2/2` from the shared report helpers reads `Status · ✔ 2/2` in the panel. */
+const detailLine = (line: string) => line.replace(/^([A-Za-z][A-Za-z ]*): /, '$1 · ');
+const requirementLabel = (criterion: VerificationCriterion) =>
+  [
+    criterion.flaky && 'Flaky',
+    (!criterion.binding || criterion.modelProposedCheck) && 'Model proposal',
+    oneLine(criterion.text),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+/**
+ * The check-status line appears only when it adds something to the verdict card: a freshness
+ * result after resume or re-check, a resumed mode change, or a state that needs action.
+ * A plain current verdict keeps the compact card.
+ */
+function statusLine(snapshot: VerificationSnapshot): string | undefined {
+  const modeChanged = !!snapshot.resumedFromMode && snapshot.resumedFromMode !== snapshot.mode;
+  const resumed = modeChanged ? `Resumed from ${modeLabels[snapshot.resumedFromMode!].name}` : '';
+  if (!snapshot.verdict) return modeChanged ? `Status · Unchecked · ${resumed}` : undefined;
+  const {needsAction} = projectVerificationCheckStatus(snapshot);
+  if (!needsAction && !snapshot.freshness && !modeChanged) return undefined;
+  return [detailLine(verificationStatusLine(snapshot)), resumed].filter(Boolean).join(' · ');
 }
 
-const statusLabels: Record<VerificationVerdict['status'], string> = {
-  pass: 'Passed',
-  fail: 'Failed',
-  unknown: 'Insufficient evidence',
-  blocked: 'Check unavailable',
-};
-const probeLabels = {
-  command: 'Command',
-  http: 'HTTP',
-  terminal: 'Terminal',
-  browser: 'Browser',
-  desktop: 'Desktop UI',
-  mobile: 'Mobile UI',
-} as const;
-const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
-/** QA findings shown in the panel; `/verify report` keeps the full bounded list. */
-const QA_FINDING_ROWS = 4;
-
-const coverageNotes = {
-  partial: 'Shell write coverage is limited to pinned oracle files.',
-  truncated: 'The Git status scan exceeded its entry limit.',
-  unavailable: 'The workspace fingerprint could not be collected.',
-} as const;
-
-const stopLabels: Record<VerificationVerdict['stopReason'], string> = {
-  in_progress: 'Checking',
-  verified: 'Verified',
-  reported: 'Finished with evidence gaps',
-  budget: 'Verification budget reached',
-  repeated_failure: 'Same evidence gap after another attempt',
-  flaky: 'Verification stopped after a flaky check',
-  round_limit: 'Correction finished with evidence gaps',
-  unavailable: 'Verification tools unavailable',
-  cancelled: 'Cancelled',
-  interrupted: 'Interrupted',
-};
+export interface VerificationDialogProps extends DialogProps {
+  onClose?: () => void;
+  /** Re-check one requirement, or every check when no requirement is highlighted. */
+  onRecheck?: (criterionId?: string) => void;
+}
 
 export function VerificationDialog(props: VerificationDialogProps) {
   const state = useClientState();
+  const overlay = useOverlay();
+  const task = useDialogTask();
   const size = useDialogSize(props);
+  const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
+  const {color} = useTheme();
+  const width = () => Math.max(1, size.width - 2);
+  const sectionGap = () => Number(width() >= 60 && (dialogRows() ?? terminal().rows) >= 20);
   const snapshot = createMemo(() => {
     state.revision();
     return state.client.verification();
   });
-  const options = createMemo(() => verificationOptionsLine(snapshot().options));
-  const progress = createMemo(() => verificationProgressLine(snapshot().rounds));
-  const qaActivity = createMemo(() => verificationQaActivityLine(snapshot().verdict));
-  const rows = createMemo((): VerificationRow[] => {
-    const verdict = snapshot().verdict;
-    if (!verdict) return [];
-    const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
-    const coverage = verdict.workspaceCoverage;
-    const diagnostics = verdict.diagnostic;
-    const overview = [
-      ...(coverage && coverage !== 'complete'
-        ? [
-            {
-              id: 'coverage',
-              label: `Shell write coverage · ${coverage}`,
-              description: coverageNotes[coverage],
-              group: 'Verification overview',
-            },
-          ]
-        : []),
-      ...(verdict.risk
-        ? [
-            {
-              id: 'risk',
-              label: `Adaptive risk is ${verdict.risk}`,
-              description: verdict.riskReasons?.join(' ') ?? '',
-              group: 'Verification overview',
-            },
-            {
-              id: 'priority',
-              label: 'Check order',
-              description: verdict.probePriority?.map(probe => VERIFICATION_PROBE_LABELS[probe]).join(' → ') ?? '',
-              group: 'Verification overview',
-            },
-          ]
-        : []),
-      ...(verdict.reviewer
-        ? [
-            {
-              id: 'review',
-              label: `Independent review · ${verdict.reviewer.status}`,
-              description: verdict.reviewer.summary,
-              group: 'Verification overview',
-            },
-            ...(verdict.reviewer.note
-              ? [
-                  {
-                    id: 'review-note',
-                    label: verdict.reviewer.disagreement ? 'Reviewer and host disagree' : 'Review scope',
-                    description: verdict.reviewer.note,
-                    group: 'Verification overview',
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      ...(verdict.exploratory
-        ? [
-            {
-              id: 'exploratory',
-              label: `Exploratory verification · ${verdict.exploratory.status}`,
-              description: verdict.exploratory.summary,
-              group: 'Verification overview',
-            },
-          ]
-        : []),
-    ];
-    const qaFindings = (verdict.exploratory?.findings ?? []).slice(0, QA_FINDING_ROWS).map((finding, index) => ({
-      id: `qa-finding:${index}`,
-      label: `[${finding.severity}] ${finding.scenario.replace(/\s+/g, ' ')}`,
-      description: [finding.symptom.replace(/\s+/g, ' '), verificationQaFindingLocation(finding)]
-        .filter(Boolean)
-        .join(' · '),
-      group: 'QA Subagent',
-    }));
-    return [
-      ...overview,
-      ...qaFindings,
-      ...(diagnostics?.symptoms.slice(0, 4).map((symptom, index) => ({
-        id: `symptom:${index}`,
-        label: symptom.replace(/\s+/g, ' '),
-        description: '',
-        group: 'Observed evidence',
-      })) ?? []),
-      ...(diagnostics?.candidateModules.slice(0, 4).map((path, index) => ({
-        id: `candidate-module:${index}`,
-        label: path,
-        description: '',
-        group: 'Candidate modules',
-      })) ?? []),
-      ...verdict.criteria.flatMap(criterion => {
-        const group = criterion.binding ? `Requirement ${criterion.sourceId}` : `Proposal from ${criterion.sourceId}`;
-        const criterionRows: VerificationRow[] = [
-          {id: criterion.id, label: criterion.text.replace(/\s+/g, ' '), description: '', group},
-          ...criterion.evidenceIds.flatMap(id => {
-            const item = evidence.get(id);
-            return item
-              ? [
-                  {
-                    id: `${criterion.id}:${id}`,
-                    label: item.flaky
-                      ? 'Flaky result'
-                      : item.probe
-                        ? `${item.stale ? '⚠' : evidenceIcons[item.status]} ${probeLabels[item.probe.kind]}${item.stale ? ' · outdated' : ''}`
-                        : item.stale
-                          ? 'Outdated evidence'
-                          : 'Evidence',
-                    description: item.reason,
-                    group,
-                  },
-                ]
-              : [];
-          }),
-          ...criterion.oracles
-            .filter(o => o.status !== 'pinned')
-            .map(oracle => ({
-              id: `${criterion.id}:${oracle.path}`,
-              label:
-                oracle.status === 'modified'
-                  ? 'Modified oracle (untrusted)'
-                  : oracle.status === 'authorized_edit'
-                    ? 'Authorized test edit'
-                    : 'Oracle unavailable',
-              description: oracle.path,
-              group,
-            })),
-          {
-            id: `${criterion.id}:verdict`,
-            label: criterion.authorizedTestEdits?.length
-              ? authorizedTestPassLabel(criterion.authorizedTestEdits)
-              : criterion.modelProposedCheck
-                ? MODEL_PROPOSED_CHECK_LABEL
-                : criterion.status === 'blocked' && criterion.runtime?.kind === 'browser'
-                  ? '⚠ Browser'
-                  : criterion.flaky
-                    ? 'Flaky check'
-                    : statusLabels[criterion.status],
-            description: [criterion.reason, ...(criterion.riskReasons ?? [])].join(' '),
-            group,
-          },
-        ];
-        return criterionRows.map(row => ({...row, criterionId: criterion.id}));
-      }),
-    ];
+  const verdict = () => snapshot().verdict;
+  const status = createMemo(() => statusLine(snapshot()));
+  const requirements = createMemo(() =>
+    (verdict()?.criteria ?? []).map(criterion => ({kind: 'requirement', criterion}) as const),
+  );
+  const choices = createMemo((): Choice[] => [...modes, ...requirements()]);
+  const [focus, setFocus] = createSignal(`mode:${snapshot().mode}`);
+  const selected = createMemo(
+    () =>
+      choices().find(choice => choiceId(choice) === focus()) ?? modes.find(choice => choice.mode === snapshot().mode)!,
+  );
+  const [expandedId, setExpandedId] = createSignal<string>();
+  const expanded = () => selected().kind === 'requirement' && expandedId() === choiceId(selected());
+  const [detailOffset, setDetailOffset] = createSignal(0);
+  const select = (choice: Choice) => {
+    setExpandedId(undefined);
+    setDetailOffset(0);
+    setFocus(choiceId(choice));
+  };
+  const detailLines = createMemo(() => {
+    const choice = selected();
+    if (!expanded() || choice.kind !== 'requirement') return [];
+    const {criterion} = choice;
+    const evidence = new Map(verdict()?.evidence.map(item => [item.id, item]));
+    const details = requirementDetails(criterion, evidence);
+    const icon = verdictLabels[criterion.status].icon;
+    if (2 + stringCells(`${icon} ${requirementLabel(criterion)}`) > width()) details.unshift(oneLine(criterion.text));
+    return details.flatMap(line => wrapText(oneLine(line), Math.max(1, width() - 4)));
   });
+
+  const rows = createMemo((): Row[] => {
+    const {mode, settingsMode} = snapshot();
+    const saved = modeLabels[settingsMode].name;
+    const active = modeLabels[mode].name;
+    const scope =
+      mode === settingsMode
+        ? `Default · ${saved}`
+        : width() < 48
+          ? `Default ${saved} · Override ${active}`
+          : `Default · ${saved}   │   Session override · ${active}`;
+    const rows: Row[] = [{kind: 'line', text: scope}, ...modes];
+    if (sectionGap()) rows.push({kind: 'gap'});
+    const options = verificationOptionsLine(snapshot().options);
+    const currentVerdict = verdict();
+    if (!currentVerdict) {
+      for (const text of [options && detailLine(options), status()]) if (text) rows.push({kind: 'line', text});
+      for (const message of [
+        'No verdict yet. The host checks requirements against tool results.',
+        'Fix `src/x.ts` and run `bun test tests/x.test.ts`',
+        'Sửa `src/x.ts` rồi chạy `bun test …`',
+      ]) {
+        for (const text of wrapText(message, width())) rows.push({kind: 'line', text});
+      }
+      return rows;
+    }
+    const {steps, toolCalls, tokens} = currentVerdict.budget.used;
+    const cost = `${steps} ${steps === 1 ? 'request' : 'requests'} · ${toolCalls} tool ${toolCalls === 1 ? 'call' : 'calls'} · ${tokens} tokens`;
+    const {correctionRounds: rounds, maxCorrectionRounds: maxRounds, exploratory, diagnostic} = currentVerdict;
+    const progress = verificationProgressLine(snapshot().rounds);
+    const activity = verificationQaActivityLine(currentVerdict);
+    rows.push(
+      {kind: 'summary', verdict: currentVerdict},
+      {
+        kind: 'line',
+        text: [
+          stopLabels[currentVerdict.stopReason],
+          currentVerdict.mode !== mode && modeLabels[currentVerdict.mode].name,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      },
+      {kind: 'line', text: width() < 48 ? `+${cost}` : `Extra · ${cost}`},
+    );
+    for (const text of [
+      options && detailLine(options),
+      status(),
+      rounds ? `Rounds: ${rounds}${maxRounds !== undefined ? `/${maxRounds}` : ''}` : undefined,
+      progress && detailLine(progress),
+      activity && detailLine(activity),
+      ...verdictNotes(currentVerdict),
+      exploratory && `Exploratory verification · ${exploratory.status} · ${exploratory.summary}`,
+    ])
+      if (text) rows.push({kind: 'line', text});
+    const findings = exploratory?.findings ?? [];
+    if (findings.length) {
+      rows.push({kind: 'section', text: 'QA Subagent'});
+      for (const finding of findings.slice(0, LIST_ROWS)) rows.push({kind: 'finding', finding});
+    }
+    for (const [title, items] of [
+      ['Observed evidence', diagnostic?.symptoms ?? []],
+      ['Candidate modules', diagnostic?.candidateModules ?? []],
+    ] as const) {
+      if (!items.length) continue;
+      rows.push({kind: 'section', text: title});
+      for (const text of items.slice(0, LIST_ROWS)) rows.push({kind: 'item', text});
+    }
+    if (requirements().length) rows.push({kind: 'section', text: 'Requirements'});
+    for (const requirement of requirements()) {
+      rows.push(requirement);
+      if (expandedId() === choiceId(requirement) && expanded()) {
+        rows.push(...detailLines().map(text => ({kind: 'detail', text}) as const));
+      }
+    }
+    return rows;
+  });
+
+  // `c` is offered on a highlighted requirement, or on any verdict whose status asks for a re-check.
+  const canRecheck = () =>
+    !!verdict() &&
+    verdict()!.stopReason !== 'in_progress' &&
+    (selected().kind === 'requirement' || projectVerificationCheckStatus(snapshot()).needsAction);
+  const previousKey = useBindingLabel('Verification', 'verification:previous');
+  const nextKey = useBindingLabel('Verification', 'verification:next');
+  const acceptKey = useBindingLabel('Verification', 'verification:accept');
+  const defaultKey = useBindingLabel('Verification', 'verification:saveDefault');
+  const recheckKey = useBindingLabel('Verification', 'verification:recheck');
+  const backKey = useBindingLabel('Verification', 'verification:back');
+  const footer = createMemo(() => {
+    const move = previousKey() === '↑' && nextKey() === '↓' ? '↑↓' : `${previousKey()}/${nextKey()}`;
+    const enter = acceptKey() === 'enter' ? 'Enter' : acceptKey();
+    const esc = backKey() === 'esc' ? 'Esc' : backKey();
+    const recheck = canRecheck() && recheckKey() ? `${recheckKey()} re-check` : '';
+    const items = expanded()
+      ? [`${move} scroll`, recheck, `${esc} collapse`]
+      : [`${move} move`, `${enter} apply/expand`, recheck, `${defaultKey()} save default`, `${esc} close`];
+    // Pack whole hints per line so a narrow panel never splits `Esc close` across lines.
+    const lines: string[] = [];
+    for (const item of items.filter(Boolean)) {
+      const last = lines.at(-1);
+      if (last !== undefined && stringCells(`${last} · ${item}`) <= width())
+        lines[lines.length - 1] = `${last} · ${item}`;
+      else lines.push(...wrapText(item, width()));
+    }
+    return lines;
+  });
+  const height = () =>
+    Math.max(1, (dialogRows() ?? terminal().rows) - 2 - footer().length - sectionGap() - Number(!!task.message()));
+  const selectedRow = createMemo(() => rows().indexOf(selected()));
+  const lastStart = () => Math.max(0, rows().length - height());
+  // Keep the highlighted row in view and reveal a few lines immediately on expansion.
+  const start = createMemo((previous: number) => {
+    if (selected().kind === 'mode') return 0;
+    const at = selectedRow();
+    const preview = Math.min(3, detailLines().length, height() - 1);
+    return Math.max(0, at + preview - height() + 1, Math.min(previous, at, lastStart()));
+  }, 0);
+  const detailScrollLimit = () => Math.max(0, selectedRow() + detailLines().length - height() + 1 - start());
+  const offset = () => start() + Math.min(detailOffset(), detailScrollLimit());
+  const visible = () => rows().slice(offset(), offset() + height());
+  const move = (direction: -1 | 1) => {
+    if (expanded()) {
+      setDetailOffset(Math.max(0, Math.min(detailScrollLimit(), offset() - start() + direction)));
+      return;
+    }
+    const list = choices();
+    const next = Math.max(0, Math.min(list.length - 1, list.indexOf(selected()) + direction));
+    select(list[next]!);
+  };
+  const apply = (mode: VerificationMode, scope: 'session' | 'user') =>
+    void task.run(async () => {
+      await callClient(state.client, 'setVerificationMode', mode, scope);
+    });
+  const recheck = () => {
+    if (!canRecheck()) return;
+    const choice = selected();
+    const criterionId = choice.kind === 'requirement' ? choice.criterion.id : undefined;
+    if (props.onRecheck) props.onRecheck(criterionId);
+    else
+      void task.run(async () => {
+        await callClient(state.client, 'recheckVerification', criterionId);
+      });
+  };
+  createKeybindings({
+    Verification: {
+      'verification:previous': () => move(-1),
+      'verification:next': () => move(1),
+      'verification:accept': () => {
+        const choice = selected();
+        if (choice.kind === 'mode') apply(choice.mode, 'session');
+        else {
+          setDetailOffset(0);
+          setExpandedId(expanded() ? undefined : choiceId(choice));
+        }
+      },
+      'verification:saveDefault': () => {
+        const choice = selected();
+        if (choice.kind === 'mode') apply(choice.mode, 'user');
+      },
+      'verification:recheck': recheck,
+      'verification:back': () => {
+        if (expanded()) select(selected());
+        else (props.onClose ?? overlay.close)();
+      },
+    },
+  });
+
+  const muted = () => color('foregroundMuted');
+  const renderChoice = (choice: Choice, item: OptionItem) => (
+    <OptionList
+      singleLine
+      cursor={selected() === choice ? 0 : -1}
+      onCursorChange={() => select(choice)}
+      onWheel={move}
+      items={[{...item, numbered: false}]}
+    />
+  );
+  const renderRow = (row: Row) => {
+    switch (row.kind) {
+      case 'mode': {
+        const {name, cost} = modeLabels[row.mode];
+        return renderChoice(row, {
+          id: row.mode,
+          label: name,
+          content: () => (
+            <>
+              <Text color={color('success')}>{snapshot().mode === row.mode ? '✓ ' : '  '}</Text>
+              {name}
+              <Text color={muted()}>{` · ${cost} · ${VERIFICATION_MODE_DESCRIPTIONS[row.mode]}`}</Text>
+            </>
+          ),
+        });
+      }
+      case 'requirement': {
+        const criterion = row.criterion;
+        const {icon, tone} = verdictLabels[criterion.status];
+        const label = requirementLabel(criterion);
+        return renderChoice(row, {
+          id: criterion.id,
+          label,
+          content: () => (
+            <>
+              <Text color={color(tone)}>{`${icon} `}</Text>
+              {label}
+            </>
+          ),
+        });
+      }
+      case 'summary': {
+        const {status, passed, required} = row.verdict;
+        const {icon, title, tone} = verdictLabels[status];
+        return <SectionHeader title={`${icon} ${title} · ${passed}/${required} requirements`} accent={color(tone)} />;
+      }
+      case 'section':
+        return <SectionHeader title={row.text} />;
+      case 'gap':
+        return <Box height={1} flexShrink={0} />;
+      case 'finding': {
+        const {severity, scenario, symptom} = row.finding;
+        const detail = [oneLine(symptom), oneLine(verificationQaFindingLocation(row.finding))].filter(Boolean);
+        return (
+          <Box paddingLeft={2} minWidth={0}>
+            <Text wrap="truncate-end" color={muted()}>
+              <Text color={color(severity === 'blocking' ? 'warning' : 'foregroundMuted')}>{`[${severity}] `}</Text>
+              <Text>{oneLine(scenario)}</Text>
+              {detail.length ? ` · ${detail.join(' · ')}` : ''}
+            </Text>
+          </Box>
+        );
+      }
+      case 'item':
+        return (
+          <Box paddingLeft={2}>
+            <TextLine color={muted()} wrap="truncate-end">
+              {oneLine(row.text)}
+            </TextLine>
+          </Box>
+        );
+      case 'detail':
+        return (
+          <Box paddingLeft={4}>
+            <TextLine color={muted()} wrap="truncate-end">
+              {row.text}
+            </TextLine>
+          </Box>
+        );
+      case 'line':
+        return (
+          <TextLine color={muted()} wrap="truncate-end">
+            {oneLine(row.text)}
+          </TextLine>
+        );
+    }
+  };
   return (
-    <Panel width={size.width} title="Verification" ruleStyle="dialog">
-      <TextLine wrap="truncate-end">
-        {`${snapshot().mode.toUpperCase()} · ${VERIFICATION_MODE_DESCRIPTIONS[snapshot().mode]}`}
-      </TextLine>
-      <Show when={options()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
-      <Show when={snapshot().verdict} fallback={<TextLine>No verdict for this session yet.</TextLine>}>
-        {verdict => (
-          <>
-            <TextLine wrap="truncate-end">
-              {`${verdict().status === 'pass' && verdict().criteria.some(c => c.authorizedTestEdits?.length) ? 'Passed' : stopLabels[verdict().stopReason]} (${verdict().mode}) · ${verdict().passed}/${verdict().required} user requirements passed`}
-            </TextLine>
-            <TextLine wrap="truncate-end">{verificationStatusLine(snapshot())}</TextLine>
-            <TextLine wrap="truncate-end">
-              {`${verdict().budget.used.steps} extra requests · ${verdict().budget.used.toolCalls} extra tool calls · ${verdict().budget.used.tokens} reported tokens`}
-            </TextLine>
-            <Show when={verdict().correctionRounds}>
-              {rounds => (
-                <TextLine wrap="truncate-end">
-                  {`Rounds: ${rounds()}${verdict().maxCorrectionRounds !== undefined ? `/${verdict().maxCorrectionRounds}` : ''}`}
-                </TextLine>
-              )}
-            </Show>
-            <Show when={progress()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
-            <Show when={qaActivity()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
-            <Show when={rows().length}>
-              <Box height={1} />
-              <ListPicker
-                items={rows()}
-                filterable={false}
-                visibleRows={Math.max(
-                  1,
-                  // Header, status, budget and hint lines plus each optional line above the list.
-                  size.visibleRows -
-                    4 -
-                    (verdict().correctionRounds ? 1 : 0) -
-                    (progress() ? 1 : 0) -
-                    (qaActivity() ? 1 : 0) -
-                    (options() ? 1 : 0),
-                )}
-                keepDescriptions
-                hint={false}
-                onSelect={item => {
-                  if (item.criterionId) props.onRecheck?.(item.criterionId);
-                }}
-              />
-            </Show>
-          </>
-        )}
-      </Show>
-      <TextLine>/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes</TextLine>
+    <Panel width={size.width} title="Verification" focused ruleStyle="dialog">
+      <Box flexDirection="column" width="100%" minWidth={0}>
+        <For each={visible()}>{renderRow}</For>
+      </Box>
+      <Box flexDirection="column" width="100%" minWidth={0} paddingTop={sectionGap()}>
+        <Show when={task.message()}>
+          <TextLine color={color('warning')} wrap="truncate-end">
+            {oneLine(task.message())}
+          </TextLine>
+        </Show>
+        <For each={footer()}>{label => <KeyHint keys="" label={label} />}</For>
+      </Box>
     </Panel>
   );
 }

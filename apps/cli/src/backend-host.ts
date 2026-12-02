@@ -1,9 +1,11 @@
-import {resolve} from 'node:path';
+import {dirname, resolve} from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
 import {
   CosmewIpcHost,
+  createUnixSocketServer,
+  ensurePrivateRunDirectory,
   REMOTE_IPC_PROTOCOL_VERSION,
   RemoteCosmewClient,
   serializeError,
@@ -13,6 +15,10 @@ import {
   type RemoteClientTransport,
   type RemoteHostTransport,
 } from '@cosmew/sdk';
+import {daemonPaths, DEFAULT_IDLE_TIMEOUT_MS, writeDaemonMetadata, writeDetachedStartupError} from './backend-daemon';
+import {sendOsDesktopNotification} from './bootstrap/desktop-notifier';
+import {defaultStateDirectory} from './bootstrap/paths';
+import {permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 
 const PARENT_POLL_INTERVAL_MS = 500;
 const STDERR_TAIL_LIMIT = 4096;
@@ -73,6 +79,8 @@ async function initializeBackend(argv: string[]) {
       options: {
         workspace: {type: 'string'},
         'connect-mcp': {type: 'boolean'},
+        socket: {type: 'string'},
+        'idle-timeout-ms': {type: 'string'},
         ...PERMISSION_CLI_OPTIONS,
       },
     });
@@ -82,11 +90,22 @@ async function initializeBackend(argv: string[]) {
 
   const workspace = resolve(typeof parsed.values.workspace === 'string' ? parsed.values.workspace : '.');
   const connectMcp = parsed.values['connect-mcp'] === true;
+  const socket = parsed.values.socket;
+  const idleTimeoutMs = Number(parsed.values['idle-timeout-ms'] ?? DEFAULT_IDLE_TIMEOUT_MS);
+  if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs <= 0 || idleTimeoutMs > 2 ** 31 - 1) {
+    throw new FutrynError('INVALID_INPUT');
+  }
+  const stateDirectory = defaultStateDirectory();
   const launchPermissions = resolvePermissionFlags(
     parsed.values as Record<string, string | string[] | boolean | undefined>,
   );
+  if (socket) {
+    const fingerprint = JSON.stringify(permissionFlagsToCliArgs(launchPermissions));
+    if (socket !== daemonPaths(stateDirectory, workspace, fingerprint).socketPath)
+      throw new FutrynError('INVALID_INPUT');
+  }
 
-  const app = startup(undefined, {permissions: launchPermissions});
+  const app = startup(stateDirectory, {permissions: launchPermissions});
   try {
     await app.migrationCleanup;
     const mcpAbort = new AbortController();
@@ -99,7 +118,7 @@ async function initializeBackend(argv: string[]) {
         ...(connectMcp ? {waitForMcp: signal => awaitWithAbort(mcpConnect, signal)} : {}),
       },
     );
-    return {app, client, mcpAbort, mcpConnect};
+    return {app, client, mcpAbort, mcpConnect, socket, idleTimeoutMs};
   } catch (error) {
     try {
       try {
@@ -114,12 +133,129 @@ async function initializeBackend(argv: string[]) {
   }
 }
 
+async function closeBackend({app, mcpAbort, mcpConnect}: Awaited<ReturnType<typeof initializeBackend>>) {
+  mcpAbort.abort();
+  try {
+    await settleWithin(
+      Promise.allSettled([mcpConnect, Promise.resolve().then(() => app.shutdownCommands())]),
+      CHILD_SHUTDOWN_TIMEOUT_MS,
+    );
+  } finally {
+    app.db.close();
+  }
+}
+
+async function runDetachedBackend(argv: string[]): Promise<void> {
+  // The launching UI closes the startup diagnostics pipe once connected.
+  process.stderr.on('error', () => {});
+  const initialized = await initializeBackend(argv);
+  const {app, client, idleTimeoutMs, socket} = initialized;
+  let removeMetadata: (() => void) | undefined;
+  let server: Awaited<ReturnType<typeof createUnixSocketServer>> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let clients = 0;
+  let stopping = false;
+  let resolveDone!: () => void;
+  let rejectDone!: (error: unknown) => void;
+  const done = new Promise<void>((resolve, reject) => {
+    resolveDone = resolve;
+    rejectDone = reject;
+  });
+  const busy = () =>
+    client.isSending() ||
+    client.listPendingPermissions().length > 0 ||
+    client.listPendingQuestions().length > 0 ||
+    client.pendingPlanApproval() !== null ||
+    client.goal()?.status === 'active' ||
+    client.scheduledJobs().some(job => job.status === 'active' || job.status === 'running') ||
+    client.backgroundTasks().some(task => task.status === 'running');
+
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void host.dispose().catch(rejectDone);
+  };
+  const checkIdle = () => {
+    if (stopping || clients > 0 || busy()) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    } else {
+      idleTimer ??= setTimeout(() => {
+        idleTimer = undefined;
+        if (!clients && !busy()) stop();
+      }, idleTimeoutMs);
+    }
+  };
+
+  const host = new CosmewIpcHost(client, undefined, {
+    detachOnDisconnect: true,
+    redactPrompt: prompt => app.redactor.text(prompt),
+    onBackgroundNotification: notification => void sendOsDesktopNotification(notification),
+    onClientsChanged: count => {
+      clients = count;
+      checkIdle();
+    },
+    onSnapshotChanged: checkIdle,
+    isBusy: busy,
+    onIdleProtocolMismatch: stop,
+    onShutdown: async () => {
+      stopping = true;
+      clearTimeout(idleTimer);
+      try {
+        await closeBackend(initialized);
+      } finally {
+        try {
+          removeMetadata?.();
+        } finally {
+          await server?.close();
+        }
+      }
+      resolveDone();
+    },
+  });
+
+  try {
+    if (!socket) throw new FutrynError('INVALID_INPUT');
+    ensurePrivateRunDirectory(dirname(socket));
+    server = await createUnixSocketServer(socket, {
+      onConnection: transport => {
+        if (stopping) transport.close?.();
+        else host.attachTransport(transport);
+      },
+    });
+    removeMetadata = writeDaemonMetadata(socket);
+  } catch (error) {
+    await host.dispose();
+    throw error;
+  }
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    checkIdle();
+    await done;
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+  // The daemon owns its backend resources even when every client has closed.
+  process.exit(0);
+}
+
 /**
  * Hidden child-process entry (`bun apps/cli/src/index.ts __backend`).
  * Runs the full Cosmew composition root (`startup()`) and serves one workspace's
  * `FutrynClient` over Bun IPC. Exits cleanly when the parent dies or requests shutdown.
  */
 export async function runBackendHost(argv: string[]): Promise<void> {
+  if (argv.some(arg => arg === '--socket' || arg.startsWith('--socket='))) {
+    try {
+      await runDetachedBackend(argv);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EADDRINUSE') writeDetachedStartupError(error);
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (typeof process.send !== 'function') {
     process.stderr.write('cosmew __backend requires a Bun IPC parent channel.\n');
     process.exitCode = 1;

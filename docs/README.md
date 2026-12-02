@@ -16,6 +16,8 @@ MCP dialog and bounded JSON Schema 2020-12: [ADR 0104](adr/0104-mcp-dialog-and-j
 
 TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` là escape hatch chuyển tiếp), backend tương tác chạy riêng; lịch sử Ink ([ADR 0059](adr/0059-ink-tui-foundation.md), [ADR 0060](adr/0060-ink-tui-integration-and-memory-write.md), fullscreen [ADR 0064](adr/0064-fullscreen-ink-tui.md), [parity Pha 2](delivery/tui-v3/parity.md)).
 
+Desktop notifications and terminal focus reporting. [ADR 0150](adr/0150-desktop-notifications.md) · [IPC contract](contracts/remote-ipc.md)
+
 Interactive workspace trust and Claude-compatible user keybindings: [ADR 0075](adr/0075-persistent-workspace-consent-and-claude-keybindings.md).
 
 Provider sign-in, the unified `/model` picker, and custom provider configuration. [ADR 0135](adr/0135-opencode-style-login-and-model-picker.md) · [User guide](subsystems/providers-and-auth.md)
@@ -43,6 +45,8 @@ Latest execution milestone: [ADR 0062](adr/0062-remove-docker-command-backend.md
 Project/repository rename: [ADR 0076](adr/0076-cosmew-project-rename.md). Cosmew is the product and `cosmew` is the sole CLI command ([ADR 0103](adr/0103-cosmew-only-cli-and-repository.md)). Historical documents retain legacy product names where recording earlier decisions.
 
 The [Cosmew pixel logo](assets/cosmew-pixel-logo.png) depicts an orange tabby face with coral, violet, and cyan accents. The terminal header, welcome screen, and Spark wallpaper share the compact block-pixel silhouette. The original mascot drew inspiration from the `mv02EPDXpKtDwbJ8` source image, accessed 2026-11-22. [Source image](https://assets.zyrosite.com/cdn-cgi/image/format=auto,w=1024,h=1024,fit=crop/YKb6x106rRUvXpar/uning-astronot-jalan-1.png-mv02EPDXpKtDwbJ8.png)
+
+Interactive terminal titles include the Cosmew glyph, workspace folder name, session title when available, and a label while permission, input, or plan review is pending. Cosmew strips terminal controls from the title and sends updates only on a TTY with a terminal type other than `dumb`. The icon in Orca's native sidebar comes from its compiled agent catalog. Registering Cosmew and its image requires Orca support. The Orca source inspected on 2026-12-01 lists built-in agents and drops the legacy plugin manifest's `agents` entries. [Agent catalog](https://github.com/stablyai/orca/blob/15b69abfad2f192d0d9e169217999b806ee1f12d/src/shared/agent-launch/catalog/tui-agent.ts) · [Manifest handling](https://github.com/stablyai/orca/blob/15b69abfad2f192d0d9e169217999b806ee1f12d/src/shared/plugins/manifest/plugin-manifest-v1-names.ts)
 
 Current conversation recovery: [ADR 0030](adr/0030-durable-conversation-recovery.md), [acceptance matrix](delivery/conversation-recovery.md). Contract 1.12 / SQLite 4 preserve interrupted evidence without replaying tools.
 

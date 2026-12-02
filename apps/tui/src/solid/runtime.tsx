@@ -17,7 +17,7 @@ import {TextLine, wrapText} from './ui/text-line';
 import {notifySelectionCopied} from './selection-copy';
 import {copyToClipboard} from '../clipboard';
 import type {Selection} from '@opentui/core';
-import {BYPASS_PERMISSIONS_WARNING} from '@cosmew/contracts';
+import {BYPASS_PERMISSIONS_WARNING, sanitizeNotificationText} from '@cosmew/contracts';
 import type {SolidAppSlots} from './shell';
 
 export interface SolidRuntimeOptions extends FutrynTuiOptions {
@@ -49,11 +49,25 @@ function settleWithin(work: Promise<unknown> | undefined, ms: number): Promise<v
   });
 }
 
+export function formatOsc9Notification(title: string, body: string): string {
+  const prefix = `\x1b]9;${sanitizeNotificationText(title, 80)} — `;
+  const terminator = '\x07';
+  const cleanBody = sanitizeNotificationText(body, Math.min(180, 240 - prefix.length - terminator.length));
+  return prefix + cleanBody + terminator;
+}
+
 /** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 export async function runSolidTui(options: SolidRuntimeOptions, prepared?: PreparedRuntime): Promise<void> {
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const interactive = Boolean(stdin.isTTY && stdout.isTTY);
+  const detachOnExit = interactive && options.detachOnExit === true;
+  const terminalNotifications = interactive && (options.env?.TERM ?? process.env.TERM) !== 'dumb';
+  // OSC is a terminal command. Write to the sink without OpenTUI's external text interception.
+  const writeTerminal = stdout.write.bind(stdout);
+  const remote = isRemoteClient(options.client) ? (options.client as RemoteCosmewClient) : undefined;
+  let terminalFocused = true;
+  let terminalSuspended = false;
   const engine = options.themeEngine ?? new ThemeEngine({client: options.client, env: options.env});
   let renderer = prepared?.renderer;
   let stopping = Boolean(options.signal?.aborted);
@@ -63,6 +77,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let shellShutdown: (() => Promise<void>) | undefined;
   let stopBackend = () => {};
   let stopSelection = () => {};
+  let stopNotifications = () => {};
   let stopResize = () => {};
   let stopViewport = () => {};
   let restoreStdout = () => {};
@@ -78,7 +93,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         await settleWithin(shellShutdown?.(), RUNTIME_SHUTDOWN_TIMEOUT_MS);
       } finally {
         try {
-          if (!shellShutdown || options.client.toolsEnabled()) {
+          if (!detachOnExit && (!shellShutdown || options.client.toolsEnabled())) {
             await settleWithin(
               Promise.allSettled([
                 callClient(options.client, 'setUserInputAvailable', false),
@@ -102,11 +117,18 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   };
   const suspend = async (work: () => void | Promise<void>) => {
     if (!renderer || stopping) return;
-    await renderer.suspend();
+    terminalSuspended = true;
     try {
-      await work();
+      if (terminalNotifications) writeTerminal('\x1b[?1004l');
+      await renderer.suspend();
+      try {
+        await work();
+      } finally {
+        if (!stopping) await renderer.resume();
+      }
     } finally {
-      if (!stopping) await renderer.resume();
+      terminalSuspended = false;
+      if (terminalNotifications && !stopping) writeTerminal('\x1b[?1004h');
     }
   };
   const editDraft = createExternalEditor({suspend});
@@ -123,8 +145,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     options.signal?.addEventListener('abort', stop, {once: true});
   }
   try {
-    if (isRemoteClient(options.client)) {
-      const remote = options.client as RemoteCosmewClient;
+    if (remote) {
       stopBackend = remote.onBackendExited(({exitCode, signalCode}) => {
         if (stopping) return;
         backendFailure = {exitCode, signalCode, sessionId: remote.status().activeSessionId ?? undefined};
@@ -134,8 +155,9 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     }
     if (stopping) return;
     const {SolidApp} = await import('./app');
-    await callClient(options.client, 'setToolsEnabled', false);
-    await callClient(options.client, 'setUserInputAvailable', false);
+    if (!detachOnExit || !options.client.workspaceTrusted() || !options.client.toolsEnabled())
+      await callClient(options.client, 'setToolsEnabled', false);
+    if (!detachOnExit) await callClient(options.client, 'setUserInputAvailable', false);
     await engine.initialize();
     if (stopping) return;
     const tree = () => (
@@ -143,6 +165,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         client={options.client}
         themeEngine={engine}
         initialCommand={options.initialCommand}
+        detachOnExit={detachOnExit}
         slots={
           options.slots ??
           (!interactive
@@ -163,6 +186,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
             : undefined)
         }
         onExit={stop}
+        setTerminalTitle={
+          interactive && (options.env?.TERM ?? process.env.TERM) !== 'dumb'
+            ? title => renderer?.setTerminalTitle(title)
+            : undefined
+        }
         writeTranscript={text => {
           stdout.write(text);
         }}
@@ -221,6 +249,34 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       stopViewport = observeViewportShifts(renderer, output.viewportShifted);
     }
     const owner = renderer;
+    if (terminalNotifications) {
+      const setFocus = (focused: boolean) => {
+        if (terminalFocused === focused) return;
+        terminalFocused = focused;
+        remote?.reportFocus(focused);
+      };
+      const focus = () => setFocus(true);
+      const blur = () => setFocus(false);
+      owner.on('focus', focus);
+      owner.on('blur', blur);
+      // OpenTUI parses focus reports. Request them even when the terminal skips its capability query.
+      writeTerminal('\x1b[?1004h');
+      const unsubscribe = options.client.onDesktopNotification(({title, body}) => {
+        if (
+          !stopping &&
+          !terminalSuspended &&
+          !terminalFocused &&
+          options.client.userPreferences().desktopNotifications
+        ) {
+          writeTerminal(formatOsc9Notification(title, body));
+        }
+      });
+      stopNotifications = () => {
+        unsubscribe();
+        owner.off('focus', focus);
+        owner.off('blur', blur);
+      };
+    }
     if (output) stopResize = watchOutputResize(owner, stdout);
     const selected = (selection: Selection) => {
       const text = selection.getSelectedText();
@@ -237,6 +293,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   } catch (error) {
     if (!backendFailure) throw error;
   } finally {
+    stopNotifications();
     stopSelection();
     stopResize();
     stopViewport();

@@ -1,5 +1,6 @@
 import {createSignal, onCleanup, onMount} from 'solid-js';
 import type {Message, ModelEvent} from '@cosmew/contracts';
+import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {callClient, isRemoteClient} from '../../../client-call';
 import {useClient} from '../../contexts/client';
 import type {ContextBlock} from '../../../core/features/usage/logic';
@@ -45,7 +46,7 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
   const dispatch = (action: Parameters<typeof batcher.apply>[0]) => batcher.apply(action);
   onMount(() => {
     const id = client.activeSession()?.id;
-    if (!id || !isRemoteClient(client)) return;
+    if (!id || !isRemoteClient(client) || (client as RemoteCosmewClient).activeStreamId?.()) return;
     void callClient(client, 'getSession', id)
       .then(record => {
         // Recovery metadata is a remote read. Never overwrite activity that arrived while it was in flight.

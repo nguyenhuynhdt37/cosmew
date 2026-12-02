@@ -1,4 +1,4 @@
-# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 4`)
+# Hợp đồng giao thức IPC giữa UI và Backend (`REMOTE_IPC_PROTOCOL_VERSION = 6`)
 
 Tài liệu này ghi nhận phiên bản hóa của kênh Bun IPC cho kiến trúc tách tiến trình theo [ADR 0129](../adr/0129-solid-opentui-split-process.md) (§2.2). Mô hình quyền theo [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md).
 
@@ -36,18 +36,36 @@ requires the `verification` snapshot field even in Off mode. The handshake rejec
 the UI reads the field when rendering its settings and footer, and a protocol 3 backend never sends it.
 [ADR 0147](../adr/0147-host-verification.md)
 
+SDK contract 1.97 uses IPC v6 for `checkVerificationFreshness`, `recheckVerification(criterionId?)`
+and `setVerificationOptions`. The last accepts `qaModel: null` over JSON to clear the session QA model
+override. Verification snapshots carry the resulting effective options, freshness and round history.
+[ADR 0147](../adr/0147-host-verification.md)
+
+SDK contract 1.86 also adds the active session's `goal` snapshot field (`GoalView | null`),
+the `goal` event stream (`GoalEvent`, exposed via `observeGoal`), and the
+`startGoal`, `pauseGoal`, `resumeGoal`, `clearGoal` and `waitForGoal` RPCs.
+IPC protocol 5 requires the snapshot field and negotiates the new surface.
+[ADR 0149](../adr/0149-autonomous-goal-mode.md)
+
+IPC protocol 6 adds the `desktopNotifications` user preference, `client-focus` messages,
+and typed notification events. A connected UI starts focused and reports transitions as
+`{type: 'client-focus', focused}`. The backend forwards
+`{type: 'event', seq, event: {type: 'notification', notification}}` to the UI regardless of
+focus. Its optional background callback runs when the host has no focused UI. Notification
+events are transient and use backend-generated IDs. [ADR 0150](../adr/0150-desktop-notifications.md)
+
 ## Phiên bản
 
-- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 4` (`packages/sdk/src/remote/protocol.ts`).
+- Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).
 - Handshake bắt buộc ở gói đầu tiên:
-  - Client → Backend: `{type: 'hello', protocolVersion: 4}`
-  - Backend → Client: `{type: 'hello-ack', protocolVersion: 4, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
+  - Client → Backend: `{type: 'hello', protocolVersion: 6}`
+  - Backend → Client: `{type: 'hello-ack', protocolVersion: 6, revision, state}` hoặc `{type: 'hello-error', protocolVersion, message}`.
 - Nếu lệch phiên bản, `RemoteCosmewClient.connect()` từ chối kết nối với `RemoteBackendError` (`remoteCode: 'PROTOCOL_MISMATCH'`).
 
 ## Các loại bản tin
 
 - **Client → Backend (`RemoteClientMessage`)**:
-  - `hello`, `call`, `stream-open`, `cancel`, `reverse-result`, `reverse-error`, `set-ui-handlers`, `shutdown`.
+  - `hello`, `call`, `stream-open`, `stream-attach`, `stream-detach`, `cancel`, `reverse-result`, `reverse-error`, `set-ui-handlers`, `client-focus`, `shutdown`.
 - **Backend → Client (`RemoteBackendMessage`)**:
   - `hello-ack`, `hello-error`, `result`, `error`, `stream-item`, `stream-end`, `stream-error`, `snapshot`, `event`, `reverse-call`, `shutdown-ack`.
 
@@ -56,6 +74,24 @@ the UI reads the field when rendering its settings and footer, and a protocol 3 
 - `stream-item` có thể chứa nhiều fragment `textDelta` hoặc `reasoningDelta` liền kề của cùng stream và cùng loại. Host gửi theo cửa sổ 50 ms và flush trước mọi ranh giới sự kiện, kể cả prompt, hủy và shutdown. Consumer nối `text` theo thứ tự nhận và dùng `seq` của bản tin. Thông báo activity lặp lại cùng phase và detail được gộp trong lúc stream.
 - Client chỉ áp dụng snapshot có revision mới hơn. `onSnapshotChanged` nhận tập field thay đổi, có thể rỗng. Getter của UI dùng chung giá trị bất biến của field giữ nguyên từ revision trước.
 - UI và backend từ cùng bản cài đặt dùng cùng phiên bản. Cơ chế gộp delta được mô tả trong [ADR 0131](../adr/0131-demand-driven-streaming-renderer.md).
+
+## Detached local backend
+
+IPC v6 supports several connections through `CosmewIpcHost.attachTransport()`. The POSIX CLI uses
+newline-delimited JSON over a private workspace Unix socket. The Bun IPC child uses the same v6
+handshake and message formats. An optional `restartWhenIdle` flag on hello lets a compatible
+endpoint retire itself on a version mismatch when its work and other connections have settled.
+
+Detached snapshots include `activeStreamId` and `activeStreamPrompt` while a message stream is
+active. Both fields are null after it settles. `{type: 'stream-attach', id}` flushes pending deltas,
+replays the bounded stream suffix, and subscribes that connection to live items and the terminal
+stream message. An attach for an already finished stream returns `stream-end`. The snapshot carries
+the updated conversation history. `{type: 'stream-detach', id}` unsubscribes the connection and
+`{type: 'cancel', id}` aborts the backend turn. Pending permission, question, and plan decisions
+remain in the snapshot across disconnects, including the original permission scope hash.
+
+The host broadcasts notification events to handshaken UIs. It invokes its background notification
+callback when no connected UI reports focus. [ADR 0151](../adr/0151-detached-local-backend.md)
 
 ## Chuẩn hóa dữ liệu trên dây (`encodeWireValue` / `decodeWireValue`)
 

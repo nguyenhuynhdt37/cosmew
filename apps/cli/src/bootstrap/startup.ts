@@ -14,6 +14,7 @@ import {importLegacyAppearance} from '@cosmew/persistence';
 import {needsEffortMetadata, sharedModelMetadata} from './model-metadata';
 import {fetchModelsDev} from '@cosmew/security';
 import {BackgroundTasks} from './background-tasks';
+import {ProviderGoalEvaluator} from './goal-evaluator';
 import {accountModelUsage} from './usage-model';
 import {runUserShellCommand} from './user-shell';
 import {oneStepHistory} from './one-step-history';
@@ -23,13 +24,17 @@ import {pathToFileURL} from 'node:url';
 import {basename, dirname, join, resolve} from 'node:path';
 import {
   FutrynError,
+  GOAL_LIMITS,
   attributeUsage,
   browserProbeTool,
   normalizeVerificationQaPath,
+  goalStartSpecSchema,
   isCodingModel,
+  knownCostUSD,
   type Account,
   type CredentialVault,
   type HookPort,
+  type GoalView,
   type Message,
   type ModelInfo,
   type ModelPort,
@@ -53,6 +58,7 @@ import {
   type Usage,
   analysisCapability,
   permissionRuleDecision,
+  type PermissionRuleRequest,
   type PlanState,
   type Provider,
   type SubagentNotice,
@@ -61,6 +67,7 @@ import {
 } from '@cosmew/contracts';
 import {
   Conversation,
+  GoalRunner,
   SAFETY_LIMITS,
   SessionScheduler,
   estimateInitialContext,
@@ -143,6 +150,7 @@ import {
   MigrationOutbox,
   removeRuntimeProfiles,
   SqliteConversations,
+  SqliteGoalStore,
   CheckpointStore,
   SqliteToolOutputArchive,
   SqliteSettings,
@@ -352,6 +360,10 @@ export function startup(
   /** Background subagents are cancelled when the session closes (S5b): one hook per client. */
   const subagentShutdowns = new Set<() => Promise<void>>();
   const conversations = new SqliteConversations(db, value => redactor.text(value));
+  const goalStore = new SqliteGoalStore(db);
+  const activeGoalRuns = new Map<string, Promise<GoalView>>();
+  const activeGoalRunners = new Map<string, GoalRunner>();
+  const runningScheduledSessions = new Set<string>();
   const checkpointStore = new CheckpointStore(db, value => redactor.text(value));
   const historyTransitions = new Set<string>();
   const workspaceTurns = new Map<string, number>();
@@ -679,7 +691,9 @@ export function startup(
                     return {
                       status: result.status,
                       content: result.content,
-                      ...(qa && result.status === 'error' && probe ? {probe} : {}),
+                      ...(qa && probe && (result.status === 'error' || probe.authorizationDenied || probe.policyDenied)
+                        ? {probe}
+                        : {}),
                     };
                   const images =
                     qa?.capabilities.vision === 'supported' &&
@@ -1138,6 +1152,10 @@ export function startup(
       checkpointStore.invalidateRedo(canonicalWorkspace);
     };
     let client: FutrynClient | undefined;
+    const verificationDenyRule = (request: PermissionRuleRequest) =>
+      client
+        ?.permissionRules()
+        .deny.find(rule => permissionRuleDecision({allow: [], ask: [], deny: [rule]}, request) === 'deny');
     let projectReport: ProjectContextReport | null = null;
     let contextLoader: ProjectContextLoader | undefined;
     let commandRuntime: CommandRuntime | undefined;
@@ -1764,23 +1782,102 @@ export function startup(
       isAnalysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
       redact: text => terminalText(redactor.text(text)),
     });
-    const sessionScheduler = new SessionScheduler({
+    const sessionBusy = (sessionId: string) =>
+      Boolean(
+        client?.isSending() ||
+        client?.listPendingPermissions().length ||
+        client?.listPendingQuestions().length ||
+        activeConversations.get(sessionId)?.activeTurnId(),
+      );
+    const sessionScheduler: SessionScheduler = new SessionScheduler({
       isBusy: sessionId =>
-        Boolean(
-          client?.isSending() ||
-          client?.listPendingPermissions().length ||
-          client?.listPendingQuestions().length ||
-          activeConversations.get(sessionId)?.activeTurnId(),
-        ),
+        sessionBusy(sessionId) ||
+        runningScheduledSessions.has(sessionId) ||
+        goalRunner.isRunning(sessionId) ||
+        activeGoalRunners.has(sessionId),
       execute: async (job, iteration, signal) => {
         if (!client) throw new FutrynError('UNSUPPORTED');
-        return client.executeScheduledTurn(job, iteration, signal);
+        runningScheduledSessions.add(job.sessionId);
+        try {
+          return await client.executeScheduledTurn(job, iteration, signal);
+        } finally {
+          runningScheduledSessions.delete(job.sessionId);
+        }
       },
       getSessionCostUSD: () => client?.status().usage?.costUSD ?? 0,
     });
     subagentShutdowns.add(() => {
       sessionScheduler.shutdown();
       return Promise.resolve();
+    });
+    const goalBusy = (sessionId: string) =>
+      sessionBusy(sessionId) ||
+      runningScheduledSessions.has(sessionId) ||
+      sessionScheduler.list(sessionId).some(job => job.status === 'running');
+    const goalRunner = new GoalRunner({
+      store: goalStore,
+      isBusy: goalBusy,
+      executeTurn: (sessionId, prompt, context, signal) => {
+        if (!client || client.activeSession()?.id !== sessionId) throw new FutrynError('POLICY');
+        return client.executeGoalTurn(prompt, context, signal);
+      },
+      evaluator: new ProviderGoalEvaluator({
+        redact: text => redactor.text(text),
+        resolveModel: () => {
+          const session = client?.activeSession();
+          if (!session) throw new FutrynError('AUTH');
+          const {id, selection} = session;
+          const {account, info} = requireSessionSelection(selection);
+          return {
+            model: modelPort(account, selection, info),
+            modelId: selection.modelId,
+            recordUsage: usage =>
+              conversations.addUsage(
+                id,
+                attributeUsage(usage, {
+                  sessionId: id,
+                  accountId: account.id,
+                  providerId: account.providerId,
+                  modelId: info.id,
+                }),
+              ),
+          };
+        },
+      }),
+      getSessionCostUSD: sessionId => {
+        const session = conversations.get(sessionId);
+        return (
+          knownCostUSD(session?.additionalUsage) +
+          (session?.turns ?? []).reduce((sum, turn) => sum + knownCostUSD(turn.usage), 0)
+        );
+      },
+    });
+    const runnerFor = (sessionId: string) => activeGoalRunners.get(sessionId) ?? goalRunner;
+    const launchGoal = (sessionId: string, run: () => Promise<GoalView>): GoalView => {
+      const {promise, resolve, reject} = Promise.withResolvers<GoalView>();
+      activeGoalRuns.set(sessionId, promise);
+      activeGoalRunners.set(sessionId, goalRunner);
+      void promise.catch(() => {});
+      void run()
+        .finally(() => {
+          activeGoalRuns.delete(sessionId);
+          activeGoalRunners.delete(sessionId);
+          sessionScheduler.notifyIdle(sessionId);
+        })
+        .then(resolve, reject);
+      if (!goalRunner.isRunning(sessionId)) throw new FutrynError('STORAGE');
+      const view = goalRunner.get(sessionId);
+      if (!view) throw new FutrynError('STORAGE');
+      return view;
+    };
+    const assertGoalIdle = (sessionId: string) => {
+      if (activeGoalRunners.has(sessionId) || goalBusy(sessionId)) throw new FutrynError('POLICY');
+    };
+    subagentShutdowns.add(async () => {
+      goalRunner.close();
+      await Promise.allSettled(
+        [...activeGoalRuns].filter(([id]) => activeGoalRunners.get(id) === goalRunner).map(([, run]) => run),
+      );
     });
     const activeHooks: HookPort = {
       snapshot: () => hookExecutor.snapshot(),
@@ -1885,6 +1982,7 @@ export function startup(
         },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
         networkPolicy: origin => permissionRuleDecision(client?.permissionRules(), {tool: 'WebFetch', target: origin}),
+        verificationDenyRule,
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
         writePolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
         commands: commands(),
@@ -1925,8 +2023,11 @@ export function startup(
         hooks: activeHooks,
         redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
         audit: record => toolAudit.append(record),
-        approve: (request, signal) =>
-          client ? client.requestPermission(toolPermissionRequest(request), signal) : Promise.resolve('deny'),
+        approve: (request, signal, onPromptUnavailable) => {
+          if (client) return client.requestPermission(toolPermissionRequest(request), signal, onPromptUnavailable);
+          onPromptUnavailable?.();
+          return Promise.resolve('deny');
+        },
       }));
 
     const loader = () =>
@@ -2322,6 +2423,7 @@ export function startup(
     });
 
     client = new FutrynClient({
+      redactText: text => redactor.text(text),
       prepareImage: async input => {
         if (
           !input ||
@@ -2400,6 +2502,54 @@ export function startup(
       stopScheduledJob: (idOrAll, sessionId, reason) => sessionScheduler.stop(idOrAll, sessionId, reason),
       observeScheduledJobs: listener => sessionScheduler.observe(listener),
       notifyScheduledIdle: sessionId => sessionScheduler.notifyIdle(sessionId),
+      goal: sessionId => (sessionId ? withSession(sessionId, () => runnerFor(sessionId).get(sessionId)) : null),
+      startGoal: (sessionId, spec) =>
+        withSession(sessionId, () => {
+          assertGoalIdle(sessionId);
+          const parsed = goalStartSpecSchema.safeParse(spec);
+          if (!parsed.success) throw new FutrynError('INVALID_INPUT');
+          const objective = redactor.text(parsed.data.objective).slice(0, GOAL_LIMITS.maxObjectiveChars);
+          return launchGoal(sessionId, () => goalRunner.start(sessionId, {...parsed.data, objective}));
+        }),
+      pauseGoal: (sessionId, reason) =>
+        withSession(sessionId, () => runnerFor(sessionId).pause(sessionId, reason && redactor.text(reason))),
+      resumeGoal: sessionId =>
+        withSession(sessionId, () => {
+          assertGoalIdle(sessionId);
+          if (goalRunner.get(sessionId)?.status !== 'paused') throw new FutrynError('INVALID_INPUT');
+          if (client?.activeSession()?.id !== sessionId) client?.resumeSession(sessionId);
+          return launchGoal(sessionId, () => goalRunner.resume(sessionId));
+        }),
+      clearGoal: sessionId => withSession(sessionId, () => runnerFor(sessionId).clear(sessionId)),
+      waitForGoal: (sessionId, signal) =>
+        withSession(sessionId, async () => {
+          const active = activeGoalRuns.get(sessionId);
+          if (!active) return runnerFor(sessionId).get(sessionId);
+          if (!signal) return active;
+          const runner = runnerFor(sessionId);
+          return new Promise<GoalView>((resolve, reject) => {
+            const pause = () => {
+              try {
+                runner.pause(sessionId, 'Paused on interrupt; run /goal resume to continue.');
+              } catch (error) {
+                reject(error);
+              }
+            };
+            active.then(
+              goal => {
+                signal.removeEventListener('abort', pause);
+                resolve(goal);
+              },
+              error => {
+                signal.removeEventListener('abort', pause);
+                reject(error);
+              },
+            );
+            if (signal.aborted) pause();
+            else signal.addEventListener('abort', pause, {once: true});
+          });
+        }),
+      observeGoal: listener => goalRunner.observe(listener),
       runBatch: (request, options) => {
         if (historyTransitions.has(canonicalWorkspace)) throw new FutrynError('POLICY');
         untrackedEffect();

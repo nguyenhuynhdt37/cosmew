@@ -701,6 +701,7 @@ for (const [width, rows] of sizes) {
         await ui.executeSlashCommand(command);
         const view = await capture(ui, name, name === 'diff' && width < 110 ? 'Diff needs 110 columns' : marker);
         for (const required of markers) expect(view).toContain(required);
+        if (name === 'config' && width >= 80) expect(view).toMatch(/Notifications +ON/);
         if (name === 'diff' && width >= 110) {
           expect(view).toContain('modified');
           expect(view).toContain('tab focus · ctrl+x b source');

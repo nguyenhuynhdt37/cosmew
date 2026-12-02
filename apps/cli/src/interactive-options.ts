@@ -28,13 +28,20 @@ export function interactiveLaunch(
         continue: {type: 'boolean', short: 'c'},
         tui: {type: 'boolean'},
         'backend-process': {type: 'boolean'},
+        standalone: {type: 'boolean'},
       },
     });
   } catch {
     return;
   }
   const values = parsed.values;
-  if (env.COSMEW_BACKEND_PROCESS === '0' && values['backend-process'] !== true) return;
+  if (
+    env.COSMEW_BACKEND_PROCESS === '0' &&
+    env.COSMEW_STANDALONE !== '1' &&
+    values['backend-process'] !== true &&
+    values.standalone !== true
+  )
+    return;
   const verify = verificationModeSchema.optional().safeParse(values.verify);
   if (!verify.success) return;
   const [group, action] =
@@ -50,6 +57,7 @@ export function interactiveLaunch(
   const permissions = resolvePermissionFlags(values);
   return {
     options: {
+      ...(values.standalone ? {standalone: true} : {}),
       permissionArgs: permissionFlagsToCliArgs(permissions),
       account: values.account,
       model: values.model,

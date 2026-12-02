@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–6. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, và 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy. Giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–7 và bản vá lượt live từ `18fc6221`. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy, 1.96 thêm độ mới khi mở lại và kiểm tra lưu bền, và 1.97 thêm QA subagent tương tác. Host và UI hiện dùng [IPC v6](../contracts/remote-ipc.md). R01 giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -39,7 +39,7 @@ tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
   8 tool call, 60 giây và 256.000 token có báo cáo. Khi lượt chưa đặt giới hạn token, trần được hạ theo cửa sổ
   khả dụng nhân số yêu cầu tối đa. Chi phí đã biết chịu phần ngân sách chi phí tương ứng khi có. Cài đặt
   `verification.budget` chỉ có thể hạ trần. Chi phí và token thực tế có thể chỉ biết sau khi provider trả usage.
-- Nhật ký ghi `verification.started/updated/completed` trong lượt có bật. IPC tăng lên 4 vì UI đọc trường
+- Nhật ký ghi `verification.started/updated/completed` trong lượt có bật. IPC v4 ban đầu đưa vào trường
   `verification` bắt buộc trong snapshot ngay cả khi Off. Backend giao thức 3 không gửi trường này.
   Exec JSONL xuất `verification` theo từng pha. Strict trả mã 3 khi còn tiêu chí bắt buộc chưa đạt. Adaptive dùng mã 3 cho tiêu chí cần kiểm sâu mà chưa có bằng chứng đạt.
   JSONL Off giữ phiên bản phong bì 1.85 của Fast Mode ([ADR 0148](0148-session-fast-mode.md)). Schema output vẫn
@@ -168,6 +168,34 @@ UNC và thành phần `..`. Host ghim tên chuẩn của oracle. Lệnh kiểm �
   để đánh dấu bằng chứng cũ khi workspace thay đổi giữa hai lần mở phiên. Quy tắc `authorized_edit` tiếp tục
   dựa trên biên nhận sửa và digest đã được xét quyền. Off giữ nguyên byte yêu cầu, không lấy fingerprint,
   không thêm sự kiện và giữ phong bì JSONL 1.85.
+
+## Bản vá yêu cầu và quyền quan sát từ lượt live (`18fc6221`)
+
+- Mệnh đề sửa tệp chấp nhận danh sách giới hạn gồm `cho đúng`, `cho chạy đúng`, `cho hết lỗi`,
+  `để test pass`, `correctly`, `so it works`, `so the tests pass` và `to fix the bug`. Văn xuôi
+  ngoài cú pháp đã hỗ trợ vẫn giữ trạng thái chưa xác minh. Host chỉ ghim đường dẫn trong backtick
+  khi đó là test, fixture, runner, cấu hình, lockfile hoặc người dùng yêu cầu giữ nguyên rõ ràng.
+  Đích được yêu cầu sửa không được ghim do chỉ nhắc tên. Test bắt buộc của lệnh kiểm vẫn giữ
+  cơ chế `authorized_edit` khi dispatcher ghi nhận lần sửa đúng đích.
+- Câu như ``Sau khi test pass, chạy thêm `git status` và `ls src` để mình xem`` cần biên nhận chạy
+  đúng từng lệnh từ gốc workspace sau lần ghi cuối. Danh sách lệnh thông tin giới hạn ở dạng đơn giản
+  của `git status/log/diff/show`, `ls`, `cat`, `pwd`, `echo`, `head`, `tail`, `wc` và `tree`. Host
+  ghi mã thoát quan sát được. Cú pháp shell ghép, chuyển hướng và cờ ghi tệp không thuộc nhóm này.
+  Các phép kiểm vẫn theo quyền hiện có. Lời nhắc bổ sung trích nội dung yêu cầu, nêu lý do chưa xác
+  minh và hướng dẫn báo phần thiếu bằng chứng khi host không có phép kiểm tương ứng.
+- Host ghi lý do tại `probe.authorizationDenied` khi `verify_terminal`, `verify_http` hoặc
+  probe browser, desktop hay mobile bị từ chối bởi rule, người dùng, chế độ không tương tác hoặc quyền bị thu hồi.
+  Biên nhận theo rule vẫn ghi `probe.policyDenied` đã redact. Tiêu chí runtime khớp biên nhận giữ
+  `blocked` đến hết lượt, kể cả khi về sau có bằng chứng đạt trong cùng lượt. Cùng loại probe và đích
+  trong lượt đó nhận lại kết quả chặn trước khi hỏi quyền với thông báo `Do not retry or work around it`. Host bỏ vòng sửa bổ sung và cho model tối đa
+  một phản hồi cuối không có tool để báo phần chưa xác minh. Lượt mới xét quyền lại từ đầu và có thể
+  kiểm tra nếu người dùng duyệt. Off giữ byte yêu cầu và phong bì JSONL 1.85 (1.90 với lượt chạy goal).
+- Rule `Tool(write_stdin)` áp dụng cả cho phím của `verify_terminal`. Cấu hình có thể cho phép
+  chính xác chuỗi phím bằng rule `Bash(stdin terminal probe: ["x"])`. Probe vẫn phải qua quyền chạy
+  lệnh riêng, kiểm tra cwd, sandbox và các rule deny/ask hiện hành (ADR 0061).
+- Panel tương tác `/verify` cho phép xem verdict, chọn tiêu chí để xem từng bằng chứng, và
+  đổi chế độ cho phiên hoặc trong thiết lập người dùng. Panel hiển thị độ mới, chẩn đoán,
+  các vòng sửa và tiến độ QA từ snapshot hiện hành.
 
 ## Cache, tính độc lập và phục hồi
 
@@ -298,6 +326,7 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   0 burst. Biên nhận có thể lưu cột cursor, tối đa 16 vùng highlight, số frame, số burst và thời
   gian yên. Nếu phần chữ bị redact, probe bỏ highlight của mẫu đó để tránh lộ từng phần secret
   qua ranh giới style.
+- Windows dùng backend ConPTY khi có hỗ trợ. [ADR 0153](0153-windows-conpty.md)
 - Timeline giữ tối đa 16 frame gần nhất, với số bước từ 0, thao tác, vị trí cursor và diff theo dòng.
   Probe redact toàn bộ ảnh chữ trước khi cắt diff và excerpt. Khi bước hoặc assertion thất bại,
   nội dung tool kèm tóm tắt các dòng thay đổi. Digest bao gồm quan sát mở rộng. Lịch sử cũ vẫn đọc
@@ -339,7 +368,7 @@ Cache hit và token tính phí trên provider trực tiếp vẫn **Needs verifi
   kể cả khi snapshot khớp, trừ khi tiêu chí yêu cầu chính chuỗi lỗi đó.
 - Thiếu adapter thì tiêu chí báo blocked và hướng dẫn cấu hình qua `/mcp`. Fixture xác minh luồng
   dispatcher, ảnh PNG và log. Adapter desktop, thiết bị và emulator thực tế vẫn **Needs verification**.
-  Off giữ JSONL 1.85 và không phát probe UI. IPC giữ phiên bản 4 và schema SQLite hiện tại.
+  Off giữ JSONL 1.85 và không phát probe UI. RPC dùng phong bì IPC hiện có và schema SQLite giữ nguyên.
 
 ## R01 giai đoạn 5, chẩn đoán và vòng sửa lỗi (contract 1.95)
 
@@ -360,7 +389,7 @@ tệp gợi ý và tóm tắt exploratory khi có.
 chỉ đọc. Reviewer port nhận cờ này, profile bề mặt, tệp đã sửa và ID bằng chứng
 trong gói. Kết quả exploratory có trạng thái, số kịch bản và bằng chứng tham chiếu.
 Tiêu chí do host đánh giá quyết định verdict tổng hợp. Các trường mới là tùy chọn.
-IPC giữ phiên bản 4, schema SQLite giữ nguyên và Off vẫn dùng JSONL 1.85.
+Phong bì IPC và schema SQLite giữ nguyên. Off vẫn dùng JSONL 1.85.
 
 ## R01 giai đoạn 6A, độ mới khi mở lại phiên và kiểm tra cơ học (contract 1.96)
 
@@ -394,16 +423,28 @@ call dùng phần ngân sách còn lại. Kết quả tool bị từ chối ho�
 bằng chứng mới. Các tham số nhạy cảm được che trước khi replay lên provider.
 Tóm tắt giới hạn 480 ký tự. Trích dẫn chẩn đoán được cắt trước khi mã hóa JSON.
 
-IPC giữ phiên bản 4, với các RPC mới dùng luồng kiểm tra method hiện có. Schema
+IPC v6 dùng bảng RPC hiện có cho `checkVerificationFreshness`, `recheckVerification`
+và `setVerificationOptions`. Verdict và fingerprint sau khi chạy `/verify check` được
+lưu trong journal SQLite và phục hồi khi khởi động lại. Giao diện hiển thị bốn trạng thái
+Verified, Unmet, Needs recheck và Unchecked, cùng Checking trong lúc đối chiếu. Schema
 SQLite giữ nguyên. Chế độ Off giữ JSONL 1.85 và phiên không có verdict cũ không
 lấy fingerprint hoặc phát sự kiện kiểm chứng.
+
+## R01 giai đoạn 6B, kiểm tra ranh giới bằng chứng
+
+- Browser ràng buộc đích với kết nối, tách metadata khỏi DOM và che tham số OAuth trong URL
+  trước khi đưa vào bằng chứng. Biên nhận từ chối cũng áp dụng cùng bộ lọc URL.
+- Desktop và mobile đọc metadata có cấu trúc và kiểm tra kích thước viewport. Ảnh chụp kiểm tra
+  kích thước trước khi giải mã base64, loại ảnh đối chiếu không đầy đủ và bỏ qua dòng phủ định lỗi layout.
+- Criterion và phản hồi đưa lại vào context được redact. Trích dẫn chẩn đoán giữ JSON hợp lệ cả
+  khi phải cắt chuỗi ở ranh giới escape.
 
 ## R01 giai đoạn 7A và 7B, QA subagent tương tác (contract 1.97)
 
 Ngày 2026-12-02. `qaSubagent` nhận `off`, `readonly` hoặc `interactive` trong
 lượt bật host verification. `exploratory: true` cũ vẫn chạy một lần theo luồng
-advisory. Khi bật QA tường minh, `qaBlocking` và `isolateProbesToQa` mặc định
-bật. QA chạy tối đa một lần mỗi generation khi đã có tiêu chí binding hoặc có
+advisory. Khi bật QA tường minh, `qaBlocking` mặc định bật.
+`isolateProbesToQa` mặc định bật ở Interactive và tắt ở Readonly. QA chạy tối đa một lần mỗi generation khi đã có tiêu chí binding hoặc có
 tệp thay đổi. Các lệnh và thao tác ghi bắt buộc phải có bằng chứng đạt trước
 khi chạy QA. QA có thể tự thu bằng chứng cho tiêu chí runtime được giao riêng.
 
@@ -415,19 +456,32 @@ khi chạy QA. QA có thể tự thu bằng chứng cho tiêu chí runtime đư�
 - Host chỉ gửi diff của tệp thay đổi mà Read policy cho phép. Diff được redact rồi
   cắt theo UTF-8, tối đa 12.000 byte. Model QA nhận gói yêu cầu, bằng chứng và diff
   trong ngữ cảnh riêng. `qaModel` chọn model từ tài khoản chỉ định hoặc catalog
-  của các tài khoản đã cấu hình. Nếu không tìm thấy, host báo và dùng model của
+  của tài khoản coder nếu chỉ gửi model ID. RPC nhận `qaModel: null` để xóa model QA riêng.
+  Nếu không tìm thấy, host báo và dùng model của
   coder. Model có vision nhận ảnh chụp đã xác thực qua lượt QA để đánh giá hình
   ảnh Tier 2 cùng dữ kiện Tier 1 của host, tính trong ngân sách QA.
 - Finding có thể chặn khi trích ID bằng chứng mới từ kết quả tool thành công hoặc
-  có đường dẫn tương đối được host xác thực. Host lọc tham chiếu ở cả explorer
+  có đường dẫn tương đối cùng số dòng từ lần đọc được host xác thực. Host lọc tham chiếu ở cả explorer
   và core. Lỗi chặn mở vòng sửa với triệu chứng, bước tái hiện và bằng chứng đã
   redact. Chữ ký finding không dùng ID receipt nên lỗi lặp dừng ở `repeated_failure`.
   Luồng QA tương tác và các vòng sửa dùng chung 25% ngân sách dự trữ.
 - Coder không thấy các tool HTTP, PTY và MCP browser/UI khi bật probe isolation.
   `verification_plan` vẫn có thể xuất hiện. Trạng thái `… QA step/maxSteps` được
   phát trong lúc chạy và bỏ khỏi journal. Các receipt runtime đã xác thực được
-  lưu để core kiểm tra tiêu chí. IPC vẫn là 4 và SQLite giữ schema cũ. Host
+  lưu để core kiểm tra tiêu chí. Biên nhận từ chối giữ tiêu chí ở `blocked`, không tạo ID
+  trích dẫn và kết thúc việc gọi probe của QA trong lượt. IPC dùng v6 và SQLite giữ schema cũ. Host
   verification Off giữ JSONL 1.85 và không thu Git diff QA.
+
+Bản kiểm tra Red-Team khóa tám điểm trên luồng QA
+
+1. QA chỉ nhận descriptor browser và UI được dispatcher đưa vào danh mục kiểm chứng.
+2. Mọi lời gọi giữ nguyên quyền, sandbox và chế độ Plan của phiên.
+3. Lệnh PTY phải khớp chính xác lệnh trong tiêu chí terminal.
+4. Điều hướng browser giới hạn ở loopback hoặc origin đã nêu trong tiêu chí.
+5. Diff chỉ gồm tệp được quyền đọc, xác định bằng đường dẫn cấu trúc và redact trước khi cắt.
+6. Model QA giữ tài khoản của coder trừ khi người dùng chọn tài khoản khác rõ ràng.
+7. Chỉ biên nhận thành công còn mới hoặc tệp và dòng đã đọc mới cho phép finding chặn.
+8. Ảnh đưa vào review có vision phải đến từ receipt screenshot đã xác thực của lượt QA.
 
 Dùng `cosmew exec --verify-qa interactive --verify-qa-model <modelId>` để bật
 QA headless. Nếu chưa chọn chế độ host verification thì cờ này dùng Adaptive.

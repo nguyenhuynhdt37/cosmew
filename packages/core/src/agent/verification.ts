@@ -14,6 +14,7 @@ import {
   type ProductSurfaceProfile,
   type ToolDescriptor,
   type ToolPort,
+  type ToolResult,
   type Lesson,
   type RecoveredConversation,
   type Selection,
@@ -35,10 +36,16 @@ import {
 } from '@cosmew/contracts';
 import {adaptiveAssessment, adaptiveInstruction, UNRESOLVED_PROSE} from './verification-adaptive';
 import {advisoryFinding, reviewPacket, untilAborted} from './verification-review';
-import {runtimeCriterion, runtimeObservations, runtimeVerdict} from './runtime-verification';
+import {
+  authorizationDenial,
+  matchesAuthorizationDenial,
+  runtimeCriterion,
+  runtimeObservations,
+  runtimeVerdict,
+} from './runtime-verification';
 import {boundedObservations, FLAKY_REASON} from './verification-flaky';
 import {buildDiagnosticBundle, failureStackModule, formatDiagnosticCorrection} from './verification-diagnostics';
-import {normalizeObservedPath, normalizePath, splitVerificationProse} from './verification-prose';
+import {informationalCommand, normalizeObservedPath, normalizePath, splitVerificationProse} from './verification-prose';
 import type {Check, Ledger} from '../context/continuation-ledger';
 
 type EnabledSettings = VerificationSettings & {mode: VerificationVerdict['mode']};
@@ -79,7 +86,7 @@ function testCommand(text: string, allowWindowsPaths = true): string | undefined
 }
 
 function commandOracles(command: string | undefined): string[] {
-  if (!command) return [];
+  if (!command || informationalCommand(command)) return [];
   if (packageScript.test(command)) return ['package.json'];
   return command
     .split(' ')
@@ -89,11 +96,38 @@ function commandOracles(command: string | undefined): string[] {
 }
 
 const actionSeparator =
-  /(?:,?\s+(?:and then|and|then|rồi|và sau đó|và|sau đó)\s+|;\s*|\r?\n\s*)(?=(?:(?:hãy|please|vui lòng)\s+)?(?:run|verify|kiểm tra bằng|chạy|edit|update|modify|fix|add|sửa|cập nhật|thêm|chỉnh sửa|TUI|terminal|GET|POST|PUT|PATCH|DELETE|HEAD|web page|trang web|CLI|command|lệnh)\s)/gi;
+  /(?:,?\s+(?:and then|and|then|rồi|và sau đó|và|sau đó)\s+|;\s*|\r?\n\s*|,?\s+(?=without (?:changing|modifying) ))(?=(?:(?:hãy|please|vui lòng)\s+)?(?:(?:also run|then run|run|verify|kiểm tra bằng|chạy|edit|update|modify|fix|add|sửa|cập nhật|thêm|chỉnh sửa|không|đừng|giữ nguyên|don['’]t|do not|without|keep|must not|TUI|terminal|GET|POST|PUT|PATCH|DELETE|HEAD|web page|trang web|CLI|command|lệnh|sau khi test pass|after (?:the )?tests? pass)[\s,]|\0+ must not change\b))/gi;
 const commandLiteral =
   /^(?:(?:please|hãy|vui lòng) )?(?:(?:run|verify with|verify using|verify|chạy|kiểm tra bằng) )?(`[^`\n]+`(?:(?: or | hoặc )`[^`\n]+`){0,3})(?: (?:passes|must pass|and ensure it passes|and verify|phải pass|phải thành công))?$/i;
 const editLiteral =
-  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w.\\/-]+\.[\w-]+`){0,7}|[\w.\\/-]+\.[\w-]+)(?: thêm (?:\d+|một) (?:test cases?|ca kiểm thử))?$/i;
+  /^(?:(?:please|hãy|vui lòng) )?(?:edit|update|modify|fix(?: the bug in)?|add (?:tests? (?:to|in)|to)|add|chỉnh sửa|sửa(?: lỗi trong)?|cập nhật|thêm(?: (?:test|kiểm thử) (?:vào|trong))?) (`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*|\s+(?:and|và)\s+)`[\w.\\/-]+\.[\w-]+`){0,7}|[\w.\\/-]+\.[\w-]+)(?: (?:cho đúng|cho chạy đúng|cho hết lỗi|để test pass|correctly|so it works|so the tests pass|to fix the bug|thêm (?:\d+|một) (?:test cases?|ca kiểm thử)))?$/i;
+const informationalLiteral =
+  /^(?:(?:sau khi test pass|after (?:the )?tests? pass),? )?(?:(?:please|hãy|vui lòng) )?(?:chạy(?: thêm)?|(?:also |then )?run) (`[^`\n]+`(?:(?:,\s*| (?:and|và) )`[^`\n]+`){0,7})(?: (?:để mình xem|to show me|so I can see))?$/i;
+const pathLiterals = /`([\w.\\/-]+\.[\w-]+)`/g;
+const protectionPrefix =
+  /^(?:(?:please|hãy|vui lòng) )?(?:(?:không|đừng) (?:sửa|đổi|chạm(?: vào)?)|giữ nguyên|(?:don['’]t|do not|must not) (?:change|modify|touch|edit)|without (?:changing|modifying)) (?=`)/i;
+
+function protectedPaths(clause: string): string[] {
+  const prefix = protectionPrefix.exec(clause);
+  const targets = prefix
+    ? clause.slice(prefix[0].length)
+    : /^(?:keep (.+) unchanged|(.+) must not change)$/i.exec(clause)?.slice(1).find(Boolean);
+  if (!targets || !/^`[\w.\\/-]+\.[\w-]+`(?:(?:,\s*| (?:and|và) )`[\w.\\/-]+\.[\w-]+`){0,7}$/i.test(targets)) return [];
+  const paths = [...targets.matchAll(pathLiterals)].map(match => match[1]!);
+  return paths.every(path => verificationOraclePathSchema.safeParse(path).success) ? paths.map(normalizePath) : [];
+}
+
+function verificationClauses(text: string): string[] {
+  return splitVerificationProse(text.trim().replace(/[.!]$/, ''), /[.!]\s+/g).flatMap(sentence =>
+    splitVerificationProse(sentence, actionSeparator),
+  );
+}
+
+const listMarker = /^\s*(?:[-*]|\d+[.)])\s+/;
+
+function protectedOracles(text: string): string[] {
+  return verificationClauses(text.replace(listMarker, '')).flatMap(protectedPaths);
+}
 
 function directCriterion(text: string): {
   commands?: string[];
@@ -107,7 +141,15 @@ function directCriterion(text: string): {
   const paths = new Set<string>();
   let runtime: VerificationCriterion['runtime'];
   let unresolvedProse = false;
-  for (const clause of splitVerificationProse(text.trim().replace(/[.!]$/, ''), actionSeparator)) {
+  for (const clause of verificationClauses(text)) {
+    const informational = informationalLiteral.exec(clause)?.[1];
+    if (informational) {
+      const commands = [...informational.matchAll(/`([^`]+)`/g)].map(match => match[1]!);
+      if (commands.every(informationalCommand)) {
+        for (const command of new Set(commands)) commandGroups.push([command]);
+        continue;
+      }
+    }
     const literals = commandLiteral.exec(clause)?.[1];
     const checks = literals
       ? [...literals.matchAll(/`([^`]+)`/g)].map(match => testCommand(match[1]!))
@@ -126,6 +168,7 @@ function directCriterion(text: string): {
       for (const path of literalsPaths) paths.add(normalizePath(path));
       continue;
     }
+    if (protectedPaths(clause).length) continue;
     const observedRuntime = runtimeCriterion(clause);
     if (observedRuntime && !runtime) {
       runtime = observedRuntime;
@@ -173,7 +216,6 @@ function oracleFile(path: string): boolean {
 
 function criterionSpans(text: string): {text: string; literal: string; line?: number}[] {
   const lines = text.split(/\r?\n/).flatMap((line, index) => (line.trim() ? [{text: line, line: index + 1}] : []));
-  const listMarker = /^\s*(?:[-*]|\d+[.)])\s+/;
   if (lines.length > 1 && lines.every(line => listMarker.test(line.text))) {
     return lines.map(line => ({...line, literal: line.text.replace(listMarker, '')}));
   }
@@ -191,7 +233,7 @@ export function verificationArtifactPaths(text: string): string[] | undefined {
 }
 
 function mentionedOracles(text: string): string[] {
-  const literals = [...text.matchAll(/`([\w.\\/-]+\.[\w-]+)`/g)].map(match => match[1]!);
+  const literals = [...text.matchAll(pathLiterals)].map(match => match[1]!);
   const names = (text.match(/[\w.:\\/-]+/g) ?? [])
     .map(path => path.replace(/\.$/, ''))
     .filter(path =>
@@ -199,9 +241,14 @@ function mentionedOracles(text: string): string[] {
         normalizePath(path),
       ),
     );
-  return [...literals, ...names]
-    .filter(path => verificationOraclePathSchema.safeParse(path).success)
-    .map(normalizePath);
+  return [
+    ...literals
+      .filter(path => verificationOraclePathSchema.safeParse(path).success)
+      .map(normalizePath)
+      .filter(oracleFile),
+    ...names.filter(path => verificationOraclePathSchema.safeParse(path).success).map(normalizePath),
+    ...protectedOracles(text),
+  ];
 }
 
 function generationAt(ledger: Ledger, seq = Infinity): number {
@@ -504,62 +551,78 @@ export class VerificationTurn {
           ...current,
         ];
     const binding = new Map<string, VerificationCriterion>();
+    const requestedEdits = new Set<string>();
+    const parsed: {
+      id: string;
+      requirement: (typeof requirements)[number];
+      span: ReturnType<typeof criterionSpans>[number];
+      direct: ReturnType<typeof directCriterion>;
+    }[] = [];
     let bytes = 0;
     this.omitted = 0;
     for (const {requirement, spans} of scoped) {
       for (const {direct, ...span} of spans) {
         const size = Buffer.byteLength(span.text);
-        if (binding.size >= MAX_BINDING || bytes + size > MAX_REQUIREMENT_BYTES) {
+        if (parsed.length >= MAX_BINDING || bytes + size > MAX_REQUIREMENT_BYTES) {
           this.omitted++;
           continue;
         }
         bytes += size;
         const id = span.line === undefined ? requirement.id : `${requirement.id}:line:${span.line}`;
-        const remembered = this.rememberedBinding.get(id);
-        const prior = this.binding.get(id) ?? (remembered && reusableCriterion(structuredClone(remembered)));
-        const explicitPaths = new Set(direct.writePaths ?? (direct.writePath ? [direct.writePath] : []));
-        const paths = [
-          ...new Set([
-            ...(direct.commands ?? []).flatMap(commandOracles),
-            ...mentionedOracles(span.text).filter(path => !explicitPaths.has(path) || oracleFile(path)),
-          ]),
-        ];
-        if (prior?.sourceDigest === requirement.digest) {
-          // Recovery may precede compound parsing. A newly recognized dependency has no acceptance fingerprint.
-          const oracles = prior.oracles.filter(
-            oracle => !explicitPaths.has(oracle.path) || paths.includes(oracle.path),
-          );
-          for (const path of paths.slice(0, 8))
-            if (!oracles.some(oracle => oracle.path === path)) oracles.push({path, status: 'unavailable'});
-          binding.set(id, {
-            ...prior,
-            text: this.redact(prior.text),
-            commands: direct.commands,
-            commandGroups: direct.commandGroups,
-            writePath: direct.writePath,
-            writePaths: direct.writePaths,
-            unresolvedProse: direct.unresolvedProse,
-            runtime: direct.runtime ?? prior.runtime,
-            oracles,
-          });
-          continue;
-        }
-        const oracles = await this.pin(paths.slice(0, 8), signal);
-        if (paths.length > 8) oracles.push({path: 'Additional referenced files', status: 'unavailable'});
-        binding.set(id, {
-          id,
-          sourceId: requirement.id,
-          sourceDigest: requirement.digest,
-          acceptedSeq: requirement.seq,
-          text: this.redact(span.text),
-          binding: true,
-          ...direct,
-          oracles,
-          status: 'unknown',
-          reason: 'Waiting for a matching host observation.',
-          evidenceIds: [],
-        });
+        for (const path of direct.writePaths ?? (direct.writePath ? [direct.writePath] : [])) requestedEdits.add(path);
+        parsed.push({id, requirement, span, direct});
       }
+    }
+    for (const {id, requirement, span, direct} of parsed) {
+      const remembered = this.rememberedBinding.get(id);
+      const prior = this.binding.get(id) ?? (remembered && reusableCriterion(structuredClone(remembered)));
+      const paths = [
+        ...new Set([
+          ...(direct.commands ?? []).flatMap(commandOracles),
+          ...mentionedOracles(span.literal).filter(path => !requestedEdits.has(path)),
+        ]),
+      ];
+      if (prior?.sourceDigest === requirement.digest) {
+        // Recovery may precede compound parsing. A newly recognized dependency has no acceptance fingerprint.
+        const oracles = prior.oracles.filter(oracle => {
+          if (paths.includes(oracle.path)) return true;
+          const runner = oracleFile(oracle.path);
+          const changed = oracle.status === 'authorized_edit' || oracle.status === 'modified';
+          if (requestedEdits.has(oracle.path)) return runner && changed;
+          return (
+            runner || changed || ['Additional referenced files', 'Unidentified oracle changes'].includes(oracle.path)
+          );
+        });
+        for (const path of paths.slice(0, 8))
+          if (!oracles.some(oracle => oracle.path === path)) oracles.push({path, status: 'unavailable'});
+        binding.set(id, {
+          ...prior,
+          text: this.redact(prior.text),
+          commands: direct.commands,
+          commandGroups: direct.commandGroups,
+          writePath: direct.writePath,
+          writePaths: direct.writePaths,
+          unresolvedProse: direct.unresolvedProse,
+          runtime: direct.runtime ?? prior.runtime,
+          oracles,
+        });
+        continue;
+      }
+      const oracles = await this.pin(paths.slice(0, 8), signal);
+      if (paths.length > 8) oracles.push({path: 'Additional referenced files', status: 'unavailable'});
+      binding.set(id, {
+        id,
+        sourceId: requirement.id,
+        sourceDigest: requirement.digest,
+        acceptedSeq: requirement.seq,
+        text: this.redact(span.text),
+        binding: true,
+        ...direct,
+        oracles,
+        status: 'unknown',
+        reason: 'Waiting for a matching host observation.',
+        evidenceIds: [],
+      });
     }
     this.binding = binding;
     for (const [id, criterion] of binding) this.rememberedBinding.set(id, criterion);
@@ -692,6 +755,15 @@ export class VerificationTurn {
     this.workspaceLifetime.abort();
   }
 
+  isAuthorizationBlock({verification}: ToolResult): boolean {
+    const probe = verification?.probe;
+    return (
+      !!probe &&
+      !!authorizationDenial(probe) &&
+      [...this.binding.values()].some(c => c.runtime && matchesAuthorizationDenial(c.runtime, probe))
+    );
+  }
+
   async refresh(signal?: AbortSignal): Promise<void> {
     await this.sampleWorkspace();
     signal?.throwIfAborted();
@@ -816,12 +888,24 @@ export class VerificationTurn {
     const generation = ledger ? generationAt(ledger) : 0;
     const evidence = new Map<string, VerificationEvidence>();
     const browserAvailable = !!this.port?.verificationBrowserTools?.().length;
+    const editable = new Set([...this.binding.values()].flatMap(editablePaths));
     const criteria = [...this.binding.values(), ...this.candidates].map(criterion => {
       const base = structuredClone(criterion);
+      const writes = editablePaths(criterion);
+      const protectedPaths = new Set(
+        criterion.binding ? protectedOracles(this.redact(criterion.text)).filter(path => !editable.has(path)) : [],
+      );
       const verdicts: VerificationCriterion[] = [];
       if (criterion.runtime && !(skipQaRuntime && this.qaOwnsRuntime(criterion))) {
         const runtime = ledger
-          ? runtimeObservations(criterion.runtime, criterion.acceptedSeq, ledger, generation, generationAt)
+          ? runtimeObservations(
+              criterion.runtime,
+              criterion.acceptedSeq,
+              ledger,
+              generation,
+              generationAt,
+              this.openedSeq,
+            )
           : [];
         for (const {item} of runtime) evidence.set(item.id, item);
         const result = runtimeVerdict(
@@ -849,7 +933,7 @@ export class VerificationTurn {
         const oracleSupport = (command: string) => {
           const dependencies = commandOracles(command);
           const requiredPins = criterion.oracles.filter(
-            o => dependencies.includes(o.path) || !alternatives.has(o.path),
+            o => protectedPaths.has(o.path) || dependencies.includes(o.path) || !alternatives.has(o.path),
           );
           const candidateModified =
             criterion.binding &&
@@ -866,30 +950,45 @@ export class VerificationTurn {
           )
             return requiredPins.filter(o => o.status === 'authorized_edit').map(o => o.path);
         };
-        verdicts.push(assess(base, observations, oracleSupport));
+        const assessed = assess({...base, commands}, observations, oracleSupport);
+        if (
+          commands.length === 1 &&
+          informationalCommand(commands[0]!) &&
+          assessed.status === 'unknown' &&
+          !observations.length
+        )
+          assessed.reason = `The host did not observe ${JSON.stringify(commands[0])} run from the workspace root.`;
+        verdicts.push(assessed);
       }
-      for (const path of editablePaths(criterion)) {
+      for (const path of writes) {
         const observations = this.writeObservations(path, criterion.acceptedSeq, ledger, generation);
         for (const item of observations) evidence.set(item.id, item);
         verdicts.push(assess({...base, commands: undefined, writePath: path}, observations, () => []));
       }
       // A compound request is a conjunction. Alternatives inside one command clause are handled by assess.
       const decisive =
+        verdicts.find(c => c.evidenceIds.some(id => authorizationDenial(evidence.get(id)?.probe))) ??
         verdicts.find(c => c.status === 'fail') ??
         verdicts.find(c => c.status === 'blocked') ??
         verdicts.find(c => c.status === 'unknown') ??
         verdicts[0];
       const authorizedTestEdits = [...new Set(verdicts.flatMap(c => c.authorizedTestEdits ?? []))];
+      const unconfirmedProtection = [...protectedPaths].find(
+        path => criterion.oracles.find(oracle => oracle.path === path)?.status !== 'pinned',
+      );
+      const remaining = base.unresolvedProse
+        ? UNRESOLVED_PROSE
+        : unconfirmedProtection
+          ? `The host could not confirm that ${JSON.stringify(unconfirmedProtection)} stayed unchanged.`
+          : undefined;
       return decisive
         ? {
             ...base,
-            status: base.unresolvedProse && decisive.status === 'pass' ? 'unknown' : decisive.status,
-            reason: base.unresolvedProse && decisive.status === 'pass' ? UNRESOLVED_PROSE : decisive.reason,
+            status: remaining && decisive.status === 'pass' ? 'unknown' : decisive.status,
+            reason: decisive.status === 'pass' ? (remaining ?? decisive.reason) : decisive.reason,
             evidenceIds: [...new Set(verdicts.flatMap(c => c.evidenceIds))],
             ...(verdicts.some(c => c.flaky) ? {flaky: true as const} : {}),
-            ...(decisive.status === 'pass' && !base.unresolvedProse && authorizedTestEdits.length
-              ? {authorizedTestEdits}
-              : {}),
+            ...(decisive.status === 'pass' && !remaining && authorizedTestEdits.length ? {authorizedTestEdits} : {}),
           }
         : assess(base, [], () => undefined);
     });
@@ -1031,23 +1130,38 @@ export class VerificationTurn {
     generation: number,
   ): VerificationEvidence[] {
     if (!ledger) return [];
-    return commands.flatMap(command =>
-      boundedObservations(
+    return commands.flatMap(command => {
+      const informational = informationalCommand(command);
+      return boundedObservations(
         ledger.checks
           .filter(
             check =>
               check.seq > acceptedSeq &&
               (check.verificationRoot || check.blocked) &&
-              testCommand(check.command, process.platform === 'win32') === command &&
+              (informational
+                ? check.command === command
+                : testCommand(check.command, process.platform === 'win32') === command) &&
               check.status !== 'running',
           )
-          .map(check => ({...checkEvidence(check, ledger, generation), command})),
+          .map(check => {
+            const item = {...checkEvidence(check, ledger, generation), command};
+            if (!informational || item.stale || check.blocked) return item;
+            const probe = check.probe;
+            const exitCode = probe?.target.command === command ? probe.observation.exitCode : null;
+            return typeof exitCode === 'number'
+              ? {
+                  ...item,
+                  status: 'pass' as const,
+                  reason: `The host observed the exact command run (exit code ${exitCode}).`,
+                }
+              : {...item, status: 'unknown' as const, reason: 'No completed host observation of the exact command.'};
+          }),
         4,
         item => item,
         () => command,
         item => item.status,
-      ),
-    );
+      );
+    });
   }
 
   private writeObservations(
@@ -1112,6 +1226,10 @@ export class VerificationTurn {
   }
   get signal(): AbortSignal | undefined {
     return this.correctionDeadline;
+  }
+
+  authorizationReportSignal(): AbortSignal {
+    return AbortSignal.timeout(this.limits.maxDurationMs ?? LIMITS.maxDurationMs);
   }
 
   private used(): UsagePoint {
@@ -1292,7 +1410,8 @@ export class VerificationTurn {
                       ((callId, probe) => {
                         if (!active || signal.aborted) return;
                         const ledger = this.source();
-                        if (ledger && generationAt(ledger) !== verdict.generation) return;
+                        if (ledger && generationAt(ledger) !== verdict.generation && !authorizationDenial(probe))
+                          return;
                         const parsed = verificationProbeSchema.safeParse(probe).data;
                         if (parsed) onProbe(callId, parsed);
                       }),
@@ -1448,6 +1567,7 @@ export class VerificationTurn {
     if (verdict.status === 'pass') return 'verified';
     const qaFailed = isBlockingVerificationQaFailure(verdict.exploratory);
     if (!verdict.required && !qaFailed) return 'reported';
+    if (verdict.evidence.some(item => authorizationDenial(item.probe))) return 'unavailable';
     if (verdict.criteria.some(c => c.binding && c.flaky)) return 'flaky';
     if (this.mode === 'adaptive' && !qaFailed) {
       const gaps = adaptiveGaps(verdict);

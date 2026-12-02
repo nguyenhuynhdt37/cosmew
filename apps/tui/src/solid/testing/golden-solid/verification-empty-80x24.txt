@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────
+ Verification
+ Default · Off
+ ❯ ✓ Off · No extra requests · Finish without an extra verification step.
+     Light · Cheapest · Use the evidence already gathered and follow up on cle…
+     Adaptive · Recommended · Check routine work lightly and look for stronger…
+     Strict · May block · Look for up-to-date evidence for every requirement b…
+
+ No verdict yet. The host checks requirements against tool results.
+ Fix `src/x.ts` and run `bun test tests/x.test.ts`
+ Sửa `src/x.ts` rồi chạy `bun test …`
+
+ ↑↓ move · Enter apply/expand · d save default · Esc close

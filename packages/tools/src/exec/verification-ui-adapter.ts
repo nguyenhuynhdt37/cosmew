@@ -260,6 +260,44 @@ export class UiObservations {
   // A server can expose both platforms. An in-flight call on it can change either target.
   private readonly inFlight = new Map<string, {count: number; overlap: boolean}>();
 
+  denialReceipt(
+    tool: string,
+    input: unknown,
+    identity: string | undefined,
+    sessionId: string | undefined,
+    redact: Redact,
+  ): ((denial: {authorizationDenied: string; policyDenied?: string}) => UiProbe) | undefined {
+    const ui = uiProbeTool(tool);
+    if (!ui) return;
+    const requested = readFields(targetRecords(input), redact);
+    if (requested.invalid) return;
+    const focus = this.current.get(ui.platform + ':' + ui.server);
+    const selected =
+      ui.action !== 'focus' &&
+      focus?.confirmed &&
+      focus.identity === identity &&
+      focus.sessionId === sessionId &&
+      !this.inFlight.has(ui.server) &&
+      !incompatible(requested.values, focus.fields)
+        ? focus.fields
+        : {};
+    const target = {
+      server: ui.server,
+      tool,
+      ...(sessionId && sessionId.length <= 160 ? {sessionId} : {}),
+      ...selected,
+      ...requested.values,
+    };
+    return denial => ({
+      kind: ui.platform,
+      target,
+      observation: {action: ui.action, observed: false, targetConfirmed: false},
+      excerpt: '',
+      digest: probeDigest([target, denial]),
+      ...denial,
+    });
+  }
+
   approvalContext(
     tool: string,
     input: unknown,

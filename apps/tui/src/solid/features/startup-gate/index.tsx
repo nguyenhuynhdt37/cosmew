@@ -8,6 +8,7 @@ import {useTheme} from '../../contexts/theme';
 import {DialogBody, DialogFrame, KeyHint, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
 import {Onboarding, useOnboarding} from '../onboarding';
 export interface StartupGateOptions {
+  detachOnExit?: boolean;
   onReady(): void;
   onExit(): void;
 }
@@ -29,7 +30,7 @@ export function useStartupGate(options: StartupGateOptions) {
   onCleanup(() => {
     opened = false;
     mounted = false;
-    void callClient(client, 'setToolsEnabled', false).catch(() => {});
+    if (!options.detachOnExit) void callClient(client, 'setToolsEnabled', false).catch(() => {});
   });
   const showTrust = () => !onboarding.step && !trusted() && !exiting();
   createEffect(() => {

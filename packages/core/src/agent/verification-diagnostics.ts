@@ -1,4 +1,5 @@
 import type {VerificationDiagnostic, VerificationProbe, VerificationVerdict} from '@cosmew/contracts';
+import {UNRESOLVED_PROSE} from './verification-adaptive';
 import {normalizePath} from './verification-prose';
 
 type Redact = (text: string) => string;
@@ -256,7 +257,13 @@ export function formatDiagnosticCorrection(
     `The previous answer is provisional. Host verification correction ${round}/${maxRounds}.`,
     section(
       'Unmet criteria',
-      unmet.map(c => clean(`${c.id} (${c.status}): ${c.text} — ${c.reason}`, redact)),
+      unmet.map(c => {
+        const reason =
+          c.reason === UNRESOLVED_PROSE
+            ? 'The explicit checks passed. The host has no check it can run for that wording.'
+            : c.reason;
+        return clean(`${c.id} (${c.status}): ${c.text} — ${reason}`, redact);
+      }),
       550,
     ),
     ...(omitted ? [`Additional unmet criteria: ${omitted}.`] : []),

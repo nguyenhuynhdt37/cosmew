@@ -6,6 +6,7 @@ import {
   type VerificationProbePriority,
   type VerificationRisk,
 } from '@cosmew/contracts';
+import {authorizationDenial} from './runtime-verification';
 
 const COST_ORDER: VerificationProbePriority[] = [
   'ledger',
@@ -85,6 +86,7 @@ export function adaptiveAssessment(
     const relevantSensitive = paths.some(path => SOURCE_SENSITIVITY.test(path)) || (mechanical && sensitiveWrites);
     const modifiedOracle = c.oracles.some(oracle => oracle.status === 'modified');
     const observed = c.evidenceIds.flatMap(id => evidence.get(id) ?? []);
+    const authorizationBlock = observed.some(item => authorizationDenial(item.probe));
     const outdated = observed.some(item => item.kind === 'check' && item.stale);
     const incomplete = observed.some(
       item =>
@@ -123,7 +125,7 @@ export function adaptiveAssessment(
     if (RISK_ORDER.indexOf(criterionRisk) > RISK_ORDER.indexOf(risk)) risk = criterionRisk;
     const requiresFreshEvidence = mechanical && criterionRisk !== 'low' && c.reason !== UNRESOLVED_PROSE;
     const probes = new Set<VerificationProbePriority>(['ledger']);
-    if (c.status !== 'pass') {
+    if (c.status !== 'pass' && !authorizationBlock) {
       if (c.writePath || lessons.includes('freshReadBeforeEdit')) probes.add('diagnostics');
       if (c.commands?.length || lessons.includes('requireSuccessfulCheckBeforeDone')) probes.add('command');
       if (c.runtime) probes.add(c.runtime.kind);

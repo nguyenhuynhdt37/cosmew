@@ -1,6 +1,15 @@
 # Agent events và commands
 
-## Host verification (introduced in 1.86)
+## Autonomous Goal Mode (contract 1.86)
+
+`client.observeGoal(listener)` emits `GoalEvent` objects with a `goal: GoalView` and
+optional `turn` and `message`. Event types are `goal.started`, `goal.turn.started`,
+`goal.evaluated`, `goal.paused`, `goal.resumed`, `goal.completed` and `goal.stopped`.
+`cosmew exec --goal <objective> --json` emits these as `HeadlessEvent` payloads
+`{type: 'goal', event}` with JSONL envelope 1.90 when host verification is Off and 1.97 when enabled. It exits with code 4 when
+the goal is `blocked` or `budget_limited`. [ADR 0149](../adr/0149-autonomous-goal-mode.md)
+
+## Host verification (contract 1.97)
 
 [ADR 0147](../adr/0147-host-verification.md) adds user-only verification settings, with modes
 `off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
@@ -20,15 +29,14 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.97. Adaptive also exits 3 when a concrete binding
+envelope version 1.85 (1.90 for goal runs). Enabled runs advertise 1.97. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
 probe carries a target identity, a typed observation, assertions for HTTP/terminal, a SHA-256 digest
 and a bounded excerpt. Evidence retains its tracked-write generation and freshness. Trusted
 `tool.result.verification.probe` supplies observations to the ledger. Journal formats from 1.86
-remain readable because the new fields are optional. IPC stays at protocol 4 with these additive
-snapshot fields.
+remain readable because the new fields are optional. These snapshot fields fit the existing IPC envelope. The current transport uses IPC v6.
 
 Contract 1.88 adds optional `risk`, `riskReasons` and `probePriority` on Adaptive verdicts and criteria.
 Criteria can record compound command groups and requested write paths. Oracle status
@@ -49,8 +57,7 @@ tool results. A changed fingerprint sets `verification.unscopedChange: true` and
 The checkpoint contains coverage, an optional SHA-256 digest of the Git state and an optional
 `pathsIncomplete: true` flag. The ledger advances the write generation at the observation's own sequence
 when it records an unscoped change. The journal event is internal. The SDK and JSONL read coverage through
-the existing verdict events. Older journals remain readable. IPC stays at 4 and the SQLite schema stays
-unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
+the existing verdict events. Older journals remain readable. The IPC envelope and SQLite schema stay unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
 
 Contract 1.91 adds an optional `ToolPort.verificationSurface()` profile. Enabled turns read a bounded
 set of workspace manifests once per turn. The profile lists detected web, API, TUI, CLI, desktop and
@@ -64,12 +71,12 @@ command exits zero. HTTP observations can include `authKind` and `serverLogs`, a
 `testAuthDigest`. The loopback probe accepts bounded custom headers and synthetic `test_auth` values.
 It keeps test credentials out of permission previews and probe evidence and correlates redacted server
 logs on HTTP errors, assertion failures and request errors. Off retains envelope 1.85 and adds no
-verification prompts, events, fingerprints or tools. IPC remains at 4 and SQLite keeps its existing schema.
+verification prompts, events, fingerprints or tools. The IPC envelope and SQLite schema stay unchanged.
 [ADR 0147](../adr/0147-host-verification.md)
 
 Contract 1.92 extends `verify_terminal` with up to 32 steps, including approved SGR mouse input
 and `waitStable`. A stability wait requires fresh PTY bytes after the last input or resize and a
-quiet interval with no screen or cursor changes. Screen assertions now cover cursor column,
+quiet interval with no screen or cursor changes. The Windows runtime uses native ConPTY when available. Screen assertions now cover cursor column,
 regular expressions over bounded redacted screen text, highlighted text, and redraw bursts.
 `no_flicker` defaults to zero bursts. A burst starts when six full redraws occur within 100 ms.
 Terminal observations can include `cursorCol`, `highlighted`, `renderHealth`, and a redacted
@@ -85,8 +92,8 @@ Same-origin route changes can confirm the destination of a form or SPA workflow.
 provenance-bound browser errors, server or network failures, and visual failures can fail a
 criterion even when a snapshot shows its expected text. Browser log correlation requires an owned
 running verification task associated with the affected loopback origin.
-Earlier browser probes remain readable. Off retains its 1.85 envelope, IPC remains at 4, and the
-SQLite schema stays unchanged. [ADR 0147](../adr/0147-host-verification.md)
+Earlier browser probes remain readable. Off retains its 1.85 envelope, and the IPC envelope and SQLite schema stay unchanged. Tier 1 stores host visual facts.
+Tier 2 uses attested screenshot attachments in a vision-capable QA review. [ADR 0147](../adr/0147-host-verification.md)
 
 Contract 1.94 adds `desktop` and `mobile` criteria and MCP UI probes. The optional ToolPort discovery
 methods list user-configured adapters with at least one available observer. Focus, interaction,
@@ -95,7 +102,7 @@ and tracked-write generation. Target metadata comes from explicit report headers
 MCP metadata. Snapshot text can establish visible content. Screenshot attachments can record
 blank-screen and pixel-diff facts, and crash logs and runtime errors can defeat matching snapshots.
 Missing adapters produce a blocked verdict with `/mcp` guidance. Off keeps JSONL 1.85 and emits no
-UI verification evidence. IPC remains at 4 and the SQLite schema is unchanged.
+UI verification evidence. The IPC envelope and SQLite schema stay unchanged.
 [ADR 0147](../adr/0147-host-verification.md)
 
 Contract 1.95 adds optional `verification.maxCorrectionRounds` (0–3, default 2) and
@@ -129,25 +136,28 @@ provides mode, status, passed and required counts, and stop reason when a verdic
 `projectVerificationCheckStatus` and `formatResumeVerificationNotice` share the same
 state across clients. Session mode overrides survive a restart and carry to forks.
 `checkVerificationFreshness`, `recheckVerification(criterionId?)` and
-`setVerificationOptions` use the existing IPC 4 call mechanism. Earlier hosts report
-unsupported for these methods. A mechanical recheck uses ToolDispatcher authorization and
-does not spend provider tokens. Its optional `recheck` result reports the number of commands
-run and a reason when an eligible command was skipped. IPC 4 and SQLite schemas stay unchanged.
+`setVerificationOptions` use the existing IPC call mechanism on v6 hosts. A mechanical recheck
+uses ToolDispatcher authorization and spends zero provider tokens. Its optional `recheck` result reports the number of commands
+run and a reason when an eligible command was skipped. The refreshed verdict and fingerprint are
+persisted in the SQLite journal. Clients project Verified, Unmet, Needs recheck and Unchecked,
+with a transient Checking state while inspection runs.
 Off runs retain the 1.85 JSONL envelope. Off sessions without a historical verdict perform no
 verification freshness work. [ADR 0147](../adr/0147-host-verification.md)
 
 Contract 1.97 adds the optional session settings `qaSubagent` (`off`, `readonly`, or
 `interactive`), `qaBlocking`, `qaModel` ({`accountId?`, `modelId`}), and
 `isolateProbesToQa`. The existing `setVerificationOptions` RPC accepts these settings.
+Sending `qaModel: null` over JSON IPC clears the session model override.
 Without an explicit QA mode, `exploratory: true` continues to run the legacy advisory review.
-An explicitly enabled QA mode defaults to blocking findings and probe isolation.
+An explicitly enabled QA mode defaults to blocking findings. Interactive QA isolates runtime
+probes by default. Readonly QA keeps runtime probes on the main agent by default.
 
 Verdicts may carry `exploratory.mode`, `exploratory.blocking` and up to eight
 `exploratory.findings`. Each finding has a scenario, symptom and severity, with
 optional evidence ID, workspace-relative file, line and candidate module. The host
-accepts a blocking failure only in its tracked-write generation and with a verified
-file or a fresh evidence ID. It can reopen correction even when every binding
-criterion passed. An identical gap terminates as `repeated_failure`. Headless runs
+accepts a blocking failure only in its tracked-write generation, supported by a file and
+line from a verified read or a fresh successful evidence ID. It can reopen correction
+even when every binding criterion passed. An identical gap terminates as `repeated_failure`. Headless runs
 with an unresolved blocking QA failure exit 3.
 
 Live `verification.updated` events may carry `verdict.qaActivity` with `phase`,
@@ -156,9 +166,33 @@ no `continuing` marker and are excluded from the execution journal. Authorized,
 typed runtime probe receipts can satisfy isolated runtime criteria. The private journal
 records these as `verification.qaProbe` with `callId` and `probe`. The bounded,
 policy-filtered Git excerpt and screenshot attachments remain in the QA request
-context. IPC retains protocol 4 and the SQLite schema stays unchanged.
+context. The transport uses IPC v6 and the SQLite schema stays unchanged.
 The verification Off JSONL envelope remains 1.85.
 [ADR 0147](../adr/0147-host-verification.md)
+
+### Live-run verification fixes from `18fc6221`
+
+Edit clauses accept bounded outcome qualifiers such as `cho đúng`, `correctly`, and
+`so the tests pass`. An ordinary requested source edit does not become an oracle.
+Test, fixture, or runner dependencies and explicitly protected paths can be pinned.
+A required test can record an authorized edit when its exact path is an explicit edit target.
+
+Informational command clauses can require an exact read-only command such as `git status`,
+`git log`, `git diff`, `git show`, `ls` or `cat`. A trusted receipt from the workspace root
+after the last tracked write satisfies that check. The receipt includes the observed exit code.
+Compound shell commands, redirection and write flags are outside this grammar.
+
+Optional `probe.authorizationDenied` on trusted dispatcher receipts and verdict evidence records
+a user decline, non-interactive decline, revoked approval, or policy denial. `probe.policyDenied`
+carries the redacted matched rule when available. The matching criterion stays `blocked`
+throughout the issuing turn, even if a later observation succeeds. A repeated probe returns
+the earlier denial and `Do not retry or work around it` without prompting again. The host allows
+at most one final model response with tools withheld. A later turn evaluates its own authorization.
+Older journals remain readable.
+
+The interactive `/verify` panel shows the verdict, criteria and drill-down evidence, and supports
+switching mode for the session or in user settings. Freshness, diagnostics, round history, QA
+progress and mechanical rechecks use the existing snapshot and RPCs. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 
@@ -294,6 +328,20 @@ size limits still apply. The preference adds no event or receipt field.
 The [ADR 0030](../adr/0030-durable-conversation-recovery.md) SQLite journal persists user.accepted, model.requested, assistant.text, tool.call, tool.intent, tool.result and turn.finished with stable turn IDs and per-conversation sequences. This is a private recovery projection of public domain events, not an implementation of every proposed envelope above. Provider reasoning is transient. Lifecycle states are pending/running → completed/failed/cancelled/interrupted; terminal events cannot reopen execution. Unknown tool outcomes are explicit protocol outputs, never successful audit receipts. STALLED is a public error/stop reason for bounded no-progress termination.
 
 Contract 1.47 adds the optional local context estimate to `model.requested` and the matching `model.finished` record with outcome, error code and nullable provider token counts. The turn receipt can include `errorCode` for the final failure, cancellation or process exit. Recovery still uses `model.completed` to determine whether response text was committed. [ADR 0093](../adr/0093-request-context-telemetry.md)
+
+## Local backend and desktop notifications (IPC v6)
+
+IPC v6 carries typed desktop notification events and focus reports from attached UIs. The backend
+delivers background notifications when no UI reports focus. The frontend projects the session and
+pending-interaction state into its terminal title.
+[ADR 0150](../adr/0150-desktop-notifications.md) · [IPC contract](remote-ipc.md)
+
+A POSIX daemon can keep consuming the SDK turn stream after its local UI disconnects. Stream detach
+releases a remote subscription. Explicit cancellation still reaches the backend turn signal.
+Reattach replays a bounded suffix of transient events for the active stream and keeps the original
+pending interaction IDs and permission scope hashes in the state snapshot. After a crash the replay
+buffer is lost, and the SQLite journal remains authoritative for completed results and
+`EXECUTION_UNKNOWN` recovery. [ADR 0151](../adr/0151-detached-local-backend.md)
 
 ## Execution streaming (contract 1.13)
 

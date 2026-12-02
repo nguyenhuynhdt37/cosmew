@@ -85,7 +85,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Workspace               /fixture
    Active directory        /fixture
    Shell                   Runtime-sel…
-   Notifications           Unavailable
+   Notifications           ON
    Language                English int…
    Learn from mistakes     ON
    Terminal shortcuts      Defaults pl…
@@ -253,7 +253,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
-   Notifications            Unavailable
+   Notifications            ON
    Language                 English interface
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
@@ -415,7 +415,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
-   Notifications            Unavailable
+   Notifications            ON
    Language                 English interface
    Learn from mistakes      ON
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)

@@ -13,6 +13,7 @@ import {verificationChipLabel} from '../../../core/features/status/verification'
 import {verificationOptionsLine, verificationReport} from '../../../core/features/verification/logic';
 import {renderSolid} from '../../testing/render-solid';
 import {VerificationDialog} from '.';
+import {requirementDetails, stopLabels} from './presentation';
 
 type Criterion = VerificationVerdict['criteria'][number];
 const criterion = (id: string, status: Criterion['status']): Criterion => ({
@@ -96,7 +97,8 @@ function commandHost(client: CommandHost['client'], over: Partial<CommandHost> =
 }
 
 const flat = (frame: string) => frame.replace(/\s+/g, ' ');
-const HINT = '/verify off|light|strict|adaptive changes this session · /settings sets default · Esc closes';
+const HINT = 'Enter apply/expand';
+const RECHECK_HINT = 'c re-check · d save default · Esc close';
 
 describe('QA footer chip', () => {
   test('shows live QA progress while the QA Subagent runs', () => {
@@ -255,7 +257,13 @@ describe('/verify QA subcommands', () => {
     const fixture = dialogFixture({
       listAccounts: () => [account, {...account, id: 'acc-1'}],
       userPreferencesStore: {
-        readPreferences: () => ({autoCompact: true, autoFormat: true, verbose: false, showTurnDuration: true}),
+        readPreferences: () => ({
+          autoCompact: true,
+          autoFormat: true,
+          verbose: false,
+          showTurnDuration: true,
+          desktopNotifications: true,
+        }),
         writePreferences() {},
         readVerification: () => ({mode: 'adaptive', qaModel: {modelId: 'persisted-qa'}}),
       },
@@ -395,9 +403,9 @@ describe('VerificationDialog QA', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Options: qa=interactive · blocking=on · isolate=on · qaModel=GPT-5.4');
-      expect(frame).toContain('Status: ⚠ QA blocked');
-      expect(frame).toContain('Exploratory verification · fail');
+      expect(frame).toContain('Options · qa=interactive · blocking=on · isolate=on · qaModel=GPT-5.4');
+      expect(frame).toContain('Status · ⚠ QA blocked');
+      expect(frame).toContain('Exploratory verification · fail · QA found a blocking checkout failure.');
       expect(frame).toContain('QA Subagent');
       expect(frame).toContain('[blocking] Checkout with empty cart');
       expect(frame).toContain('HTTP 500 on submit · src/cart.ts:42');
@@ -408,8 +416,10 @@ describe('VerificationDialog QA', () => {
       expect(frame).toContain('src/ui.tsx:7 · evidence ev-qa-4');
       expect(frame).not.toContain('Fifth QA scenario');
       expect(frame).not.toContain('Hidden fifth symptom');
-      expect(frame).not.toContain('QA Subagent:');
+      expect(frame).not.toContain('QA Subagent ·');
       expect(frame).toContain(HINT);
+      // A blocking QA failure needs action, so the panel offers a re-check from the mode list.
+      expect(frame).toContain(RECHECK_HINT);
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -424,11 +434,14 @@ describe('VerificationDialog QA', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Options: qa=readonly');
-      expect(frame).toContain('QA Subagent: probing step 2/6 · browser_click — Clicking checkout button');
-      expect(frame).toContain('Status: … QA 2/6 browser_click · Clicking checkout button');
-      expect(frame.indexOf('QA Subagent: probing')).toBeLessThan(frame.indexOf('Criterion c1 holds'));
+      expect(frame).toContain('Options · qa=readonly');
+      expect(frame).toContain('QA Subagent · probing step 2/6 · browser_click — Clicking checkout button');
+      // The live QA line already carries the progress the status line would repeat.
+      expect(frame).not.toContain('Status ·');
+      expect(frame.indexOf('QA Subagent · probing')).toBeLessThan(frame.indexOf('Criterion c1 holds'));
       expect(frame).toContain(HINT);
+      // Nothing to re-check while the QA run is still live.
+      expect(frame).not.toContain('re-check');
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -443,8 +456,9 @@ describe('VerificationDialog QA', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 80, rows: 20});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('QA Subagent: probing step 2/6');
+      expect(frame).toContain('QA Subagent · probing step 2/6');
       expect(frame).toContain(HINT);
+      expect(view.frame().split('\n').length).toBeLessThanOrEqual(20);
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -458,11 +472,52 @@ describe('VerificationDialog QA', () => {
     try {
       const frame = flat(view.frame());
       expect(frame).not.toContain('QA Subagent');
-      expect(frame).not.toContain('Options:');
+      expect(frame).not.toContain('Options');
+      expect(frame).not.toContain('Status ·');
       expect(frame).toContain(HINT);
     } finally {
       spy.mockRestore();
       await view.unmount();
     }
+  });
+});
+
+describe('verification presentation', () => {
+  test('labels flaky stops and summarizes desktop and mobile UI probes', () => {
+    expect(stopLabels.flaky).toBe('Required check fluctuated between pass and fail');
+    const ui = (kind: 'desktop' | 'mobile', id: string, target: Record<string, string>) =>
+      ({
+        id,
+        callId: `call-${id}`,
+        kind: 'check',
+        generation: 1,
+        stale: false,
+        status: 'fail',
+        reason: 'The app crashed after the click.',
+        probe: {
+          kind,
+          digest: 'c'.repeat(64),
+          excerpt: '',
+          target: {server: 'ui', tool: `${kind}_click`, ...target},
+          observation: {
+            action: 'interact',
+            observed: true,
+            targetConfirmed: true,
+            runtimeErrors: ['TypeError: cart is\nundefined'],
+            crashLogs: ['SIGSEGV in CartView'],
+          },
+        },
+      }) as VerificationVerdict['evidence'][number];
+    const evidence = new Map([
+      ['d', ui('desktop', 'd', {app: 'Shop', window: 'Checkout'})],
+      ['m', ui('mobile', 'm', {bundleId: 'com.shop', deviceId: 'Pixel 9', os: 'Android 16'})],
+    ]);
+    const lines = requirementDetails({...criterion('c1', 'fail'), evidenceIds: ['d', 'm']}, evidence);
+    expect(lines).toContain(
+      'Fresh · Desktop probe failed · Shop / Checkout · interact observed · TypeError: cart is undefined (+1 more) · The app crashed after the click.',
+    );
+    expect(lines).toContain(
+      'Fresh · Mobile probe failed · com.shop / Pixel 9 / Android 16 · interact observed · TypeError: cart is undefined (+1 more) · The app crashed after the click.',
+    );
   });
 });

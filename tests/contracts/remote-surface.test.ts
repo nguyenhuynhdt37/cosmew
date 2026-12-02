@@ -234,6 +234,7 @@ describe('Remote SDK surface classification & wire protocol', () => {
     const error = new CosmewError('STORAGE', true, 250);
     error.message = 'State is temporarily locked.';
     const client = {
+      onDesktopNotification: () => () => {},
       workspace() {
         throw error;
       },
