@@ -14,6 +14,7 @@ import {
   type ProviderReplay,
   type ContextIntegrityCounts,
   type ExecutionEventData,
+  type ForkedPromptPrefix,
   type Message,
   type ModelEvent,
   type ModelRequest,
@@ -147,6 +148,7 @@ interface PreparedRequest {
   offerTools: boolean;
   reportAuthorizationBlock?: AbortSignal;
   instructions: string;
+  additionalInstructions?: string;
   context: RequestContext;
   integrity?: ContextIntegrityCounts;
   lessonNotice?: {message: Message; ids: string[]; correction: boolean};
@@ -194,6 +196,8 @@ export class TurnRun {
   /** Tool rounds of this turn: assistant tool-call messages, their tool results and delivered steering. */
   private readonly steps: Message[] = [];
   private projectMessages: Message[] = [];
+  private forked?: ForkedPromptPrefix;
+  private inheritedHistory?: readonly Message[];
   /** Usable context window in tokens (model window minus the output reservation). */
   private modelWindow: number | null = null;
   private window = 1;
@@ -357,6 +361,7 @@ export class TurnRun {
           }
         : {}),
       budget: this.budget,
+      workspaceRoot: host.options.workspaceRoot,
       signal: this.signal,
       progress: this.progress,
       parallelSlots: (() => {
@@ -765,6 +770,33 @@ export class TurnRun {
     this.turn.accepting = true;
 
     this.signal.throwIfAborted();
+    this.forked = host.options.forkedPromptPrefix?.();
+    if (this.forked) {
+      this.projectMessages = this.forked.projectMessages.map(message => messageSchema.parse(message));
+      this.inheritedHistory = this.forked.messages;
+    } else {
+      await this.loadProjectMessages(userIsSynthetic);
+    }
+
+    // Codex sends no output cap and reserves nothing from the window. Only a cap the caller asked
+    // for (`--max-output-tokens`) is sent, clamped to the model's limit, and reserved.
+    const outputLimit = host.options.outputLimit?.() ?? undefined;
+    this.modelWindow = host.options.contextLimit?.() ?? null;
+    const contextLimit = this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens;
+    if (this.maxOutputTokens !== undefined && outputLimit)
+      this.maxOutputTokens = Math.min(this.maxOutputTokens, outputLimit);
+    this.window = Math.max(1, contextLimit - (this.maxOutputTokens ?? 0));
+    if (this.verification) {
+      const recovery = store.recover?.(host.id);
+      const ledger = this.verificationLedger(recovery);
+      const opened = recovery?.turns.findLast(turn => turn.id === this.receipt.requestId)?.events[0];
+      this.verification.configure(this.budget, this.window, opened?.seq ?? ledger?.cursor);
+      if (this.promptHookBlocked === undefined) await this.verification.sync(ledger, this.signal);
+    }
+  }
+
+  private async loadProjectMessages(userIsSynthetic: boolean): Promise<void> {
+    const {host} = this;
     const context = await host.projectContext?.load(this.signal);
     this.signal.throwIfAborted();
     const invalidBudget =
@@ -775,7 +807,7 @@ export class TurnRun {
         Buffer.byteLength(context.content) > context.budgetBytes);
     if (invalidBudget) throw new FutrynError('BUDGET');
     // Isolated children receive parent project instructions, but execute in a different worktree.
-    if (context?.root && store.getSubagentSession?.(host.id)?.isolation !== 'worktree') {
+    if (context?.root && host.store.getSubagentSession?.(host.id)?.isolation !== 'worktree') {
       this.tools.setWorkspaceRoot(context.root);
     }
     this.projectMessages = context?.content ? [messageSchema.parse({role: 'user', content: context.content})] : [];
@@ -830,22 +862,6 @@ export class TurnRun {
           );
         }
       }
-    }
-
-    // Codex sends no output cap and reserves nothing from the window. Only a cap the caller asked
-    // for (`--max-output-tokens`) is sent, clamped to the model's limit, and reserved.
-    const outputLimit = host.options.outputLimit?.() ?? undefined;
-    this.modelWindow = host.options.contextLimit?.() ?? null;
-    const contextLimit = this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens;
-    if (this.maxOutputTokens !== undefined && outputLimit)
-      this.maxOutputTokens = Math.min(this.maxOutputTokens, outputLimit);
-    this.window = Math.max(1, contextLimit - (this.maxOutputTokens ?? 0));
-    if (this.verification) {
-      const recovery = store.recover?.(host.id);
-      const ledger = this.verificationLedger(recovery);
-      const opened = recovery?.turns.findLast(turn => turn.id === this.receipt.requestId)?.events[0];
-      this.verification.configure(this.budget, this.window, opened?.seq ?? ledger?.cursor);
-      if (this.promptHookBlocked === undefined) await this.verification.sync(ledger, this.signal);
     }
   }
 
@@ -905,9 +921,12 @@ export class TurnRun {
     const verification = this.verification;
     if (verification && !disableTools && (round > 0 || this.deliveredSteering.size))
       await verification.sync(ledger, this.signal);
-    let offered =
-      this.stop || reportAuthorizationBlock || disableTools
-        ? []
+    const withdrawTools = this.stop || reportAuthorizationBlock || disableTools;
+    const forked = withdrawTools ? undefined : this.forked;
+    let offered = withdrawTools
+      ? []
+      : forked
+        ? structuredClone([...forked.tools])
         : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
     if (verification?.hideVerificationMcpFromMain())
       offered = offered.filter(tool => !browserProbeTool(tool.name) && !uiProbeTool(tool.name));
@@ -933,31 +952,37 @@ export class TurnRun {
       recovery && ledger
         ? continuationHistory(normalized, recovery, ledger, this.window, state.snapshot)
         : {messages: useContextSnapshot(normalized, state.snapshot), frame: undefined};
-    let visible = checkpoint();
-    const compose = () =>
-      this.base
-        ? [
-            ...this.projectMessages,
-            ...this.base.messages,
-            ...taskMessage,
-            ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed)),
-          ]
-        : [...this.projectMessages, ...visible.messages, ...taskMessage, ...current];
+    // The durable fork retains the parent's conversation history for resume. The live fork uses
+    // the sampled projection, including runtime notices and any model-only compaction or clipping.
+    let visible = this.inheritedHistory
+      ? {messages: this.inheritedHistory.slice(this.projectMessages.length), frame: undefined}
+      : checkpoint();
+    const exactPrefixLength = this.inheritedHistory?.length ?? 0;
+    const compose = () => {
+      if (this.inheritedHistory) return [...this.inheritedHistory, ...taskMessage, ...current];
+      if (!this.base) return [...this.projectMessages, ...visible.messages, ...taskMessage, ...current];
+      return [
+        ...this.projectMessages,
+        ...this.base.messages,
+        ...taskMessage,
+        ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed)),
+      ];
+    };
     let source = compose();
-    let history = this.modelVisibleHistory(source);
+    let history = this.modelVisibleHistory(source, exactPrefixLength);
 
     const offeredSchemas = requestTools(offered);
     const additionalInstructions = host.options.additionalInstructions?.();
-    const guidance = () =>
-      requestInstructions(this.instructions(guidanceNames, taskMessage.length > 0), additionalInstructions);
+    const baseInstructions = () => forked?.instructions ?? this.instructions(guidanceNames, taskMessage.length > 0);
+    const guidance = () => requestInstructions(baseInstructions(), additionalInstructions);
     let messageTokens = estimateTokens(history);
-    const pruning = pruneOldToolOutputs(history);
+    const pruning = pruneOldToolOutputs(exactPrefixLength ? history.slice(exactPrefixLength) : history);
     if (pruning.pruned.size > 0) {
       for (const [index, content] of pruning.pruned) {
-        const message = source[index]!;
+        const message = source[index + exactPrefixLength]!;
         if (!this.truncatedToolOutputs.has(message)) this.prunedToolOutputs.set(message, content);
       }
-      history = pruning.messages;
+      history = exactPrefixLength ? [...history.slice(0, exactPrefixLength), ...pruning.messages] : pruning.messages;
       messageTokens = estimateTokens(history);
       // The previous provider usage includes the larger prefix.
       this.lastInput = this.lastOutput = undefined;
@@ -1044,6 +1069,7 @@ export class TurnRun {
         }
       }
       if (strategy) {
+        this.inheritedHistory = undefined;
         source = compose();
         history = this.modelVisibleHistory(source);
         messageTokens = estimateTokens(history);
@@ -1089,7 +1115,7 @@ export class TurnRun {
     const available = this.stop ? [] : offered;
     const tools = this.stop ? [] : offeredSchemas;
     const offerTools = tools.length > 0;
-    const instructions = this.instructions(this.stop ? [] : guidanceNames, taskMessage.length > 0);
+    const instructions = this.stop ? this.instructions([], taskMessage.length > 0) : baseInstructions();
     this.tools.retainVisibleEvidence(history);
     const instructionsWithExtra = requestInstructions(instructions, additionalInstructions);
     const calculateSize = (messages: Message[]) =>
@@ -1155,14 +1181,20 @@ export class TurnRun {
       offerTools,
       reportAuthorizationBlock,
       instructions,
+      additionalInstructions,
       context,
       integrity,
       lessonNotice,
     };
   }
 
-  private modelVisibleHistory(messages: Message[]): Message[] {
-    const history = compactModelVisibleHistory(messages);
+  private modelVisibleHistory(messages: Message[], exactPrefixLength = 0): Message[] {
+    const history = exactPrefixLength
+      ? [
+          ...messages.slice(0, exactPrefixLength).map(message => ({...message})),
+          ...compactModelVisibleHistory(messages.slice(exactPrefixLength)),
+        ]
+      : compactModelVisibleHistory(messages);
     // normalizeHistory preserves actual tool message objects across rounds. Use their identity
     // so equal content or reused call IDs from other rounds cannot inherit an unrelated cut.
     for (const [index, message] of messages.entries()) {
@@ -1199,6 +1231,7 @@ export class TurnRun {
       model: host.model,
       selection: host.selection,
       visible: input,
+      additionalInstructions: host.options.additionalInstructions,
       window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
       outputLimit: host.options.outputLimit?.() ?? undefined,
       maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
@@ -1368,6 +1401,19 @@ export class TurnRun {
         }
         requested = true;
         this.turn.requestContext = prepared.context;
+        const cacheKey = host.options.cacheKey?.() || host.id;
+        const {additionalInstructions} = prepared;
+        const instructions = requestInstructions(prepared.instructions, additionalInstructions);
+        this.turn.promptPrefix = () =>
+          structuredClone({
+            cacheKey,
+            instructions: prepared.instructions,
+            ...(additionalInstructions ? {additionalInstructions} : {}),
+            usesReasoningEffort: this.forked?.usesReasoningEffort ?? !!this.request.reasoningEffort,
+            tools: prepared.available,
+            projectMessages: prepared.history.slice(0, this.projectMessages.length),
+            messages: prepared.history,
+          });
         const iterator = host.model
           .stream(
             {
@@ -1385,8 +1431,8 @@ export class TurnRun {
               ...(this.request.fastMode ? {fastMode: true} : {}),
               ...(this.verification ? {reportHiddenVerificationCalls: true} : {}),
               tools: prepared.tools,
-              ...(prepared.instructions ? {instructions: prepared.instructions} : {}),
-              cacheKey: host.id,
+              ...(instructions ? {instructions} : {}),
+              cacheKey,
             },
             AbortSignal.any([
               this.signal,

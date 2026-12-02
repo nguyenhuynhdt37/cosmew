@@ -3,7 +3,12 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SubagentManager} from '@cosmew/agents';
-import type {BackgroundTask, CommandRuntime} from '@cosmew/contracts';
+import {
+  isSyntheticSystemNotification,
+  parseSyntheticSystemNotification,
+  type BackgroundTask,
+  type CommandRuntime,
+} from '@cosmew/contracts';
 import {openPrivateDatabase, SqliteBackgroundTaskHistory, SqliteConversations} from '@cosmew/persistence';
 import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
 
@@ -50,6 +55,7 @@ const task = (id: string, status: BackgroundTask['status'] = 'running'): Backgro
 });
 function registry(h: ReturnType<typeof setup>, live: BackgroundTask[] = []) {
   const calls = {run: 0, stop: 0, deliver: 0};
+  const delivered: string[] = [];
   const runtime: CommandRuntime = {
     id: 'history-fixture',
     label: 'history-fixture',
@@ -70,13 +76,29 @@ function registry(h: ReturnType<typeof setup>, live: BackgroundTask[] = []) {
     currentSession: () => h.owner,
     redact,
     history,
-    deliver: () => {
+    deliver: (_sessionId, text) => {
+      delivered.push(text);
       calls.deliver++;
       return 'queued';
     },
   });
-  return {tasks, calls, history, runtime};
+  return {tasks, calls, delivered, history, runtime};
 }
+
+test('completion delivers a short headline and the full redacted command in the payload', () => {
+  const h = setup();
+  const {tasks, delivered} = registry(h);
+  const description = ' \t bun\r\n  test ' + 'very-long-directory/'.repeat(25) + ' SECRET_TOKEN';
+  tasks.accept({type: 'task.finished', task: {...task('long-command', 'done'), description}});
+
+  const [notification] = delivered;
+  expect(isSyntheticSystemNotification(notification!)).toBe(true);
+  const parsed = parseSyntheticSystemNotification(notification!);
+  const short = ('bun test ' + 'very-long-directory/'.repeat(25)).slice(0, 159) + '…';
+  expect(parsed?.summary).toBe(`Background command "${short}" completed (exit code 0)`);
+  expect(JSON.parse(parsed!.body.trimEnd().split('\n').at(-1)!).description).toBe(redact(description));
+  expect(tasks.list(h.owner)[0]?.description).toBe(redact(description));
+});
 
 test('reopened SQLite and new registry retain terminal output and stop orphaned snapshots without execution', async () => {
   const h = setup();

@@ -82,6 +82,7 @@ export async function summarizeWithModel(input: {
   selection: Selection;
   visible: readonly Message[];
   instructions?: string;
+  additionalInstructions?: () => string | undefined;
   /** Model context window, including the summarizer's own output reservation. */
   window: number;
   outputLimit?: number;
@@ -144,12 +145,14 @@ export async function summarizeWithModel(input: {
   let usage: Usage | null = null;
   let finish: string | undefined;
   try {
+    const instructions = input.additionalInstructions?.();
     for await (const event of model.stream(
       {
         requestId: crypto.randomUUID(),
         modelId: selection.modelId,
         messages,
         tools: [],
+        ...(instructions ? {instructions} : {}),
         maxOutputTokens,
         ...(input.maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD: input.maxEstimatedCostUSD} : {}),
       },

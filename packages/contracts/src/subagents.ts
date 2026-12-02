@@ -1,6 +1,20 @@
 import {z} from 'zod';
-import {modelIdSchema, type Selection, type Usage} from './models';
+import {modelIdSchema, type Message, type Selection, type Usage} from './models';
 import type {TurnBudget} from './telemetry';
+import type {ToolDescriptor} from './tools';
+
+/** In-memory snapshot of a parent's sampled request, used only to construct a same-selection fork. */
+export interface ForkedPromptPrefix {
+  readonly cacheKey: string;
+  readonly instructions: string;
+  readonly additionalInstructions?: string;
+  /** Responses can encode host instructions in a different role when reasoning effort is set. */
+  readonly usesReasoningEffort: boolean;
+  readonly tools: readonly ToolDescriptor[];
+  readonly projectMessages: readonly Message[];
+  /** The exact model-visible history, already including the leading project messages. */
+  readonly messages: readonly Message[];
+}
 
 /** Codex `DEFAULT_AGENT_MAX_THREADS` (`codex-rs/core/src/config/mod.rs:277`, pinned 090be4df). */
 export const DEFAULT_AGENT_MAX_THREADS = 6;

@@ -226,6 +226,48 @@ test('compactSubagentResultForModel and compactModelVisibleHistory strip Activit
   expect(messages[1]!.content).toBe(withActivity);
 });
 
+test('a legacy long command is synthetic when a session resumes with verification enabled', async () => {
+  const {store} = createStore();
+  const description = 'bun test ' + 'packages/a-long-path.test.ts '.repeat(16) + 'tests/final.test.ts';
+  const notification = buildTaskNotification({
+    id: 'legacy-shell',
+    kind: 'shell',
+    description,
+    status: 'done',
+    startedAt: '2026-11-30T00:00:00.000Z',
+    exitCode: 0,
+    outputTail: 'pass',
+  });
+  const id = store.create(selection);
+  const userRequirement = 'Run `bun test tests/reference.test.ts`.';
+  store.append(id, {role: 'user', content: userRequirement}, 'committed');
+  store.append(id, {role: 'user', content: notification}, 'committed');
+  let seen: ModelRequest | undefined;
+  const model: ModelPort = {
+    generate: async () => {
+      throw new Error('stream only');
+    },
+    async *stream(request) {
+      seen = request;
+      yield {type: 'textDelta', text: 'Acknowledged.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+  const conv = new Conversation(selection, model, store, {id, messages: []}, undefined, undefined, undefined, {
+    verification: () => ({mode: 'light'}),
+  });
+  for await (const _ of conv.send(notification)) void _;
+
+  const summary = notification.split('\n')[1]!;
+  expect(summary.length).toBeGreaterThan(400);
+  expect(isSyntheticSystemNotification(notification)).toBe(true);
+  expect(parseSyntheticSystemNotification(notification)?.summary).toBe(summary.slice(0, 239) + '…');
+  expect(seen?.messages.at(-1)?.content).toContain(JSON.stringify(description));
+  expect(store.recover(id).task).toBeUndefined();
+  const verdict = conv.verification();
+  expect(verdict?.criteria.map(criterion => criterion.text)).toEqual([userRequirement]);
+});
+
 test('compactTaskNotificationForModel unpacks 8 KB JSON outputTail to <=4 KB without double-escaping and reduces size by >50%', () => {
   // Build ~8 KB outputTail full of newlines and quotes so JSON.stringify inflates it via escaping.
   const line = 'PASS "tests/unit/case.test.ts" => {"ok":true,"note":"line\\ncheck"}\n';

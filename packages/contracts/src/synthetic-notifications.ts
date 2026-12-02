@@ -23,7 +23,7 @@ export type SyntheticSystemNotification =
       body: string;
     };
 
-const TASK_NOTIFICATION_RE = /^<task-notification>\n([^\n]{1,300})\n([\s\S]*?)<\/task-notification>\s*$/;
+const TASK_NOTIFICATION_RE = /^<task-notification>\n([^\n]{1,2048})\n([\s\S]*?)<\/task-notification>\s*$/;
 const SUBAGENT_NOTIFICATION_RE =
   /^<subagent id="([^"]+)" status="([^"]+)" type="([^"]+)" description="([^"]*)"(?: error="([^"]*)")?>\n([\s\S]*?)<\/subagent>\s*$/;
 
@@ -36,9 +36,10 @@ export function parseSyntheticSystemNotification(content: string): SyntheticSyst
   if (content.startsWith('<task-notification>\n')) {
     const match = TASK_NOTIFICATION_RE.exec(content);
     if (!match) return undefined;
+    const summary = match[1]!.replace(/\s+/g, ' ').trim();
     return {
       kind: 'task-notification',
-      summary: match[1]!,
+      summary: summary.length > 240 ? summary.slice(0, 239) + '…' : summary,
       body: match[2]!,
     };
   }

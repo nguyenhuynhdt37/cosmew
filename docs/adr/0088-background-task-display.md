@@ -54,6 +54,11 @@ Down/Enter navigation while the main response is pending, private child output
 only after inspection, live output updates, Esc without stopping work, explicit
 stop through the agent port and queued-message preservation.
 
+Shell completion notifications summarize the redacted command in 160 characters.
+The model retains the full bounded redacted description. The transcript and
+verification ledger recognize stored headlines up to 2,048 characters, and the
+transcript displays a normalized summary of at most 240 characters.
+
 ## Sources and evidence
 
 ### Full-screen child conversation follow-up

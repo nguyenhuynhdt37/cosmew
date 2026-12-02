@@ -503,6 +503,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     policy: QaInvocationPolicy,
   ): Promise<ExploratoryReviewOutcome> {
     const {selection, observationPacket, budget, maxOutputTokens, qaMode} = input;
+    const cacheKey = `qa:${crypto.randomUUID()}`;
     const signal =
       budget.maxDurationMs > 0
         ? AbortSignal.any([parentSignal, AbortSignal.timeout(budget.maxDurationMs)])
@@ -615,6 +616,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         step === stepCap - 1 || toolCalls >= callCap || (!!qaMode && (!requestTools.length || !!deniedProbeContent));
       const build = (asFinal: boolean): ModelRequest => ({
         requestId: crypto.randomUUID(),
+        cacheKey,
         modelId: selection.modelId,
         instructions: qaMode
           ? QA_INSTRUCTIONS +

@@ -2,6 +2,11 @@ import type {BackgroundTask, BackgroundTaskEvent, CommandRuntime} from '@cosmew/
 
 import type {BackgroundTaskHistory} from '@cosmew/persistence';
 
+function summarizeCommandDescription(description: string): string {
+  const singleLine = description.replace(/\s+/g, ' ').trim();
+  return singleLine.length > 160 ? singleLine.slice(0, 159) + '…' : singleLine;
+}
+
 /** Session ownership and completion delivery for existing unified-exec sessions (ADR 0070). */
 export class BackgroundTasks {
   private readonly owners = new Map<string, string>();
@@ -42,7 +47,7 @@ export class BackgroundTasks {
       event.type === 'task.finished'
         ? this.options.deliver(
             parentSessionId,
-            `<task-notification>\nBackground command ${JSON.stringify(task.description)} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\nThis background command has already exited; do not call write_stdin on this session if the output below is sufficient.\n${JSON.stringify(task)}\n</task-notification>`,
+            `<task-notification>\nBackground command ${JSON.stringify(summarizeCommandDescription(task.description))} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\nThis background command has already exited; do not call write_stdin on this session if the output below is sufficient.\n${JSON.stringify(task)}\n</task-notification>`,
           )
         : undefined;
     if (event.type === 'task.finished') {

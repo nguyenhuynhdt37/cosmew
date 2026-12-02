@@ -125,6 +125,16 @@ export function scriptedView(protocol: ScriptedView['protocol'], body: any): Scr
   };
 }
 export function fixtureServer() {
+  const fixture = providerFixture(true);
+  return {...fixture, server: fixture.server!};
+}
+
+/** Exercise the same provider wire protocol through injected fetch without a listening socket. */
+export function fixtureFetch() {
+  return providerFixture(false);
+}
+
+function providerFixture(listen: boolean) {
   const requests: {
     path: string;
     body: any;
@@ -184,10 +194,8 @@ export function fixtureServer() {
       {headers: {'content-type': 'text/event-stream', ...rateLimitHeaders}},
     );
   };
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(req) {
+  const handler = {
+    async fetch(req: Request) {
       const url = new URL(req.url);
       const path = url.pathname;
       const body = req.method === 'POST' ? ((await req.json()) as any) : undefined;
@@ -673,17 +681,20 @@ export function fixtureServer() {
         ].slice(0, cutToolArgs ? 1 : undefined),
       );
     },
-  });
+  };
+  const server = listen ? Bun.serve({hostname: '127.0.0.1', port: 0, fetch: handler.fetch}) : undefined;
+  const origin = server ? `http://127.0.0.1:${server.port}` : 'https://fixture.invalid';
   return {
     server,
+    fetch: ((input, init) => handler.fetch(new Request(input, init))) as typeof fetch,
     requests,
-    url: `http://127.0.0.1:${server.port}`,
+    url: origin,
     provider(protocol: 'chat' | 'responses' | 'anthropic' | 'gemini' = 'chat', overrides = {}) {
       return providerSchema.parse({
         id: 'fixture',
         name: 'Fixture',
         protocol,
-        baseURL: `http://127.0.0.1:${server.port}/${protocol === 'gemini' ? 'gemini' : 'v1'}`,
+        baseURL: `${origin}/${protocol === 'gemini' ? 'gemini' : 'v1'}`,
         auth: 'api-key',
         catalog: protocol === 'gemini' ? 'gemini' : protocol === 'anthropic' ? 'anthropic' : 'openai',
         metadataVersion: 1,

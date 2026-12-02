@@ -55,6 +55,7 @@ export async function compactConversation(
       selection: host.selection,
       visible,
       instructions,
+      additionalInstructions: host.options.additionalInstructions,
       window,
       outputLimit: host.options.outputLimit?.() ?? undefined,
       signal,

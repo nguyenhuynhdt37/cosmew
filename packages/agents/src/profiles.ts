@@ -403,6 +403,7 @@ export function buildAgentToolDescription(roleOverrides: Record<string, HostAgen
     .join('\n');
   const text = [
     'Delegate scoped tasks in isolated contexts. Batch independent calls up to max_threads. Reuse workers via agent_message.',
+    'fork_context: true inherits the parent context. With the same account and model and no worktree isolation, it reuses the parent prompt cache so children can use already-loaded evidence.',
     'Set model/reasoning_effort only if requested. Custom agent_type names are in project context:',
     roles,
   ].join('\n');

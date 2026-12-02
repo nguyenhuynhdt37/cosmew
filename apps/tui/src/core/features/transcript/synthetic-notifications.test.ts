@@ -34,6 +34,15 @@ describe('synthetic notification isolation in transcript logic', () => {
     expect(plain).not.toContain('{"id":"t1"}');
   });
 
+  test('resumed long command notifications render a bounded summary and omit the raw payload', () => {
+    const command = 'bun\t  test ' + 'path/'.repeat(85);
+    const notification = `<task-notification>\nBackground command "${command}" completed\n{"id":"legacy-command"}\n</task-notification>`;
+    const summary = 'Background command "bun test ' + 'path/'.repeat(85);
+    expect(taskNotificationSummary(notification)).toBe(summary.slice(0, 239) + '…');
+    const plain = transcriptPlainText([{id: 'legacy', role: 'user', content: notification}]);
+    expect(plain.trim()).toBe(summary.slice(0, 239) + '…');
+  });
+
   test('reduceTranscript preserves synthetic notification summary across both steered and drained begin turns', () => {
     let state = reduceTranscript({items: []}, {type: 'begin', id: 'turn-1', prompt: 'Inspect repo', now: 100});
     state = reduceTranscript(state, {

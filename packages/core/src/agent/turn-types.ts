@@ -2,6 +2,7 @@ import type {
   ActiveTaskCheckpoint,
   ContextSnapshot,
   ConversationStore,
+  ForkedPromptPrefix,
   HookPort,
   LessonsPort,
   Message,
@@ -43,6 +44,9 @@ export const SAFETY_LIMITS = {
 export const estimateTokens = estimateContextTokens;
 
 export interface ConversationOptions {
+  cacheKey?: () => string | undefined;
+  forkedPromptPrefix?: () => ForkedPromptPrefix | undefined;
+  workspaceRoot?: string;
   skills?: SkillsPort;
   /** Main sessions only; S5 subagents must omit this injected context port. */
   memories?: {context(): string};
@@ -55,8 +59,8 @@ export interface ConversationOptions {
    * repository-context trust boundary: user-role data, never `ModelRequest.instructions`.
    */
   contextNotes?: () => string[];
-  /** Host instructions appended by the model adapter, included in context estimates. */
-  additionalInstructions?: () => string;
+  /** Extra host instructions appended to model requests and included in turn context estimates. */
+  additionalInstructions?: () => string | undefined;
   /** Optional user work budget, read at the start of every turn. */
   budget?: () => TurnBudget | undefined;
   /** Optional override for concurrent shared-slot tool executions. */
@@ -93,6 +97,7 @@ export interface ActiveTurn {
   /** Set while a model response streams; arriving steering calls it to preempt the response. */
   wake?: () => void;
   requestContext?: RequestContext;
+  promptPrefix?: () => ForkedPromptPrefix;
   /** Fold subagent token/cost usage into this running turn's receipt (Wave 2 S5). */
   addUsage?: (usage: Usage) => void;
   /** Snapshot of committed + in-turn messages up to the current round for `fork_context` (Wave 2 S5). */

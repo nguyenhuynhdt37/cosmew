@@ -460,6 +460,9 @@ khi chạy QA. QA có thể tự thu bằng chứng cho tiêu chí runtime đư�
   Nếu không tìm thấy, host báo và dùng model của
   coder. Model có vision nhận ảnh chụp đã xác thực qua lượt QA để đánh giá hình
   ảnh Tier 2 cùng dữ kiện Tier 1 của host, tính trong ngân sách QA.
+- Mỗi lần chạy explorer dùng một `cacheKey` riêng và giữ cùng giá trị qua mọi bước
+  của lần chạy đó. OpenAI Responses dùng key đã hash. Anthropic dùng cache
+  breakpoint trên nội dung lặp lại. Cache hit thực tế vẫn **Needs verification**.
 - Finding có thể chặn khi trích ID bằng chứng mới từ kết quả tool thành công hoặc
   có đường dẫn tương đối cùng số dòng từ lần đọc được host xác thực. Host lọc tham chiếu ở cả explorer
   và core. Lỗi chặn mở vòng sửa với triệu chứng, bước tái hiện và bằng chứng đã

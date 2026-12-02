@@ -30,6 +30,20 @@ Con có conversation riêng (journal SQLite) và bản ghi `subagent_sessions` (
 
 Call tool không được offer cho con (ví dụ `write` của explore) vẫn bị adapter provider từ chối `PROTOCOL` (fail closed, ADR 0029/test tui-modes) và con kết thúc `failed`, lỗi trả về cha dạng tool error. `AGENT_DEPTH_LIMIT`/`DENIED` trong invoke là lớp phòng thủ thứ hai, test ở mức contract.
 
+## Chia sẻ prompt cache khi fork
+
+`fork_context: true` dùng lại cache key, host instructions, tool schemas và lịch sử
+model đã nhận ở request của cha khi cùng tài khoản, cùng model và chạy trong cùng
+workspace. Snapshot này nằm trong bộ nhớ. Prompt của con nối hướng dẫn vai trò,
+context của agent tuỳ chỉnh và nhiệm vụ sau prefix. Context window và ngân sách
+vẫn có thể buộc compaction hoặc thu hồi tool.
+
+Schema cha chỉ dùng để tạo request. Child ToolDispatcher tiếp tục áp dụng quyền
+theo profile, depth, sandbox và read grants. Fork chỉ đọc từ chối ghi và shell,
+còn `skill` tiếp tục ẩn với con. Các lượt `agent_message` mở lại con dùng key và
+hướng dẫn vai trò riêng. Các fixture Responses và Anthropic kiểm tra prefix đã
+serialize. Cache hit trên provider trực tiếp vẫn **Needs verification**.
+
 ## Khác upstream
 
 - Codex: cùng default 6/1 và từ chối khi đầy; chưa có `send_input/wait/close/resume` (S5b), agent role qua file TOML (S5c) và không có thread mở sau khi trả kết quả.

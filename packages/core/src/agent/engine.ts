@@ -7,6 +7,7 @@ import {
   type RetractQueuedOptions,
   type QueuedInputEntry,
   type ConversationStore,
+  type ForkedPromptPrefix,
   type Message,
   type Attachment,
   type ModelEvent,
@@ -179,6 +180,11 @@ export class Conversation {
   /** Identity of the turn that currently accepts steering, if any. */
   activeTurnId(): string | undefined {
     return this.active?.accepting ? this.active.id : undefined;
+  }
+
+  /** The request sampled by the active turn, including any model-only history projections. */
+  promptPrefix(): ForkedPromptPrefix | undefined {
+    return this.active?.promptPrefix?.();
   }
 
   /**

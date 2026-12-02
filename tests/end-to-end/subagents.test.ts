@@ -440,48 +440,44 @@ test('parallel agent calls run concurrently up to max_threads = 6; the 7th is re
 });
 
 test('fork_context: true copies parent conversation history into the child; fork_context: false starts fresh', async () => {
-  const childHistories: {forked: boolean; userTexts: string[]}[] = [];
-
   const h = await setup({
     script: view => {
-      const isChild = view.system.includes('You are a general-purpose subagent');
-      if (!isChild) {
-        // Turn 1: plain conversation establishing a fact in parent history.
-        if (view.user.some(u => u.includes('SECRET_CODE_IS_ORCHID')) && !view.user.some(u => u.includes('NOW_SPAWN'))) {
-          return {text: 'Noted: the code is ORCHID.'};
-        }
-        // Turn 2: spawn one child with fork_context: true and one with fork_context: false.
-        if (!view.results.length) {
-          return {
-            calls: [
-              {
-                id: 'forked-child',
-                name: 'agent',
-                input: {
-                  agent_type: 'general',
-                  description: 'with forked context',
-                  prompt: 'CHILD_FORKED_PROMPT: What was the secret code?',
-                  fork_context: true,
-                },
-              },
-              {
-                id: 'fresh-child',
-                name: 'agent',
-                input: {
-                  agent_type: 'general',
-                  description: 'without forked context',
-                  prompt: 'CHILD_FRESH_PROMPT: What was the secret code?',
-                  fork_context: false,
-                },
-              },
-            ],
-          };
-        }
-        return {text: 'Both children reported back.'};
+      const task = view.user.at(-1) ?? '';
+      if (task.includes('CHILD_FORKED_PROMPT:')) return {text: 'Saw ORCHID'};
+      if (task.includes('CHILD_FRESH_PROMPT:')) return {text: 'Fresh context'};
+
+      // Turn 1: plain conversation establishing a fact in parent history.
+      if (view.user.some(u => u.includes('SECRET_CODE_IS_ORCHID')) && !view.user.some(u => u.includes('NOW_SPAWN'))) {
+        return {text: 'Noted: the code is ORCHID.'};
       }
-      const isForked = view.user.some(u => u.includes('CHILD_FORKED_PROMPT'));
-      childHistories.push({forked: isForked, userTexts: [...view.user]});
-      return {text: isForked ? 'Saw ORCHID' : 'Fresh context'};
+      // Turn 2: spawn one child with fork_context: true and one with fork_context: false.
+      if (!view.results.length) {
+        return {
+          calls: [
+            {
+              id: 'forked-child',
+              name: 'agent',
+              input: {
+                agent_type: 'general',
+                description: 'with forked context',
+                prompt: 'CHILD_FORKED_PROMPT: What was the secret code?',
+                fork_context: true,
+              },
+            },
+            {
+              id: 'fresh-child',
+              name: 'agent',
+              input: {
+                agent_type: 'general',
+                description: 'without forked context',
+                prompt: 'CHILD_FRESH_PROMPT: What was the secret code?',
+                fork_context: false,
+              },
+            },
+          ],
+        };
+      }
+      return {text: 'Both children reported back.'};
     },
   });
 
@@ -490,12 +486,20 @@ test('fork_context: true copies parent conversation history into the child; fork
   for await (const _ of h.client.sendMessage('NOW_SPAWN children')) {
   }
 
-  expect(childHistories).toHaveLength(2);
-  const forked = childHistories.find(c => c.forked)!;
-  const fresh = childHistories.find(c => !c.forked)!;
-  expect(forked.userTexts.join('\n')).toContain('SECRET_CODE_IS_ORCHID');
-  expect(forked.userTexts.join('\n')).toContain('Inherited parent conversation context');
-  expect(fresh.userTexts.join('\n')).not.toContain('SECRET_CODE_IS_ORCHID');
+  const [parent] = h.requests.filter(({view}) => view.user.at(-1) === 'NOW_SPAWN children');
+  const children = h.requests.filter(
+    ({view}) => view.user.at(-1)?.includes('CHILD_FORKED_PROMPT:') || view.user.at(-1)?.includes('CHILD_FRESH_PROMPT:'),
+  );
+  expect(children).toHaveLength(2);
+  const forked = children.find(({view}) => view.user.at(-1)?.includes('CHILD_FORKED_PROMPT:'))!;
+  const fresh = children.find(({view}) => view.user.at(-1)?.includes('CHILD_FRESH_PROMPT:'))!;
+  expect(forked.view.system).toBe(parent!.view.system);
+  expect(forked.body.tools).toEqual(parent!.body.tools);
+  expect(forked.body.messages.slice(0, parent!.body.messages.length)).toEqual(parent!.body.messages);
+  expect(forked.view.user.join('\n')).toContain('SECRET_CODE_IS_ORCHID');
+  expect(forked.view.user.at(-1)).toContain('You are a general-purpose subagent');
+  expect(forked.view.user.at(-1)).toContain('Inherited parent conversation context');
+  expect(fresh.view.user.join('\n')).not.toContain('SECRET_CODE_IS_ORCHID');
 });
 
 test('child inherits fs.read session grants, does NOT inherit other session grants, obeys parent deny rules, and attributes permission prompts in TUI', async () => {

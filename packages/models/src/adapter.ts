@@ -24,6 +24,7 @@ import {
   FutrynError,
   requestSchema,
   supportsFastMode,
+  type ForkedPromptPrefix,
   type Message,
   type Provider,
   type ProviderReplay,
@@ -621,6 +622,7 @@ export class ProviderAdapter implements ModelPort {
     private readonly transport: ProviderTransport,
     private readonly modelId: string,
     private readonly info?: ModelInfo,
+    private readonly forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
   ) {}
   private attributedUsage(value: Usage): Usage {
     return attributeUsage(value, {
@@ -970,8 +972,18 @@ export class ProviderAdapter implements ModelPort {
     // OpenAI prompt caching (Responses API `prompt_cache_key`): a stable per-conversation value so the
     // provider routes every round of one session to the same cache. It is a hash, never the raw id.
     // Needs verification: xAI `x-grok-conv-id` is not sent until its documentation is cited.
+    // A fork may use a different effort without changing the role of the cached system prompt.
+    const inheritedReasoning =
+      this.forkedPrompt && request.cacheKey === this.forkedPrompt.cacheKey
+        ? this.forkedPrompt.usesReasoningEffort
+        : undefined;
     const useDeveloperSystemMessage =
-      Boolean(request.reasoningEffort) || OPENAI_DEVELOPER_SYSTEM_MODEL.test(this.modelId);
+      (inheritedReasoning ?? Boolean(request.reasoningEffort)) || OPENAI_DEVELOPER_SYSTEM_MODEL.test(this.modelId);
+    const systemMessageMode = useDeveloperSystemMessage
+      ? 'developer'
+      : inheritedReasoning === false
+        ? 'system'
+        : undefined;
     const usePromptCacheRetention =
       Boolean(request.cacheKey) &&
       (p.id === 'openai' || p.id === 'chatgpt-api') &&
@@ -983,7 +995,7 @@ export class ProviderAdapter implements ModelPort {
           store: false,
           include: ['reasoning.encrypted_content'],
           ...(useOpenAIPriority ? {serviceTier: 'priority' as const} : {}),
-          ...(useDeveloperSystemMessage ? {systemMessageMode: 'developer' as const} : {}),
+          ...(systemMessageMode ? {systemMessageMode} : {}),
           ...(resolvedCacheKey ? {promptCacheKey: resolvedCacheKey} : {}),
           ...(usePromptCacheRetention ? {promptCacheRetention: '24h' as const} : {}),
           ...(effort

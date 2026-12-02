@@ -409,6 +409,10 @@ export function compactTaskNotificationForModel(content: string): string {
   const lines: string[] = ['<task-notification>', parsed.summary];
   if (prefix) lines.push(prefix);
   if (metaParts.length > 0) lines.push(metaParts.join(' · '));
+  if (typeof task.description === 'string' && parsed.summary.startsWith('Background command ')) {
+    const description = JSON.stringify(task.description.slice(0, 1024));
+    if (!parsed.summary.startsWith(`Background command ${description} `)) lines.push(`command: ${description}`);
+  }
   if (outputTail) {
     const boundedTail =
       outputTail.length > TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS

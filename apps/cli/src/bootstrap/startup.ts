@@ -43,6 +43,7 @@ import {
   type WorkspaceDiffReport,
   type WorkspaceDiffBase,
   type ProjectContextOptions,
+  type ForkedPromptPrefix,
   type ProjectContextPort,
   type SkillsPort,
   type MemoriesPort,
@@ -75,7 +76,6 @@ import {
   extractAutoMemories,
   learnFromUndo,
   learnFromUserShell,
-  requestInstructions,
   summarizeCheckpointSpan,
 } from '@cosmew/core';
 import {
@@ -253,6 +253,8 @@ interface ConversationWiring {
   historyWorkspace?: string;
   tools?: ToolPort;
   workspaceRoot?: string;
+  cacheKey?: () => string | undefined;
+  forkedPromptPrefix?: () => ForkedPromptPrefix | undefined;
   projectContext?: ProjectContextPort;
   skills?: SkillsPort;
   memories?: Pick<MemoriesPort, 'context'>;
@@ -266,7 +268,7 @@ interface ConversationWiring {
   analysisOnly?: () => boolean;
   /** Trusted lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, ADR 0120). */
   hooks?: HookPort;
-  modeInstructions?: () => string;
+  modeInstructions?: () => string | undefined;
 }
 
 /**
@@ -595,10 +597,20 @@ export function startup(
   };
 
   /** The model port: always a direct provider API adapter. */
-  const modelPort = (account: Account, selection: Selection, info: ModelInfo): ModelPort => {
+  const modelPort = (
+    account: Account,
+    selection: Selection,
+    info: ModelInfo,
+    forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
+  ): ModelPort => {
     // Sessions may open before the advisory refresh completes. Resolve again at invocation.
     const adapter = () =>
-      new ProviderAdapter(transport(account), selection.modelId, cachedModel(account, selection.modelId) ?? info);
+      new ProviderAdapter(
+        transport(account),
+        selection.modelId,
+        cachedModel(account, selection.modelId) ?? info,
+        forkedPrompt,
+      );
     return {
       stream: (request, signal) => adapter().stream(request, signal),
       generate: (request, signal) => adapter().generate(request, signal),
@@ -795,19 +807,10 @@ export function startup(
     wiring: ConversationWiring = {},
   ) => {
     const {account, info} = requireSessionSelection(selection);
-    const baseModel: ModelPort = modelPort(account, selection, info);
-    const prepare = (request: ModelRequest): ModelRequest => {
-      const instructions = requestInstructions(request.instructions, wiring.modeInstructions?.());
-      return instructions ? {...request, instructions} : request;
-    };
-    const guidedModel: ModelPort = {
-      stream: (request, signal) => baseModel.stream(prepare(request), signal),
-      generate: (request, signal) => baseModel.generate(prepare(request), signal),
-    };
     const conversationTools = modelTools(account, selection.modelId, wiring);
     return new Conversation(
       selection,
-      redactModel(guidedModel, redactor),
+      redactModel(modelPort(account, selection, info, wiring.forkedPromptPrefix?.()), redactor),
       wiring.historyWorkspace
         ? new SqliteConversations(db, value => redactor.text(value), wiring.historyWorkspace)
         : conversations,
@@ -817,6 +820,9 @@ export function startup(
       wiring.projectContext,
       // ADR 0030: the user's optional work budget and the model's reported context window.
       {
+        cacheKey: wiring.cacheKey,
+        forkedPromptPrefix: wiring.forkedPromptPrefix,
+        workspaceRoot: wiring.workspaceRoot,
         skills: wiring.skills,
         memories: wiring.memories,
         lessons: wiring.lessons,
@@ -1527,6 +1533,9 @@ export function startup(
             reasoningEffort: options.getParentReasoningEffort(),
             analysisOnly: options.getParentAnalysisOnly(),
             messages: conv ? conv.forkableHistory() : (client?.activeSession()?.messages ?? []),
+            get promptPrefix() {
+              return conv?.promptPrefix();
+            },
             limits: conv?.turnLimits(),
           };
         },
@@ -1589,6 +1598,7 @@ export function startup(
         },
         redact: text => terminalText(redactor.text(text)),
         runChildTurn: async function* (runContext: ChildRunContext, childSignal: AbortSignal) {
+          const forkedPromptPrefix = runContext.resume ? undefined : runContext.forkedPromptPrefix;
           // Subagents inherit ONLY read grants from the parent session (Wave 2 S5a).
           const childGrants = grants.createChild();
           let childConv: Conversation | undefined;
@@ -1629,12 +1639,14 @@ export function startup(
               return typeof value === 'function' ? value.bind(target) : value;
             },
           });
+          const childToolPolicy = () => ({
+            depth: runContext.depth,
+            maxDepth: runContext.maxDepth,
+            parentAnalysisOnly: parentIsAnalysisOnly() || (!!forkedPromptPrefix && runContext.profile.readOnly),
+          });
           const childToolAllowed = (tool: string) =>
-            isToolAllowedForProfile(tool, runContext.profile, {
-              depth: runContext.depth,
-              maxDepth: runContext.maxDepth,
-              parentAnalysisOnly: parentIsAnalysisOnly(),
-            });
+            !(forkedPromptPrefix && tool === 'skill') &&
+            isToolAllowedForProfile(tool, runContext.profile, childToolPolicy());
           const childDispatcher = new ToolDispatcher({
             workspace: childWorkspace,
             outputArchive: {
@@ -1693,11 +1705,7 @@ export function startup(
           const childToolPort: ToolPort = {
             descriptors: () => {
               if (!toolsEnabled()) return [];
-              return filterSubagentTools(childDispatcher.descriptors(), runContext.profile, {
-                depth: runContext.depth,
-                maxDepth: runContext.maxDepth,
-                parentAnalysisOnly: parentIsAnalysisOnly(),
-              });
+              return filterSubagentTools(childDispatcher.descriptors(), runContext.profile, childToolPolicy());
             },
             invoke: async (call, signal, onOutput, onEvent): Promise<ToolResult> => {
               if (!toolsEnabled()) {
@@ -1748,11 +1756,17 @@ export function startup(
               skills: childSkillPort,
               memories: undefined,
               contextNotes: () => runContext.contextNotes,
-              workspaceRoot: worktree ? childWorkspace.root : resolve(workspaceRoot),
+              workspaceRoot: childWorkspace.root,
               projectContext,
               budget: () => runContext.limits.budget,
               analysisOnly: () => runContext.profile.id === 'plan' || parentIsAnalysisOnly(),
-              modeInstructions: () => runContext.profile.developerInstructions,
+              ...(forkedPromptPrefix
+                ? {
+                    cacheKey: () => forkedPromptPrefix.cacheKey,
+                    forkedPromptPrefix: () => forkedPromptPrefix,
+                    modeInstructions: () => forkedPromptPrefix.additionalInstructions,
+                  }
+                : {modeInstructions: () => runContext.profile.developerInstructions}),
             },
           );
           activeConversations.set(childConv.id, childConv);

@@ -14,6 +14,7 @@ import {
   type AgentTypeView,
   type AgentTypesReport,
   type CustomAgentDefinition,
+  type ForkedPromptPrefix,
   type SteerOutcome,
   type SubagentChildLimits,
   type SubagentParentLimits,
@@ -73,6 +74,7 @@ export interface ChildRunContext {
   modelInfo: ModelInfo;
   reasoningEffort?: string;
   forkContext: boolean;
+  forkedPromptPrefix?: ForkedPromptPrefix;
   initialMessages: Message[];
   attribution: SubagentPromptAttribution;
   /** S5b: a follow-up turn on an existing child conversation (reopen it from the store). */
@@ -144,6 +146,7 @@ export interface SubagentManagerDeps {
     analysisOnly: boolean;
     /** Committed + completed in-turn messages of the parent up to the current round. */
     messages: Message[];
+    promptPrefix?: ForkedPromptPrefix;
     /** S5c: caps and usage of the parent's running turn; absent when it has no active turn. */
     limits?: SubagentParentLimits;
   };
@@ -549,6 +552,13 @@ export class SubagentManager implements SubagentExecutionPort {
 
     const {selection, modelInfo, reasoningEffort} = resolvedModel.value;
     const forkContext = input.fork_context === true;
+    const forkedPromptPrefix =
+      forkContext &&
+      !isolated &&
+      selection.accountId === parent.selection.accountId &&
+      selection.modelId === parent.selection.modelId
+        ? parent.promptPrefix
+        : undefined;
     const startedAt = Date.now();
     const childAbort = new AbortController();
     // Background children outlive the parent turn: only a user stop, agent_close or session close aborts them.
@@ -681,7 +691,18 @@ export class SubagentManager implements SubagentExecutionPort {
         background,
       });
 
-      const effectivePrompt = forkContext ? `${INHERITED_CONTEXT_PREAMBLE}\n\n${prompt}` : prompt;
+      const contextNotes = profile.custom ? [this.deps.redact(profile.custom.guidance)] : [];
+      const effectivePrompt = forkedPromptPrefix
+        ? [
+            INHERITED_CONTEXT_PREAMBLE,
+            `Your subagent role:\n${profile.developerInstructions}`,
+            ...(profile.readOnly ? ['For this read-only fork, shell tools and workspace writes are unavailable.'] : []),
+            ...contextNotes,
+            `Assigned task:\n${prompt}`,
+          ].join('\n\n')
+        : forkContext
+          ? `${INHERITED_CONTEXT_PREAMBLE}\n\n${prompt}`
+          : prompt;
       const runContext: ChildRunContext = {
         agentId,
         parentConversationId: parent.sessionId,
@@ -696,6 +717,7 @@ export class SubagentManager implements SubagentExecutionPort {
         modelInfo,
         reasoningEffort,
         forkContext,
+        ...(forkedPromptPrefix ? {forkedPromptPrefix} : {}),
         initialMessages,
         attribution: {
           agentId,
@@ -703,7 +725,7 @@ export class SubagentManager implements SubagentExecutionPort {
           description,
         },
         resume: false,
-        contextNotes: profile.custom ? [this.deps.redact(profile.custom.guidance)] : [],
+        contextNotes,
         limits: inherited.limits,
         ...(worktree ? {worktree} : {}),
       };
@@ -1173,6 +1195,7 @@ export class SubagentManager implements SubagentExecutionPort {
               initialMessages: [],
               resume: true,
               forkContext: false,
+              forkedPromptPrefix: undefined,
               limits: nextLimits,
             };
             this.notifyListeners(task);
