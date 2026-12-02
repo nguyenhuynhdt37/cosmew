@@ -27,7 +27,8 @@ const UNCHANGED =
 const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
 
-const isVerificationTool = (name: string) => name === 'verification_plan' || isVerificationProbeTool(name);
+const isVerificationTool = (name: string) =>
+  name === 'verification_plan' || name === 'verify_qa' || isVerificationProbeTool(name);
 
 function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;

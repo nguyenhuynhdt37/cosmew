@@ -48,6 +48,7 @@ import {UiObservations} from './exec/verification-ui-adapter';
 import {inspectScreenshotAttachment} from './exec/visual-inspect';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
+import {verificationQaHandler} from './handlers/verification-qa';
 import type {PreparedTool} from './handlers/types';
 import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
@@ -366,7 +367,9 @@ export class ToolOrchestrator {
       const verificationHandler = verification
         ? call.name === 'verification_plan'
           ? verificationPlanHandler(verification)
-          : this.probes.get(call.name)
+          : call.name === 'verify_qa' && typeof verification.runQa === 'function'
+            ? verificationQaHandler(verification)
+            : this.probes.get(call.name)
         : undefined;
       const resolve = () => {
         if (!verificationHandler) return this.router.resolve(call.name);
@@ -513,21 +516,23 @@ export class ToolOrchestrator {
                           ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
                           : prepared.kind === 'verification-plan'
                             ? await this.authorizeVerificationPlan(audit, signal)
-                            : prepared.kind === 'state' || prepared.kind === 'question'
-                              ? this.authorizeState(audit, prepared.kind)
-                              : prepared.kind === 'agent'
-                                ? await this.authorizeAgent(call, prepared, audit, signal)
-                                : prepared.kind === 'mcp'
-                                  ? await this.authorizeMcp(
-                                      call.name,
-                                      prepared.target,
-                                      audit,
-                                      signal,
-                                      prepared.identity,
-                                      prepared.reviewArguments,
-                                      uiReview?.target,
-                                    )
-                                  : await this.authorizeSearch(call.name, prepared, audit, signal);
+                            : prepared.kind === 'verification-qa'
+                              ? await this.authorizeVerificationQa(audit, signal)
+                              : prepared.kind === 'state' || prepared.kind === 'question'
+                                ? this.authorizeState(audit, prepared.kind)
+                                : prepared.kind === 'agent'
+                                  ? await this.authorizeAgent(call, prepared, audit, signal)
+                                  : prepared.kind === 'mcp'
+                                    ? await this.authorizeMcp(
+                                        call.name,
+                                        prepared.target,
+                                        audit,
+                                        signal,
+                                        prepared.identity,
+                                        prepared.reviewArguments,
+                                        uiReview?.target,
+                                      )
+                                    : await this.authorizeSearch(call.name, prepared, audit, signal);
       authorizationScopeHash = authorization.scopeHash;
       if (authorization.gate) return finishAuthorization(prepared, authorization.gate, authorization);
       signal?.throwIfAborted();
@@ -637,6 +642,18 @@ export class ToolOrchestrator {
         ) {
           audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
           return finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
+        }
+      }
+      if (prepared.kind === 'verification-qa') {
+        const policy = this.options.toolPolicy?.(call.name);
+        if (
+          this.verificationQaRestricted() ||
+          policy === 'deny' ||
+          (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+          (authorization.viaSession && !this.options.grants.has('agent.spawn', call.name))
+        ) {
+          audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+          return finish({status: 'denied', code: 'DENIED', content: 'Proactive QA verification permission changed.'});
         }
       }
       if (observation && prepared.kind === 'command') {
@@ -1623,6 +1640,41 @@ export class ToolOrchestrator {
   private authorizeState(audit: Audit, kind: 'state' | 'question'): Authorization {
     audit({target: null, phase: 'decided', decision: 'allow', reason: kind === 'state' ? 'agent-state' : 'user-input'});
     return {gate: null, viaSession: false};
+  }
+
+  private verificationQaRestricted(): boolean {
+    const config = sandboxConfig(this.options);
+    return config.readOnly || config.permissionMode === 'plan' || !!this.options.analysisOnly?.();
+  }
+
+  private async authorizeVerificationQa(audit: Audit, signal?: AbortSignal): Promise<Authorization> {
+    const tool = 'verify_qa';
+    if (this.verificationQaRestricted()) {
+      audit({target: tool, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'MODE_RESTRICTED',
+          content: 'Proactive QA verification is not available in read-only, Plan, or Review mode.',
+        },
+        viaSession: false,
+      };
+    }
+    const decision: PermissionDecision = {
+      effect: this.options.toolPolicy?.(tool) ?? 'allow',
+      reason: 'verification-qa',
+    };
+    const authorization = await this.permission(
+      decision,
+      {tool, capability: 'agent.spawn', target: tool, reason: decision.reason},
+      tool,
+      tool,
+      audit,
+      'Proactive QA verification is denied by the tool policy.',
+      'Proactive QA verification permission declined.',
+      signal,
+    );
+    return {...authorization, readDecision: decision};
   }
 
   private async authorizeVerificationPlan(audit: Audit, signal?: AbortSignal): Promise<Authorization> {

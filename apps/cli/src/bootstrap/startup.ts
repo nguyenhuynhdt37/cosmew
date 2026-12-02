@@ -583,6 +583,7 @@ export function startup(
       verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
+      verificationQa: () => tools.verificationQa?.(),
       verificationProbes: () => tools.verificationProbes?.() ?? [],
       verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
       verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
@@ -2145,6 +2146,7 @@ export function startup(
       verificationOracle: (path, signal) =>
         toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
       verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
+      verificationQa: () => (toolsEnabled() ? tools().verificationQa() : undefined),
       verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
       verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
       verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
@@ -2157,10 +2159,12 @@ export function startup(
           const descriptor =
             verification && call.name === 'verification_plan'
               ? tools().verificationPlan()
-              : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
-                  item => item.name === call.name,
-                );
-          if (analysis && !analysisCapability(descriptor?.capability))
+              : verification && call.name === 'verify_qa'
+                ? tools().verificationQa()
+                : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
+                    item => item.name === call.name,
+                  );
+          if (analysis && (call.name === 'verify_qa' || !analysisCapability(descriptor?.capability)))
             return {
               callId: call.id,
               name: call.name,

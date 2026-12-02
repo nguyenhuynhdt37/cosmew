@@ -302,6 +302,7 @@ export function makeHarness(
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
+    verificationQa: dispatcher.verificationQa.bind(dispatcher),
     verificationSurface: () => dispatcher.verificationSurface(),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
     verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),

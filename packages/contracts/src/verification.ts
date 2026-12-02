@@ -65,6 +65,20 @@ export const verificationLoopbackUrlSchema = verificationBrowserUrlSchema.refine
   value => !!browserUrl(value, ['http:', 'https:'], true),
 );
 
+export const verificationQaCallInputSchema = z.strictObject({
+  focus: z.string().trim().min(1).max(400).optional(),
+  url: verificationBrowserUrlSchema.optional(),
+  scenarios: z.array(z.string().trim().min(1).max(200)).max(5).optional(),
+});
+export type VerificationQaCallInput = z.infer<typeof verificationQaCallInputSchema>;
+
+export interface VerificationQaCallResult {
+  status: 'ok' | 'error' | 'denied';
+  code?: string;
+  content: string;
+  target?: string;
+}
+
 export const verificationQaBrowserSchema = z.strictObject({
   server: z
     .string()
@@ -881,6 +895,8 @@ export interface VerificationReviewRequest {
   allowedTerminalCommands?: string[];
   /** Explicit origins declared by binding browser criteria that QA browser navigation may visit. */
   allowedBrowserOrigins?: string[];
+  focus?: string;
+  requestedScenarios?: readonly string[];
   onProgress?: (activity: VerificationQaActivity) => void;
   /** Deliver a dispatcher-authenticated probe receipt for an isolated runtime criterion. */
   onProbe?: (callId: string, probe: VerificationProbe, status?: 'ok' | 'error' | 'denied') => void;
@@ -1063,6 +1079,7 @@ export interface VerificationDispatch {
     record(observation: VerificationWorkspaceObservation): void;
   };
   propose(proposal: VerificationProposal, signal?: AbortSignal): Promise<boolean>;
+  runQa?(input: VerificationQaCallInput, signal?: AbortSignal): Promise<VerificationQaCallResult>;
 }
 
 export function recoveredVerification(

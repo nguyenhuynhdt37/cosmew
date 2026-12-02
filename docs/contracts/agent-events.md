@@ -183,6 +183,12 @@ QA cites the earlier digest again. Mechanical requirements still need their matc
 The TUI renders a sourced host verification warning once while retaining it in transcript text.
 [ADR 0147](../adr/0147-host-verification.md)
 
+Phase 9 exposes `verify_qa` to eligible Adaptive and Strict turns. It returns a redacted QA report
+as a tool result and uses the existing `verification.updated` and `verification.qaProbe` events for
+progress and evidence. The stop hook reuses same-generation findings and still blocks on unresolved
+defects. Further writes require fresh evidence. This behavior uses the existing contract 1.98 event
+shapes and envelopes. [ADR 0147](../adr/0147-host-verification.md)
+
 ### Live-run verification fixes from `18fc6221`
 
 Edit clauses accept bounded outcome qualifiers such as `cho đúng`, `correctly`, and

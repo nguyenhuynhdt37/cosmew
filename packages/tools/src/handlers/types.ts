@@ -34,6 +34,7 @@ export type PreparedTool = {
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
   | {kind: 'verification-plan'}
+  | {kind: 'verification-qa'; target: string}
   | {
       kind: 'verification-http';
       target: Extract<import('@cosmew/contracts').VerificationProbe, {kind: 'http'}>['target'];

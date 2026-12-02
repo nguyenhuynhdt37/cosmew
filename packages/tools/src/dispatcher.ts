@@ -4,6 +4,7 @@ import type {
   HookRanEvent,
   SubagentEvent,
   ToolCall,
+  ToolDescriptor,
   ToolPort,
   VerificationDispatch,
 } from '@cosmew/contracts';
@@ -12,6 +13,7 @@ import {createHandlers} from './handlers';
 import {verificationHttpHandler, verificationTerminalHandler} from './handlers/verification-probes';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanDescriptor} from './handlers/verification-plan';
+import {verificationQaDescriptor} from './handlers/verification-qa';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
 import {mcpResourceHandler} from './handlers/mcp-resource';
@@ -70,6 +72,18 @@ export class ToolDispatcher implements ToolPort {
   }
   verificationPlan() {
     return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;
+  }
+
+  verificationQa(): ToolDescriptor | undefined {
+    const config = sandboxConfig(this.options);
+    if (
+      config.readOnly ||
+      config.permissionMode === 'plan' ||
+      this.options.analysisOnly?.() ||
+      this.options.toolPolicy?.('verify_qa') === 'deny'
+    )
+      return;
+    return verificationQaDescriptor;
   }
 
   verificationHasBackgroundTask(): boolean {

@@ -573,3 +573,31 @@ riêng khi QA chưa chạy kịch bản nào. Trong `/verify`, dùng ↑↓ đ�
 Enter để xem kịch bản, mức độ, vị trí và triệu chứng xuống dòng, Esc để thu gọn
 trước khi đóng. Phím `c` trên finding kiểm tra lại tất cả khi verdict cần xử lý.
 IPC v6, JSONL 1.98, Off 1.85 và Goal với verification Off 1.90 giữ nguyên.
+
+## R01 giai đoạn 9, chủ động gọi QA trong lượt
+
+Agent chính có thể gọi `verify_qa` trong lượt Adaptive hoặc Strict có QA khả dụng
+sau khi sửa mã và, với ứng dụng web, khởi động máy chủ dev/preview loopback.
+Dispatcher chạy lời gọi sau khi các thao tác trước đó đã hoàn tất và kiểm tra
+quyền `agent.spawn`, gồm rule `Tool(verify_qa)`. Chế độ chỉ đọc, Plan và Review
+chặn lời gọi. Lượt hỏi đáp chỉ đọc với QA tự động chỉ nhận công cụ khi có
+tiêu chí runtime, mục tiêu browser hoặc công việc cần kiểm chứng trong lượt.
+QA vẫn có thể dùng các probe được phép khi chúng được ẩn khỏi agent chính.
+
+QA chỉ đọc hoặc tương tác qua công cụ đã được cấp quyền. QA không thể sửa tệp
+hay gọi lại `verify_qa` hoặc `verification_plan`. `focus` và `scenarios` là gợi
+ý không tin cậy, được lọc bí mật và giới hạn độ dài trước khi gửi đến QA.
+URL phải là HTTP(S) không chứa thông tin xác thực hoặc bí mật, và phải trỏ đến
+loopback hoặc cùng origin với tiêu chí browser hay cấu hình QA đã khai báo.
+Tiêu chí cơ học bắt buộc đang thất bại chặn lời gọi trước khi dùng ngân sách QA.
+
+Mỗi lượt có tối đa ba lần chạy QA chủ động. Lời gọi lặp lại với cùng thế hệ
+thay đổi và tập URL tái sử dụng kết quả. Agent nhận báo cáo có mức độ, vị trí,
+triệu chứng và bằng chứng cho từng finding. Tiến độ và biên nhận probe đi qua
+các sự kiện QA hiện có. QA dùng chung ngân sách kiểm chứng của lượt.
+
+Stop hook tiếp tục đánh giá các finding chặn và yêu cầu sửa khi cần. Nó dùng
+kết quả QA hiện có nếu thế hệ thay đổi trùng khớp, và có thể chạy QA sau một
+lần ghi tiếp theo nếu lượt vẫn còn ngân sách. Công cụ và các trường gợi ý
+là phần mở rộng tùy chọn của host. JSONL dùng contract 1.98, Off dùng 1.85,
+Goal với Off dùng 1.90, transport dùng IPC v6 và schema SQLite giữ nguyên.

@@ -1243,7 +1243,7 @@ export class ProviderAdapter implements ModelPort {
             request.reportHiddenVerificationCalls === true &&
             invalid &&
             !part.providerExecuted &&
-            ['verification_plan', 'verify_http', 'verify_terminal'].includes(part.toolName) &&
+            ['verification_plan', 'verify_http', 'verify_terminal', 'verify_qa'].includes(part.toolName) &&
             NoSuchToolError.isInstance(part.error) &&
             typeof part.input === 'object' &&
             part.input !== null;

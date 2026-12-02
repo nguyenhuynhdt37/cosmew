@@ -7,6 +7,8 @@ import {
   messageSchema,
   providerReplaySchema,
   type VerificationEvent,
+  type VerificationQaCallInput,
+  type VerificationQaCallResult,
   type VerificationVerdict,
   type ProviderReplay,
   type ContextIntegrityCounts,
@@ -15,6 +17,7 @@ import {
   type ModelEvent,
   type ModelRequest,
   type RequestContext,
+  type Selection,
   type ToolCall,
   type ToolDescriptor,
   type ToolResult,
@@ -319,6 +322,7 @@ export class TurnRun {
         },
         verification,
       );
+      this.verification.setQaRunner((input, signal) => this.runProactiveQa(input, signal));
     }
     this.turn = {
       id: this.receipt.requestId,
@@ -626,15 +630,7 @@ export class TurnRun {
           }
           const review = yield* this.reviewVerification(this.verification, draft);
           if (review) {
-            this.verificationReviewSteps += review.stepsUsed;
-            this.verificationReviewCalls += review.toolCallsUsed;
-            this.addChildUsage(
-              attributeUsage(review.usage, {
-                sessionId: this.host.id,
-                ...(review.selection ? {accountId: review.selection.accountId, modelId: review.selection.modelId} : {}),
-              }),
-            );
-            this.updateVerificationUsage();
+            this.addVerificationReviewUsage(review);
             yield {type: 'usage', usage: this.receipt.usage!};
             this.signal.throwIfAborted();
             await this.verification.refresh(this.signal);
@@ -1712,6 +1708,66 @@ export class TurnRun {
       return {kind: 'follow-up'};
     }
     return {kind: 'complete', needsArtifact, verified};
+  }
+
+  private async runProactiveQa(
+    input: VerificationQaCallInput,
+    signal?: AbortSignal,
+  ): Promise<VerificationQaCallResult> {
+    const verification = this.verification!;
+    const effectiveSignal = signal && signal !== this.signal ? AbortSignal.any([this.signal, signal]) : this.signal;
+    await verification.refresh(effectiveSignal);
+    effectiveSignal.throwIfAborted();
+    this.updateVerificationUsage();
+    const draft = verification.verdict('in_progress');
+    const prepared = verification.prepareProactiveQa(draft, input);
+    if (prepared.kind !== 'run') return prepared.result;
+
+    const review = await verification.review(
+      draft,
+      this.host.selection,
+      effectiveSignal,
+      this.window,
+      this.maxOutputTokens,
+      this.request.maxEstimatedCostUSD,
+      verdict => this.progress.publishVerification({type: 'verification.updated', verdict}),
+      (callId, probe) => {
+        if (!this.verificationFinished) this.record({type: 'verification.qaProbe', callId, probe});
+      },
+      {proactive: true, focus: input.focus, requestedScenarios: input.scenarios, extraUrl: prepared.url},
+    );
+    effectiveSignal.throwIfAborted();
+    if (review) this.addVerificationReviewUsage(review);
+    await verification.refresh(effectiveSignal);
+    effectiveSignal.throwIfAborted();
+    this.updateVerificationUsage();
+    const updated = verification.verdict('in_progress');
+    this.progress.publishVerification({type: 'verification.updated', verdict: updated});
+    const unavailableReason = review
+      ? review.qaUnavailableReason
+      : 'QA subagent could not run within the remaining verification budget or time limit.';
+    return {
+      status: 'ok',
+      target: prepared.url ?? 'qa-subagent',
+      content: verification.formatProactiveQaResult(updated, {unavailableReason}),
+    };
+  }
+
+  private addVerificationReviewUsage(review: {
+    usage: Usage;
+    stepsUsed: number;
+    toolCallsUsed: number;
+    selection?: Selection;
+  }): void {
+    this.verificationReviewSteps += review.stepsUsed;
+    this.verificationReviewCalls += review.toolCallsUsed;
+    this.addChildUsage(
+      attributeUsage(review.usage, {
+        sessionId: this.host.id,
+        ...(review.selection ? {accountId: review.selection.accountId, modelId: review.selection.modelId} : {}),
+      }),
+    );
+    this.updateVerificationUsage();
   }
 
   private async *reviewVerification(verification: VerificationTurn, draft: VerificationVerdict) {

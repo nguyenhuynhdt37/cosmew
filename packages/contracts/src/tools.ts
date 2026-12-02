@@ -193,6 +193,7 @@ export type ToolResult = z.infer<typeof toolResultSchema>;
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
   verificationPlan?(): ToolDescriptor | undefined;
+  verificationQa?(): ToolDescriptor | undefined;
   verificationProbes?(): ToolDescriptor[];
   verificationHasBackgroundTask?(): boolean;
   verificationLiveServerUrls?(): readonly string[];
