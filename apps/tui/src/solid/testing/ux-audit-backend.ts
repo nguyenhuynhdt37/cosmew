@@ -12,7 +12,7 @@ import {TerminalScreen} from '../../../../../tests/fixtures/terminal-screen';
 import {runSolidTui} from '../runtime';
 import {auditFixture, auditTheme} from './ux-audit-fixture';
 
-export async function captureBackendExit(width: number, rows: number) {
+export async function captureBackendExit(width: number, rows: number, reason = '') {
   const {client} = auditFixture();
   for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
   client.trustWorkspace();
@@ -74,7 +74,7 @@ export async function captureBackendExit(width: number, rows: number) {
       ]);
       await view.flush();
       if (!view.captureCharFrame().includes('Cosmew')) throw new Error('Shell did not paint before backend exit');
-      for (const listener of exits) listener({exitCode: 23, signalCode: null, reason: 'audit fixture disconnected'});
+      for (const listener of exits) listener({exitCode: 23, signalCode: null, reason});
       await runtime;
       if (process.exitCode !== 1 || !diagnostic.includes('backend process exited') || !view.renderer.isDestroyed)
         throw new Error('Expected the closed shell and its backend exit diagnostic');

@@ -87,6 +87,8 @@ Catalog caches are account-specific and endpoint-fingerprinted, with fetch times
 
 `sync-metadata` explicitly fetches Models.dev without provider credentials or prompts; context/output limits and USD price estimates get source/fetch timestamps. It does not add available models or upgrade capability claims. Cost is null until both provider usage and a price snapshot exist; advisory metadata can be stale. Request output limits are clamped by metadata when present. For chat/run, `--max-estimated-cost-usd 0.01` denies unknown pricing or an estimate above the limit before any prompt is sent. It uses serialized input bytes plus framing allowance and output-token limit; the cost is explicitly an estimate, not an exact tokenizer or billing guarantee. Reported usage cost carries `costEstimated: true` when calculated from advisory prices. Context overflow is bounded by local message/byte ceilings and provider diagnostics; exact provider token counting and hard dollar-budget enforcement remain Not implemented.
 
+The TUI `/model` picker looks up advisory effort metadata after the highlight stays on a model for 120 ms. It uses cached effort levels immediately and skips the lookup for models that report reasoning as unsupported.
+
 ## Chat and scripts
 
 ```sh

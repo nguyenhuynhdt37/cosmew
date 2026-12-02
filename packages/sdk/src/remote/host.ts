@@ -147,6 +147,7 @@ interface ClientConnection {
   id: number;
   transport: RemoteHostTransport;
   handshakeDone: boolean;
+  lastState?: RemoteStateSnapshot;
   focused: boolean;
   uiHandlers: UiHandlers;
   attachedStreams: Set<string>;
@@ -325,7 +326,7 @@ export class CosmewIpcHost {
     }
   }
 
-  private snapshot(): WireValue {
+  private buildSnapshotObject(): RemoteStateSnapshot {
     const state = buildRemoteSnapshot(this.client);
     if (this.options.detachOnDisconnect) {
       const [id, stream] = this.activeStreams.entries().next().value ?? [];
@@ -336,7 +337,7 @@ export class CosmewIpcHost {
       if (stream && state.activeSession && (!stream.history || stream.history.id === state.activeSession.id))
         state.activeSession.messages = stream.history?.messages ?? [];
     }
-    return encodeWireValue(state);
+    return state;
   }
 
   private pushSnapshotNow(): void {
@@ -344,7 +345,29 @@ export class CosmewIpcHost {
     this.snapshotDirty = false;
     if (this.closed) return;
     this.options.onSnapshotChanged?.();
-    if (this.hasUi()) this.broadcast({type: 'snapshot', revision: ++this.revision, state: this.snapshot()});
+    if (!this.hasUi()) return;
+
+    const next = this.buildSnapshotObject();
+    const keys = Object.keys(next) as (keyof RemoteStateSnapshot)[];
+    let revision: number | undefined;
+    for (const connection of this.clients.keys()) {
+      if (!connection.handshakeDone) continue;
+      const previous = connection.lastState;
+      const delta: Partial<RemoteStateSnapshot> = previous ? {} : next;
+      const compare = <K extends keyof RemoteStateSnapshot>(key: K) => {
+        if (previous && !Bun.deepEquals(previous[key], next[key], true)) delta[key] = next[key];
+      };
+      if (previous) keys.forEach(compare);
+      const entries = Object.entries(delta);
+      if (entries.length === 0) continue;
+
+      // Encode each field so an explicit undefined clears its prior value on the client.
+      const state = Object.fromEntries(entries.map(([key, value]) => [key, encodeWireValue(value)]));
+      // Snapshot getters can expose nested mutable values. Copy only the fields we publish.
+      connection.lastState = previous ? {...previous, ...structuredClone(delta)} : structuredClone(next);
+      revision ??= ++this.revision;
+      this.send(connection, {type: 'snapshot', revision, state});
+    }
   }
 
   private scheduleSnapshot(): void {
@@ -542,7 +565,9 @@ export class CosmewIpcHost {
           return;
         }
         try {
-          const state = this.snapshot();
+          const snapshot = this.buildSnapshotObject();
+          const state = encodeWireValue(snapshot);
+          connection.lastState = structuredClone(snapshot);
           this.attachClientSubscriptions();
           connection.handshakeDone = true;
           this.send(connection, {

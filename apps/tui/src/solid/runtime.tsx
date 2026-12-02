@@ -82,7 +82,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let stopViewport = () => {};
   let restoreStdout = () => {};
   let output: ReturnType<typeof frameOutputStream> | undefined;
-  let backendFailure: {exitCode: number | null; signalCode: string | null; sessionId?: string} | undefined;
+  let backendFailure:
+    {exitCode: number | null; signalCode: string | null; sessionId?: string; reason: string} | undefined;
   let resolveClosed!: () => void;
   const closedSignal = new Promise<void>(resolve => {
     resolveClosed = resolve;
@@ -146,9 +147,14 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   }
   try {
     if (remote) {
-      stopBackend = remote.onBackendExited(({exitCode, signalCode}) => {
+      stopBackend = remote.onBackendExited(({exitCode, signalCode, reason}) => {
         if (stopping) return;
-        backendFailure = {exitCode, signalCode, sessionId: remote.status().activeSessionId ?? undefined};
+        backendFailure = {
+          exitCode,
+          signalCode,
+          sessionId: remote.status().activeSessionId ?? undefined,
+          reason: sanitizeNotificationText(reason, 200),
+        };
         process.exitCode = 1;
         stop();
       });
@@ -188,7 +194,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         onExit={stop}
         setTerminalTitle={
           interactive && (options.env?.TERM ?? process.env.TERM) !== 'dumb'
-            ? title => renderer?.setTerminalTitle(title)
+            ? title => {
+                try {
+                  renderer?.setTerminalTitle(title);
+                } catch {}
+              }
             : undefined
         }
         writeTranscript={text => {
@@ -315,11 +325,12 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     }
     if (backendFailure) {
       const width = Math.max(1, renderer?.width ?? options.cols ?? stdout.columns ?? 80);
-      const {exitCode, signalCode, sessionId} = backendFailure;
+      const {exitCode, signalCode, sessionId, reason} = backendFailure;
       const resume = sessionId && /^[a-zA-Z0-9_-]+$/.test(sessionId) ? `cosmew --resume ${sessionId}` : undefined;
       const lines = [
         'Cosmew backend process exited.',
         `BACKEND_EXITED · exit ${exitCode ?? 'unknown'} · signal ${signalCode ?? 'none'}`,
+        ...(reason ? [`Reason: ${reason}`] : []),
         resume ? 'Resume this session:' : 'Run cosmew to restart.',
         ...(resume ? (resume.length <= width ? [resume] : ['cosmew --resume \\', sessionId!]) : []),
         'Diagnostic logs: terminal stderr.',

@@ -172,6 +172,7 @@ interface StreamQueue {
  */
 export class RemoteCosmewClient implements CosmewClient {
   private snapshot!: RemoteStateSnapshot;
+  private publishedReactiveEvent!: ReactiveAgentEvent;
   private revision = 0;
   private callSeq = 0;
   private callbackSeq = 0;
@@ -180,6 +181,7 @@ export class RemoteCosmewClient implements CosmewClient {
   private shutdownWaiter: (() => void) | null = null;
 
   private readonly pendingCalls = new Map<string, PendingRpc>();
+  private readonly metadataRefreshes = new Map<string, Promise<void> | null>();
   private readonly activeStreams = new Map<string, StreamQueue>();
   private readonly callbacks = new Map<string, (...args: unknown[]) => unknown>();
   private scheduledExecutorCallbackId: string | null = null;
@@ -278,6 +280,7 @@ export class RemoteCosmewClient implements CosmewClient {
           }
           client.revision = message.revision;
           client.snapshot = decodeWireValue(message.state) as RemoteStateSnapshot;
+          client.publishedReactiveEvent = client.snapshot.currentReactiveEvent;
           finish(() => resolve(client));
         } else if (message.type === 'hello-error') {
           finish(() => {
@@ -497,14 +500,24 @@ export class RemoteCosmewClient implements CosmewClient {
       case 'snapshot': {
         if (message.revision > this.revision) {
           this.revision = message.revision;
-          const next = decodeWireValue(message.state) as RemoteStateSnapshot;
+          const next = decodeWireValue(message.state) as Partial<RemoteStateSnapshot>;
           const changed = new Set<keyof RemoteStateSnapshot>();
           const update = <K extends keyof RemoteStateSnapshot>(key: K) => {
-            if (Bun.deepEquals(this.snapshot[key], next[key], true)) return;
-            this.snapshot[key] = next[key];
+            const value = next[key] as RemoteStateSnapshot[K];
+            if (Bun.deepEquals(this.snapshot[key], value, true)) return;
+            this.snapshot[key] = value;
             changed.add(key);
           };
           for (const key of Object.keys(next) as (keyof RemoteStateSnapshot)[]) update(key);
+          // Events update the live phase before the snapshot publishes it to state observers.
+          if (
+            next.currentReactiveEvent &&
+            !Bun.deepEquals(this.publishedReactiveEvent, next.currentReactiveEvent, true)
+          ) {
+            this.publishedReactiveEvent = next.currentReactiveEvent;
+            changed.add('currentReactiveEvent');
+          }
+          if (changed.size === 0) return;
           for (const listener of this.snapshotListeners) {
             try {
               listener(changed);
@@ -1310,9 +1323,25 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.invokeRpc('discoverModels', [options]) as ReturnType<FutrynClient['discoverModels']>;
   }
   refreshModelMetadata(
-    options?: Parameters<FutrynClient['refreshModelMetadata']>[0],
+    options: NonNullable<Parameters<FutrynClient['refreshModelMetadata']>[0]> = {},
   ): ReturnType<FutrynClient['refreshModelMetadata']> {
-    return this.invokeRpc('refreshModelMetadata', [options]) as Promise<void>;
+    if (options.offline) return;
+    const {statusDefault, cachedModelsByAccount, defaultCachedModels} = this.snapshot;
+    const accountId = options.accountId ?? statusDefault.activeAccount?.id;
+    const modelId = options.modelId ?? statusDefault.selection?.modelId;
+    if (!accountId || !modelId) return;
+    const model = (cachedModelsByAccount[accountId] ?? defaultCachedModels).find(model => model.id === modelId);
+    if (!model || model.reasoningEfforts?.length || model.capabilities.reasoning === 'unsupported') return;
+
+    const key = `${accountId}:${modelId}`;
+    if (this.metadataRefreshes.has(key)) return this.metadataRefreshes.get(key) ?? undefined;
+    const pending = (
+      this.invokeRpc('refreshModelMetadata', [{...options, accountId, modelId}]) as Promise<void>
+    ).finally(() => {
+      this.metadataRefreshes.set(key, null);
+    });
+    this.metadataRefreshes.set(key, pending);
+    return pending;
   }
   createCommandFile(filename: string, content: string, signal?: AbortSignal): Promise<ToolResult> {
     return this.invokeRpc('createCommandFile', [filename, content, signal]) as Promise<ToolResult>;

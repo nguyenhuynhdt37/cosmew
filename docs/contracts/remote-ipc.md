@@ -86,13 +86,16 @@ events are transient and use backend-generated IDs. [ADR 0150](../adr/0150-deskt
 ## Stream và snapshot
 
 - `stream-item` có thể chứa nhiều fragment `textDelta` hoặc `reasoningDelta` liền kề của cùng stream và cùng loại. Host gửi theo cửa sổ 50 ms và flush trước mọi ranh giới sự kiện, kể cả prompt, hủy và shutdown. Consumer nối `text` theo thứ tự nhận và dùng `seq` của bản tin. Thông báo activity lặp lại cùng phase và detail được gộp trong lúc stream.
-- Client chỉ áp dụng snapshot có revision mới hơn. `onSnapshotChanged` nhận tập field thay đổi, có thể rỗng. Getter của UI dùng chung giá trị bất biến của field giữ nguyên từ revision trước.
+- `hello-ack` gửi snapshot đầy đủ. Các bản tin `snapshot` tiếp theo chỉ chứa field thay đổi so với trạng thái đã gửi cho từng kết nối. Field vắng mặt giữ giá trị cũ. Tag `{__cosmewWire: 'undefined'}` và `null` cập nhật field tường minh. Host chỉ tăng revision khi có delta cần gửi.
+- Client chỉ áp dụng snapshot có revision mới hơn. `onSnapshotChanged` chỉ chạy khi có field thay đổi. Getter của UI dùng chung giá trị bất biến của field giữ nguyên từ revision trước.
 - UI và backend từ cùng bản cài đặt dùng cùng phiên bản. Cơ chế gộp delta được mô tả trong [ADR 0131](../adr/0131-demand-driven-streaming-renderer.md).
 
 ## Detached local backend
 
 IPC v6 supports several connections through `CosmewIpcHost.attachTransport()`. The POSIX CLI uses
-newline-delimited JSON over a private workspace Unix socket. The Bun IPC child uses the same v6
+newline-delimited JSON over a private workspace Unix socket. Frames are capped at 32 MiB by default.
+Invalid JSON, invalid UTF-8 and oversized frames close the connection. Message observer errors are
+isolated from the connection. The Bun IPC child uses the same v6
 handshake and message formats. An optional `restartWhenIdle` flag on hello lets a compatible
 endpoint retire itself on a version mismatch when its work and other connections have settled.
 

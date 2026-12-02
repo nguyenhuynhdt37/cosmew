@@ -448,8 +448,7 @@ for (const Panel of [EffortDialog, ModelsDialog]) {
         },
       });
       const view = await routed(() => <Panel />, fixture);
-      await settle();
-      expect(view.lastFrame()).toContain('Loading effort levels…');
+      await waitForFrame(view, frame => frame.includes('Loading effort levels…'));
       finish();
       await settle();
       await view.flush();

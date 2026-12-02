@@ -10,7 +10,7 @@ import type {
   RemoteHostTransport,
 } from './protocol';
 
-const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 
 export function ensurePrivateRunDirectory(directory: string): void {
   mkdirSync(directory, {recursive: true, mode: 0o700});
@@ -36,18 +36,19 @@ function socketAddress(path: string): string {
   return address;
 }
 
-function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes: number) {
+export function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes = MAX_FRAME_BYTES) {
   const listeners = new Set<(message: Incoming) => void>();
   const decoder = new TextDecoder('utf-8', {fatal: true});
   let pending = Buffer.alloc(0);
   let length = 0;
 
   socket.on('data', (chunk: Buffer) => {
-    try {
-      let start = 0;
-      while (start < chunk.length && !socket.destroyed) {
-        const newline = chunk.indexOf(10, start);
-        const end = newline === -1 ? chunk.length : newline;
+    let start = 0;
+    while (start < chunk.length && !socket.destroyed) {
+      const newline = chunk.indexOf(10, start);
+      const end = newline === -1 ? chunk.length : newline;
+      let raw: unknown;
+      try {
         const fragment = chunk.subarray(start, end);
         const total = length + fragment.length;
         if (total > maxFrameBytes) throw new Error('IPC frame exceeds size limit.');
@@ -63,17 +64,24 @@ function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes: number) 
           frame = pending.subarray(0, length);
         }
         if (newline < 0) break;
-        const raw: unknown = JSON.parse(decoder.decode(frame));
+        raw = JSON.parse(decoder.decode(frame));
         if (!raw || typeof raw !== 'object' || !('type' in raw) || typeof raw.type !== 'string') {
           throw new Error('Invalid IPC message.');
         }
         if (pending.length > 65536) pending = Buffer.alloc(0);
         length = 0;
-        for (const listener of listeners) listener(raw as Incoming);
-        start = end + 1;
+      } catch {
+        socket.destroy();
+        return;
       }
-    } catch {
-      socket.destroy();
+      for (const listener of [...listeners]) {
+        try {
+          listener(raw as Incoming);
+        } catch {
+          /* Isolate observer errors from the socket lifecycle. */
+        }
+      }
+      start = end + 1;
     }
   });
   socket.once('close', () => {
@@ -116,10 +124,7 @@ export async function createUnixSocketServer(
     sockets.add(socket);
     socket.on('error', () => {});
     socket.once('close', () => sockets.delete(socket));
-    const framed = frameSocket<RemoteClientMessage, RemoteBackendMessage>(
-      socket,
-      options.maxFrameBytes ?? MAX_FRAME_BYTES,
-    );
+    const framed = frameSocket<RemoteClientMessage, RemoteBackendMessage>(socket, options.maxFrameBytes);
     try {
       options.onConnection({
         ...framed,
@@ -182,10 +187,7 @@ export async function connectUnixSocketClient(
   }
 
   const socket = createConnection({path: address});
-  const framed = frameSocket<RemoteBackendMessage, RemoteClientMessage>(
-    socket,
-    options.maxFrameBytes ?? MAX_FRAME_BYTES,
-  );
+  const framed = frameSocket<RemoteBackendMessage, RemoteClientMessage>(socket, options.maxFrameBytes);
   const exitListeners = new Set<(event: BackendExitedEvent) => void>();
   let socketError: Error | undefined;
   let exited: BackendExitedEvent | undefined;

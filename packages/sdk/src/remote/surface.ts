@@ -296,7 +296,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   renameAccount: unsupported('renameAccount', 'Renames an account on backend'),
   logoutAccount: rpc('Logs out and removes account credentials on backend', true),
   discoverModels: rpc('Discovers provider models asynchronously on backend', true),
-  refreshModelMetadata: rpc('Refreshes advisory model metadata asynchronously on backend', true),
+  refreshModelMetadata: rpc('Refreshes advisory model metadata asynchronously on backend', false),
   cachedModels: snap('Reads cached models for an account from snapshot'),
   addManualModel: unsupported('addManualModel', 'Adds a manual model ID on backend'),
   selectModel: unsupported('selectModel', 'Persists model selection on backend'),

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {callClient} from '../../hooks/client-call';
-import {createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor} from 'solid-js';
+import {createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Accessor} from 'solid-js';
 import type {ModelInfo, Provider, Selection} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
@@ -18,29 +18,38 @@ import {
 
 export {modelLimitsLabel} from '../../../core/features/models/logic';
 
-function useEffortMetadata(accountId: Accessor<string | undefined>, modelId: Accessor<string | undefined>) {
+function useEffortMetadata(
+  accountId: Accessor<string | undefined>,
+  modelId: Accessor<string | undefined>,
+  model: Accessor<ModelInfo | undefined>,
+) {
   const client = useClient();
   const [loading, setLoading] = createSignal(false);
+  const targetAccount = createMemo(accountId);
+  const targetModelId = createMemo(modelId);
+  const needsMetadata = createMemo(() => {
+    const target = model();
+    return !!target && !target.reasoningEfforts?.length && target.capabilities.reasoning !== 'unsupported';
+  });
   createEffect(() => {
-    const account = accountId();
-    const model = modelId();
-    if (!account || !model) {
-      setLoading(false);
-      return;
-    }
-    let mounted = true;
-    const pending = untrack(() =>
-      client.refreshModelMetadata({
-        accountId: account,
-        modelId: model,
-      }),
-    );
-    setLoading(!!pending);
-    void pending?.finally(() => {
-      if (mounted) setLoading(false);
-    });
+    const account = targetAccount();
+    const id = targetModelId();
+    setLoading(false);
+    if (!account || !id || !needsMetadata()) return;
+
+    let active = true;
+    const timer = setTimeout(() => {
+      const pending = client.refreshModelMetadata({accountId: account, modelId: id});
+      setLoading(!!pending);
+      void pending
+        ?.catch(() => {})
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 120);
     onCleanup(() => {
-      mounted = false;
+      active = false;
+      clearTimeout(timer);
     });
   });
   return loading;
@@ -137,6 +146,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const loading = useEffortMetadata(
     () => effortTarget()?.accountId ?? highlightedEntry()?.accountId,
     () => effortTarget()?.model.id ?? highlightedEntry()?.modelId,
+    () => effortTarget()?.model ?? highlightedModel(),
   );
 
   const effortKey = (accId: string, modelId: string) => `${accId}:${modelId}`;
@@ -511,6 +521,7 @@ export function EffortDialog(input: ModelsDialogProps) {
   const loading = useEffortMetadata(
     () => status().activeAccount?.id,
     () => status().activeModel?.id,
+    () => status().activeModel ?? undefined,
   );
   const router = useOverlay();
   const task = useDialogTask();
