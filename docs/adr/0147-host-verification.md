@@ -619,6 +619,11 @@ có thể gọi `verify_qa` ngay từ yêu cầu model đầu tiên khi công c�
 Lời gọi QA chủ động cũng dùng phạm vi dự phòng này nếu lượt chưa ghi tệp.
 Hỏi đáp thông thường không tra cứu các đường dẫn Git dự phòng.
 
+Trên Windows, Git diff dùng đường dẫn thực của hệ điều hành cho cả gốc workspace và
+đích đọc, kể cả khi thư mục tạm đi qua bí danh DOS 8.3. Diff dùng dấu `/` cho đường
+dẫn tương đối khi kiểm tra thư mục được bảo vệ, gọi chính sách đọc trên đích và đọc
+tệp từ baseline của phiên.
+
 QA viết phần tóm tắt, kịch bản và triệu chứng theo ngôn ngữ của yêu cầu, giữ
 nguyên khoá JSON, giá trị enum, đường dẫn và mã bằng chứng. Agent chính giải thích
 kết quả, lỗi và giới hạn cho người dùng bằng cùng ngôn ngữ. Nếu stop hook phát

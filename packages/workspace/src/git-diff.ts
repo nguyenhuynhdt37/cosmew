@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {SecureFiles} from './secure-files';
 import {workspaceDiffPaths} from './diff-baseline';
 import {WorkspaceRoot} from './paths';
-import {relative, resolve, isAbsolute} from 'node:path';
+import {relative, resolve, isAbsolute, sep} from 'node:path';
 import type {
   WorkspaceDiffFile,
   WorkspaceDiffReport,
@@ -366,16 +366,26 @@ export interface GitDiffOptions {
   /** Only filenames, never content, may be projected for policy-ask paths. */
   metadataOnly?: (path: string) => boolean;
 }
+function relativeDiffPath(root: string, absolute: string): string {
+  return relative(root, absolute).replaceAll(sep, '/');
+}
+function isReadableRelativePath(path: string): boolean {
+  return (
+    !!path &&
+    !isAbsolute(path) &&
+    path !== '..' &&
+    !path.startsWith('../') &&
+    !path.split('/').some(part => ['.git', '.cosmew', '.futryn', '.hannes'].includes(part))
+  );
+}
 function canRead(root: string, path: string, options: GitDiffOptions): boolean {
   const absolute = resolve(root, path);
-  const rel = relative(root, absolute);
-  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('../')) return false;
-  if (rel.split('/').some(part => ['.git', '.cosmew', '.futryn', '.hannes'].includes(part))) return false;
+  const rel = relativeDiffPath(root, absolute);
+  if (!isReadableRelativePath(rel)) return false;
   if (options.canRead && !options.canRead(path)) return false;
   try {
-    const real = realpathSync(absolute),
-      target = relative(root, real);
-    if (isAbsolute(target) || target === '..' || target.startsWith('../')) return false;
+    const target = relativeDiffPath(root, realpathSync.native(absolute));
+    if (!isReadableRelativePath(target)) return false;
     if (options.canRead && !options.canRead(target)) return false;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
@@ -416,7 +426,7 @@ function sessionDiff(root: string, options: GitDiffOptions, report: WorkspaceDif
   }
   let bytes = 0;
   for (const original of originals.values()) {
-    const entry = {...original, path: relative(root, resolve(root, original.path))};
+    const entry = {...original, path: relativeDiffPath(root, resolve(root, original.path))};
     if (!canRead(root, original.path, options) || !canRead(root, entry.path, options)) continue;
     if (report.files.length >= MAX_FILES || bytes >= MAX_REPORT_BYTES) {
       report.truncated = true;
@@ -449,7 +459,7 @@ function sessionDiff(root: string, options: GitDiffOptions, report: WorkspaceDif
 
 function canonicalRoot(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return resolve(path);
   }

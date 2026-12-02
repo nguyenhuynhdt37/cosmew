@@ -1,13 +1,13 @@
 import {expect, spyOn, test} from 'bun:test';
 import {verificationOraclePathSchema} from '@cosmew/contracts';
 import {once} from 'node:events';
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
 import {NativeCommandRuntime, ToolDispatcher, UnsupportedRuntime} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {computeWorkspaceGitDiff, WorkspaceRoot} from '@cosmew/workspace';
 import {
   canInspectLocalListeners,
   inspectProc,
@@ -54,6 +54,35 @@ test.each(['bun.exe test', String.raw`C:\Users\dev\.bun\bin\bun.exe test`])(
     expect(testSummary(' 2 pass\r\n 0 fail\r\n', command)).toEqual({runner: 'bun', passed: 2, failed: 0, skipped: 0});
   },
 );
+
+test('session diffs pass slash-separated paths to policy and filter protected resolved targets', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cosmew-r01-diff-'));
+  try {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'app.ts'), 'after\n');
+    mkdirSync(join(root, '.cosmew'));
+    writeFileSync(join(root, '.cosmew', 'state.json'), '{}');
+    symlinkSync(join(root, '.cosmew'), join(root, 'alias'), 'junction');
+    const checked: string[] = [];
+    const report = computeWorkspaceGitDiff(root, {
+      base: 'session',
+      sessionFiles: [
+        {path: 'src/app.ts', before: 'before\n'},
+        {path: 'alias/state.json', before: null},
+      ],
+      canRead: path => {
+        checked.push(path);
+        return path === 'src/app.ts' || path === 'alias/state.json';
+      },
+    });
+    expect(checked.some(path => path.includes('\\'))).toBe(false);
+    expect(checked).not.toContain('.cosmew/state.json');
+    expect(report.files.map(file => file.path)).toEqual(['src/app.ts']);
+    expect(report.files[0]?.lines.map(line => line.content)).toEqual(['before', 'after']);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 const v4 = {host: '127.0.0.1', port: 8080} as const;
 const v6 = {host: '::1', port: 8080} as const;
