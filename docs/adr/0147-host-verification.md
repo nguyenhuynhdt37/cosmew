@@ -500,6 +500,14 @@ vụ nền đang chạy thuộc workspace. QA có thể điều hướng đến 
 được khai báo trong tiêu chí hay cấu hình người dùng. Việc gọi tool tiếp tục qua
 ToolDispatcher theo quyền và sandbox của phiên.
 
+Adaptive và Strict tự bật QA tương tác khi có công cụ MCP browser, desktop hoặc
+mobile, cấu hình `qaBrowser`, máy chủ loopback đang chạy thuộc phiên, hoặc tiêu chí
+runtime browser, desktop hay mobile. QA dùng viewport desktop và mobile mặc định,
+giữ probe runtime trong subagent và có thể mở vòng sửa khi xác nhận lỗi chặn.
+QA tự động bỏ qua lượt không ghi tệp và không có tiêu chí runtime. Light mặc định
+giữ QA tắt. Tùy chọn `qaSubagent` và `exploratory` tường minh thay thế mặc định tự
+động. `/verify qa off` tắt QA cho phiên hiện tại.
+
 `/verify browser` hiển thị cấu hình phiên và trạng thái adapter trong một khối
 đầu ra nhiều dòng. Các lệnh
 `server`, `engine`, `executable`, `headless`, `profile`, `cdp`, `url`,

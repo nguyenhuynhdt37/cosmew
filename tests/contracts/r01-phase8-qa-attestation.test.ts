@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {
@@ -9,12 +9,17 @@ import type {
   VerificationQaBrowser,
   VerificationReviewRequest,
   VerificationReviewerPort,
+  VerificationSettings,
 } from '@cosmew/contracts';
+import {SessionGrants} from '@cosmew/security';
+import {ToolDispatcher} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {
   createExploratoryVerifier,
   isAllowedQaBrowserNavigateUrl,
 } from '../../apps/cli/src/bootstrap/verification-explorer';
 import {makeHarness} from '../fixtures/context-integrity';
+import {sandboxConfig} from '../sandbox-config';
 
 const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-r01-qa-evidence-')));
 const probe = {
@@ -25,6 +30,278 @@ const probe = {
   excerpt: 'The requested UI is visible.',
 } satisfies VerificationProbe;
 const usage = {inputTokens: 10, outputTokens: 5, costUSD: 0};
+const navigate = 'mcp__playwright__browser_navigate';
+const snapshot = 'mcp__playwright__browser_snapshot';
+const browserTools = () =>
+  [navigate, snapshot].map(name => ({name, description: name, inputSchema: {type: 'object'}, identity: 'playwright'}));
+const writeDashboard = (content: string) => ({id: content, name: 'write', input: {path: 'dashboard.ts', content}});
+
+test.each(['adaptive', 'strict'] as const)(
+  '%s automatically isolates browser QA, corrects blocking findings, and attests prose from fresh observations',
+  async mode => {
+    const root = scratch();
+    const url = 'http://localhost:3000/dashboard';
+    const adapterCalls: string[] = [];
+    const reviews: VerificationReviewRequest[] = [];
+    const packets: string[] = [];
+    const qaTools: string[][] = [];
+    let observedUrl: string | undefined;
+    const mcp = {
+      tools: browserTools,
+      async call(name: string, input: Record<string, unknown>) {
+        adapterCalls.push(name);
+        if (name === navigate && typeof input.url === 'string') observedUrl = input.url;
+        const content = readFileSync(join(h.workspace, 'dashboard.ts'), 'utf8');
+        const heading = content.includes('Welcome') ? 'Welcome' : 'Unavailable';
+        return `- Page URL: ${observedUrl}\n### Snapshot\n- heading: ${heading}`;
+      },
+    };
+    const explorer = createExploratoryVerifier({
+      async *stream(request) {
+        const observation = request.messages.find(message => message.toolName === snapshot)?.content;
+        if (!observation) {
+          packets.push(request.messages[0]?.content ?? '');
+          qaTools.push(request.tools?.map(tool => tool.name) ?? []);
+          yield {type: 'toolCallComplete', call: {id: 'navigate', name: navigate, input: {url}}};
+          yield {type: 'toolCallComplete', call: {id: 'snapshot', name: snapshot, input: {}}};
+        } else {
+          const evidenceId = /evidenceId: ([0-9a-f]{64})/.exec(observation)?.[1];
+          const failed = observation.includes('Unavailable');
+          yield {
+            type: 'textDelta',
+            text: JSON.stringify({
+              status: failed ? 'fail' : 'pass',
+              summary: 'QA observed the dashboard.',
+              evidenceIds: [evidenceId],
+              findings: failed
+                ? [
+                    {
+                      scenario: 'Open the dashboard',
+                      symptom: 'The dashboard is unavailable.',
+                      severity: 'blocking',
+                      evidenceId,
+                    },
+                  ]
+                : [],
+            }),
+          };
+        }
+        yield {type: 'completed', finishReason: observation ? 'stop' : 'tool_calls', usage};
+      },
+      tools: {
+        descriptors: () => dispatcher.verificationMcpDescriptors(),
+        async invoke(call, signal) {
+          const result = await dispatcher.invoke(call, signal, undefined, undefined, {propose: async () => false});
+          return {status: result.status, content: result.content, probe: result.verification?.probe};
+        },
+      },
+    });
+    const h = makeHarness(root, {
+      tools: ['write', navigate, snapshot],
+      verification: {mode, maxCorrectionRounds: 1},
+      mcp,
+      correctionReplies: [writeDashboard('export const heading = "Welcome";'), {text: 'Fixed the dashboard.'}],
+      reviewer: {
+        async review(request, signal) {
+          reviews.push(request);
+          return await explorer.review(request, signal);
+        },
+      },
+    });
+    const dispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(h.workspace),
+      grants: new SessionGrants(),
+      sandbox: () => sandboxConfig({enabled: false}),
+      sessionId: () => h.id,
+      approve: async () => 'once',
+      redact: text => text,
+      mcp,
+    });
+    try {
+      const result = await h.send('Make the dashboard feel welcoming.', [
+        writeDashboard('export const heading = "Unavailable";'),
+        {text: 'Updated the dashboard.'},
+      ]);
+      expect(reviews.map(({qaMode, changedPaths}) => ({qaMode, changedPaths}))).toEqual(
+        Array(2).fill({qaMode: 'interactive', changedPaths: ['dashboard.ts']}),
+      );
+      expect(reviews[0]?.budget).toMatchObject({maxSteps: 8, maxToolCalls: 16});
+      expect(qaTools).toEqual([
+        [navigate, snapshot],
+        [navigate, snapshot],
+      ]);
+      expect(adapterCalls).toEqual([navigate, snapshot, navigate, snapshot]);
+      expect(packets).toHaveLength(2);
+      for (const packet of packets) expect(packet).toContain('"viewports":"1280x800, 390x844"');
+      for (const request of result.requests) {
+        const names = (request.tools as {function: {name: string}}[] | undefined)?.map(tool => tool.function.name);
+        expect(names).not.toContain(navigate);
+        expect(names).not.toContain(snapshot);
+      }
+      const correction = result.events.find(event => event.type === 'verification.updated' && event.continuing);
+      expect(correction).toMatchObject({
+        verdict: {
+          status: 'fail',
+          exploratory: {mode: 'interactive', blocking: true, findings: [{severity: 'blocking'}]},
+        },
+      });
+      const verdict = h.verification()!;
+      expect(verdict).toMatchObject({
+        status: 'pass',
+        budget: {corrections: 1},
+        exploratory: {mode: 'interactive', blocking: true, status: 'pass'},
+        criteria: [{status: 'pass', reason: expect.stringContaining('with fresh host probe evidence')}],
+      });
+      expect(verdict.evidence).toContainEqual(
+        expect.objectContaining({
+          id: verdict.criteria[0]?.evidenceIds[0],
+          generation: verdict.generation,
+          stale: false,
+          probe: expect.objectContaining({kind: 'browser', observation: expect.objectContaining({action: 'snapshot'})}),
+        }),
+      );
+    } finally {
+      h.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
+
+test.each([
+  ['browser', 'Web page `http://localhost:3000/dashboard` shows `Welcome`.'],
+  ['desktop', 'Desktop window `Settings` shows `Dark mode`.'],
+  ['mobile', 'Mobile app `Shop` shows `Checkout`.'],
+] as const)('a %s criterion activates QA even without an adapter or a workspace write', async (kind, prompt) => {
+  const root = scratch();
+  const reviews: VerificationReviewRequest[] = [];
+  const h = makeHarness(root, {
+    tools: ['write'],
+    verification: {mode: 'adaptive', maxCorrectionRounds: 0},
+    reviewer: {
+      async review(request) {
+        reviews.push(request);
+        return {usage};
+      },
+    },
+  });
+  try {
+    await h.send(prompt, [{text: 'The runtime needs checking.'}]);
+    expect(h.verification()?.criteria[0]?.runtime?.kind).toBe(kind);
+    expect(reviews).toEqual([
+      expect.objectContaining({
+        qaMode: 'interactive',
+        changedPaths: [],
+        budget: expect.objectContaining({maxSteps: 8, maxToolCalls: 16}),
+      }),
+    ]);
+  } finally {
+    h.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test.each(['browser configuration', 'late loopback server'] as const)(
+  '%s alone activates interactive QA',
+  async capability => {
+    const root = scratch();
+    const url = 'http://localhost:3000/';
+    const qaBrowser = capability === 'browser configuration' ? {baseUrl: url} : undefined;
+    const reviews: VerificationReviewRequest[] = [];
+    const h = makeHarness(root, {
+      tools: ['write', 'exec_command'],
+      verification: {mode: 'strict', maxCorrectionRounds: 0, qaBrowser},
+      commandRuntime: workspace => ({
+        id: 'qa-loopback-fixture',
+        label: 'QA loopback fixture',
+        availability: () => ({ok: true}),
+        async run() {
+          throw new Error('URL discovery must not start processes');
+        },
+        backgroundTasks: () =>
+          !qaBrowser && existsSync(join(workspace, 'dashboard.ts'))
+            ? [
+                {
+                  id: 'server',
+                  kind: 'shell',
+                  description: 'serve',
+                  status: 'running',
+                  startedAt: new Date(0).toISOString(),
+                  outputTail: `Listening on ${url}`,
+                },
+              ]
+            : [],
+        verificationTask: () => ({cwd: workspace, processId: 1, startedAt: 1}),
+      }),
+      reviewer: {
+        async review(request) {
+          reviews.push(request);
+          return {usage};
+        },
+      },
+    });
+    try {
+      await h.send('Make the dashboard feel welcoming.', [
+        writeDashboard('export const heading = "Welcome";'),
+        {text: 'Updated the dashboard.'},
+      ]);
+      expect(reviews).toEqual([
+        expect.objectContaining({
+          qaMode: 'interactive',
+          budget: expect.objectContaining({maxSteps: 8, maxToolCalls: 16}),
+          ...(qaBrowser ? {qaBrowser} : {liveServerUrls: [url]}),
+        }),
+      ]);
+    } finally {
+      h.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
+
+test.each([
+  {label: 'read-only Q&A', settings: {mode: 'adaptive'}, readOnly: true},
+  {label: 'explicit QA off', settings: {mode: 'adaptive', qaSubagent: 'off', exploratory: true}},
+  {label: 'explicit exploratory false', settings: {mode: 'adaptive', exploratory: false}},
+  {label: 'Light mode', settings: {mode: 'light'}},
+  {label: 'no interactive capabilities', settings: {mode: 'adaptive'}, noBrowser: true},
+] satisfies {label: string; settings: VerificationSettings; readOnly?: boolean; noBrowser?: boolean}[])(
+  '$label makes no automatic QA request',
+  async ({settings, readOnly, noBrowser}) => {
+    const root = scratch();
+    let reviews = 0;
+    const h = makeHarness(root, {
+      tools: ['write', navigate, snapshot],
+      verification: {...settings, maxCorrectionRounds: 0},
+      mcp: noBrowser
+        ? undefined
+        : {
+            tools: browserTools,
+            async call() {
+              throw new Error('Unexpected browser probe');
+            },
+          },
+      reviewer: {
+        async review() {
+          reviews++;
+          return {usage};
+        },
+      },
+    });
+    try {
+      const done = {text: 'The dashboard welcomes users.'};
+      const result = await h.send(
+        readOnly ? 'What is the dashboard for?' : 'Make the dashboard feel welcoming.',
+        readOnly ? [done] : [writeDashboard('export const heading = "Welcome";'), done],
+      );
+      expect(reviews).toBe(0);
+      expect(result.requests).toHaveLength(readOnly ? 1 : 2);
+      expect(h.verification()?.exploratory).toBeUndefined();
+    } finally {
+      h.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
 
 test('whole-message continuation nudges do not create requirements', async () => {
   const root = scratch();

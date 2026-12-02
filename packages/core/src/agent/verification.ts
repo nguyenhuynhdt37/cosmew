@@ -410,6 +410,7 @@ export class VerificationTurn {
   private correctionPending = false;
   private limits: TurnBudget = {};
   private turnLimits: TurnBudget = {};
+  private window = 1;
   private total = {...EMPTY_USAGE};
   private correctionDeadline?: AbortSignal;
   private openedSeq = Infinity;
@@ -531,8 +532,8 @@ export class VerificationTurn {
   configure(turn: TurnBudget, window: number, openedSeq?: number): void {
     this.openedSeq = openedSeq ?? Infinity;
     this.turnLimits = turn;
-    this.limits = reserve(turn, this.configured, window, this.settings.qaSubagent);
-    if (!Number.isFinite(this.limits.maxCostUSD)) delete this.limits.maxCostUSD;
+    this.window = window;
+    this.limits = this.reservedBudget();
   }
 
   async sync(ledger: Ledger | undefined, signal?: AbortSignal): Promise<void> {
@@ -657,16 +658,33 @@ export class VerificationTurn {
       return this.surface;
   }
 
+  private hasAutoInteractiveQaCapability(): boolean {
+    return (
+      (this.mode === 'adaptive' || this.mode === 'strict') &&
+      this.settings.qaSubagent === undefined &&
+      this.settings.exploratory === undefined &&
+      ((this.port?.verificationBrowserTools?.().length ?? 0) > 0 ||
+        (this.port?.verificationDesktopTools?.().length ?? 0) > 0 ||
+        (this.port?.verificationMobileTools?.().length ?? 0) > 0 ||
+        !!this.settings.qaBrowser ||
+        (this.port?.verificationLiveServerUrls?.().length ?? 0) > 0 ||
+        [...this.binding.values()].some(c => c.runtime && ['browser', 'desktop', 'mobile'].includes(c.runtime.kind)))
+    );
+  }
+
   private effectiveQaMode(): VerificationQaMode {
-    return this.settings.qaSubagent ?? (this.settings.exploratory === true ? 'readonly' : 'off');
+    if (this.settings.qaSubagent !== undefined) return this.settings.qaSubagent;
+    if (this.settings.exploratory === true) return 'readonly';
+    if (this.settings.exploratory === false) return 'off';
+    return this.hasAutoInteractiveQaCapability() ? 'interactive' : 'off';
   }
 
   private effectiveQaBlocking(): boolean {
-    return this.settings.qaBlocking ?? (this.settings.qaSubagent !== undefined && this.settings.qaSubagent !== 'off');
+    return this.settings.qaBlocking ?? this.hasQaProgress();
   }
 
   private effectiveIsolateProbes(): boolean {
-    return this.settings.isolateProbesToQa ?? this.settings.qaSubagent === 'interactive';
+    return this.settings.isolateProbesToQa ?? this.effectiveQaMode() === 'interactive';
   }
 
   private qaOwnsRuntime(criterion: VerificationCriterion): boolean {
@@ -674,11 +692,16 @@ export class VerificationTurn {
   }
 
   hasQaProgress(): boolean {
-    return this.settings.qaSubagent !== undefined && this.settings.qaSubagent !== 'off';
+    return this.settings.qaSubagent !== undefined
+      ? this.settings.qaSubagent !== 'off'
+      : this.hasAutoInteractiveQaCapability();
   }
 
   hideVerificationMcpFromMain(): boolean {
-    return this.effectiveQaMode() !== 'off' && this.effectiveIsolateProbes();
+    const mode = this.effectiveQaMode();
+    // A host without a reviewer still needs its main agent to run automatically discovered probes.
+    if (mode === 'interactive' && this.settings.qaSubagent === undefined && !this.reviewer) return false;
+    return mode !== 'off' && this.effectiveIsolateProbes();
   }
 
   toolOffers(allowProbes: boolean, hasRecordedLaunch: boolean): ToolDescriptor[] {
@@ -752,6 +775,7 @@ export class VerificationTurn {
           ? BROWSER_PROBE_HINT + '.'
           : '',
       ...uiNotices,
+      this.reviewer &&
       this.effectiveQaMode() === 'interactive' &&
       (product?.surfaces.some(surface => surface === 'web' || surface === 'api') || this.settings.qaBrowser?.baseUrl)
         ? 'Keep a loopback dev/preview server running as a background task before finishing so the QA subagent can run live visual/browser probes.'
@@ -1347,7 +1371,16 @@ export class VerificationTurn {
     return Math.max(1, (this.limits.maxTokens ?? LIMITS.maxTokens) - this.used().tokens - inputTokens);
   }
 
+  private reservedBudget(): TurnBudget {
+    const qaMode = this.settings.qaSubagent ?? (this.hasAutoInteractiveQaCapability() ? 'interactive' : undefined);
+    const limits = reserve(this.turnLimits, this.configured, this.window, qaMode);
+    if (!Number.isFinite(limits.maxCostUSD)) delete limits.maxCostUSD;
+    return limits;
+  }
+
   private reserveRemainingTurn(): void {
+    // Requirements and live server URLs can become available after initial configuration.
+    this.limits = this.reservedBudget();
     const usage: Record<keyof TurnBudget, number> = {
       maxSteps: this.total.steps,
       maxToolCalls: this.total.toolCalls,
@@ -1376,10 +1409,16 @@ export class VerificationTurn {
     if (!this.reviewer) return;
     const effectiveMode = this.effectiveQaMode();
     const exploratory = effectiveMode !== 'off';
-    const qaMode = exploratory && this.settings.qaSubagent !== undefined ? effectiveMode : undefined;
+    const qaMode = exploratory && this.hasQaProgress() ? effectiveMode : undefined;
     if (exploratory) {
       if (this.lastQaGeneration === verdict.generation || (!qaMode && this.lastQaGeneration !== undefined)) return;
-    } else if (this.passiveReviewAttempted || this.mode !== 'adaptive' || verdict.risk !== 'high') return;
+    } else if (
+      !this.settings.independentReview ||
+      this.passiveReviewAttempted ||
+      this.mode !== 'adaptive' ||
+      verdict.risk !== 'high'
+    )
+      return;
     const criteria = verdict.criteria.filter(
       c =>
         c.binding &&
@@ -1391,6 +1430,7 @@ export class VerificationTurn {
     const changedPaths = qaMode ? this.changedPaths() : undefined;
     if (!criteria.length && !changedPaths?.length) return;
     if (qaMode) {
+      if (this.settings.qaSubagent === undefined && !changedPaths?.length && !criteria.some(c => c.runtime)) return;
       // An isolated runtime criterion can only be completed by QA. For compound
       // criteria, still require the coder's command and write checks first.
       const compound = criteria.some(

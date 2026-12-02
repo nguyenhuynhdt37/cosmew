@@ -326,6 +326,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
       'verification:cycleQa': () =>
         void task.run(async () => {
           const qaModes = verificationQaModeSchema.options;
+          // Cycle the session override independently of any auto-activated QA on the turn.
           const current = snapshot().options?.qaSubagent ?? 'off';
           await callClient(state.client, 'setVerificationOptions', {
             qaSubagent: qaModes[(qaModes.indexOf(current) + 1) % qaModes.length]!,

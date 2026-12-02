@@ -191,6 +191,7 @@ describe('QA footer chip', () => {
 describe('/verify QA subcommands', () => {
   test('/verify qa off|readonly|interactive sets the QA Subagent mode', async () => {
     const fixture = dialogFixture();
+    fixture.client.setVerificationMode('adaptive');
     const {host, notices} = commandHost(fixture.client);
     await routeCommand(host, '/verify qa interactive');
     expect(fixture.client.verification().options?.qaSubagent).toBe('interactive');
@@ -331,6 +332,18 @@ describe('/verify QA subcommands', () => {
 });
 
 describe('/verify browser', () => {
+  test('shows the auto engine, default viewports, and connected adapters in one notice', async () => {
+    const {client} = dialogFixture({
+      listVerificationBrowserServers: () => [{name: 'Playwright', kind: 'playwright', connected: true, toolCount: 12}],
+    });
+    const {host, notices} = commandHost(client);
+    await routeCommand(host, '/verify browser');
+    expect(notices).toHaveLength(1);
+    for (const text of ['auto engine', 'desktop 1280x800', 'mobile 390x844', 'Playwright (playwright) · connected'])
+      expect(notices[0]).toContain(text);
+    expect(client.verification().options?.qaBrowser).toBeUndefined();
+  });
+
   test('lists settings and connected or configured adapters and applies over JSON IPC', async () => {
     const expected = {server: 'Playwright', engine: 'chrome', baseUrl: 'http://127.0.0.1:3000'} as const;
     const applications: Array<[VerificationQaBrowser, string | undefined]> = [];
@@ -599,6 +612,21 @@ describe('/verify report with QA', () => {
 });
 
 describe('VerificationDialog QA', () => {
+  test.each(['adaptive', 'strict'] as const)('q stores explicit QA overrides in %s mode', async mode => {
+    const {client} = dialogFixture();
+    client.setVerificationMode(mode);
+    const view = await renderSolid(() => <VerificationDialog />, {client, width: 80, rows: 24});
+    try {
+      expect(client.verification().options?.qaSubagent).toBeUndefined();
+      for (const qaSubagent of ['readonly', 'interactive', 'off'] as const) {
+        await view.press('q');
+        expect(client.verification()).toMatchObject({mode, options: {qaSubagent}});
+      }
+    } finally {
+      await view.unmount();
+    }
+  });
+
   test('q and b cycle session options, and d saves the highlighted mode with active QA/browser settings', async () => {
     let saved: VerificationSettings = {mode: 'off'};
     const {client} = dialogFixture({

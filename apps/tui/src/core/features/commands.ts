@@ -854,7 +854,9 @@ async function verifyBrowserCommand(host: CommandHost, args: string): Promise<vo
   if (!action) {
     const servers = await callClient(client, 'listVerificationBrowserServers');
     const lines: string[] = [
-      current ? `QA browser · ${verificationBrowserSummary(current)}` : 'QA browser uses default settings.',
+      current
+        ? `QA browser · ${verificationBrowserSummary(current)}`
+        : `QA browser defaults · auto engine · desktop ${desktop.width}x${desktop.height} · mobile ${mobile.width}x${mobile.height}`,
     ];
     if (!servers.length) lines.push('No browser MCP servers configured. See /mcp.');
     for (const {name, kind, connected, toolCount} of servers)

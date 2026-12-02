@@ -307,9 +307,11 @@ export class TurnRun {
         host.options.redactVerification ?? (text => text),
         (paths, commands) => this.lessons?.verificationSignals(paths, commands) ?? [],
         verification.independentReview === true ||
-          (verification.qaSubagent === undefined
-            ? verification.exploratory === true
-            : verification.qaSubagent !== 'off')
+          (verification.qaSubagent !== undefined && verification.qaSubagent !== 'off') ||
+          verification.exploratory === true ||
+          ((verification.mode === 'adaptive' || verification.mode === 'strict') &&
+            verification.qaSubagent === undefined &&
+            verification.exploratory !== false)
           ? host.options.verificationReviewer
           : undefined,
         observation => {
@@ -341,9 +343,8 @@ export class TurnRun {
             verification: this.verification.dispatch,
             isAuthorizationBlock: result => this.verification!.isAuthorizationBlock(result),
             verificationSignal: () => this.verification?.signal,
-            ...(this.verification.hideVerificationMcpFromMain()
-              ? {hideTool: (name: string) => !!(browserProbeTool(name) || uiProbeTool(name))}
-              : {}),
+            hideTool: name =>
+              !!(browserProbeTool(name) || uiProbeTool(name)) && this.verification!.hideVerificationMcpFromMain(),
             verificationExhausted: () => {
               this.updateVerificationUsage();
               return this.verification!.correcting && this.verification!.exhausted(0, true);
@@ -839,16 +840,16 @@ export class TurnRun {
       this.lessons.update(recovery, ledger);
       this.notices.push(...this.lessons.drainNotices());
     }
+    const verification = this.verification;
+    if (verification && (round > 0 || this.deliveredSteering.size)) await verification.sync(ledger, this.signal);
     let offered =
       this.stop || reportAuthorizationBlock
         ? []
         : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
-    const verification = this.verification;
     if (verification?.hideVerificationMcpFromMain())
       offered = offered.filter(tool => !browserProbeTool(tool.name) && !uiProbeTool(tool.name));
     const guidanceNames = offered.map(d => d.name);
     if (verification) {
-      if (round > 0 || this.deliveredSteering.size) await verification.sync(ledger, this.signal);
       const verificationOffers = this.tools.setVerificationOffers(
         offered.length
           ? verification.toolOffers(!host.options.analysisOnly?.(), !!ledger?.verificationLaunches.size)

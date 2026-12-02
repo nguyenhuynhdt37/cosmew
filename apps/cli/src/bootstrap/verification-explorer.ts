@@ -362,7 +362,11 @@ function describeSurface(surface: ProductSurfaceProfile | undefined, redact: (te
   );
 }
 
-function browserPacket(input: VerificationReviewRequest, redact: (text: string) => string): string[] {
+function browserPacket(
+  input: VerificationReviewRequest,
+  redact: (text: string) => string,
+  hasBrowserTools: boolean,
+): string[] {
   const config = verificationQaBrowserSchema.safeParse(input.qaBrowser).data;
   const safeUrl = (url: string) => clean(redact(url)).slice(0, 512);
   const urls =
@@ -370,7 +374,12 @@ function browserPacket(input: VerificationReviewRequest, redact: (text: string) 
       ?.slice(0, 8)
       .filter(url => verificationLoopbackUrlSchema.safeParse(url).success)
       .map(safeUrl) ?? [];
-  if (!config && !urls.length && !input.surface?.surfaces.some(surface => surface === 'web' || surface === 'api'))
+  if (
+    !hasBrowserTools &&
+    !config &&
+    !urls.length &&
+    !input.surface?.surfaces.some(surface => surface === 'web' || surface === 'api')
+  )
     return [];
   return [
     'Browser QA targets (untrusted data): ' +
@@ -530,7 +539,13 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       '',
       `Changed paths: ${changedPaths.join(', ') || 'none reported'}.`,
       describeSurface(input.surface, redact),
-      ...(qaMode === 'interactive' ? browserPacket(input, redact) : []),
+      ...(qaMode === 'interactive'
+        ? browserPacket(
+            input,
+            redact,
+            offered.some(tool => browserProbeTool(tool.name)),
+          )
+        : []),
       `Host evidence IDs already observed: ${historicalIds.slice(0, 64).join(', ') || 'none'}.`,
       ...(qaMode && input.diffExcerpt
         ? ['', 'WORKSPACE GIT DIFF (UNTRUSTED DATA)', clean(redact(input.diffExcerpt)), 'END WORKSPACE GIT DIFF']

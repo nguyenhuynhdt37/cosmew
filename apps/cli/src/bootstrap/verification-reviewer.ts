@@ -18,7 +18,9 @@ export function createVerificationReviewer(
   stream: (request: ModelRequest, signal: AbortSignal, selection: Selection) => ReturnType<ModelPort['stream']>,
 ): VerificationReviewerPort {
   return {
-    async review({selection, observationPacket, budget, maxOutputTokens}, signal) {
+    async review({selection, observationPacket, budget, maxOutputTokens, qaMode}, signal) {
+      // This reviewer cannot run QA probes. Leave QA requests to the exploratory verifier.
+      if (qaMode) return {usage: {inputTokens: 0, outputTokens: 0, costUSD: 0}, started: false};
       const request: ModelRequest = {
         requestId: crypto.randomUUID(),
         modelId: selection.modelId,
