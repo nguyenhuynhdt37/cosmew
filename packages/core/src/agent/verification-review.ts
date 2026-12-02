@@ -12,6 +12,7 @@ export function reviewPacket(
   evidence: VerificationEvidence[],
   redact: (text: string) => string,
   room: number,
+  allowEmpty = false,
 ) {
   const sources: unknown[] = [];
   const observations: unknown[] = [];
@@ -32,7 +33,7 @@ export function reviewPacket(
       break;
     }
   }
-  if (!sources.length) return;
+  if (!sources.length && (!allowEmpty || !fits())) return;
   const observed = new Set(criteria.slice(0, sources.length).flatMap(c => c.evidenceIds));
   for (const id of [...observed].reverse()) {
     if (ids.size >= 12) break;

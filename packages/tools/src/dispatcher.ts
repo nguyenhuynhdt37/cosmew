@@ -97,6 +97,21 @@ export class ToolDispatcher implements ToolPort {
       .map(handler => handler.descriptor);
   }
 
+  verificationMcpDescriptors() {
+    const config = sandboxConfig(this.options);
+    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
+    return [
+      ...new Set([
+        ...this.verificationBrowserTools(),
+        ...this.verificationDesktopTools(),
+        ...this.verificationMobileTools(),
+      ]),
+    ].flatMap(name => {
+      const handler = this.mcpTools.resolve(name);
+      return handler ? [handler.descriptor] : [];
+    });
+  }
+
   verificationBrowserTools() {
     return this.mcpTools.verificationBrowserTools();
   }

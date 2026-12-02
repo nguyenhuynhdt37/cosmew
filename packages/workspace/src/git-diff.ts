@@ -1,5 +1,5 @@
 import {execFile, spawnSync} from 'node:child_process';
-import {gitArgs, gitEnvironment} from './trusted-git';
+import {gitArgs, gitEnvironment, trustedGitExecutable} from './trusted-git';
 import {lstatSync, realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {SecureFiles} from './secure-files';
@@ -284,12 +284,14 @@ export function computeWorkspaceGitDiff(workspaceRoot: string, options: GitDiffO
   const root = canonicalRoot(workspaceRoot),
     collector = collectDiff(root, options),
     deadline = Date.now() + 10000;
+  const executable = trustedGitExecutable(root);
+  if (!executable) return finish(withoutGit(root, 'git-unavailable', 'Trusted Git is unavailable.', options), options);
   let step = collector.next();
   while (!step.done) {
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       return finish(emptyDiff(root, 'error', 'Git inspection exceeded its aggregate deadline.'), options);
-    const result = spawnSync('/usr/bin/git', gitArgs(step.value), {
+    const result = spawnSync(executable, gitArgs(step.value), {
       cwd: root,
       env: gitEnvironment(),
       encoding: 'utf8',
@@ -314,17 +316,27 @@ export async function refreshWorkspaceGitDiff(
   const root = canonicalRoot(workspaceRoot),
     collector = collectDiff(root, options),
     deadline = Date.now() + 10000;
+  const executable = trustedGitExecutable(root);
+  if (!executable) return finish(withoutGit(root, 'git-unavailable', 'Trusted Git is unavailable.', options), options);
   let step = collector.next();
   while (!step.done) {
+    if (options.signal?.aborted) return finish(emptyDiff(root, 'error', 'Git inspection was cancelled.'), options);
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       return finish(emptyDiff(root, 'error', 'Git inspection exceeded its aggregate deadline.'), options);
     const request = step.value;
     const result = await new Promise<GitResult>(resolveResult => {
       execFile(
-        '/usr/bin/git',
+        executable,
         gitArgs(request),
-        {cwd: root, env: gitEnvironment(), encoding: 'utf8', timeout: Math.min(2500, remaining), maxBuffer: MAX_BYTES},
+        {
+          cwd: root,
+          env: gitEnvironment(),
+          encoding: 'utf8',
+          timeout: Math.min(2500, remaining),
+          maxBuffer: MAX_BYTES,
+          ...(options.signal ? {signal: options.signal} : {}),
+        },
         (error, stdout, stderr) => {
           resolveResult({
             status: error ? (typeof error.code === 'number' ? error.code : null) : 0,
@@ -342,6 +354,8 @@ export async function refreshWorkspaceGitDiff(
 
 export interface GitDiffOptions {
   base?: WorkspaceDiffBase;
+  /** Cancel asynchronous collection and stop scheduling Git processes. */
+  signal?: AbortSignal;
   /** Host policy, including deny/ask/secret rules; called before and after collection. */
   canRead?: (path: string) => boolean;
   redact?: (text: string) => string;

@@ -22,6 +22,7 @@ export type PreparedTool = {
     callId?: string,
     verification?: {
       enabled: boolean;
+      qaReadPaths?: true;
       authorizeKeys?: () => boolean;
       authorizeNetwork?: () => boolean;
       run?: (request: CommandRequest) => Promise<ToolOutput>;

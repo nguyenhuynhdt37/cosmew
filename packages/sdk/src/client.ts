@@ -3872,9 +3872,14 @@ export class FutrynClient {
     const id = this.currentSession?.id;
     const mode = this.sessionVerificationMode(id) ?? settingsMode;
     const record = this.verificationRecord?.sessionId === id ? this.verificationRecord : undefined;
-    const options = {
+    const merged = {
       ...verificationOptionsSchema.strip().parse(settings ?? {}),
       ...this.verificationOptions.get(id),
+    };
+    const {qaModel, ...restOptions} = merged;
+    const options: VerificationOptions = {
+      ...restOptions,
+      ...(qaModel ? {qaModel: {...qaModel}} : {}),
     };
     return {
       mode,
@@ -3909,7 +3914,11 @@ export class FutrynClient {
     const parsed = verificationOptionsSchema.safeParse(patch);
     if (!parsed.success) throw new FutrynError('INVALID_INPUT');
     const id = this.currentSession?.id;
-    this.verificationOptions.set(id, {...this.verificationOptions.get(id), ...parsed.data});
+    const next: VerificationOptions = {...this.verificationOptions.get(id), ...parsed.data};
+    if (parsed.data.qaModel === null || ('qaModel' in patch && patch.qaModel === undefined)) {
+      next.qaModel = null;
+    }
+    this.verificationOptions.set(id, next);
     this.notifyStateChange();
     return this.verification();
   }
@@ -3950,7 +3959,7 @@ export class FutrynClient {
     const prior = this.verificationRecord?.sessionId === sessionId ? this.verificationRecord : undefined;
     const sameTurn = prior?.verdict?.turnId === verdict.turnId;
     const rounds = sameTurn ? [...(prior?.rounds ?? [])] : [];
-    if (verdict.stopReason !== 'in_progress' || sameTurn || verdict.correctionRounds) {
+    if (!verdict.qaActivity && (verdict.stopReason !== 'in_progress' || sameTurn || verdict.correctionRounds)) {
       const round = verdict.correctionRounds ?? 0;
       const previousStatuses = new Map((sameTurn ? prior?.verdict?.criteria : [])?.map(c => [c.id, c.status]));
       const previousRound = rounds.at(-1);

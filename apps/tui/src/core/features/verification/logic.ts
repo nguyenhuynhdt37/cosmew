@@ -5,8 +5,11 @@ import {
   type VerificationCriterion,
   type VerificationFreshness,
   type VerificationOptions,
+  type VerificationQaFinding,
+  type VerificationQaModel,
   type VerificationRoundDelta,
   type VerificationSnapshot,
+  type VerificationVerdict,
 } from '@cosmew/contracts';
 
 const RERUN_CRITERIA_LIMIT = 12;
@@ -44,8 +47,37 @@ export function verificationOptionsLine(options: VerificationOptions | undefined
     options.maxCorrectionRounds !== undefined ? `max rounds ${options.maxCorrectionRounds}` : undefined,
     options.exploratory !== undefined ? `exploratory ${options.exploratory ? 'on' : 'off'}` : undefined,
     options.independentReview !== undefined ? `review ${options.independentReview ? 'on' : 'off'}` : undefined,
+    options.qaSubagent !== undefined ? `qa=${options.qaSubagent}` : undefined,
+    options.qaBlocking !== undefined ? `blocking=${options.qaBlocking ? 'on' : 'off'}` : undefined,
+    options.isolateProbesToQa !== undefined ? `isolate=${options.isolateProbesToQa ? 'on' : 'off'}` : undefined,
+    options.qaModel ? `qaModel=${verificationQaModelLabel(options.qaModel)}` : undefined,
   ].filter(Boolean);
   return parts.length ? `Options: ${parts.join(' · ')}` : undefined;
+}
+
+/** `accountId:modelId`, or the bare model ID when the QA model follows the session account. */
+export function verificationQaModelLabel(model: VerificationQaModel): string {
+  return single(model.accountId ? `${model.accountId}:${model.modelId}` : model.modelId, 120);
+}
+
+/** `QA Subagent: probing step 2/6 · browser_click — Clicking checkout button` while a QA run is live. */
+export function verificationQaActivityLine(verdict: VerificationVerdict | null | undefined): string | undefined {
+  const activity = verdict?.stopReason === 'in_progress' ? verdict.qaActivity : undefined;
+  if (!activity) return undefined;
+  const tool = activity.tool ? single(activity.tool, 40) : '';
+  const detail = activity.detail ? single(activity.detail, 160) : '';
+  return `QA Subagent: ${activity.phase} step ${activity.step}/${activity.maxSteps}${tool ? ` · ${tool}` : ''}${detail ? ` — ${detail}` : ''}`;
+}
+
+/** `src/cart.ts:42 · evidence ev-3` for a QA finding; empty when the finding cites neither. */
+export function verificationQaFindingLocation(finding: VerificationQaFinding): string {
+  const file = finding.file ?? finding.candidateModule;
+  return [
+    file ? `${single(file, 200)}${finding.line !== undefined ? `:${finding.line}` : ''}` : undefined,
+    finding.evidenceId ? `evidence ${single(finding.evidenceId, 160)}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** `Progress: R0 0/2 → R1 1/2 → R2 2/2`, shown once a turn has at least two rounds. */
@@ -147,6 +179,7 @@ export function verificationReport(snapshot: VerificationSnapshot, format: 'md' 
         ...(snapshot.resumedFromMode ? {resumedFromMode: snapshot.resumedFromMode} : {}),
         ...(snapshot.options ? {options: snapshot.options} : {}),
         ...(snapshot.rounds ? {rounds: snapshot.rounds} : {}),
+        ...verificationQaJson(snapshot),
         verdict: snapshot.verdict,
       },
       null,
@@ -212,11 +245,47 @@ export function verificationReport(snapshot: VerificationSnapshot, format: 'md' 
       `- ${verdict.reviewer.status}: ${single(verdict.reviewer.summary)}`,
       ...(verdict.reviewer.note ? [`- Note: ${single(verdict.reviewer.note)}`] : []),
     );
-  if (verdict.exploratory)
+  const activity = verificationQaActivityLine(verdict);
+  if (verdict.exploratory || activity) out.push('', '## Exploratory verification');
+  if (activity) out.push(`- ${activity}`);
+  if (verdict.exploratory) {
+    const {mode, blocking, findings} = verdict.exploratory;
+    const qa = [
+      mode ? `QA ${mode}` : undefined,
+      blocking !== undefined ? (blocking ? 'blocking' : 'advisory') : undefined,
+    ]
+      .filter(Boolean)
+      .join(', ');
     out.push(
-      '',
-      '## Exploratory verification',
-      `- ${verdict.exploratory.status} (${verdict.exploratory.scenariosRun}/${verdict.exploratory.scenariosPlanned} scenarios): ${single(verdict.exploratory.summary)}`,
+      `- ${verdict.exploratory.status} (${verdict.exploratory.scenariosRun}/${verdict.exploratory.scenariosPlanned} scenarios${qa ? `, ${qa}` : ''}): ${single(verdict.exploratory.summary)}`,
     );
+    if (findings?.length)
+      out.push(
+        '',
+        '### QA findings',
+        ...findings.map(finding => {
+          const location = verificationQaFindingLocation(finding);
+          return `- [${finding.severity}] ${single(finding.scenario)}: ${single(finding.symptom)}${location ? ` (${location})` : ''}`;
+        }),
+      );
+  }
   return out.join('\n');
+}
+
+/** QA settings and findings, surfaced on their own so JSON consumers need not dig through the verdict. */
+function verificationQaJson(snapshot: VerificationSnapshot) {
+  const options = snapshot.options;
+  const exploratory = snapshot.verdict?.exploratory;
+  const activity = snapshot.verdict?.stopReason === 'in_progress' ? snapshot.verdict.qaActivity : undefined;
+  const qa = {
+    ...(options?.qaSubagent !== undefined ? {qaSubagent: options.qaSubagent} : {}),
+    ...(options?.qaBlocking !== undefined ? {qaBlocking: options.qaBlocking} : {}),
+    ...(options?.qaModel ? {qaModel: options.qaModel} : {}),
+    ...(options?.isolateProbesToQa !== undefined ? {isolateProbesToQa: options.isolateProbesToQa} : {}),
+    ...(exploratory?.mode ? {mode: exploratory.mode} : {}),
+    ...(exploratory?.blocking !== undefined ? {blocking: exploratory.blocking} : {}),
+    ...(activity ? {activity} : {}),
+    ...(exploratory?.findings?.length ? {findings: exploratory.findings} : {}),
+  };
+  return Object.keys(qa).length ? {qa} : {};
 }

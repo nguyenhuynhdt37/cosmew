@@ -6,6 +6,43 @@ export const verificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptiv
 export type VerificationMode = z.infer<typeof verificationModeSchema>;
 const enabledModeSchema = verificationModeSchema.exclude(['off']);
 const count = z.number().int().nonnegative();
+export const verificationQaModeSchema = z.enum(['off', 'readonly', 'interactive']);
+export type VerificationQaMode = z.infer<typeof verificationQaModeSchema>;
+export const verificationQaModelSchema = z.strictObject({
+  accountId: z.string().min(1).max(128).optional(),
+  modelId: z.string().min(1).max(200),
+});
+export type VerificationQaModel = z.infer<typeof verificationQaModelSchema>;
+export const verificationQaFindingSchema = z.object({
+  scenario: z.string().max(200),
+  symptom: z.string().max(300),
+  evidenceId: z.string().max(160).optional(),
+  file: z.string().max(200).optional(),
+  line: z.number().int().positive().max(1_000_000).optional(),
+  candidateModule: z.string().max(200).optional(),
+  severity: z.enum(['blocking', 'advisory']),
+});
+export type VerificationQaFinding = z.infer<typeof verificationQaFindingSchema>;
+export const verificationQaActivitySchema = z.object({
+  phase: z.enum(['planning', 'probing', 'verdict']),
+  step: count,
+  maxSteps: count,
+  tool: z.string().max(80).optional(),
+  detail: z.string().max(200).optional(),
+});
+export type VerificationQaActivity = z.infer<typeof verificationQaActivitySchema>;
+
+/** Canonical workspace-relative paths for citing QA findings. */
+export function normalizeVerificationQaPath(value: string): string | undefined {
+  const path = value.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (
+    path.length <= 200 &&
+    /^[\p{L}\p{N}_. @+/-]+$/u.test(path) &&
+    path.split('/').every(part => part && !['.', '..', '.git', '.cosmew', '.futryn', '.hannes'].includes(part))
+  )
+    return path;
+}
+
 const budgetSchema = z.strictObject({
   maxSteps: count.optional(),
   maxToolCalls: count.optional(),
@@ -19,6 +56,10 @@ export const verificationSettingsSchema = z.strictObject({
   independentReview: z.boolean().optional(),
   maxCorrectionRounds: z.number().int().min(0).max(3).optional(),
   exploratory: z.boolean().optional(),
+  qaSubagent: verificationQaModeSchema.optional(),
+  qaBlocking: z.boolean().optional(),
+  qaModel: verificationQaModelSchema.optional(),
+  isolateProbesToQa: z.boolean().optional(),
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
@@ -633,8 +674,20 @@ export const verificationExploratorySchema = z.object({
   scenariosRun: count,
   summary: z.string().max(480),
   evidenceIds: z.array(z.string().max(160)).max(16),
+  mode: verificationQaModeSchema.exclude(['off']).optional(),
+  blocking: z.boolean().optional(),
+  findings: z.array(verificationQaFindingSchema).max(8).optional(),
 });
 export type VerificationExploratory = z.infer<typeof verificationExploratorySchema>;
+
+/** A settled host finding that prevents a verification pass. */
+export function isBlockingVerificationQaFailure(exploratory?: VerificationExploratory | null): boolean {
+  return (
+    exploratory?.status === 'fail' &&
+    exploratory.blocking === true &&
+    exploratory.findings?.some(f => f.severity === 'blocking') === true
+  );
+}
 
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
@@ -646,6 +699,7 @@ export const verificationVerdictSchema = z.object({
   correctionRounds: count.optional(),
   maxCorrectionRounds: z.number().int().min(0).max(3).optional(),
   exploratory: verificationExploratorySchema.optional(),
+  qaActivity: verificationQaActivitySchema.optional(),
   reviewer: verificationFindingSchema
     .extend({
       disagreement: z.literal(true).optional(),
@@ -698,11 +752,21 @@ export interface VerificationReviewRequest {
   surface?: ProductSurfaceProfile;
   changedPaths?: string[];
   knownEvidenceIds?: string[];
+  qaMode?: 'readonly' | 'interactive';
+  qaModel?: VerificationQaModel;
+  diffExcerpt?: string;
+  /** Exact commands declared by binding terminal criteria that QA `verify_terminal` may run. */
+  allowedTerminalCommands?: string[];
+  /** Explicit origins declared by binding browser criteria that QA browser navigation may visit. */
+  allowedBrowserOrigins?: string[];
+  onProgress?: (activity: VerificationQaActivity) => void;
+  /** Deliver a dispatcher-authenticated probe receipt for an isolated runtime criterion. */
+  onProbe?: (callId: string, probe: VerificationProbe) => void;
 }
 
 export interface VerificationReviewerPort {
   /** One independent provider request without parent conversation state or retries.
-   * An exploratory host implementation may also collect read-only observations within the reserve.
+   * A QA host may also collect authorized observations within the reserve.
    */
   review(
     request: VerificationReviewRequest,
@@ -714,6 +778,12 @@ export interface VerificationReviewerPort {
     started?: false;
     stepsUsed?: number;
     toolCallsUsed?: number;
+    /** Workspace-relative files independently confirmed by the reviewer host. */
+    verifiedFiles?: string[];
+    /** Workspace-relative files actually read or matched via QA read/grep tools in this run. */
+    verifiedReadFiles?: string[];
+    /** Actual provider selection when a QA model override was used. */
+    selection?: Selection;
   }>;
 }
 
@@ -729,10 +799,16 @@ export const verificationRoundDeltaSchema = z.object({
   changedCriteria: z.array(z.string()).optional(),
 });
 export type VerificationRoundDelta = z.infer<typeof verificationRoundDeltaSchema>;
-export const verificationOptionsSchema = verificationSettingsSchema.pick({
-  maxCorrectionRounds: true,
-  exploratory: true,
-  independentReview: true,
+export const verificationOptionsSchema = z.strictObject({
+  ...verificationSettingsSchema.pick({
+    maxCorrectionRounds: true,
+    exploratory: true,
+    independentReview: true,
+    qaSubagent: true,
+    qaBlocking: true,
+    isolateProbesToQa: true,
+  }).shape,
+  qaModel: verificationQaModelSchema.nullable().optional(),
 });
 export type VerificationOptions = z.infer<typeof verificationOptionsSchema>;
 
@@ -755,6 +831,16 @@ export function projectVerificationCheckStatus(snapshot: VerificationSnapshot): 
 } {
   const {verdict, freshness} = snapshot;
   if (verdict?.stopReason === 'in_progress') {
+    const activity = verdict.qaActivity;
+    if (activity) {
+      const tool = activity.tool && activity.tool.length <= 18 ? ` ${activity.tool}` : '';
+      return {
+        state: 'checking',
+        shortLabel: `… QA ${activity.step}/${activity.maxSteps}${tool}`,
+        detail: activity.detail || 'QA verification is in progress.',
+        needsAction: false,
+      };
+    }
     const round = verdict.correctionRounds;
     const limit = verdict.maxCorrectionRounds;
     return {
@@ -784,6 +870,8 @@ export function projectVerificationCheckStatus(snapshot: VerificationSnapshot): 
     const ratio = `${verdict.passed}/${verdict.required}`;
     return {state: 'verified', shortLabel: `✔ ${ratio}`, detail: `${ratio} criteria passed.`, needsAction: false};
   }
+  if (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory))
+    return {state: 'unmet', shortLabel: '⚠ QA blocked', detail: verdict.exploratory!.summary, needsAction: true};
   const count = Math.max(0, verdict.required - verdict.passed);
   return {
     state: 'unmet',
@@ -822,6 +910,7 @@ export type VerificationEvent =
 
 /** Trusted dispatch metadata; never inferred from a tool's content. */
 export const verificationObservationSchema = z.object({
+  readPaths: z.array(z.string().max(200)).max(64).optional(),
   rootCommand: z.literal(true).optional(),
   probe: verificationProbeSchema.optional(),
   readOnlyPoll: z.literal(true).optional(),
@@ -834,6 +923,8 @@ export const verificationObservationSchema = z.object({
     .optional(),
 });
 export interface VerificationDispatch {
+  /** Ask the dispatcher for structured file citations from this QA read/search. */
+  qaReadPaths?: true;
   workspace?: {
     signal: AbortSignal;
     pinnedOracles(): readonly VerificationOracle[];

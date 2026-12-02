@@ -7,9 +7,14 @@ import {
   FutrynError,
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
+  isBlockingVerificationQaFailure,
   verificationModeSchema,
+  verificationQaModeSchema,
+  verificationQaModelSchema,
   type HeadlessEvent,
   type VerificationMode,
+  type VerificationQaMode,
+  type VerificationQaModel,
   type VerificationVerdict,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
@@ -35,6 +40,8 @@ export interface ExecOptions {
   permissions?: LaunchPermissionFlags;
   json: boolean;
   verify?: VerificationMode;
+  verifyQa?: VerificationQaMode;
+  verifyQaModel?: VerificationQaModel;
   account?: string;
   model?: string;
   /** Optional fallback model ID used once if the primary model fails with RATE_LIMIT/TRANSPORT before any tool executes. */
@@ -62,7 +69,8 @@ const HELP = `cosmew exec <prompt|-> [--cd|-C <dir>] [--json]
   [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
-  [--verify off|light|strict|adaptive] [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
+  [--verify off|light|strict|adaptive] [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
+  [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--system-prompt <text>] [--append-system-prompt <text>]
   [--add-dir <dir>]... [--resume <session-id> | --continue]
 Explicit --cd grants folder consent. Like \`claude -p\`, there is no one to ask without a TTY: anything that would
@@ -89,9 +97,24 @@ function loadJsonSchemaArg(raw: string): string {
   }
 }
 
+/** Model IDs preserve provider spelling, including case, slash, and colon; `accountId:modelId` splits only for configured account IDs. */
+export function parseQaModelId(raw: string, accountIds: readonly string[] = []): VerificationQaModel {
+  if (!raw || /[\s\p{Cc}\p{Cf}]/u.test(raw) || raw.startsWith('-')) throw new FutrynError('INVALID_INPUT');
+  const colon = raw.indexOf(':');
+  const accountId = colon > 0 ? raw.slice(0, colon) : undefined;
+  const candidate =
+    accountId !== undefined && accountIds.includes(accountId)
+      ? {accountId, modelId: raw.slice(colon + 1)}
+      : {modelId: raw};
+  const parsed = verificationQaModelSchema.safeParse(candidate);
+  if (!parsed.success) throw new FutrynError('INVALID_INPUT');
+  return parsed.data;
+}
+
 /** Own lifecycle so invalid exec arguments never open state or enter an interactive command. */
 export async function execCli(args: string[]): Promise<number> {
   let options: ExecOptions;
+  let rawVerifyQaModel: string | undefined;
   try {
     const {values, positionals} = parseArgs({
       args,
@@ -102,6 +125,8 @@ export async function execCli(args: string[]): Promise<number> {
         ...PERMISSION_CLI_OPTIONS,
         json: {type: 'boolean'},
         verify: {type: 'string'},
+        'verify-qa': {type: 'string'},
+        'verify-qa-model': {type: 'string'},
         'output-last-message': {type: 'string', short: 'o'},
         account: {type: 'string'},
         model: {type: 'string'},
@@ -153,12 +178,15 @@ export async function execCli(args: string[]): Promise<number> {
     }
     const jsonSchema = values['json-schema'] !== undefined ? loadJsonSchemaArg(values['json-schema']) : undefined;
     if (jsonSchema !== undefined) compileOutputJsonSchema(jsonSchema);
+    rawVerifyQaModel = values['verify-qa-model'];
     options = {
       prompt: positionals[0]!,
       workspace,
       permissions: permissionFlags,
       json: values.json ?? false,
       verify: values.verify === undefined ? undefined : verificationModeSchema.parse(values.verify),
+      verifyQa: verificationQaModeSchema.optional().parse(values['verify-qa']),
+      verifyQaModel: rawVerifyQaModel === undefined ? undefined : parseQaModelId(rawVerifyQaModel),
       account: values.account,
       model: values.model,
       fallbackModel: values['fallback-model'],
@@ -201,6 +229,12 @@ export async function execCli(args: string[]): Promise<number> {
     app = startup(undefined, {permissions: options.permissions ?? {}});
     for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);
     await app.migrationCleanup;
+    if (rawVerifyQaModel !== undefined) {
+      options.verifyQaModel = parseQaModelId(
+        rawVerifyQaModel,
+        app.accounts.list().map(account => account.id),
+      );
+    }
     return await runExec(app, options, controller.signal, interactive);
   } catch (error) {
     const safe = controller.signal.aborted
@@ -269,10 +303,32 @@ export async function runExec(
     if (options.account) client.useAccount(options.account);
     if (options.model) client.selectModel(options.model);
     if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
+    else if (options.verifyQa && options.verifyQa !== 'off' && client.verification().mode === 'off')
+      client.setVerificationMode('adaptive', 'run');
     if (client.verification().mode !== 'off') contractVersion = CONTRACT_VERSION;
   } catch {
     failed(new FutrynError('AUTH'));
     return 2;
+  }
+  if (options.verifyQa !== undefined || options.verifyQaModel !== undefined) {
+    try {
+      const qaModel =
+        options.verifyQaModel &&
+        options.verifyQaModel.accountId === undefined &&
+        options.verifyQaModel.modelId.includes(':')
+          ? parseQaModelId(
+              options.verifyQaModel.modelId,
+              client.listAccounts().map(account => account.id),
+            )
+          : options.verifyQaModel;
+      await client.setVerificationOptions({
+        ...(options.verifyQa === undefined ? {} : {qaSubagent: options.verifyQa}),
+        ...(qaModel ? {qaModel} : {}),
+      });
+    } catch {
+      failed(new FutrynError('INVALID_INPUT'));
+      return 64;
+    }
   }
   if (options.addDirs?.length) {
     try {
@@ -428,17 +484,26 @@ export async function runExec(
             );
           if (event.type === 'verification.started')
             emit({type: 'verification', phase: 'started', verdict: event.verdict});
-          else if (event.type === 'verification.updated')
+          else if (event.type === 'verification.updated') {
+            if (!options.json && event.verdict.qaActivity) {
+              const check = projectVerificationCheckStatus({
+                mode: event.verdict.mode,
+                settingsMode: event.verdict.mode,
+                verdict: event.verdict,
+              });
+              process.stderr.write(redact(check.shortLabel) + '\n');
+            }
             emit({
               type: 'verification',
               phase: 'updated',
               verdict: event.verdict,
               ...(event.continuing ? {continuing: true} : {}),
             });
-          else if (event.type === 'verification.completed') {
+          } else if (event.type === 'verification.completed') {
             const {verdict} = event;
             latestVerdict = verdict;
             if (
+              (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory)) ||
               (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
               (verdict.mode === 'adaptive' &&
                 verdict.criteria.some(

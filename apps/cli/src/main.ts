@@ -9,6 +9,7 @@ import {
   projectVerificationCheckStatus,
   isCodingModel,
   verificationModeSchema,
+  verificationQaModeSchema,
   type Account,
   type AnimationConfig,
   type ModelInfo,
@@ -25,7 +26,7 @@ import {writeMcpNotices} from './bootstrap/mcp';
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup, type Application} from './bootstrap/startup';
 import {permissionFlagsToCliArgs} from './bootstrap/commands';
 import {ChatInput, ask, readSecretStdin, secretInput} from './input';
-import {execCli, redactJsonValue} from './exec';
+import {execCli, parseQaModelId, redactJsonValue} from './exec';
 import {mcpCli, MCP_HELP} from './mcp-cli';
 import {pluginCli, PLUGIN_HELP} from './plugin-cli';
 import {runBackendHost} from './backend-host';
@@ -80,6 +81,7 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew exec <prompt|-> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
     [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify off|light|strict|adaptive]
+    [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
 
 Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, --model <id>, --project.
 API keys are entered hidden, from secret-manager stdin, or referenced by environment
@@ -709,6 +711,10 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           process.stderr.write(
             `[${event.steerIds.length} accepted instruction(s) deferred to the next turn: ${event.reason}]\n`,
           );
+        if (event.type === 'verification.updated' && event.verdict.qaActivity && !options.json) {
+          const check = projectVerificationCheckStatus(client.verification());
+          process.stderr.write(terminalText(app.redactor.text(check.shortLabel)) + '\n');
+        }
         if (event.type === 'completed') final = event;
       }
     } finally {
@@ -787,7 +793,9 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           output(app, {fastMode: fastMode && supported, supported});
         } else if (parsedCommand?.definition?.handler === 'verify') {
           const client = telemetryClient();
-          const [command = 'status', value, ...extra] = parsedCommand.args.toLowerCase().split(/\s+/).filter(Boolean);
+          const [rawCommand = 'status', rawValue, ...extra] = parsedCommand.args.split(/\s+/).filter(Boolean);
+          const command = rawCommand.toLowerCase();
+          const value = rawValue?.toLowerCase();
           if (extra.length) fail();
           const mode = verificationModeSchema.safeParse(command);
           if (mode.success && value === undefined) {
@@ -806,6 +814,22 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           } else if ((command === 'exploratory' || command === 'review') && (value === 'on' || value === 'off')) {
             await client.setVerificationOptions(
               command === 'exploratory' ? {exploratory: value === 'on'} : {independentReview: value === 'on'},
+            );
+          } else if (command === 'qa') {
+            const qaMode = verificationQaModeSchema.safeParse(value);
+            if (!qaMode.success) fail();
+            else await client.setVerificationOptions({qaSubagent: qaMode.data});
+          } else if (command === 'qa-model' && rawValue) {
+            const accountIds = client.listAccounts().map(account => account.id);
+            await client.setVerificationOptions({
+              qaModel: value === 'default' ? null : parseQaModelId(rawValue, accountIds),
+            });
+          } else if (
+            (command === 'qa-blocking' || command === 'isolate-probes') &&
+            (value === 'on' || value === 'off')
+          ) {
+            await client.setVerificationOptions(
+              command === 'qa-blocking' ? {qaBlocking: value === 'on'} : {isolateProbesToQa: value === 'on'},
             );
           } else if (command === 'rerun' && value === undefined) {
             if (client.verification().mode === 'off') {

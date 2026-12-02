@@ -125,7 +125,8 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
           kind: 'search',
           file,
           reason: 'search-skips-secrets',
-          execute: signal => runtime.grep(file, parsed.data, signal),
+          execute: (signal, _output, _event, _id, verification) =>
+            runtime.grep(file, parsed.data, signal, verification?.qaReadPaths),
         };
       },
     },

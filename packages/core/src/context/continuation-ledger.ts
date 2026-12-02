@@ -229,6 +229,9 @@ export function deriveContinuationLedger(
         case 'verification.workspace':
           if (observeVerification) observeWorkspace(data.observation, seq, `workspace:${seq}`);
           break;
+        case 'verification.qaProbe':
+          if (observeVerification) runtimeProbes.push({seq, startedSeq: seq, callId: data.callId, probe: data.probe});
+          break;
         case 'tool.result': {
           const {result} = data;
           const call = calls.get(result.callId);

@@ -1,5 +1,7 @@
 import {
   FutrynError,
+  browserProbeTool,
+  uiProbeTool,
   isFileChangeTool,
   isSyntheticSystemNotification,
   messageSchema,
@@ -302,7 +304,10 @@ export class TurnRun {
         },
         host.options.redactVerification ?? (text => text),
         (paths, commands) => this.lessons?.verificationSignals(paths, commands) ?? [],
-        verification.independentReview === true || verification.exploratory === true
+        verification.independentReview === true ||
+          (verification.qaSubagent === undefined
+            ? verification.exploratory === true
+            : verification.qaSubagent !== 'off')
           ? host.options.verificationReviewer
           : undefined,
         observation => {
@@ -333,6 +338,9 @@ export class TurnRun {
         ? {
             verification: this.verification.dispatch,
             verificationSignal: () => this.verification?.signal,
+            ...(this.verification.hideVerificationMcpFromMain()
+              ? {hideTool: (name: string) => !!(browserProbeTool(name) || uiProbeTool(name))}
+              : {}),
             verificationExhausted: () => {
               this.updateVerificationUsage();
               return this.verification!.correcting && this.verification!.exhausted(0, true);
@@ -564,18 +572,16 @@ export class TurnRun {
         this.updateVerificationUsage();
         let draft = this.verification.verdict('in_progress');
         if (!this.stop && !this.budgetStop(round)) {
-          const review = await this.verification.review(
-            draft,
-            this.host.selection,
-            this.signal,
-            this.window,
-            this.maxOutputTokens,
-            this.request.maxEstimatedCostUSD,
-          );
+          const review = yield* this.reviewVerification(this.verification, draft);
           if (review) {
             this.verificationReviewSteps += review.stepsUsed;
             this.verificationReviewCalls += review.toolCallsUsed;
-            this.addChildUsage(attributeUsage(review.usage, {sessionId: this.host.id}));
+            this.addChildUsage(
+              attributeUsage(review.usage, {
+                sessionId: this.host.id,
+                ...(review.selection ? {accountId: review.selection.accountId, modelId: review.selection.modelId} : {}),
+              }),
+            );
             this.updateVerificationUsage();
             yield {type: 'usage', usage: this.receipt.usage!};
             this.signal.throwIfAborted();
@@ -583,6 +589,7 @@ export class TurnRun {
             this.updateVerificationUsage();
             draft = this.verification.verdict('in_progress');
           }
+          if (this.verification.hasQaProgress()) this.signal.throwIfAborted();
           if (this.turn.pending.length && !this.stop) {
             this.steps.push(this.sampleMessage(sample));
             continue;
@@ -800,8 +807,10 @@ export class TurnRun {
       this.notices.push(...this.lessons.drainNotices());
     }
     let offered = this.stop ? [] : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
-    const guidanceNames = offered.map(d => d.name);
     const verification = this.verification;
+    if (verification?.hideVerificationMcpFromMain())
+      offered = offered.filter(tool => !browserProbeTool(tool.name) && !uiProbeTool(tool.name));
+    const guidanceNames = offered.map(d => d.name);
     if (verification) {
       if (round > 0 || this.deliveredSteering.size) await verification.sync(ledger, this.signal);
       const verificationOffers = this.tools.setVerificationOffers(
@@ -1624,6 +1633,41 @@ export class TurnRun {
       return {kind: 'follow-up'};
     }
     return {kind: 'complete', needsArtifact, verified};
+  }
+
+  private async *reviewVerification(verification: VerificationTurn, draft: VerificationVerdict) {
+    const args = [
+      draft,
+      this.host.selection,
+      this.signal,
+      this.window,
+      this.maxOutputTokens,
+      this.request.maxEstimatedCostUSD,
+    ] as const;
+    if (!verification.hasQaProgress()) return await verification.review(...args);
+
+    const progress = new ProgressQueue();
+    const review = verification
+      .review(
+        ...args,
+        verdict => progress.publishVerification({type: 'verification.updated', verdict}),
+        (callId, probe) => {
+          if (!this.verificationFinished) this.record({type: 'verification.qaProbe', callId, probe});
+        },
+      )
+      .then(result => ({result}));
+    try {
+      for (;;) {
+        while (progress.size) yield progress.take();
+        const settled = await Promise.race([review, progress.ready()]);
+        if (settled) {
+          while (progress.size) yield progress.take();
+          return settled.result;
+        }
+      }
+    } finally {
+      progress.clearWaiter();
+    }
   }
 
   private verificationLedger(recovery = this.host.store.recover?.(this.host.id)) {

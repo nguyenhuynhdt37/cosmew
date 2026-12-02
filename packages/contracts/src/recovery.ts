@@ -1,7 +1,11 @@
 import {z} from 'zod';
 import {messageSchema, toolCallSchema} from './models';
 import {toolResultSchema} from './tools';
-import {verificationVerdictSchema, verificationWorkspaceObservationSchema} from './verification';
+import {
+  verificationProbeSchema,
+  verificationVerdictSchema,
+  verificationWorkspaceObservationSchema,
+} from './verification';
 import {requestContextSchema} from './telemetry';
 
 export const turnStateSchema = z.enum(['pending', 'running', 'interrupted', 'completed', 'failed', 'cancelled']);
@@ -60,6 +64,7 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     continuing: z.literal(true).optional(),
   }),
   z.object({type: z.literal('verification.workspace'), observation: verificationWorkspaceObservationSchema}),
+  z.object({type: z.literal('verification.qaProbe'), callId: z.string().uuid(), probe: verificationProbeSchema}),
   z.object({type: z.literal('verification.completed'), verdict: verificationVerdictSchema}),
   z.object({type: z.literal('requirement.superseded'), id: z.string(), byId: z.string()}),
   z.object({type: z.literal('tool.call'), call: toolCallSchema}),

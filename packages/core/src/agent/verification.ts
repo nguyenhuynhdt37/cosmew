@@ -4,9 +4,13 @@ import {
   MODEL_PROPOSED_CHECK_LABEL,
   authorizedTestPassLabel,
   knownCostUSD,
+  isBlockingVerificationQaFailure,
+  normalizeVerificationQaPath,
   recoveredVerification,
   verificationOraclePathSchema,
   verificationExploratorySchema,
+  verificationProbeSchema,
+  verificationQaActivitySchema,
   type ProductSurfaceProfile,
   type ToolDescriptor,
   type ToolPort,
@@ -21,6 +25,10 @@ import {
   type VerificationDispatch,
   type VerificationEvidence,
   type VerificationOracle,
+  type VerificationOptions,
+  type VerificationProbe,
+  type VerificationQaActivity,
+  type VerificationQaMode,
   type VerificationSettings,
   type VerificationVerdict,
   type VerificationWorkspaceObservation,
@@ -311,12 +319,18 @@ function totalUsage(steps: number, toolCalls: number, startedAt: number, usage: 
   };
 }
 
-function reserve(turn: TurnBudget, configured: TurnBudget, window: number): TurnBudget {
+function reserve(turn: TurnBudget, configured: TurnBudget, window: number, qaMode?: VerificationQaMode): TurnBudget {
   const share = (cap: number | undefined, limit: number) =>
     cap === undefined ? limit : Math.min(limit, Math.ceil(cap * RESERVE_FRACTION));
   return {
-    maxSteps: Math.min(configured.maxSteps ?? Infinity, share(turn.maxSteps, LIMITS.maxSteps)),
-    maxToolCalls: Math.min(configured.maxToolCalls ?? Infinity, share(turn.maxToolCalls, LIMITS.maxToolCalls)),
+    maxSteps: Math.min(
+      configured.maxSteps ?? Infinity,
+      share(turn.maxSteps, qaMode === 'interactive' ? 8 : qaMode === 'readonly' ? 5 : LIMITS.maxSteps),
+    ),
+    maxToolCalls: Math.min(
+      configured.maxToolCalls ?? Infinity,
+      share(turn.maxToolCalls, qaMode === 'interactive' ? 16 : qaMode === 'readonly' ? 12 : LIMITS.maxToolCalls),
+    ),
     maxTokens: Math.min(
       configured.maxTokens ?? Infinity,
       share(turn.maxTokens, Math.min(LIMITS.maxTokens, LIMITS.maxSteps * window)),
@@ -346,7 +360,9 @@ export class VerificationTurn {
   private total = {...EMPTY_USAGE};
   private correctionDeadline?: AbortSignal;
   private openedSeq = Infinity;
-  private reviewAttempted = false;
+  private passiveReviewAttempted = false;
+  private lastQaGeneration?: number;
+  private currentQaActivity?: VerificationQaActivity;
   private surfaceRequest?: Promise<ProductSurfaceProfile | undefined>;
   private surface?: ProductSurfaceProfile;
   private restoredDigest?: string;
@@ -368,10 +384,7 @@ export class VerificationTurn {
     private readonly lessons?: (paths: readonly string[], commands: readonly string[]) => readonly Lesson['kind'][],
     private readonly reviewer?: VerificationReviewerPort,
     recordWorkspace?: (observation: VerificationWorkspaceObservation) => void,
-    private readonly settings: Pick<
-      VerificationSettings,
-      'maxCorrectionRounds' | 'exploratory' | 'independentReview'
-    > = {},
+    private readonly settings: VerificationOptions = {},
   ) {
     const rounds = settings.maxCorrectionRounds ?? 2;
     this.maxCorrectionRounds = Number.isFinite(rounds) ? Math.max(0, Math.min(3, Math.trunc(rounds))) : 2;
@@ -461,7 +474,7 @@ export class VerificationTurn {
   configure(turn: TurnBudget, window: number, openedSeq?: number): void {
     this.openedSeq = openedSeq ?? Infinity;
     this.turnLimits = turn;
-    this.limits = reserve(turn, this.configured, window);
+    this.limits = reserve(turn, this.configured, window, this.settings.qaSubagent);
     if (!Number.isFinite(this.limits.maxCostUSD)) delete this.limits.maxCostUSD;
   }
 
@@ -568,12 +581,37 @@ export class VerificationTurn {
       return this.surface;
   }
 
+  private effectiveQaMode(): VerificationQaMode {
+    return this.settings.qaSubagent ?? (this.settings.exploratory === true ? 'readonly' : 'off');
+  }
+
+  private effectiveQaBlocking(): boolean {
+    return this.settings.qaBlocking ?? (this.settings.qaSubagent !== undefined && this.settings.qaSubagent !== 'off');
+  }
+
+  private effectiveIsolateProbes(): boolean {
+    return this.settings.isolateProbesToQa ?? this.settings.qaSubagent === 'interactive';
+  }
+
+  private qaOwnsRuntime(criterion: VerificationCriterion): boolean {
+    return !!criterion.runtime && criterion.runtime.kind !== 'command' && this.hideVerificationMcpFromMain();
+  }
+
+  hasQaProgress(): boolean {
+    return this.settings.qaSubagent !== undefined && this.settings.qaSubagent !== 'off';
+  }
+
+  hideVerificationMcpFromMain(): boolean {
+    return this.effectiveQaMode() !== 'off' && this.effectiveIsolateProbes();
+  }
+
   toolOffers(allowProbes: boolean, hasRecordedLaunch: boolean): ToolDescriptor[] {
     const criteria = [...this.binding.values()];
     const plan =
       this.correcting || criteria.some(c => c.unresolvedProse || !hasMechanicalCheck(c))
         ? this.port?.verificationPlan?.()
         : undefined;
+    if (this.hideVerificationMcpFromMain()) return plan ? [plan] : [];
     const surfaces = this.relevantSurface()?.surfaces;
     const http =
       allowProbes &&
@@ -605,14 +643,16 @@ export class VerificationTurn {
     const ids = offered.includes('verification_plan')
       ? [...new Set([...this.binding.values()].map(c => c.sourceId))].join(', ')
       : '';
-    const browser = [...this.binding.values()].some(c => c.runtime?.kind === 'browser')
-      ? (this.port?.verificationBrowserTools?.().slice(0, 8) ?? [])
-      : undefined;
+    const isolated = this.hideVerificationMcpFromMain();
+    const browser =
+      !isolated && [...this.binding.values()].some(c => c.runtime?.kind === 'browser')
+        ? (this.port?.verificationBrowserTools?.().slice(0, 8) ?? [])
+        : undefined;
     const adaptive = this.mode === 'adaptive' ? this.adaptiveVerdict() : undefined;
     const product = this.relevantSurface();
     const uiNotices = (['desktop', 'mobile'] as const).map(platform => {
       const active = [...this.binding.values()].some(c => c.runtime?.kind === platform);
-      if (!active && !product?.surfaces.includes(platform)) return '';
+      if (isolated || (!active && !product?.surfaces.includes(platform))) return '';
       const tools = (
         platform === 'desktop' ? this.port?.verificationDesktopTools?.() : this.port?.verificationMobileTools?.()
       )?.slice(0, 8);
@@ -636,6 +676,9 @@ export class VerificationTurn {
           ? BROWSER_PROBE_HINT + '.'
           : '',
       ...uiNotices,
+      isolated
+        ? 'The QA subagent owns runtime probes. Complete the implementation and any required mechanical checks.'
+        : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -769,14 +812,14 @@ export class VerificationTurn {
     ];
   }
 
-  verdict(stopReason: StopReason, ledger = this.source()): VerificationVerdict {
+  verdict(stopReason: StopReason, ledger = this.source(), skipQaRuntime = false): VerificationVerdict {
     const generation = ledger ? generationAt(ledger) : 0;
     const evidence = new Map<string, VerificationEvidence>();
     const browserAvailable = !!this.port?.verificationBrowserTools?.().length;
     const criteria = [...this.binding.values(), ...this.candidates].map(criterion => {
       const base = structuredClone(criterion);
       const verdicts: VerificationCriterion[] = [];
-      if (criterion.runtime) {
+      if (criterion.runtime && !(skipQaRuntime && this.qaOwnsRuntime(criterion))) {
         const runtime = ledger
           ? runtimeObservations(criterion.runtime, criterion.acceptedSeq, ledger, generation, generationAt)
           : [];
@@ -898,13 +941,15 @@ export class VerificationTurn {
     const binding = criteria.filter(c => c.binding);
     const required = binding.length + this.omitted;
     const passed = binding.filter(c => c.status === 'pass').length;
-    const status = binding.some(c => c.status === 'fail')
-      ? 'fail'
-      : binding.some(c => c.status === 'blocked')
-        ? 'blocked'
-        : required > 0 && passed === required
-          ? 'pass'
-          : 'unknown';
+    const exploratory = this.explored?.generation === generation ? this.explored.finding : undefined;
+    const status =
+      isBlockingVerificationQaFailure(exploratory) || binding.some(c => c.status === 'fail')
+        ? 'fail'
+        : binding.some(c => c.status === 'blocked')
+          ? 'blocked'
+          : required > 0 && passed === required
+            ? 'pass'
+            : 'unknown';
     return {
       turnId: this.turnId,
       mode: this.mode,
@@ -934,7 +979,8 @@ export class VerificationTurn {
       evidence: [...evidence.values()],
       required,
       passed,
-      ...(this.explored?.generation === generation ? {exploratory: this.explored.finding} : {}),
+      ...(exploratory ? {exploratory} : {}),
+      ...(stopReason === 'in_progress' && this.currentQaActivity ? {qaActivity: this.currentQaActivity} : {}),
       ...(this.correctionRounds ? {correctionRounds: this.correctionRounds} : {}),
       maxCorrectionRounds: this.maxCorrectionRounds,
       budget: {limits: {...this.limits}, used: this.used(), corrections: this.correctionRounds},
@@ -1120,14 +1166,16 @@ export class VerificationTurn {
     window: number,
     maxOutputTokens?: number,
     maxEstimatedCostUSD?: number,
-  ): Promise<{usage: Usage; stepsUsed: number; toolCallsUsed: number} | undefined> {
-    const exploratory = this.settings.exploratory === true;
-    if (
-      this.reviewAttempted ||
-      !this.reviewer ||
-      (!exploratory && (this.mode !== 'adaptive' || verdict.risk !== 'high'))
-    )
-      return;
+    onProgress?: (verdict: VerificationVerdict) => void,
+    onProbe?: (callId: string, probe: VerificationProbe) => void,
+  ): Promise<{usage: Usage; stepsUsed: number; toolCallsUsed: number; selection?: Selection} | undefined> {
+    if (!this.reviewer) return;
+    const effectiveMode = this.effectiveQaMode();
+    const exploratory = effectiveMode !== 'off';
+    const qaMode = exploratory && this.settings.qaSubagent !== undefined ? effectiveMode : undefined;
+    if (exploratory) {
+      if (this.lastQaGeneration === verdict.generation || (!qaMode && this.lastQaGeneration !== undefined)) return;
+    } else if (this.passiveReviewAttempted || this.mode !== 'adaptive' || verdict.risk !== 'high') return;
     const criteria = verdict.criteria.filter(
       c =>
         c.binding &&
@@ -1136,15 +1184,35 @@ export class VerificationTurn {
             (c.oracles.some(o => o.status === 'modified') ||
               (c.requiresFreshEvidence && (c.status === 'fail' || c.status === 'unknown'))))),
     );
-    if (!criteria.length) return;
-    this.reviewAttempted = true;
+    const changedPaths = qaMode ? this.changedPaths() : undefined;
+    if (!criteria.length && !changedPaths?.length) return;
+    if (qaMode) {
+      // An isolated runtime criterion can only be completed by QA. For compound
+      // criteria, still require the coder's command and write checks first.
+      const compound = criteria.some(
+        c => c.status !== 'pass' && this.qaOwnsRuntime(c) && hasMechanicalCheck({...c, runtime: undefined}),
+      );
+      const mechanical = compound ? this.verdict('in_progress', this.source(), true).criteria : criteria;
+      if (
+        mechanical.some(
+          c =>
+            c.binding &&
+            c.status !== 'pass' &&
+            (hasMechanicalCheck({...c, runtime: undefined}) || (c.runtime && !this.qaOwnsRuntime(c))) &&
+            !(c.unresolvedProse && c.reason === UNRESOLVED_PROSE),
+        )
+      )
+        return;
+    }
+    if (exploratory) this.lastQaGeneration = verdict.generation;
+    else this.passiveReviewAttempted = true;
     if (!this.baseline) this.reserveRemainingTurn();
     const preparingAt = Date.now();
     const used = this.used();
     const remainingSteps = Math.max(1, (this.limits.maxSteps ?? LIMITS.maxSteps) - used.steps);
     const remainingCalls = Math.max(0, (this.limits.maxToolCalls ?? LIMITS.maxToolCalls) - used.toolCalls);
-    const maxSteps = exploratory ? Math.min(5, remainingSteps) : 1;
-    const maxToolCalls = exploratory ? Math.min(12, remainingCalls) : 0;
+    const maxSteps = exploratory ? Math.min(qaMode === 'interactive' ? 8 : 5, remainingSteps) : 1;
+    const maxToolCalls = exploratory ? Math.min(qaMode === 'interactive' ? 16 : 12, remainingCalls) : 0;
     const tokens = Math.min(window, (this.limits.maxTokens ?? LIMITS.maxTokens) - used.tokens);
     const timeAvailable = (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - used.durationMs;
     const cost = Math.min((this.limits.maxCostUSD ?? Infinity) - used.knownCostUSD, maxEstimatedCostUSD ?? Infinity);
@@ -1154,12 +1222,36 @@ export class VerificationTurn {
       verdict.evidence,
       this.redact,
       Math.min(3_000, Math.floor((tokens - 800) / 2)),
+      !!changedPaths?.length,
     );
     const duration = timeAvailable - (Date.now() - preparingAt);
     if (!packet || duration <= 0) return;
+    const allowedTerminalCommands = [
+      ...new Set(
+        [...this.binding.values()].flatMap(c => {
+          if (c.runtime?.kind !== 'terminal' || typeof c.runtime.command !== 'string') return [];
+          const trimmed = c.runtime.command.trim();
+          return trimmed ? [trimmed] : [];
+        }),
+      ),
+    ];
+    const allowedBrowserOrigins = [
+      ...new Set(
+        [...this.binding.values()].flatMap(c => {
+          if (c.runtime?.kind !== 'browser' || typeof c.runtime.url !== 'string') return [];
+          try {
+            const parsed = new URL(c.runtime.url);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? [parsed.origin] : [];
+          } catch {
+            return [];
+          }
+        }),
+      ),
+    ];
     this.baseline ??= {...this.total};
     const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(duration)]);
     let response: Awaited<ReturnType<VerificationReviewerPort['review']>> | undefined;
+    let active = true;
     try {
       response = await untilAborted(
         () =>
@@ -1176,10 +1268,38 @@ export class VerificationTurn {
               },
               maxOutputTokens,
               ...(this.settings.exploratory !== undefined ? {exploratory} : {}),
+              ...(qaMode
+                ? {
+                    qaMode,
+                    ...(this.settings.qaModel ? {qaModel: this.settings.qaModel} : {}),
+                    ...(allowedTerminalCommands.length ? {allowedTerminalCommands} : {}),
+                    ...(allowedBrowserOrigins.length ? {allowedBrowserOrigins} : {}),
+                    onProgress:
+                      onProgress &&
+                      (activity => {
+                        if (!active || signal.aborted) return;
+                        const parsed = verificationQaActivitySchema.safeParse(activity).data;
+                        if (!parsed) return;
+                        this.currentQaActivity = {
+                          ...parsed,
+                          ...(parsed.tool ? {tool: this.cleanQaText(parsed.tool, 80)} : {}),
+                          ...(parsed.detail ? {detail: this.cleanQaText(parsed.detail, 200)} : {}),
+                        };
+                        onProgress(this.verdict('in_progress'));
+                      }),
+                    onProbe:
+                      onProbe &&
+                      ((callId, probe) => {
+                        if (!active || signal.aborted) return;
+                        const ledger = this.source();
+                        if (ledger && generationAt(ledger) !== verdict.generation) return;
+                        const parsed = verificationProbeSchema.safeParse(probe).data;
+                        if (parsed) onProbe(callId, parsed);
+                      }),
+                  }
+                : {}),
               ...(this.surface ? {surface: this.surface} : {}),
-              changedPaths: this.changedPaths()
-                .filter(path => this.redact(path) === path)
-                .slice(-64),
+              changedPaths: (changedPaths ?? this.changedPaths()).filter(path => this.redact(path) === path).slice(-64),
               knownEvidenceIds: [...packet.ids],
             },
             signal,
@@ -1188,6 +1308,9 @@ export class VerificationTurn {
       );
     } catch {
       // A failing review never interrupts the host's own verification.
+    } finally {
+      active = false;
+      this.currentQaActivity = undefined;
     }
     if (response?.started === false) return;
     const usage = response?.usage ?? {
@@ -1200,17 +1323,70 @@ export class VerificationTurn {
       exploratory && !signal.aborted && !overBudget
         ? verificationExploratorySchema.safeParse(response?.exploratory).data
         : undefined;
-    if (exploration)
+    if (exploration) {
+      const evidenceIds = [...new Set(exploration.evidenceIds)].filter(id => this.redact(id) === id);
+      const knownIds = new Set(evidenceIds.filter(id => id && !/[\p{Cc}\p{Cf}\s]/u.test(id) && !packet.ids.has(id)));
+      const readFiles = new Set(
+        qaMode
+          ? (response?.verifiedReadFiles ?? [])
+              .map(normalizeVerificationQaPath)
+              .filter((path): path is string => !!path)
+          : [],
+      );
+      const files = new Set(
+        qaMode
+          ? [...(changedPaths ?? []), ...(response?.verifiedFiles ?? []), ...(response?.verifiedReadFiles ?? [])]
+              .map(normalizeVerificationQaPath)
+              .filter((path): path is string => !!path)
+          : [],
+      );
+      const findings =
+        qaMode &&
+        exploration.findings?.flatMap(finding => {
+          const {evidenceId, file: rawFile, line, candidateModule, severity: rawSeverity, ...rest} = finding;
+          const file = rawFile && normalizeVerificationQaPath(rawFile);
+          const attestedFile = file && files.has(file) && this.redact(file) === file ? file : undefined;
+          const attestedId = evidenceId && knownIds.has(evidenceId) ? evidenceId : undefined;
+          if (!attestedFile && !attestedId) return [];
+          const validLine =
+            typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= 1_000_000 ? line : undefined;
+          const canBlock = !!attestedId || (!!attestedFile && readFiles.has(attestedFile) && validLine !== undefined);
+          const severity: 'blocking' | 'advisory' = rawSeverity === 'blocking' && canBlock ? 'blocking' : 'advisory';
+          return [
+            {
+              ...rest,
+              severity,
+              scenario: this.cleanQaText(rest.scenario, 200),
+              symptom: this.cleanQaText(rest.symptom, 300),
+              ...(attestedFile ? {file: attestedFile, ...(validLine === undefined ? {} : {line: validLine})} : {}),
+              ...(attestedId ? {evidenceId: attestedId} : {}),
+              ...(candidateModule ? {candidateModule: this.cleanQaText(candidateModule, 200)} : {}),
+            },
+          ];
+        });
+      const exploratoryStatus =
+        qaMode && exploration.status === 'fail' && !findings?.some(f => f.severity === 'blocking') && !knownIds.size
+          ? 'unknown'
+          : exploration.status;
       this.explored = {
         generation: verdict.generation,
         finding: {
           ...exploration,
-          summary: this.redact(exploration.summary)
-            .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-            .slice(0, 480),
-          evidenceIds: [...new Set(exploration.evidenceIds)].filter(id => this.redact(id) === id),
+          status: exploratoryStatus,
+          summary: this.cleanQaText(exploration.summary, 480),
+          evidenceIds,
+          ...(qaMode
+            ? {
+                mode: qaMode,
+                blocking: this.effectiveQaBlocking(),
+                ...(findings ? {findings} : {}),
+              }
+            : exploration.blocking === undefined
+              ? {}
+              : {blocking: false}),
         },
       };
+    }
     const allowedReviewIds = new Set([
       ...packet.ids,
       ...(exploration?.evidenceIds ?? []).filter(id => this.redact(id) === id),
@@ -1227,7 +1403,18 @@ export class VerificationTurn {
               }
             : advisoryFinding(response?.finding, allowedReviewIds, packet.audited, verdict.evidence, this.redact),
       };
-    return {usage, stepsUsed: response?.stepsUsed ?? 1, toolCallsUsed: response?.toolCallsUsed ?? 0};
+    return {
+      usage,
+      stepsUsed: response?.stepsUsed ?? 1,
+      toolCallsUsed: response?.toolCallsUsed ?? 0,
+      ...(response?.selection ? {selection: response.selection} : {}),
+    };
+  }
+
+  private cleanQaText(text: string, limit: number): string {
+    return this.redact(text)
+      .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .slice(0, limit);
   }
 
   private gapKey(verdict: VerificationVerdict): string {
@@ -1244,6 +1431,14 @@ export class VerificationTurn {
           const stackModule = probe && failureStackModule(probe, this.redact);
           return [c.id, c.status, c.reason, c.oracles.map(o => o.status), error, stackModule];
         }),
+      ...(isBlockingVerificationQaFailure(verdict.exploratory)
+        ? [
+            verdict.exploratory?.findings
+              ?.filter(f => f.severity === 'blocking')
+              .map(f => JSON.stringify([f.scenario, f.symptom, f.file, f.line, f.candidateModule]))
+              .sort(),
+          ]
+        : []),
     ]);
   }
 
@@ -1251,9 +1446,10 @@ export class VerificationTurn {
     for (const criterion of verdict.criteria)
       if (criterion.status === 'pass') this.everPassedCriteria.add(criterion.id);
     if (verdict.status === 'pass') return 'verified';
-    if (!verdict.required) return 'reported';
+    const qaFailed = isBlockingVerificationQaFailure(verdict.exploratory);
+    if (!verdict.required && !qaFailed) return 'reported';
     if (verdict.criteria.some(c => c.binding && c.flaky)) return 'flaky';
-    if (this.mode === 'adaptive') {
+    if (this.mode === 'adaptive' && !qaFailed) {
       const gaps = adaptiveGaps(verdict);
       if (!gaps.length) return 'reported';
       if (gaps.every(c => c.status === 'blocked')) return 'unavailable';
@@ -1301,6 +1497,7 @@ export function shouldAppendVerificationStatus(verdict: VerificationVerdict, has
 }
 
 export function verificationStatusLine(verdict: VerificationVerdict): string {
+  const qaBlocked = isBlockingVerificationQaFailure(verdict.exploratory);
   const allOracles = verdict.criteria.flatMap(c => c.oracles);
   const paths = (status: VerificationOracle['status']) =>
     [...new Set(allOracles.filter(o => o.status === status).map(o => o.path))].slice(0, 3).join(', ');
@@ -1320,7 +1517,7 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
     verdict.risk ? `Adaptive risk is ${verdict.risk}. ${verdict.riskReasons?.[0] ?? ''}` : '',
     verdict.reviewer ? `Independent review — ${verdict.reviewer.summary}` : '',
     verdict.reviewer?.note ?? '',
-    verdict.exploratory ? `Exploratory verification — ${verdict.exploratory.summary}` : '',
+    verdict.exploratory && !qaBlocked ? `Exploratory verification — ${verdict.exploratory.summary}` : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -1331,13 +1528,15 @@ export function verificationStatusLine(verdict: VerificationVerdict): string {
     .map(c => `${c.id} — ${c.reason}`)
     .join(' ');
   return [
-    verdict.status === 'pass'
-      ? authorizedPasses.length
-        ? authorizedTestPassLabel(authorizedPasses)
-        : `✔ Verified: ${verdict.passed}/${verdict.required} criteria`
-      : verdict.required
-        ? `⚠ Not verified: ${unmet} unmet (${verdict.passed}/${verdict.required} criteria).`
-        : '⚠ Not verified: no binding criteria available',
+    qaBlocked
+      ? `QA Subagent blocked — ${verdict.exploratory!.summary}`
+      : verdict.status === 'pass'
+        ? authorizedPasses.length
+          ? authorizedTestPassLabel(authorizedPasses)
+          : `✔ Verified: ${verdict.passed}/${verdict.required} criteria`
+        : verdict.required
+          ? `⚠ Not verified: ${unmet} unmet (${verdict.passed}/${verdict.required} criteria).`
+          : '⚠ Not verified: no binding criteria available',
     details,
     verdict.status !== 'pass' && authorizedPasses.length ? authorizedTestPassLabel(authorizedPasses) : '',
     notes,

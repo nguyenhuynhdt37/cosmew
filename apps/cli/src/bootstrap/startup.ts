@@ -1,4 +1,11 @@
-import {createExploratoryVerifier, isExplorerToolAllowed} from './verification-explorer';
+import {
+  createExploratoryVerifier,
+  isAllowedQaBrowserNavigateUrl,
+  isAllowedQaTerminalCommand,
+  isExplorerToolAllowed,
+  type QaInvocationPolicy,
+} from './verification-explorer';
+import {captureVerificationDiff} from './verification-qa-diff';
 import {createVerificationSessionChecks, sessionVerification} from './verification-session';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
@@ -17,6 +24,8 @@ import {basename, dirname, join, resolve} from 'node:path';
 import {
   FutrynError,
   attributeUsage,
+  browserProbeTool,
+  normalizeVerificationQaPath,
   isCodingModel,
   type Account,
   type CredentialVault,
@@ -39,6 +48,8 @@ import {
   type ToolPort,
   type ToolResult,
   type TurnBudget,
+  type VerificationQaModel,
+  type VerificationReviewRequest,
   type Usage,
   analysisCapability,
   permissionRuleDecision,
@@ -240,6 +251,7 @@ interface ConversationWiring {
   /** Lower-trust context messages (custom agent catalog / definition), never ModelRequest.instructions. */
   contextNotes?: () => string[];
   budget?: () => TurnBudget | undefined;
+  verificationReadAllowed?: (path: string) => boolean;
   verification?: () => import('@cosmew/contracts').VerificationSettings | undefined;
   /** Plan/review modes cannot be turned into mutating artifact recovery. */
   analysisOnly?: () => boolean;
@@ -560,6 +572,7 @@ export function startup(
       verificationProbes: () => tools.verificationProbes?.() ?? [],
       verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
       verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
+      verificationMcpDescriptors: () => tools.verificationMcpDescriptors?.() ?? [],
       verificationDesktopTools: () => tools.verificationDesktopTools?.() ?? [],
       verificationMobileTools: () => tools.verificationMobileTools?.() ?? [],
     };
@@ -583,6 +596,177 @@ export function startup(
     if (!info) throw new FutrynError('NOT_FOUND');
     return {account, info};
   };
+  const resolveQaSelection = (currentSelection: Selection, qaModel?: VerificationQaModel): Selection => {
+    if (!qaModel) return currentSelection;
+    const targetAccountId = qaModel.accountId ?? currentSelection.accountId;
+    try {
+      const account = accounts.get(targetAccountId);
+      if (account.status !== 'logged-out') {
+        const model = cachedModel(account, qaModel.modelId);
+        if (model && model.capabilities.text !== 'unsupported' && model.capabilities.streaming !== 'unsupported')
+          return {accountId: account.id, modelId: qaModel.modelId};
+      }
+    } catch {
+      // A removed account or provider cannot serve the requested QA model.
+    }
+    return currentSelection;
+  };
+
+  const reviewForConversation = (wiring: ConversationWiring, conversationTools: ToolPort | undefined) => {
+    const createReviewer = (qa?: ModelInfo, policy?: QaInvocationPolicy) =>
+      createExploratoryVerifier({
+        stream: (request, signal, currentSelection) => {
+          const {account, info} = requireSessionSelection(currentSelection);
+          const adapter = new ProviderAdapter(transport(account), currentSelection.modelId, info);
+          return redactModel(
+            {
+              stream: (request, signal) => adapter.streamOnce(request, signal),
+              generate: (request, signal) => adapter.generate(request, signal),
+            },
+            redactor,
+          ).stream(request, signal);
+        },
+        ...(conversationTools
+          ? {
+              tools: {
+                descriptors: () =>
+                  qa?.capabilities.tools === 'unsupported'
+                    ? []
+                    : [
+                        ...(qa
+                          ? (wiring.tools?.descriptors() ?? []).filter(
+                              tool =>
+                                tool.name === 'read' ||
+                                tool.name === 'grep' ||
+                                tool.name === 'glob' ||
+                                tool.name === 'list_directory',
+                            )
+                          : conversationTools.descriptors()),
+                        ...(conversationTools.verificationProbes?.() ?? []).filter(
+                          tool => !qa || tool.name !== 'verify_terminal' || !!policy?.allowedTerminalCommands?.length,
+                        ),
+                        ...(qa ? (conversationTools.verificationMcpDescriptors?.() ?? []) : []),
+                      ],
+                async invoke(call, signal, mode) {
+                  if (!isExplorerToolAllowed(call.name, mode)) {
+                    return {status: 'denied', content: 'That tool is forbidden during QA verification.'};
+                  }
+                  if (
+                    call.name === 'verify_terminal' &&
+                    !isAllowedQaTerminalCommand(call.input, policy?.allowedTerminalCommands)
+                  ) {
+                    return {
+                      status: 'denied',
+                      content: 'verify_terminal is restricted to commands declared in binding terminal criteria.',
+                    };
+                  }
+                  if (
+                    browserProbeTool(call.name)?.action === 'navigate' &&
+                    !isAllowedQaBrowserNavigateUrl(call.input, policy?.allowedBrowserOrigins)
+                  ) {
+                    return {
+                      status: 'denied',
+                      content:
+                        'Browser navigation is restricted to loopback addresses and origins declared in binding browser criteria.',
+                    };
+                  }
+                  const result = await conversationTools.invoke(call, signal, undefined, undefined, {
+                    propose: async () => false,
+                    ...(qa ? {qaReadPaths: true} : {}),
+                  });
+                  const probe = result.verification?.probe;
+                  if (result.status !== 'ok')
+                    return {
+                      status: result.status,
+                      content: result.content,
+                      ...(qa && result.status === 'error' && probe ? {probe} : {}),
+                    };
+                  const images =
+                    qa?.capabilities.vision === 'supported' &&
+                    probe &&
+                    (probe.kind === 'browser' || probe.kind === 'desktop' || probe.kind === 'mobile') &&
+                    probe.observation.action === 'screenshot'
+                      ? result.attachments?.filter(image => image.mime.startsWith('image/')).slice(0, 1)
+                      : undefined;
+                  return {
+                    status: result.status,
+                    content: result.content,
+                    evidenceId: probe?.digest ?? result.evidenceDigest,
+                    probe,
+                    ...(qa ? {verifiedFiles: result.verification?.readPaths, attachments: images} : {}),
+                  };
+                },
+              },
+            }
+          : {}),
+        redact: text => redactor.text(text),
+      });
+
+    const passiveAndLegacy = createReviewer();
+    return {
+      async review(input: VerificationReviewRequest, signal: AbortSignal) {
+        if (!input.qaMode) return passiveAndLegacy.review(input, signal);
+        signal.throwIfAborted();
+        const selection = resolveQaSelection(input.selection, input.qaModel);
+        const {info} = requireSessionSelection(selection);
+        const fallback =
+          !!input.qaModel &&
+          (input.qaModel.modelId !== selection.modelId ||
+            (input.qaModel.accountId !== undefined && input.qaModel.accountId !== selection.accountId));
+        const notice = 'The configured QA model was unavailable. Used the coding model.';
+        const startedAt = Date.now();
+        input.onProgress?.({
+          phase: 'planning',
+          step: 0,
+          maxSteps: input.budget.maxSteps,
+          detail: fallback ? notice : 'Preparing QA observations.',
+        });
+        const readAllowed = wiring.verificationReadAllowed ?? (() => false);
+        const changedPaths = input.changedPaths?.flatMap(raw => {
+          const path = normalizeVerificationQaPath(raw);
+          return path && readAllowed(path) && redactor.text(path) === path ? [path] : [];
+        });
+        let diffExcerpt = input.diffExcerpt;
+        if (changedPaths?.length && wiring.workspaceRoot) {
+          diffExcerpt = await captureVerificationDiff(
+            wiring.workspaceRoot,
+            changedPaths,
+            readAllowed,
+            text => redactor.text(text),
+            Math.min(12_000, Math.floor(input.budget.maxTokens / 4)),
+            signal,
+          );
+        }
+        const maxDurationMs = input.budget.maxDurationMs - (Date.now() - startedAt);
+        if (maxDurationMs <= 0 || signal.aborted)
+          return {started: false as const, usage: {inputTokens: 0, outputTokens: 0, costUSD: 0}};
+        const budget = {
+          ...input.budget,
+          maxDurationMs,
+          maxTokens: Math.min(input.budget.maxTokens, info.contextLimit ?? Infinity),
+        };
+        const policy: QaInvocationPolicy = {
+          allowedTerminalCommands: input.allowedTerminalCommands,
+          allowedBrowserOrigins: input.allowedBrowserOrigins,
+        };
+        const outcome = await createReviewer(info, policy).review(
+          {
+            ...input,
+            selection,
+            budget,
+            maxOutputTokens: Math.min(input.maxOutputTokens ?? Infinity, info.outputLimit ?? Infinity),
+            diffExcerpt,
+            changedPaths,
+          },
+          signal,
+        );
+        if (fallback && outcome.exploratory)
+          outcome.exploratory.summary = (notice + ' ' + outcome.exploratory.summary).slice(0, 480);
+        return {...outcome, selection};
+      },
+    };
+  };
+
   const createConversationForSelection = (
     selection: Selection,
     existingSession?: {id: string; messages: Message[]},
@@ -618,51 +802,7 @@ export function startup(
         redactVerification: text => redactor.text(text),
         ...(wiring.verification
           ? {
-              verificationReviewer: createExploratoryVerifier({
-                stream: (request, signal, currentSelection) => {
-                  const {account: activeAccount, info: activeInfo} = requireSessionSelection(currentSelection);
-                  const adapter = new ProviderAdapter(transport(activeAccount), currentSelection.modelId, activeInfo);
-                  return redactModel(
-                    {
-                      stream: (request, signal) => adapter.streamOnce(request, signal),
-                      generate: (request, signal) => adapter.generate(request, signal),
-                    },
-                    redactor,
-                  ).stream(request, signal);
-                },
-                ...(conversationTools
-                  ? {
-                      tools: {
-                        descriptors: () => [
-                          ...conversationTools.descriptors(),
-                          ...(conversationTools.verificationProbes?.() ?? []),
-                        ],
-                        async invoke(call, signal) {
-                          if (!isExplorerToolAllowed(call.name)) {
-                            return {
-                              status: 'denied',
-                              content: `Refused: \`${call.name}\` is not allowed during read-only exploratory verification.`,
-                            };
-                          }
-                          const result = await conversationTools.invoke(call, signal, undefined, undefined, {
-                            propose: async () => false,
-                          });
-                          return {
-                            status: result.status,
-                            content: result.content,
-                            ...(result.status === 'ok'
-                              ? {
-                                  evidenceId: result.verification?.probe?.digest ?? result.evidenceDigest,
-                                  probe: result.verification?.probe,
-                                }
-                              : {}),
-                          };
-                        },
-                      },
-                    }
-                  : {}),
-                redact: text => redactor.text(text),
-              }),
+              verificationReviewer: reviewForConversation(wiring, conversationTools),
             }
           : {}),
         contextNotes: wiring.contextNotes,
@@ -1899,6 +2039,7 @@ export function startup(
       verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
       verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
       verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
+      verificationMcpDescriptors: () => (toolsEnabled() ? tools().verificationMcpDescriptors() : []),
       verificationDesktopTools: () => (toolsEnabled() ? tools().verificationDesktopTools() : []),
       verificationMobileTools: () => (toolsEnabled() ? tools().verificationMobileTools() : []),
       invoke: async (call, signal, onOutput, onEvent, verification): Promise<ToolResult> => {
@@ -2066,10 +2207,29 @@ export function startup(
         return catalog ? [catalog] : [];
       },
       budget: () => client?.turnBudget(),
+      verificationReadAllowed: path => {
+        const decision = permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: 'read'});
+        if (decision === 'deny' || decision === 'ask') return false;
+        if (!normalizeVerificationQaPath(path) || !diffAllowed(path)) return false;
+        try {
+          const file = workspaceTree().resolve(path);
+          return file.kind === 'file' && diffAllowed(file.relative);
+        } catch (error) {
+          // A tracked deletion can still have an authorized Git preimage.
+          return error instanceof WorkspaceDenied && error.reason === 'not-found';
+        }
+      },
       verification: () => {
         const settings = appearanceStore.readVerification();
         const snapshot = client?.verification();
-        return {...settings, ...snapshot?.options, mode: snapshot?.mode ?? settings.mode};
+        if (!snapshot) return settings;
+        const {qaModel, ...restOptions} = snapshot.options ?? {};
+        return {
+          ...(settings.budget ? {budget: settings.budget} : {}),
+          ...restOptions,
+          ...(qaModel ? {qaModel} : {}),
+          mode: snapshot.mode,
+        };
       },
       analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
       hooks: activeHooks,

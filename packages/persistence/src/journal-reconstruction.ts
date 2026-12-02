@@ -211,6 +211,9 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
         if (verificationFinished || (!verificationMode && (requested.size || verificationBaseline))) throw corrupt();
         if (!verificationMode) verificationBaseline = true;
         break;
+      case 'verification.qaProbe':
+        if (!verificationMode || verificationFinished) throw corrupt();
+        break;
       case 'verification.completed':
         if (
           verificationFinished ||

@@ -1,11 +1,11 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {constants, realpathSync, statSync} from 'node:fs';
+import {constants, realpathSync} from 'node:fs';
 import {lstat, mkdir, mkdtemp, open, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 import type {VerificationCoverage, VerificationOracle} from '@cosmew/contracts';
-import {gitArgs, gitEnvironment} from './trusted-git';
+import {gitArgs, gitEnvironment, trustedGitExecutable} from './trusted-git';
 
 const MAX_ENTRIES = 5000;
 const MAX_STATUS_BYTES = 2 * 1024 * 1024;
@@ -47,35 +47,9 @@ export function workspaceFingerprintDigest(
   ]);
 }
 
-function windowsGit(root: string): string | undefined {
-  const workspace = realpathSync.native(root);
-  const outside = (path: string) => {
-    const delta = relative(workspace, path);
-    return isAbsolute(delta) || delta === '..' || delta.startsWith('..\\');
-  };
-  const installed = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
-    .filter((path): path is string => !!path)
-    .map(path => join(path, 'Git', 'cmd'));
-  const search = (process.env.PATH ?? process.env.Path ?? '')
-    .split(';')
-    .map(path => path.trim().replace(/^"(.*)"$/, '$1'));
-  for (const directory of [...installed, ...search]) {
-    if (!/^[a-z]:[\\/]/i.test(directory) || !outside(directory)) continue;
-    try {
-      const physical = realpathSync.native(directory);
-      if (!outside(physical)) continue;
-      const executable = realpathSync.native(join(physical, 'git.exe'));
-      if (outside(executable) && statSync(executable).isFile()) return executable;
-    } catch {
-      // The next installed location may have Git.
-    }
-  }
-}
-
 function git(root: string, args: string[], signal: AbortSignal, env?: Record<string, string>) {
   // Use a host executable and refuse workspace-controlled PATH entries.
-  const windows = process.platform === 'win32';
-  const executable = windows ? windowsGit(root) : '/usr/bin/git';
+  const executable = trustedGitExecutable(root);
   if (!executable) throw new Error('Trusted Git executable is unavailable');
   return new Promise<{code: string | number | undefined; stdout: string; stderr: string}>(done => {
     execFile(
@@ -86,7 +60,6 @@ function git(root: string, args: string[], signal: AbortSignal, env?: Record<str
         env: {
           ...gitEnvironment(),
           ...env,
-          ...(windows ? {SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: 'NUL'} : {}),
         },
         signal,
         killSignal: 'SIGKILL',

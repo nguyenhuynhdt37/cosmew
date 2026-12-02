@@ -397,3 +397,42 @@ Tóm tắt giới hạn 480 ký tự. Trích dẫn chẩn đoán được cắt 
 IPC giữ phiên bản 4, với các RPC mới dùng luồng kiểm tra method hiện có. Schema
 SQLite giữ nguyên. Chế độ Off giữ JSONL 1.85 và phiên không có verdict cũ không
 lấy fingerprint hoặc phát sự kiện kiểm chứng.
+
+## R01 giai đoạn 7A và 7B, QA subagent tương tác (contract 1.97)
+
+Ngày 2026-12-02. `qaSubagent` nhận `off`, `readonly` hoặc `interactive` trong
+lượt bật host verification. `exploratory: true` cũ vẫn chạy một lần theo luồng
+advisory. Khi bật QA tường minh, `qaBlocking` và `isolateProbesToQa` mặc định
+bật. QA chạy tối đa một lần mỗi generation khi đã có tiêu chí binding hoặc có
+tệp thay đổi. Các lệnh và thao tác ghi bắt buộc phải có bằng chứng đạt trước
+khi chạy QA. QA có thể tự thu bằng chứng cho tiêu chí runtime được giao riêng.
+
+- `readonly` dùng các probe quan sát và HTTP GET, HEAD hoặc OPTIONS.
+  `interactive` thêm thao tác điều hướng và tương tác UI, PTY và HTTP thay đổi
+  dữ liệu trên máy chủ loopback thuộc phiên theo chính sách dispatcher. Tool ghi
+  tệp, shell tổng quát, upload và eval bị chặn trong mọi chế độ QA. Quyền của
+  ToolDispatcher, sandbox và plan mode áp dụng cho mọi lần gọi.
+- Host chỉ gửi diff của tệp thay đổi mà Read policy cho phép. Diff được redact rồi
+  cắt theo UTF-8, tối đa 12.000 byte. Model QA nhận gói yêu cầu, bằng chứng và diff
+  trong ngữ cảnh riêng. `qaModel` chọn model từ tài khoản chỉ định hoặc catalog
+  của các tài khoản đã cấu hình. Nếu không tìm thấy, host báo và dùng model của
+  coder. Model có vision nhận ảnh chụp đã xác thực qua lượt QA để đánh giá hình
+  ảnh Tier 2 cùng dữ kiện Tier 1 của host, tính trong ngân sách QA.
+- Finding có thể chặn khi trích ID bằng chứng mới từ kết quả tool thành công hoặc
+  có đường dẫn tương đối được host xác thực. Host lọc tham chiếu ở cả explorer
+  và core. Lỗi chặn mở vòng sửa với triệu chứng, bước tái hiện và bằng chứng đã
+  redact. Chữ ký finding không dùng ID receipt nên lỗi lặp dừng ở `repeated_failure`.
+  Luồng QA tương tác và các vòng sửa dùng chung 25% ngân sách dự trữ.
+- Coder không thấy các tool HTTP, PTY và MCP browser/UI khi bật probe isolation.
+  `verification_plan` vẫn có thể xuất hiện. Trạng thái `… QA step/maxSteps` được
+  phát trong lúc chạy và bỏ khỏi journal. Các receipt runtime đã xác thực được
+  lưu để core kiểm tra tiêu chí. IPC vẫn là 4 và SQLite giữ schema cũ. Host
+  verification Off giữ JSONL 1.85 và không thu Git diff QA.
+
+Dùng `cosmew exec --verify-qa interactive --verify-qa-model <modelId>` để bật
+QA headless. Nếu chưa chọn chế độ host verification thì cờ này dùng Adaptive.
+`--verify off` tắt cả QA. Mã thoát 3 bao gồm lỗi QA chặn còn hiệu lực.
+Trong REPL bật một chế độ host verification, rồi dùng
+`/verify qa <off|readonly|interactive>`, `/verify qa-blocking <on|off>`,
+`/verify qa-model <modelId|default>` và `/verify isolate-probes <on|off>`.
+Provider và browser MCP bên ngoài fixture vẫn **Needs verification**.

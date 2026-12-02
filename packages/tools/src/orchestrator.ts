@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {
   FutrynError,
+  normalizeVerificationQaPath,
   toolResultSchema,
   uiProbeTool,
   verificationProbeSchema,
@@ -154,6 +155,7 @@ export class ToolOrchestrator {
       commandObservation: _commandObservation,
       mcpReport: _mcpReport,
       verificationProbe,
+      readPaths: _readPaths,
       lessonPaths: earlyPaths,
       lessonEvidence: _producerEvidence,
       verification: _producerVerification,
@@ -680,6 +682,7 @@ export class ToolOrchestrator {
             ? {
                 enabled: true,
                 authorizeNetwork,
+                ...(verification.qaReadPaths ? {qaReadPaths: true as const} : {}),
                 ...(probeCommand
                   ? {
                       authorizeKeys: () =>
@@ -712,6 +715,20 @@ export class ToolOrchestrator {
         );
         const probe = browserProbe ?? uiProbe;
         if (observation && probe) observation.probe = probe;
+      }
+      if (
+        observation &&
+        verification?.qaReadPaths &&
+        output.status === 'ok' &&
+        (prepared.kind === 'read' || prepared.kind === 'search') &&
+        prepared.file.root === this.options.workspace.root
+      ) {
+        const paths = prepared.kind === 'read' ? [prepared.file.relative] : (output.readPaths ?? []);
+        const verified = paths.flatMap(raw => {
+          const path = normalizeVerificationQaPath(raw);
+          return path && this.options.redact(path) === path ? [path] : [];
+        });
+        if (verified.length) observation.readPaths = verified.slice(0, 64);
       }
       if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
         const {stdout, stderr, output: combinedOutput, identity, truncated, orphanWarning} = output.commandObservation;

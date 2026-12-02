@@ -7,6 +7,9 @@ import {
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
   verificationModeSchema,
+  verificationQaModeSchema,
+  verificationQaModelSchema,
+  type VerificationQaModel,
   parseBatchCommand,
   parseLoopCommand,
   parseScheduleCommand,
@@ -739,7 +742,43 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
 }
 
 export const VERIFY_USAGE =
-  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify exploratory|review <on|off> · /verify report [md|json]';
+  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify exploratory|review <on|off> · /verify qa <off|readonly|interactive> · /verify qa-blocking <on|off> · /verify qa-model <modelId|accountId:modelId|default> · /verify isolate-probes <on|off> · /verify report [md|json]';
+
+const QA_MODE_NOTICES = {
+  off: 'QA Subagent off for this session.',
+  readonly: 'QA Subagent readonly for this session · it reads the workspace and collects read-only evidence.',
+  interactive:
+    'QA Subagent interactive for this session · it drives MCP, PTY and HTTP probes through the ToolDispatcher and may not edit code.',
+} as const;
+
+/**
+ * `/verify qa-model` argument. Like the CLI, a model ID keeps its exact spelling, including case,
+ * slashes and colons; `accountId:modelId` is split only when the prefix names a configured account,
+ * so colon-bearing model IDs such as `llama3:8b` stay intact.
+ */
+export function parseVerificationQaModel(
+  raw: string,
+  accountIds: readonly string[],
+): VerificationQaModel | null | undefined {
+  if (!raw || /[\s\p{Cc}\p{Cf}]/u.test(raw) || raw.startsWith('-')) return undefined;
+  if (raw.toLowerCase() === 'default') return null;
+  const colon = raw.indexOf(':');
+  const accountId = colon > 0 ? raw.slice(0, colon) : undefined;
+  const candidate =
+    accountId !== undefined && accountIds.includes(accountId)
+      ? {accountId, modelId: raw.slice(colon + 1)}
+      : {modelId: raw};
+  const parsed = verificationQaModelSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function configuredAccountIds(client: CosmewClient): string[] {
+  try {
+    return client.listAccounts().map(account => account.id);
+  } catch {
+    return [];
+  }
+}
 
 function recheckFailure(error: unknown): string {
   const code = error instanceof FutrynError ? error.code : 'ERROR';
@@ -819,6 +858,44 @@ async function verifyCommand(host: CommandHost, args: string): Promise<boolean |
       );
       host.notice(
         `${sub === 'review' ? 'Independent review' : 'Exploratory verification'} ${toggle} for this session.`,
+      );
+      return;
+    }
+    case 'qa': {
+      const qaMode = verificationQaModeSchema.safeParse(toggle);
+      if (!qaMode.success) break;
+      await callClient(client, 'setVerificationOptions', {qaSubagent: qaMode.data});
+      host.notice(QA_MODE_NOTICES[qaMode.data]);
+      return;
+    }
+    case 'qa-blocking':
+    case 'isolate-probes': {
+      if (toggle !== 'on' && toggle !== 'off') break;
+      const value = toggle === 'on';
+      await callClient(
+        client,
+        'setVerificationOptions',
+        sub === 'qa-blocking' ? {qaBlocking: value} : {isolateProbesToQa: value},
+      );
+      host.notice(
+        sub === 'qa-blocking'
+          ? value
+            ? 'QA blocking on for this session · blocking QA findings fail verification.'
+            : 'QA blocking off for this session · QA findings are advisory.'
+          : value
+            ? 'Probe isolation on for this session · runtime probes run only inside the QA Subagent.'
+            : 'Probe isolation off for this session · the main agent may run runtime probes.',
+      );
+      return;
+    }
+    case 'qa-model': {
+      const qaModel = parseVerificationQaModel(target, configuredAccountIds(client));
+      if (qaModel === undefined) break;
+      await callClient(client, 'setVerificationOptions', {qaModel});
+      host.notice(
+        qaModel
+          ? `QA model set to ${qaModel.modelId}${qaModel.accountId ? ` on account ${qaModel.accountId}` : ''} for this session.`
+          : 'QA model reset to the coding model for this session.',
       );
       return;
     }

@@ -196,6 +196,7 @@ export interface ToolPort {
   verificationProbes?(): ToolDescriptor[];
   verificationHasBackgroundTask?(): boolean;
   verificationBrowserTools?(): string[];
+  verificationMcpDescriptors?(): ToolDescriptor[];
   verificationDesktopTools?(): string[];
   verificationMobileTools?(): string[];
   verificationSurface?(): Promise<import('./verification').ProductSurfaceProfile | undefined>;

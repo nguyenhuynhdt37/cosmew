@@ -20,7 +20,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85. Enabled runs advertise 1.96. Adaptive also exits 3 when a concrete binding
+envelope version 1.85. Enabled runs advertise 1.97. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -135,6 +135,30 @@ does not spend provider tokens. Its optional `recheck` result reports the number
 run and a reason when an eligible command was skipped. IPC 4 and SQLite schemas stay unchanged.
 Off runs retain the 1.85 JSONL envelope. Off sessions without a historical verdict perform no
 verification freshness work. [ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.97 adds the optional session settings `qaSubagent` (`off`, `readonly`, or
+`interactive`), `qaBlocking`, `qaModel` ({`accountId?`, `modelId`}), and
+`isolateProbesToQa`. The existing `setVerificationOptions` RPC accepts these settings.
+Without an explicit QA mode, `exploratory: true` continues to run the legacy advisory review.
+An explicitly enabled QA mode defaults to blocking findings and probe isolation.
+
+Verdicts may carry `exploratory.mode`, `exploratory.blocking` and up to eight
+`exploratory.findings`. Each finding has a scenario, symptom and severity, with
+optional evidence ID, workspace-relative file, line and candidate module. The host
+accepts a blocking failure only in its tracked-write generation and with a verified
+file or a fresh evidence ID. It can reopen correction even when every binding
+criterion passed. An identical gap terminates as `repeated_failure`. Headless runs
+with an unresolved blocking QA failure exit 3.
+
+Live `verification.updated` events may carry `verdict.qaActivity` with `phase`,
+`step`, `maxSteps` and optional `tool` and `detail`. These transient events have
+no `continuing` marker and are excluded from the execution journal. Authorized,
+typed runtime probe receipts can satisfy isolated runtime criteria. The private journal
+records these as `verification.qaProbe` with `callId` and `probe`. The bounded,
+policy-filtered Git excerpt and screenshot attachments remain in the QA request
+context. IPC retains protocol 4 and the SQLite schema stays unchanged.
+The verification Off JSONL envelope remains 1.85.
+[ADR 0147](../adr/0147-host-verification.md)
 
 ## Earlier shared contracts
 

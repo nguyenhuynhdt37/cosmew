@@ -289,6 +289,7 @@ export function commandGrantTarget(
 }
 
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
+  readPaths?: string[];
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];
   /** Separate MCP text and structured content for internal verification only. */

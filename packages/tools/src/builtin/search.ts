@@ -123,16 +123,19 @@ export function formatGrep(
   input: z.infer<typeof grepInput>,
   base: string,
   notes: string[],
-): {status: 'ok'; content: string; target: string; truncated?: true} {
+  qaReadPaths?: true,
+): {status: 'ok'; content: string; target: string; truncated?: true; readPaths?: string[]} {
   const mode = input.output_mode ?? 'content';
   const entries: string[] = [];
+  const paths = qaReadPaths ? new Map<number, string>() : undefined;
   const offset = input.offset ?? 0;
   const limit = input.head_limit ?? LIMITS.results;
   let lineClipped = false;
-  if (mode === 'files_with_matches') for (const hit of hits) entries.push(hit.path);
-  else if (mode === 'count') for (const hit of hits) entries.push(`${hit.path}:${hit.count}`);
-  else
-    for (const hit of hits) {
+  for (const hit of hits) {
+    if (mode === 'files_with_matches' || mode === 'count') {
+      paths?.set(entries.length, hit.path);
+      entries.push(mode === 'count' ? `${hit.path}:${hit.count}` : hit.path);
+    } else {
       let previous = -1;
       for (const entry of hit.lines) {
         if (entries.length && previous !== -1 && entry.line > previous + 1) entries.push('--');
@@ -140,10 +143,12 @@ export function formatGrep(
         const {text, clipped} = clipLineAroundMatch(entry.text, LIMITS.lineChars, entry.submatch);
         if (clipped && entries.length >= offset && entries.length < offset + limit) lineClipped = true;
         const marker = entry.match ? ':' : '-';
+        paths?.set(entries.length, hit.path);
         entries.push(`${hit.path}${marker}${entry.line}${marker}${text}${clipped ? ' [line truncated]' : ''}`);
         previous = entry.line;
       }
     }
+  }
   const page = entries.slice(offset, offset + limit);
   const clipped = clipBytes(page.join('\n'), LIMITS.readOutputBytes);
   const lastNewline = clipped.clipped ? clipped.text.lastIndexOf('\n') : -1;
@@ -174,6 +179,15 @@ export function formatGrep(
     status: 'ok',
     content: body + (all.length ? `\n\n[${all.join('; ')}]` : ''),
     target: base,
+    ...(paths
+      ? {
+          readPaths: [
+            ...new Set(
+              [...paths].flatMap(([index, path]) => (index >= offset && index < offset + shown ? [path] : [])),
+            ),
+          ].slice(0, 64),
+        }
+      : {}),
     ...(more || lineClipped || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
   };
 }

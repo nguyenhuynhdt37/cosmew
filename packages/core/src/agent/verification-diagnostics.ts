@@ -81,6 +81,23 @@ export function buildDiagnosticBundle({
     if (value?.visionSummary) symptom('Visual inspection: ' + value.visionSummary);
     for (const issue of value?.visionIssues ?? []) symptom(`Visual issue (${issue.area}): ${issue.description}`);
   };
+  const findings = verdict.exploratory?.findings ?? [];
+  for (const severity of ['blocking', 'advisory']) {
+    for (const finding of findings) {
+      if (finding.severity !== severity) continue;
+      symptom(finding.symptom);
+      step('QA scenario: ' + finding.scenario);
+      const location = finding.file && (finding.line ? `${finding.file}:${finding.line}` : finding.file);
+      if (evidenceSnippets.length < 8)
+        evidenceSnippets.push({
+          source: 'QA Subagent',
+          ...(finding.evidenceId ? {evidenceId: clean(finding.evidenceId, redact).slice(0, 160)} : {}),
+          detail: clean([location, finding.symptom].filter(Boolean).join(' — '), redact).slice(0, 600),
+        });
+      if (finding.file) candidate(finding.file);
+      if (finding.candidateModule) candidate(finding.candidateModule);
+    }
+  }
   const fresh = verdict.evidence.filter(
     item => related.has(item.id) && !item.stale && item.generation === verdict.generation,
   );

@@ -14,6 +14,8 @@ import type {PickerItem} from '../../../core/ui/list-picker-types';
 import {
   verificationOptionsLine,
   verificationProgressLine,
+  verificationQaActivityLine,
+  verificationQaFindingLocation,
   verificationStatusLine,
 } from '../../../core/features/verification/logic';
 
@@ -39,6 +41,8 @@ const probeLabels = {
   mobile: 'Mobile UI',
 } as const;
 const evidenceIcons = {pass: '✔', fail: '✗', unknown: '◌', blocked: '⚠'} as const;
+/** QA findings shown in the panel; `/verify report` keeps the full bounded list. */
+const QA_FINDING_ROWS = 4;
 
 const coverageNotes = {
   partial: 'Shell write coverage is limited to pinned oracle files.',
@@ -68,6 +72,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
   });
   const options = createMemo(() => verificationOptionsLine(snapshot().options));
   const progress = createMemo(() => verificationProgressLine(snapshot().rounds));
+  const qaActivity = createMemo(() => verificationQaActivityLine(snapshot().verdict));
   const rows = createMemo((): VerificationRow[] => {
     const verdict = snapshot().verdict;
     if (!verdict) return [];
@@ -132,8 +137,17 @@ export function VerificationDialog(props: VerificationDialogProps) {
           ]
         : []),
     ];
+    const qaFindings = (verdict.exploratory?.findings ?? []).slice(0, QA_FINDING_ROWS).map((finding, index) => ({
+      id: `qa-finding:${index}`,
+      label: `[${finding.severity}] ${finding.scenario.replace(/\s+/g, ' ')}`,
+      description: [finding.symptom.replace(/\s+/g, ' '), verificationQaFindingLocation(finding)]
+        .filter(Boolean)
+        .join(' · '),
+      group: 'QA Subagent',
+    }));
     return [
       ...overview,
+      ...qaFindings,
       ...(diagnostics?.symptoms.slice(0, 4).map((symptom, index) => ({
         id: `symptom:${index}`,
         label: symptom.replace(/\s+/g, ' '),
@@ -225,6 +239,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
               )}
             </Show>
             <Show when={progress()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
+            <Show when={qaActivity()}>{line => <TextLine wrap="truncate-end">{line()}</TextLine>}</Show>
             <Show when={rows().length}>
               <Box height={1} />
               <ListPicker
@@ -237,6 +252,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
                     4 -
                     (verdict().correctionRounds ? 1 : 0) -
                     (progress() ? 1 : 0) -
+                    (qaActivity() ? 1 : 0) -
                     (options() ? 1 : 0),
                 )}
                 keepDescriptions

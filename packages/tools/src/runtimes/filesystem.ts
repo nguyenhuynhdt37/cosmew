@@ -37,11 +37,16 @@ export class FileSystemRuntime {
   instruction(file: ResolvedPath, maxBytes: number) {
     return this.options.workspace.readBytes(file, maxBytes);
   }
-  grep(base: ResolvedPath, input: z.infer<typeof grepInput>, signal?: AbortSignal): Promise<ToolOutput> {
+  grep(
+    base: ResolvedPath,
+    input: z.infer<typeof grepInput>,
+    signal?: AbortSignal,
+    qaReadPaths?: true,
+  ): Promise<ToolOutput> {
     const deadline = Date.now() + (this.options.searchDeadlineMs ?? LIMITS.deadlineMs);
     return this.ripgrep
-      ? this.grepWithRipgrep(this.ripgrep, base, input, deadline, signal)
-      : this.grepBuiltIn(base, input, deadline, signal);
+      ? this.grepWithRipgrep(this.ripgrep, base, input, deadline, signal, qaReadPaths)
+      : this.grepBuiltIn(base, input, deadline, signal, qaReadPaths);
   }
 
   /** Trusted ripgrep, resolved once; null selects the built-in search. */
@@ -61,6 +66,7 @@ export class FileSystemRuntime {
     input: z.infer<typeof grepInput>,
     deadline: number,
     signal?: AbortSignal,
+    qaReadPaths?: true,
   ): Promise<ToolOutput> {
     const outcome = await ripgrepSearch({
       rg,
@@ -79,10 +85,16 @@ export class FileSystemRuntime {
         target: base.relative,
         content: `ripgrep rejected the search:\n${outcome.error}`,
       };
-    return formatGrep(outcome.files, input, base.relative, [
-      ...(outcome.cut ? ['search output was cut short; narrow the pattern, path or glob'] : []),
-      ...skippedNote(outcome.skippedSecret),
-    ]);
+    return formatGrep(
+      outcome.files,
+      input,
+      base.relative,
+      [
+        ...(outcome.cut ? ['search output was cut short; narrow the pattern, path or glob'] : []),
+        ...skippedNote(outcome.skippedSecret),
+      ],
+      qaReadPaths,
+    );
   }
 
   private grepBuiltIn(
@@ -90,6 +102,7 @@ export class FileSystemRuntime {
     input: z.infer<typeof grepInput>,
     deadline: number,
     signal?: AbortSignal,
+    qaReadPaths?: true,
   ): Promise<ToolOutput> {
     const query = grepQuery(input);
     if (!compilePattern(input.pattern, input.ignoreCase))
@@ -139,6 +152,7 @@ export class FileSystemRuntime {
               ...(query.before || query.after ? ['context lines need ripgrep and were not included'] : []),
               ...skippedNote(event.data.skippedSecret + skippedSecret),
             ],
+            qaReadPaths,
           ),
         );
       };

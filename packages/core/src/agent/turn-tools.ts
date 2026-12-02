@@ -169,6 +169,7 @@ export function withoutAttachments(result: ToolResult): ToolResult {
 export interface TurnToolsOptions {
   port?: ToolPort;
   verification?: VerificationDispatch;
+  hideTool?: (name: string) => boolean;
   verificationSignal?(): AbortSignal | undefined;
   verificationExhausted?(): boolean;
   workspaceRoot?: string;
@@ -394,6 +395,8 @@ export class TurnTools {
 
   /** A reason not to run this call at all: a used-up budget or an earlier denied write. */
   private refusal(call: ToolCall): ToolResult | undefined {
+    if (this.options.hideTool?.(call.name))
+      return this.errorResult(call, 'UNKNOWN_TOOL', 'This probe is reserved for the QA subagent.');
     const {budget} = this.options;
     if (budget.maxToolCalls !== undefined && this.executed >= budget.maxToolCalls) {
       return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
