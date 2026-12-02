@@ -601,3 +601,29 @@ kết quả QA hiện có nếu thế hệ thay đổi trùng khớp, và có th
 lần ghi tiếp theo nếu lượt vẫn còn ngân sách. Công cụ và các trường gợi ý
 là phần mở rộng tùy chọn của host. JSONL dùng contract 1.98, Off dùng 1.85,
 Goal với Off dùng 1.90, transport dùng IPC v6 và schema SQLite giữ nguyên.
+
+## R01 giai đoạn 10, chạy lại kiểm chứng và báo cáo QA bằng ngôn ngữ người dùng
+
+`/verify rerun [criterion]` hoạt động trong các chế độ đã bật kiểm chứng, kể cả
+khi verdict còn mới và đã đạt, QA chưa hoàn tất, hoặc phiên chưa có verdict.
+Khi không chỉ định tiêu chí, agent ưu tiên các tiêu chí chưa đạt và kiểm tra lại
+toàn bộ tiêu chí ràng buộc nếu chúng đều đã đạt. Nếu chưa có tiêu chí ràng buộc,
+agent kiểm chứng các thay đổi hiện tại. Prompt chỉ dùng mã tiêu chí, trạng thái
+và dữ kiện do host tạo. Mã không tồn tại và đề xuất của model vẫn bị từ chối.
+
+Host giữ các yêu cầu ràng buộc của phiên cho lượt chạy lại và yêu cầu bằng chứng
+mới cho lệnh kiểm tra và probe runtime. QA ưu tiên đường dẫn được ghi trong lượt,
+sau đó đến thao tác ghi trước đó trong phiên, rồi đến tối đa 64 đường dẫn từ Git
+diff chưa commit đã qua chuẩn hoá, kiểm tra quyền đọc và lọc bí mật. Lượt chạy lại
+có thể gọi `verify_qa` ngay từ yêu cầu model đầu tiên khi công cụ khả dụng.
+Lời gọi QA chủ động cũng dùng phạm vi dự phòng này nếu lượt chưa ghi tệp.
+Hỏi đáp thông thường không tra cứu các đường dẫn Git dự phòng.
+
+QA viết phần tóm tắt, kịch bản và triệu chứng theo ngôn ngữ của yêu cầu, giữ
+nguyên khoá JSON, giá trị enum, đường dẫn và mã bằng chứng. Agent chính giải thích
+kết quả, lỗi và giới hạn cho người dùng bằng cùng ngôn ngữ. Nếu stop hook phát
+hiện finding có bằng chứng hoặc lỗi mạng, provider hay timeout mà agent chưa thấy,
+host có thể dành đúng một yêu cầu model chỉ để báo cáo, với danh sách công cụ rỗng.
+Yêu cầu này dùng ngân sách còn lại, không tính là một vòng sửa. Host giữ verdict
+đã tính nếu không thể hoàn tất phần báo cáo. JSONL dùng contract 1.98, Off dùng
+1.85, Goal với Off dùng 1.90, transport dùng IPC v6 và schema SQLite giữ nguyên.

@@ -206,7 +206,7 @@ describe('/verify subcommands', () => {
     }
   });
 
-  test('/verify rerun submits a concise prompt for unmet, drifted or selected criteria', async () => {
+  test('/verify rerun submits prompts for unmet, drifted, passing, selected or missing criteria', async () => {
     const fixture = dialogFixture();
     const spy = spyOn(fixture.client, 'verification').mockReturnValue(snap({verdict: unmetVerdict()}));
     try {
@@ -234,15 +234,18 @@ describe('/verify subcommands', () => {
       await routeCommand(host, '/verify rerun missing');
       spy.mockReturnValue(snap({freshness: 'current'}));
       await routeCommand(host, '/verify rerun');
+      expect(submitted[3]!.text).toContain('[c1] (last status: pass)');
+      expect(submitted[3]!.text).toContain('[c2] (last status: pass)');
+      expect(submitted[3]!.text).toContain('verify_qa');
       spy.mockReturnValue(snap({verdict: null}));
       await routeCommand(host, '/verify rerun');
+      expect(submitted[4]!.text).toStartWith('Re-verify the current changes in this session.');
+      expect(submitted[4]!.text).toContain("user's language");
       spy.mockReturnValue(snap({mode: 'off', verdict: unmetVerdict()}));
       await routeCommand(host, '/verify rerun');
-      expect(submitted).toHaveLength(3);
+      expect(submitted).toHaveLength(5);
       expect(notices).toEqual([
         'Unknown verification criterion "missing". Open /verify to see criterion ids.',
-        'Every verification criterion already passed and the result is current. Use /verify check to re-run its checks.',
-        'No verification result to re-run yet. Send a request with verification on first.',
         'Verification is off for this session. Use /verify light|strict|adaptive before /verify rerun.',
       ]);
 

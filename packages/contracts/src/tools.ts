@@ -202,6 +202,7 @@ export interface ToolPort {
   verificationDesktopTools?(): string[];
   verificationMobileTools?(): string[];
   verificationSurface?(): Promise<import('./verification').ProductSurfaceProfile | undefined>;
+  verificationChangedPaths?(): Promise<readonly string[]> | readonly string[];
   verificationWorkspace?(dispatch: VerificationDispatch): Promise<void>;
   verificationOracle?(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined>;
   invoke(

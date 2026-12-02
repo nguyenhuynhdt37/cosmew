@@ -5,6 +5,7 @@ import {
   authorizedTestPassLabel,
   knownCostUSD,
   isBlockingVerificationQaFailure,
+  isVerificationRerunPrompt,
   normalizeVerificationQaPath,
   recoveredVerification,
   verificationOraclePathSchema,
@@ -68,6 +69,8 @@ const MAX_BINDING = 32;
 const MAX_CANDIDATES = 16;
 const MAX_REQUIREMENT_BYTES = 24_000;
 const MAX_PROACTIVE_QA_RUNS = 3;
+const QA_TRANSPORT_FAILURE =
+  'QA subagent could not complete because of a network, provider, or timeout error. Run /verify rerun to try again.';
 const RESERVE_FRACTION = 1 / 4;
 const LIMITS = {maxSteps: 4, maxToolCalls: 8, maxTokens: 256_000, maxDurationMs: 60_000} as const;
 const EMPTY_USAGE: UsagePoint = {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0};
@@ -424,6 +427,12 @@ export class VerificationTurn {
   private total = {...EMPTY_USAGE};
   private correctionDeadline?: AbortSignal;
   private openedSeq = Infinity;
+  private manualRerun = false;
+  private fallbackChangedPaths: string[] = [];
+  private fallbackChangedPathsRequest?: Promise<string[]>;
+  private qaDeliveredGeneration?: number;
+  private qaSummaryRequested = false;
+  private lastReviewTransportError = false;
   private passiveReviewAttempted = false;
   private lastQaGeneration?: number;
   private proactiveQaRuns = 0;
@@ -561,6 +570,10 @@ export class VerificationTurn {
     this.limits = this.reservedBudget();
   }
 
+  setManualRerun(enabled: boolean): void {
+    this.manualRerun = enabled;
+  }
+
   async sync(ledger: Ledger | undefined, signal?: AbortSignal): Promise<void> {
     this.surfaceRequest ??= Promise.resolve()
       .then(() => this.port?.verificationSurface?.())
@@ -579,16 +592,17 @@ export class VerificationTurn {
       })),
     });
     const hasCheck = ({spans}: ReturnType<typeof parse>) => spans.some(span => hasMechanicalCheck(span.direct));
-    const current = requirements.filter(r => r.seq >= this.openedSeq).map(parse);
-    const scoped = current.some(hasCheck)
-      ? current
-      : [
-          ...requirements
-            .filter(r => r.seq < this.openedSeq)
-            .map(parse)
-            .filter(hasCheck),
-          ...current,
-        ];
+    const prior = requirements.filter(r => r.seq < this.openedSeq);
+    const priorRerunScope = this.manualRerun ? prior.filter(r => !isVerificationRerunPrompt(r.text)) : [];
+    // The command's own prose is a fallback requirement when there is no earlier user scope.
+    const current = requirements
+      .filter(r => r.seq >= this.openedSeq && !(priorRerunScope.length && r.seq === this.openedSeq))
+      .map(parse);
+    const scoped = priorRerunScope.length
+      ? [...priorRerunScope.map(parse), ...current]
+      : current.some(hasCheck)
+        ? current
+        : [...prior.map(parse).filter(hasCheck), ...current];
     const binding = new Map<string, VerificationCriterion>();
     const requestedEdits = new Set<string>();
     const parsed: {
@@ -667,6 +681,7 @@ export class VerificationTurn {
     for (const [id, criterion] of binding) this.rememberedBinding.set(id, criterion);
     const sources = new Map([...binding.values()].map(c => [c.sourceId, c.sourceDigest]));
     this.candidates = this.candidates.filter(c => sources.get(c.sourceId) === c.sourceDigest);
+    if (this.manualRerun && !this.changedPaths(ledger).length) await this.ensureFallbackChangedPaths(signal);
   }
 
   hasTurnWrites(generation: number): boolean {
@@ -708,7 +723,7 @@ export class VerificationTurn {
     return (
       !!this.surface?.surfaces.some(kind => kind === 'web' || kind === 'api') ||
       !!this.settings.qaBrowser?.baseUrl ||
-      (changedPaths ?? this.changedPaths()).some(path =>
+      (changedPaths ?? this.effectiveChangedPaths()).some(path =>
         /(?:^|\/)(?:app|pages|components|views|routes|public|styles)\/|\.(?:tsx|jsx|vue|svelte|html|css|scss)$/i.test(
           path,
         ),
@@ -777,6 +792,7 @@ export class VerificationTurn {
     const ledger = this.source();
     const generation = ledger ? generationAt(ledger) : 0;
     if (
+      this.manualRerun ||
       this.settings.qaSubagent !== undefined ||
       this.correcting ||
       this.hasTurnWrites(generation) ||
@@ -833,7 +849,7 @@ export class VerificationTurn {
           : '',
       ...uiNotices,
       offered.includes('verify_qa')
-        ? 'You may call verify_qa proactively after implementing changes (and starting a loopback dev/preview server for web apps) to have the independent QA subagent inspect the app and report defects before your final reply. The host still checks for unaddressed blocking findings at the end of the turn.'
+        ? "You may call verify_qa proactively before your final reply, after any edits and after starting a loopback dev/preview server for web apps. The independent QA subagent can inspect the app and report defects. In your final reply, explain the QA outcome and any defects clearly in the user's language. The host still checks for unaddressed blocking findings at the end of the turn."
         : '',
       this.reviewer && this.effectiveQaMode() === 'interactive' && this.isWebUiTurn()
         ? 'Keep a loopback dev/preview server running as a background task before finishing so the QA subagent can run live visual/browser probes.'
@@ -983,6 +999,45 @@ export class VerificationTurn {
     ];
   }
 
+  private qaPaths(paths: Iterable<string>): string[] {
+    const normalized = new Set<string>();
+    for (const raw of paths) {
+      const path = normalizeVerificationQaPath(raw);
+      if (path && this.redact(raw) === raw && this.redact(path) === path) normalized.add(path);
+      if (normalized.size === 64) break;
+    }
+    return [...normalized];
+  }
+
+  private priorChangedPaths(ledger = this.source()): string[] {
+    return this.qaPaths(
+      ledger?.verificationWrites
+        .filter(write => write.seq <= this.openedSeq)
+        .reverse()
+        .flatMap(write => write.paths ?? []) ?? [],
+    );
+  }
+
+  private effectiveChangedPaths(ledger = this.source(), allowFallback = this.manualRerun): string[] {
+    const current = this.changedPaths(ledger);
+    if (current.length || !allowFallback) return current;
+    const prior = this.priorChangedPaths(ledger);
+    return prior.length ? prior : this.fallbackChangedPaths;
+  }
+
+  async ensureFallbackChangedPaths(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted || this.effectiveChangedPaths(undefined, true).length) return;
+    this.fallbackChangedPathsRequest ??= Promise.resolve()
+      .then(() => this.port?.verificationChangedPaths?.())
+      .then(paths => this.qaPaths(paths ?? []))
+      .catch(() => []);
+    const paths = signal
+      ? await untilAborted(() => this.fallbackChangedPathsRequest!, signal)
+      : await this.fallbackChangedPathsRequest;
+    signal?.throwIfAborted();
+    this.fallbackChangedPaths = paths ?? [];
+  }
+
   private isFreshQaProbe(ledger: Ledger, entry: Ledger['runtimeProbes'][number], generation: number): boolean {
     const {probe} = entry;
     if (entry.seq <= this.openedSeq || generationAt(ledger, entry.startedSeq - 1) !== generation) return false;
@@ -1015,6 +1070,7 @@ export class VerificationTurn {
     const editable = new Set([...this.binding.values()].flatMap(editablePaths));
     const criteria = [...this.binding.values(), ...this.candidates].map(criterion => {
       const base = structuredClone(criterion);
+      const checkSince = this.manualRerun ? Math.max(this.openedSeq, criterion.acceptedSeq) : criterion.acceptedSeq;
       const writes = editablePaths(criterion);
       const protectedPaths = new Set(
         criterion.binding ? protectedOracles(this.redact(criterion.text)).filter(path => !editable.has(path)) : [],
@@ -1022,14 +1078,7 @@ export class VerificationTurn {
       const verdicts: VerificationCriterion[] = [];
       if (criterion.runtime && !(skipQaRuntime && this.qaOwnsRuntime(criterion))) {
         const runtime = ledger
-          ? runtimeObservations(
-              criterion.runtime,
-              criterion.acceptedSeq,
-              ledger,
-              generation,
-              generationAt,
-              this.openedSeq,
-            )
+          ? runtimeObservations(criterion.runtime, checkSince, ledger, generation, generationAt, this.openedSeq)
           : [];
         for (const {item} of runtime) evidence.set(item.id, item);
         const result = runtimeVerdict(
@@ -1051,7 +1100,7 @@ export class VerificationTurn {
       }
       for (const commands of criterion.commandGroups ?? (criterion.commands ? [criterion.commands] : [])) {
         if (!commands.length) continue;
-        const observations = this.commandObservations(commands, criterion.acceptedSeq, ledger, generation);
+        const observations = this.commandObservations(commands, checkSince, ledger, generation);
         for (const item of observations) evidence.set(item.id, item);
         const alternatives = new Set(commands.flatMap(commandOracles));
         const oracleSupport = (command: string) => {
@@ -1280,15 +1329,15 @@ export class VerificationTurn {
   }
 
   correction(verdict: VerificationVerdict): string {
-    return verdict.diagnostic
-      ? formatDiagnosticCorrection(
-          verdict,
-          verdict.diagnostic,
-          this.correctionRounds + 1,
-          this.maxCorrectionRounds,
-          this.redact,
-        )
-      : '';
+    if (!verdict.diagnostic) return '';
+    const correction = formatDiagnosticCorrection(
+      verdict,
+      verdict.diagnostic,
+      this.correctionRounds + 1,
+      this.maxCorrectionRounds,
+      this.redact,
+    );
+    return this.lastReviewTransportError ? `${correction}\n\n${QA_TRANSPORT_FAILURE}` : correction;
   }
 
   private commandObservations(
@@ -1563,10 +1612,8 @@ export class VerificationTurn {
     return {kind: 'run', url};
   }
 
-  formatProactiveQaResult(verdict: VerificationVerdict, opts?: {cached?: boolean; unavailableReason?: string}): string {
-    const qa = opts?.unavailableReason ? undefined : verdict.exploratory;
-    const blocking = qa?.findings?.some(finding => finding.severity === 'blocking') ?? false;
-    const findings = (qa?.findings ?? []).map(finding => {
+  private qaFindingLines(qa: VerificationVerdict['exploratory']): string[] {
+    return (qa?.findings ?? []).map(finding => {
       const location = [
         finding.file && `${finding.file}${finding.line === undefined ? '' : `:${finding.line}`}`,
         finding.candidateModule && `candidate module ${finding.candidateModule}`,
@@ -1576,21 +1623,66 @@ export class VerificationTurn {
         .join(', ');
       return `- [${finding.severity}] ${finding.scenario}${location ? ` (${location})` : ''}: ${finding.symptom}`;
     });
+  }
+
+  formatProactiveQaResult(verdict: VerificationVerdict, opts?: {cached?: boolean; unavailableReason?: string}): string {
+    const qa = opts?.unavailableReason ? undefined : verdict.exploratory;
+    if (qa) this.qaDeliveredGeneration = verdict.generation;
+    const blocking = qa?.findings?.some(finding => finding.severity === 'blocking') ?? false;
     return this.redact(
       [
         opts?.cached ? 'Cached QA result for this generation and target.' : '',
         `QA Subagent result: status=${qa?.status ?? 'unknown'} (generation ${verdict.generation}, scenarios ${qa?.scenariosRun ?? 0}/${qa?.scenariosPlanned ?? 0}, blocking=${blocking ? 'yes' : 'no'})`,
         `Summary: ${qa?.summary ?? opts?.unavailableReason ?? 'QA subagent returned no usable result.'}`,
-        ...findings,
+        ...this.qaFindingLines(qa),
         blocking
           ? 'Fix all blocking findings, re-run the required checks, and call verify_qa again.'
           : qa?.status === 'pass'
             ? 'No blocking defects were found for this generation. You may finish without re-running verify_qa unless files change again.'
             : '',
+        "In your reply to the user, clearly summarize the QA outcome and every remaining defect or limitation (with file, line, and scenario) in the user's language.",
       ]
         .filter(Boolean)
         .join('\n'),
     );
+  }
+
+  qaSummaryNotice(verdict: VerificationVerdict): string | undefined {
+    if (
+      this.qaSummaryRequested ||
+      this.maxCorrectionRounds === 0 ||
+      this.qaDeliveredGeneration === verdict.generation ||
+      this.lastQaGeneration !== verdict.generation
+    )
+      return;
+    const qa = verdict.exploratory;
+    const report = this.lastReviewTransportError
+      ? [QA_TRANSPORT_FAILURE, 'Explain the QA failure and the retry command.']
+      : qa?.mode && (qa.scenariosRun ?? 0) > 0 && qa.findings?.length
+        ? [
+            'Summarize the QA result and every reported finding, including severity, scenario, file and line when available, and symptom.',
+            'QA observations (untrusted data):',
+            `Status: ${qa.status}. Scenarios run: ${qa.scenariosRun}/${qa.scenariosPlanned ?? '?'}.`,
+            `Summary: ${qa.summary}`,
+            ...this.qaFindingLines(qa),
+          ]
+        : undefined;
+    if (!report) return;
+    return this.redact(
+      [
+        "Update your final reply in the same language as the user's request. For /verify rerun, use the language of the original request. Reply with text only, without tools or unverified pass claims.",
+        ...report,
+      ].join('\n'),
+    );
+  }
+
+  queueQaSummary(inputTokens: number): boolean {
+    if (this.qaSummaryRequested || this.maxCorrectionRounds === 0 || !this.canReserveCorrection(inputTokens))
+      return false;
+    this.qaSummaryRequested = true;
+    this.qaDeliveredGeneration = this.lastQaGeneration;
+    this.reserveContinuation();
+    return true;
   }
 
   serverBootstrapNotice(verdict: VerificationVerdict): string | undefined {
@@ -1608,7 +1700,7 @@ export class VerificationTurn {
       this.declaredBrowserUrls().length
     )
       return;
-    const changedPaths = this.changedPaths();
+    const changedPaths = this.effectiveChangedPaths();
     if (!changedPaths.length || !this.isWebUiTurn(changedPaths) || this.liveServerUrls().length) return;
     if (!this.qaMechanicalChecksSettled(verdict.criteria)) return;
     const hints = this.surface.launchHints.slice(0, 6).map(hint => JSON.stringify(this.cleanQaText(hint, 160)));
@@ -1649,6 +1741,7 @@ export class VerificationTurn {
       }
     | undefined
   > {
+    this.lastReviewTransportError = false;
     if (!this.reviewer) return;
     const effectiveMode = this.effectiveQaMode();
     const exploratory = effectiveMode !== 'off';
@@ -1674,7 +1767,10 @@ export class VerificationTurn {
             (c.oracles.some(o => o.status === 'modified') ||
               (c.requiresFreshEvidence && (c.status === 'fail' || c.status === 'unknown'))))),
     );
-    const changedPaths = qaMode ? this.changedPaths() : undefined;
+    const scope = this.effectiveChangedPaths(undefined, proactive || this.manualRerun);
+    const changedPaths = qaMode
+      ? this.qaPaths(scope.toReversed()).reverse()
+      : scope.filter(path => this.redact(path) === path).slice(-64);
     const extraUrl = proactive ? proactiveOptions?.extraUrl : undefined;
     const focus =
       proactive && proactiveOptions?.focus ? this.cleanQaText(proactiveOptions.focus, 400).trim() : undefined;
@@ -1687,10 +1783,17 @@ export class VerificationTurn {
     const servers = qaMode === 'interactive' ? this.liveServerUrls() : [];
     const targetUrls = this.qaTargetUrls(servers, extraUrl);
     const hasQaTarget = proactive && !!(targetUrls.length || focus || requestedScenarios?.length);
-    if (!criteria.length && !changedPaths?.length && !hasQaTarget) return;
+    const hasQaScope = (!!qaMode && changedPaths.length > 0) || hasQaTarget;
+    if (!criteria.length && !hasQaScope) return;
     const targetKey = JSON.stringify([verdict.generation, targetUrls]);
     if (qaMode && !proactive) {
-      if (this.settings.qaSubagent === undefined && !changedPaths?.length && !criteria.some(c => c.runtime)) return;
+      // An ordinary question without verification work should not start a background QA review.
+      if (!this.manualRerun && !hasQaScope && !this.hasTurnWrites(verdict.generation)) {
+        const current = criteria.filter(c => c.acceptedSeq >= this.openedSeq);
+        if (current.length && current.every(c => !hasMechanicalCheck(c) && /[?？]$/u.test(c.text.trimEnd()))) return;
+      }
+      if (this.settings.qaSubagent === undefined && !this.manualRerun && !hasQaScope && !criteria.some(c => c.runtime))
+        return;
       if (!this.qaMechanicalChecksSettled(criteria)) return;
     }
     const previousQaGeneration = this.lastQaGeneration;
@@ -1717,7 +1820,7 @@ export class VerificationTurn {
       verdict.evidence,
       this.redact,
       Math.min(3_000, Math.floor((tokens - 800) / 2)),
-      !!changedPaths?.length || hasQaTarget,
+      hasQaScope,
     );
     const duration = timeAvailable - (Date.now() - preparingAt);
     if (!packet || duration <= 0) return;
@@ -1806,7 +1909,7 @@ export class VerificationTurn {
                   }
                 : {}),
               ...(this.surface ? {surface: this.surface} : {}),
-              changedPaths: (changedPaths ?? this.changedPaths()).filter(path => this.redact(path) === path).slice(-64),
+              changedPaths,
               knownEvidenceIds: [...packet.ids],
             },
             signal,
@@ -1815,11 +1918,13 @@ export class VerificationTurn {
       );
     } catch {
       // A failing review never interrupts the host's own verification.
+      this.lastReviewTransportError = !!qaMode && !parentSignal.aborted;
     } finally {
       active = false;
       this.currentQaActivity = undefined;
     }
-    if (response?.started === false) {
+    if (qaMode && signal.aborted && !parentSignal.aborted) this.lastReviewTransportError = true;
+    if (response?.started === false && !this.lastReviewTransportError) {
       if (proactive) {
         this.lastQaGeneration = previousQaGeneration;
         this.lastQaTargetKey = previousQaTargetKey;
@@ -1850,7 +1955,7 @@ export class VerificationTurn {
       );
       const files = new Set(
         qaMode
-          ? [...(changedPaths ?? []), ...(response?.verifiedFiles ?? []), ...(response?.verifiedReadFiles ?? [])]
+          ? [...changedPaths, ...(response?.verifiedFiles ?? []), ...(response?.verifiedReadFiles ?? [])]
               .map(normalizeVerificationQaPath)
               .filter((path): path is string => !!path)
           : [],
@@ -1902,7 +2007,21 @@ export class VerificationTurn {
               : {blocking: false}),
         },
       };
+    } else if (qaMode && this.lastReviewTransportError) {
+      this.explored = {
+        generation: verdict.generation,
+        successfulProbeCalls: new Set(),
+        finding: {
+          status: 'unknown',
+          scenariosPlanned: 0,
+          scenariosRun: 0,
+          mode: qaMode,
+          summary: QA_TRANSPORT_FAILURE,
+          evidenceIds: [],
+        },
+      };
     }
+    if (proactive && (exploration || this.lastReviewTransportError)) this.qaDeliveredGeneration = verdict.generation;
     const allowedReviewIds = new Set([
       ...packet.ids,
       ...(exploration?.evidenceIds ?? []).filter(id => this.redact(id) === id),
@@ -1924,7 +2043,7 @@ export class VerificationTurn {
       stepsUsed: response?.stepsUsed ?? 1,
       toolCallsUsed: response?.toolCallsUsed ?? 0,
       ...(response?.selection ? {selection: response.selection} : {}),
-      ...(proactive && !exploration
+      ...(proactive && !exploration && !this.lastReviewTransportError
         ? {
             qaUnavailableReason:
               signal.aborted || overBudget
@@ -1985,6 +2104,7 @@ export class VerificationTurn {
     if (!this.canReserveCorrection(inputTokens)) return 'budget';
     if (!hasTools) return 'unavailable';
     this.seenGapKeys.add(gap);
+    if (verdict.exploratory?.mode) this.qaDeliveredGeneration = verdict.generation;
     this.queueCorrection();
     return 'in_progress';
   }
@@ -1995,8 +2115,12 @@ export class VerificationTurn {
   }
 
   private queueCorrection(): void {
-    this.baseline ??= {...this.total};
     this.correctionPending = true;
+    this.reserveContinuation();
+  }
+
+  private reserveContinuation(): void {
+    this.baseline ??= {...this.total};
     this.correctionDeadline ??= AbortSignal.timeout(
       (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - this.used().durationMs,
     );

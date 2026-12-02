@@ -266,16 +266,19 @@ test('a stable QA gap stops correction after an edit even when evidence IDs chan
     },
   });
   try {
-    await h.send(
+    const result = await h.send(
       '<task-notification>\nWelcome work resumed\nFinish the previously planned improvement.\n</task-notification>',
       [
         {id: 'first', name: 'write', input: {path: 'app.ts', content: 'export const label = "";'}},
         {text: 'Implemented.'},
         {id: 'second', name: 'write', input: {path: 'app.ts', content: 'export const label = " ";'}},
         {text: 'Corrected.'},
+        {text: 'QA still observes blank output for empty input.'},
       ],
     );
     expect(reviews).toBe(2);
+    expect(result.requests[4]?.tools ?? []).toEqual([]);
+    expect(result.requests[4]?.messages.at(-1)?.content).toContain('[blocking] Empty input');
     expect(h.verification()).toMatchObject({
       status: 'fail',
       required: 0,

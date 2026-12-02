@@ -91,6 +91,7 @@ export interface CheckpointRestore {
 
 export interface ToolDispatcherOptions {
   verificationSurface?: NonNullable<import('@cosmew/contracts').ToolPort['verificationSurface']>;
+  verificationChangedPaths?: NonNullable<import('@cosmew/contracts').ToolPort['verificationChangedPaths']>;
   /** Produces redacted host receipts for the optional lesson learner. */
   lessonsEnabled?: () => boolean;
   /** Only safe, bounded host projections. Never supplies a raw settings document. */

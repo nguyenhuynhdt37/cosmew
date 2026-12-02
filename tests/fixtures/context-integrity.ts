@@ -34,7 +34,8 @@ export interface WireRequest {
 
 type WireToolReply = {id: string; name: string; input: Record<string, unknown>; reportedInput?: number};
 type WireReply = {text: string} | WireToolReply | {calls: readonly WireToolReply[]};
-type Reply = WireReply | {respond(request: WireRequest): string | WireReply | Promise<string | WireReply>};
+type Reply =
+  WireReply | {respond(request: WireRequest): string | WireReply | Response | Promise<string | WireReply | Response>};
 
 export function chatReply(reply: WireReply) {
   const calls = 'calls' in reply ? reply.calls : 'id' in reply ? [reply] : [];
@@ -106,6 +107,7 @@ export function makeHarness(
     commandOutput?: string;
     commandNames?: readonly string[];
     verificationSurface?: (workspace: string) => NonNullable<ToolDispatcherOptions['verificationSurface']>;
+    verificationChangedPaths?: ToolDispatcherOptions['verificationChangedPaths'];
     workspaceFingerprint?: (workspace: string) => NonNullable<ToolDispatcherOptions['workspaceFingerprint']>;
     commandRuntime?: (workspace: string) => CommandRuntime;
     correctionReplies?: readonly Reply[] | ((round: number) => readonly Reply[]);
@@ -229,6 +231,7 @@ export function makeHarness(
     if (!reply) return Response.json({error: {message: 'Unexpected scripted model request'}}, {status: 422});
     if ('id' in reply) options.beforeReply?.(reply.id);
     const response = 'respond' in reply ? await reply.respond(body) : reply;
+    if (response instanceof Response) return response;
     const output = typeof response === 'string' ? {text: response} : response;
     outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
     return chatReply(output);
@@ -270,6 +273,7 @@ export function makeHarness(
         workspace: tree,
         workspaceFingerprint: options.workspaceFingerprint?.(tree.root),
         verificationSurface: options.verificationSurface?.(tree.root),
+        verificationChangedPaths: options.verificationChangedPaths,
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
@@ -304,6 +308,7 @@ export function makeHarness(
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
     verificationQa: dispatcher.verificationQa.bind(dispatcher),
     verificationSurface: () => dispatcher.verificationSurface(),
+    verificationChangedPaths: () => dispatcher.verificationChangedPaths(),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
     verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
     verificationLiveServerUrls: dispatcher.verificationLiveServerUrls.bind(dispatcher),

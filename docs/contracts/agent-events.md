@@ -189,6 +189,13 @@ progress and evidence. The stop hook reuses same-generation findings and still b
 defects. Further writes require fresh evidence. This behavior uses the existing contract 1.98 event
 shapes and envelopes. [ADR 0147](../adr/0147-host-verification.md)
 
+Phase 10 makes `/verify rerun [criterion]` available in enabled modes after a pass, an incomplete
+QA run, or before the first verdict. Reruns and proactive QA can recover scope from prior session
+writes or the policy-filtered uncommitted Git diff. Findings and transport failures can prompt one
+tool-free reply in the user's language via the existing `verification.updated` event with
+`continuing: true`. The saved verdict completes the turn if that request fails or exceeds its budget.
+[ADR 0147](../adr/0147-host-verification.md)
+
 ### Live-run verification fixes from `18fc6221`
 
 Edit clauses accept bounded outcome qualifiers such as `cho đúng`, `correctly`, and

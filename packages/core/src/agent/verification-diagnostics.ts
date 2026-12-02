@@ -282,6 +282,6 @@ export function formatDiagnosticCorrection(
       bundle.candidateModules,
       480,
     ),
-    'Use ordinary authorized tools to fix the underlying bug. Restart affected processes, re-run checks on the updated version, and re-verify previously passing criteria to check for regressions. Report any gaps that remain.',
+    "Use authorized tools to fix the bug. Restart affected processes, re-run checks, and re-verify previously passing criteria to check for regressions. Report any gaps that remain. In your reply to the user, clearly explain the verification/QA findings, what was fixed, and any remaining issues in the user's language.",
   ].join('\n\n');
 }

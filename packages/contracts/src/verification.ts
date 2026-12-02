@@ -138,6 +138,11 @@ export const verificationQaActivitySchema = z.object({
 });
 export type VerificationQaActivity = z.infer<typeof verificationQaActivitySchema>;
 
+/** Recognize the host's `/verify rerun` follow-up in a user turn. */
+export function isVerificationRerunPrompt(text: string): boolean {
+  return /^Re-verify the (?:previous request|current changes) in this session\./.test(text);
+}
+
 /** Canonical workspace-relative paths for citing QA findings. */
 export function normalizeVerificationQaPath(value: string): string | undefined {
   const path = value.replaceAll('\\', '/').replace(/^\.\//, '');

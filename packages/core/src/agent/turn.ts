@@ -4,6 +4,7 @@ import {
   uiProbeTool,
   isFileChangeTool,
   isSyntheticSystemNotification,
+  isVerificationRerunPrompt,
   messageSchema,
   providerReplaySchema,
   type VerificationEvent,
@@ -410,6 +411,8 @@ export class TurnRun {
     let forceCompaction = false;
     let rejectedContext: RequestContext | undefined;
     let reportAuthorizationBlock: AbortSignal | undefined;
+    let reportQaSummary:
+      {verdict: VerificationVerdict; next: Extract<NextStep, {kind: 'complete'}>; suffix?: string} | undefined;
     for (let round = 0, attempt = 0, requests = 0; ; requests++) {
       this.stop ??= this.budgetStop(round);
       if (
@@ -419,8 +422,11 @@ export class TurnRun {
         yield* this.completeAuthorizationBlock();
         return;
       }
-      if (this.provisional && (this.stop || this.verificationBudgetSpent())) {
-        yield* this.completeProvisional();
+      if (
+        this.provisional &&
+        (this.stop || this.verificationBudgetSpent() || (reportQaSummary && this.turn.pending.length))
+      ) {
+        yield* this.completeProvisional(reportQaSummary);
         return;
       }
       // Codex run_turn: pending input is drained into history before every request except the
@@ -433,14 +439,19 @@ export class TurnRun {
 
       let prepared: PreparedRequest;
       try {
-        prepared = await this.prepareRequest(round, forceCompaction, reportAuthorizationBlock);
+        prepared = await this.prepareRequest(
+          round,
+          forceCompaction,
+          reportAuthorizationBlock,
+          reportQaSummary !== undefined,
+        );
       } catch (error) {
         if (reportAuthorizationBlock && error instanceof FutrynError && error.code === 'CONTEXT_LIMIT') {
           yield* this.completeAuthorizationBlock();
           return;
         }
         if (!this.provisional || !(error instanceof FutrynError) || error.code !== 'CONTEXT_LIMIT') throw error;
-        yield* this.completeProvisional();
+        yield* this.completeProvisional(reportQaSummary);
         return;
       }
       forceCompaction = false;
@@ -461,7 +472,7 @@ export class TurnRun {
 
       if (this.provisional && (this.stop || this.verificationBudgetSpent(prepared.context.estimateTokens))) {
         if (reportAuthorizationBlock) yield* this.completeAuthorizationBlock();
-        else yield* this.completeProvisional();
+        else yield* this.completeProvisional(reportQaSummary);
         return;
       }
       if (this.verification) {
@@ -476,6 +487,20 @@ export class TurnRun {
       }
       if (reportAuthorizationBlock) {
         yield* this.completeAuthorizationBlock(sample);
+        return;
+      }
+      if (reportQaSummary) {
+        if (
+          sample.streamError !== undefined ||
+          sample.preempted ||
+          sample.terminal?.finishReason !== 'stop' ||
+          sample.terminal.endTurn === false ||
+          this.stop ||
+          this.budgetStop(round) ||
+          this.verificationBudgetSpent()
+        )
+          yield* this.completeProvisional(reportQaSummary);
+        else yield* this.complete(sample, reportQaSummary.next, reportQaSummary.suffix, reportQaSummary.verdict);
         return;
       }
       if (this.tools.authorizationBlock) {
@@ -660,6 +685,15 @@ export class TurnRun {
           yield this.continueVerification(sample, next, correction, verdict);
           continue;
         }
+        const qaNotice = this.verification.qaSummaryNotice(verdict);
+        if (qaNotice && !this.stop && !this.budgetStop(round)) {
+          const qaTokens = continuationTokens(qaNotice);
+          if (qaTokens < contextLimit && this.verification.queueQaSummary(qaTokens)) {
+            reportQaSummary = {verdict, next, suffix};
+            yield this.continueVerification(sample, next, qaNotice, this.verification.verdict('in_progress'));
+            continue;
+          }
+        }
         yield* this.complete(sample, next, suffix, verdict);
         return;
       }
@@ -694,6 +728,8 @@ export class TurnRun {
       previousTask?.state === 'unfinished' ||
       !!recovered?.turns.some(t => ['interrupted', 'failed', 'cancelled'].includes(t.state));
     const userIsSynthetic = isSyntheticSystemNotification(this.user.content);
+    if (this.verification && !userIsSynthetic && isVerificationRerunPrompt(this.user.content))
+      this.verification.setManualRerun(true);
     state.task = userIsSynthetic ? previousTask : taskForRequest(this.user.content, previousTask);
     if (this.verification && !userIsSynthetic && state.task) {
       const paths = verificationArtifactPaths(this.user.content);
@@ -854,6 +890,7 @@ export class TurnRun {
     round: number,
     recoveringOverflow: boolean,
     reportAuthorizationBlock?: AbortSignal,
+    disableTools = false,
   ): Promise<PreparedRequest> {
     const {host} = this;
     const {state} = host;
@@ -866,9 +903,10 @@ export class TurnRun {
       this.notices.push(...this.lessons.drainNotices());
     }
     const verification = this.verification;
-    if (verification && (round > 0 || this.deliveredSteering.size)) await verification.sync(ledger, this.signal);
+    if (verification && !disableTools && (round > 0 || this.deliveredSteering.size))
+      await verification.sync(ledger, this.signal);
     let offered =
-      this.stop || reportAuthorizationBlock
+      this.stop || reportAuthorizationBlock || disableTools
         ? []
         : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
     if (verification?.hideVerificationMcpFromMain())
@@ -961,6 +999,7 @@ export class TurnRun {
     // Compact before considering tool withdrawal, using the same pressure threshold.
     if (
       !reportAuthorizationBlock &&
+      !disableTools &&
       (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) &&
       host.options.autoCompact?.() !== false
     ) {
@@ -1717,6 +1756,7 @@ export class TurnRun {
     const verification = this.verification!;
     const effectiveSignal = signal && signal !== this.signal ? AbortSignal.any([this.signal, signal]) : this.signal;
     await verification.refresh(effectiveSignal);
+    await verification.ensureFallbackChangedPaths(effectiveSignal);
     effectiveSignal.throwIfAborted();
     this.updateVerificationUsage();
     const draft = verification.verdict('in_progress');
@@ -1832,8 +1872,16 @@ export class TurnRun {
     };
   }
 
-  private async *completeProvisional(): AsyncGenerator<ModelEvent> {
+  private async *completeProvisional(saved?: {
+    verdict: VerificationVerdict;
+    suffix?: string;
+  }): AsyncGenerator<ModelEvent> {
     const {sample, next} = this.provisional!;
+    const finalSample = {...sample, text: '', providerReplay: undefined, reasoningText: ''};
+    if (saved) {
+      yield* this.complete(finalSample, next, saved.suffix, saved.verdict);
+      return;
+    }
     await this.verification!.refresh(this.signal);
     this.signal.throwIfAborted();
     this.updateVerificationUsage();
@@ -1845,7 +1893,7 @@ export class TurnRun {
           ? {...draft, stopReason: 'flaky' as const}
           : draft;
     // The original candidate already lives in steps and was streamed. Finish with the host line.
-    yield* this.complete({...sample, text: '', providerReplay: undefined, reasoningText: ''}, next, undefined, verdict);
+    yield* this.complete(finalSample, next, undefined, verdict);
   }
 
   private async *completeAuthorizationBlock(sample?: SampleResult): AsyncGenerator<ModelEvent> {

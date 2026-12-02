@@ -147,6 +147,12 @@ export class ToolDispatcher implements ToolPort {
     return this.options.verificationSurface?.();
   }
 
+  async verificationChangedPaths(): Promise<readonly string[]> {
+    const config = sandboxConfig(this.options);
+    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
+    return (await this.options.verificationChangedPaths?.()) ?? [];
+  }
+
   verificationWorkspace(dispatch: VerificationDispatch) {
     return this.orchestrator.verificationWorkspace(dispatch);
   }

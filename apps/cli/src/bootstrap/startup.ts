@@ -6,7 +6,7 @@ import {
   isExplorerToolAllowed,
   type QaInvocationPolicy,
 } from './verification-explorer';
-import {captureVerificationDiff} from './verification-qa-diff';
+import {captureVerificationChangedPaths, captureVerificationDiff} from './verification-qa-diff';
 import {createVerificationSessionChecks, sessionVerification} from './verification-session';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
@@ -579,6 +579,7 @@ export function startup(
       invoke: (call, signal, onOutput, onEvent, verification) =>
         tools.invoke(call, signal, onOutput, onEvent, verification),
       verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
+      verificationChangedPaths: () => tools.verificationChangedPaths?.() ?? [],
       verificationLiveServerUrls: () => tools.verificationLiveServerUrls?.() ?? [],
       verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
@@ -1186,6 +1187,18 @@ export function startup(
     const diffAllowed = (path: string) =>
       readAllowedWithoutApproval(workspaceTree(), path, stateDirectory) &&
       !['ask', 'deny'].includes(permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: path}) ?? '');
+    const verificationReadAllowed = (path: string) => {
+      const decision = permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: 'read'});
+      if (decision === 'deny' || decision === 'ask') return false;
+      if (!normalizeVerificationQaPath(path) || !diffAllowed(path)) return false;
+      try {
+        const file = workspaceTree().resolve(path);
+        return file.kind === 'file' && diffAllowed(file.relative);
+      } catch (error) {
+        // A tracked deletion can still have an authorized Git preimage.
+        return error instanceof WorkspaceDenied && error.reason === 'not-found';
+      }
+    };
     const diffMetadataAllowed = (path: string) => {
       if (
         path.startsWith('/') ||
@@ -1898,6 +1911,8 @@ export function startup(
       (dispatcher ??= new ToolDispatcher({
         workspace: workspaceTree(),
         workspaceFingerprint: workspaceFingerprint(),
+        verificationChangedPaths: () =>
+          captureVerificationChangedPaths(workspaceRoot, verificationReadAllowed, text => redactor.text(text)),
         verificationSurface: async () => {
           const rules = client?.permissionRules();
           const read = permissionRuleDecision(rules, {tool: 'Tool', target: 'read'});
@@ -2133,6 +2148,7 @@ export function startup(
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
       verificationSurface: () => (toolsEnabled() ? tools().verificationSurface() : Promise.resolve(undefined)),
+      verificationChangedPaths: () => (toolsEnabled() ? tools().verificationChangedPaths() : []),
       verificationLiveServerUrls: () => (toolsEnabled() ? tools().verificationLiveServerUrls() : []),
       verificationWorkspace: async dispatch => {
         if (toolsEnabled()) return tools().verificationWorkspace(dispatch);
@@ -2320,18 +2336,7 @@ export function startup(
         return catalog ? [catalog] : [];
       },
       budget: () => client?.turnBudget(),
-      verificationReadAllowed: path => {
-        const decision = permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: 'read'});
-        if (decision === 'deny' || decision === 'ask') return false;
-        if (!normalizeVerificationQaPath(path) || !diffAllowed(path)) return false;
-        try {
-          const file = workspaceTree().resolve(path);
-          return file.kind === 'file' && diffAllowed(file.relative);
-        } catch (error) {
-          // A tracked deletion can still have an authorized Git preimage.
-          return error instanceof WorkspaceDenied && error.reason === 'not-found';
-        }
-      },
+      verificationReadAllowed,
       verification: () => {
         const settings = appearanceStore.readVerification();
         const snapshot = client?.verification();

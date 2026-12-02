@@ -152,23 +152,16 @@ export function sessionVerificationLine(verification: SessionSummary['verificati
 
 function rerunTargets(snapshot: VerificationSnapshot, criterionId?: string): VerificationCriterion[] | string {
   const verdict = snapshot.verdict;
-  if (!verdict) return 'No verification result to re-run yet. Send a request with verification on first.';
-  const binding = verdict.criteria.filter(criterion => criterion.binding);
-  if (criterionId) {
+  const binding = verdict?.criteria.filter(criterion => criterion.binding) ?? [];
+  if (criterionId !== undefined) {
     const found = binding.find(criterion => criterion.id === criterionId);
     if (found) return [found];
-    if (verdict.criteria.some(criterion => criterion.id === criterionId))
+    if (verdict?.criteria.some(criterion => criterion.id === criterionId))
       return `Criterion "${criterionId}" is a model proposal, not a binding user requirement.`;
     return `Unknown verification criterion "${criterionId}". Open /verify to see criterion ids.`;
   }
-  if (!binding.length) return 'The last verification had no binding criteria to re-run.';
   const unmet = binding.filter(criterion => criterion.status !== 'pass');
-  if (unmet.length) return unmet;
-  const status = projectVerificationCheckStatus(snapshot);
-  // A passing verdict is re-run in full only when it may no longer apply (drift or interruption).
-  return status.needsAction
-    ? binding
-    : 'Every verification criterion already passed and the result is current. Use /verify check to re-run its checks.';
+  return unmet.length ? unmet : binding;
 }
 
 /** A concise follow-up turn that asks the agent to re-establish fresh evidence. String errors are user notices. */
@@ -181,17 +174,43 @@ export function verificationRerunPrompt(
   const targets = rerunTargets(snapshot, criterionId);
   if (typeof targets === 'string') return {error: targets};
   const status = projectVerificationCheckStatus(snapshot);
-  const reason = status.state === 'needs_recheck' || status.state === 'unmet' ? ` ${status.detail}` : '';
+  const verdict = snapshot.verdict;
+  // The status projection can display a model-written QA summary. Only use host facts in a rerun prompt.
+  const reason =
+    status.state === 'needs_recheck'
+      ? ` ${status.detail}`
+      : verdict && status.state === 'unmet'
+        ? ` ${verdict.passed}/${verdict.required} criteria passed.`
+        : '';
+  const qa = verdict?.exploratory;
+  const incompleteQa =
+    qa?.status === 'unknown' ||
+    qa?.scenariosRun === 0 ||
+    (verdict && ['budget', 'unavailable', 'interrupted', 'cancelled'].includes(verdict.stopReason));
+  const qaInstructions = [
+    'Run verify_qa when available. For web apps, start a loopback dev/preview server if needed.',
+    "Clearly explain the verification and QA results and any findings in the user's language, using the original request or conversation as a guide.",
+  ];
   const lines = targets
     .slice(0, RERUN_CRITERIA_LIMIT)
     .map(criterion => `- [${safeCriterionId(criterion.id) || 'criterion'}] (last status: ${criterion.status})`);
   const more = targets.length > RERUN_CRITERIA_LIMIT ? [`- …and ${targets.length - RERUN_CRITERIA_LIMIT} more`] : [];
   return {
     prompt: [
-      `Re-verify the previous request in this session.${reason}`,
-      'Re-check these binding acceptance criteria with fresh evidence against the current codebase, fix anything that no longer holds, and report the result:',
+      targets.length
+        ? `Re-verify the previous request in this session.${reason}`
+        : 'Re-verify the current changes in this session.',
+      ...(incompleteQa
+        ? [
+            'The previous verification or QA run was incomplete or encountered an error. Retry QA with fresh observations.',
+          ]
+        : []),
+      targets.length
+        ? 'Re-check these binding acceptance criteria with fresh evidence against the current codebase and fix any issues found:'
+        : 'Verify the current changes with fresh evidence and fix any real issues found.',
       ...lines,
       ...more,
+      ...qaInstructions,
     ].join('\n'),
   };
 }
