@@ -635,3 +635,21 @@ host có thể dành đúng một yêu cầu model chỉ để báo cáo, với 
 Yêu cầu này dùng ngân sách còn lại, không tính là một vòng sửa. Host giữ verdict
 đã tính nếu không thể hoàn tất phần báo cáo. JSONL dùng contract 1.98, Off dùng
 1.85, Goal với Off dùng 1.90, transport dùng IPC v6 và schema SQLite giữ nguyên.
+
+## R01 giai đoạn 11, độ tin cậy của QA trực tiếp
+
+Fingerprint Git bỏ qua tệp chưa được theo dõi trong mọi thư mục
+`.playwright-mcp`. Tệp đã được Git theo dõi vẫn ảnh hưởng đến thế hệ kiểm chứng.
+Phạm vi và trích đoạn Git diff của QA bỏ qua đường dẫn trong thư mục này.
+
+Ngân sách thời gian mặc định là 180 giây cho QA tương tác, 90 giây cho QA chỉ
+đọc và 60 giây khi không có chế độ QA. Giới hạn cấu hình và của lượt vẫn áp dụng.
+Sau bước đầu, khi thời gian còn lại không quá một phần tư ngân sách và tối đa
+15 giây, QA yêu cầu verdict JSON với danh sách công cụ rỗng.
+
+Khi có công cụ browser và mục tiêu, QA tương tác bắt đầu kiểm tra trực tiếp ở
+bước đầu. Host nhắc chuyển sang browser từ lần đọc thứ ba nếu chưa có probe.
+QA báo 0/0 khi thiếu verdict và giới hạn số kịch bản đã chạy theo kế hoạch và
+số thao tác thành công. `verify_qa` nhận `focus` tối đa 800 ký tự và tối đa tám
+kịch bản, mỗi kịch bản tối đa 400 ký tự. Lỗi xác thực nêu trường sai đầu tiên
+và tránh lặp lại dữ liệu đã gửi. Hành vi này dùng contract hiện có.

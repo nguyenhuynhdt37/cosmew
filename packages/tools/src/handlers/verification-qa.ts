@@ -9,7 +9,7 @@ export const verificationQaDescriptor: ToolDescriptor = {
   inputSchema: {
     type: 'object',
     properties: {
-      focus: {type: 'string', minLength: 1, maxLength: 400, description: 'Suggested area to test'},
+      focus: {type: 'string', minLength: 1, maxLength: 800, description: 'Suggested area to test'},
       url: {
         type: 'string',
         minLength: 1,
@@ -18,7 +18,7 @@ export const verificationQaDescriptor: ToolDescriptor = {
         pattern: '^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@]+(?:[/?#]|$)',
         description: 'Loopback or allowed HTTP(S) URL without credentials',
       },
-      scenarios: {type: 'array', items: {type: 'string', minLength: 1, maxLength: 200}, maxItems: 5},
+      scenarios: {type: 'array', items: {type: 'string', minLength: 1, maxLength: 400}, maxItems: 8},
     },
     additionalProperties: false,
   },
@@ -30,12 +30,17 @@ export function verificationQaHandler(verification: VerificationDispatch): ToolH
     available: () => typeof verification.runQa === 'function',
     prepare(input) {
       const parsed = verificationQaCallInputSchema.safeParse(input);
-      if (!parsed.success)
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const field = issue?.path.join('.') || 'input';
+        const message =
+          issue?.code === 'unrecognized_keys' ? 'Unrecognized fields' : (issue?.message ?? 'Invalid value');
         return {
           status: 'error',
           code: 'INVALID_INPUT',
-          content: 'Supply valid optional focus, loopback/allowed http(s) url, and up to 5 short scenarios.',
+          content: `Invalid verify_qa input (${field}: ${message}). Supply valid optional focus (<= 800 chars), loopback/allowed http(s) url, and up to 8 scenarios (<= 400 chars each).`,
         };
+      }
       return {
         kind: 'verification-qa',
         target: parsed.data.url ?? 'qa-subagent',

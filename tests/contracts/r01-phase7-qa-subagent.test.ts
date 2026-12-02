@@ -537,7 +537,16 @@ test('interactive QA runs a real PTY probe and cites its dispatcher receipt', as
           expect(output).toContain('QA selected');
           const id = /evidenceId: ([0-9a-f]{64})/.exec(output ?? '')?.[1];
           expect(id).toBeDefined();
-          yield {type: 'textDelta', text: qaVerdict('pass', [id!])};
+          yield {
+            type: 'textDelta',
+            text: JSON.stringify({
+              status: 'pass',
+              summary: 'QA exercised the requested behavior.',
+              evidenceIds: [id],
+              scenariosPlanned: 1,
+              scenariosRun: 1,
+            }),
+          };
         }
         yield {
           type: 'completed',

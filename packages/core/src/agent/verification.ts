@@ -388,6 +388,7 @@ function totalUsage(steps: number, toolCalls: number, startedAt: number, usage: 
 function reserve(turn: TurnBudget, configured: TurnBudget, window: number, qaMode?: VerificationQaMode): TurnBudget {
   const share = (cap: number | undefined, limit: number) =>
     cap === undefined ? limit : Math.min(limit, Math.ceil(cap * RESERVE_FRACTION));
+  const durationLimit = qaMode === 'interactive' ? 180_000 : qaMode === 'readonly' ? 90_000 : LIMITS.maxDurationMs;
   return {
     maxSteps: Math.min(
       configured.maxSteps ?? Infinity,
@@ -401,7 +402,7 @@ function reserve(turn: TurnBudget, configured: TurnBudget, window: number, qaMod
       configured.maxTokens ?? Infinity,
       share(turn.maxTokens, Math.min(LIMITS.maxTokens, LIMITS.maxSteps * window)),
     ),
-    maxDurationMs: Math.min(configured.maxDurationMs ?? Infinity, share(turn.maxDurationMs, LIMITS.maxDurationMs)),
+    maxDurationMs: Math.min(configured.maxDurationMs ?? Infinity, share(turn.maxDurationMs, durationLimit)),
     maxCostUSD: Math.min(
       configured.maxCostUSD ?? Infinity,
       turn.maxCostUSD === undefined ? Infinity : turn.maxCostUSD * RESERVE_FRACTION,
@@ -1773,11 +1774,11 @@ export class VerificationTurn {
       : scope.filter(path => this.redact(path) === path).slice(-64);
     const extraUrl = proactive ? proactiveOptions?.extraUrl : undefined;
     const focus =
-      proactive && proactiveOptions?.focus ? this.cleanQaText(proactiveOptions.focus, 400).trim() : undefined;
+      proactive && proactiveOptions?.focus ? this.cleanQaText(proactiveOptions.focus, 800).trim() : undefined;
     const requestedScenarios = proactive
       ? proactiveOptions?.requestedScenarios
-          ?.slice(0, 5)
-          .map(text => this.cleanQaText(text, 200).trim())
+          ?.slice(0, 8)
+          .map(text => this.cleanQaText(text, 400).trim())
           .filter(Boolean)
       : undefined;
     const servers = qaMode === 'interactive' ? this.liveServerUrls() : [];

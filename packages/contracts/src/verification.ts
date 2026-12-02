@@ -66,9 +66,9 @@ export const verificationLoopbackUrlSchema = verificationBrowserUrlSchema.refine
 );
 
 export const verificationQaCallInputSchema = z.strictObject({
-  focus: z.string().trim().min(1).max(400).optional(),
+  focus: z.string().trim().min(1).max(800).optional(),
   url: verificationBrowserUrlSchema.optional(),
-  scenarios: z.array(z.string().trim().min(1).max(200)).max(5).optional(),
+  scenarios: z.array(z.string().trim().min(1).max(400)).max(8).optional(),
 });
 export type VerificationQaCallInput = z.infer<typeof verificationQaCallInputSchema>;
 

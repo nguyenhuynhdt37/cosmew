@@ -1,5 +1,5 @@
 import {normalizeVerificationQaPath, type WorkspaceDiffReport} from '@cosmew/contracts';
-import {computeWorkspaceGitDiff, refreshWorkspaceGitDiff} from '@cosmew/workspace';
+import {computeWorkspaceGitDiff, isVerificationScratchPath, refreshWorkspaceGitDiff} from '@cosmew/workspace';
 import {fitUtf8Prefix} from './utf8';
 
 type ReadAllowed = (path: string) => boolean;
@@ -7,7 +7,7 @@ type Redact = (text: string) => string;
 
 function allowedVerificationPath(raw: string, readAllowed: ReadAllowed, redact: Redact): string | undefined {
   const path = normalizeVerificationQaPath(raw);
-  return path && readAllowed(path) && redact(path) === path ? path : undefined;
+  return path && !isVerificationScratchPath(path) && readAllowed(path) && redact(path) === path ? path : undefined;
 }
 
 export async function captureVerificationChangedPaths(

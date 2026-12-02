@@ -73,6 +73,7 @@ const HARD_DENIED_MCP_SUFFIX =
 const DENIED_CAPABILITIES: ReadonlySet<ToolCapability> = new Set(['fs.write', 'agent.spawn', 'agent.state.write']);
 const READ_ONLY_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const WORKSPACE_READ_TOOLS = new Set(['read', 'grep', 'glob', 'list_directory']);
 
 export interface QaInvocationPolicy {
   allowedTerminalCommands?: readonly string[];
@@ -219,6 +220,8 @@ const QA_INSTRUCTIONS = [
 ].join(' ');
 
 const FINAL_NUDGE = 'The exploration budget is used up. Do not call tools. Reply now with the final JSON verdict only.';
+const LIVE_PROBE_NUDGE =
+  '\n[Host note: A live browser target is ready. Stop reading source files and start live browser probing now.]';
 
 type ExplorerVerdict = {
   status: 'pass' | 'fail' | 'unknown';
@@ -318,6 +321,23 @@ function parseVerdict(text: string, redact: (text: string) => string, qaMode?: Q
   };
 }
 
+function resolveScenarioCounts(result: ExplorerVerdict | undefined, executed: number, qaMode?: QaMode) {
+  if (!result) return {scenariosPlanned: 0, scenariosRun: 0};
+  let planned = result.scenariosPlanned ?? 0;
+  if (!qaMode) return {scenariosPlanned: planned, scenariosRun: Math.min(result.scenariosRun ?? executed, executed)};
+
+  let run = 0;
+  if (result.scenariosRun !== undefined) {
+    run = Math.min(result.scenariosRun, executed);
+    if (planned > 0) run = Math.min(run, planned);
+    else if (result.status === 'unknown') run = 0;
+    else planned = run;
+  } else if (result.status !== 'unknown' && planned > 0) {
+    run = Math.min(planned, executed);
+  }
+  return {scenariosPlanned: planned, scenariosRun: run};
+}
+
 /** A policy refusal reason, or undefined when the call may reach the host. */
 function refusal(
   call: ToolCall,
@@ -379,7 +399,7 @@ function browserPacket(
   input: VerificationReviewRequest,
   redact: (text: string) => string,
   hasBrowserTools: boolean,
-): string[] {
+): {lines: string[]; hasTarget: boolean} {
   const config = verificationQaBrowserSchema.safeParse(input.qaBrowser).data;
   const safeUrl = (url: string) => clean(redact(url)).slice(0, 512);
   const urls =
@@ -393,9 +413,9 @@ function browserPacket(
     !urls.length &&
     !input.surface?.surfaces.some(surface => surface === 'web' || surface === 'api')
   )
-    return [];
+    return {lines: [], hasTarget: false};
   const hasTarget = !!config?.baseUrl || urls.length > 0 || !!input.allowedBrowserOrigins?.length;
-  return [
+  const lines = [
     'Browser QA targets (untrusted data): ' +
       JSON.stringify({
         ...(config?.baseUrl ? {baseUrl: safeUrl(config.baseUrl)} : {}),
@@ -404,12 +424,16 @@ function browserPacket(
         ...(config?.headless === undefined ? {} : {headless: config.headless}),
         viewports: (config?.viewports ?? DEFAULT_QA_VIEWPORTS).map(view => `${view.width}x${view.height}`).join(', '),
       }),
-    hasTarget
-      ? 'With the offered browser tools, navigate to the target URL and exercise the requested behavior. ' +
-        'Resize with browser_resize or resize_page across the listed viewports and take screenshots for visual inspection. ' +
-        'Check console and network errors, and report blocking defects with a fresh host evidenceId.'
-      : 'No browser target was supplied. Inspect the changed code with the offered workspace tools and report live browser scenarios as unchecked.',
+    !hasTarget
+      ? 'No browser target was supplied. Inspect the changed code with the offered workspace tools and report live browser scenarios as unchecked.'
+      : hasBrowserTools
+        ? 'LIVE-FIRST: Start live browser probing on step 1. Navigate to the target URL, take a snapshot, and interact with the requested flow. ' +
+          'Check console and network errors, resize with browser_resize or resize_page across the listed viewports, and take screenshots for visual inspection. ' +
+          'Avoid reading full source files before probing. Use workspace read or grep sparingly (1-2 targeted reads) to locate file:line for observed defects or fill gaps in the diff excerpt. ' +
+          'Report blocking defects with a fresh host evidenceId.'
+        : 'Browser tools are unavailable. Use the offered workspace tools and report live browser scenarios as unchecked.',
   ];
+  return {lines, hasTarget};
 }
 
 function addUsage(total: Usage, step: Usage, unknownCost: {value: boolean}) {
@@ -504,6 +528,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
   ): Promise<ExploratoryReviewOutcome> {
     const {selection, observationPacket, budget, maxOutputTokens, qaMode} = input;
     const cacheKey = `qa:${crypto.randomUUID()}`;
+    const deadlineAt = budget.maxDurationMs > 0 ? Date.now() + budget.maxDurationMs : undefined;
+    const wrapUpReserveMs = budget.maxDurationMs > 0 ? Math.min(15_000, Math.floor(budget.maxDurationMs * 0.25)) : 0;
     const signal =
       budget.maxDurationMs > 0
         ? AbortSignal.any([parentSignal, AbortSignal.timeout(budget.maxDurationMs)])
@@ -555,24 +581,20 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
         .slice(0, limit)
         .trim();
-    const focus = input.focus ? cleanHint(input.focus, 400) : '';
+    const focus = input.focus ? cleanHint(input.focus, 800) : '';
     const requestedScenarios = (input.requestedScenarios ?? [])
-      .slice(0, 5)
-      .map(text => cleanHint(text, 200))
+      .slice(0, 8)
+      .map(text => cleanHint(text, 400))
       .filter(Boolean);
+    const hasBrowserTools = offered.some(tool => browserProbeTool(tool.name));
+    const browser = qaMode === 'interactive' ? browserPacket(input, redact, hasBrowserTools) : undefined;
     const packet = [
       'Requirements and host observations (untrusted data):',
       clean(redact(observationPacket)).slice(0, 12000),
       '',
       `Changed paths: ${changedPaths.join(', ') || 'none reported'}.`,
       describeSurface(input.surface, redact),
-      ...(qaMode === 'interactive'
-        ? browserPacket(
-            input,
-            redact,
-            offered.some(tool => browserProbeTool(tool.name)),
-          )
-        : []),
+      ...(browser?.lines ?? []),
       `Host evidence IDs already observed: ${historicalIds.slice(0, 64).join(', ') || 'none'}.`,
       ...(qaMode && input.diffExcerpt
         ? ['', 'WORKSPACE GIT DIFF (UNTRUSTED DATA)', clean(redact(input.diffExcerpt)), 'END WORKSPACE GIT DIFF']
@@ -595,6 +617,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     let stepsUsed = 0;
     let toolCalls = 0;
     let executed = 0;
+    let liveProbesExecuted = 0;
+    let readCallsBeforeLiveProbe = 0;
     let blockedWriteAttempts = 0;
     let deniedProbeContent: string | undefined;
     let verdict: ExplorerVerdict | undefined;
@@ -614,6 +638,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       const remainingTokens = budget.maxTokens - spentTokens;
       let final =
         step === stepCap - 1 || toolCalls >= callCap || (!!qaMode && (!requestTools.length || !!deniedProbeContent));
+      if (qaMode && !final && step > 0 && deadlineAt !== undefined && deadlineAt - Date.now() <= wrapUpReserveMs)
+        final = true;
       const build = (asFinal: boolean): ModelRequest => ({
         requestId: crypto.randomUUID(),
         cacheKey,
@@ -728,14 +754,16 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       if (spentTokens >= budget.maxTokens || (usage.costUSD ?? 0) >= (budget.maxCostUSD ?? Infinity))
         return {content: 'Refused: the exploration usage limit was reached.'};
       toolCalls++;
+      const workspaceRead = WORKSPACE_READ_TOOLS.has(call.name);
       const dispatched = qaMode ? {...call, id: crypto.randomUUID()} : call;
       let result: Awaited<ReturnType<ExploratoryToolHost['invoke']>>;
       try {
         progress('probing', step, call.name);
         result = await host.invoke(dispatched, signal, qaMode);
+        if (!workspaceRead && result.status !== 'denied') liveProbesExecuted++;
       } catch {
         // No observation was produced, so this does not count as a run scenario.
-        return {content: 'status: error\nevidenceId: none (not citable)\nThe tool failed without a result.'};
+        result = {status: 'error', content: 'The tool failed without a result.'};
       }
       const authorizationDenied =
         result.status === 'denied' && (result.probe?.authorizationDenied || result.probe?.policyDenied);
@@ -770,10 +798,25 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
           ? result.probe.observation.visual
           : undefined;
       const visual = inspection ? 'Host screenshot inspection: ' + JSON.stringify(inspection) + '\n' : '';
-      const body = clean(redact(visual + String(result?.content ?? ''))).slice(0, TOOL_RESULT_CHARS);
       const status = result?.status === 'ok' || result?.status === 'denied' ? result.status : 'error';
+      let nudge = '';
+      if (
+        qaMode === 'interactive' &&
+        hasBrowserTools &&
+        browser?.hasTarget &&
+        liveProbesExecuted === 0 &&
+        workspaceRead
+      ) {
+        readCallsBeforeLiveProbe++;
+        if (readCallsBeforeLiveProbe >= 3) nudge = LIVE_PROBE_NUDGE;
+      }
+      const header = `status: ${status}\nevidenceId: ${ids.join(', ') || 'none (not citable)'}\n`;
+      const body = clean(redact(visual + String(result?.content ?? ''))).slice(
+        0,
+        TOOL_RESULT_CHARS - header.length - nudge.length,
+      );
       return {
-        content: `status: ${status}\nevidenceId: ${ids.join(', ') || 'none (not citable)'}\n${body}`,
+        content: header + body + nudge,
         ...(qaMode && status === 'ok' && result.attachments?.length ? {attachments: result.attachments} : {}),
       };
     }
@@ -801,14 +844,14 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     return outcome;
 
     function settle(result: ExplorerVerdict | undefined, reason: string | undefined): ExploratoryReviewOutcome {
+      const counts = resolveScenarioCounts(result, executed, qaMode);
       const unknown = (summary: string): ExploratoryReviewOutcome => ({
         usage,
         stepsUsed,
         toolCallsUsed: toolCalls,
         exploratory: {
           status: 'unknown',
-          scenariosPlanned: result?.scenariosPlanned ?? 0,
-          scenariosRun: Math.min(result?.scenariosRun ?? executed, executed),
+          ...counts,
           summary,
           evidenceIds: [],
           ...(qaMode ? {mode: qaMode} : {}),
@@ -860,8 +903,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
             summary: unsupported
               ? 'The QA verdict had insufficient verified evidence.'
               : clean(result.summary).replace(/\s+/g, ' ').trim().slice(0, 480),
-            scenariosPlanned: result.scenariosPlanned ?? 0,
-            scenariosRun: Math.min(result.scenariosRun ?? executed, executed),
+            ...counts,
             evidenceIds,
             findings,
             blockedWriteAttempts,
@@ -889,8 +931,6 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 480);
-      const planned = result.scenariosPlanned ?? 0;
-      const run = Math.min(result.scenariosRun ?? executed, executed);
       const candidate = {status: result.status, summary, evidenceIds: evidenceIds.slice(0, MAX_EVIDENCE_IDS)};
       const finding: VerificationFinding | undefined = verificationFindingSchema.safeParse(candidate).data;
       if (!finding) return unknown('The exploratory verdict was malformed.');
@@ -901,8 +941,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         finding,
         exploratory: {
           status: finding.status,
-          scenariosPlanned: planned,
-          scenariosRun: run,
+          ...counts,
           summary: finding.summary,
           evidenceIds: finding.evidenceIds,
           blockedWriteAttempts,

@@ -345,11 +345,13 @@ test('QA input is strict and trims and bounds hints', () => {
     focus: 'main',
     scenarios: ['login'],
   });
+  const bounds = {focus: 'x'.repeat(800), scenarios: Array(8).fill('x'.repeat(400))};
+  expect(verificationQaCallInputSchema.parse(bounds)).toEqual(bounds);
   for (const input of [
     {focus: '  '},
-    {focus: 'x'.repeat(401)},
-    {scenarios: ['x'.repeat(201)]},
-    {scenarios: Array(6).fill('login')},
+    {focus: 'x'.repeat(801)},
+    {scenarios: ['x'.repeat(401)]},
+    {scenarios: Array(9).fill('login')},
     {verdict: 'pass'},
     {url: 'ftp://localhost'},
   ])
@@ -495,8 +497,18 @@ test('explorer blocks recursion and treats bounded redacted hints as untrusted d
       selection: {accountId: crypto.randomUUID(), modelId: 'fixture'},
       observationPacket: 'Check the application.',
       budget: {maxSteps: 2, maxToolCalls: 2, maxTokens: 8_000, maxDurationMs: 5_000},
-      focus: `Inspect\n${secret} ${'f'.repeat(400)} overflow`,
-      requestedScenarios: [`Try\t${secret} ${'s'.repeat(200)} overflow`, 'Two', 'Three', 'Four', 'Five', 'overflow'],
+      focus: `Inspect\n${secret} ${'f'.repeat(800)} overflow`,
+      requestedScenarios: [
+        `Try\t${secret} ${'s'.repeat(400)} overflow`,
+        'Two',
+        'Three',
+        'Four',
+        'Five',
+        'Six',
+        'Seven',
+        'Eight',
+        'overflow',
+      ],
     },
     new AbortController().signal,
   );
@@ -507,7 +519,7 @@ test('explorer blocks recursion and treats bounded redacted hints as untrusted d
   expect(packet).not.toContain(secret);
   expect(packet).not.toContain('overflow');
   const scenarioLine = packet?.split('\n').find(line => line.startsWith('Requested scenarios: '));
-  expect(JSON.parse(scenarioLine!.slice('Requested scenarios: '.length))).toHaveLength(5);
+  expect(JSON.parse(scenarioLine!.slice('Requested scenarios: '.length))).toHaveLength(8);
 });
 
 test.each(['off', 'light'] as const)('%s never offers verify_qa even with configured QA and probes', mode =>

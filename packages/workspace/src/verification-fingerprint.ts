@@ -11,7 +11,15 @@ const MAX_ENTRIES = 5000;
 const MAX_STATUS_BYTES = 2 * 1024 * 1024;
 const DEADLINE_MS = process.platform === 'win32' ? 2500 : 1500;
 const PROTECTED = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
+const QA_SCRATCH_DIRECTORIES = new Set(['.playwright-mcp']);
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export function isVerificationScratchPath(path: string): boolean {
+  return path
+    .replaceAll('\\', '/')
+    .split('/')
+    .some(part => QA_SCRATCH_DIRECTORIES.has(part.toLowerCase()));
+}
 
 type OracleDigest = Pick<VerificationOracle, 'digest' | 'canonicalPath'>;
 type OracleRecord = {digest: string; canonicalPath: string; metadata: string};
@@ -234,6 +242,7 @@ async function gitRecords(root: string, signal: AbortSignal): Promise<GitRecords
     const match = /^(?:(?:1(?: [^ ]+){7}|u(?: [^ ]+){9}|\?) )([\s\S]+)$/.exec(line);
     if (!match || !match[1]!.startsWith(prefix)) return {coverage: 'unavailable'} as const;
     const path = match[1]!.slice(prefix.length);
+    if (line.startsWith('? ') && isVerificationScratchPath(path)) continue;
     const parts = path.split('/');
     if (parts.some(part => PROTECTED.has(part.toLowerCase()))) continue;
     if (

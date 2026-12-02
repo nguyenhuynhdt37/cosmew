@@ -73,6 +73,7 @@ export {
 } from './plugins';
 export {
   createWorkspaceFingerprint,
+  isVerificationScratchPath,
   workspaceFingerprintDigest,
   type WorkspaceFingerprintPort,
   type WorkspaceFingerprint,
