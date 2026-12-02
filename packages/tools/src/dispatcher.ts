@@ -21,6 +21,7 @@ import {ToolRouter} from './router';
 import {ToolOrchestrator} from './orchestrator';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
+import {verificationLiveServerUrls} from './exec/verification-browser';
 export {
   commandGrantTarget,
   type ApprovalDecision,
@@ -82,6 +83,10 @@ export class ToolDispatcher implements ToolPort {
         return !!session && 'ownerSessionId' in session && session.ownerSessionId === owner;
       })
     );
+  }
+
+  verificationLiveServerUrls(): readonly string[] {
+    return verificationLiveServerUrls(this.options);
   }
 
   verificationProbes() {

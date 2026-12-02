@@ -549,16 +549,44 @@ function loopbackKeys(url: URL, announced = false): string[] {
   return LOOPBACK.has(url.hostname) ? [key(url.hostname)] : [];
 }
 
-function announcedOrigin(output: string, origins: ReadonlySet<string>) {
-  return output.split('\n').some(line => {
+function announcedBrowserUrls(output: string): URL[] {
+  return output.split('\n').flatMap(line => {
     // Dev servers often follow the URL with timing or a hint: `Local: http://localhost:3000 (ready in 120ms)`.
     const announcement =
       /^(?:[-➜]\s*)?(?:(?:Local|Server|Ready):|(?:Server (?:is )?)?Listening (?:on|at)|Server running (?:at|on))\s*(https?:\/\/[^\s<>"'`]+)(?:\s.*)?$/i.exec(
         line.trim(),
       );
     const url = pageURL(announcement?.[1]?.replace(/[),.;]+$/, ''));
-    return !!url && loopbackKeys(url, true).some(key => origins.has(key));
+    return url ? [url] : [];
   });
+}
+
+/** Startup hints from owned running tasks. Listener ownership is checked separately by verify_http. */
+export function verificationLiveServerUrls(options: ToolDispatcherOptions): readonly string[] {
+  const {commands} = options;
+  const owner = options.sessionId?.();
+  if (!owner || !commands?.verificationTask) return [];
+  const urls = new Set<string>();
+  try {
+    for (const snapshot of commands.backgroundTasks?.() ?? []) {
+      if (snapshot.kind !== 'shell' || snapshot.status !== 'running') continue;
+      const task = commands.verificationTask(snapshot.id, owner);
+      if (!task) continue;
+      const redact = browserRedactor(text => redactVerificationTaskLogs(task, text, options.redact));
+      const output = probeText(redact, snapshot.outputTail, 8192);
+      for (const url of announcedBrowserUrls(output)) {
+        if (!LOOPBACK.has(url.hostname)) continue;
+        url.search = '';
+        url.hash = '';
+        if (url.href.length <= 512 && redact(url.href) === url.href) urls.add(url.href);
+        if (urls.size >= 8) return [...urls];
+      }
+    }
+  } catch {
+    // A runtime may no longer own a task by the time QA prepares its packet.
+    return [];
+  }
+  return [...urls];
 }
 
 export function browserServerLogs(
@@ -578,7 +606,13 @@ export function browserServerLogs(
     const matches = (options.commands.backgroundTasks?.() ?? []).flatMap(snapshot => {
       if (snapshot.kind !== 'shell' || snapshot.status !== 'running') return [];
       const task = options.commands?.verificationTask?.(snapshot.id, sessionId);
-      if (!task?.readLogs || !announcedOrigin(probeText(options.redact, snapshot.outputTail, 8192), origins)) return [];
+      if (
+        !task?.readLogs ||
+        !announcedBrowserUrls(probeText(options.redact, snapshot.outputTail, 8192)).some(url =>
+          loopbackKeys(url, true).some(key => origins.has(key)),
+        )
+      )
+        return [];
       return [{id: snapshot.id, task}];
     });
     if (matches.length !== 1) return;

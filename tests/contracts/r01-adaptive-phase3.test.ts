@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -199,7 +200,8 @@ test('Continue recovers the original criterion and oracle after compaction and r
       {text: 'Historical notes about the cart. '.repeat(60)},
     ]);
     const original = h.verification()?.criteria[0];
-    expect(original?.oracles).toMatchObject([{path: target, status: 'pinned', digest: expect.any(String)}]);
+    assert(original, 'Expected the original verification criterion');
+    expect(original.oracles).toMatchObject([{path: target, status: 'pinned', digest: expect.any(String)}]);
 
     const next = 'Continue with the same task.';
     await h.compact('model');
@@ -207,7 +209,7 @@ test('Continue recovers the original criterion and oracle after compaction and r
     await h.send(next, [done]);
     expect(h.verification()?.criteria[0]).toEqual(original);
     await h.send('Continue.', [done]);
-    expect(h.verification()?.criteria).toEqual([original, expect.objectContaining({text: 'Continue.'})]);
+    expect(h.verification()?.criteria).toEqual([original]);
   });
 });
 

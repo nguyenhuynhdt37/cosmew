@@ -8,6 +8,9 @@ import {
   normalizeVerificationQaPath,
   recoveredVerification,
   verificationOraclePathSchema,
+  verificationBrowserUrlSchema,
+  verificationLoopbackUrlSchema,
+  verificationQaBrowserSchema,
   verificationExploratorySchema,
   verificationProbeSchema,
   verificationQaActivitySchema,
@@ -116,6 +119,9 @@ function protectedPaths(clause: string): string[] {
   const paths = [...targets.matchAll(pathLiterals)].map(match => match[1]!);
   return paths.every(path => verificationOraclePathSchema.safeParse(path).success) ? paths.map(normalizePath) : [];
 }
+
+const continuationNudge =
+  /^(?:tiếp|tieesp|tiếp đi|tiếp tục|làm tiếp|chạy tiếp|ok|oke|okay|ừ|uh|được|duoc|rồi|xong chưa|continue|proceed|go on|keep going|next|resume|yes|yep|sure|go ahead|do it)[.!?…]*$/iu;
 
 function verificationClauses(text: string): string[] {
   return splitVerificationProse(text.trim().replace(/[.!]$/, ''), /[.!]\s+/g).flatMap(sentence =>
@@ -416,7 +422,11 @@ export class VerificationTurn {
   private restoredCoverage?: VerificationCoverage;
   private restoredPins: string[] = [];
   private reviewed?: {generation: number; finding: NonNullable<VerificationVerdict['reviewer']>};
-  private explored?: {generation: number; finding: NonNullable<VerificationVerdict['exploratory']>};
+  private explored?: {
+    generation: number;
+    finding: NonNullable<VerificationVerdict['exploratory']>;
+    successfulProbeCalls: ReadonlySet<string>;
+  };
   private readonly workspaceLifetime = new AbortController();
   readonly dispatch: VerificationDispatch;
 
@@ -531,7 +541,10 @@ export class VerificationTurn {
       .catch(() => undefined);
     this.surface = await this.surfaceRequest;
     signal?.throwIfAborted();
-    const requirements = ledger?.requirements.filter(r => r.status === 'active') ?? [];
+    const requirements =
+      ledger?.requirements.filter(
+        r => r.status === 'active' && !continuationNudge.test(r.text.trim().normalize('NFC')),
+      ) ?? [];
     const parse = (requirement: (typeof requirements)[number]) => ({
       requirement,
       spans: criterionSpans(requirement.text).map(span => ({
@@ -739,6 +752,10 @@ export class VerificationTurn {
           ? BROWSER_PROBE_HINT + '.'
           : '',
       ...uiNotices,
+      this.effectiveQaMode() === 'interactive' &&
+      (product?.surfaces.some(surface => surface === 'web' || surface === 'api') || this.settings.qaBrowser?.baseUrl)
+        ? 'Keep a loopback dev/preview server running as a background task before finishing so the QA subagent can run live visual/browser probes.'
+        : '',
       isolated
         ? 'The QA subagent owns runtime probes. Complete the implementation and any required mechanical checks.'
         : '',
@@ -884,6 +901,31 @@ export class VerificationTurn {
     ];
   }
 
+  private isFreshQaProbe(ledger: Ledger, entry: Ledger['runtimeProbes'][number], generation: number): boolean {
+    const {probe} = entry;
+    if (entry.seq <= this.openedSeq || generationAt(ledger, entry.startedSeq - 1) !== generation) return false;
+    if (probe.kind === 'command' || authorizationDenial(probe)) return false;
+    if (probe.kind === 'http') {
+      const launch = ledger.verificationLaunches.get(probe.target.taskId);
+      return (
+        launch !== undefined &&
+        generationAt(ledger, launch - 1) === generation &&
+        probe.target.workspaceScoped &&
+        !probe.observation.error &&
+        probe.observation.marker !== 'mismatch' &&
+        probe.observation.status !== undefined &&
+        probe.assertions.every(check => check.passed)
+      );
+    }
+    if (probe.kind === 'terminal')
+      return !probe.observation.error && !!probe.observation.screen && probe.assertions.every(check => check.passed);
+    if (!probe.observation.observed) return false;
+    const anchor = probe.kind === 'browser' ? probe.target.navigationCallId : probe.target.focusCallId;
+    if (!anchor) return true;
+    const source = ledger.runtimeProbes.find(receipt => receipt.callId === anchor);
+    return !!source && generationAt(ledger, source.startedSeq - 1) === generation;
+  }
+
   verdict(stopReason: StopReason, ledger = this.source(), skipQaRuntime = false): VerificationVerdict {
     const generation = ledger ? generationAt(ledger) : 0;
     const evidence = new Map<string, VerificationEvidence>();
@@ -1025,6 +1067,51 @@ export class VerificationTurn {
     for (const c of criteria)
       if (c.binding && c.status === 'unknown' && !hasMechanicalCheck(c) && checkedSources.has(c.sourceId))
         c.modelProposedCheck = true;
+    const exploratory = this.explored?.generation === generation ? this.explored.finding : undefined;
+    if (
+      ledger &&
+      exploratory?.mode &&
+      exploratory.status === 'pass' &&
+      !exploratory.findings?.some(finding => finding.severity === 'blocking') &&
+      workspaceCoverage !== 'unavailable' &&
+      workspaceCoverage !== 'truncated'
+    ) {
+      const cited = new Set(exploratory.evidenceIds);
+      const fresh = ledger.runtimeProbes.findLast(
+        entry =>
+          this.explored?.successfulProbeCalls.has(entry.callId) &&
+          cited.has(entry.probe.digest) &&
+          generationAt(ledger, entry.seq) === generation &&
+          this.isFreshQaProbe(ledger, entry, generation),
+      );
+      if (fresh) {
+        const probeEvidenceId = fresh.probe.digest;
+        for (const criterion of criteria) {
+          if (
+            !criterion.binding ||
+            criterion.status !== 'unknown' ||
+            hasMechanicalCheck(criterion) ||
+            criterion.oracles.some(oracle => oracle.status === 'modified') ||
+            fresh.seq <= criterion.acceptedSeq
+          )
+            continue;
+          criterion.status = 'pass';
+          criterion.reason = `Verified by QA Subagent with fresh host probe evidence (${probeEvidenceId}).`;
+          criterion.evidenceIds = [...new Set([...criterion.evidenceIds, probeEvidenceId])];
+          evidence.set(probeEvidenceId, {
+            id: probeEvidenceId,
+            callId: fresh.callId,
+            kind: 'probe',
+            status: 'pass',
+            generation,
+            stale: false,
+            probe: fresh.probe,
+            digest: probeEvidenceId,
+            reason: 'Fresh host-attested QA runtime observation.',
+          });
+        }
+      }
+    }
     const adaptive =
       this.mode === 'adaptive'
         ? adaptiveAssessment(
@@ -1040,7 +1127,6 @@ export class VerificationTurn {
     const binding = criteria.filter(c => c.binding);
     const required = binding.length + this.omitted;
     const passed = binding.filter(c => c.status === 'pass').length;
-    const exploratory = this.explored?.generation === generation ? this.explored.finding : undefined;
     const status =
       isBlockingVerificationQaFailure(exploratory) || binding.some(c => c.status === 'fail')
         ? 'fail'
@@ -1353,19 +1439,31 @@ export class VerificationTurn {
         }),
       ),
     ];
+    const qaBrowser = verificationQaBrowserSchema.safeParse(this.settings.qaBrowser).data;
+    const liveServerUrls =
+      qaMode === 'interactive'
+        ? [
+            ...new Set(
+              this.port
+                ?.verificationLiveServerUrls?.()
+                .slice(0, 8)
+                .filter(url => verificationLoopbackUrlSchema.safeParse(url).success && this.redact(url) === url) ?? [],
+            ),
+          ]
+        : [];
+    const browserUrls = [
+      ...[...this.binding.values()].flatMap(c =>
+        c.runtime?.kind === 'browser' && c.runtime.url ? [c.runtime.url] : [],
+      ),
+      ...(qaBrowser?.baseUrl ? [qaBrowser.baseUrl] : []),
+      ...liveServerUrls,
+    ];
     const allowedBrowserOrigins = [
       ...new Set(
-        [...this.binding.values()].flatMap(c => {
-          if (c.runtime?.kind !== 'browser' || typeof c.runtime.url !== 'string') return [];
-          try {
-            const parsed = new URL(c.runtime.url);
-            return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? [parsed.origin] : [];
-          } catch {
-            return [];
-          }
-        }),
+        browserUrls.flatMap(url => (verificationBrowserUrlSchema.safeParse(url).success ? [new URL(url).origin] : [])),
       ),
     ];
+    const successfulProbeCalls = new Set<string>();
     this.baseline ??= {...this.total};
     const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(duration)]);
     let response: Awaited<ReturnType<VerificationReviewerPort['review']>> | undefined;
@@ -1390,6 +1488,8 @@ export class VerificationTurn {
                 ? {
                     qaMode,
                     ...(this.settings.qaModel ? {qaModel: this.settings.qaModel} : {}),
+                    ...(qaBrowser ? {qaBrowser} : {}),
+                    ...(liveServerUrls.length ? {liveServerUrls} : {}),
                     ...(allowedTerminalCommands.length ? {allowedTerminalCommands} : {}),
                     ...(allowedBrowserOrigins.length ? {allowedBrowserOrigins} : {}),
                     onProgress:
@@ -1407,13 +1507,17 @@ export class VerificationTurn {
                       }),
                     onProbe:
                       onProbe &&
-                      ((callId, probe) => {
+                      ((callId, probe, status) => {
                         if (!active || signal.aborted) return;
                         const ledger = this.source();
                         if (ledger && generationAt(ledger) !== verdict.generation && !authorizationDenial(probe))
                           return;
                         const parsed = verificationProbeSchema.safeParse(probe).data;
-                        if (parsed) onProbe(callId, parsed);
+                        if (parsed) {
+                          onProbe(callId, parsed);
+                          if ((status === undefined || status === 'ok') && !authorizationDenial(parsed))
+                            successfulProbeCalls.add(callId);
+                        }
                       }),
                   }
                 : {}),
@@ -1489,6 +1593,7 @@ export class VerificationTurn {
           : exploration.status;
       this.explored = {
         generation: verdict.generation,
+        successfulProbeCalls,
         finding: {
           ...exploration,
           status: exploratoryStatus,

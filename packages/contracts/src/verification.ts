@@ -13,6 +13,98 @@ export const verificationQaModelSchema = z.strictObject({
   modelId: z.string().min(1).max(200),
 });
 export type VerificationQaModel = z.infer<typeof verificationQaModelSchema>;
+export const verificationBrowserEngineSchema = z.enum([
+  'auto',
+  'chromium',
+  'chrome',
+  'chrome-beta',
+  'chrome-canary',
+  'firefox',
+  'webkit',
+  'msedge',
+  'brave',
+  'arc',
+]);
+export const VERIFICATION_BROWSER_ENGINES = verificationBrowserEngineSchema.options;
+export type VerificationBrowserEngine = z.infer<typeof verificationBrowserEngineSchema>;
+export const verificationBrowserProfileSchema = z.enum(['isolated', 'persistent']);
+export type VerificationBrowserProfile = z.infer<typeof verificationBrowserProfileSchema>;
+export const verificationBrowserViewportSchema = z.strictObject({
+  name: z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(/^[a-z0-9_-]+$/i)
+    .optional(),
+  width: z.number().int().min(240).max(3840),
+  height: z.number().int().min(240).max(2160),
+});
+export type VerificationBrowserViewport = z.infer<typeof verificationBrowserViewportSchema>;
+export const DEFAULT_QA_VIEWPORTS = [
+  {name: 'desktop', width: 1280, height: 800},
+  {name: 'mobile', width: 390, height: 844},
+] as const satisfies readonly VerificationBrowserViewport[];
+
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+function browserUrl(value: string, protocols: readonly string[], loopbackOnly: boolean): URL | undefined {
+  if (/[\s\p{Cc}\p{Cf}\\]/u.test(value)) return;
+  const authority = /^[a-z]+:\/\/([^/?#]+)/i.exec(value)?.[1];
+  if (!authority || authority.includes('@')) return;
+  const url = URL.parse(value);
+  if (!url || !protocols.includes(url.protocol) || url.username || url.password) return;
+  if (loopbackOnly && !loopbackHosts.has((/^\[::1\]|^[^:]+/i.exec(authority)?.[0] ?? '').toLowerCase())) return;
+  return url;
+}
+
+export const verificationBrowserUrlSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(value => !!browserUrl(value, ['http:', 'https:'], false));
+export const verificationLoopbackUrlSchema = verificationBrowserUrlSchema.refine(
+  value => !!browserUrl(value, ['http:', 'https:'], true),
+);
+
+export const verificationQaBrowserSchema = z.strictObject({
+  server: z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(/^[\w-]+$/)
+    .optional(),
+  engine: verificationBrowserEngineSchema.optional(),
+  executablePath: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine(value => !/[\p{Cc}\p{Cf}]/u.test(value) && /^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(value))
+    .optional(),
+  headless: z.boolean().optional(),
+  profileMode: verificationBrowserProfileSchema.optional(),
+  cdpEndpoint: z
+    .string()
+    .min(1)
+    .max(256)
+    .refine(value => !!browserUrl(value, ['http:', 'https:', 'ws:', 'wss:'], true))
+    .optional(),
+  baseUrl: verificationBrowserUrlSchema.optional(),
+  viewports: z.array(verificationBrowserViewportSchema).min(1).max(4).optional(),
+  ignoreHttpsErrors: z.boolean().optional(),
+  device: z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[\w .()-]+$/)
+    .optional(),
+});
+export type VerificationQaBrowser = z.infer<typeof verificationQaBrowserSchema>;
+export interface VerificationBrowserServer {
+  name: string;
+  connected: boolean;
+  kind: 'playwright' | 'chrome-devtools' | 'puppeteer' | 'other';
+  toolCount: number;
+}
+
 export const verificationQaFindingSchema = z.object({
   scenario: z.string().max(200),
   symptom: z.string().max(300),
@@ -59,6 +151,7 @@ export const verificationSettingsSchema = z.strictObject({
   qaSubagent: verificationQaModeSchema.optional(),
   qaBlocking: z.boolean().optional(),
   qaModel: verificationQaModelSchema.optional(),
+  qaBrowser: verificationQaBrowserSchema.optional(),
   isolateProbesToQa: z.boolean().optional(),
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
@@ -403,7 +496,14 @@ export type VerificationProbe = z.infer<typeof verificationProbeSchema>;
 export type ProbeKind = VerificationProbe['kind'];
 
 const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
-  navigate: new Set(['browser_navigate', 'navigate_page', 'browser_navigate_back', 'navigate']),
+  navigate: new Set([
+    'browser_navigate',
+    'navigate_page',
+    'browser_navigate_back',
+    'navigate',
+    'puppeteer_navigate',
+    'new_page',
+  ]),
   interact: new Set([
     'browser_click',
     'browser_type',
@@ -413,7 +513,6 @@ const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
     'browser_hover',
     'browser_drag',
     'browser_handle_dialog',
-    'browser_file_upload',
     'browser_resize',
     'click',
     'fill',
@@ -425,9 +524,26 @@ const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
     'drag',
     'handle_dialog',
     'resize_page',
-    'upload_file',
+    'puppeteer_click',
+    'puppeteer_fill',
+    'puppeteer_select',
+    'puppeteer_hover',
+    'browser_wait_for',
+    'browser_tabs',
+    'browser_close',
+    'browser_scroll',
+    'browser_mouse_click_xy',
+    'browser_mouse_drag_xy',
+    'browser_mouse_move_xy',
+    'browser_mouse_down',
+    'browser_mouse_up',
+    'browser_mouse_wheel',
+    'select_page',
+    'close_page',
+    'wait_for',
+    'emulate',
   ]),
-  snapshot: new Set(['browser_snapshot', 'take_snapshot', 'snapshot']),
+  snapshot: new Set(['browser_snapshot', 'take_snapshot', 'snapshot', 'list_pages']),
   telemetry: new Set([
     'browser_console_messages',
     'list_console_messages',
@@ -436,7 +552,7 @@ const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
     'list_network_requests',
     'get_network_request',
   ]),
-  screenshot: new Set(['browser_take_screenshot', 'take_screenshot', 'screenshot']),
+  screenshot: new Set(['browser_take_screenshot', 'take_screenshot', 'screenshot', 'puppeteer_screenshot']),
 };
 
 export function browserProbeTool(name: string) {
@@ -619,7 +735,7 @@ export const authorizedTestPassLabel = (paths: readonly string[]) =>
 const evidence = z.object({
   id: z.string(),
   callId: z.string(),
-  kind: z.enum(['check', 'write', 'diagnostic']),
+  kind: z.enum(['check', 'write', 'diagnostic', 'probe']),
   generation: count,
   stale: z.boolean(),
   flaky: z.literal(true).optional(),
@@ -758,6 +874,8 @@ export interface VerificationReviewRequest {
   knownEvidenceIds?: string[];
   qaMode?: 'readonly' | 'interactive';
   qaModel?: VerificationQaModel;
+  qaBrowser?: VerificationQaBrowser;
+  liveServerUrls?: readonly string[];
   diffExcerpt?: string;
   /** Exact commands declared by binding terminal criteria that QA `verify_terminal` may run. */
   allowedTerminalCommands?: string[];
@@ -765,7 +883,7 @@ export interface VerificationReviewRequest {
   allowedBrowserOrigins?: string[];
   onProgress?: (activity: VerificationQaActivity) => void;
   /** Deliver a dispatcher-authenticated probe receipt for an isolated runtime criterion. */
-  onProbe?: (callId: string, probe: VerificationProbe) => void;
+  onProbe?: (callId: string, probe: VerificationProbe, status?: 'ok' | 'error' | 'denied') => void;
 }
 
 export interface VerificationReviewerPort {
@@ -813,8 +931,16 @@ export const verificationOptionsSchema = z.strictObject({
     isolateProbesToQa: true,
   }).shape,
   qaModel: verificationQaModelSchema.nullable().optional(),
+  qaBrowser: verificationQaBrowserSchema.nullable().optional(),
 });
 export type VerificationOptions = z.infer<typeof verificationOptionsSchema>;
+
+export interface VerificationBrowserConfigResult {
+  applied: boolean;
+  server?: string;
+  message: string;
+  snapshot: VerificationSnapshot;
+}
 
 export interface VerificationSnapshot {
   mode: VerificationMode;

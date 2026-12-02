@@ -120,6 +120,12 @@ export function createTranscriptBatcher(
         publish(action);
         return;
       }
+      if (action.event.type === 'textDelta' && action.event.source !== undefined) {
+        kind = undefined;
+        line = '';
+        publish(action);
+        return;
+      }
       const boundary = kind !== undefined && kind !== action.event.type;
       if (boundary) line = '';
       kind = action.event.type;

@@ -1,3 +1,4 @@
+import {applyVerificationBrowserConfig, listVerificationBrowserServers} from './verification-browser-config';
 import {
   createExploratoryVerifier,
   isAllowedQaBrowserNavigateUrl,
@@ -578,6 +579,7 @@ export function startup(
       invoke: (call, signal, onOutput, onEvent, verification) =>
         tools.invoke(call, signal, onOutput, onEvent, verification),
       verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
+      verificationLiveServerUrls: () => tools.verificationLiveServerUrls?.() ?? [],
       verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
@@ -672,8 +674,11 @@ export function startup(
                       content: 'verify_terminal is restricted to commands declared in binding terminal criteria.',
                     };
                   }
+                  const browser = browserProbeTool(call.name);
+                  if (browser && policy?.browserServer && browser.server !== policy.browserServer)
+                    return {status: 'denied', content: 'This browser server is outside the QA configuration.'};
                   if (
-                    browserProbeTool(call.name)?.action === 'navigate' &&
+                    browser?.action === 'navigate' &&
                     !isAllowedQaBrowserNavigateUrl(call.input, policy?.allowedBrowserOrigins)
                   ) {
                     return {
@@ -762,6 +767,7 @@ export function startup(
         const policy: QaInvocationPolicy = {
           allowedTerminalCommands: input.allowedTerminalCommands,
           allowedBrowserOrigins: input.allowedBrowserOrigins,
+          browserServer: input.qaBrowser?.server === 'auto' ? undefined : input.qaBrowser?.server,
         };
         const outcome = await createReviewer(info, policy).review(
           {
@@ -2125,6 +2131,7 @@ export function startup(
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
       verificationSurface: () => (toolsEnabled() ? tools().verificationSurface() : Promise.resolve(undefined)),
+      verificationLiveServerUrls: () => (toolsEnabled() ? tools().verificationLiveServerUrls() : []),
       verificationWorkspace: async dispatch => {
         if (toolsEnabled()) return tools().verificationWorkspace(dispatch);
         const prior = dispatch.workspace?.previous();
@@ -2324,11 +2331,12 @@ export function startup(
         const settings = appearanceStore.readVerification();
         const snapshot = client?.verification();
         if (!snapshot) return settings;
-        const {qaModel, ...restOptions} = snapshot.options ?? {};
+        const {qaModel, qaBrowser, ...restOptions} = snapshot.options ?? {};
         return {
           ...(settings.budget ? {budget: settings.budget} : {}),
           ...restOptions,
           ...(qaModel ? {qaModel} : {}),
+          ...(qaBrowser ? {qaBrowser} : {}),
           mode: snapshot.mode,
         };
       },
@@ -2762,6 +2770,9 @@ export function startup(
           }
         : {}),
       mcpStatus: () => mcpHub.snapshot(),
+      listVerificationBrowserServers: () => listVerificationBrowserServers(mcpManager),
+      applyVerificationBrowserConfig: (config, server) =>
+        applyVerificationBrowserConfig(mcpManager, directory, config, server),
       mcpManagerSnapshot: () => mcpManager.snapshot(),
       manageMcp: (action, signal) => mcpManager.perform(action, signal, canonicalWorkspace),
       searchMcpStatus: () => webSearch.status(),

@@ -195,6 +195,7 @@ export interface ToolPort {
   verificationPlan?(): ToolDescriptor | undefined;
   verificationProbes?(): ToolDescriptor[];
   verificationHasBackgroundTask?(): boolean;
+  verificationLiveServerUrls?(): readonly string[];
   verificationBrowserTools?(): string[];
   verificationMcpDescriptors?(): ToolDescriptor[];
   verificationDesktopTools?(): string[];

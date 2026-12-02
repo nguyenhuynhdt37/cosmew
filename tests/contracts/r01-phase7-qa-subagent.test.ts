@@ -756,7 +756,7 @@ test.each([{modelAvailable: true}, {modelAvailable: false}])(
           .recover(client.listSessions()[0]!.id)
           ?.messages.some(message => message.toolName?.startsWith('mcp__browser__')),
       ).toBe(false);
-      expect(events.every(event => event.contractVersion === '1.97')).toBe(true);
+      expect(events.every(event => event.contractVersion === '1.98')).toBe(true);
       expect(events).toContainEqual(
         expect.objectContaining({
           type: 'verification',

@@ -124,8 +124,12 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   }
 
   writeVerificationMode(mode: VerificationMode): void {
-    const settings = this.readVerification();
-    this.save({...this.raw, verification: {...settings, mode}});
+    this.writeVerification({...this.readVerification(), mode});
+  }
+
+  writeVerification(settings: VerificationSettings): void {
+    this.load();
+    this.save({...this.raw, verification: verificationSettingsSchema.parse(settings)});
     if (this.messages.length) throw new Error(this.messages[0]);
   }
 

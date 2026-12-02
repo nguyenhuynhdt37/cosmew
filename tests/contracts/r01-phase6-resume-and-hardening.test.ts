@@ -503,7 +503,7 @@ test('exec --resume emits restored freshness only with verification enabled', as
       });
       const enabled = lines.splice(0).flatMap(line => (line.trim() ? [JSON.parse(line) as HeadlessEvent] : []));
       expect(enabled.find(e => e.type === 'verification' && e.phase === 'restored')).toMatchObject({
-        contractVersion: '1.97',
+        contractVersion: '1.98',
         freshness: 'current',
         verdict: {status: 'pass'},
       });

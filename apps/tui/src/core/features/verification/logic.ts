@@ -5,6 +5,7 @@ import {
   type VerificationCriterion,
   type VerificationFreshness,
   type VerificationOptions,
+  type VerificationQaBrowser,
   type VerificationQaFinding,
   type VerificationQaModel,
   type VerificationRoundDelta,
@@ -51,8 +52,39 @@ export function verificationOptionsLine(options: VerificationOptions | undefined
     options.qaBlocking !== undefined ? `blocking=${options.qaBlocking ? 'on' : 'off'}` : undefined,
     options.isolateProbesToQa !== undefined ? `isolate=${options.isolateProbesToQa ? 'on' : 'off'}` : undefined,
     options.qaModel ? `qaModel=${verificationQaModelLabel(options.qaModel)}` : undefined,
+    options.qaBrowser ? verificationBrowserSummary(options.qaBrowser) : undefined,
   ].filter(Boolean);
   return parts.length ? `Options: ${parts.join(' · ')}` : undefined;
+}
+
+export function verificationBrowserSummary(browser: VerificationQaBrowser): string {
+  const {
+    server,
+    engine,
+    headless,
+    baseUrl,
+    cdpEndpoint,
+    viewports,
+    executablePath,
+    profileMode,
+    ignoreHttpsErrors,
+    device,
+  } = browser;
+  const safe = (value: string) => single(value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' '), 160);
+  const urlLabel = (url: string) => safe(url.split(/[?#]/, 1)[0]!);
+  const launch = headless === undefined ? '' : headless ? '(headless)' : '(headed)';
+  return [
+    `browser=${safe(server && server !== 'auto' ? `${server}/${engine ?? 'auto'}` : (engine ?? 'auto'))}${launch}`,
+    baseUrl && `url=${urlLabel(baseUrl)}`,
+    cdpEndpoint && `cdp=${urlLabel(cdpEndpoint)}`,
+    viewports?.length && `viewports=${viewports.map(({width, height}) => `${width}x${height}`).join(',')}`,
+    executablePath && `executable=${safe(executablePath)}`,
+    profileMode && `profile=${safe(profileMode)}`,
+    ignoreHttpsErrors !== undefined && `https-errors=${ignoreHttpsErrors ? 'on' : 'off'}`,
+    device && `device=${safe(device)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** `accountId:modelId`, or the bare model ID when the QA model follows the session account. */
@@ -281,6 +313,7 @@ function verificationQaJson(snapshot: VerificationSnapshot) {
     ...(options?.qaSubagent !== undefined ? {qaSubagent: options.qaSubagent} : {}),
     ...(options?.qaBlocking !== undefined ? {qaBlocking: options.qaBlocking} : {}),
     ...(options?.qaModel ? {qaModel: options.qaModel} : {}),
+    ...(options?.qaBrowser ? {browser: options.qaBrowser} : {}),
     ...(options?.isolateProbesToQa !== undefined ? {isolateProbesToQa: options.isolateProbesToQa} : {}),
     ...(exploratory?.mode ? {mode: exploratory.mode} : {}),
     ...(exploratory?.blocking !== undefined ? {blocking: exploratory.blocking} : {}),

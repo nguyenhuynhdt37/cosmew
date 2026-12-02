@@ -304,6 +304,7 @@ export function makeHarness(
     verificationSurface: () => dispatcher.verificationSurface(),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
     verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
+    verificationLiveServerUrls: dispatcher.verificationLiveServerUrls.bind(dispatcher),
     verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),
     verificationDesktopTools: dispatcher.verificationDesktopTools.bind(dispatcher),
     verificationMobileTools: dispatcher.verificationMobileTools.bind(dispatcher),

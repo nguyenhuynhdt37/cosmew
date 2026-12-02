@@ -159,6 +159,7 @@ interface PendingReverseCall {
 }
 
 interface ActiveStream {
+  history: ReturnType<FutrynClient['activeSession']>;
   prompt: string | null;
   replay: Map<StreamItem, number>;
   replayBytes: number;
@@ -330,6 +331,10 @@ export class CosmewIpcHost {
       const [id, stream] = this.activeStreams.entries().next().value ?? [];
       state.activeStreamId = id ?? null;
       state.activeStreamPrompt = stream?.prompt ?? null;
+      // The SDK can commit the answer while the stream still owns its replay.
+      // Publish the pre-stream history until the terminal snapshot hands it back.
+      if (stream && state.activeSession && (!stream.history || stream.history.id === state.activeSession.id))
+        state.activeSession.messages = stream.history?.messages ?? [];
     }
     return encodeWireValue(state);
   }
@@ -824,7 +829,9 @@ export class CosmewIpcHost {
 
   private beginStream(id: string, prompt: string, controller: AbortController): ActiveStream {
     let seq = 0;
+    const session = this.options.detachOnDisconnect ? this.client.activeSession() : null;
     const active: ActiveStream = {
+      history: session,
       controller,
       cancelled: false,
       prompt: this.options.detachOnDisconnect

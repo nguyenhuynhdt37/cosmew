@@ -1,5 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
+import type {VerificationVerdict} from '@cosmew/contracts';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {useTranscript} from './use-transcript';
 import {createSignal} from 'solid-js';
 import type {Renderable, ScrollBoxRenderable} from '@opentui/core';
 import {renderSolid} from '../../testing/render-solid';
@@ -168,5 +171,61 @@ test('packed Markdown preserves visible cells, styling and history through viewp
   } finally {
     await packed.unmount();
     await general.unmount();
+  }
+});
+
+test('a live verification status line appears once before and after the duration row mounts', async () => {
+  const warning = '\n\n⚠ Not verified: 1 unmet (0/1 criteria).';
+  const verdict: VerificationVerdict = {
+    turnId: 'packed-verification',
+    mode: 'strict',
+    status: 'unknown',
+    generation: 0,
+    required: 1,
+    passed: 0,
+    criteria: [],
+    evidence: [],
+    stopReason: 'round_limit',
+    budget: {limits: {}, used: {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0}, corrections: 0},
+  };
+  let transcript!: ReturnType<typeof useTranscript>;
+  const view = await renderSolid(
+    () => {
+      transcript = useTranscript(() => 80);
+      return (
+        <TranscriptViewport
+          items={transcript.items}
+          width={80}
+          rows={24}
+          animate={false}
+          tailStream={transcript.tail}
+        />
+      );
+    },
+    {client: dialogFixture().client, rows: 24},
+  );
+  try {
+    transcript.begin('Make a change');
+    transcript.applyEvent({type: 'started', requestId: verdict.turnId});
+    transcript.applyEvent({type: 'textDelta', text: 'Changes made.'});
+    transcript.flush();
+    await view.flush();
+    transcript.applyEvent({type: 'verification.completed', verdict});
+    transcript.applyEvent({type: 'textDelta', source: 'host-verification', text: warning});
+    transcript.flush();
+    await view.flush();
+    expect(view.frame().match(/⚠ Not verified:/g)).toHaveLength(1);
+    transcript.applyEvent({
+      type: 'completed',
+      finishReason: 'stop',
+      usage: {inputTokens: 1, outputTokens: 1, costUSD: null},
+    });
+    transcript.finish();
+    await view.flush();
+    expect(view.frame().match(/⚠ Not verified:/g)).toHaveLength(1);
+    expect(view.frame()).toMatch(/✻ \w+ for /);
+    expect(transcript.snapshot().at(-1)?.content).toBe('Changes made.' + warning);
+  } finally {
+    await view.unmount();
   }
 });

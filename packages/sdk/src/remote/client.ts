@@ -1059,6 +1059,16 @@ export class RemoteCosmewClient implements CosmewClient {
     return this.call('recheckVerification', ...args);
   }
 
+  listVerificationBrowserServers(): ReturnType<FutrynClient['listVerificationBrowserServers']> {
+    return this.call('listVerificationBrowserServers');
+  }
+
+  applyVerificationBrowserConfig(
+    ...args: Parameters<FutrynClient['applyVerificationBrowserConfig']>
+  ): ReturnType<FutrynClient['applyVerificationBrowserConfig']> {
+    return this.call('applyVerificationBrowserConfig', ...args);
+  }
+
   setVerificationOptions(
     ...args: Parameters<FutrynClient['setVerificationOptions']>
   ): ReturnType<FutrynClient['setVerificationOptions']> {

@@ -41,6 +41,20 @@ and `setVerificationOptions`. The last accepts `qaModel: null` over JSON to clea
 override. Verification snapshots carry the resulting effective options, freshness and round history.
 [ADR 0147](../adr/0147-host-verification.md)
 
+SDK contract 1.98 adds `verification.options.qaBrowser` to the IPC v6 snapshot and to
+`setVerificationOptions(patch, scope?)`. The value replaces the browser settings object as a unit.
+Send `{qaBrowser: null}` over JSON to clear the browser settings for the session, including any inherited
+user default. Saving a verification mode with user scope persists the active options with it.
+
+- `listVerificationBrowserServers()` returns entries with `name`, `kind`, `connected` and `toolCount` for
+  known or connected user browser adapters.
+- `applyVerificationBrowserConfig(server?)` returns `{applied, server?, message, snapshot}`. It uses
+  the active browser settings and the optional server override. During a turn or re-check it rejects the
+  call. Applying to a supported enabled user stdio adapter writes managed launch settings and attempts
+  reconnect. The message reports the reconnect outcome separately from whether settings were saved.
+
+[ADR 0147](../adr/0147-host-verification.md)
+
 SDK contract 1.86 also adds the active session's `goal` snapshot field (`GoalView | null`),
 the `goal` event stream (`GoalEvent`, exposed via `observeGoal`), and the
 `startGoal`, `pauseGoal`, `resumeGoal`, `clearGoal` and `waitForGoal` RPCs.

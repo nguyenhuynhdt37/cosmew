@@ -6,17 +6,17 @@
 optional `turn` and `message`. Event types are `goal.started`, `goal.turn.started`,
 `goal.evaluated`, `goal.paused`, `goal.resumed`, `goal.completed` and `goal.stopped`.
 `cosmew exec --goal <objective> --json` emits these as `HeadlessEvent` payloads
-`{type: 'goal', event}` with JSONL envelope 1.90 when host verification is Off and 1.97 when enabled. It exits with code 4 when
+`{type: 'goal', event}` with JSONL envelope 1.90 when host verification is Off and 1.98 when enabled. It exits with code 4 when
 the goal is `blocked` or `budget_limited`. [ADR 0149](../adr/0149-autonomous-goal-mode.md)
 
-## Host verification (contract 1.97)
+## Host verification (contract 1.98)
 
 [ADR 0147](../adr/0147-host-verification.md) adds user-only verification settings, with modes
 `off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
 with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses risk to
 select concrete requirements for deeper verification. The independent reviewer defaults to disabled. SDK
 `verification()` returns `{mode, settingsMode, verdict}`, and
-`setVerificationMode(mode, scope = 'session')` changes just the session or persists the user mode with
+`setVerificationMode(mode, scope = 'session')` changes just the session or persists the selected mode and active options with
 `scope: 'user'`. The current turn captures its mode at start.
 
 `verification.started`, `verification.updated` and `verification.completed` carry `{verdict}` in the SDK stream
@@ -29,7 +29,7 @@ The journal retains verdicts across resume and context compaction. Off adds none
 `cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
 with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
 `turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85 (1.90 for goal runs). Enabled runs advertise 1.97. Adaptive also exits 3 when a concrete binding
+envelope version 1.85 (1.90 for goal runs). Enabled runs advertise 1.98. Adaptive also exits 3 when a concrete binding
 criterion marked `requiresFreshEvidence` remains unmet.
 
 Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
@@ -168,6 +168,19 @@ records these as `verification.qaProbe` with `callId` and `probe`. The bounded,
 policy-filtered Git excerpt and screenshot attachments remain in the QA request
 context. The transport uses IPC v6 and the SQLite schema stays unchanged.
 The verification Off JSONL envelope remains 1.85.
+[ADR 0147](../adr/0147-host-verification.md)
+
+Contract 1.98 adds optional `qaBrowser` settings to the verification snapshot and QA review request.
+Interactive QA receives configured browser targets and bounded loopback URLs from running workspace-owned
+tasks. Adapter selection limits browser tool descriptors while the ToolDispatcher continues to authorize
+each probe. Verification snapshots use the existing IPC v6 envelope.
+
+Whole-message continuation nudges such as `continue` and `tiếp` add no binding criterion. A prose-only
+criterion can pass when a successful QA review cites a host-attested runtime probe from the current
+tracked-write generation after the criterion was accepted. A later write requires fresh evidence, even if
+QA cites the earlier digest again. Mechanical requirements still need their matching observations.
+
+The TUI renders a sourced host verification warning once while retaining it in transcript text.
 [ADR 0147](../adr/0147-host-verification.md)
 
 ### Live-run verification fixes from `18fc6221`

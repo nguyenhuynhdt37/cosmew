@@ -119,6 +119,10 @@ import {
   type SessionRecord,
   recoveredVerification,
   verificationOptionsSchema,
+  validMcpServerName,
+  type VerificationBrowserConfigResult,
+  type VerificationBrowserServer,
+  type VerificationQaBrowser,
   type RecoveredConversation,
   type VerificationCoverage,
   type VerificationFreshness,
@@ -319,6 +323,7 @@ export interface UserPreferencesStore {
   writePreferences(patch: Partial<UserPreferences>): void;
   readVerification?(): VerificationSettings;
   writeVerificationMode?(mode: VerificationMode): void;
+  writeVerification?(settings: VerificationSettings): void;
   readSessionVerificationModes?(): Record<string, VerificationMode>;
   writeSessionVerificationMode?(sessionId: string, mode?: VerificationMode): void;
 }
@@ -423,6 +428,11 @@ export interface FutrynBackendPorts {
    * Absent means the integration is not wired, which status reports as `not-implemented`.
    */
   mcpStatus?(): McpStatusReport;
+  listVerificationBrowserServers?(): VerificationBrowserServer[];
+  applyVerificationBrowserConfig?(
+    config: VerificationQaBrowser,
+    server?: string,
+  ): Promise<Omit<VerificationBrowserConfigResult, 'snapshot'>>;
   mcpManagerSnapshot?(): Promise<McpManagerSnapshot>;
   manageMcp?(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult>;
   searchMcpStatus?(): McpServersSnapshot['servers'];
@@ -4182,11 +4192,7 @@ export class FutrynClient {
       ...verificationOptionsSchema.strip().parse(settings ?? {}),
       ...this.verificationOptions.get(id),
     };
-    const {qaModel, ...restOptions} = merged;
-    const options: VerificationOptions = {
-      ...restOptions,
-      ...(qaModel ? {qaModel: {...qaModel}} : {}),
-    };
+    const options = this.verificationSettingsOptions(merged);
     return {
       mode,
       settingsMode,
@@ -4203,7 +4209,11 @@ export class FutrynClient {
       throw new FutrynError('INVALID_INPUT');
     const id = this.currentSession?.id;
     if (scope === 'user') {
-      this.ports.userPreferencesStore?.writeVerificationMode?.(mode);
+      const preferences = this.ports.userPreferencesStore;
+      if (preferences?.writeVerification) {
+        this.saveVerificationSettings(mode, this.verification().options ?? {});
+        this.verificationOptions.delete(id);
+      } else preferences?.writeVerificationMode?.(mode);
       if (id && this.sessionVerificationMode(id) !== undefined) this.rememberVerificationMode(id);
       this.verificationDefault = mode;
       this.verificationOverrides.delete(id);
@@ -4216,17 +4226,58 @@ export class FutrynClient {
     return this.verification();
   }
 
-  async setVerificationOptions(patch: VerificationOptions): Promise<VerificationSnapshot> {
+  private verificationSettingsOptions(options: VerificationOptions): Omit<
+    VerificationOptions,
+    'qaModel' | 'qaBrowser'
+  > & {
+    qaModel?: NonNullable<VerificationOptions['qaModel']>;
+    qaBrowser?: VerificationQaBrowser;
+  } {
+    const {qaModel, qaBrowser, ...rest} = options;
+    return structuredClone({...rest, ...(qaModel ? {qaModel} : {}), ...(qaBrowser ? {qaBrowser} : {})});
+  }
+
+  private saveVerificationSettings(mode: VerificationMode, options: VerificationOptions): void {
+    const preferences = this.ports.userPreferencesStore;
+    if (!preferences?.writeVerification) throw new FutrynError('UNSUPPORTED');
+    const budget = preferences.readVerification?.().budget;
+    preferences.writeVerification({mode, ...(budget ? {budget} : {}), ...this.verificationSettingsOptions(options)});
+  }
+
+  async setVerificationOptions(
+    patch: VerificationOptions,
+    scope: 'session' | 'user' = 'session',
+  ): Promise<VerificationSnapshot> {
     const parsed = verificationOptionsSchema.safeParse(patch);
-    if (!parsed.success) throw new FutrynError('INVALID_INPUT');
+    if (!parsed.success || !['session', 'user'].includes(scope)) throw new FutrynError('INVALID_INPUT');
     const id = this.currentSession?.id;
-    const next: VerificationOptions = {...this.verificationOptions.get(id), ...parsed.data};
-    if (parsed.data.qaModel === null || ('qaModel' in patch && patch.qaModel === undefined)) {
-      next.qaModel = null;
+    const changes = parsed.data;
+    for (const key of ['qaModel', 'qaBrowser'] as const) {
+      if (Object.hasOwn(patch, key) && changes[key] === undefined) changes[key] = null;
     }
-    this.verificationOptions.set(id, next);
+    if (scope === 'user') {
+      const current = this.verification();
+      this.saveVerificationSettings(current.settingsMode, {...current.options, ...changes});
+      this.verificationOptions.delete(id);
+    } else this.verificationOptions.set(id, {...this.verificationOptions.get(id), ...changes});
     this.notifyStateChange();
     return this.verification();
+  }
+
+  async listVerificationBrowserServers(): Promise<VerificationBrowserServer[]> {
+    return structuredClone(this.ports.listVerificationBrowserServers?.() ?? []);
+  }
+
+  async applyVerificationBrowserConfig(server?: string): Promise<VerificationBrowserConfigResult> {
+    if (server !== undefined && !validMcpServerName(server)) throw new FutrynError('INVALID_INPUT');
+    if (this.sending || this.verificationRecheck) throw new FutrynError('POLICY');
+    const config = this.verification().options?.qaBrowser;
+    if (!config) return {applied: false, message: 'Configure a QA browser first.', snapshot: this.verification()};
+    const apply = this.ports.applyVerificationBrowserConfig;
+    if (!apply) throw new FutrynError('UNSUPPORTED');
+    const result = await apply(config, server);
+    this.notifyStateChange();
+    return {...result, snapshot: this.verification()};
   }
 
   private rememberVerificationMode(sessionId: string, mode?: VerificationMode): void {

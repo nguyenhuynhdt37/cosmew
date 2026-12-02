@@ -1,6 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
-Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–7 và bản vá lượt live từ `18fc6221`. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy, 1.96 thêm độ mới khi mở lại và kiểm tra lưu bền, và 1.97 thêm QA subagent tương tác. Host và UI hiện dùng [IPC v6](../contracts/remote-ipc.md). R01 giữ schema SQLite hiện tại.
+Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–8 và bản vá lượt live từ `18fc6221`. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy, 1.96 thêm độ mới khi mở lại và kiểm tra lưu bền, 1.97 thêm QA subagent tương tác và 1.98 thêm cấu hình trình duyệt QA. Host và UI hiện dùng [IPC v6](../contracts/remote-ipc.md). R01 giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
 tại commit `eae12665`, [sổ tiếp nối R05](0145-continuation-ledger.md).
@@ -490,3 +490,45 @@ Trong REPL bật một chế độ host verification, rồi dùng
 `/verify qa <off|readonly|interactive>`, `/verify qa-blocking <on|off>`,
 `/verify qa-model <modelId|default>` và `/verify isolate-probes <on|off>`.
 Provider và browser MCP bên ngoài fixture vẫn **Needs verification**.
+
+## R01 giai đoạn 8, trình duyệt và bằng chứng QA (contract 1.98)
+
+Ngày 2026-12-02. `verification.qaBrowser` cấu hình adapter MCP, engine, đường dẫn
+executable tuyệt đối, headless, profile, CDP, URL, viewport, lỗi HTTPS và thiết bị.
+QA tương tác nhận các viewport cần kiểm tra cùng URL loopback có giới hạn lấy từ tác
+vụ nền đang chạy thuộc workspace. QA có thể điều hướng đến loopback hoặc origin
+được khai báo trong tiêu chí hay cấu hình người dùng. Việc gọi tool tiếp tục qua
+ToolDispatcher theo quyền và sandbox của phiên.
+
+`/verify browser` hiển thị cấu hình phiên và trạng thái adapter trong một khối
+đầu ra nhiều dòng. Các lệnh
+`server`, `engine`, `executable`, `headless`, `profile`, `cdp`, `url`,
+`viewports`, `https-errors` và `device` cập nhật từng trường. Trong TUI, `url`
+nhận HTTP loopback có cổng, còn `cdp` nhận HTTP hoặc WebSocket loopback có cổng.
+Viewport hỗ trợ desktop 1280×800, mobile 390×844, tablet 768×1024, cặp desktop/mobile
+hoặc tối đa bốn kích thước `WxH`. `/verify browser default` xóa cấu hình browser
+của phiên. Markdown tóm tắt cấu hình và JSON chứa `options.qaBrowser` cùng
+`qa.browser` khi có cấu hình.
+
+`/verify browser apply [server]` lưu cờ khởi chạy vào cấu hình MCP người dùng và
+thử kết nối lại adapter stdio Playwright hoặc Chrome DevTools đang được bật.
+Profile mặc định cách ly. Profile persistent dùng thư mục Cosmew quản lý theo
+adapter. Tương thích live của adapter và executable bên ngoài fixture vẫn
+**Needs verification**.
+
+Trong bảng `/verify`, `q` đổi QA giữa Off, Readonly và Interactive. `b` đổi
+engine theo vòng Auto, Chromium, Chrome, Firefox, WebKit, Edge, Brave và Arc.
+`d` lưu chế độ đang chọn cùng các tùy chọn QA và browser hiện hành làm mặc định
+người dùng. Headless dùng cấu hình browser từ thiết lập người dùng.
+
+Các lời nhắc tiếp tục đứng riêng như `tiếp` và `continue` không tạo tiêu chí
+binding. Tiêu chí chỉ có mô tả có thể đạt khi QA báo đạt, không có finding chặn,
+và trích dẫn biên nhận runtime thành công đã được host xác thực sau khi tiếp nhận
+tiêu chí trong cùng generation. Một lần ghi sau đó làm bằng chứng cũ mất hiệu
+lực. Việc trích lại digest cũ không thay thế quan sát mới. Các tiêu chí cơ học
+vẫn cần quan sát tương ứng.
+
+TUI giữ nguồn của delta từ host qua bước gộp stream để cùng một cảnh báo kiểm
+chứng chỉ hiển thị một lần. Nội dung cảnh báo vẫn nằm trong transcript.
+IPC giữ v6. JSONL bật kiểm chứng dùng 1.98, Off dùng 1.85 và Goal với kiểm chứng
+Off dùng 1.90.

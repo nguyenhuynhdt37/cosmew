@@ -187,6 +187,38 @@ export class McpManager {
     this.register(merged);
     return {...saved, ...parsed, servers: merged};
   }
+  userSpecs(): McpServerSpec[] {
+    return this.read().servers.filter(spec => spec.configurationOrigin !== 'plugin');
+  }
+
+  /** Change argv only. Compare the selected user spec and atomically update its revision. */
+  async updateUserStdioArgs(expected: Extract<McpServerSpec, {transport: 'stdio'}>, args: string[]): Promise<boolean> {
+    const {name} = expected;
+    if (!validMcpServerName(name) || this.changing.has(name)) throw new FutrynError('POLICY');
+    this.changing.add(name);
+    try {
+      const saved = this.read();
+      const current = saved.servers.find(spec => spec.name === name);
+      if (!current || current.configurationOrigin === 'plugin' || JSON.stringify(current) !== JSON.stringify(expected))
+        throw new FutrynError('POLICY');
+      const entry = {...object(saved.document.mcpServers[name]), args};
+      const problems: string[] = [];
+      if (parseMcpEntry(name, entry, problems)?.transport !== 'stdio' || problems.length)
+        throw new FutrynError('INVALID_INPUT');
+      if (JSON.stringify(args) !== JSON.stringify(expected.args)) {
+        this.store.update(saved.revision, document => {
+          document.mcpServers[name] = entry;
+        });
+        // Replacing a changed spec stops the old process and connects the new spec.
+        await this.connect();
+      } else {
+        await this.hub.reconnect(name);
+      }
+      return this.hub.servers().some(server => server.name === name);
+    } finally {
+      this.changing.delete(name);
+    }
+  }
   private async resolveSpec(spec: McpServerSpec): Promise<McpServerSpec> {
     const field = spec.transport === 'stdio' ? 'env' : 'headers';
     const entries = spec.transport === 'stdio' ? spec.env : spec.headers;

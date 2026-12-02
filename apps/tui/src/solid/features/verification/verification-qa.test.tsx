@@ -2,7 +2,9 @@
 import {describe, expect, spyOn, test} from 'bun:test';
 import type {
   VerificationExploratory,
+  VerificationQaBrowser,
   VerificationQaFinding,
+  VerificationSettings,
   VerificationSnapshot,
   VerificationVerdict,
 } from '@cosmew/contracts';
@@ -95,6 +97,42 @@ function commandHost(client: CommandHost['client'], over: Partial<CommandHost> =
   };
   return {host, notices};
 }
+
+async function jsonRemote(client: ReturnType<typeof dialogFixture>['client']) {
+  const requests = new Set<(message: RemoteClientMessage) => void>();
+  const responses = new Set<(message: RemoteBackendMessage) => void>();
+  const ipcHost = new CosmewIpcHost(client, {
+    send: message => {
+      const wire = JSON.parse(JSON.stringify(message)) as RemoteBackendMessage;
+      responses.forEach(listener => listener(wire));
+    },
+    onMessage(listener) {
+      requests.add(listener);
+      return () => requests.delete(listener);
+    },
+  });
+  const remote = await RemoteCosmewClient.connect({
+    send: message => {
+      const wire = JSON.parse(JSON.stringify(message)) as RemoteClientMessage;
+      requests.forEach(listener => listener(wire));
+    },
+    onMessage(listener) {
+      responses.add(listener);
+      return () => responses.delete(listener);
+    },
+    onExit: () => () => {},
+    close: () => responses.clear(),
+  });
+  return {remote, ipcHost};
+}
+
+const readPreferences = () => ({
+  autoCompact: true,
+  autoFormat: true,
+  verbose: false,
+  showTurnDuration: true,
+  desktopNotifications: true,
+});
 
 const flat = (frame: string) => frame.replace(/\s+/g, ' ');
 const HINT = 'Enter apply/expand';
@@ -257,41 +295,12 @@ describe('/verify QA subcommands', () => {
     const fixture = dialogFixture({
       listAccounts: () => [account, {...account, id: 'acc-1'}],
       userPreferencesStore: {
-        readPreferences: () => ({
-          autoCompact: true,
-          autoFormat: true,
-          verbose: false,
-          showTurnDuration: true,
-          desktopNotifications: true,
-        }),
+        readPreferences,
         writePreferences() {},
         readVerification: () => ({mode: 'adaptive', qaModel: {modelId: 'persisted-qa'}}),
       },
     });
-    const requests = new Set<(message: RemoteClientMessage) => void>();
-    const responses = new Set<(message: RemoteBackendMessage) => void>();
-    const ipcHost = new CosmewIpcHost(fixture.client, {
-      send: message => {
-        const wire = JSON.parse(JSON.stringify(message)) as RemoteBackendMessage;
-        responses.forEach(listener => listener(wire));
-      },
-      onMessage(listener) {
-        requests.add(listener);
-        return () => requests.delete(listener);
-      },
-    });
-    const remote = await RemoteCosmewClient.connect({
-      send: message => {
-        const wire = JSON.parse(JSON.stringify(message)) as RemoteClientMessage;
-        requests.forEach(listener => listener(wire));
-      },
-      onMessage(listener) {
-        responses.add(listener);
-        return () => responses.delete(listener);
-      },
-      onExit: () => () => {},
-      close: () => responses.clear(),
-    });
+    const {remote, ipcHost} = await jsonRemote(fixture.client);
     try {
       const {host} = commandHost(remote);
       expect(remote.verification().options?.qaModel).toEqual({modelId: 'persisted-qa'});
@@ -315,8 +324,185 @@ describe('/verify QA subcommands', () => {
       '/verify qa-model <modelId|accountId:modelId|default>',
       '/verify isolate-probes <on|off>',
       '/verify report [md|json]',
+      '/verify browser [server|engine|executable|headless|profile|cdp|url|viewports|https-errors|device|apply|default]',
     ])
       expect(VERIFY_USAGE).toContain(part);
+  });
+});
+
+describe('/verify browser', () => {
+  test('lists settings and connected or configured adapters and applies over JSON IPC', async () => {
+    const expected = {server: 'Playwright', engine: 'chrome', baseUrl: 'http://127.0.0.1:3000'} as const;
+    const applications: Array<[VerificationQaBrowser, string | undefined]> = [];
+    const fixture = dialogFixture({
+      listVerificationBrowserServers: () => [
+        {name: 'Playwright', kind: 'playwright', connected: true, toolCount: 12},
+        {name: 'DevTools', kind: 'chrome-devtools', connected: false, toolCount: 0},
+      ],
+      async applyVerificationBrowserConfig(config, server) {
+        applications.push([config, server]);
+        return {applied: true, server: server ?? config.server, message: 'Browser settings saved and reconnected.'};
+      },
+      userPreferencesStore: {
+        readPreferences,
+        writePreferences() {},
+        readVerification: () => ({mode: 'adaptive', qaBrowser: expected}),
+      },
+    });
+    const {remote, ipcHost} = await jsonRemote(fixture.client);
+    const setOptions = spyOn(fixture.client, 'setVerificationOptions');
+    try {
+      const {host, notices} = commandHost(remote);
+      await routeCommand(host, '/verify browser');
+      expect(notices).toHaveLength(1);
+      expect(notices.join(' ')).toContain('browser=Playwright/chrome');
+      expect(notices.join(' ')).toContain('Playwright (playwright) · connected · 12 tools');
+      expect(notices.join(' ')).toContain('DevTools (chrome-devtools) · disconnected · 0 tools');
+      expect(notices.join(' ')).toContain('/verify browser apply');
+      await routeCommand(host, '/verify browser apply');
+      await routeCommand(host, '/verify browser apply DevTools');
+      expect(applications).toEqual([
+        [expected, undefined],
+        [expected, 'DevTools'],
+      ]);
+      expect(notices.at(-1)).toContain('Browser settings saved and reconnected.');
+      expect(notices.at(-1)).toContain('DevTools');
+      await routeCommand(host, '/verify browser default');
+      expect(setOptions).toHaveBeenLastCalledWith({qaBrowser: null});
+      expect(remote.verification().options?.qaBrowser).toBeUndefined();
+      expect(fixture.client.verification().options?.qaBrowser).toBeUndefined();
+      await routeCommand(host, '/verify browser apply');
+      expect(notices.at(-1)).toContain('Configure a QA browser first.');
+      expect(applications).toHaveLength(2);
+    } finally {
+      setOptions.mockRestore();
+      await ipcHost.dispose();
+    }
+  });
+
+  test('updates each browser field, preserves spelling and other settings, and clears individual defaults', async () => {
+    const {client} = dialogFixture();
+    const {host} = commandHost(client);
+    const browser = () => client.verification().options?.qaBrowser;
+    const run = (args: string) => routeCommand(host, `/verify browser ${args}`);
+    await routeCommand(host, '/verify qa readonly');
+    for (const engine of [
+      'auto',
+      'chromium',
+      'chrome',
+      'chrome-beta',
+      'chrome-canary',
+      'firefox',
+      'webkit',
+      'msedge',
+      'brave',
+      'arc',
+    ] as const) {
+      await run(`engine ${engine.toUpperCase()}`);
+      expect(browser()?.engine).toBe(engine);
+    }
+    const pairs = [
+      ['server auto', {server: 'auto'}],
+      ['server Playwright', {server: 'Playwright'}],
+      ['executable /Applications/QA  Browser/bin', {executablePath: '/Applications/QA  Browser/bin'}],
+      ['headless on', {headless: true}],
+      ['headless off', {headless: false}],
+      ['profile isolated', {profileMode: 'isolated'}],
+      ['profile persistent', {profileMode: 'persistent'}],
+      ['cdp http://127.0.0.1:9222', {cdpEndpoint: 'http://127.0.0.1:9222'}],
+      ['cdp ws://127.0.0.1:9222/devtools/browser/ID', {cdpEndpoint: 'ws://127.0.0.1:9222/devtools/browser/ID'}],
+      ['url http://127.0.0.1:3000', {baseUrl: 'http://127.0.0.1:3000'}],
+      ['https-errors on', {ignoreHttpsErrors: true}],
+      ['https-errors off', {ignoreHttpsErrors: false}],
+      ['device Pixel 9', {device: 'Pixel 9'}],
+    ] satisfies Array<[string, Partial<VerificationQaBrowser>]>;
+    let expected: VerificationQaBrowser = {engine: 'arc'};
+    for (const [args, patch] of pairs) {
+      await run(args);
+      expected = {...expected, ...patch};
+      expect(browser()).toEqual(expected);
+    }
+    const desktop = {name: 'desktop', width: 1280, height: 800};
+    const mobile = {name: 'mobile', width: 390, height: 844};
+    for (const [value, viewports] of [
+      ['desktop', [desktop]],
+      ['mobile', [mobile]],
+      ['tablet', [{name: 'tablet', width: 768, height: 1024}]],
+      ['both', [desktop, mobile]],
+      [
+        '240x240,3840X2160,800x600,390x844',
+        [
+          {width: 240, height: 240},
+          {width: 3840, height: 2160},
+          {width: 800, height: 600},
+          {width: 390, height: 844},
+        ],
+      ],
+    ] as const) {
+      await run(`viewports ${value}`);
+      expect(browser()?.viewports).toEqual([...viewports]);
+    }
+    for (const [command, field] of [
+      ['executable', 'executablePath'],
+      ['profile', 'profileMode'],
+      ['cdp', 'cdpEndpoint'],
+      ['url', 'baseUrl'],
+      ['viewports', 'viewports'],
+      ['device', 'device'],
+    ] as const) {
+      const previous = {...browser()};
+      delete previous[field];
+      await run(`${command} default`);
+      expect(browser()).toEqual(previous);
+    }
+    await run('default');
+    expect(client.verification().options).toEqual({qaSubagent: 'readonly'});
+  });
+
+  test('rejects bad arguments before setting options or applying MCP changes', async () => {
+    const {client} = dialogFixture();
+    const {host, notices} = commandHost(client);
+    await routeCommand(host, '/verify browser engine chrome');
+    const before = client.verification().options;
+    const setOptions = spyOn(client, 'setVerificationOptions');
+    const apply = spyOn(client, 'applyVerificationBrowserConfig');
+    try {
+      for (const args of [
+        'unknown',
+        'default extra',
+        'apply a b',
+        'apply ../pw',
+        'server',
+        'server a__b',
+        'engine safari',
+        'engine chrome extra',
+        'executable relative/path',
+        'executable /opt/qa\u0007browser',
+        'headless yes',
+        'profile temporary',
+        'cdp ws://example.test:9222',
+        'cdp ws://127.0.0.1',
+        'cdp http://user@127.0.0.1:9222',
+        'url http://example.test:3000',
+        'url ws://127.0.0.1:3000',
+        'url http://127.1:3000',
+        'viewports 239x800',
+        'viewports 800x2161',
+        'viewports 800x800,',
+        'viewports 800x800,800x800,800x800,800x800,800x800',
+        'https-errors yes',
+        'device Pixel; shell',
+      ]) {
+        await routeCommand(host, `/verify browser ${args}`);
+        expect(notices.at(-1)).toMatch(/^(Usage:|Invalid QA browser)/);
+        expect(client.verification().options).toEqual(before);
+      }
+      expect(setOptions).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+    } finally {
+      setOptions.mockRestore();
+      apply.mockRestore();
+    }
   });
 });
 
@@ -369,6 +555,27 @@ describe('/verify report with QA', () => {
     }
   });
 
+  test('reports browser options in Markdown and JSON even before a verdict', () => {
+    const qaBrowser = {
+      server: 'Playwright',
+      engine: 'chrome',
+      headless: false,
+      baseUrl: 'http://localhost:3000/demo',
+      cdpEndpoint: 'ws://localhost:9222/devtools/browser/id',
+      viewports: [{width: 1280, height: 800}],
+    } as const satisfies VerificationQaBrowser;
+    const snapshot = snap({verdict: null, options: {qaBrowser}});
+    const md = verificationReport(snapshot, 'md');
+    expect(md).toContain('- Options: browser=Playwright/chrome(headed) · url=http://localhost:3000/demo');
+    expect(md).toContain('cdp');
+    expect(md).toContain('viewports=1280x800');
+    expect(JSON.parse(verificationReport(snapshot, 'json'))).toMatchObject({
+      options: {qaBrowser},
+      qa: {browser: qaBrowser},
+    });
+    expect(verificationOptionsLine({qaBrowser: {device: 'Pixel\u0007 9\u200e'}})).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  });
+
   test('a live QA run appears in the report; pre-QA reports keep their shape', () => {
     const live = verificationReport(snap({verdict: liveVerdict()}), 'md');
     expect(live).toContain('- QA Subagent: probing step 2/6 · browser_click — Clicking checkout button');
@@ -392,6 +599,70 @@ describe('/verify report with QA', () => {
 });
 
 describe('VerificationDialog QA', () => {
+  test('q and b cycle session options, and d saves the highlighted mode with active QA/browser settings', async () => {
+    let saved: VerificationSettings = {mode: 'off'};
+    const {client} = dialogFixture({
+      userPreferencesStore: {
+        readPreferences,
+        writePreferences() {},
+        readVerification: () => saved,
+        writeVerification: settings => {
+          saved = settings;
+        },
+      },
+    });
+    const view = await renderSolid(() => <VerificationDialog />, {client, width: 80, rows: 24});
+    const options = () => client.verification().options;
+    try {
+      expect(options()).toBeUndefined();
+      expect(view.frame()).not.toContain('q QA');
+      await view.press('b');
+      expect(options()?.qaBrowser).toEqual({engine: 'chromium'});
+      expect(flat(view.frame())).toContain('q QA · b browser');
+      for (const engine of ['chrome', 'firefox', 'webkit', 'msedge', 'brave', 'arc'] as const) {
+        await view.press('b');
+        expect(options()?.qaBrowser?.engine).toBe(engine);
+      }
+      await view.press('b');
+      expect(options()?.qaBrowser).toBeUndefined();
+      for (const mode of ['readonly', 'interactive', 'off'] as const) {
+        await view.press('q');
+        expect(options()?.qaSubagent).toBe(mode);
+      }
+      await client.setVerificationOptions({
+        qaBrowser: {engine: 'arc', headless: false},
+        qaBlocking: false,
+        qaModel: {modelId: 'qa-model'},
+        isolateProbesToQa: true,
+      });
+      await view.press('b');
+      expect(options()?.qaBrowser).toEqual({engine: 'auto', headless: false});
+      await view.press('b');
+      await view.press('q');
+      await view.press('q');
+      await view.press('\x1b[B');
+      expect(client.verification().mode).toBe('off');
+      await view.press('d');
+      expect(saved).toEqual({
+        mode: 'light',
+        qaSubagent: 'interactive',
+        qaBrowser: {engine: 'chromium', headless: false},
+        qaBlocking: false,
+        qaModel: {modelId: 'qa-model'},
+        isolateProbesToQa: true,
+      });
+      expect(client.verification()).toMatchObject({mode: 'light', settingsMode: 'light'});
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('shows the QA and browser bindings in a wide panel before configuring QA', async () => {
+    const {client} = dialogFixture();
+    const view = await renderSolid(() => <VerificationDialog />, {client, width: 100, rows: 24});
+    expect(flat(view.frame())).toContain('q QA · b browser');
+  });
+
   test('shows QA options, at most four labelled findings and keeps the hint line', async () => {
     const fixture = dialogFixture();
     const spy = spyOn(fixture.client, 'verification').mockReturnValue(

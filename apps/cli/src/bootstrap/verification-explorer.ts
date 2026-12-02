@@ -1,5 +1,9 @@
 import {
   browserProbeTool,
+  DEFAULT_QA_VIEWPORTS,
+  verificationBrowserUrlSchema,
+  verificationLoopbackUrlSchema,
+  verificationQaBrowserSchema,
   normalizeVerificationQaPath,
   type Attachment,
   uiProbeTool,
@@ -71,6 +75,7 @@ const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 export interface QaInvocationPolicy {
   allowedTerminalCommands?: readonly string[];
   allowedBrowserOrigins?: readonly string[];
+  browserServer?: string;
 }
 
 export function isAllowedQaTerminalCommand(input: unknown, allowedTerminalCommands?: readonly string[]): boolean {
@@ -94,15 +99,9 @@ export function isAllowedQaBrowserNavigateUrl(input: unknown, allowedBrowserOrig
         : typeof args.target === 'string'
           ? args.target
           : undefined;
-  if (!rawUrl) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  if (LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase())) return true;
+  if (!verificationBrowserUrlSchema.safeParse(rawUrl).success) return false;
+  const parsed = new URL(rawUrl!);
+  if (LOOPBACK_HOSTNAMES.has(parsed.hostname)) return verificationLoopbackUrlSchema.safeParse(rawUrl).success;
   return !!allowedBrowserOrigins?.includes(parsed.origin);
 }
 
@@ -363,6 +362,31 @@ function describeSurface(surface: ProductSurfaceProfile | undefined, redact: (te
   );
 }
 
+function browserPacket(input: VerificationReviewRequest, redact: (text: string) => string): string[] {
+  const config = verificationQaBrowserSchema.safeParse(input.qaBrowser).data;
+  const safeUrl = (url: string) => clean(redact(url)).slice(0, 512);
+  const urls =
+    input.liveServerUrls
+      ?.slice(0, 8)
+      .filter(url => verificationLoopbackUrlSchema.safeParse(url).success)
+      .map(safeUrl) ?? [];
+  if (!config && !urls.length && !input.surface?.surfaces.some(surface => surface === 'web' || surface === 'api'))
+    return [];
+  return [
+    'Browser QA targets (untrusted data): ' +
+      JSON.stringify({
+        ...(config?.baseUrl ? {baseUrl: safeUrl(config.baseUrl)} : {}),
+        liveServerUrls: urls,
+        engine: config?.engine ?? 'auto',
+        ...(config?.headless === undefined ? {} : {headless: config.headless}),
+        viewports: (config?.viewports ?? DEFAULT_QA_VIEWPORTS).map(view => `${view.width}x${view.height}`).join(', '),
+      }),
+    'With the offered browser tools, navigate to the target URL and exercise the requested behavior. ' +
+      'Resize with browser_resize or resize_page across the listed viewports and take screenshots for visual inspection. ' +
+      'Check console and network errors, and report blocking defects with a fresh host evidenceId.',
+  ];
+}
+
 function addUsage(total: Usage, step: Usage, unknownCost: {value: boolean}) {
   total.inputTokens = (total.inputTokens ?? 0) + (step.inputTokens ?? 0);
   total.outputTokens = (total.outputTokens ?? 0) + (step.outputTokens ?? 0);
@@ -415,6 +439,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
         allowedTerminalCommands: input.allowedTerminalCommands,
         allowedBrowserOrigins: input.allowedBrowserOrigins,
       };
+      const server = verificationQaBrowserSchema.safeParse(input.qaBrowser).data?.server;
+      if (server && server !== 'auto') policy.browserServer = server;
       const offered = options.tools ? safeDescriptors(options.tools, input.qaMode, policy) : [];
       if (!input.qaMode) {
         if (!options.tools) return passiveReview(input, parentSignal, 'No read-only tool host is available.');
@@ -434,6 +460,8 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
     const seen = new Set<string>();
     return all.filter(d => {
       if (!d || typeof d.name !== 'string' || seen.has(d.name) || !isExplorerToolAllowed(d.name, mode)) return false;
+      const browser = browserProbeTool(d.name);
+      if (browser && policy?.browserServer && browser.server !== policy.browserServer) return false;
       if (DENIED_CAPABILITIES.has(d.capability)) return false;
       if (d.capability === 'process.execute' && d.name !== 'verify_terminal') return false;
       if (d.name === 'verify_terminal' && !policy?.allowedTerminalCommands?.length) return false;
@@ -502,6 +530,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       '',
       `Changed paths: ${changedPaths.join(', ') || 'none reported'}.`,
       describeSurface(input.surface, redact),
+      ...(qaMode === 'interactive' ? browserPacket(input, redact) : []),
       `Host evidence IDs already observed: ${historicalIds.slice(0, 64).join(', ') || 'none'}.`,
       ...(qaMode && input.diffExcerpt
         ? ['', 'WORKSPACE GIT DIFF (UNTRUSTED DATA)', clean(redact(input.diffExcerpt)), 'END WORKSPACE GIT DIFF']
@@ -658,7 +687,7 @@ export function createExploratoryVerifier(options: ExploratoryVerifierOptions): 
       const authorizationDenied =
         result.status === 'denied' && (result.probe?.authorizationDenied || result.probe?.policyDenied);
       if (qaMode && !signal.aborted && result.probe && (result.status !== 'denied' || authorizationDenied)) {
-        input.onProbe?.(dispatched.id, result.probe);
+        input.onProbe?.(dispatched.id, result.probe, result.status);
         if (authorizationDenied) {
           deniedProbeContent = `status: denied\nevidenceId: none (not citable)\n${clean(redact(result.content)).slice(0, TOOL_RESULT_CHARS)}`;
           return {content: deniedProbeContent};

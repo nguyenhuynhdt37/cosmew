@@ -103,7 +103,7 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
       const current = ++generation;
       dispatch({type: 'reset', items: build(messages, sessionId)});
       const id = sessionId ?? client.activeSession()?.id;
-      if (id && isRemoteClient(client))
+      if (id && isRemoteClient(client) && !(client as RemoteCosmewClient).activeStreamId?.())
         void callClient(client, 'getSession', id)
           .then(record => {
             if (!disposed && generation === current && client.activeSession()?.id === id)
