@@ -2,6 +2,7 @@ import {
   readOptimizationFlags,
   type BackgroundTask,
   type BackgroundTaskEvent,
+  type BackgroundTaskStopOptions,
   type CommandRuntime,
 } from '@cosmew/contracts';
 
@@ -23,6 +24,7 @@ export class BackgroundTasks {
   private readonly owners = new Map<string, string>();
   private readonly sources = new Map<string, CommandRuntime>();
   private readonly finished = new Set<string>();
+  private readonly silentStops = new Set<string>();
   private readonly listeners = new Set<(event: BackgroundTaskEvent) => void>();
   constructor(
     private readonly options: {
@@ -91,7 +93,7 @@ export class BackgroundTasks {
     this.options.history?.save(parentSessionId, task);
     // Never expose a completion notice until its input is durable or accepted by the running turn.
     const delivery =
-      event.type === 'task.finished'
+      event.type === 'task.finished' && !(task.status === 'stopped' && this.silentStops.has(task.id))
         ? this.options.deliver(
             parentSessionId,
             `<task-notification>\nBackground command ${JSON.stringify(summarizeCommandDescription(task.description))} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\nThis background command has already exited; do not call write_stdin on this session if the output below is sufficient.\n${JSON.stringify(task)}\n</task-notification>`,
@@ -140,13 +142,19 @@ export class BackgroundTasks {
     return [...tasks.values()];
   }
 
-  stop(id: string, sessionId: string): Promise<boolean> {
-    if (this.finished.has(id) || this.owners.get(id) !== sessionId) return Promise.resolve(false);
+  async stop(id: string, sessionId: string, options?: BackgroundTaskStopOptions): Promise<boolean> {
+    if (this.finished.has(id) || this.silentStops.has(id) || this.owners.get(id) !== sessionId) return false;
     const source = this.sources.get(id);
     const live = source?.backgroundTasks?.().find(task => task.id === id);
-    return live?.status === 'running'
-      ? (source?.stopBackgroundTask?.(id) ?? Promise.resolve(false))
-      : Promise.resolve(false);
+    if (live?.status !== 'running' || !source?.stopBackgroundTask) return false;
+    if (options?.notifyParent !== false) return source.stopBackgroundTask(id);
+    this.silentStops.add(id);
+    try {
+      // The runtime publishes the finish event before its stop promise settles.
+      return await source.stopBackgroundTask(id);
+    } finally {
+      this.silentStops.delete(id);
+    }
   }
 
   background(sessionId: string) {

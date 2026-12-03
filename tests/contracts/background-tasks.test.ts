@@ -108,7 +108,7 @@ test('controls cannot target another session and a live parent receives completi
   expect(await h.registry.stop(h.tasks[0]!.id, h.first)).toBe(true);
   expect(h.getStopped()).toBe(h.tasks[0]!.id);
   h.steer();
-  h.registry.accept({type: 'task.finished', task: task('failed')});
+  h.registry.accept({type: 'task.finished', task: task('stopped')});
   expect(h.events.at(-1)?.delivery).toBe('steered');
   expect(h.store.listNextTurn(h.first)).toEqual([]);
 });

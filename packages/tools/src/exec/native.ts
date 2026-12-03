@@ -215,6 +215,7 @@ export class NativeCommandRuntime implements CommandRuntime {
             ? 'done'
             : 'failed',
       startedAt: new Date(session.start).toISOString(),
+      ...(session.tty ? {tty: true} : {}),
       ...(session.ended && session.exitCode !== null ? {exitCode: session.exitCode} : {}),
       outputTail: session.taskTail,
     };

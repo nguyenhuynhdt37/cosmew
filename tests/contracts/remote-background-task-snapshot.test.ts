@@ -100,16 +100,20 @@ test('buildRemoteSnapshot never invokes backgroundCurrentTask mutator while remo
     status: 'running',
     startedAt: new Date(0).toISOString(),
     outputTail: '',
+    tty: true,
   };
   const client = stubClient(() => {
     backgroundCalls++;
     return movedTask;
   });
+  client.backgroundTasks = () => [movedTask];
+  client.stopBackgroundTask = async (id, options) => id === movedTask.id && options?.notifyParent === false;
 
   // Repeated snapshot builds during an active turn must never push foreground commands to background.
   for (let i = 0; i < 20; i++) {
     const snap = buildRemoteSnapshot(client);
     expect(snap.backgroundCurrentTask).toBeUndefined();
+    expect(snap.backgroundTasks).toEqual([movedTask]);
   }
   expect(backgroundCalls).toBe(0);
 
@@ -135,10 +139,12 @@ test('buildRemoteSnapshot never invokes backgroundCurrentTask mutator while remo
   try {
     // Connecting builds the initial snapshot: still zero mutator calls.
     expect(backgroundCalls).toBe(0);
+    expect(remote.backgroundTasks()).toEqual([movedTask]);
 
     const moved = await remote.call('backgroundCurrentTask');
     expect(moved).toEqual(movedTask);
     expect(backgroundCalls).toBe(1);
+    expect(await remote.stopBackgroundTask(movedTask.id, {notifyParent: false})).toBe(true);
   } finally {
     await host.dispose();
   }

@@ -5,8 +5,15 @@ export interface BackgroundTask {
   description: string;
   status: 'running' | 'done' | 'failed' | 'stopped';
   startedAt: string;
+  /** True when a shell was launched with a pseudo-terminal. */
+  tty?: true;
   exitCode?: number;
   outputTail: string;
+}
+
+export interface BackgroundTaskStopOptions {
+  /** Keep the stopped shell snapshot and observer event without delivering a parent message. */
+  notifyParent?: boolean;
 }
 
 export interface BackgroundTaskEvent {

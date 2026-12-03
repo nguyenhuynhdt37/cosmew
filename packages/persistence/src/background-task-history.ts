@@ -32,6 +32,7 @@ export class SqliteBackgroundTaskHistory implements BackgroundTaskHistory {
       status: task.status,
       startedAt: task.startedAt,
       outputTail: this.redact(task.outputTail).slice(-8192),
+      ...(task.tty ? {tty: true} : {}),
       ...(task.exitCode === undefined ? {} : {exitCode: task.exitCode}),
     };
     try {

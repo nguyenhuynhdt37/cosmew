@@ -1,5 +1,14 @@
 # Agent events và commands
 
+## Dọn terminal nền trong `cosmew exec` (contract 1.102)
+
+`BackgroundTask.tty?: true` đánh dấu shell chạy trong PTY. SDK, snapshot IPC và
+lịch sử SQLite giữ trường này khi có. `stopBackgroundTask(id, {notifyParent: false})`
+vẫn lưu snapshot và phát `task.finished` khi shell được dừng, với `delivery` bỏ
+trống và không thêm thông báo vào inbox của phiên cha. `cosmew exec` dùng tùy
+chọn này khi inbox trống và chỉ còn terminal đang chạy. Phiên bản IPC, envelope
+JSONL, schema SQLite và cách dừng mặc định của TUI giữ nguyên. [ADR 0088](../adr/0088-background-task-display.md)
+
 ## Live cache diagnostics (contract 1.99)
 
 `Conversation.cacheTelemetry()` returns the latest 256 completed main model requests for the live

@@ -48,6 +48,8 @@ export interface ExecOptions {
   verifyQaModel?: VerificationQaModel;
   account?: string;
   model?: string;
+  effort?: string;
+  fast?: boolean;
   /** Optional fallback model ID used once if the primary model fails with RATE_LIMIT/TRANSPORT before any tool executes. */
   fallbackModel?: string;
   outputLastMessage?: string;
@@ -73,6 +75,7 @@ const HELP = `cosmew exec <prompt|-|--goal <objective>> [--cd|-C <dir>] [--json]
   [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
+  [--effort <level|default>] [--fast]
   [--verify off|light|strict|adaptive] [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
   [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--max-time <1m..8h> (with --goal)]
@@ -137,6 +140,8 @@ export async function execCli(args: string[]): Promise<number> {
         'output-last-message': {type: 'string', short: 'o'},
         account: {type: 'string'},
         model: {type: 'string'},
+        effort: {type: 'string'},
+        fast: {type: 'boolean'},
         'fallback-model': {type: 'string'},
         'json-schema': {type: 'string'},
         'max-turns': {type: 'string'},
@@ -174,6 +179,7 @@ export async function execCli(args: string[]): Promise<number> {
       values.cd,
       values.account,
       values.model,
+      values.effort,
       values['fallback-model'],
       values['output-last-message'],
       values['system-prompt'],
@@ -210,6 +216,8 @@ export async function execCli(args: string[]): Promise<number> {
       verifyQaModel: rawVerifyQaModel === undefined ? undefined : parseQaModelId(rawVerifyQaModel),
       account: values.account,
       model: values.model,
+      effort: values.effort,
+      fast: values.fast,
       fallbackModel: values['fallback-model'],
       outputLastMessage: values['output-last-message'],
       jsonSchema,
@@ -289,6 +297,41 @@ function writeLastMessage(path: string, text: string): void {
   } finally {
     closeSync(fd);
   }
+}
+
+/** Resolve preferences through the selected model's SDK capabilities, with no persisted preference writes. */
+export async function applyExecModelPreferences(
+  client: Pick<
+    ReturnType<Application['createFutrynClient']>,
+    'refreshModelMetadata' | 'setReasoningEffort' | 'setFastMode'
+  >,
+  options: Pick<ExecOptions, 'effort' | 'fast'>,
+  signal?: AbortSignal,
+): Promise<void> {
+  // Explicit effort has the same metadata needs as a saved preference. The regular headless
+  // selection check only waits for this metadata when a preference is already known to the SDK.
+  if (signal?.aborted) throw new FutrynError('CANCELLED');
+  if (options.effort !== undefined && options.effort !== 'default') {
+    const metadata = client.refreshModelMetadata();
+    if (metadata && signal) {
+      let cancel: () => void = () => {};
+      try {
+        await Promise.race([
+          metadata,
+          new Promise<void>(resolve => {
+            cancel = resolve;
+            signal.addEventListener('abort', cancel, {once: true});
+            if (signal.aborted) resolve();
+          }),
+        ]);
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    } else if (metadata) await metadata;
+  }
+  if (signal?.aborted) throw new FutrynError('CANCELLED');
+  if (options.effort !== undefined) client.setReasoningEffort(options.effort, {scope: 'session'});
+  if (options.fast) client.setFastMode(true);
 }
 
 /** Runs the SDK agent loop; filesystem/process/network tools remain owned by ToolDispatcher. */
@@ -417,6 +460,12 @@ export async function runExec(
   if (verified) {
     failed(verified.error);
     return goal ? 1 : verified.exitCode;
+  }
+  try {
+    if (options.effort !== undefined || options.fast) await applyExecModelPreferences(client, options, signal);
+  } catch (error) {
+    failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
+    return signal?.aborted ? 1 : 64;
   }
   client.setToolsEnabled(true);
   client.setUserInputAvailable(false);
@@ -605,45 +654,57 @@ export async function runExec(
         throw error;
       }
     };
-    let finalText = await runTurn(options.prompt!);
-    // Headless runs drain the same durable inbox for background shell and subagent completions.
-    // Wait for existing tasks, then give their notifications to the parent through its normal next turn.
-    let noticed = false;
-    let wake: (() => void) | undefined;
-    const stopNotices = client.onSubagentNotice(() => {
-      noticed = true;
-      wake?.();
-    });
-    const stopTaskNotices = client.onBackgroundTaskEvent(event => {
-      if (event.type !== 'task.finished') return;
-      noticed = true;
-      wake?.();
-    });
-    const abortWake = () => wake?.();
-    signal?.addEventListener('abort', abortWake);
-    try {
-      while (!signal?.aborted) {
-        const queued = client.takeQueuedMessage();
-        if (queued !== undefined) {
-          finalText = await runTurn(queued);
-          continue;
+    const drainBackgroundTasks = async (finalText: string) => {
+      let noticed = false;
+      let wake: (() => void) | undefined;
+      const notice = () => {
+        noticed = true;
+        wake?.();
+      };
+      const stopNotices = client.onSubagentNotice(notice);
+      const stopTaskNotices = client.onBackgroundTaskEvent(event => {
+        if (event.type === 'task.finished') notice();
+      });
+      const abortWake = () => wake?.();
+      signal?.addEventListener('abort', abortWake);
+      try {
+        while (!signal?.aborted) {
+          let queued = client.takeQueuedMessage();
+          if (queued === undefined) {
+            const running = client.backgroundTasks().filter(task => task.status === 'running');
+            if (!running.length) break;
+            if (running.every(task => task.kind === 'shell' && task.tty)) {
+              // With only interactive terminals left, no one in exec can supply their input.
+              await Promise.all(running.map(task => client.stopBackgroundTask(task.id, {notifyParent: false})));
+              if (signal?.aborted) break;
+              // A terminal could have exited naturally before its stop took effect.
+              queued = client.takeQueuedMessage();
+              if (queued === undefined) break;
+            }
+          }
+          if (queued !== undefined) {
+            finalText = await runTurn(queued);
+            continue;
+          }
+          // Pipe shells and background subagents still deliver through the durable inbox.
+          await new Promise<void>(resolve => {
+            wake = resolve;
+            const timer = setTimeout(resolve, 500);
+            if (noticed) resolve();
+            void Promise.resolve().then(() => timer.unref?.());
+          });
+          wake = undefined;
+          noticed = false;
         }
-        if (!client.backgroundTasks().some(task => task.status === 'running')) break;
-        await new Promise<void>(resolve => {
-          wake = resolve;
-          const timer = setTimeout(resolve, 500);
-          if (noticed) resolve();
-          void Promise.resolve().then(() => timer.unref?.());
-        });
-        wake = undefined;
-        noticed = false;
+      } finally {
+        stopNotices();
+        stopTaskNotices();
+        signal?.removeEventListener('abort', abortWake);
       }
-    } finally {
-      stopNotices();
-      stopTaskNotices();
-      signal?.removeEventListener('abort', abortWake);
-    }
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      return finalText;
+    };
+    let finalText = await drainBackgroundTasks(await runTurn(options.prompt!));
     const verdict = gatingVerdict ?? latestVerdict;
     if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
       const check = projectVerificationCheckStatus({
@@ -666,8 +727,10 @@ export async function runExec(
         const mode = client.verification().mode;
         if (mode !== 'off') client.setVerificationMode('off', 'run');
         try {
-          finalText = await runTurn(
-            `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+          finalText = await drainBackgroundTasks(
+            await runTurn(
+              `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+            ),
           );
         } finally {
           if (mode !== 'off') client.setVerificationMode(mode, 'run');

@@ -111,12 +111,12 @@ test('reopened SQLite and new registry retain terminal output and stop orphaned 
   // A listener can read the saved original owner before completion is published.
   before.tasks.observe(event => expect(before.history.list(h.owner).some(t => t.id === event.task.id)).toBe(true));
   before.tasks.accept({type: 'task.finished', parentSessionId: h.other, task: task('orphan', 'stopped')});
-  before.tasks.accept({type: 'task.started', task: task('crashed')});
+  before.tasks.accept({type: 'task.started', task: {...task('crashed'), tty: true}});
   expect(JSON.stringify(h.db.query('SELECT data FROM background_task_history').all())).not.toContain('SECRET_TOKEN');
   h.reopen();
   const after = registry(h, [task('crashed')]); // Even a runtime ID collision has no ownership after restart.
   const snapshots = after.tasks.list(h.owner);
-  expect(snapshots.find(t => t.id === 'crashed')?.status).toBe('stopped');
+  expect(snapshots.find(t => t.id === 'crashed')).toMatchObject({status: 'stopped', tty: true});
   expect(snapshots.find(t => t.id === 'done')).toEqual({
     ...task('done', 'done'),
     description: 'echo [redacted]',

@@ -13,6 +13,7 @@ export type {PlanProposal, PlanApprovalResolution, PlanApprovalOutcome} from '@c
 export type {
   BackgroundTask,
   BackgroundTaskEvent,
+  BackgroundTaskStopOptions,
   HookRanEvent,
   HooksSnapshot,
   McpServersSnapshot,

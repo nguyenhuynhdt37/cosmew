@@ -2,7 +2,7 @@ import {afterEach, expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema, ProviderBillingError} from '@cosmew/contracts';
+import {providerSchema, ProviderBillingError, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {redactJsonValue, runExec} from '../../apps/cli/src/exec';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
@@ -13,19 +13,19 @@ afterEach(async () => {
 });
 
 /** Provider wire fixture through the existing fetch port; no socket or OS execution claim. */
-async function setup(allow?: string[], assistantText = 'FINAL private-output-marker') {
+async function setup(allow?: string[], assistantText = 'FINAL private-output-marker', runtime?: CommandRuntime) {
   const root = mkdtempSync(join(tmpdir(), 'fyn-headless-run-'));
   let failure = false;
   let tool = 'read';
   let toolInput: Record<string, unknown> | undefined;
   const views: ScriptedView[] = [];
+  const taskNotifications: string[] = [];
   const fetchFixture = (async (input, init) => {
     const request = new Request(input, init);
     if (failure) return Response.json({error: {message: 'private-provider-error'}}, {status: 401});
     if (request.method === 'GET') return Response.json({data: [{id: 'fixture-model'}]});
-    const body = (await request.json()) as {stream?: boolean};
+    const body = (await request.json()) as {stream?: boolean; messages?: {role: string; content: unknown}[]};
     const view = scriptedView('chat', body);
-    views.push(view);
     const base = {id: 'fixture', object: 'chat.completion.chunk', created: 123, model: 'fixture-model'};
     const calls = view.results.length
       ? undefined
@@ -50,6 +50,14 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
         model: 'fixture-model',
         choices: [{index: 0, message: {role: 'assistant', content: 'hello'}, finish_reason: 'stop'}],
       });
+    views.push(view);
+    const notification = body.messages?.find(
+      message =>
+        message.role === 'user' &&
+        typeof message.content === 'string' &&
+        message.content.includes('<task-notification>'),
+    );
+    if (notification) taskNotifications.push(String(notification.content));
     const packets = [
       {
         ...base,
@@ -58,7 +66,7 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
             index: 0,
             delta: calls
               ? {role: 'assistant', content: 'intermediate', tool_calls: calls}
-              : {role: 'assistant', content: assistantText},
+              : {role: 'assistant', content: notification ? 'FINAL after shell completion' : assistantText},
             finish_reason: null,
           },
         ],
@@ -79,27 +87,28 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
     ...(allow
       ? {
           permissions: {allow},
-          commands: () => ({
-            id: 'headless-command-fixture',
-            label: 'headless fixture',
-            availability: () => ({ok: true}),
-            capabilities: () => ({
-              modes: ['danger-full-access'],
-              network: true,
-              tty: false,
-              unsandboxed: true,
-              shells: ['bash'],
-              tools: [],
-            }),
-            run: async () => ({
-              kind: 'exited',
-              exitCode: 0,
-              signal: null,
-              output: 'fixture command ran',
-              omittedBytes: 0,
-              durationMs: 1,
-            }),
-          }),
+          commands: () =>
+            runtime ?? {
+              id: 'headless-command-fixture',
+              label: 'headless fixture',
+              availability: () => ({ok: true}),
+              capabilities: () => ({
+                modes: ['danger-full-access'],
+                network: true,
+                tty: false,
+                unsandboxed: true,
+                shells: ['bash'],
+                tools: [],
+              }),
+              run: async () => ({
+                kind: 'exited',
+                exitCode: 0,
+                signal: null,
+                output: 'fixture command ran',
+                omittedBytes: 0,
+                durationMs: 1,
+              }),
+            },
         }
       : {}),
   });
@@ -129,6 +138,7 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
     app,
     root,
     views,
+    taskNotifications,
     set: (options: {failure?: boolean; tool?: string; toolInput?: Record<string, unknown>}) => {
       failure = options.failure ?? failure;
       tool = options.tool ?? tool;
@@ -136,6 +146,154 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
     },
   };
 }
+
+const TTY_LEASE_MS = 3000;
+
+function yieldedShell(onWait?: (finish: () => void) => void) {
+  let task: BackgroundTask | undefined;
+  let startedAt = 0;
+  let lease: ReturnType<typeof setTimeout> | undefined;
+  let waiting = false;
+  const stops: string[] = [];
+  let listener: Parameters<NonNullable<CommandRuntime['observeBackgroundTasks']>>[0] | undefined;
+  const finish = (status: 'done' | 'failed' | 'stopped') => {
+    if (task?.status !== 'running') return;
+    clearTimeout(lease);
+    task = {...task, status, ...(status === 'done' ? {exitCode: 0, outputTail: 'shell finished'} : {})};
+    listener?.({type: 'task.finished', task});
+  };
+  const runtime: CommandRuntime = {
+    id: 'yielded-shell-fixture',
+    label: 'yielded shell fixture',
+    availability: () => ({ok: true}),
+    capabilities: () => ({
+      modes: ['danger-full-access'],
+      network: true,
+      tty: true,
+      unsandboxed: true,
+      shells: ['bash'],
+      tools: [],
+    }),
+    async run(request) {
+      startedAt = performance.now();
+      task = {
+        id: 'shell-fixture',
+        kind: 'shell',
+        description: request.command,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        outputTail: '',
+        ...(request.tty ? {tty: true} : {}),
+      };
+      if (request.tty) lease = setTimeout(() => finish('failed'), TTY_LEASE_MS);
+      listener?.({type: 'task.started', task, parentSessionId: request.taskSessionId});
+      return {
+        kind: 'running',
+        sessionId: task.id,
+        exitCode: null,
+        signal: null,
+        output: '',
+        omittedBytes: 0,
+        durationMs: 1,
+      };
+    },
+    async writeStdin() {
+      throw new Error('fixture model did not request input');
+    },
+    backgroundTasks() {
+      if (!waiting && task?.status === 'running') {
+        waiting = true;
+        onWait?.(() => finish('done'));
+      }
+      return task ? [task] : [];
+    },
+    observeBackgroundTasks(callback) {
+      listener = callback;
+      return () => {
+        listener = undefined;
+      };
+    },
+    async stopBackgroundTask(id) {
+      if (task?.id !== id || task.status !== 'running') return false;
+      stops.push(id);
+      await Promise.resolve();
+      finish('stopped');
+      return true;
+    },
+    async shutdown() {
+      clearTimeout(lease);
+    },
+  };
+  return {runtime, stops, task: () => task, elapsed: () => performance.now() - startedAt};
+}
+
+async function runWithYieldedShell(shell: ReturnType<typeof yieldedShell>, tty: boolean, signal?: AbortSignal) {
+  const x = await setup(['Bash(printf:*)'], 'FINAL initial answer', shell.runtime);
+  x.set({tool: 'exec_command', toolInput: {cmd: 'printf fixture', tty, yield_time_ms: 2000}});
+  const lines: string[] = [];
+  const output = spyOn(process.stdout, 'write').mockImplementation(value => {
+    lines.push(String(value));
+    return true;
+  });
+  try {
+    const exit = await runExec(x.app, {prompt: 'Start the shell', workspace: x.root, json: true}, signal);
+    const events = lines.map(line => JSON.parse(line));
+    return {
+      ...x,
+      exit,
+      events,
+      text: events
+        .filter(event => event.type === 'textDelta')
+        .map(event => event.text)
+        .join(''),
+    };
+  } finally {
+    output.mockRestore();
+  }
+}
+
+test('headless exec stops a yielded TTY before its lease with just one model turn', async () => {
+  const shell = yieldedShell();
+  const result = await runWithYieldedShell(shell, true);
+  expect(result.exit).toBe(0);
+  expect(shell.stops).toEqual(['shell-fixture']);
+  expect(shell.task()).toMatchObject({status: 'stopped', tty: true});
+  expect(shell.elapsed()).toBeLessThan(TTY_LEASE_MS / 2);
+  expect(result.views).toHaveLength(2); // Tool call and answer in one turn.
+  expect(result.taskNotifications).toEqual([]);
+  expect(result.text).toBe('intermediateFINAL initial answer');
+  expect(result.events.filter(event => event.type === 'turn.completed')).toHaveLength(1);
+  const resumed = result.app.createFutrynClient(result.root);
+  resumed.resumeSession(resumed.listSessions()[0]!.id);
+  expect(resumed.queuedMessages()).toEqual([]);
+});
+
+test('headless exec waits for a yielded pipe shell and delivers its completion in a follow-up turn', async () => {
+  const shell = yieldedShell(finish => {
+    setTimeout(finish, 25);
+  });
+  const result = await runWithYieldedShell(shell, false);
+  expect(result.exit).toBe(0);
+  expect(shell.stops).toEqual([]);
+  expect(shell.task()?.status).toBe('done');
+  expect(result.views).toHaveLength(3);
+  expect(result.taskNotifications).toEqual([expect.stringContaining('shell finished')]);
+  expect(result.text).toEndWith('FINAL after shell completion');
+  expect(result.events.filter(event => event.type === 'turn.completed')).toHaveLength(1);
+});
+
+test('headless exec reports CANCELLED when aborted while waiting for a yielded pipe shell', async () => {
+  const controller = new AbortController();
+  const shell = yieldedShell(() => {
+    queueMicrotask(() => controller.abort());
+  });
+  const result = await runWithYieldedShell(shell, false, controller.signal);
+  expect(result.exit).toBe(1);
+  expect(shell.task()?.status).toBe('running');
+  expect(result.views).toHaveLength(2);
+  expect(result.events.at(-1)).toMatchObject({type: 'turn.failed', error: {code: 'CANCELLED'}});
+  expect(result.events.filter(event => event.type === 'turn.completed')).toHaveLength(0);
+});
 
 test('headless runner uses real dispatcher, JSONL order and final response output (0)', async () => {
   const x = await setup();

@@ -8,6 +8,7 @@ import {
   type Attachment,
   type BackgroundTask,
   type BackgroundTaskEvent,
+  type BackgroundTaskStopOptions,
   type BatchRunRequest,
   type BatchRunResult,
   type BatchTaskItemView,
@@ -1280,8 +1281,8 @@ export class RemoteCosmewClient implements CosmewClient {
   resolveMcpPrompt(raw: string, signal?: AbortSignal): Promise<McpPromptResolution> {
     return this.invokeRpc('resolveMcpPrompt', [raw, signal]) as Promise<McpPromptResolution>;
   }
-  stopBackgroundTask(id: string): Promise<boolean> {
-    return this.invokeRpc('stopBackgroundTask', [id]) as Promise<boolean>;
+  stopBackgroundTask(id: string, options?: BackgroundTaskStopOptions): Promise<boolean> {
+    return this.invokeRpc('stopBackgroundTask', options ? [id, options] : [id]) as Promise<boolean>;
   }
   sendSubagentMessage(agentId: string, message: string, signal?: AbortSignal): Promise<ToolResult> {
     return this.invokeRpc('sendSubagentMessage', [agentId, message, signal]) as Promise<ToolResult>;

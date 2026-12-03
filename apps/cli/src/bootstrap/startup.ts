@@ -2916,7 +2916,7 @@ export function startup(
         return () => subagentEventListeners.delete(listener);
       },
       backgroundTasks: sessionId => backgroundTasks.list(sessionId),
-      stopBackgroundTask: (id, sessionId) => backgroundTasks.stop(id, sessionId),
+      stopBackgroundTask: (id, sessionId, options) => backgroundTasks.stop(id, sessionId, options),
       backgroundCurrentTask: sessionId => backgroundTasks.background(sessionId),
       observeBackgroundTasks: listener => backgroundTasks.observe(listener),
       toolGrants: {

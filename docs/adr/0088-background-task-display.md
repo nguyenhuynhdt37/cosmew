@@ -59,6 +59,17 @@ The model retains the full bounded redacted description. The transcript and
 verification ledger recognize stored headlines up to 2,048 characters, and the
 transcript displays a normalized summary of at most 240 characters.
 
+## Terminal còn chạy khi `cosmew exec` kết thúc
+
+Ngày 2026-12-03, contract 1.102. Sau khi xử lý hết inbox và các tác vụ nền có
+thể hoàn tất độc lập, `cosmew exec` dùng `stopBackgroundTask` để dừng các shell
+`tty: true` còn chạy. Runtime dùng cùng đường dọn tiến trình như khi người dùng
+bấm dừng trong TUI. Lần dừng khi thoát vẫn lưu snapshot `stopped` và phát sự kiện
+cho observer, nhưng bỏ qua thông báo gửi vào inbox của phiên cha. Shell dùng
+pipe và subagent nền vẫn được chờ và thông báo theo luồng hiện có. TUI giữ hành
+vi thông báo mặc định. Nguồn tái hiện ngày 2026-12-03 là tác vụ `tui-selection`,
+Run 1 trong [benchmark](../delivery/agent-compare-benchmark.md#run-1--2026-12-03-host-macos-arm64-18-tasks--3-agents--1).
+
 ## Sources and evidence
 
 ### Full-screen child conversation follow-up

@@ -51,6 +51,7 @@ import {
   type McpPromptResolution,
   type BackgroundTask,
   type BackgroundTaskEvent,
+  type BackgroundTaskStopOptions,
   type Account,
   type CheckpointView,
   type RewindScope,
@@ -491,7 +492,7 @@ export interface FutrynBackendPorts {
   /** Background child lifecycle independent of the parent's send iterator. */
   observeSubagentEvents?(listener: (notice: {parentSessionId: string; event: SubagentEvent}) => void): () => void;
   backgroundTasks?(sessionId: string): BackgroundTask[];
-  stopBackgroundTask?(id: string, sessionId: string): Promise<boolean>;
+  stopBackgroundTask?(id: string, sessionId: string, options?: BackgroundTaskStopOptions): Promise<boolean>;
   backgroundCurrentTask?(sessionId: string): BackgroundTask | undefined;
   observeBackgroundTasks?(listener: (event: BackgroundTaskEvent) => void): () => void;
   settings: SettingsStore;
@@ -1826,11 +1827,13 @@ export class FutrynClient {
     );
   }
 
-  async stopBackgroundTask(id: string): Promise<boolean> {
+  async stopBackgroundTask(id: string, options?: BackgroundTaskStopOptions): Promise<boolean> {
     const sessionId = this.currentSession?.id;
     const task = this.backgroundTasks(sessionId).find(task => task.id === id);
     if (!sessionId || !task || task.status !== 'running') return false;
-    return task.kind === 'agent' ? this.stopSubagent(id) : (this.ports.stopBackgroundTask?.(id, sessionId) ?? false);
+    return task.kind === 'agent'
+      ? this.stopSubagent(id)
+      : (this.ports.stopBackgroundTask?.(id, sessionId, options) ?? false);
   }
 
   backgroundCurrentTask(): BackgroundTask | undefined {
