@@ -1,4 +1,4 @@
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -9,7 +9,14 @@ import {contentHash, WorkspaceRoot} from '@cosmew/workspace';
 import {FileSystemRuntime} from '../../packages/tools/src/runtimes/filesystem';
 
 const roots: string[] = [];
+let previousReadElision: string | undefined;
+beforeEach(() => {
+  previousReadElision = process.env.COSMEW_OPT_READ_ELISION;
+  process.env.COSMEW_OPT_READ_ELISION = 'on';
+});
 afterEach(() => {
+  if (previousReadElision === undefined) delete process.env.COSMEW_OPT_READ_ELISION;
+  else process.env.COSMEW_OPT_READ_ELISION = previousReadElision;
   for (const root of roots.splice(0)) rmSync(root, {recursive: true, force: true});
 });
 
@@ -169,6 +176,7 @@ test('reads a small page with bounded disk I/O and does not authorize edits from
 test('the master toggle preserves legacy read results and argument validation', async () => {
   const previous = process.env.COSMEW_OPT_MODE;
   process.env.COSMEW_OPT_MODE = 'off';
+  delete process.env.COSMEW_OPT_READ_ELISION;
   try {
     const f = fixture();
     f.write(story(3000));

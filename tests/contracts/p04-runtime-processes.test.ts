@@ -1,4 +1,4 @@
-import {expect, spyOn, test} from 'bun:test';
+import {afterEach, beforeEach, expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,6 +7,15 @@ import type {ServiceProcess} from '@cosmew/contracts';
 import {McpHub, type McpServerSpec} from '@cosmew/mcp';
 import * as childProcess from 'node:child_process';
 import {createWorkspaceFingerprint, WorkspaceRoot} from '@cosmew/workspace';
+
+let previousRuntime: string | undefined;
+beforeEach(() => {
+  previousRuntime = process.env.COSMEW_OPT_RUNTIME;
+});
+afterEach(() => {
+  if (previousRuntime === undefined) delete process.env.COSMEW_OPT_RUNTIME;
+  else process.env.COSMEW_OPT_RUNTIME = previousRuntime;
+});
 
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 200; i++) {
@@ -17,6 +26,7 @@ const until = async (condition: () => boolean) => {
 };
 
 test('LSP caps warm servers and cancellation of queued work cannot evict an in-use child', async () => {
+  process.env.COSMEW_OPT_RUNTIME = 'on';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'p04-lsp-')));
   const workspace = new WorkspaceRoot(root);
   const spec: ServerSpec = {
@@ -90,7 +100,8 @@ test('LSP caps warm servers and cancellation of queued work cannot evict an in-u
   expect(killed).toBe(4);
 });
 
-test('MCP reconnect admits at most four concurrent server discoveries and cancels queued ones', async () => {
+test.each(['on', 'off'] as const)('MCP reconnect caps concurrent discoveries only with runtime %s', async mode => {
+  process.env.COSMEW_OPT_RUNTIME = mode;
   // Resolve specs through the real hub start path. A deliberately blocked spec must hold its slot.
   const specs: McpServerSpec[] = Array.from({length: 10}, (_, index) => ({
     name: 'fixture' + index,
@@ -116,13 +127,14 @@ test('MCP reconnect admits at most four concurrent server discoveries and cancel
     },
   });
   const pending = hub.reconnect(undefined, cancel.signal);
+  const expectedStarts = mode === 'on' ? 4 : specs.length;
   try {
-    await until(() => started >= 4);
-    expect(peak).toBe(4);
+    await until(() => started >= expectedStarts);
+    expect(peak).toBe(expectedStarts);
     cancel.abort();
     release.resolve();
     await pending;
-    expect(started).toBe(4);
+    expect(started).toBe(expectedStarts);
     expect(hub.tools()).toEqual([]);
   } finally {
     cancel.abort();
@@ -170,6 +182,7 @@ test('LSP body fragments do not repeatedly copy the accumulated response', async
 test.skipIf(process.platform === 'win32')(
   'closing POSIX stdio MCP terminates children in its process group',
   async () => {
+    process.env.COSMEW_OPT_RUNTIME = 'on';
     const root = mkdtempSync(join(tmpdir(), 'p04-mcp-group-'));
     const heartbeat = join(root, 'heartbeat');
     const childPid = join(root, 'pid');

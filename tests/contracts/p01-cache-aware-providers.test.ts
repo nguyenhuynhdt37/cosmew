@@ -1,13 +1,17 @@
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {type Account, type ModelRequest, type Provider} from '@cosmew/contracts';
 import {ProviderAdapter, ProviderTransport, promptCacheKey} from '@cosmew/models';
 import {memoryVault} from '../fixtures';
 
-const originalMode = process.env.COSMEW_OPT_MODE;
-const originalTtl = process.env.COSMEW_ANTHROPIC_CACHE_TTL;
+let originalProviderCache: string | undefined;
+let originalTtl: string | undefined;
+beforeEach(() => {
+  originalProviderCache = process.env.COSMEW_OPT_PROVIDER_CACHE;
+  originalTtl = process.env.COSMEW_ANTHROPIC_CACHE_TTL;
+});
 afterEach(() => {
-  if (originalMode === undefined) delete process.env.COSMEW_OPT_MODE;
-  else process.env.COSMEW_OPT_MODE = originalMode;
+  if (originalProviderCache === undefined) delete process.env.COSMEW_OPT_PROVIDER_CACHE;
+  else process.env.COSMEW_OPT_PROVIDER_CACHE = originalProviderCache;
   if (originalTtl === undefined) delete process.env.COSMEW_ANTHROPIC_CACHE_TTL;
   else process.env.COSMEW_ANTHROPIC_CACHE_TTL = originalTtl;
 });
@@ -71,7 +75,7 @@ type ClaudeWire = {
 };
 
 test.each(['on', 'off'])('Anthropic keeps the previous tool-round anchor across a long suffix, mode %s', async mode => {
-  process.env.COSMEW_OPT_MODE = mode;
+  process.env.COSMEW_OPT_PROVIDER_CACHE = mode;
   process.env.COSMEW_ANTHROPIC_CACHE_TTL = '1h';
   const bodies: ClaudeWire[] = [];
   const client = adapter('anthropic', body => {
@@ -92,7 +96,7 @@ test.each(['on', 'off'])('Anthropic keeps the previous tool-round anchor across 
 });
 
 test('extended Anthropic TTL rejection falls back to 5m before removing cache controls', async () => {
-  process.env.COSMEW_OPT_MODE = 'on';
+  process.env.COSMEW_OPT_PROVIDER_CACHE = 'on';
   process.env.COSMEW_ANTHROPIC_CACHE_TTL = '1h';
   const bodies: ClaudeWire[] = [];
   const client = adapter('anthropic', body => {
@@ -116,7 +120,7 @@ test('extended Anthropic TTL rejection falls back to 5m before removing cache co
 test.each(['on', 'off'])(
   'direct Chat uses a stable hashed key without changing stateless history, mode %s',
   async mode => {
-    process.env.COSMEW_OPT_MODE = mode;
+    process.env.COSMEW_OPT_PROVIDER_CACHE = mode;
     const bodies: Array<{prompt_cache_key?: string; previous_response_id?: string; messages: unknown[]}> = [];
     const client = adapter('chat', body => {
       bodies.push(JSON.parse(body));

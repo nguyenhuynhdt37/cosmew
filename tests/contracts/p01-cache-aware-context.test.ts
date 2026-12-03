@@ -1,4 +1,4 @@
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -18,10 +18,17 @@ import {CacheTelemetry} from '../../packages/core/src/agent/cache-telemetry';
 import {planCachePrune, type CachePrunePolicy} from '../../packages/core/src/context/cache-pruning';
 import {summarizeWithModel} from '../../packages/core/src/context/model-compaction';
 
-const priorMode = process.env.COSMEW_OPT_MODE;
+const flagKeys = ['COSMEW_OPT_CACHE_PRUNE', 'COSMEW_OPT_TOOL_SCHEMA'] as const;
+let previousFlags: (string | undefined)[];
+beforeEach(() => {
+  previousFlags = flagKeys.map(key => process.env[key]);
+});
 afterEach(() => {
-  if (priorMode === undefined) delete process.env.COSMEW_OPT_MODE;
-  else process.env.COSMEW_OPT_MODE = priorMode;
+  for (const [index, key] of flagKeys.entries()) {
+    const previous = previousFlags[index];
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
 });
 
 const archiveId = 'dde421be-d614-452c-9c56-5fdca60dce42';
@@ -64,7 +71,7 @@ test('warm Anthropic cache resists pruning, with independent pressure, expiry an
 });
 
 test.each(['on', 'off'])('normal turn pruning preserves durable output and supports retrieval, mode %s', async mode => {
-  process.env.COSMEW_OPT_MODE = mode;
+  process.env.COSMEW_OPT_CACHE_PRUNE = mode;
   const dir = mkdtempSync(join(tmpdir(), 'cosmew-p01-prune-'));
   const db = openPrivateDatabase(dir);
   try {
@@ -148,7 +155,7 @@ test.each(['on', 'off'])('normal turn pruning preserves durable output and suppo
 test.each(['on', 'off'])(
   'R01 probes append after earlier tools and a withdrawn schema cannot dispatch, mode %s',
   async mode => {
-    process.env.COSMEW_OPT_MODE = mode;
+    process.env.COSMEW_OPT_TOOL_SCHEMA = mode;
     const dir = mkdtempSync(join(tmpdir(), 'cosmew-p01-offers-'));
     const db = openPrivateDatabase(dir);
     try {

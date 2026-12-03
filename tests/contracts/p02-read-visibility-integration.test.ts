@@ -21,17 +21,24 @@ const marker = 'range evidence '.repeat(30);
 const usage = {inputTokens: null, outputTokens: null, costUSD: null};
 
 async function fixture(mode: 'on' | 'off', body: (harness: ReturnType<typeof setup>) => Promise<void>) {
-  const previous = process.env.COSMEW_OPT_MODE;
-  process.env.COSMEW_OPT_MODE = mode;
   const root = mkdtempSync(join(tmpdir(), 'cosmew-read-context-'));
-  const harness = setup(root);
+  const flags = ['COSMEW_OPT_READ_ELISION', 'COSMEW_OPT_CACHE_PRUNE', 'COSMEW_OPT_OUTPUT_FOLD'] as const;
+  const previous = flags.map(key => process.env[key]);
+  for (const key of flags) process.env[key] = mode;
   try {
-    await body(harness);
+    const harness = setup(root);
+    try {
+      await body(harness);
+    } finally {
+      harness.db.close();
+    }
   } finally {
-    harness.db.close();
+    for (const [index, key] of flags.entries()) {
+      const value = previous[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(root, {recursive: true, force: true});
-    if (previous === undefined) delete process.env.COSMEW_OPT_MODE;
-    else process.env.COSMEW_OPT_MODE = previous;
   }
 }
 
