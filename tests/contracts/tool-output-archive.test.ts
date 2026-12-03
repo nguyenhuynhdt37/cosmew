@@ -3,6 +3,7 @@ import {Database} from 'bun:sqlite';
 import {mkdtempSync, rmSync, writeFileSync, unlinkSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {readOptimizationFlags} from '@cosmew/contracts';
 import {SqliteToolOutputArchive} from '@cosmew/persistence';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {Redactor, SessionGrants} from '@cosmew/security';
@@ -37,7 +38,9 @@ test.skipIf(process.platform === 'win32')(
         });
       const verify = async (preview: Awaited<ReturnType<typeof start>>) => {
         expect(preview.exitCode).toBe(0);
-        expect(preview.content).not.toContain('MIDDLE_ERROR');
+        if (readOptimizationFlags().outputFolding) expect(preview.content).toContain('MIDDLE_ERROR [REDACTED]');
+        else expect(preview.content).not.toContain('MIDDLE_ERROR');
+        expect(preview.content).not.toContain('PRIVATE_FIXTURE');
         expect(preview.truncated).toBe(true);
         expect(preview).not.toHaveProperty('commandCapture');
         expect(preview.evidenceOutputId).toBeDefined();
@@ -277,7 +280,8 @@ test('command retrieval pages/searches redacted capture, audits and never re-exe
     const noMatch = await invoke({output_id: id, query: 'ABSENT'});
     expect(noMatch.content).toContain('"found":false');
     expect(noMatch.content).toContain('"next_offset":null');
-    expect((await invoke({output_id: id, limit: 10001})).code).toBe('INVALID_INPUT');
+    const maxPage = readOptimizationFlags().outputFolding ? 48 * 1024 : 10000;
+    expect((await invoke({output_id: id, limit: maxPage + 1})).code).toBe('INVALID_INPUT');
     expect((await invoke({output_id: crypto.randomUUID()})).code).toBe('OUTPUT_UNAVAILABLE');
     expect(audits.filter(a => a.tool === 'tool_output').some(a => a.phase === 'decided')).toBe(true);
     denied = true;
@@ -441,7 +445,7 @@ test('a once-approved secret capture cannot be authorized through a replacement 
   const dir = mkdtempSync(join(tmpdir(), 'fyn-output-secret-source-')),
     db = new Database(':memory:');
   try {
-    writeFileSync(join(dir, '.env'), 'ARCHIVED_PRIVATE_VALUE\n'.repeat(1500));
+    writeFileSync(join(dir, '.env'), 'ARCHIVED_PRIVATE_VALUE\n'.repeat(2100));
     writeFileSync(join(dir, 'safe.txt'), 'public file');
     let prompts = 0;
     const dispatcher = new ToolDispatcher({
@@ -459,6 +463,7 @@ test('a once-approved secret capture cannot be authorized through a replacement 
       },
     });
     const captured = await dispatcher.invoke({id: 'capture', name: 'read', input: {path: '.env'}});
+    expect(captured.truncated).toBe(true);
     const id = captured.content.match(/output_id=([\w-]+)/)![1]!;
     expect(prompts).toBe(1);
     unlinkSync(join(dir, '.env'));
@@ -477,7 +482,7 @@ test('allow-to-ask source policy changes during authorization invalidate archive
   const dir = mkdtempSync(join(tmpdir(), 'fyn-output-policy-race-')),
     db = new Database(':memory:');
   try {
-    writeFileSync(join(dir, 'a.txt'), 'ARCHIVED_POLICY_EVIDENCE\n'.repeat(1500));
+    writeFileSync(join(dir, 'a.txt'), 'ARCHIVED_POLICY_EVIDENCE\n'.repeat(2100));
     let effect: 'allow' | 'ask' = 'allow',
       race = false,
       prompts = 0;
@@ -505,6 +510,7 @@ test('allow-to-ask source policy changes during authorization invalidate archive
       },
     });
     const captured = await dispatcher.invoke({id: 'capture', name: 'read', input: {path: 'a.txt'}});
+    expect(captured.truncated).toBe(true);
     const id = captured.content.match(/output_id=([\w-]+)/)![1]!;
     race = true;
     const result = await dispatcher.invoke({id: 'retrieve', name: 'tool_output', input: {output_id: id}});
@@ -523,7 +529,7 @@ for (const change of ['symlink', 'remove'] as const)
     const dir = mkdtempSync(join(tmpdir(), 'fyn-output-target-race-')),
       db = new Database(':memory:');
     try {
-      writeFileSync(join(dir, 'a.txt'), 'ARCHIVED_TARGET_EVIDENCE\n'.repeat(1500));
+      writeFileSync(join(dir, 'a.txt'), 'ARCHIVED_TARGET_EVIDENCE\n'.repeat(2100));
       writeFileSync(join(dir, 'safe.txt'), 'public file');
       let race = false;
       const dispatcher = new ToolDispatcher({
@@ -548,6 +554,7 @@ for (const change of ['symlink', 'remove'] as const)
         },
       });
       const captured = await dispatcher.invoke({id: 'capture', name: 'read', input: {path: 'a.txt'}});
+      expect(captured.truncated).toBe(true);
       const id = captured.content.match(/output_id=([\w-]+)/)![1]!;
       race = true;
       const result = await dispatcher.invoke({id: 'retrieve', name: 'tool_output', input: {output_id: id}});

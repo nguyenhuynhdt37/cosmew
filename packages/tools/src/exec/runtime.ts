@@ -7,7 +7,13 @@ import {delimiter, dirname, join} from 'node:path';
 import {SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES} from '@cosmew/security';
 import {ProcessSupervisor} from './process';
 import {CommandOutputCapture} from './output';
-import type {CommandRequest, CommandOutcome, CommandRuntime, RuntimeAvailability} from '@cosmew/contracts';
+import {
+  readOptimizationFlags,
+  type CommandRequest,
+  type CommandOutcome,
+  type CommandRuntime,
+  type RuntimeAvailability,
+} from '@cosmew/contracts';
 
 /** Used on platforms without a tested sandbox: the tool is never offered and nothing runs. */
 export class UnsupportedRuntime implements CommandRuntime {
@@ -208,7 +214,11 @@ export class SeatbeltRuntime implements CommandRuntime {
       kind: outcome.kind === 'oversized' ? ('spawn-failed' as const) : outcome.kind,
       output: outcome.output.text(),
       omittedBytes,
-      ...(omittedBytes && capture ? {capturedOutput: capture.result()} : {}),
+      ...(capture &&
+      (omittedBytes ||
+        ((outcome.kind === 'timeout' || outcome.kind === 'cancelled') && readOptimizationFlags().outputFolding))
+        ? {capturedOutput: capture.result()}
+        : {}),
     };
     // sandbox-exec reports its own failures (e.g. a rejected profile) on stderr with status 65.
     if (outcome.kind === 'exited' && outcome.exitCode === 65 && outcome.output.text().startsWith('sandbox-exec:'))

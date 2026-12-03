@@ -1,0 +1,123 @@
+import {createHash} from 'node:crypto';
+import type {Message, ReadVisibilitySnapshot, ToolResult} from '@cosmew/contracts';
+
+const MAX_PROJECTIONS = 64;
+const ARCHIVE_SUFFIX = /\n\n\[tool_output output_id=([\da-f-]{36}); use tool_output to retrieve archived evidence\]$/;
+const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+
+function matchesBody(content: string, expected: string): boolean {
+  return (
+    hash(content) === expected ||
+    (ARCHIVE_SUFFIX.test(content) && hash(content.replace(ARCHIVE_SUFFIX, '')) === expected)
+  );
+}
+
+function readsById(messages: readonly Message[]) {
+  const reads = new Map<string, Message | undefined>();
+  for (const message of messages) {
+    if (message.role !== 'tool' || !message.toolCallId) continue;
+    const id = message.toolCallId;
+    reads.set(id, !reads.has(id) && message.toolName === 'read' && !message.attachments?.length ? message : undefined);
+  }
+  return reads;
+}
+
+interface Projection {
+  sourceHash: string;
+  content: string;
+  dependencies: ReadonlyMap<string, string>;
+  pending: boolean;
+}
+
+export interface ReadInvocation {
+  snapshot: ReadVisibilitySnapshot;
+  complete(result: ToolResult): void;
+}
+
+/** Ephemeral projections for one live conversation. Durable results always carry the full page. */
+export class ReadVisibility {
+  private readonly projections = new Map<string, Projection>();
+
+  request(messages: readonly Message[]): (callId: string) => ReadInvocation {
+    let reads: ReturnType<typeof readsById> | undefined;
+    return callId => {
+      const visible = (reads ??= readsById(messages));
+      const matched = new Map<string, string>();
+      let staged: Projection | undefined;
+      const retain = (dependencies: readonly string[]) =>
+        !visible.has(callId) && dependencies.length > 0 && dependencies.every(id => matched.has(id));
+      return {
+        snapshot: {
+          scope: this,
+          visible(id, bodyHash) {
+            const producer = visible.get(id);
+            if (id === callId || !producer || !matchesBody(producer.content, bodyHash)) return;
+            matched.set(id, bodyHash);
+            // Archive availability and authorization can change between requests.
+            return {};
+          },
+          retain,
+          project(sourceHash, content, dependencies) {
+            if (!retain(dependencies)) return false;
+            staged = {
+              sourceHash,
+              content,
+              dependencies: new Map(dependencies.map(id => [id, matched.get(id)!])),
+              pending: true,
+            };
+            return true;
+          },
+        },
+        complete: result => {
+          this.projections.delete(callId);
+          if (!staged || result.status !== 'ok' || result.attachments?.length) return;
+          const suffix = result.content.match(ARCHIVE_SUFFIX);
+          if (!suffix || suffix[1] !== result.evidenceOutputId) return;
+          const body = result.content.slice(0, suffix.index);
+          // Adapters may append project context or clip the result. Keep their full response.
+          if (hash(body) !== staged.sourceHash) return;
+          const content = staged.content + suffix[0];
+          this.projections.set(callId, {...staged, sourceHash: hash(result.content), content});
+          if (this.projections.size > MAX_PROJECTIONS) {
+            this.projections.delete(this.projections.keys().next().value!);
+          }
+        },
+      };
+    };
+  }
+
+  project(history: Message[], exactPrefixLength: number) {
+    const pinned = new Set<string>();
+    const presented: string[] = [];
+    if (!this.projections.size) return {messages: history, pinned, presented};
+    const reads = readsById(history);
+    const earlier = new Map<string, Message>();
+    const messages = history.map((message, index) => {
+      const id = message.toolCallId;
+      if (!id || reads.get(id) !== message) return message;
+      const projection = index >= exactPrefixLength ? this.projections.get(id) : undefined;
+      if (
+        projection &&
+        hash(message.content) === projection.sourceHash &&
+        [...projection.dependencies].every(([producer, digest]) => {
+          const source = earlier.get(producer);
+          return source && matchesBody(source.content, digest);
+        })
+      ) {
+        if (projection.pending) for (const producer of projection.dependencies.keys()) pinned.add(producer);
+        presented.push(id);
+        return {...message, content: projection.content};
+      }
+      earlier.set(id, message);
+      return message;
+    });
+    return {messages: presented.length ? messages : history, pinned, presented};
+  }
+
+  presented(callIds: readonly string[]): void {
+    for (const id of callIds) {
+      const projection = this.projections.get(id);
+      if (projection) projection.pending = false;
+    }
+  }
+}

@@ -1,6 +1,11 @@
 import type {Database} from 'bun:sqlite';
 import {randomUUID} from 'node:crypto';
-import type {ArchivedToolOutput, OutputArchiveScope, ToolOutputArchive} from '@cosmew/contracts';
+import {
+  readOptimizationFlags,
+  type ArchivedToolOutput,
+  type OutputArchiveScope,
+  type ToolOutputArchive,
+} from '@cosmew/contracts';
 
 const ARTIFACT_BYTES = 1024 * 1024;
 const SESSION_BYTES = 8 * ARTIFACT_BYTES;
@@ -17,11 +22,16 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
     ); CREATE INDEX IF NOT EXISTS tool_output_archive_scope ON tool_output_archive(workspace,session,created)`);
   }
   put(scope: OutputArchiveScope, output: Omit<ArchivedToolOutput, 'outputId'>): string {
-    const bytes = Buffer.from(output.content);
-    const content =
-      bytes.length > ARTIFACT_BYTES
-        ? new TextDecoder().decode(bytes.subarray(0, ARTIFACT_BYTES)).replace(/�$/, '')
-        : output.content;
+    const clipped = Buffer.byteLength(output.content) > ARTIFACT_BYTES;
+    const enabled = readOptimizationFlags().outputFolding;
+    let content = output.content;
+    if (clipped) {
+      const bytes = Buffer.from(content).subarray(0, ARTIFACT_BYTES);
+      content = enabled
+        ? new TextDecoder().decode(bytes, {stream: true})
+        : new TextDecoder().decode(bytes).replace(/�$/, '');
+    }
+    const sourceTruncated = output.sourceTruncated || clipped;
     const id = randomUUID();
     this.db
       .transaction(() => {
@@ -33,7 +43,8 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
           JSON.stringify({
             ...output,
             content,
-            sourceTruncated: output.sourceTruncated || bytes.length > ARTIFACT_BYTES,
+            ...(enabled && sourceTruncated ? {source: {...output.source, truncated: true}} : {}),
+            sourceTruncated,
           }),
           Buffer.byteLength(content),
           this.now(),

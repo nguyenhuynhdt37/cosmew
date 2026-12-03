@@ -1,0 +1,159 @@
+import {clipBytes} from './limits';
+
+const DIAGNOSTIC =
+  /(?:^|[^a-z0-9])(?:errors?|fail(?:ed|ures?|ing)?|warn(?:ings?)?|exception|panic|fatal|deprecated|traceback|assertion|caused by|not ok|segmentation fault|undefined reference)(?![a-z0-9])|\b(?:\w{1,48}(?:Error|Exception)|EACCES|ENOENT|ERR_[A-Z_]+)\b|:\d+\b|\(\d+,\s*\d+\)|^\s*(?:at |File .{1,500}, line \d|\^|E\s{2,}|[×✗✘])|^(?:@@ |diff --git |[+-]{3} [ab]\/)/i;
+const SUMMARY =
+  /^\s*(?:Test Files|Tests(?::|\s+\d)|Suites:|Snapshots:|Time:|Ran \d|test result:|ok\s+\S+\s+\d[\d.]*s|\d+\s+(?:(?:pass(?:ed)?|fail(?:ed)?|warnings?|tests?|files? changed)\b|expect\(\) calls?)|(?:added|removed|changed|audited) \d+ packages?)/i;
+const PROGRESS =
+  /^(?:(?:remote: )?(?:Counting|Compressing|Receiving|Resolving|Writing|Enumerating|Updating|Downloading) (?:objects|deltas|files|packages|dependencies):|(?:Progress: )?(?:resolved|downloaded|reused|added) \d+[,/]|[\s[=>#█░-]*\d{1,3}%[\s\])█░#=>/-]*$)/i;
+
+function noiseMatcher(command: string): ((line: string) => boolean) | undefined {
+  // Compound or unfamiliar shell commands get only terminal and generic folds.
+  if (/[&;|<>$`\n]/.test(command)) return;
+  const cmd = command.trim();
+  if (
+    /^(?:(?:bun|npm|pnpm|yarn) (?:run )?test\b|(?:bunx|npx|pnpm exec) (?:vitest|jest)\b|(?:vitest|jest|(?:python(?:3)? -m )?pytest)\b|go test\b|cargo test\b)/.test(
+      cmd,
+    )
+  ) {
+    return line =>
+      /^\s*(?:\(pass\) |[✓✔] |(?:--- )?PASS\s+|ok \d+ - |test .+ \.\.\. ok$|[\w./-]+\.py\s+[.]+\s+\[\s*\d+%\])/.test(
+        line,
+      );
+  }
+  if (/^(?:bun|npm|pnpm|yarn) (?:add|i|install|ci)(?:\s|$)/.test(cmd)) {
+    return line =>
+      PROGRESS.test(line) || /^\s*(?:\+ [@\w./-]+@[^\s]+|npm (?:silly|verbose) (?:fetch|reify|tarball) )/.test(line);
+  }
+  if (/^(?:(?:bunx|npx|pnpm exec) )?(?:tsc|eslint)(?:\s|$)/.test(cmd)) {
+    return line =>
+      /^\s*(?:Files|Lines of (?:Library|Definitions|TypeScript|JavaScript|JSON|Other)|Identifiers|Symbols|Types|Instantiations|Memory used|I\/O Read time|Parse time|Bind time|Check time|Emit time):\s+\d/.test(
+        line,
+      );
+  }
+  if (/^git (?:clone|fetch|pull|push|checkout|switch|status|diff|log)(?:\s|$)/.test(cmd))
+    return line => PROGRESS.test(line);
+}
+
+export function foldCommandOutput(text: string, command: string, budget: number, failed: boolean) {
+  // Array entries represent actual archive lines. A trailing newline is a terminator, not another line.
+  const lines = text.split('\n');
+  const trailingNewline = text.endsWith('\n');
+  if (trailingNewline) lines.pop();
+  const protectedLines = new Uint8Array(lines.length);
+  let rewrites = 0;
+  let hasDiagnostic = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const segments = line.split('\r');
+    if (segments.length > 1) {
+      // Treat CR as a line redraw. Preserve overwritten diagnostics and summaries as evidence.
+      const final = segments.findLastIndex(segment => segment !== '');
+      const visible = segments.filter(
+        (segment, part) => part === final || (part < final && (DIAGNOSTIC.test(segment) || SUMMARY.test(segment))),
+      );
+      rewrites += segments.length - 1 - Math.max(0, visible.length - 1);
+      lines[index] = visible.join('\n');
+    }
+    const diagnostic = DIAGNOSTIC.test(lines[index]!);
+    if (diagnostic) {
+      hasDiagnostic = true;
+      protectedLines.fill(1, Math.max(0, index - 2), index + 3);
+    }
+    if (index >= lines.length - 8 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!))
+      protectedLines[index] = 1;
+  }
+
+  const noise = !failed || hasDiagnostic ? noiseMatcher(command) : undefined;
+  const omitted = new Uint8Array(lines.length);
+  const repeatedBlocks = new Map<number, {width: number; copies: number}>();
+  let repeats = 0;
+  let routine = 0;
+  for (let start = 0; start < lines.length; start++) {
+    if (protectedLines[start]) continue;
+    // Keep the first copy of a repeated block. Probe at most eight lines per candidate.
+    for (let width = 1; width <= 8 && start + width * 2 <= lines.length; width++) {
+      let end = start + width;
+      while (end + width <= lines.length) {
+        let same = true;
+        for (let offset = 0; offset < width; offset++) {
+          if (
+            protectedLines[end + offset] ||
+            protectedLines[start + offset] ||
+            lines[start + offset] !== lines[end + offset]
+          ) {
+            same = false;
+            break;
+          }
+        }
+        if (!same) break;
+        end += width;
+      }
+      if (end === start + width) continue;
+      omitted.fill(1, start + width, end);
+      repeatedBlocks.set(start + width, {width, copies: (end - start) / width - 1});
+      repeats += end - start - width;
+      start = end - 1;
+      break;
+    }
+    if (!omitted[start] && start >= 3 && noise?.(lines[start]!)) {
+      omitted[start] = 2;
+      routine++;
+    }
+  }
+
+  const render = () => {
+    const parts: string[] = [];
+    for (let start = 0; start < lines.length; start++) {
+      if (!omitted[start]) {
+        parts.push(lines[start]!);
+        continue;
+      }
+      let end = start + 1;
+      while (omitted[end] === omitted[start]) end++;
+      const reason = omitted[start] === 1 ? 'repeated' : omitted[start] === 2 ? 'routine' : 'middle';
+      const block = repeatedBlocks.get(start);
+      const copies = block
+        ? ` (${block.copies} extra copies of ${block.width} line${block.width === 1 ? '' : 's'})`
+        : '';
+      parts.push(`[… folded ${end - start} ${reason} lines${copies}; archive lines ${start + 1}–${end} …]`);
+      start = end - 1;
+    }
+    return parts.join('\n') + (trailingNewline ? '\n' : '');
+  };
+
+  let body = render();
+  let middle = 0;
+  if (Buffer.byteLength(body) > budget) {
+    // Keep the diagnostics, final summaries, and both edges. A caller can set a small preview
+    // budget; important lines may use the larger tool-result ceiling.
+    const edge = Math.min(8, Math.max(1, Math.floor(lines.length / 4)));
+    for (let index = edge; index < lines.length - edge; index++) {
+      if (omitted[index] || protectedLines[index]) continue;
+      omitted[index] = 3;
+      middle++;
+    }
+    body = render();
+  }
+  const summary = [
+    rewrites && `${rewrites} carriage-return rewrites`,
+    repeats && `${repeats} repeated lines`,
+    routine && `${routine} routine lines`,
+    middle && `${middle} middle lines`,
+  ].filter(Boolean);
+  return {body, summary};
+}
+
+/** Last resort when the protected evidence itself exceeds the wire limit. */
+export function boundFoldedOutput(text: string, bytes: number): string {
+  const size = Buffer.byteLength(text);
+  if (size <= bytes) return text;
+  const portion = Math.max(0, Math.floor((bytes - 110) / 2));
+  const head = clipBytes(text, portion).text;
+  const data = Buffer.from(text);
+  let tailStart = size - portion;
+  while ((data[tailStart]! & 0xc0) === 0x80) tailStart++;
+  const tail = data.subarray(tailStart).toString();
+  const omitted = size - Buffer.byteLength(head) - Buffer.byteLength(tail);
+  return `${head}\n[… folded ${omitted} rendered bytes from the middle (may include diagnostics); page the archive …]\n${tail}`;
+}

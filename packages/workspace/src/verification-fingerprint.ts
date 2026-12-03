@@ -4,7 +4,7 @@ import {constants, realpathSync} from 'node:fs';
 import {lstat, mkdir, mkdtemp, open, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, isAbsolute, join, relative} from 'node:path';
-import type {VerificationCoverage, VerificationOracle} from '@cosmew/contracts';
+import {readOptimizationFlags, type VerificationCoverage, type VerificationOracle} from '@cosmew/contracts';
 import {gitArgs, gitEnvironment, trustedGitExecutable} from './trusted-git';
 
 const MAX_ENTRIES = 5000;
@@ -268,7 +268,43 @@ async function gitRecords(root: string, signal: AbortSignal): Promise<GitRecords
   return {coverage: 'complete', gitDigest: hash([head, [...records]]), head, records} as const;
 }
 
+interface PendingGitSample {
+  controller: AbortController;
+  result: Promise<GitRecords>;
+  readers: number;
+}
+
 export function createWorkspaceFingerprint(root: string): WorkspaceFingerprintPort {
+  const runtime = readOptimizationFlags().runtime;
+  let queued: PendingGitSample | undefined;
+  const readGit = (root: string, signal: AbortSignal) => {
+    if (!runtime) return gitRecords(root, signal);
+    if (!queued || queued.controller.signal.aborted) {
+      const controller = new AbortController();
+      const sample: PendingGitSample = {
+        controller,
+        readers: 0,
+        result: Promise.resolve().then(() => {
+          // Share only calls already waiting when this sample starts. A later verification
+          // boundary always starts a fresh scan, even if the prior Git child is still running.
+          if (queued === sample) queued = undefined;
+          controller.signal.throwIfAborted();
+          return gitRecords(root, controller.signal);
+        }),
+      };
+      queued = sample;
+    }
+    const sample = queued;
+    sample.readers++;
+    const release = () => {
+      if (--sample.readers === 0) sample.controller.abort();
+    };
+    signal.addEventListener('abort', release, {once: true});
+    return sample.result.finally(() => {
+      signal.removeEventListener('abort', release);
+      if (!signal.aborted) release();
+    });
+  };
   let canonicalRoot = process.platform === 'win32' ? undefined : root;
   return {
     async capture(oraclePaths, readOracle, signal) {
@@ -294,7 +330,7 @@ export function createWorkspaceFingerprint(root: string): WorkspaceFingerprintPo
         }, DEADLINE_MS);
         captureSignal.addEventListener('abort', () => done({coverage: 'unavailable'}), {once: true});
       });
-      const git = gitRecords(workspaceRoot, captureSignal).catch((): GitRecords => ({coverage: 'unavailable'}));
+      const git = readGit(workspaceRoot, captureSignal).catch((): GitRecords => ({coverage: 'unavailable'}));
       const read = async () => {
         for (const path of [...new Set(oraclePaths)].sort()) {
           if (captureSignal.aborted) break;

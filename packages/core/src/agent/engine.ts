@@ -26,6 +26,7 @@ import {CacheTelemetry, type CacheRequestTelemetry} from './cache-telemetry';
 import {compactConversation} from './compact';
 import {estimateInitialContext} from './request-context';
 import {TurnRun, markNonPreemptivePending} from './turn';
+import {ReadVisibility} from '../context/read-visibility';
 import {SAFETY_LIMITS} from './turn-types';
 import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
 
@@ -56,6 +57,7 @@ export class Conversation {
   private readonly state: ConversationState = {messages: [], pendingInput: []};
   private running = false;
   private readonly cacheTracker = new CacheTelemetry();
+  private readonly readVisibility = new ReadVisibility();
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
@@ -318,6 +320,7 @@ export class Conversation {
       onToolsRejected: this.onToolsRejected,
       state: this.state,
       cacheTracker: this.cacheTracker,
+      readVisibility: this.readVisibility,
       activate: turn => {
         this.active = turn;
       },

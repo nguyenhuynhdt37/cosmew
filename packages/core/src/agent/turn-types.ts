@@ -23,6 +23,7 @@ import {estimateContextTokens} from '../context/builder';
 import {AUTO_COMPACT_FRACTION} from '../context/model-compaction';
 import type {CacheTelemetry} from './cache-telemetry';
 import type {ContextCompactor} from '../context/compaction';
+import type {ReadVisibility} from '../context/read-visibility';
 
 /**
  * Internal safety limits (ADR 0030). They are not work budgets: a normal turn never reaches them, and
@@ -142,6 +143,7 @@ export interface TurnHost {
   onToolsRejected?: () => void;
   state: ConversationState;
   cacheTracker: CacheTelemetry;
+  readVisibility: ReadVisibility;
   /** The turn became durable and may receive steering. */
   activate(turn: ActiveTurn): void;
   /** The turn is over; it no longer owns the conversation. */

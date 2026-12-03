@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
   FutrynError,
+  readOptimizationFlags,
   type ModelEvent,
   type ModelPort,
   type ModelRequest,
@@ -455,7 +456,7 @@ test('stagnation notice appends at tail without mutating instructions or durable
     /* drain */
   }
 
-  // Round 0: ok, Rounds 1..3: [unchanged] -> stagnant reaches 3 after round 3 -> notice appended on round 4.
+  // The first read makes progress. Three identical rereads trigger a notice in the next request.
   expect(seen).toHaveLength(5);
   for (let i = 1; i < seen.length; i++) {
     expect(seen[i]!.instructions).toBe(seen[0]!.instructions);
@@ -464,6 +465,9 @@ test('stagnation notice appends at tail without mutating instructions or durable
   const lastMessages = seen[4]!.messages;
   expect(lastMessages.at(-1)?.role).toBe('user');
   expect(lastMessages.at(-1)?.content).toContain('Progress correction');
+  expect(lastMessages.find(message => message.toolCallId === 'r3')?.content).toContain(
+    readOptimizationFlags().readElision ? 'const x = 1;' : '[unchanged]',
+  );
   // Durable history stays clean (no internal runtime notice saved to SQLite).
   const persisted = store.recover(conv.id).messages;
   expect(persisted.some(m => m.content.includes('Progress correction'))).toBe(false);

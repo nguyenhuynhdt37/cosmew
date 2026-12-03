@@ -1,6 +1,6 @@
 /** Startup-only terminal string drain. Never install this stateful parser in the live key path. */
 export class TerminalStringFilter {
-  private string = false;
+  private string: string | undefined;
   private escape = false;
   private swallowed = false;
   get pendingEscape(): boolean {
@@ -11,12 +11,16 @@ export class TerminalStringFilter {
     this.escape = false;
     return '\x1b';
   }
+  /** Restore the framing state when a terminal control string crosses an input-reader handoff. */
+  pendingStringPrefix(): string {
+    return this.string ? '\x1b' + this.string + (this.escape ? '\x1b' : '') : '';
+  }
   feed(chunk: string): string {
     let output = '';
     for (const char of chunk) {
       if (this.string) {
         if (char === '\x07' || (this.escape && char === '\\')) {
-          this.string = false;
+          this.string = undefined;
           this.swallowed = true;
         }
         this.escape = char === '\x1b';
@@ -25,7 +29,7 @@ export class TerminalStringFilter {
       if (this.escape) {
         this.escape = false;
         if (char === ']' || char === 'P' || char === '_') {
-          this.string = true;
+          this.string = char;
           continue;
         }
         if (char === '\\' && this.swallowed) continue; // Orphaned ST after a swallowed string.

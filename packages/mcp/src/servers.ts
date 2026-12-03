@@ -8,9 +8,10 @@ import {
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import {FutrynError, uiProbeTool, type Attachment} from '@cosmew/contracts';
+import {FutrynError, readOptimizationFlags, uiProbeTool, type Attachment} from '@cosmew/contracts';
 import {
   McpClient,
+  abortable,
   McpHttpFailure,
   MCP_TIMEOUT_MS,
   clip,
@@ -28,6 +29,7 @@ import {
   readRemoteResource,
   normalizeResult,
 } from './client';
+import {ProcessGroupStdioTransport, killMcpProcessGroups} from './stdio-process-group';
 import {MissingMcpValue} from './config-values';
 import {qualifiedMcpName, type McpServerSpec} from './config';
 
@@ -149,8 +151,12 @@ interface ServerEntry {
 }
 
 const AUTO_RECONNECT_COOLDOWN_MS = 30_000;
+const MAX_DISCOVERIES = 4;
 
 export class McpHub {
+  private readonly runtime = readOptimizationFlags().runtime;
+  private discoveries = 0;
+  private discoveryChanged = Promise.withResolvers<void>();
   private readonly entries = new Map<string, ServerEntry>();
   private closed = false;
   private readonly identity = crypto.randomUUID();
@@ -250,7 +256,7 @@ export class McpHub {
         await this.start(entry, signal);
       }
     };
-    await Promise.all(Array.from({length: Math.min(4, entries.length)}, worker));
+    await Promise.all(Array.from({length: Math.min(MAX_DISCOVERIES, entries.length)}, worker));
     return this.snapshot();
   }
 
@@ -359,6 +365,17 @@ export class McpHub {
     if (entry.stopping === stopping) entry.stopping = undefined;
   }
 
+  private async acquireDiscovery(signal: AbortSignal): Promise<() => void> {
+    while (this.discoveries >= MAX_DISCOVERIES) await abortable(this.discoveryChanged.promise, signal);
+    if (signal.aborted) throw new FutrynError('CANCELLED');
+    this.discoveries++;
+    return () => {
+      this.discoveries--;
+      this.discoveryChanged.resolve();
+      this.discoveryChanged = Promise.withResolvers<void>();
+    };
+  }
+
   private start(entry: ServerEntry, signal?: AbortSignal, reconnecting = false): Promise<void> {
     if (this.closed || signal?.aborted || !entry.enabled || entry.live) return Promise.resolve();
     if (entry.pending) return entry.pending;
@@ -411,14 +428,16 @@ export class McpHub {
     const priorStopping = entry.stopping;
     const pending = (async () => {
       let live: LiveServer | undefined;
+      let release: (() => void) | undefined;
       try {
         if (priorStopping) await priorStopping;
+        if (this.runtime) release = await this.acquireDiscovery(startup);
         if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
         const spec = options.resolveSpec ? await options.resolveSpec(entry.spec) : entry.spec;
         if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
         live =
           spec.transport === 'stdio'
-            ? await connectStdio(spec, options, startup, lifetime.signal)
+            ? await connectStdio(spec, options, startup, lifetime.signal, this.runtime)
             : await connectHttp(spec, options, startup, lifetime.signal);
         if (!current() || startup.aborted) {
           await live.close();
@@ -451,6 +470,7 @@ export class McpHub {
           this.options.onStatusChange?.();
         }
       } finally {
+        release?.();
         if (entry.generation === generation) entry.pending = undefined;
       }
     })();
@@ -588,6 +608,7 @@ async function connectHttp(
 const liveStdioTransports = new Map<StdioClientTransport, number | null>();
 /** SIGKILL every stdio MCP child still alive; safe to call more than once. */
 export function killMcpChildren(): void {
+  killMcpProcessGroups();
   // The SDK forgets the pid as soon as close() starts, so the pid is captured at start.
   for (const [transport, captured] of liveStdioTransports) {
     const pid = captured ?? transport.pid;
@@ -610,6 +631,7 @@ async function connectStdio(
   options: InternalConnectOptions,
   signal?: AbortSignal,
   ownedSignal?: AbortSignal,
+  runtime = false,
 ): Promise<LiveServer> {
   const lifetime = new AbortController();
   let closing: Promise<void> | undefined;
@@ -622,41 +644,43 @@ async function connectStdio(
   };
   ownedSignal?.addEventListener('abort', onAbort, {once: true});
   const timeout = options.timeoutMs ?? MCP_TIMEOUT_MS;
-  const transport = new StdioClientTransport({
-    command: spec.command,
-    args: spec.args,
-    env: {...getDefaultEnvironment(), ...spec.env},
-    stderr: 'pipe',
-  });
-  liveStdioTransports.set(transport, null);
-  const start = transport.start.bind(transport);
   let startupExitCode: number | null = null;
   let initializing = true;
+  const env = {...getDefaultEnvironment(), ...spec.env};
+  const recordExitCode = (code: number | null) => {
+    if (initializing) startupExitCode = code;
+  };
+  const transport =
+    runtime && process.platform !== 'win32'
+      ? new ProcessGroupStdioTransport(spec.command, spec.args, env, recordExitCode)
+      : new StdioClientTransport({command: spec.command, args: spec.args, env, stderr: 'pipe'});
+  const start = transport.start.bind(transport);
+  if (transport instanceof StdioClientTransport) {
+    liveStdioTransports.set(transport, null);
+    const previousOnClose = transport.onclose;
+    transport.onclose = () => {
+      liveStdioTransports.delete(transport);
+      previousOnClose?.();
+    };
+    transport.stderr?.on('data', () => undefined);
+  }
   transport.start = async () => {
-    const started = start();
-    // SDK 1.32.2 exposes the PID but drops the exit code from onclose. Observe
-    // the existing child before the SDK handles close. No output is inspected.
-    const child = Reflect.get(transport, '_process') as ChildProcess | undefined;
-    child?.prependOnceListener('close', code => {
-      if (initializing) startupExitCode = code;
-    });
     try {
+      const started = start();
+      if (transport instanceof StdioClientTransport) {
+        // SDK 1.32.2 exposes the PID but drops the exit code from onclose.
+        const child = Reflect.get(transport, '_process') as ChildProcess | undefined;
+        child?.prependOnceListener('close', recordExitCode);
+      }
       await started;
+      if (transport instanceof StdioClientTransport && liveStdioTransports.has(transport))
+        liveStdioTransports.set(transport, transport.pid);
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT')
         throw new StdioStartupError(`command not found: ${basename(spec.command)}`);
       throw error;
     }
-    if (liveStdioTransports.has(transport)) liveStdioTransports.set(transport, transport.pid);
   };
-  const previousOnClose = transport.onclose;
-  transport.onclose = () => {
-    liveStdioTransports.delete(transport);
-    previousOnClose?.();
-  };
-  const errStream = transport.stderr;
-  // Drain stderr so a noisy server cannot fill the pipe. The bytes are not returned: they can echo env.
-  if (errStream && 'on' in errStream) errStream.on('data', () => undefined);
   const client = new Client({name: 'cosmew', version: '0.1.0'}, {capabilities: {}});
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
     options.onToolsListChanged?.();

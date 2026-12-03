@@ -7,6 +7,7 @@ import {
   isFileChangeTool,
   isVerificationProbeTool,
   toolResultSchema,
+  withReadVisibility,
   type ExecutionEventData,
   type Message,
   type ModelEvent,
@@ -19,6 +20,7 @@ import {
   type VerificationDispatch,
 } from '@cosmew/contracts';
 import type {ProgressQueue} from './progress-queue';
+import type {ReadInvocation} from '../context/read-visibility';
 import {ExecutionGate, type ExecutionLockMode} from './tool-runtime';
 
 const UNCHANGED =
@@ -27,7 +29,7 @@ const UNCHANGED =
 const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
 
-const isVerificationTool = (name: string) =>
+export const isVerificationTool = (name: string) =>
   name === 'verification_plan' || name === 'verify_qa' || isVerificationProbeTool(name);
 
 function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
@@ -173,7 +175,10 @@ export function withoutAttachments(result: ToolResult): ToolResult {
 
 export interface TurnToolsOptions {
   port?: ToolPort;
+  readElision?: boolean;
+  sessionId?: string;
   verification?: VerificationDispatch;
+  stableVerificationSchemas?: boolean;
   hideTool?: (name: string) => boolean;
   verificationSignal?(): AbortSignal | undefined;
   verificationExhausted?(): boolean;
@@ -211,10 +216,12 @@ export class TurnTools {
   readonly appliedSteps: Message[] = [];
   /** Successful read results by tool + arguments, to spot rereads of unchanged content. */
   private readonly seen = new Map<string, {fingerprint: string; message: Message}>();
+  private readonly repeatedReads = new WeakSet<ToolResult>();
   private readonly deniedWriteTargets = new Map<string, string>();
   private readonly gate: ExecutionGate;
   private workspaceRoot?: string;
   private verificationOffers?: ToolDescriptor[];
+  private readonly schemaOrder = new Map<string, ToolDescriptor>();
 
   constructor(private readonly options: TurnToolsOptions) {
     this.gate = new ExecutionGate(options.parallelSlots);
@@ -243,9 +250,17 @@ export class TurnTools {
     }
   }
 
-  setVerificationOffers(offers: ToolDescriptor[]): readonly ToolDescriptor[] {
+  setVerificationOffers(offers: ToolDescriptor[]): void {
     this.verificationOffers = offers;
-    return offers;
+  }
+
+  /** Retain only withdrawn R01 schemas. Live descriptors always win, including MCP replacements. */
+  orderToolSchemas(live: ToolDescriptor[], retainVerification: boolean): ToolDescriptor[] {
+    const current = new Set(live.map(tool => tool.name));
+    for (const [name] of this.schemaOrder)
+      if (!current.has(name) && !(retainVerification && isVerificationTool(name))) this.schemaOrder.delete(name);
+    for (const tool of live) this.schemaOrder.set(tool.name, tool);
+    return [...this.schemaOrder.values()];
   }
 
   private descriptor(call: ToolCall) {
@@ -260,7 +275,7 @@ export class TurnTools {
     this.journalCalls.add(call.id);
   }
 
-  async run(call: ToolCall, toolSignal?: AbortSignal): Promise<ToolResult> {
+  async run(call: ToolCall, toolSignal?: AbortSignal, read?: ReadInvocation): Promise<ToolResult> {
     this.recordCall(call);
     const refusal = this.refusal(call);
     if (refusal) {
@@ -283,18 +298,24 @@ export class TurnTools {
 
     let result: ToolResult;
     try {
-      const output = await this.options.port!.invoke(
-        call,
-        toolSignal,
-        chunk => this.options.progress.publish(call, chunk),
-        event =>
-          event.type === 'hook.ran'
-            ? this.options.progress.publishHook(event)
-            : this.options.progress.publishSubagent(event),
-        ...(verification ? [verification] : []),
-      );
+      const invoke = (bound: ToolCall) =>
+        this.options.port!.invoke(
+          bound,
+          toolSignal,
+          chunk => this.options.progress.publish(call, chunk),
+          event =>
+            event.type === 'hook.ran'
+              ? this.options.progress.publishHook(event)
+              : this.options.progress.publishSubagent(event),
+          ...(verification ? [verification] : []),
+        );
+      const {sessionId} = this.options;
+      const output = await (read && sessionId
+        ? withReadVisibility(call, sessionId, read.snapshot, invoke)
+        : invoke(call));
       result = toolResultSchema.parse(output);
       if (result.callId !== call.id || result.name !== call.name) throw new FutrynError('PROTOCOL');
+      if (!toolSignal?.aborted) read?.complete(result);
     } catch (error) {
       // Codex answers an aborted call "aborted by user after Xs". Cosmew cannot prove that an
       // interrupted call had no effect, so the outcome stays explicitly unknown.
@@ -315,7 +336,10 @@ export class TurnTools {
     if (capability === 'fs.write' && result.status !== 'denied') {
       this.appliedSteps.push({role: 'assistant', content: '', toolCalls: [call]}, toolMessage(call, result));
     }
-    if (result.status === 'ok' && capability === 'fs.read') result = this.markUnchanged(call, result);
+    if (result.status === 'ok' && capability === 'fs.read' && this.repeatedRead(call, result)) {
+      if (this.options.readElision && call.name === 'read') this.repeatedReads.add(result);
+      else result = this.markUnchanged(result);
+    }
     // Revocation invalidates only this approval. A new model call must go through
     // fresh dispatcher policy/approval; it does not authorize replay of this call.
     if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED') {
@@ -330,7 +354,7 @@ export class TurnTools {
   }
 
   /** Wait for the execution slot and any conflicting file locks, then run the call. */
-  dispatch(call: ToolCall): InFlight {
+  dispatch(call: ToolCall, read?: ReadInvocation): InFlight {
     const verificationSignal = this.options.verificationSignal?.();
     const signal = verificationSignal
       ? AbortSignal.any([this.options.signal, verificationSignal])
@@ -365,7 +389,7 @@ export class TurnTools {
         return {result: aborted, error: new FutrynError('CANCELLED')};
       }
       try {
-        return {result: await this.run(call, signal)};
+        return {result: await this.run(call, signal, read)};
       } catch (error) {
         const result =
           this.outcomes.get(call.id) ??
@@ -415,6 +439,13 @@ export class TurnTools {
       };
     if (this.options.hideTool?.(call.name))
       return this.errorResult(call, 'UNKNOWN_TOOL', 'This probe is reserved for the QA subagent.');
+    if (
+      this.options.stableVerificationSchemas &&
+      this.options.verification &&
+      isVerificationTool(call.name) &&
+      !this.descriptor(call)
+    )
+      return this.errorResult(call, 'UNKNOWN_TOOL', 'This verification tool is no longer offered for this round.');
     const {budget} = this.options;
     if (budget.maxToolCalls !== undefined && this.executed >= budget.maxToolCalls) {
       return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
@@ -456,21 +487,28 @@ export class TurnTools {
     return stable([call.name, [...new Set(target.keys)].sort()]);
   }
 
-  /** An identical reread returns a short notice instead of the same content again. */
-  private markUnchanged(call: ToolCall, result: ToolResult): ToolResult {
+  /** Track progress independently of how a repeated page is presented. */
+  wasUnchanged(result: ToolResult): boolean {
+    return this.repeatedReads.has(result) || result.content.startsWith('[unchanged]');
+  }
+
+  private repeatedRead(call: ToolCall, result: ToolResult): boolean {
     const key = call.name + '\0' + stable(call.input);
     // Attachments are part of what was read: a changed image with the same summary is not unchanged.
     const fingerprint =
       (result.evidenceDigest ?? result.content) + '\0' + stable(result.attachments) + '\0' + !!result.truncated;
-    if (this.seen.get(key)?.fingerprint === fingerprint) {
-      const {attachments: _attachments, ...rest} = result;
-      const pointer = result.evidenceOutputId
-        ? `\n\n[tool_output output_id=${result.evidenceOutputId}; use tool_output to retrieve archived evidence]`
-        : '';
-      return {...rest, content: UNCHANGED + pointer};
-    }
+    if (this.seen.get(key)?.fingerprint === fingerprint) return true;
     this.seen.set(key, {fingerprint, message: toolMessage(call, result)});
-    return result;
+    return false;
+  }
+
+  /** Legacy projection for an identical reread. */
+  private markUnchanged(result: ToolResult): ToolResult {
+    const {attachments: _attachments, ...rest} = result;
+    const pointer = result.evidenceOutputId
+      ? `\n\n[tool_output output_id=${result.evidenceOutputId}; use tool_output to retrieve archived evidence]`
+      : '';
+    return {...rest, content: UNCHANGED + pointer};
   }
 
   private settle(call: ToolCall, result: ToolResult): void {

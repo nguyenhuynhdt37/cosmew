@@ -1,14 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import {createCliRenderer, type CliRenderer} from '@opentui/core';
 import {render, type JSX} from '@opentui/solid';
-import {createTestRenderer} from '@opentui/core/testing';
 import {frameOutputStream, observeViewportShifts, routeExternalOutput} from './output/frame-output';
 import {callClient, isRemoteClient} from '../client-call';
 import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {createExternalEditor} from './editor';
 import type {FutrynTuiOptions} from '../types';
 import {ThemeEngine} from '../theme/theme';
-import {queryTerminalBackground} from '../theme/terminal-background';
+import {observeTerminalBackground, queryTerminalBackground} from '../theme/terminal-background';
 import {deferCookedMode, restoreTerminal, type TerminalInput} from '../input/terminal-exit';
 import {keybindingsPath, keybindingsLogPath, watchKeybindings} from '../core/hooks/keymap/user-config';
 import {keymapStore} from '../core/hooks/keymap/store';
@@ -17,7 +16,7 @@ import {TextLine, wrapText} from './ui/text-line';
 import {notifySelectionCopied} from './selection-copy';
 import {copyToClipboard} from '../clipboard';
 import type {Selection} from '@opentui/core';
-import {BYPASS_PERMISSIONS_WARNING, sanitizeNotificationText} from '@cosmew/contracts';
+import {BYPASS_PERMISSIONS_WARNING, readOptimizationFlags, sanitizeNotificationText} from '@cosmew/contracts';
 import type {SolidAppSlots} from './shell';
 
 export interface SolidRuntimeOptions extends FutrynTuiOptions {
@@ -61,6 +60,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const interactive = Boolean(stdin.isTTY && stdout.isTTY);
+  const runtime = readOptimizationFlags().runtime;
   const detachOnExit = interactive && options.detachOnExit === true;
   const terminalNotifications = interactive && (options.env?.TERM ?? process.env.TERM) !== 'dumb';
   // OSC is a terminal command. Write to the sink without OpenTUI's external text interception.
@@ -80,6 +80,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let stopNotifications = () => {};
   let stopResize = () => {};
   let stopViewport = () => {};
+  let stopBackgroundProbe = () => {};
+  let earlyBackground: ReturnType<typeof queryTerminalBackground> | undefined;
   let restoreStdout = () => {};
   let output: ReturnType<typeof frameOutputStream> | undefined;
   let backendFailure:
@@ -146,6 +148,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     options.signal?.addEventListener('abort', stop, {once: true});
   }
   try {
+    const testing = !runtime ? await import('@opentui/core/testing') : undefined;
     if (remote) {
       stopBackend = remote.onBackendExited(({exitCode, signalCode, reason}) => {
         if (stopping) return;
@@ -160,6 +163,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       });
     }
     if (stopping) return;
+    if (runtime && interactive && !renderer) earlyBackground = queryTerminalBackground({stdin, stdout}, 16, 0);
     const {SolidApp} = await import('./app');
     if (!detachOnExit || !options.client.workspaceTrusted() || !options.client.toolsEnabled())
       await callClient(options.client, 'setToolsEnabled', false);
@@ -213,6 +217,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       />
     );
     if (!interactive) {
+      const {createTestRenderer} = testing ?? (await import('@opentui/core/testing'));
       const view = await createTestRenderer({
         width: options.cols ?? stdout.columns ?? 80,
         height: options.rows ?? 40,
@@ -232,7 +237,9 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       );
       return;
     }
-    if (!renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
+    const background = await earlyBackground;
+    if (background) engine.applyTerminalBackground(background);
+    if (!runtime && !renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
     if (stopping) return;
     stopKeybindings = watchKeybindings({path: keybindingsPath(), store: keymapStore, logPath: keybindingsLogPath()});
     if (!renderer && !hostMultiplexer()) output = frameOutputStream(stdout as NodeJS.WriteStream);
@@ -259,6 +266,14 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       stopViewport = observeViewportShifts(renderer, output.viewportShifted);
     }
     const owner = renderer;
+    if (runtime && !background && !prepared && terminalNotifications)
+      stopBackgroundProbe = observeTerminalBackground(
+        listener => owner.subscribeOsc(listener),
+        writeTerminal,
+        background => {
+          if (!stopping) engine.applyTerminalBackground(background);
+        },
+      );
     if (terminalNotifications) {
       const setFocus = (focused: boolean) => {
         if (terminalFocused === focused) return;
@@ -303,6 +318,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   } catch (error) {
     if (!backendFailure) throw error;
   } finally {
+    await earlyBackground;
+    stopBackgroundProbe();
     stopNotifications();
     stopSelection();
     stopResize();

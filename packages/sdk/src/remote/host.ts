@@ -1,10 +1,13 @@
 import {
   CosmewError,
+  readOptimizationFlags,
+  type Attachment,
   sanitizeNotificationText,
   type AppearanceConfig,
   type DesktopNotificationEvent,
   type ModelEvent,
   type ModelInfo,
+  type Message,
   type PermissionResolutionScope,
   type PlanApprovalResolution,
   type UserAnswers,
@@ -23,6 +26,7 @@ import {
   type RemoteStateSnapshot,
   type WireValue,
 } from './protocol';
+import {IpcFrameTooLargeError} from './unix-socket';
 import {backgroundTurnStreams} from './background-turn-stream';
 import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName} from './surface';
 
@@ -44,8 +48,51 @@ function safeCall<T>(fn: () => T, fallback: T): T {
   }
 }
 
+function readSnapshotMetadata(client: FutrynClient) {
+  return {
+    sessions: client.listSessions(),
+    checkpoints: client.checkpoints(),
+    memories: safeCall(() => client.memories(), []),
+    lessons: safeCall(() => client.lessons(), []),
+    memoryDirectory: safeCall(() => client.memoryDirectory(), null),
+    integrations: client.listIntegrations(),
+    providerPresets: client.listProviderPresets(),
+    limits: client.limits(),
+    customThemes: safeCall(() => client.loadCustomThemes(), {themes: [], errors: []}),
+  };
+}
+
+type SnapshotMetadata = ReturnType<typeof readSnapshotMetadata>;
+const SNAPSHOT_METADATA_MS = 500;
+const MAX_SETTLED_PERMISSIONS = 50;
+
+function attachmentLabels(attachments: Attachment[]): Attachment[] {
+  // This is the transcript display projection. Model context and persistence own the original bytes.
+  return attachments.map(({mime, name}) => ({mime, name, data: ''}));
+}
+
+function transcriptView(session: RemoteStateSnapshot['activeSession']): RemoteStateSnapshot['activeSession'] {
+  if (!session) return session;
+  let display: Message[] | undefined;
+  session.messages.forEach((message, index) => {
+    if (!message.attachments?.length) return;
+    display ??= session.messages.slice();
+    display[index] = {...message, attachments: attachmentLabels(message.attachments)};
+  });
+  return display ? {...session, messages: display} : session;
+}
+
+function recentPermissions(permissions: RemoteStateSnapshot['permissions']) {
+  let settled = 0;
+  return permissions.filter(permission => permission.status === 'pending' || ++settled <= MAX_SETTLED_PERMISSIONS);
+}
+
 /** Captures every synchronous getter needed by `RemoteCosmewClient` into one wire-safe snapshot. */
-export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
+export function buildRemoteSnapshot(
+  client: FutrynClient,
+  metadata: (sessionId?: string) => SnapshotMetadata = () => readSnapshotMetadata(client),
+  runtime = readOptimizationFlags().runtime,
+): RemoteStateSnapshot {
   const accounts = safeCall(() => client.listAccounts(), []);
   const cachedModelsByAccount: Record<string, ModelInfo[]> = {};
   for (const account of accounts) {
@@ -55,8 +102,11 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
   for (const key of APPEARANCE_KEYS) {
     appearanceSources[key] = safeCall(() => client.appearanceSource(key), 'default');
   }
+  const workspace = client.workspace();
+  const activeSession = client.activeSession();
   return {
-    workspace: client.workspace(),
+    ...metadata(activeSession?.id),
+    workspace,
     statusDefault: client.status(false),
     statusProject: client.status(true),
     appearanceProject: client.getAppearance(true),
@@ -72,7 +122,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     initialPermissionMode: client.initialPermissionMode(),
     permissionRules: client.permissionRules(),
     permissionSettings: client.permissionSettings(),
-    permissions: client.listPermissions(),
+    permissions: runtime ? recentPermissions(client.listPermissions()) : client.listPermissions(),
     pendingPermissions: client.listPendingPermissions(),
     toolGrants: client.listToolGrants(),
     toolsEnabled: client.toolsEnabled(),
@@ -82,9 +132,7 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     additionalInstructions: client.additionalInstructions(),
     currentTurnId: client.currentTurnId(),
     isSending: client.isSending(),
-    activeSession: client.activeSession(),
-    sessions: client.listSessions(),
-    checkpoints: client.checkpoints(),
+    activeSession: runtime ? transcriptView(activeSession) : activeSession,
     imageAttachments: client.imageAttachments(),
     queuedMessages: client.queuedMessages(),
     queuedInput: client.queuedInput(),
@@ -108,24 +156,17 @@ export function buildRemoteSnapshot(client: FutrynClient): RemoteStateSnapshot {
     hooks: client.hooks(),
     plugins: client.plugins(),
     skills: client.skills(),
-    memories: safeCall(() => client.memories(), []),
-    lessons: safeCall(() => client.lessons(), []),
-    memoryDirectory: safeCall(() => client.memoryDirectory(), null),
     projectContext: client.projectContext(),
     mcpStatus: client.mcpStatus(),
     mcpServers: client.mcpServers(),
     mcpPrompts: client.mcpPrompts(),
-    integrations: client.listIntegrations(),
     providers: client.listProviders(),
-    providerPresets: client.listProviderPresets(),
     accounts,
     recentModels: safeCall(() => client.recentModels(), []),
     cachedModelsByAccount,
     defaultCachedModels: safeCall(() => client.cachedModels(), []),
     usage: client.usage(),
-    limits: client.limits(),
     context: client.context(''),
-    customThemes: safeCall(() => client.loadCustomThemes(), {themes: [], errors: []}),
   };
 }
 
@@ -228,6 +269,8 @@ export class CosmewIpcHost {
   private eventSeq = 0;
   private reverseSeq = 0;
   private connectionSeq = 0;
+  private readonly runtime = readOptimizationFlags().runtime;
+  private snapshotMetadata?: {sessionId?: string; expires: number; value: SnapshotMetadata};
   private snapshotScheduled = false;
   private snapshotDirty = false;
   private subscribed = false;
@@ -288,6 +331,7 @@ export class CosmewIpcHost {
     });
     const disconnect = () => {
       if (!this.clients.delete(connection)) return;
+      if (!this.hasUi()) this.snapshotMetadata = undefined;
       unsubscribeMessage();
       unsubscribeDisconnect?.();
       if (!this.options.detachOnDisconnect) {
@@ -315,7 +359,16 @@ export class CosmewIpcHost {
     if (this.closed || !this.clients.has(connection)) return;
     try {
       connection.transport.send(message);
-    } catch {
+    } catch (error) {
+      if (error instanceof IpcFrameTooLargeError) {
+        if (message.type === 'hello-ack' || message.type === 'result') throw error;
+        if (message.type === 'stream-item') {
+          connection.attachedStreams.delete(message.id);
+          this.send(connection, {type: 'stream-error', id: message.id, error: serializeError(error)});
+          return;
+        }
+        connection.transport.close?.();
+      }
       this.clients.get(connection)?.();
     }
   }
@@ -326,8 +379,20 @@ export class CosmewIpcHost {
     }
   }
 
-  private buildSnapshotObject(): RemoteStateSnapshot {
-    const state = buildRemoteSnapshot(this.client);
+  private buildSnapshotObject(refresh = false): RemoteStateSnapshot {
+    const state = buildRemoteSnapshot(
+      this.client,
+      sessionId => {
+        if (!this.runtime) return readSnapshotMetadata(this.client);
+        const cached = this.snapshotMetadata;
+        if (!refresh && cached && cached.sessionId === sessionId && cached.expires > performance.now())
+          return cached.value;
+        const value = readSnapshotMetadata(this.client);
+        this.snapshotMetadata = {sessionId, value, expires: performance.now() + SNAPSHOT_METADATA_MS};
+        return value;
+      },
+      this.runtime,
+    );
     if (this.options.detachOnDisconnect) {
       const [id, stream] = this.activeStreams.entries().next().value ?? [];
       state.activeStreamId = id ?? null;
@@ -340,14 +405,14 @@ export class CosmewIpcHost {
     return state;
   }
 
-  private pushSnapshotNow(): void {
+  private pushSnapshotNow(refresh = false): void {
     this.snapshotScheduled = false;
     this.snapshotDirty = false;
     if (this.closed) return;
     this.options.onSnapshotChanged?.();
     if (!this.hasUi()) return;
 
-    const next = this.buildSnapshotObject();
+    const next = this.buildSnapshotObject(refresh);
     const keys = Object.keys(next) as (keyof RemoteStateSnapshot)[];
     let revision: number | undefined;
     for (const connection of this.clients.keys()) {
@@ -401,6 +466,12 @@ export class CosmewIpcHost {
     this.unsubscribers.push(
       this.client.onReactiveEvent(event => {
         const {kind, detail} = event;
+        if (
+          (detail === 'state-changed' && !this.activeStreams.size) ||
+          kind === 'memory.extracted' ||
+          kind === 'lesson.learned'
+        )
+          this.snapshotMetadata = undefined;
         const deltaPhase = (kind === 'streaming' || kind === 'reasoning') && detail !== 'state-changed';
         // The stream itself carries each fragment. A repeated activity label has
         // no new state for the TUI and must not interrupt a pending text batch.
@@ -565,7 +636,7 @@ export class CosmewIpcHost {
           return;
         }
         try {
-          const snapshot = this.buildSnapshotObject();
+          const snapshot = this.buildSnapshotObject(true);
           const state = encodeWireValue(snapshot);
           connection.lastState = structuredClone(snapshot);
           this.attachClientSubscriptions();
@@ -580,7 +651,11 @@ export class CosmewIpcHost {
           this.send(connection, {
             type: 'startup-error',
             protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
-            error: serializeError(error instanceof CosmewError ? error : new CosmewError('INVALID_INPUT')),
+            error: serializeError(
+              error instanceof CosmewError || error instanceof IpcFrameTooLargeError
+                ? error
+                : new CosmewError('INVALID_INPUT'),
+            ),
           });
         }
         return;
@@ -769,7 +844,7 @@ export class CosmewIpcHost {
     const {args} = this.decodeArgs(connection, message.id, message.args);
     try {
       const result = await (fn as (...callArgs: unknown[]) => unknown).apply(this.client, args);
-      if (entry.mutatesState || this.snapshotDirty) this.pushSnapshotNow();
+      if (entry.mutatesState || this.snapshotDirty) this.pushSnapshotNow(entry.mutatesState);
       this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(result)});
     } catch (error) {
       if (this.snapshotDirty) this.pushSnapshotNow();
@@ -856,7 +931,7 @@ export class CosmewIpcHost {
     let seq = 0;
     const session = this.options.detachOnDisconnect ? this.client.activeSession() : null;
     const active: ActiveStream = {
-      history: session,
+      history: this.runtime ? transcriptView(session) : session,
       controller,
       cancelled: false,
       prompt: this.options.detachOnDisconnect
@@ -864,7 +939,11 @@ export class CosmewIpcHost {
         : null,
       replay: new Map(),
       replayBytes: 0,
-      ...batchStreamDeltas(value => {
+      ...batchStreamDeltas(event => {
+        const value =
+          this.runtime && event.type === 'toolResult' && event.result.attachments?.length
+            ? {...event, result: {...event.result, attachments: attachmentLabels(event.result.attachments)}}
+            : event;
         const item: StreamItem = {
           type: 'stream-item',
           id,
@@ -921,7 +1000,7 @@ export class CosmewIpcHost {
     stream.flush();
     this.activeStreams.delete(id);
     if (!this.activeStreams.size) this.streamPhase = undefined;
-    this.pushSnapshotNow();
+    this.pushSnapshotNow(true);
     this.sendStream(message);
   }
 

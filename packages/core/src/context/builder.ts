@@ -2,9 +2,14 @@ import {createHash} from 'node:crypto';
 import {
   FILE_CHANGE_TOOLS,
   FutrynError,
+  estimateAssistantInput,
+  estimateMediaTokens,
+  estimateTextTokens,
+  estimateUtf8Tokens,
   isFileChangeTool,
   parseSyntheticSystemNotification,
   type Message,
+  type PromptReplayProfile,
 } from '@cosmew/contracts';
 export const contextHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -22,10 +27,12 @@ export function snapshotSourceHash(messages: readonly Message[]): string {
  * their base64 size: an image is about 1 600 tokens (Anthropic's documented cap for a resized
  * image); a PDF about one token per 30 bytes, at least 1 600.
  */
-export function contextSize(value: unknown): {bytes: number; media: number} {
+export function contextSize(value: unknown, replay?: PromptReplayProfile): {bytes: number; media: number} {
   let media = 0;
+  let opaqueBytes = 0;
   const text = JSON.stringify(value, function (this: unknown, key, item: unknown) {
     if (
+      !replay &&
       (key === 'providerReplay' || key === 'reasoning') &&
       this &&
       typeof this === 'object' &&
@@ -34,19 +41,22 @@ export function contextSize(value: unknown): {bytes: number; media: number} {
     ) {
       return undefined;
     }
+    if (replay && item && typeof item === 'object' && 'role' in item && item.role === 'assistant')
+      return estimateAssistantInput(item as Message, replay, bytes => {
+        opaqueBytes += bytes;
+      });
     if (item && typeof item === 'object' && 'mime' in item && 'data' in item && typeof item.data === 'string') {
-      const bytes = Math.floor((item.data.length * 3) / 4);
-      media += item.mime === 'application/pdf' ? Math.max(1600, Math.ceil(bytes / 30)) : 1600;
+      media += estimateMediaTokens(String(item.mime), item.data);
       return {mime: item.mime};
     }
     return item;
   });
-  return {bytes: Buffer.byteLength(text ?? ''), media};
+  return {bytes: Buffer.byteLength(text ?? '') + opaqueBytes, media};
 }
 
-export const estimateContextTokens = (value: unknown) => {
-  const {bytes, media} = contextSize(value);
-  return Math.ceil(bytes / 3) + media;
+export const estimateContextTokens = (value: unknown, replay?: PromptReplayProfile) => {
+  const {bytes, media} = contextSize(value, replay);
+  return estimateUtf8Tokens(bytes) + media;
 };
 
 /** Repair only the protocol envelope, never execution. Missing results explicitly mean unknown. */
@@ -118,6 +128,7 @@ const PROTECTED_PRUNE_TOOLS: ReadonlySet<string> = new Set([
   ...FILE_CHANGE_TOOLS,
   'restore_checkpoint',
 ]);
+export const canPruneToolOutput = (name: string): boolean => !PROTECTED_PRUNE_TOOLS.has(name);
 const PRUNED_TOOL_OUTPUT_PREFIX = '[pruned earlier ';
 const TOOL_TRUNCATION_MARKER = '\n[Cosmew context truncation: sha256 ';
 
@@ -130,6 +141,9 @@ export interface PruneToolOutputsOptions {
   minMessageChars?: number;
   /** Tool names that must never be pruned (defaults to stateful/guidance tools). */
   protectedTools?: ReadonlySet<string>;
+  /** Adaptive pruning requires a session-bound, host-issued archive ID for this exact result. */
+  archiveId?: (message: Message) => string | undefined;
+  isPinned?: (message: Message) => boolean;
 }
 
 export interface PruneToolOutputsResult {
@@ -147,6 +161,8 @@ export function pruneOldToolOutputs(
     minimumSavingsTokens = PRUNE_MINIMUM_SAVINGS_TOKENS,
     minMessageChars = PRUNE_MIN_MESSAGE_CHARS,
     protectedTools = PROTECTED_PRUNE_TOOLS,
+    archiveId,
+    isPinned,
   }: PruneToolOutputsOptions = {},
 ): PruneToolOutputsResult {
   const latestUser = messages.findLastIndex(message => message.role === 'user');
@@ -164,12 +180,11 @@ export function pruneOldToolOutputs(
   const pruned = new Map<number, string>();
   let protectedTokens = 0;
   let savedTokens = 0;
-  const outputTokens = (content: string) => Math.ceil(Buffer.byteLength(content, 'utf8') / 3);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (message.role !== 'tool') continue;
     if (protectedTokens < protectTokens) {
-      protectedTokens += outputTokens(message.content);
+      protectedTokens += estimateTextTokens(message.content);
       continue;
     }
     if (
@@ -177,18 +192,23 @@ export function pruneOldToolOutputs(
       message.content.length < minMessageChars ||
       message.attachments?.length ||
       protectedTools.has(message.toolName ?? '') ||
+      isPinned?.(message) ||
       message.content.startsWith(PRUNED_TOOL_OUTPUT_PREFIX) ||
       message.content.includes(TOOL_TRUNCATION_MARKER)
     )
       continue;
 
-    const tokens = outputTokens(message.content);
+    const archive = archiveId?.(message);
+    if (archiveId && !archive) continue;
+    const tokens = estimateTextTokens(message.content);
     const [reference, id] = [...message.content.matchAll(TOOL_OUTPUT_REFERENCE_RE)].at(-1) ?? [];
     const header = `${PRUNED_TOOL_OUTPUT_PREFIX}${message.toolName ?? 'tool'} output (~${tokens} tokens); `;
-    const replacement = reference
-      ? `${header}full output archived under ref ${id} — call tool_output to retrieve if needed]\n${reference}`
-      : `${header}re-read or re-run if still needed]`;
-    const savings = tokens - outputTokens(replacement);
+    const replacement = archive
+      ? `${header}call tool_output with {"output_id":"${archive}","offset":0}; follow next_offset for more evidence]\n${reference}`
+      : reference
+        ? `${header}full output archived under ref ${id} — call tool_output to retrieve if needed]\n${reference}`
+        : `${header}re-read or re-run if still needed]`;
+    const savings = tokens - estimateTextTokens(replacement);
     if (savings <= 0) continue;
     pruned.set(index, replacement);
     savedTokens += savings;
@@ -465,13 +485,18 @@ export function compactModelVisibleHistory(messages: readonly Message[]): Messag
 }
 
 /** Shrink only model-visible read output. Durable receipts and the original transcript stay intact. */
-export function truncateToolResults(messages: readonly Message[], maxBytes: number): Message[] {
+export function truncateToolResults(
+  messages: readonly Message[],
+  maxBytes: number,
+  canTruncate?: (message: Message) => boolean,
+): Message[] {
   const limit = Math.max(256, maxBytes);
   return messages.map(message => {
     if (
       message.role !== 'tool' ||
       isFileChangeTool(message.toolName ?? '') ||
-      Buffer.byteLength(message.content) <= limit
+      Buffer.byteLength(message.content) <= limit ||
+      (canTruncate !== undefined && !canTruncate(message))
     )
       return {...message};
     const content = message.content;

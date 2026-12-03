@@ -1,4 +1,4 @@
-import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
+import {FutrynError, readOptimizationFlags, type ServiceProcess} from '@cosmew/contracts';
 
 /**
  * JSON-RPC 2.0 over LSP base-protocol framing (`Content-Length` headers), ADR 0043. Bounded: a
@@ -12,7 +12,11 @@ export const LSP_REQUEST_TIMEOUT_MS = 10_000;
 type Pending = {resolve(value: unknown): void; reject(error: unknown): void; timer: ReturnType<typeof setTimeout>};
 
 export class JsonRpcConnection {
+  private readonly runtime = readOptimizationFlags().runtime;
   private buffer = Buffer.alloc(0);
+  private offset = 0;
+  private end = 0;
+  private frame?: {bodyStart: number; bodyEnd: number};
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly notificationHandlers = new Map<string, (params: unknown) => void>();
@@ -84,6 +88,11 @@ export class JsonRpcConnection {
   close(reason: string): void {
     if (this.closedReason) return;
     this.closedReason = reason;
+    if (this.runtime) {
+      this.buffer = Buffer.alloc(0);
+      this.frame = undefined;
+      this.offset = this.end = 0;
+    }
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(new FutrynError('RUNTIME_UNAVAILABLE'));
@@ -97,25 +106,64 @@ export class JsonRpcConnection {
     this.process.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii'), body]));
   }
 
+  private append(chunk: Uint8Array): void {
+    if (!this.runtime) {
+      this.buffer = Buffer.concat([this.buffer, Buffer.from(chunk)]);
+      this.end = this.buffer.length;
+      return;
+    }
+    if (this.end + chunk.length > this.buffer.length) {
+      const remaining = this.end - this.offset;
+      const required = remaining + chunk.length;
+      if (required > this.buffer.length) {
+        const grown = Buffer.allocUnsafe(
+          Math.max(required, 4096, Math.min(MAX_HEADER_BYTES + 4 + MAX_BODY_BYTES, this.buffer.length * 2)),
+        );
+        this.buffer.copy(grown, 0, this.offset, this.end);
+        this.buffer = grown;
+      } else this.buffer.copyWithin(0, this.offset, this.end);
+      this.offset = 0;
+      this.end = remaining;
+    }
+    this.buffer.set(chunk, this.end);
+    this.end += chunk.length;
+  }
+
   private receive(chunk: Uint8Array): void {
     if (this.closedReason) return;
-    this.buffer = Buffer.concat([this.buffer, Buffer.from(chunk)]);
-    for (;;) {
-      const end = this.buffer.indexOf('\r\n\r\n');
-      if (end < 0) {
-        if (this.buffer.length > MAX_HEADER_BYTES) this.fail('oversized header');
-        return;
+    this.append(chunk);
+    while (!this.closedReason) {
+      const bytes = this.buffer.subarray(this.offset, this.end);
+      let frame = this.frame;
+      if (!frame) {
+        const end = bytes.indexOf('\r\n\r\n');
+        if (end < 0) {
+          if (bytes.length > MAX_HEADER_BYTES) this.fail('oversized header');
+          return;
+        }
+        if (end > MAX_HEADER_BYTES) return this.fail('oversized header');
+        const header = bytes.subarray(0, end).toString('ascii');
+        const lengths = header.split('\r\n').filter(line => /^content-length:/i.test(line));
+        const match = lengths.length === 1 ? /^content-length: *([0-9]+) *$/i.exec(lengths[0]!) : null;
+        if (!match) return this.fail('missing content length');
+        const length = Number(match[1]);
+        if (!Number.isSafeInteger(length) || length > MAX_BODY_BYTES) return this.fail('oversized body');
+        frame = {bodyStart: end + 4, bodyEnd: end + 4 + length};
+        if (this.runtime) this.frame = frame;
       }
-      if (end > MAX_HEADER_BYTES) return this.fail('oversized header');
-      const header = this.buffer.subarray(0, end).toString('ascii');
-      const lengths = header.split('\r\n').filter(line => /^content-length:/i.test(line));
-      const match = lengths.length === 1 ? /^content-length: *([0-9]+) *$/i.exec(lengths[0]!) : null;
-      if (!match) return this.fail('missing content length');
-      const length = Number(match[1]);
-      if (!Number.isSafeInteger(length) || length > MAX_BODY_BYTES) return this.fail('oversized body');
-      if (this.buffer.length < end + 4 + length) return;
-      const body = this.buffer.subarray(end + 4, end + 4 + length).toString('utf8');
-      this.buffer = this.buffer.subarray(end + 4 + length);
+      if (bytes.length < frame.bodyEnd) return;
+      const body = bytes.toString('utf8', frame.bodyStart, frame.bodyEnd);
+      if (this.runtime) {
+        this.frame = undefined;
+        this.offset += frame.bodyEnd;
+        if (this.offset === this.end) {
+          this.offset = this.end = 0;
+          if (this.buffer.length > 65_536) this.buffer = Buffer.alloc(0);
+        }
+      } else {
+        this.buffer = bytes.subarray(frame.bodyEnd);
+        this.end = this.buffer.length;
+      }
       let message: {id?: number | string; method?: string; params?: unknown; result?: unknown; error?: unknown};
       try {
         message = JSON.parse(body);

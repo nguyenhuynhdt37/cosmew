@@ -26,6 +26,7 @@ import {basename, dirname, join, resolve} from 'node:path';
 import {
   FutrynError,
   GOAL_LIMITS,
+  readOptimizationFlags,
   attributeUsage,
   browserProbeTool,
   normalizeVerificationQaPath,
@@ -299,6 +300,7 @@ export function startup(
   } = {},
 ) {
   const commandRuntimes = new CommandRuntimes();
+  const backgroundTaskRegistries = new Set<BackgroundTasks>();
   process.umask(0o077);
   const db = openPrivateDatabase(directory);
   const settings = new SqliteSettings(db);
@@ -1343,6 +1345,7 @@ export function startup(
         return 'queued';
       },
     });
+    backgroundTaskRegistries.add(backgroundTasks);
     const commands = () => {
       if (commandRuntimes.closed) throw new FutrynError('CANCELLED');
       if (!commandRuntime) {
@@ -3139,14 +3142,16 @@ export function startup(
 
       // Sessions
       listSessions: () =>
-        conversations.list(canonicalWorkspace).map(summary => {
-          try {
-            const verification = sessionVerification(conversations.recover(summary.id));
-            return verification ? {...summary, verification} : summary;
-          } catch {
-            return summary;
-          }
-        }),
+        readOptimizationFlags().runtime
+          ? conversations.listWithVerification(canonicalWorkspace)
+          : conversations.list(canonicalWorkspace).map(summary => {
+              try {
+                const verification = sessionVerification(conversations.recover(summary.id));
+                return verification ? {...summary, verification} : summary;
+              } catch {
+                return summary;
+              }
+            }),
       checkVerificationFreshness: verificationSession.checkFreshness,
       recheckVerification: (input, signal) =>
         withSession(input.sessionId, async () => {
@@ -3553,7 +3558,12 @@ export function startup(
       await mcpHub.close();
       await Promise.allSettled([...sandboxProxies].map(proxy => proxy.stop()));
       sandboxProxies.clear();
-      await commandRuntimes.shutdown();
+      try {
+        await commandRuntimes.shutdown();
+      } finally {
+        for (const tasks of backgroundTaskRegistries) tasks.flushUpdates();
+        backgroundTaskRegistries.clear();
+      }
     },
   };
 }

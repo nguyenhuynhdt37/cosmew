@@ -1,3 +1,4 @@
+import {readOptimizationFlags} from '@cosmew/contracts';
 import type {
   CheckpointFile,
   CommandOutputChunk,
@@ -25,6 +26,7 @@ import {ToolOrchestrator} from './orchestrator';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
 import {verificationLiveServerUrls} from './exec/verification-browser';
+import {OutputPresentation} from './output-archive';
 export {
   commandGrantTarget,
   type ApprovalDecision,
@@ -41,10 +43,22 @@ export class ToolDispatcher implements ToolPort {
   private readonly orchestrator: ToolOrchestrator;
   private readonly instructions: InstructionReader;
   private readonly probes: Map<string, ToolHandler>;
+  private readonly outputPresentation?: OutputPresentation;
   constructor(private readonly options: ToolDispatcherOptions) {
+    if (readOptimizationFlags().outputFolding && options.outputArchive) {
+      this.outputPresentation = new OutputPresentation(options.redact);
+      options = {
+        ...options,
+        outputArchive: {
+          ...options.outputArchive,
+          store: this.outputPresentation.wrapStore(options.outputArchive.store),
+        },
+      };
+    }
     const filesystem = new FileSystemRuntime(options);
     this.mcpTools = new McpToolSource(options);
-    for (const handler of createHandlers(options, filesystem)) this.registry.register(handler);
+    for (const handler of createHandlers(options, filesystem))
+      this.registry.register(this.outputPresentation?.wrapHandler(handler) ?? handler);
     this.registry.register(toolSearchHandler(options, this.mcpTools));
     this.registry.register(mcpResourceHandler(options));
     this.probes = new Map(
@@ -172,7 +186,10 @@ export class ToolDispatcher implements ToolPort {
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
     verification?: VerificationDispatch,
   ) {
-    return this.orchestrator.invoke(call, signal, onOutput, onEvent, false, undefined, verification);
+    const invoke = () => this.orchestrator.invoke(call, signal, onOutput, onEvent, false, undefined, verification);
+    if (this.outputPresentation && ['read', 'exec_command', 'write_stdin'].includes(call.name))
+      return this.outputPresentation.invoke(call, invoke);
+    return invoke();
   }
   previewCheckpointRestore(
     changes: CheckpointFile[],

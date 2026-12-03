@@ -3,6 +3,8 @@ import {
   browserProbeTool,
   FutrynError,
   normalizeVerificationQaPath,
+  readOptimizationFlags,
+  readVisibilityFor,
   toolResultSchema,
   uiProbeTool,
   verificationProbeSchema,
@@ -86,6 +88,7 @@ type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
 
 /** Shared invocation lifecycle. Discovery never replaces policy, approval or launch-time checks. */
 export class ToolOrchestrator {
+  private readonly outputFolding = readOptimizationFlags().outputFolding;
   // Only in-flight duplicates are fenced. Completed calls are not cached/replayed across grants.
   private readonly active = new Set<string>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
@@ -158,6 +161,7 @@ export class ToolOrchestrator {
     let shellWorkspace: VerificationWorkspaceObservation | undefined;
     const learn = this.options.lessonsEnabled?.() === true;
     const finish = ({
+      archiveReadProjection,
       commandCapture,
       commandObservation: _commandObservation,
       mcpReport: _mcpReport,
@@ -193,7 +197,15 @@ export class ToolOrchestrator {
         )
         .digest('hex');
       // Best-effort evidence persistence must never turn a completed side effect into a retryable failure.
-      const publishArchivePointer = commandCapture || Buffer.byteLength(content) > 24000 || result.truncated;
+      const budget = call.name === 'skill' ? 65536 : 60000;
+      const contentBytes = Buffer.byteLength(content);
+      const skipCompleteReadArchive = this.outputFolding && archiveSource?.tool === 'read';
+      const publishArchivePointer =
+        commandCapture ||
+        result.truncated ||
+        contentBytes > budget ||
+        (!skipCompleteReadArchive && contentBytes > 24000);
+      const archiveProjection = archiveReadProjection && result.status === 'ok';
       const checkResult =
         (call.name === 'exec_command' || call.name === 'write_stdin') && result.exitCode !== undefined;
       if (
@@ -201,7 +213,7 @@ export class ToolOrchestrator {
         archiveScope?.session &&
         archiveContext &&
         result.status !== 'denied' &&
-        (publishArchivePointer || checkResult)
+        (publishArchivePointer || archiveProjection || checkResult)
       ) {
         try {
           const outputId = this.options.outputArchive!.store.put(archiveScope, {
@@ -211,14 +223,13 @@ export class ToolOrchestrator {
             sourceTruncated,
           });
           evidenceOutputId = outputId;
-          if (publishArchivePointer)
+          if (publishArchivePointer || archiveProjection)
             pointer = `\n\n[tool_output output_id=${outputId}; use tool_output to retrieve archived evidence]`;
         } catch {
           if (publishArchivePointer)
             pointer = '\n\n[tool_output unavailable: archive storage failed; captured evidence cannot be retrieved.]';
         }
       }
-      const budget = call.name === 'skill' ? 65536 : 60000;
       const clipped = clipBytes(content, budget - Buffer.byteLength(pointer));
       content = clipped.text + pointer;
       const final = toolResultSchema.parse({
@@ -871,6 +882,7 @@ export class ToolOrchestrator {
                   : {}),
               }
             : undefined,
+          call.name === 'read' && prepared.kind === 'read' ? readVisibilityFor(call) : undefined,
         );
       } finally {
         if (verification && shell) {

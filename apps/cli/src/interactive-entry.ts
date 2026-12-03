@@ -1,5 +1,5 @@
 import {resolve} from 'node:path';
-import {CosmewError, type VerificationMode} from '@cosmew/contracts';
+import {CosmewError, readOptimizationFlags, type VerificationMode} from '@cosmew/contracts';
 import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
@@ -50,7 +50,7 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
   process.on('SIGHUP', onHangup);
-  try {
+  const prepare = async () => {
     connected = await connect({
       workspace: resolve('.'),
       permissionArgs: options.permissionArgs,
@@ -68,15 +68,21 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
     if (options.verify !== undefined)
       initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
+    return {
+      client,
+      initialCommand,
+      signal: controller.signal,
+      detachOnExit: 'detached' in connected && connected.detached,
+    };
+  };
+  const runtime = readOptimizationFlags().runtime;
+  const ready = prepare();
+  // Import failures and connection failures are both observed. The acquired handle is closed below.
+  void ready.catch(() => {});
+  try {
+    if (!runtime) await ready;
     const {runPendingSolidTui} = await import('@cosmew/tui');
-    await runPendingSolidTui(
-      Promise.resolve({
-        client,
-        initialCommand,
-        signal: controller.signal,
-        detachOnExit: 'detached' in connected && connected.detached,
-      }),
-    );
+    await runPendingSolidTui(ready);
   } catch (error) {
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     if (
@@ -89,6 +95,7 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
     throw error;
   } finally {
     try {
+      await ready.catch(() => {});
       if (connected && 'detached' in connected && (hangup || controller.signal.aborted)) connected.detach();
       else await connected?.close(BACKEND_SHUTDOWN_MS);
     } finally {

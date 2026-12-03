@@ -5,7 +5,9 @@ import {
   type ContextSnapshot,
   type Message,
   type ModelPort,
+  type ModelRequest,
   type PlanState,
+  type PromptReplayProfile,
   type Selection,
   type Usage,
 } from '@cosmew/contracts';
@@ -83,6 +85,10 @@ export async function summarizeWithModel(input: {
   visible: readonly Message[];
   instructions?: string;
   additionalInstructions?: () => string | undefined;
+  /** The current main request projection, which can take an appended summary prompt when it fits. */
+  cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>;
+  onCachePrefix?: () => void;
+  replay?: PromptReplayProfile;
   /** Model context window, including the summarizer's own output reservation. */
   window: number;
   outputLimit?: number;
@@ -103,7 +109,8 @@ export async function summarizeWithModel(input: {
   ]
     .filter(Boolean)
     .join('\n');
-  const fits = (candidate: Message[]) => estimateContextTokens(candidate) + maxOutputTokens <= window * 0.95;
+  const fits = (candidate: Message[], headerTokens = 0) =>
+    estimateContextTokens(candidate, input.replay) + headerTokens + maxOutputTokens <= window * 0.95;
   const selectFitting = (source: readonly Message[]): Message[] | undefined => {
     const full: Message[] = [...source, {role: 'user', content: prompt}];
     if (fits(full)) return full;
@@ -113,7 +120,13 @@ export async function summarizeWithModel(input: {
     }
     return undefined;
   };
-  let messages = selectFitting(visible);
+  const prefix = input.cachePrefix;
+  const cachedMessages = prefix && [...prefix.messages, {role: 'user' as const, content: prompt}];
+  const useCachedPrefix = !!(
+    cachedMessages &&
+    fits(cachedMessages, estimateContextTokens(prefix.tools) + estimateContextTokens(prefix.instructions))
+  );
+  let messages = useCachedPrefix ? cachedMessages : selectFitting(visible);
   if (!messages) {
     // Media tokens can dominate history even after text truncation.
     const withoutMedia = stripAttachmentsForCompaction(visible);
@@ -145,13 +158,15 @@ export async function summarizeWithModel(input: {
   let usage: Usage | null = null;
   let finish: string | undefined;
   try {
-    const instructions = input.additionalInstructions?.();
+    const instructions = useCachedPrefix ? prefix?.instructions : input.additionalInstructions?.();
+    if (useCachedPrefix) input.onCachePrefix?.();
     for await (const event of model.stream(
       {
         requestId: crypto.randomUUID(),
         modelId: selection.modelId,
         messages,
-        tools: [],
+        tools: useCachedPrefix ? prefix!.tools : [],
+        ...(useCachedPrefix ? {cacheKey: prefix!.cacheKey, toolChoice: 'none' as const} : {}),
         ...(instructions ? {instructions} : {}),
         maxOutputTokens,
         ...(input.maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD: input.maxEstimatedCostUSD} : {}),

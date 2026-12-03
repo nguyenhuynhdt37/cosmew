@@ -22,6 +22,11 @@ import {enableChatDeltaValidation} from './chat-delta';
 import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
 import {
   FutrynError,
+  SAMPLED_PROMPT,
+  estimateAssistantInput,
+  estimateMediaTokens,
+  estimateUtf8Tokens,
+  readOptimizationFlags,
   requestSchema,
   supportsFastMode,
   type ForkedPromptPrefix,
@@ -33,6 +38,8 @@ import {
   type ModelInfo,
   type ModelPort,
   type ModelRequest,
+  type PromptReplayProfile,
+  type SampledPromptEvent,
   type ToolCall,
   toolCallSchema,
   type Usage,
@@ -208,16 +215,26 @@ import {isCacheControlRejectionError, isEncryptedHistoryError, normalizeError, P
 
 const ANTHROPIC_MAX_CACHE_BREAKPOINTS = 4;
 const ANTHROPIC_EPHEMERAL_CACHE = {type: 'ephemeral' as const};
+const ANTHROPIC_READ_RATE = 0.1;
+const ANTHROPIC_WRITE_RATE = {'5m': 1.25, '1h': 2};
+const ANTHROPIC_TTL_MS = {'5m': 300_000, '1h': 3_600_000};
+const OPENAI_WRITE_RATE = 1;
+// A conservative rate for GPT families without model-specific cached-input pricing.
+const OPENAI_READ_RATE = 0.1;
+type AnthropicCacheTtl = keyof typeof ANTHROPIC_TTL_MS;
 
 type MessageProviderOptions = ModelMessage['providerOptions'];
 
-function mergeAnthropicCacheControl(existing: MessageProviderOptions): NonNullable<MessageProviderOptions> {
+function mergeAnthropicCacheControl(
+  existing: MessageProviderOptions,
+  cacheControl: typeof ANTHROPIC_EPHEMERAL_CACHE & {ttl?: AnthropicCacheTtl},
+): NonNullable<MessageProviderOptions> {
   const anthropic = existing?.anthropic;
   return {
     ...existing,
     anthropic: {
       ...(anthropic && typeof anthropic === 'object' ? anthropic : {}),
-      cacheControl: ANTHROPIC_EPHEMERAL_CACHE,
+      cacheControl,
     },
   };
 }
@@ -254,7 +271,10 @@ export function applyAnthropicCacheControl(
   messages: ModelMessage[],
   tools: ToolSet,
   toolNames: readonly string[],
+  policy?: {ttl: AnthropicCacheTtl},
 ): {messages: ModelMessage[]; tools: ToolSet; system?: SystemModelMessage} {
+  const cacheControl =
+    policy?.ttl === '1h' ? {...ANTHROPIC_EPHEMERAL_CACHE, ttl: policy.ttl} : ANTHROPIC_EPHEMERAL_CACHE;
   let used = 0;
   const nextTools: ToolSet = {...tools};
   const lastToolName = toolNames[toolNames.length - 1];
@@ -262,7 +282,7 @@ export function applyAnthropicCacheControl(
     const lastTool = nextTools[lastToolName]!;
     nextTools[lastToolName] = {
       ...lastTool,
-      providerOptions: mergeAnthropicCacheControl(lastTool.providerOptions),
+      providerOptions: mergeAnthropicCacheControl(lastTool.providerOptions, cacheControl),
     };
     used++;
   }
@@ -272,27 +292,64 @@ export function applyAnthropicCacheControl(
     system = {
       role: 'system',
       content: instructions,
-      providerOptions: {anthropic: {cacheControl: ANTHROPIC_EPHEMERAL_CACHE}},
+      providerOptions: {anthropic: {cacheControl}},
     };
     used++;
   }
   const nextMessages: ModelMessage[] = [...messages];
   const remaining = Math.min(2, ANTHROPIC_MAX_CACHE_BREAKPOINTS - used);
-  let taggedMessages = 0;
-  for (let index = nextMessages.length - 1; index >= 0 && taggedMessages < remaining; index--) {
+  const anchor = policy ? anthropicToolRoundAnchor(messages) : -1;
+  const candidates: number[] = [];
+  for (let index = messages.length - 1; index >= 0 && candidates.length < remaining; index--) {
+    const candidate = messages[index]!;
+    if (candidate.role !== 'system' && isCacheableAnthropicMessage(candidate)) candidates.push(index);
+  }
+  // A large tool batch can exceed Anthropic's lookback. Keep one explicit checkpoint before it,
+  // at the previous request's tail, in addition to caching the current tail.
+  if (anchor >= 0 && candidates.length === 2 && anchor < candidates[0]!) candidates[1] = anchor;
+  for (const index of candidates) {
     const candidate = nextMessages[index]!;
-    if (candidate.role === 'system' || !isCacheableAnthropicMessage(candidate)) continue;
     nextMessages[index] = {
       ...candidate,
-      providerOptions: mergeAnthropicCacheControl(candidate.providerOptions),
+      providerOptions: mergeAnthropicCacheControl(candidate.providerOptions, cacheControl),
     };
-    taggedMessages++;
   }
   return {
     messages: nextMessages,
     tools: nextTools,
     ...(system ? {system} : {}),
   };
+}
+
+function anthropicToolRoundAnchor(messages: readonly ModelMessage[]): number {
+  const round = messages.findLastIndex(
+    message =>
+      message.role === 'assistant' &&
+      Array.isArray(message.content) &&
+      message.content.some(part => part.type === 'tool-call'),
+  );
+  if (round <= 0) return -1;
+  let blocks = 0;
+  let toolRun: 'tool-call' | 'tool-result' | undefined;
+  for (let index = round; index < messages.length; index++) {
+    const content = messages[index]!.content;
+    if (typeof content === 'string') {
+      blocks++;
+      toolRun = undefined;
+      continue;
+    }
+    for (const part of content) {
+      const type = part.type === 'tool-call' || part.type === 'tool-result' ? part.type : undefined;
+      if (!type || type !== toolRun) blocks++;
+      toolRun = type;
+    }
+  }
+  if (blocks < 20) return -1;
+  for (let index = round - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.role !== 'system' && isCacheableAnthropicMessage(message)) return index;
+  }
+  return -1;
 }
 
 const BEDROCK_DEFAULT_CACHE_POINT = {type: 'default' as const};
@@ -369,23 +426,23 @@ export function stripProviderReplay(request: ModelRequest): ModelRequest {
   };
 }
 
-const estimateAttachmentTokens = (attachment: {mime: string; data: unknown}): number => {
-  if (typeof attachment.data !== 'string') return 0;
-  const decodedBytes = Math.floor((attachment.data.length * 3) / 4);
-  return attachment.mime === 'application/pdf' ? Math.max(1600, Math.ceil(decodedBytes / 30)) : 1600;
-};
-
 /**
  * Conservative request input token estimate (~3 UTF-8 bytes per token). Media attachments are
  * priced per media budget rather than base64 length so large images/PDFs do not trip cost caps.
  */
-export function estimateRequestInputTokens(request: ModelRequest): number {
+export function estimateRequestInputTokens(request: ModelRequest, replay?: PromptReplayProfile): number {
   let mediaTokens = 0;
+  let opaqueBytes = 0;
   const sanitizedMessages = request.messages.map(message => {
     const {providerReplay: _pr, reasoning: _r, ...rest} = message;
-    if (!message.attachments?.length) return rest;
+    if (!message.attachments?.length)
+      return replay
+        ? estimateAssistantInput(message, replay, bytes => {
+            opaqueBytes += bytes;
+          })
+        : rest;
     for (const attachment of message.attachments) {
-      mediaTokens += estimateAttachmentTokens(attachment);
+      mediaTokens += estimateMediaTokens(attachment.mime, attachment.data);
     }
     return {
       ...rest,
@@ -395,8 +452,9 @@ export function estimateRequestInputTokens(request: ModelRequest): number {
   const utf8Bytes =
     Buffer.byteLength(JSON.stringify(sanitizedMessages) ?? '') +
     Buffer.byteLength(JSON.stringify(request.tools ?? []) ?? '') +
-    Buffer.byteLength(request.instructions ?? '');
-  return Math.ceil(utf8Bytes / 3) + mediaTokens + request.messages.length * 4 + 256;
+    Buffer.byteLength(request.instructions ?? '') +
+    opaqueBytes;
+  return estimateUtf8Tokens(utf8Bytes) + mediaTokens + request.messages.length * 4 + 256;
 }
 
 type ChatUsageConverter = NonNullable<Parameters<typeof createOpenAICompatible>[0]['convertUsage']>;
@@ -523,6 +581,7 @@ const usage = (
     raw?: unknown;
   },
   info?: ModelInfo,
+  extendedAnthropicCache = false,
 ): Usage => {
   const inputTokens = tokenCount(u.inputTokens);
   const outputTokens = tokenCount(u.outputTokens);
@@ -532,9 +591,15 @@ const usage = (
   const raw = u.raw && typeof u.raw === 'object' ? (u.raw as Record<string, unknown>) : undefined;
   // Some gateways return an exact USD amount. Trust it only when the field is explicitly named in USD.
   const reportedCost = firstMoneyAmount(raw?.costUSD, raw?.cost_usd);
+  const pricing = info?.pricing;
   const estimatedCost =
     reportedCost === undefined
-      ? estimateUsageCost({inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}, info?.pricing ?? null)
+      ? estimateUsageCost(
+          {inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens},
+          pricing && extendedAnthropicCache
+            ? {...pricing, cacheWritePerMillion: pricing.inputPerMillion * ANTHROPIC_WRITE_RATE['1h']}
+            : (pricing ?? null),
+        )
       : null;
   return {
     inputTokens: inputTokens ?? null,
@@ -616,6 +681,7 @@ function capBedrockThinking(body: RequestInit['body'], cap: number): RequestInit
 export class ProviderAdapter implements ModelPort {
   /** Set on an Anthropic/Bedrock endpoint that rejects prompt-caching markers before any output. */
   private promptCacheUnsupported = false;
+  private extendedAnthropicCacheUnsupported = false;
   /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `prompt_cache_retention` before any output. */
   private promptCacheRetentionUnsupported = false;
   constructor(
@@ -711,6 +777,17 @@ export class ProviderAdapter implements ModelPort {
     }
     if (request.modelId !== this.modelId) throw new FutrynError('INVALID_INPUT');
     const p = this.transport.provider;
+    const flags = readOptimizationFlags();
+    const useAnthropicCache = isAnthropicWire(p.protocol) && !this.promptCacheUnsupported;
+    const ttl = this.anthropicCacheTtl(flags.providerCache);
+    const extendedAnthropicCache = useAnthropicCache && ttl === '1h';
+    const replayReasoning = isChatWire(p) && p.replayReasoning === true;
+    const replay: PromptReplayProfile = {
+      accountId: this.transport.account.id,
+      modelId: this.modelId,
+      binding: this.replayBinding(),
+      replayReasoning,
+    };
     const useFastMode = request.fastMode === true && supportsFastMode(p, this.modelId);
     const useOpenAIPriority = useFastMode && (isResponsesWire(p) || isChatWire(p));
     const effort = request.reasoningEffort;
@@ -731,11 +808,13 @@ export class ProviderAdapter implements ModelPort {
       const prices = this.info?.pricing;
       if (!prices) throw new FutrynError('BUDGET');
       // Deliberately an estimate guard, not an exact tokenizer or provider billing ceiling.
-      const inputEstimate = estimateRequestInputTokens(request);
+      const inputEstimate = estimateRequestInputTokens(request, flags.cacheAwarePrune ? replay : undefined);
       const outputEstimate =
         maxOutputTokens ?? this.info?.outputLimit ?? GENERATION_LIMITS.anthropicFallbackOutputTokens;
       if (
-        (inputEstimate * prices.inputPerMillion + outputEstimate * prices.outputPerMillion) / 1000000 >
+        (inputEstimate * prices.inputPerMillion * (extendedAnthropicCache ? ANTHROPIC_WRITE_RATE['1h'] : 1) +
+          outputEstimate * prices.outputPerMillion) /
+          1000000 >
         request.maxEstimatedCostUSD
       )
         throw new FutrynError('BUDGET');
@@ -756,11 +835,19 @@ export class ProviderAdapter implements ModelPort {
     // OpenAI/ChatGPT Responses API routing requires BOTH `prompt_cache_key` in the JSON body AND
     // the `session_id` HTTP header: without `session_id`, `chatgpt-api` overwrites `prompt_cache_key`
     // with a fresh random UUID per request, collapsing KV-cache hit rate across rounds.
-    const resolvedCacheKey = isResponsesWire(p) && request.cacheKey ? promptCacheKey(request.cacheKey) : undefined;
+    const directOpenAIChat = isChatWire(p) && p.id === 'openai' && p.baseURL === 'https://api.openai.com/v1';
+    const useChatCacheKey = flags.providerCache && directOpenAIChat;
+    const resolvedCacheKey =
+      (isResponsesWire(p) || useChatCacheKey) && request.cacheKey ? promptCacheKey(request.cacheKey) : undefined;
     const responseHeaders: {value?: Headers} = {};
     const customFetch = ((url: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
-      if (resolvedCacheKey && (p.id === 'openai' || p.id === 'chatgpt-api') && !headers.has('session_id')) {
+      if (
+        resolvedCacheKey &&
+        isResponsesWire(p) &&
+        (p.id === 'openai' || p.id === 'chatgpt-api') &&
+        (flags.providerCache || !headers.has('session_id'))
+      ) {
         headers.set('session_id', resolvedCacheKey);
       }
       if (typeof init?.body === 'string' && init.body.includes('"prompt_cache_retention"')) {
@@ -774,6 +861,8 @@ export class ProviderAdapter implements ModelPort {
         headers.delete('api-key');
       }
       let body = init?.body;
+      if (useChatCacheKey && resolvedCacheKey && typeof body === 'string')
+        body = JSON.stringify({...JSON.parse(body), prompt_cache_key: resolvedCacheKey});
       if (useDefaultReasoningSummary && typeof body === 'string') {
         // The SDK drops reasoningSummary for model IDs absent from its reasoning catalog.
         // Add the requested summary at the wire boundary and retain the provider's default effort.
@@ -1064,14 +1153,19 @@ export class ProviderAdapter implements ModelPort {
     const baseMessages = toModelMessages(request.messages, {
       protocol: p.protocol,
       supportsPdf: !isChatWire(p),
-      replayBinding: this.replayBinding(),
+      replayBinding: replay.binding,
       vision: this.info?.capabilities.vision,
-      replayReasoning: isChatWire(p) && p.replayReasoning === true,
+      replayReasoning,
     });
-    const useAnthropicCache = isAnthropicWire(p.protocol) && !this.promptCacheUnsupported;
     const useBedrockCache = p.protocol === 'bedrock' && !this.promptCacheUnsupported;
     const cached = useAnthropicCache
-      ? applyAnthropicCacheControl(request.instructions, baseMessages, tools, toolNames)
+      ? applyAnthropicCacheControl(
+          request.instructions,
+          baseMessages,
+          tools,
+          toolNames,
+          flags.providerCache ? {ttl} : undefined,
+        )
       : useBedrockCache
         ? applyBedrockCachePoints(request.instructions, baseMessages, tools, toolNames)
         : null;
@@ -1092,7 +1186,50 @@ export class ProviderAdapter implements ModelPort {
       experimental_telemetry: {isEnabled: false, recordInputs: false, recordOutputs: false},
       controller,
       responseHeaders,
+      extendedAnthropicCache,
+      promptSample:
+        flags.cacheAwarePrune || flags.providerCache
+          ? {
+              replay,
+              ...(flags.providerCache && resolvedCacheKey ? {keyRouting: true as const} : {}),
+              cache: useAnthropicCache
+                ? {readRate: ANTHROPIC_READ_RATE, writeRate: ANTHROPIC_WRITE_RATE[ttl], ttlMs: ANTHROPIC_TTL_MS[ttl]}
+                : directOpenAIResponses || directOpenAIChat || p.id === 'chatgpt-api'
+                  ? this.openAICacheEconomics()
+                  : undefined,
+            }
+          : undefined,
     };
+  }
+
+  private anthropicCacheTtl(enabled = readOptimizationFlags().providerCache): AnthropicCacheTtl {
+    return enabled &&
+      this.transport.provider.protocol === 'anthropic' &&
+      !this.extendedAnthropicCacheUnsupported &&
+      process.env.COSMEW_ANTHROPIC_CACHE_TTL === '1h'
+      ? '1h'
+      : '5m';
+  }
+
+  private openAICacheEconomics() {
+    const prices = this.info?.pricing;
+    const rate =
+      prices && prices.inputPerMillion > 0 && prices.cacheReadPerMillion !== undefined
+        ? prices.cacheReadPerMillion / prices.inputPerMillion
+        : OPENAI_READ_RATE;
+    if (rate >= 0 && rate < OPENAI_WRITE_RATE) return {readRate: rate, writeRate: OPENAI_WRITE_RATE};
+  }
+
+  private reduceAnthropicCache(error: unknown): boolean {
+    if (
+      this.promptCacheUnsupported ||
+      !(isAnthropicWire(this.transport.provider.protocol) || this.transport.provider.protocol === 'bedrock') ||
+      !isCacheControlRejectionError(error)
+    )
+      return false;
+    if (this.anthropicCacheTtl() === '1h') this.extendedAnthropicCacheUnsupported = true;
+    else this.promptCacheUnsupported = true;
+    return true;
   }
   /**
    * Output cap sent to the provider. Like Codex none is sent unless the caller asked for one; the
@@ -1169,14 +1306,7 @@ export class ProviderAdapter implements ModelPort {
             current = stripProviderReplay(current);
             continue;
           }
-          if (
-            (isAnthropicWire(this.transport.provider.protocol) || this.transport.provider.protocol === 'bedrock') &&
-            !this.promptCacheUnsupported &&
-            isCacheControlRejectionError(e)
-          ) {
-            this.promptCacheUnsupported = true;
-            continue;
-          }
+          if (this.reduceAnthropicCache(e)) continue;
           const explicitRetentionRejection = isPromptCacheRetentionRejectionError(e);
           if (
             isResponsesWire(this.transport.provider) &&
@@ -1274,7 +1404,7 @@ export class ProviderAdapter implements ModelPort {
           const quota = options.responseHeaders.value ? parseRateLimitHeaders(options.responseHeaders.value) : [];
           const reported = this.attributedUsage(
             usageSchema.parse({
-              ...usage(part.totalUsage, this.info),
+              ...usage(part.totalUsage, this.info, options.extendedAnthropicCache),
               ...(quota.length ? {quota} : {}),
             }),
           );
@@ -1302,12 +1432,14 @@ export class ProviderAdapter implements ModelPort {
             length && (pending.size || held.size) ? undefined : this.captureReplay(await result.content);
           if (providerReplay) yield {type: 'providerReplay', replay: providerReplay};
           complete = true;
-          yield {
+          const sampled: SampledPromptEvent = {
             type: 'completed',
             finishReason: part.finishReason.replaceAll('-', '_'),
             usage: reported,
             ...(raw === 'pause_turn' ? {endTurn: false} : {}),
           };
+          if (options.promptSample) Object.defineProperty(sampled, SAMPLED_PROMPT, {value: options.promptSample});
+          yield sampled;
         }
       }
       if (!complete) throw new FutrynError('PROTOCOL', true);
@@ -1344,14 +1476,7 @@ export class ProviderAdapter implements ModelPort {
             current = stripProviderReplay(current);
             continue;
           }
-          if (
-            (isAnthropicWire(this.transport.provider.protocol) || this.transport.provider.protocol === 'bedrock') &&
-            !this.promptCacheUnsupported &&
-            isCacheControlRejectionError(e)
-          ) {
-            this.promptCacheUnsupported = true;
-            continue;
-          }
+          if (this.reduceAnthropicCache(e)) continue;
           const explicitRetentionRejection = isPromptCacheRetentionRejectionError(e);
           if (
             isResponsesWire(this.transport.provider) &&
@@ -1428,7 +1553,7 @@ export class ProviderAdapter implements ModelPort {
         calls: result.toolCalls.map(call => normalizeToolCall(call.toolCallId, call.toolName, call.input)),
         usage: this.attributedUsage(
           usageSchema.parse({
-            ...usage(result.totalUsage, this.info),
+            ...usage(result.totalUsage, this.info, options.extendedAnthropicCache),
             ...(quota.length ? {quota} : {}),
           }),
         ),

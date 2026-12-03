@@ -238,8 +238,10 @@ abstract class FileChangeHandler implements ToolHandler {
         runtime: this.runtime,
         execute: signal => {
           const result = this.runtime.apply(plan, signal);
-          if (result.status === 'ok') this.ledger.record(target, plan.changes[0]!.after!);
-          else this.ledger.forget(target);
+          if (result.status === 'ok') {
+            const change = plan.changes[0]!;
+            this.ledger.recordEdit(target, change.after!, change.snapshot.hash, this.options.sessionId?.());
+          } else this.ledger.forget(target);
           return result;
         },
       };

@@ -20,6 +20,7 @@ import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
 import type {SkillCatalog, WorkspaceFingerprintPort, WorkspaceRoot} from '@cosmew/workspace';
 import type {FormatterConfig} from './runtimes/formatters';
+import type {ReadVisibilityPort} from './read-visibility';
 
 /**
  * The answer to an approval prompt (ADR 0055, 0061): `session` lasts for the session; `always` is a
@@ -98,6 +99,8 @@ export interface ToolDispatcherOptions {
   settingsView?: (section: SettingsViewSection) => object;
   /** Owning conversation captured at command launch, including subagents. */
   sessionId?: () => string | undefined;
+  /** Optional host attestation for callers outside the core TurnTools invocation path. */
+  readVisibility?: ReadVisibilityPort;
   checkpoints?: {
     capture(changes: import('@cosmew/contracts').CheckpointFile[]): void;
     restore(id: string): CheckpointRestore;
@@ -293,6 +296,8 @@ export function commandGrantTarget(
 }
 
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
+  /** Core may replace the full read page with a notice if the archive write succeeds. */
+  archiveReadProjection?: true;
   readPaths?: string[];
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];

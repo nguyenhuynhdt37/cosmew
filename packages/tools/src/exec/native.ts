@@ -16,6 +16,7 @@ import {homedir, tmpdir} from 'node:os';
 import {delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32} from 'node:path';
 import {
   FutrynError,
+  readOptimizationFlags,
   type BackgroundTask,
   type BackgroundTaskEvent,
   type CommandOutcome,
@@ -1008,7 +1009,11 @@ export class NativeCommandRuntime implements CommandRuntime {
       ...(session.orphanWarning ? {orphanWarning: session.orphanWarning} : {}),
       omittedBytes,
       // Once a shell yields, even a short or empty window participates in archive redaction.
-      ...(session.capture && (omittedBytes || !session.ended || session.yielded)
+      ...(session.capture &&
+      (omittedBytes ||
+        !session.ended ||
+        session.yielded ||
+        ((kind === 'timeout' || kind === 'cancelled') && readOptimizationFlags().outputFolding))
         ? {capturedOutput: session.capture.result()}
         : {}),
       ...(session.request.verificationRunMarker || session.probe

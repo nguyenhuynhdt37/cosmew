@@ -1,10 +1,23 @@
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {resolveWorkspacePath, OUTSIDE_WORKING_DIRECTORIES_MESSAGE} from '../working-roots';
 import {WorkspaceDenied} from '@cosmew/workspace';
+import {z} from 'zod';
 import {readDescriptor, readInput, suggestReadPath} from '../builtin/read';
 import {globDescriptor, globInput, grepDescriptor, grepInput} from '../builtin/search';
 import {FileSystemRuntime} from '../runtimes/filesystem';
 import type {ToolHandler} from './types';
+const rangedReadInput = readInput.extend({force: z.boolean().optional()});
+const rangedReadDescriptor = {
+  ...readDescriptor,
+  description:
+    readDescriptor.description +
+    ' Set force:true to show the requested lines again and refresh edit freshness for editable text files.',
+  inputSchema: {
+    ...readDescriptor.inputSchema,
+    properties: {...readDescriptor.inputSchema.properties, force: {type: 'boolean'}},
+  },
+};
+
 const invalid = (name: string): ToolOutput => ({
   status: 'error',
   code: 'INVALID_INPUT',
@@ -14,10 +27,10 @@ const invalid = (name: string): ToolOutput => ({
 export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystemRuntime): ToolHandler[] {
   return [
     {
-      descriptor: readDescriptor,
+      descriptor: runtime.readElision ? rangedReadDescriptor : readDescriptor,
       available: () => true,
       prepare(args) {
-        const parsed = readInput.safeParse(args);
+        const parsed = (runtime.readElision ? rangedReadInput : readInput).safeParse(args);
         if (!parsed.success) return invalid('read');
         let file;
         try {
@@ -52,8 +65,8 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
         return {
           kind: 'read',
           file,
-          execute: () => {
-            const outcome = runtime.read(file, parsed.data);
+          execute: (signal, _output, _event, callId, verification, readVisibility) => {
+            const outcome = runtime.read(file, parsed.data, callId, signal, verification?.qaReadPaths, readVisibility);
             if (!outcome.ok)
               return {
                 status: 'error',
@@ -70,6 +83,7 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
               content: outcome.content,
               target: file.relative,
               truncated: outcome.truncated || undefined,
+              archiveReadProjection: outcome.archiveReadProjection,
               ...(outcome.attachments ? {attachments: outcome.attachments} : {}),
             };
           },

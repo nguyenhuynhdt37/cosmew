@@ -189,6 +189,40 @@ export const toolResultSchema = z.strictObject({
 });
 export type ToolResult = z.infer<typeof toolResultSchema>;
 
+/** In-memory request evidence. This never enters the model's tool arguments or the journal. */
+export interface ReadVisibilitySnapshot {
+  /** Unique to this live session and agent lineage. */
+  scope: object;
+  /** Only attest an intact producer. An optional archive ID needs a current retrieval receipt. */
+  visible(callId: string, bodyHash: string): {outputId?: string} | undefined;
+  /** Permit citing these producers only if the host can keep them with the projection. */
+  retain(callIds: readonly string[]): boolean;
+  /** Stage a model-only projection while returning the full authorized page from invoke. */
+  project?(bodyHash: string, content: string, dependencies: readonly string[]): boolean;
+}
+
+const readVisibilityByCall = new WeakMap<ToolCall, {sessionId: string; snapshot: ReadVisibilitySnapshot}>();
+
+/** Bind to the invocation object forwarded by the ToolPort, including through policy wrappers. */
+export async function withReadVisibility(
+  call: ToolCall,
+  sessionId: string,
+  snapshot: ReadVisibilitySnapshot,
+  invoke: (bound: ToolCall) => Promise<ToolResult>,
+): Promise<ToolResult> {
+  const bound = {...call};
+  readVisibilityByCall.set(bound, {sessionId, snapshot});
+  try {
+    return await invoke(bound);
+  } finally {
+    readVisibilityByCall.delete(bound);
+  }
+}
+
+export function readVisibilityFor(call: ToolCall) {
+  return readVisibilityByCall.get(call);
+}
+
 /** What `core` sees: descriptors to offer and one call to run. */
 export interface ToolPort {
   descriptors(): ToolDescriptor[];

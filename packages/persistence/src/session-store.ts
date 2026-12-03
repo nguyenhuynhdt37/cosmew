@@ -15,6 +15,8 @@ import {dirname, join} from 'node:path';
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
+  readOptimizationFlags,
+  recoveredVerification,
   attachmentSchema,
   combineUsage,
   isSyntheticSystemNotification,
@@ -45,7 +47,7 @@ import {
 } from '@cosmew/contracts';
 
 import {inheritedContinuationSchema, type InheritedContinuation} from '@cosmew/contracts';
-import {ExecutionJournal} from './event-store';
+import {ExecutionJournal, isProcessAlive} from './event-store';
 
 /** Media kept per conversation (ADR 0041); older results lose their media first. */
 export const MAX_SESSION_ATTACHMENT_BYTES = 64 * 1024 * 1024;
@@ -154,6 +156,12 @@ function toMessage(stored: StoredMessage): Message {
 
 export class SqliteConversations implements ConversationStore {
   private readonly journal: ExecutionJournal;
+  private cachedMediaSession?: string;
+  private verificationVersion?: number;
+  private readonly verificationSummaries = new Map<
+    string,
+    {revision: number; eventSeq: number; summary: SessionSummary['verification']}
+  >();
   private readonly recoverCache = new Map<
     string,
     {dbVersion: string; hasLiveForeignOwner: boolean; value: import('@cosmew/contracts').RecoveredConversation}
@@ -183,11 +191,23 @@ export class SqliteConversations implements ConversationStore {
     return `${dataVersion}:${totalChanges}`;
   }
   private invalidate(id: string): void {
+    this.verificationSummaries.delete(id);
     this.recoverCache.delete(id);
     this.sessionCache.delete(id);
     this.subagentSessionCache.delete(id);
     this.subagentListCache.delete(id);
   }
+  private retainMediaFor(id: string): void {
+    // A media-heavy conversation can use the full durable media allowance. Keep one such
+    // conversation in the read caches and let older records reload their original bytes from SQLite.
+    const previous = this.cachedMediaSession;
+    if (previous !== undefined && previous !== id) {
+      this.sessionCache.delete(previous);
+      this.recoverCache.delete(previous);
+    }
+    this.cachedMediaSession = id;
+  }
+
   private clean(value: unknown): unknown {
     if (typeof value === 'string') return this.redact(value);
     if (Array.isArray(value)) return value.map(v => this.clean(v));
@@ -359,6 +379,8 @@ export class SqliteConversations implements ConversationStore {
     const withMedia = recovered.messages
       ? {...recovered, messages: this.withAttachments(id, recovered.messages)}
       : recovered;
+    if (readOptimizationFlags().runtime && withMedia.messages.some(message => message.attachments?.length))
+      this.retainMediaFor(id);
     setBoundedCache(
       this.recoverCache,
       id,
@@ -720,13 +742,16 @@ export class SqliteConversations implements ConversationStore {
     }
   }
   /** Tool messages regain their stored media by call id; nothing else changes. */
-  private withAttachments<T extends Message>(id: string, messages: T[]): T[] {
+  private loadAttachments(id: string): Map<string, Attachment[]> {
     const rows = this.db.query('SELECT call_id, data FROM tool_attachments WHERE conversation=?').all(id) as {
       call_id: string;
       data: string;
     }[];
-    if (!rows.length) return messages;
-    const byCall = new Map(rows.map(row => [row.call_id, attachmentSchema.array().parse(JSON.parse(row.data))]));
+    return new Map(rows.map(row => [row.call_id, attachmentSchema.array().parse(JSON.parse(row.data))]));
+  }
+
+  private withAttachments<T extends Message>(id: string, messages: T[], byCall = this.loadAttachments(id)): T[] {
+    if (!byCall.size) return messages;
     return messages.map(m =>
       m.role === 'tool' && m.toolCallId && byCall.has(m.toolCallId) ? {...m, attachments: byCall.get(m.toolCallId)} : m,
     );
@@ -1085,7 +1110,114 @@ export class SqliteConversations implements ConversationStore {
       .all(...args, limit) as PromptHistoryEntry[];
     return rows.map(r => ({...r, id: `${r.sessionId}:${r.id}`, content: this.redact(r.content).slice(0, 16000)}));
   }
+  /** Project picker summaries directly from SQLite without materializing historical messages. */
+  private projectedSessions(workspace?: string, includeVerification = false): SessionSummary[] {
+    try {
+      const rows = this.db
+        .query(
+          `
+        WITH recent AS (
+          SELECT id, selection, revision, title, rowid AS sessionOrder,
+            COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.conversation=conversations.id),0) AS messageOrder
+          FROM conversations
+          WHERE id NOT IN (SELECT id FROM subagent_sessions) ${workspace === undefined ? '' : 'AND workspace=?'}
+          ORDER BY messageOrder DESC, sessionOrder DESC LIMIT 200
+        )
+        SELECT recent.*,
+          (SELECT count(*) FROM messages WHERE conversation=recent.id AND state='committed') AS messageCount,
+          (SELECT content FROM messages WHERE conversation=recent.id AND role='user' ORDER BY revision LIMIT 1) AS firstUser,
+          last.content AS lastContent, last.state AS lastState
+          ${
+            includeVerification
+              ? `, EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation=recent.id
+            AND CASE WHEN json_valid(e.data) THEN json_extract(e.data,'$.type') IN
+              ('verification.started','verification.updated','verification.completed') ELSE 0 END) AS hasVerification,
+            (SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation=recent.id) AS eventSeq,
+            (SELECT owner_pid FROM execution_turns WHERE conversation=recent.id
+              AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1) AS liveOwner`
+              : ''
+          }
+        FROM recent LEFT JOIN messages last ON last.rowid=(
+          SELECT rowid FROM messages WHERE conversation=recent.id ORDER BY revision DESC LIMIT 1
+        )
+        ORDER BY recent.messageOrder DESC, recent.sessionOrder DESC
+      `,
+        )
+        .all(...(workspace === undefined ? [] : [workspace])) as {
+        id: string;
+        selection: string;
+        revision: number;
+        title: string | null;
+        messageCount: number;
+        firstUser: string | null;
+        lastContent: string | null;
+        lastState: SessionSummary['lastState'] | null;
+        hasVerification?: number;
+        eventSeq?: number;
+        liveOwner?: number | null;
+      }[];
+      return rows.map(row => {
+        const {id, revision, messageCount} = row;
+        // Listing from the CLI also used to detect abandoned foreign turns through recover().
+        // Keep that recovery path for orphan candidates even if the session has no verification badge.
+        const orphan = row.liveOwner != null && row.liveOwner !== process.pid && !isProcessAlive(row.liveOwner);
+        const verification =
+          row.hasVerification || orphan ? this.verificationSummary(id, revision, row.eventSeq ?? 0) : undefined;
+        return {
+          id,
+          revision,
+          messageCount,
+          title:
+            row.title?.trim() || row.firstUser?.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${id.slice(0, 8)}`,
+          selection: selectionSchema.parse(JSON.parse(row.selection)),
+          lastState: row.lastState ?? 'idle',
+          preview:
+            row.lastContent === null ? 'No messages yet' : row.lastContent.replace(/\s+/g, ' ').trim().slice(0, 80),
+          ...(verification ? {verification} : {}),
+        };
+      });
+    } catch {
+      throw new FutrynError('STORAGE');
+    }
+  }
+
+  private verificationSummary(id: string, revision: number, eventSeq: number): SessionSummary['verification'] {
+    const cached = this.verificationSummaries.get(id);
+    if (cached?.revision === revision && cached.eventSeq === eventSeq) return cached.summary && {...cached.summary};
+    try {
+      const messages = this.db
+        .query('SELECT revision,role,content,state,parts FROM messages WHERE conversation=? ORDER BY revision')
+        .all(id) as StoredRow[];
+      const verdict = recoveredVerification(this.journal.recover(id, messages.map(decodeRow)));
+      const summary = verdict
+        ? {
+            mode: verdict.mode,
+            status: verdict.status,
+            passed: verdict.passed,
+            required: verdict.required,
+            stopReason: verdict.stopReason,
+          }
+        : undefined;
+      if (!this.journal.hasLiveForeignOwner(id))
+        setBoundedCache(this.verificationSummaries, id, {revision, eventSeq, summary}, 200);
+      return summary && {...summary};
+    } catch {
+      // A corrupt journal cannot supply a verification badge.
+      return undefined;
+    }
+  }
+
+  listWithVerification(workspace: string): SessionSummary[] {
+    const version = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
+    if (version !== this.verificationVersion) {
+      this.verificationSummaries.clear();
+      this.verificationVersion = version;
+    }
+    return this.projectedSessions(workspace, true);
+  }
+
   list(workspace?: string): SessionSummary[] {
+    if (readOptimizationFlags().runtime) return this.projectedSessions(workspace);
     try {
       const rows = this.db
         .query(
@@ -1206,13 +1338,15 @@ export class SqliteConversations implements ConversationStore {
             .all(row.id) as StoredRow[]
         ).map(decodeRow);
       }
+      const media = readOptimizationFlags().runtime ? this.loadAttachments(id) : undefined;
+      if (media?.size) this.retainMediaFor(id);
       const recovery = rawRecovery.messages
-        ? {...rawRecovery, messages: this.withAttachments(id, rawRecovery.messages)}
+        ? {...rawRecovery, messages: this.withAttachments(id, rawRecovery.messages, media)}
         : rawRecovery;
       const extraUsage = this.db.query('SELECT data FROM session_usage WHERE conversation=?').get(id) as {
         data: string;
       } | null;
-      const withMedia = this.withAttachments(id, messages).map(
+      const withMedia = this.withAttachments(id, messages, media).map(
         ({inheritedContinuation: _source, ...message}) => message,
       );
       const firstUser = messages.find(m => m.role === 'user')?.content ?? '';

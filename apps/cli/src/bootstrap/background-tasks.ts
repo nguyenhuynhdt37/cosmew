@@ -1,6 +1,14 @@
-import type {BackgroundTask, BackgroundTaskEvent, CommandRuntime} from '@cosmew/contracts';
+import {
+  readOptimizationFlags,
+  type BackgroundTask,
+  type BackgroundTaskEvent,
+  type CommandRuntime,
+} from '@cosmew/contracts';
 
 import type {BackgroundTaskHistory} from '@cosmew/persistence';
+
+const UPDATE_INTERVAL_MS = 100;
+const MAX_PENDING_UPDATES = 200;
 
 function summarizeCommandDescription(description: string): string {
   const singleLine = description.replace(/\s+/g, ' ').trim();
@@ -9,6 +17,9 @@ function summarizeCommandDescription(description: string): string {
 
 /** Session ownership and completion delivery for existing unified-exec sessions (ADR 0070). */
 export class BackgroundTasks {
+  private readonly runtime = readOptimizationFlags().runtime;
+  private readonly pendingUpdates = new Map<string, {event: BackgroundTaskEvent; parentSessionId: string}>();
+  private updateTimer?: ReturnType<typeof setTimeout>;
   private readonly owners = new Map<string, string>();
   private readonly sources = new Map<string, CommandRuntime>();
   private readonly finished = new Set<string>();
@@ -36,6 +47,42 @@ export class BackgroundTasks {
     if (!parentSessionId) return;
     this.owners.set(event.task.id, parentSessionId);
     this.sources.set(event.task.id, existingSource ?? sourceRuntime ?? this.options.runtime());
+    if (
+      this.runtime &&
+      event.type === 'task.updated' &&
+      event.task.kind === 'shell' &&
+      event.task.status === 'running'
+    ) {
+      if (!this.pendingUpdates.has(event.task.id) && this.pendingUpdates.size >= MAX_PENDING_UPDATES)
+        this.flushUpdates();
+      this.pendingUpdates.set(event.task.id, {event: {...event, task: {...event.task}}, parentSessionId});
+      if (!this.updateTimer) {
+        this.updateTimer = setTimeout(() => this.flushUpdates(), UPDATE_INTERVAL_MS);
+        this.updateTimer.unref?.();
+      }
+      return;
+    }
+    this.pendingUpdates.delete(event.task.id);
+    this.publish(event, parentSessionId);
+  }
+
+  /** Pending progress is a display snapshot. Start/finish and completion delivery are synchronous. */
+  flushUpdates(): void {
+    clearTimeout(this.updateTimer);
+    this.updateTimer = undefined;
+    const updates = [...this.pendingUpdates.values()];
+    this.pendingUpdates.clear();
+    for (const {event, parentSessionId} of updates) {
+      if (this.finished.has(event.task.id)) continue;
+      try {
+        this.publish(event, parentSessionId);
+      } catch {
+        // A failed progress write cannot prevent later updates or synchronous completion.
+      }
+    }
+  }
+
+  private publish(event: BackgroundTaskEvent, parentSessionId: string): void {
     const task = {
       ...event.task,
       description: this.options.redact(event.task.description).slice(0, 1024),

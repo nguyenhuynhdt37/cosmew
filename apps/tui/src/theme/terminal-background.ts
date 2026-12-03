@@ -22,10 +22,14 @@ export interface BackgroundStreams {
   stdout: NodeJS.WritableStream & {isTTY?: boolean};
 }
 /**
- * Query for at most timeoutMs, then drain replies for 500 ms before Ink starts.
- * Keep paused reads and raw mode throughout the bounded drain; never wrap Ink's reader.
+ * Read a bounded OSC 11 probe before handing stdin to the renderer.
+ * The legacy caller keeps the 500 ms late-reply drain.
  */
-export function queryTerminalBackground({stdin, stdout}: BackgroundStreams, timeoutMs = 150): Promise<Rgb | undefined> {
+export function queryTerminalBackground(
+  {stdin, stdout}: BackgroundStreams,
+  timeoutMs = 150,
+  drainMs = 500,
+): Promise<Rgb | undefined> {
   if (!stdin.isTTY || !stdout.isTTY || !stdin.setRawMode) return Promise.resolve(undefined);
   const wasRaw = Boolean(stdin.isRaw);
   return new Promise(resolve => {
@@ -43,6 +47,8 @@ export function queryTerminalBackground({stdin, stdout}: BackgroundStreams, time
       clearTimeout(drain);
       stdin.removeListener('readable', onReadable);
       keys += filter.flushEscape();
+      // OpenTUI finishes swallowing a control string already started during the fast probe.
+      if (drainMs === 0) keys += filter.pendingStringPrefix();
       // Restore ordinary input only after detaching our listener. Bound queued startup input.
       if (keys) stdin.unshift(keys);
       try {
@@ -56,7 +62,7 @@ export function queryTerminalBackground({stdin, stdout}: BackgroundStreams, time
       if (draining) return;
       draining = true;
       clearTimeout(timer);
-      drain = setTimeout(finish, 500);
+      drain = setTimeout(finish, drainMs);
     };
     const onReadable = () => {
       let chunk: Buffer | string | null;
@@ -80,4 +86,32 @@ export function queryTerminalBackground({stdin, stdout}: BackgroundStreams, time
       finish();
     }
   });
+}
+
+/** Probe through OpenTUI's parser so renderer startup can use the default theme immediately. */
+export function observeTerminalBackground(
+  subscribe: (listener: (sequence: string) => void) => () => void,
+  write: (sequence: string) => unknown,
+  apply: (value: Rgb) => void,
+  timeoutMs = 650,
+): () => void {
+  const stop = () => {
+    clearTimeout(timer);
+    unsubscribe();
+  };
+  const unsubscribe = subscribe(sequence => {
+    const value = parseOsc11(sequence);
+    if (value) {
+      stop();
+      apply(value);
+    }
+  });
+  const timer = setTimeout(stop, timeoutMs);
+  timer.unref?.();
+  try {
+    write('\x1b]11;?\x07');
+  } catch {
+    stop();
+  }
+  return stop;
 }

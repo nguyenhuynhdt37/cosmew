@@ -1,25 +1,67 @@
-import {FutrynError} from '@cosmew/contracts';
+import {FutrynError, readOptimizationFlags, type readVisibilityFor} from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
 import type {z} from 'zod';
-import {runRead, readInput} from '../builtin/read';
+import {runRead, type ReadOutcome} from '../builtin/read';
 import {candidateFiles, compilePattern, formatGrep, grepQuery, runGlob, globInput, grepInput} from '../builtin/search';
 import {locateRipgrep, ripgrepSearch, visibleHits, type FileHits} from '../builtin/ripgrep';
 import type {GrepWorkerRequest} from '../builtin/grep-worker';
 import {LIMITS} from '../limits';
 import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {ReadLedger} from './read-ledger';
+import {readTextPage, type TextReadInput} from '../read-text-page';
 
 /** Filesystem operations on workspace-checked targets; invoked after orchestration. */
 export class FileSystemRuntime {
   /** File versions the model has seen; edit/write require it (ADR 0038). */
-  readonly ledger = new ReadLedger();
+  readonly readElision = readOptimizationFlags().readElision;
+  readonly ledger = new ReadLedger(this.readElision);
   constructor(
     private readonly options: Pick<
       ToolDispatcherOptions,
-      'workspace' | 'stateDirectory' | 'searchDeadlineMs' | 'ripgrep' | 'redact' | 'readPolicy'
+      | 'workspace'
+      | 'stateDirectory'
+      | 'searchDeadlineMs'
+      | 'ripgrep'
+      | 'redact'
+      | 'readPolicy'
+      | 'sessionId'
+      | 'readVisibility'
     >,
   ) {}
-  read(file: ResolvedPath, input: z.infer<typeof readInput>) {
+  read(
+    file: ResolvedPath,
+    input: TextReadInput,
+    callId?: string,
+    signal?: AbortSignal,
+    qaReadPaths?: true,
+    binding?: ReturnType<typeof readVisibilityFor>,
+  ): ReadOutcome & {archiveReadProjection?: true} {
+    signal?.throwIfAborted();
+    if (this.readElision && !qaReadPaths) {
+      this.ledger.countRead();
+      const page = readTextPage(this.options.workspace, file, input, signal);
+      if (page && !('outcome' in page)) return page;
+      if (page) {
+        const sessionId = this.options.sessionId?.();
+        const snapshot =
+          callId && sessionId
+            ? binding
+              ? binding.sessionId === sessionId
+                ? binding.snapshot
+                : undefined
+              : this.visibleReadContext(callId, sessionId)
+            : undefined;
+        signal?.throwIfAborted();
+        const result = this.ledger.renderRead(
+          page,
+          file,
+          text => this.options.redact(text),
+          snapshot && callId && sessionId ? {snapshot, sessionId, callId, force: input.force} : undefined,
+        );
+        if (result.bytes && page.fileHash) this.ledger.recordHash(file.relative, page.fileHash);
+        return result;
+      }
+    }
     const outcome = runRead(
       this.options.workspace,
       file,
@@ -28,8 +70,17 @@ export class FileSystemRuntime {
       text => this.options.redact(text),
       this.options.readPolicy,
     );
+    signal?.throwIfAborted();
     if (outcome.ok && outcome.bytes) this.ledger.recordBytes(file.relative, outcome.bytes);
     return outcome;
+  }
+  private visibleReadContext(callId: string, sessionId: string) {
+    try {
+      return this.options.readVisibility?.(callId, sessionId);
+    } catch {
+      // A missing or unavailable context attestation means the model needs the page.
+      return undefined;
+    }
   }
   glob(file: ResolvedPath, input: z.infer<typeof globInput>) {
     return runGlob(this.options.workspace, file, input, this.options.stateDirectory, this.options.readPolicy);

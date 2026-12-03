@@ -5,14 +5,14 @@
  *
  * A local OpenAI-compatible fake provider scripts the same agent task for both tools (grep → read →
  * read → edit → answer, then a second turn read → edit → answer). It records every request body the
- * tool sends and reports, per request: characters sent (≈ tokens / 4), the longest prefix shared with
+ * tool sends and reports, per request: estimated tokens and the longest prefix shared with
  * the previous main request (what an implicit prefix cache can reuse), and the uncached remainder.
- * Character counts are an approximation of tokens with the same divisor for both tools; they are not
- * provider-billed tokens. No network beyond 127.0.0.1 and no real credentials are used.
+ * Both tools use Cosmew's UTF-8 estimate. No network beyond 127.0.0.1 and no real credentials are used.
  */
 import {cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {estimateTextTokens, estimateUtf8Tokens} from '@cosmew/contracts';
 
 const target = (process.argv[2] ?? 'cosmew') as 'cosmew' | 'opencode';
 const asJson = process.argv.includes('--json');
@@ -104,9 +104,9 @@ function argsFor(step: {tool: string; args: Record<string, string>}, tools: Tool
 
 interface Recorded {
   main: boolean;
-  chars: number;
-  toolsChars: number;
-  systemChars: number;
+  bytes: number;
+  toolsBytes: number;
+  systemBytes: number;
   messages: number;
   serialized: string;
 }
@@ -137,9 +137,11 @@ function startServer(work: string) {
       const serialized = serialize(body);
       recorded.push({
         main,
-        chars: serialized.length,
-        toolsChars: JSON.stringify(body.tools ?? []).length,
-        systemChars: messages.filter(m => m.role === 'system').reduce((n, m) => n + JSON.stringify(m).length, 0),
+        bytes: Buffer.byteLength(serialized),
+        toolsBytes: Buffer.byteLength(JSON.stringify(body.tools ?? [])),
+        systemBytes: messages
+          .filter(m => m.role === 'system')
+          .reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m)), 0),
         messages: messages.length,
         serialized,
       });
@@ -153,7 +155,7 @@ function startServer(work: string) {
         step = script[Math.min(toolResults, script.length - 1)]!;
       }
       const base = {id: 'b', object: 'chat.completion.chunk', created: 1, model: 'bench-model'};
-      const usage = {prompt_tokens: Math.ceil(serialized.length / 4), completion_tokens: 20, total_tokens: 0};
+      const usage = {prompt_tokens: estimateTextTokens(serialized), completion_tokens: 20, total_tokens: 0};
       if (!body.stream) {
         const message =
           'text' in step
@@ -309,25 +311,26 @@ try {
     let i = 0;
     const n = Math.min(a.length, b.length);
     while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
-    return i;
+    if (i > 0 && i < a.length && /[\uD800-\uDBFF]/.test(a[i - 1]!)) i--;
+    return Buffer.byteLength(a.slice(0, i));
   };
   let previous = '';
-  let totalChars = 0;
-  let uncachedChars = 0;
+  let totalBytes = 0;
+  let uncachedBytes = 0;
   const rows = recorded.map((r, index) => {
-    totalChars += r.chars;
+    totalBytes += r.bytes;
     const shared = r.main && previous ? lcp(previous, r.serialized) : 0;
-    uncachedChars += r.chars - shared;
+    uncachedBytes += r.bytes - shared;
     if (r.main) previous = r.serialized;
     return {
       index,
       kind: r.main ? 'main' : 'side',
       messages: r.messages,
-      tokens: Math.round(r.chars / 4),
-      toolsTokens: Math.round(r.toolsChars / 4),
-      systemTokens: Math.round(r.systemChars / 4),
-      cachedPct: r.chars ? Math.round((1000 * shared) / r.chars) / 10 : 0,
-      uncachedTokens: Math.round((r.chars - shared) / 4),
+      tokens: estimateUtf8Tokens(r.bytes),
+      toolsTokens: estimateUtf8Tokens(r.toolsBytes),
+      systemTokens: estimateUtf8Tokens(r.systemBytes),
+      cachedPct: r.bytes ? Math.round((1000 * shared) / r.bytes) / 10 : 0,
+      uncachedTokens: estimateUtf8Tokens(r.bytes - shared),
     };
   });
   const main = rows.filter(r => r.kind === 'main');
@@ -336,9 +339,9 @@ try {
     requests: rows.length,
     mainRequests: main.length,
     sideRequests: rows.length - main.length,
-    totalInputTokens: Math.round(totalChars / 4),
-    uncachedInputTokens: Math.round(uncachedChars / 4),
-    cacheReusePct: totalChars ? Math.round((1000 * (totalChars - uncachedChars)) / totalChars) / 10 : 0,
+    totalInputTokens: estimateUtf8Tokens(totalBytes),
+    uncachedInputTokens: estimateUtf8Tokens(uncachedBytes),
+    cacheReusePct: totalBytes ? Math.round((1000 * (totalBytes - uncachedBytes)) / totalBytes) / 10 : 0,
     firstMainTokens: main[0]?.tokens ?? 0,
     toolSchemaTokens: main[0]?.toolsTokens ?? 0,
     systemTokens: main[0]?.systemTokens ?? 0,

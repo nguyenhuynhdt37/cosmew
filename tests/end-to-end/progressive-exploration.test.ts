@@ -558,16 +558,18 @@ test('archived output retrieval crosses the real model/tool boundary and drives 
       }
       return explorer(view);
     },
-    {...repository, 'src/routes.ts': padding + repository['src/routes.ts'] + padding},
+    // Keep the import inside the returned page and put enough lines after it to exceed 50 KiB.
+    {...repository, 'src/routes.ts': padding + repository['src/routes.ts'] + padding.repeat(2)},
   );
   const {answer} = await ask(c.client, 'Use the archived import evidence to locate the token implementation.');
   expect(answer).toContain('Observed dependency src/service.ts');
   expect(answer).toContain('SERVICE_MARKER');
   expect(c.audit().some(r => r.tool === 'tool_output' && r.phase === 'completed' && r.outcome === 'ok')).toBe(true);
-  const result = c
-    .views()
-    .at(-1)!
-    .results.find(r => r.name === 'tool_output')!;
+  const results = c.views().at(-1)!.results;
+  expect(results.find(r => r.name === 'read' && r.input.path === 'src/routes.ts')?.content).toMatch(
+    /continue with offset \d+/,
+  );
+  const result = results.find(r => r.name === 'tool_output')!;
   expect(result.content).toContain('"coverage"');
   expect(c.views().every(v => v.orphanResults === 0 && v.unansweredCalls === 0)).toBe(true);
 });

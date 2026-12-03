@@ -1,6 +1,7 @@
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
+  readOptimizationFlags,
   type CheckpointFile,
   type CheckpointRecord,
   type CheckpointView,
@@ -66,11 +67,15 @@ export class CheckpointStore {
       files: 0,
       restorable: true,
     };
-    const data = JSON.stringify(record);
+    const runtime = readOptimizationFlags().runtime;
+    let data = JSON.stringify(record);
     // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
     // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
     const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
-    const plainData = JSON.stringify({...record, messages: visible});
+    const plainData =
+      runtime && !record.messages.some(message => message.providerReplay)
+        ? data
+        : JSON.stringify({...record, messages: visible});
     const replayHasSecret = record.messages.some(message =>
       message.providerReplay?.parts.some(part => part.type !== 'tool-call' && this.redact(part.text) !== part.text),
     );
@@ -83,11 +88,13 @@ export class CheckpointStore {
     ) {
       record.messages = [];
       record.restorable = false;
+      if (runtime) data = JSON.stringify(record);
     }
-    this.db
-      .query('INSERT INTO turn_checkpoints(id,session_id,workspace,data) VALUES(?,?,?,?)')
-      .run(id, sessionId, workspace, JSON.stringify(record));
-    this.prune(sessionId);
+    this.writeAndPrune(sessionId, () =>
+      this.db
+        .query('INSERT INTO turn_checkpoints(id,session_id,workspace,data) VALUES(?,?,?,?)')
+        .run(id, sessionId, workspace, runtime ? data : JSON.stringify(record)),
+    );
     return id;
   }
   recordRewind(checkpointId: string, sessionId: string, targetSessionId: string, scope: string): void {
@@ -100,6 +107,15 @@ export class CheckpointStore {
     if (Array.isArray(value)) return value.some(item => this.hasSecret(item));
     return !!value && typeof value === 'object' && Object.values(value).some(item => this.hasSecret(item));
   }
+  private writeAndPrune(sessionId: string, write: () => unknown): void {
+    const update = () => {
+      write();
+      this.prune(sessionId);
+    };
+    if (readOptimizationFlags().runtime) this.db.transaction(update).immediate();
+    else update();
+  }
+
   private prune(sessionId: string): void {
     const rows = this.db
       .query(
@@ -130,6 +146,23 @@ export class CheckpointStore {
     return row ? (JSON.parse(row.data) as TurnCheckpoint) : undefined;
   }
   list(sessionId: string, workspace: string): CheckpointView[] {
+    if (readOptimizationFlags().runtime) {
+      // SQLite projects the existing JSON rows, keeping private preimages and transcripts out of JS.
+      const rows = this.db
+        .query(
+          `
+        SELECT json_object(
+          'id', data -> '$.id', 'sessionId', data -> '$.sessionId',
+          'createdAt', data -> '$.createdAt', 'conversationIndex', data -> '$.conversationIndex',
+          'prompt', data -> '$.prompt', 'promptId', data -> '$.promptId', 'text', data -> '$.text',
+          'fileChanges', data -> '$.fileChanges', 'files', data -> '$.files',
+          'restorable', data -> '$.restorable'
+        ) AS view FROM turn_checkpoints WHERE session_id=? AND workspace=? ORDER BY rowid
+      `,
+        )
+        .all(sessionId, workspace) as {view: string}[];
+      return rows.map(row => JSON.parse(row.view) as CheckpointView);
+    }
     return this.records(sessionId, workspace).map(
       ({id, sessionId, createdAt, conversationIndex, prompt, promptId, text, fileChanges, files, restorable}) => ({
         id,
@@ -195,12 +228,16 @@ export class CheckpointStore {
     const data = JSON.stringify({...record, workspaceDiffSnapshot: snapshot});
     const safe =
       this.hasSecret(snapshot) || Buffer.byteLength(data) > MAX_CHECKPOINT_BYTES
-        ? {files: [], reason: 'Workspace baseline is unavailable or redacted.'}
-        : snapshot;
-    this.db
-      .query('UPDATE turn_checkpoints SET data=? WHERE id=?')
-      .run(JSON.stringify({...record, workspaceDiffSnapshot: safe}), id);
-    this.prune(record.sessionId);
+        ? JSON.stringify({
+            ...record,
+            workspaceDiffSnapshot: {files: [], reason: 'Workspace baseline is unavailable or redacted.'},
+          })
+        : readOptimizationFlags().runtime
+          ? data
+          : JSON.stringify({...record, workspaceDiffSnapshot: snapshot});
+    this.writeAndPrune(record.sessionId, () =>
+      this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(safe, id),
+    );
   }
   /** Persist the expected post-state before the patch writes anything. A crash never loses the preimage. */
   capture(id: string, changes: CheckpointFile[]): void {
@@ -228,11 +265,15 @@ export class CheckpointStore {
     };
     if (saved.workspaceDiffSnapshot && this.hasSecret(saved.workspaceDiffSnapshot))
       saved.workspaceDiffSnapshot = {files: [], reason: 'Workspace baseline is unavailable or redacted.'};
-    const data = JSON.stringify(record);
+    const runtime = readOptimizationFlags().runtime;
+    let data = JSON.stringify(record);
     // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
     // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
     const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
-    const plainData = JSON.stringify({...record, messages: visible});
+    const plainData =
+      runtime && !record.messages.some(message => message.providerReplay)
+        ? data
+        : JSON.stringify({...record, messages: visible});
     const replayHasSecret = record.messages.some(message =>
       message.providerReplay?.parts.some(part => part.type !== 'tool-call' && this.redact(part.text) !== part.text),
     );
@@ -244,9 +285,11 @@ export class CheckpointStore {
     ) {
       record.restorable = false;
       record.changes = [];
+      if (runtime) data = JSON.stringify(record);
     }
-    this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(JSON.stringify(record), id);
-    this.prune(record.sessionId);
+    this.writeAndPrune(record.sessionId, () =>
+      this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(runtime ? data : JSON.stringify(record), id),
+    );
   }
   complete(id: string): void {
     this.mark(id, 'completed');

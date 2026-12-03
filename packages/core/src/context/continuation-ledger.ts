@@ -1,5 +1,6 @@
 import {
   FutrynError,
+  estimateTextTokens,
   isFileChangeTool,
   parseSyntheticSystemNotification,
   type ContextIntegrityCounts,
@@ -57,8 +58,6 @@ export interface LedgerItem {
   requirement?: Requirement;
   check?: Check;
 }
-
-const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 3);
 
 // B0's longest command capture was 727 chars/4 tokens at an 8k window. Convert to the host's
 // UTF-8 bytes/3 estimate, then scale with the usable window. The aggregate budget is frozen at a fold.
@@ -448,7 +447,7 @@ function checkItem(check: Check, inline: boolean): LedgerItem {
 function checkItems(checks: Check[], budget: number): LedgerItem[] {
   let remaining = budget;
   return checks.map(check => {
-    const cost = tokens(check.excerpt.join('\n'));
+    const cost = estimateTextTokens(check.excerpt.join('\n'));
     const inline = !check.outputId || cost <= remaining;
     if (inline) remaining = Math.max(0, remaining - cost);
     return checkItem(check, inline);

@@ -7,6 +7,7 @@ import type {
   ToolDescriptor,
   PermissionDecision,
   OutputArchiveSource,
+  readVisibilityFor,
   SubagentEvent,
 } from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
@@ -27,6 +28,7 @@ export type PreparedTool = {
       authorizeNetwork?: () => boolean;
       run?: (request: CommandRequest) => Promise<ToolOutput>;
     },
+    readVisibility?: ReturnType<typeof readVisibilityFor>,
   ): ToolOutput | Promise<ToolOutput>;
 } & (
   | {kind: 'patch'; plan: PatchPlan; runtime: ApplyPatchRuntime}
