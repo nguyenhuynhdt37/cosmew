@@ -11,7 +11,14 @@ import {tmpdir} from 'node:os';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
 import {messagesToTranscript} from '../../apps/tui/src/core/features/transcript/logic';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
+import {
+  fixtureServer,
+  hasEnabledTools,
+  memoryVault,
+  scriptedView,
+  type ScriptedReply,
+  type ScriptedView,
+} from '../fixtures';
 import {setDefaultTimeout} from 'bun:test';
 
 // Codex retries: 4 request resends inside each of 5 stream re-samples, with backoff (≈25 s, ADR 0036).
@@ -142,7 +149,7 @@ for (const protocol of ['chat', 'anthropic'] as const) {
   test(`${protocol}: tool budget exhaustion withdraws tools and the model must answer`, async () => {
     let calls = 0;
     const c = await make(protocol, v =>
-      v.tools.length
+      hasEnabledTools(v)
         ? (calls++, {calls: [{name: 'read', input: {path: 'notes.txt', offset: calls}}]})
         : {text: `STOPPED after ${v.results.length}`},
     );
@@ -150,6 +157,13 @@ for (const protocol of ['chat', 'anthropic'] as const) {
     const r = await turn(c, 'loop forever');
     expect(r.results.length).toBeLessThanOrEqual(32);
     expect(r.answer).toStartWith('STOPPED');
+    const views = c.server.requests
+      .filter(request => request.body?.messages)
+      .map(request => scriptedView(protocol, request.body));
+    const final = views.at(-1)!;
+    expect(hasEnabledTools(final)).toBe(false);
+    if (final.toolChoice === 'none') expect(final.system).toBe(views.at(-2)!.system);
+    else expect(final.system).toContain('tool-call budget the user set for this turn is used up');
   });
 
   test(`${protocol}: malformed tool arguments come back to the model as an error result`, async () => {

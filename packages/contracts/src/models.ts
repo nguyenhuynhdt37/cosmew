@@ -434,6 +434,7 @@ export const requestSchema = z.strictObject({
       }),
     )
     .default([]),
+  toolChoice: z.enum(['auto', 'none']).optional(),
   /**
    * Host guidance (ADR 0020) plus explicitly labeled untrusted skill metadata (ADR 0056). Adapters place it in the
    * provider's system/developer channel; it is not stored with the conversation.

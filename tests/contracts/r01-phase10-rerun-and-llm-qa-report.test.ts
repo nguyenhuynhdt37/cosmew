@@ -15,6 +15,7 @@ import {
   captureVerificationDiff,
 } from '../../apps/cli/src/bootstrap/verification-qa-diff';
 import {verificationReport, verificationRerunPrompt} from '../../apps/tui/src/core/features/verification/logic';
+import {hasEnabledTools} from '../fixtures';
 import {chatReply, makeHarness} from '../fixtures/context-integrity';
 
 const usage = {inputTokens: 30, outputTokens: 10, costUSD: 0};
@@ -436,7 +437,7 @@ test(
       answer,
       {
         respond(request) {
-          expect(request.tools ?? []).toEqual([]);
+          expect(hasEnabledTools(request)).toBe(false);
           const notice = noticeIn(request);
           expect(notice).toContain("same language as the user's request");
           expect(notice).toContain('Đã kiểm tra giao diện.');
@@ -463,7 +464,7 @@ test(
         answer,
         {
           respond(request) {
-            expect(request.tools ?? []).toEqual([]);
+            expect(hasEnabledTools(request)).toBe(false);
             const notice = noticeIn(request);
             expect(notice).toContain('network, provider, or timeout error');
             expect(notice).toContain('/verify rerun');

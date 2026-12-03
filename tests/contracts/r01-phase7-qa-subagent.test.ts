@@ -8,7 +8,7 @@ import {WorkspaceRoot} from '@cosmew/workspace';
 import {captureVerificationDiff} from '../../apps/cli/src/bootstrap/verification-qa-diff';
 import {sandboxConfig} from '../sandbox-config';
 import {chatReply, makeHarness, type WireRequest} from '../fixtures/context-integrity';
-import {memoryVault} from '../fixtures';
+import {hasEnabledTools, memoryVault} from '../fixtures';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli, parseQaModelId, runExec} from '../../apps/cli/src/exec';
 import {
@@ -277,7 +277,7 @@ test('a stable QA gap stops correction after an edit even when evidence IDs chan
       ],
     );
     expect(reviews).toBe(2);
-    expect(result.requests[4]?.tools ?? []).toEqual([]);
+    expect(hasEnabledTools(result.requests[4])).toBe(false);
     expect(result.requests[4]?.messages.at(-1)?.content).toContain('[blocking] Empty input');
     expect(h.verification()).toMatchObject({
       status: 'fail',

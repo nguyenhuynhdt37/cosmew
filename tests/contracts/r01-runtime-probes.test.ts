@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
 import {NativeCommandRuntime, UnsupportedRuntime, ToolDispatcher, type ToolDispatcherOptions} from '@cosmew/tools';
 import {McpHub} from '@cosmew/mcp';
+import {hasEnabledTools} from '../fixtures';
 import {makeHarness} from '../fixtures/context-integrity';
 import {sandboxConfig} from '../sandbox-config';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -546,7 +547,7 @@ test('a real stdio MCP server contributes browser provenance without trusting di
     {id: 'denied-navigate', name: navigate, input: {url}},
     passing,
   ]);
-  expect(blocked.requests[1]?.tools ?? []).toHaveLength(0);
+  expect(hasEnabledTools(blocked.requests[1])).toBe(false);
   expect(blocked.tools[0]?.verification?.probe).toMatchObject({kind: 'browser', policyDenied: rule});
   expect(denied.verification()).toMatchObject({
     status: 'blocked',
@@ -609,7 +610,7 @@ test('an HTTP policy denial blocks the matching endpoint without a correction', 
     probe,
     passing,
   ]);
-  expect(result.requests[2]?.tools ?? []).toHaveLength(0);
+  expect(hasEnabledTools(result.requests[2])).toBe(false);
   expect(h.verification()).toMatchObject({
     status: 'blocked',
     stopReason: 'unavailable',
@@ -629,7 +630,7 @@ nativePty('a write_stdin rule blocks terminal verification and the host stops at
     {id: 'blocked-probe', name: 'verify_terminal', input},
     {
       respond: request => {
-        expect(request.tools ?? []).toHaveLength(0);
+        expect(hasEnabledTools(request)).toBe(false);
         expect(request.messages.find(message => message.tool_call_id === 'blocked-probe')?.content).toContain(
           declined('denied by rule Tool(write_stdin)'),
         );
@@ -774,7 +775,7 @@ test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux').each(
     {respond: () => ({...probe, id: 'report-retry'})},
   ]);
   expect(result.requests).toHaveLength(2);
-  expect(result.requests[1]?.tools ?? []).toHaveLength(0);
+  expect(hasEnabledTools(result.requests[1])).toBe(false);
   expect(result.tools.map(tool => [tool.callId, tool.status, tool.content])).toEqual([
     ['first', 'denied', declined(reason)],
     ['same-response', 'denied', declined(reason)],

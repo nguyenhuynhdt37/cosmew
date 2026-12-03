@@ -1,5 +1,14 @@
 import {providerSchema, type CredentialVault} from '@cosmew/contracts';
 
+/** Whether the fixture model can call a tool, including requests that retain a disabled catalog. */
+export function hasEnabledTools(request?: {
+  tools?: readonly unknown[];
+  toolChoice?: string;
+  tool_choice?: unknown;
+}): boolean {
+  return !!request?.tools?.length && (request.toolChoice ?? request.tool_choice) !== 'none';
+}
+
 export const memoryVault = (): CredentialVault & {values: Map<string, string>} => ({
   values: new Map(),
   async get(ref) {
@@ -17,8 +26,9 @@ export interface ScriptedView {
   protocol: 'chat' | 'anthropic' | 'responses' | 'gemini';
   /** System/developer channel text. */
   system: string;
-  /** Tool names offered in this request. */
+  /** Tool names in the request catalog. */
   tools: string[];
+  toolChoice?: string;
   /** Tool results in order, each joined to its call through the wire call id. */
   results: {callId: string; name: string; input: any; content: string}[];
   /** Results whose id matches no assistant tool call, and calls that never got a result. */
@@ -34,6 +44,7 @@ export type ScriptedReply = {
 const blockText = (content: any): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => part?.text ?? '').join('') : '';
 export function scriptedView(protocol: ScriptedView['protocol'], body: any): ScriptedView {
+  const toolChoice = typeof body.tool_choice === 'string' ? body.tool_choice : body.tool_choice?.type;
   const calls = new Map<string, {name: string; input: any}>();
   const results: ScriptedView['results'] = [];
   let orphanResults = 0;
@@ -61,6 +72,7 @@ export function scriptedView(protocol: ScriptedView['protocol'], body: any): Scr
       protocol,
       system,
       tools: (body.tools ?? []).map((t: any) => t.name),
+      ...(toolChoice ? {toolChoice} : {}),
       results,
       orphanResults,
       unansweredCalls: calls.size - new Set(results.map(r => r.callId)).size,
@@ -119,6 +131,7 @@ export function scriptedView(protocol: ScriptedView['protocol'], body: any): Scr
     protocol,
     system,
     tools,
+    ...(toolChoice ? {toolChoice} : {}),
     results,
     orphanResults,
     unansweredCalls: calls.size - new Set(results.map(r => r.callId)).size,

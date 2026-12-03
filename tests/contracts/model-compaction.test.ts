@@ -26,7 +26,7 @@ import {
 import {SLASH_COMMANDS} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {compactionNotice} from '../../apps/tui/src/core/features/commands';
-import {memoryVault} from '../fixtures';
+import {hasEnabledTools, memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -474,7 +474,7 @@ test.each(['failure', 'no-gain'] as const)('%s summary at 87% is attempted once 
   });
   const events = await h.send('Investigate until the evidence is sufficient');
   expect(h.summaryCalls()).toBe(1);
-  expect(h.requests.at(-1)!.tools).toEqual([]);
+  expect(hasEnabledTools(h.requests.at(-1))).toBe(false);
   expect(compacted(events)).toHaveLength(0);
   expect(h.receipts().at(-1).stopReason).toBe('context_window');
   expect(h.app.conversations.recover(h.conversation.id).messages.some(m => m.toolCallId === 'full')).toBe(true);
@@ -844,7 +844,7 @@ test.each(['tokens', 'cost'] as const)(
     };
     for (let i = 0; i < autoCompactionTurnBound && !summaries; i++) await h.send(h.filler(`budget-${i}`));
     expect(summaries).toBe(1);
-    expect(h.requests.at(-1)!.tools).toEqual([]);
+    expect(hasEnabledTools(h.requests.at(-1))).toBe(false);
     expect(h.receipts().at(-1)!.stopReason).toBe(kind === 'tokens' ? 'budget_tokens' : 'budget_cost');
   },
 );
@@ -878,7 +878,7 @@ test('known failed-summary cost exhausts the budget even when earlier round pric
   });
   await h.send('Investigate within the cost budget');
   expect(h.summaryCalls()).toBe(1);
-  expect(h.requests.at(-1)!.tools).toEqual([]);
+  expect(hasEnabledTools(h.requests.at(-1))).toBe(false);
   const receipt = h.receipts().at(-1)!;
   expect(receipt.usage.costUSD).toBeNull();
   expect(receipt.stopReason).toBe('budget_cost');

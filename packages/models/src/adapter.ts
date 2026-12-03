@@ -1088,6 +1088,7 @@ export class ProviderAdapter implements ModelPort {
       abortSignal,
       idleSignal: idle.signal,
       tools: request.tools.length ? finalTools : undefined,
+      ...(request.toolChoice !== undefined && request.tools.length > 0 ? {toolChoice: request.toolChoice} : {}),
       experimental_telemetry: {isEnabled: false, recordInputs: false, recordOutputs: false},
       controller,
       responseHeaders,

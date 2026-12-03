@@ -7,7 +7,14 @@ const MAX_TOOL_ROUNDS = 16,
   MAX_TOOL_CALLS = 32;
 import type {ModelEvent} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {fixtureServer, memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
+import {
+  fixtureServer,
+  hasEnabledTools,
+  memoryVault,
+  scriptedView,
+  type ScriptedReply,
+  type ScriptedView,
+} from '../fixtures';
 
 /**
  * Task 02 (ADR 0020). The "model" here is a deterministic policy: each reply is computed only from
@@ -22,7 +29,7 @@ function explorer(view: ScriptedView): ScriptedReply {
   if (!last) return {calls: [{name: 'glob', input: {pattern: '**/routes.*'}}]};
   if (denied(last.content))
     return {text: `MISSING: ${last.input.path ?? last.name} could not be read: ${last.content}`};
-  if (!view.tools.length) return {text: 'MISSING: tools were withdrawn before the definition was found'};
+  if (!hasEnabledTools(view)) return {text: 'MISSING: tools were withdrawn before the definition was found'};
   if (last.name === 'glob') {
     const path = last.content
       .split('\n')
@@ -277,7 +284,7 @@ const chain = Object.fromEntries(
 );
 const follow = (view: ScriptedView): ScriptedReply => {
   const read = view.results.filter(r => !denied(r.content));
-  if (!view.tools.length)
+  if (!hasEnabledTools(view))
     return {
       text: `STOPPED after ${read.length} files; ${/next: (\S+)/.exec(read.at(-1)!.content)![1]} and later were not inspected`,
     };
@@ -292,9 +299,11 @@ test(`user round budget: after ${MAX_TOOL_ROUNDS} tool rounds the tools are with
   const {answer} = await ask(c.client, 'follow the chain');
   const views = c.views();
   expect(views).toHaveLength(MAX_TOOL_ROUNDS + 1);
-  expect(views.slice(0, -1).every(v => v.tools.length === OFFERED.length)).toBe(true);
-  expect(views.at(-1)!.tools).toEqual([]);
-  expect(views.at(-1)!.system).toContain('request-round budget the user set for this turn is used up');
+  expect(views.slice(0, -1).every(v => hasEnabledTools(v) && v.tools.length === OFFERED.length)).toBe(true);
+  const final = views.at(-1)!;
+  expect(hasEnabledTools(final)).toBe(false);
+  if (final.toolChoice === 'none') expect(final.system).toBe(views.at(-2)!.system);
+  else expect(final.system).toContain('request-round budget the user set for this turn is used up');
   expect(views.slice(0, -1).some(v => v.system.includes('used up'))).toBe(false);
   expect(c.targets()).toEqual(Array.from({length: MAX_TOOL_ROUNDS}, (_, i) => `read chain/f${i + 1}.txt`));
   expect(answer).toBe(
@@ -305,7 +314,7 @@ test(`user round budget: after ${MAX_TOOL_ROUNDS} tool rounds the tools are with
 
 test(`user call budget: only ${MAX_TOOL_CALLS} calls run in a turn; the rest get a paired refusal and are never executed`, async () => {
   const wide = (view: ScriptedView): ScriptedReply =>
-    view.tools.length
+    hasEnabledTools(view)
       ? {
           calls: Array.from({length: 5}, (_, i) => ({
             name: 'read',
@@ -322,8 +331,11 @@ test(`user call budget: only ${MAX_TOOL_CALLS} calls run in a turn; the rest get
   expect(results).toHaveLength(35);
   expect(results.slice(MAX_TOOL_CALLS).every(r => r.status === 'error' && r.code === 'TOOL_BUDGET')).toBe(true);
   expect(answer).toBe('STOPPED: 3 calls refused');
-  const final = c.views().at(-1)!;
-  expect(final.tools).toEqual([]);
+  const views = c.views();
+  const final = views.at(-1)!;
+  expect(hasEnabledTools(final)).toBe(false);
+  if (final.toolChoice === 'none') expect(final.system).toBe(views.at(-2)!.system);
+  else expect(final.system).toContain('tool-call budget the user set for this turn is used up');
   expect(final.unansweredCalls).toBe(0);
   expect(final.orphanResults).toBe(0);
   expect(JSON.stringify(c.server.requests)).not.toContain('chain/f34.txt\\n'); // f33's content names f34; f33 was never read
@@ -430,6 +442,11 @@ test('a user time budget stops tool use with a named stop reason, not a hidden c
   c.server.set({script: slow});
   const {answer} = await ask(c.client, 'follow slowly');
   expect(answer).toStartWith('STOPPED after');
+  const views = c.views();
+  const final = views.at(-1)!;
+  expect(hasEnabledTools(final)).toBe(false);
+  if (final.toolChoice === 'none') expect(final.system).toBe(views.at(-2)!.system);
+  else expect(final.system).toContain('time budget the user set for this turn is used up');
   const id = c.client.activeSession()!.id;
   const receipt = c.app.db
     .query('select data from turn_receipts where conversation = ? order by revision desc')

@@ -28,6 +28,7 @@ interface WireMessage {
 export interface WireRequest {
   messages: WireMessage[];
   tools?: unknown[];
+  tool_choice?: unknown;
   max_tokens?: number;
   max_completion_tokens?: number;
 }
@@ -379,6 +380,7 @@ export function makeHarness(
       contextWindowTokens = tokens;
     },
     verification: () => conversation.verification(),
+    cacheTelemetry: () => conversation.cacheTelemetry(),
     reviewRequests,
     serializedReviews,
     async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false, signal?: AbortSignal) {

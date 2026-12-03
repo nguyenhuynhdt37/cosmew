@@ -1,4 +1,11 @@
-import {browserProbeTool, FutrynError, uiProbeTool, type ToolDescriptor, type UiProbePlatform} from '@cosmew/contracts';
+import {
+  browserProbeTool,
+  FutrynError,
+  readOptimizationFlags,
+  uiProbeTool,
+  type ToolDescriptor,
+  type UiProbePlatform,
+} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ToolDispatcherOptions} from '../context';
 import {compileMcpSchema} from './mcp-schema';
@@ -186,11 +193,12 @@ export class McpToolSource {
     if (!this.cachedDeferred) return active.map(item => structuredClone(item.handler.descriptor));
     const activated = this.activatedBySession.get(this.sessionKey());
     if (!activated || activated.size === 0) return [];
-    const liveNames = new Set(active.map(item => item.handler.descriptor.name));
-    for (const name of [...activated]) if (!liveNames.has(name)) activated.delete(name);
-    return active
-      .filter(item => activated.has(item.handler.descriptor.name))
-      .map(item => structuredClone(item.handler.descriptor));
+    const live = new Map(active.map(item => [item.handler.descriptor.name, item.handler.descriptor]));
+    for (const name of activated) if (!live.has(name)) activated.delete(name);
+    const names = readOptimizationFlags().toolSchema
+      ? [...activated]
+      : [...live.keys()].filter(name => activated.has(name));
+    return names.map(name => structuredClone(live.get(name)!));
   }
 
   private sessionKey(): string {

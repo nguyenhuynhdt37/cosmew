@@ -20,7 +20,7 @@ import {
 import {Conversation, SAFETY_LIMITS} from '@cosmew/core';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec';
-import {memoryVault} from '../fixtures';
+import {hasEnabledTools, memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -597,7 +597,7 @@ for (const [budget, reason, rounds] of [
   test(`user budget ${Object.keys(budget)[0]}: tools are withdrawn, the model answers, stop reason ${reason}`, async () => {
     const h = harness(
       request =>
-        request.tools.length
+        hasEnabledTools(request)
           ? callRead(`c${request.messages.length}`, 'a.txt', usage(10, 5, 0.01))
           : answer('final without tools'),
       {budget},
@@ -605,8 +605,10 @@ for (const [budget, reason, rounds] of [
     const events = await h.send();
     expect(events.at(-1)?.type).toBe('completed');
     expect(h.invoked).toHaveLength(rounds);
-    expect(h.requests.at(-1)!.tools).toEqual([]);
-    expect(h.requests.at(-1)!.instructions).toContain('used up');
+    const final = h.requests.at(-1)!;
+    expect(hasEnabledTools(final)).toBe(false);
+    if (final.toolChoice === 'none') expect(final.instructions).toBe(h.requests.at(-2)?.instructions);
+    else expect(final.instructions).toContain('used up');
     expect(h.receipt().stopReason).toBe(reason);
   });
 
@@ -615,7 +617,7 @@ test('context pressure: near the window the model answers without tools; over it
   const big = 'x'.repeat(600);
   const pressure = harness(
     request =>
-      request.tools.length
+      hasEnabledTools(request)
         ? callRead(`c${request.messages.length}`, big + request.messages.length)
         : answer('summary before the window fills'),
     // This test covers the no-compaction path (ADR 0054 tests the model summary separately).
@@ -623,8 +625,10 @@ test('context pressure: near the window the model answers without tools; over it
   );
   const events = await pressure.send();
   expect(events.at(-1)?.type).toBe('completed');
-  expect(pressure.requests.at(-1)!.tools).toEqual([]);
-  expect(pressure.requests.at(-1)!.instructions).toContain('context window is nearly full');
+  const final = pressure.requests.at(-1)!;
+  expect(hasEnabledTools(final)).toBe(false);
+  if (final.toolChoice === 'none') expect(final.instructions).toBe(pressure.requests.at(-2)?.instructions);
+  else expect(final.instructions).toContain('context window is nearly full');
   expect(pressure.receipt().stopReason).toBe('context_window');
   // Nothing was dropped from history to make room: every tool result is still in the last request.
   expect(pressure.requests.at(-1)!.messages.filter(m => m.role === 'tool')).toHaveLength(pressure.invoked.length);
@@ -638,7 +642,7 @@ test('context pressure: near the window the model answers without tools; over it
 test('measured provider usage counts toward the window even when the local estimate is small', async () => {
   const h = harness(
     request =>
-      request.tools.length
+      hasEnabledTools(request)
         ? callRead(`c${request.messages.length}`, 'a.txt', usage(7000, 10))
         : answer('stopped by measured usage'),
     {contextLimit: 4096 + 8000},

@@ -327,6 +327,7 @@ const SUBAGENT_RESULT_MAX_CHARS = 12_000;
 const SUBAGENT_RESULT_HEAD_CHARS = 9_500;
 const SUBAGENT_RESULT_TAIL_CHARS = 2_000;
 const SUBAGENT_RESULT_TRUNCATION_MARKER = '\n\n[... subagent result truncated for model context ...]\n\n';
+const SUBAGENT_OUTPUT_REFERENCE_RE = /\[tool_output output_id=[^\s;\]]+(?:;[^\]\r\n]*)?\]/g;
 const TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS = 4_000;
 
 /**
@@ -357,12 +358,25 @@ export function compactSubagentResultForModel(content: string): string {
   const needsTruncation = resultBody.length > SUBAGENT_RESULT_MAX_CHARS;
   if (!hadActivity && !needsTruncation) return content;
 
-  const compactedBody = needsTruncation
-    ? resultBody.slice(0, SUBAGENT_RESULT_HEAD_CHARS) +
-      SUBAGENT_RESULT_TRUNCATION_MARKER +
-      resultBody.slice(-SUBAGENT_RESULT_TAIL_CHARS)
-    : resultBody;
-  return `${header}${resultMarker}${compactedBody}`;
+  if (!needsTruncation) return header + resultMarker + resultBody;
+  const references = new Set<string>();
+  const prose = resultBody.replace(SUBAGENT_OUTPUT_REFERENCE_RE, reference => {
+    references.add(reference);
+    return '';
+  });
+  const archive = references.size ? '\n\n' + [...references].join('\n') : '';
+  const proseBudget = Math.max(
+    0,
+    SUBAGENT_RESULT_MAX_CHARS - SUBAGENT_RESULT_TRUNCATION_MARKER.length - archive.length,
+  );
+  const tail = Math.min(SUBAGENT_RESULT_TAIL_CHARS, Math.floor(proseBudget / 2));
+  const head = Math.min(SUBAGENT_RESULT_HEAD_CHARS, proseBudget - tail, Math.max(0, prose.length - tail));
+  const compactedBody =
+    prose.slice(0, head) +
+    SUBAGENT_RESULT_TRUNCATION_MARKER +
+    prose.slice(Math.max(head, prose.length - tail)) +
+    archive;
+  return header + resultMarker + compactedBody;
 }
 
 /**
