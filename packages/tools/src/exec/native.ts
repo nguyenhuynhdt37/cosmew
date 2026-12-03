@@ -35,8 +35,10 @@ import {
 } from '@cosmew/contracts';
 import {MAX_COMMAND_CHARS} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {locateRipgrep} from '../builtin/ripgrep';
 import {BWRAP_PROXY_URL, BubblewrapSandbox} from './bubblewrap';
 import {EXEC_LIMITS} from './command';
+import {guardedShellScript, isGuardedRequest} from './known-safe';
 import type {NativeSandbox} from './native-sandbox';
 import {CommandOutputCapture, HeadTailBuffer} from './output';
 import {ProcessSupervisor} from './process';
@@ -137,6 +139,7 @@ interface NativeSession {
   request: CommandRequest;
   sandbox: CommandSandbox;
   tty: boolean;
+  guarded?: boolean;
   start: number;
   /** Resolves when the session has ended (leader exited and output settled, or it was stopped). */
   done: Promise<void>;
@@ -753,9 +756,24 @@ export class NativeCommandRuntime implements CommandRuntime {
     // overrides sandbox-backend selection (e.g. testing missing-backend behavior on POSIX hosts).
     const execOs = process.platform;
     const execPath = execOs === this.os ? this.path : (process.env.PATH ?? '');
-    const baseArgv = shellArgvForPlatform(request, execOs, execPath);
+    const guarded = isGuardedRequest(request);
+    const workingRoots = [this.canonicalWorkspaceRoot, cwd.root, ...(request.cwdRoots ?? [])];
+    const guardedRg = guarded
+      ? locateRipgrep(
+          this.canonicalWorkspaceRoot,
+          findExecutable('rg', trustedFormatterPath(this.canonicalWorkspaceRoot, this.path)),
+        )
+      : null;
+    const baseArgv = shellArgvForPlatform(
+      guarded
+        ? {...request, command: guardedShellScript(request.command, workingRoots, guardedRg), login: false}
+        : request,
+      execOs,
+      execPath,
+    );
     const argv = sandbox.unsandboxed === true ? baseArgv : this.sandbox!.wrap(baseArgv, sandbox, cwd.absolute);
     const session = createSession({...request, cwd: cwd.absolute}, sandbox);
+    session.guarded = guarded;
     session.probe = probe;
 
     try {
@@ -871,7 +889,8 @@ export class NativeCommandRuntime implements CommandRuntime {
   }
 
   private sessionEnv(session: NativeSession) {
-    const env = this.env(session.tty, session.sandbox.unsandboxed === true, session.sandbox);
+    const env = this.env(session.tty, !session.guarded && session.sandbox.unsandboxed === true, session.sandbox);
+    if (session.guarded) env.PATH = '/usr/bin:/bin';
     const marker = session.request.verificationRunMarker;
     return marker ? {...env, COSMEW_VERIFY_RUN: marker} : env;
   }

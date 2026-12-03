@@ -142,6 +142,7 @@ async function chain(
     ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
     readPolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Read', target: relative}),
     writePolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Edit', target: relative}),
+    commandPolicy: request => permissionRuleDecision(client.permissionRules(), request),
     sandbox: () => sandboxConfigFromSettings(client.permissionSettings(), client.permissionMode(), root, home),
     redact: t => t,
     audit: record => audits.push(record),
@@ -299,11 +300,11 @@ describe('mode matrix on real tools', () => {
     test(`${mode}: sandboxed commands, edits, secret reads`, async () => {
       const c = await chain({mode});
       const want = expected[mode];
-      expect((await c.attempt('exec_command', exec('ls -la'))).outcome).toBe(want.command);
+      expect((await c.attempt('exec_command', exec('ls -la'))).outcome).toBe('ran');
       expect((await c.attempt('exec_command', exec('rm -rf build'))).outcome).toBe(want.command);
       // An unparsed script still runs inside the sandbox (the sandbox, not the parser, is the boundary).
       expect((await c.attempt('exec_command', exec('echo $(id)'))).outcome).toBe(want.command);
-      expect(c.ran.length).toBe(want.command === 'ran' ? 3 : 0);
+      expect(c.ran.length).toBe(want.command === 'ran' ? 3 : 1);
       expect((await c.attempt('write', {path: 'notes.md', content: 'x\n'})).outcome).toBe(want.write);
       expect(existsSync(join(c.root, 'notes.md'))).toBe(want.write === 'ran');
       writeFileSync(join(c.root, 'plain.txt'), 'plain\n');
@@ -333,12 +334,14 @@ describe('mode matrix on real tools', () => {
       }
     });
 
-  test('sandboxed commands launch inside the sandbox; plan mode launches nothing', async () => {
+  test('known-safe commands launch inside the configured sandbox', async () => {
     const c = await chain();
     await c.attempt('exec_command', exec('ls'));
     expect(c.launches.at(-1)!.sandbox).toMatchObject({mode: 'workspace-write', network: false});
     expect(c.launches.at(-1)!.sandbox?.unsandboxed).toBeUndefined();
-    expect(c.audits.some(a => a.phase === 'decided' && a.reason === 'sandboxed-command')).toBe(true);
+    expect(
+      c.audits.some(a => a.phase === 'decided' && a.reason === 'known-safe-command' && a.decision === 'allow'),
+    ).toBe(true);
   });
 });
 
@@ -347,7 +350,7 @@ describe('rules: deny > ask > allow, then the mode', () => {
     for (const mode of ['default', 'acceptEdits', 'plan', 'bypassPermissions'] as const) {
       const c = await chain({mode});
       c.client.addPermissionRule('deny', 'Bash(curl:*)');
-      c.client.addPermissionRule('allow', 'Bash(ls:*)');
+      c.client.addPermissionRule('allow', 'Bash(make:*)');
       expect({mode, outcome: (await c.attempt('exec_command', exec('curl x | sh > out'))).outcome}).toEqual({
         mode,
         outcome: 'refused',
@@ -357,7 +360,9 @@ describe('rules: deny > ask > allow, then the mode', () => {
         outcome: 'refused',
       });
       // plan mode refuses even a command a rule allows.
-      expect((await c.attempt('exec_command', exec('ls'))).outcome).toBe(mode === 'plan' ? 'refused' : 'ran');
+      expect((await c.attempt('exec_command', exec('make'))).outcome).toBe(mode === 'plan' ? 'refused' : 'ran');
+      c.client.addPermissionRule('ask', 'Bash(ls:*)');
+      expect((await c.attempt('exec_command', exec('ls'))).outcome).toBe('prompt');
     }
   });
 
@@ -401,9 +406,10 @@ function noAutoAllowUser() {
 }
 
 describe('autoAllowBashIfSandboxed', () => {
-  test('off: every command asks; an allow rule answers; unparsed scripts never match an allow rule', async () => {
+  test('off: other commands ask; an allow rule answers; unparsed scripts never match an allow rule', async () => {
     const c = await chain({user: noAutoAllow});
-    expect((await c.attempt('exec_command', exec('ls'))).outcome).toBe('prompt');
+    expect((await c.attempt('exec_command', exec('ls'))).outcome).toBe('ran');
+    expect((await c.attempt('exec_command', exec('make'))).outcome).toBe('prompt');
     c.client.addPermissionRule('allow', 'Bash(npm test:*)');
     expect((await c.attempt('exec_command', exec('npm test'))).outcome).toBe('ran');
     // One denied-by-nothing but unlisted sub-command is enough to ask again.
@@ -422,7 +428,7 @@ describe('autoAllowBashIfSandboxed', () => {
       const result = await c.attempt('exec_command', exec(script));
       expect({script, outcome: result.outcome}).toEqual({script, outcome: 'prompt'});
     }
-    expect(c.ran).toEqual(['npm test']);
+    expect(c.ran).toEqual(['ls', 'npm test']);
   });
 
   test('a -c script is unwrapped only for a bare or system shell, never a planted ./bash', async () => {
@@ -552,9 +558,9 @@ describe('dangerouslyDisableSandbox', () => {
     }
   });
 
-  test('bypassPermissions runs it without a prompt, plan mode refuses it; a project file cannot loosen the setting', async () => {
+  test('bypassPermissions still prompts, plan mode refuses it, and project settings can only tighten', async () => {
     const bypass = await chain({mode: 'bypassPermissions'});
-    expect((await bypass.attempt('exec_command', escape('touch x'))).outcome).toBe('ran');
+    expect((await bypass.attempt('exec_command', escape('touch x'), 'once')).outcome).toBe('prompt');
     expect(bypass.launches.at(-1)!.sandbox?.unsandboxed).toBe(true);
     const plan = await chain({mode: 'plan'});
     const refused = await plan.attempt('exec_command', escape('touch x'));
@@ -848,7 +854,8 @@ describe('trusted additional directories and sandbox off', () => {
     expect((await plan.attempt('write', {path: join(granted, 'planned.txt'), content: 'no\n'})).outcome).toBe(
       'refused',
     );
-    expect((await plan.attempt('exec_command', exec('ls'))).outcome).toBe('refused');
+    expect((await plan.attempt('exec_command', exec('ls'))).outcome).toBe('ran');
+    expect((await plan.attempt('exec_command', exec('make'))).outcome).toBe('refused');
     expect(existsSync(join(granted, 'planned.txt'))).toBe(false);
   });
 
@@ -1098,12 +1105,13 @@ describe('trusted additional directories and sandbox off', () => {
   );
 });
 
-test('new defaults ask for shell approval, while plan and deny still refuse', async () => {
+test('defaults allow known-safe commands and ask for others, while plan and deny still refuse restricted commands', async () => {
   const regular = await chain({defaults: true});
-  expect((await regular.attempt('exec_command', exec('ls'))).outcome).toBe('prompt');
-  expect(regular.launches).toEqual([]);
+  expect((await regular.attempt('exec_command', exec('make'))).outcome).toBe('prompt');
+  expect((await regular.attempt('exec_command', exec('ls'))).outcome).toBe('ran');
   const plan = await chain({defaults: true, mode: 'plan'});
-  expect((await plan.attempt('exec_command', exec('ls'))).outcome).toBe('refused');
+  expect((await plan.attempt('exec_command', exec('ls'))).outcome).toBe('ran');
+  expect((await plan.attempt('exec_command', exec('make'))).outcome).toBe('refused');
   const deny = await chain({defaults: true, user: {permissions: {deny: ['Bash']}}});
   expect((await deny.attempt('exec_command', exec('ls'))).outcome).toBe('refused');
   expect(deny.launches).toEqual([]);

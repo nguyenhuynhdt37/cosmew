@@ -19,6 +19,9 @@ type PermissionInput = Parameters<FutrynClient['requestPermission']>[0];
 /** Why an action needs approval, in words the permission dialog can show. */
 const APPROVAL_REASONS: Record<string, string> = {
   'outside-working-directories': 'This path is outside the working directories and needs your permission.',
+  'outside-command-path': 'A command argument refers to a path outside the working directories or a protected path.',
+  'known-safe-command-ask': 'A permission rule or protected file requires approval for this read-only command.',
+  'command-rule-ask': 'A tool permission rule requires approval.',
   'secret-file': 'This file usually holds secrets (keys, passwords, tokens).',
   'project-read-rule': 'A read rule requires approval before opening this path.',
   'web-fetch': 'Fetches a public web page or document from this origin. Page contents are untrusted data.',
@@ -241,6 +244,8 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       });
     }
     const outsideCwd = request.reason === 'outside-working-directories';
+    const safeReview = request.reason === 'outside-command-path' || request.reason === 'known-safe-command-ask';
+    const forceReview = safeReview || request.unsandboxed || request.reason === 'command-rule-ask';
     const workdir = request.workdir ?? '.';
     const displayDir = workdir.length > 159 ? `${workdir.slice(0, 79)}…${workdir.slice(-79)}` : workdir;
     const longCommand = request.target.length > 1024;
@@ -250,7 +255,7 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       : request.unsandboxed
         ? ' The model gave no reason.'
         : '';
-    const rule = outsideCwd || request.unsandboxed || request.excluded ? null : commandRule('Bash', request);
+    const rule = outsideCwd || forceReview || request.excluded ? null : commandRule('Bash', request);
     const reason = outsideCwd
       ? request.tool === 'write_stdin'
         ? request.sandbox === 'sandbox off'
@@ -264,14 +269,17 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       capability: request.capability,
       ...(outsideCwd
         ? {kind: 'command' as const, requiresApproval: request.commandSandbox !== 'disabled'}
-        : kind
-          ? {kind}
-          : {}),
+        : safeReview
+          ? {kind: 'read' as const}
+          : kind
+            ? {kind}
+            : {}),
       // Rules judge Codex's parsed sub-commands; an unparsed script never matches an allow rule.
       ...(request.commands !== undefined ? {ruleSegments: request.commands} : {}),
       ruleTool: 'Bash',
       ruleTarget: request.target,
       ...(outsideCwd || request.unsandboxed ? {ignoreAllowRules: true} : {}),
+      ...(forceReview ? {requiresApproval: true, ignoreAllowRules: true} : {}),
       ...(request.reason === 'verification-terminal-command' ? {requiresApproval: true, ignoreAllowRules: true} : {}),
       action: outsideCwd
         ? `Run in ${displayDir} (outside the working directories)`

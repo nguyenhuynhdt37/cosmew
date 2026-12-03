@@ -108,7 +108,10 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         data.yield_time_ms,
         isWrite ? EXEC_LIMITS.stdinDefaultYieldMs : EXEC_LIMITS.pollDefaultYieldMs,
       );
-      const file = data.chars ? resolveWorkspacePath(options, session.cwd) : transportFile(options, session.cwd);
+      const file =
+        data.chars && data.chars !== '\u0003'
+          ? resolveWorkspacePath(options, session.cwd)
+          : transportFile(options, session.cwd);
       const command = `stdin ${data.session_id}: ${data.signal ?? JSON.stringify(data.chars)}`;
       const launch = session.sandbox ?? {mode: 'read-only' as const, network: false};
 

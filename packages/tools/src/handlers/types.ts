@@ -89,6 +89,13 @@ export type PreparedTool = {
       shell?: string;
       /** Codex-style classification (ADR 0040), computed once at authorization. */
       classification?: CommandClassification;
+      /** Direct, word-only commands eligible for the read policy and guarded runtime launch. */
+      safeCommands?: string[][];
+      safeTargets?: string;
+      programLaunch?: boolean;
+      authorizedEffect?: PermissionDecision['effect'];
+      login?: boolean;
+      escapeRequested?: boolean;
     }
 );
 export interface ToolHandler {

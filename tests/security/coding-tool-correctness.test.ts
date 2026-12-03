@@ -139,7 +139,8 @@ test('unhealthy sandbox allows owned host-session transport, while new sandbox l
     },
   });
   const invoke = (name: string, input: unknown) => dispatcher.invoke({id: crypto.randomUUID(), name, input});
-  expect((await invoke('exec_command', {cmd: 'cat'})).sessionId).toBe(id);
+  // A wrapper keeps stdin approval in effect for this session.
+  expect((await invoke('exec_command', {cmd: 'env cat'})).sessionId).toBe(id);
   expect(session?.sandbox.unsandboxed).toBe(true);
   expect((await invoke('write_stdin', {session_id: id})).status).toBe('ok');
   expect(prompts).toBe(1);

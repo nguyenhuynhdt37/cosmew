@@ -19,8 +19,8 @@ const cases = [
     input: {cmd: 'echo fixture', workdir: '..'},
     focus: '❯ 1. Yes',
   },
-  {name: 'disabled', enabled: false, excludedCommands: [], input: {cmd: 'echo fixture'}, focus: '❯ 1. Yes'},
-  {name: 'sandboxed', enabled: true, excludedCommands: [], input: {cmd: 'echo fixture'}, focus: '❯ 1. Yes'},
+  {name: 'disabled', enabled: false, excludedCommands: [], input: {cmd: 'printf ok'}, focus: '❯ 1. Yes'},
+  {name: 'sandboxed', enabled: true, excludedCommands: [], input: {cmd: 'printf ok'}, focus: '❯ 1. Yes'},
   {
     name: 'escape',
     enabled: true,
@@ -109,7 +109,7 @@ for (const width of [80, 36]) {
           expect(result.status).toBe('ok');
           expect(result.content).toContain('fixture command ran');
           expect(launches).toHaveLength(1);
-          expect(launches[0]).toMatchObject({command: 'echo fixture', sandbox: {unsandboxed: true}});
+          expect(launches[0]).toMatchObject({command: scenario.input.cmd, sandbox: {unsandboxed: true}});
         } else {
           expect(result.status).toBe('denied');
           expect(launches).toEqual([]);

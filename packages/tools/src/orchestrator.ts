@@ -26,11 +26,14 @@ import {
   evaluateExec,
   evaluateStdin,
   evaluateWrite,
+  isKnownSafeCommand,
+  isProgramLaunch,
   isSensitiveConfigKey,
   matchesExcludedCommand,
   PROTECTED_STATE_READ_REASON,
 } from '@cosmew/security';
 import {ensureShellParser, shellParsers} from './exec/shell-parse';
+import {reviewKnownSafePaths} from './exec/known-safe';
 import {toCodePointColumn, type LspDiagnostic} from '@cosmew/code-intel';
 import {WriteBoundaryError, WorkspaceDenied, type ResolvedPath} from '@cosmew/workspace';
 import {
@@ -79,9 +82,12 @@ type Authorization = {
   denialReason?: string;
 };
 type ProbeBlock = {probe: VerificationProbe; code: string; detail?: string};
+type PreparedCommand = Extract<PreparedTool, {kind: 'command'}>;
+type CommandPathReview = ReturnType<typeof reviewKnownSafePaths>;
 
 const ARCHIVE_TAIL_LIMIT = 8192;
 const ARCHIVE_SESSION_LIMIT = 128;
+const APPROVED_PROGRAM_SESSION_LIMIT = 128;
 const FORMAT_TOOLS = new Set(['edit', 'multiedit', 'write', 'apply_patch']);
 type ArchiveTail = {text: string; skipLine: boolean};
 type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
@@ -92,6 +98,7 @@ export class ToolOrchestrator {
   // Only in-flight duplicates are fenced. Completed calls are not cached/replayed across grants.
   private readonly active = new Set<string>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
+  private readonly approvedProgramSessions = new Map<string, string>();
   private readonly patchFormatter: PatchFormatter;
   private readonly workspace: VerificationWorkspace;
   private readonly browser: BrowserObservations;
@@ -904,6 +911,9 @@ export class ToolOrchestrator {
         );
         const probe = browserProbe ?? uiProbe;
         if (observation && probe) observation.probe = probe;
+      }
+      if (prepared.kind === 'command' && !prepared.stdin && output.status === 'ok' && output.sessionId) {
+        this.rememberProgramSession(prepared, output.sessionId, inputGeneration);
       }
       if (liveDenial) {
         const detail = probeCommand ? 'Terminal input permission changed.' : undefined;
@@ -2027,7 +2037,11 @@ export class ToolOrchestrator {
   }
 
   /** Exec policy for a launch, or stdin review for input to an owned session (ADR 0034, 0061). */
-  private commandDecision(prepared: Extract<PreparedTool, {kind: 'command'}>, file: ResolvedPath): PermissionDecision {
+  private commandDecision(
+    prepared: PreparedCommand,
+    file: ResolvedPath,
+    pathReview?: CommandPathReview,
+  ): PermissionDecision {
     const config = sandboxConfig(this.options);
     const decision = prepared.stdin
       ? this.stdinDecision(prepared.stdin, file, config.autoAllowBash)
@@ -2042,11 +2056,75 @@ export class ToolOrchestrator {
         });
     // Preserve hard denials and terminal transport (polls and interrupts).
     if (decision.effect !== 'ask') return decision;
-    if (config.permissionMode === 'plan' || this.options.analysisOnly?.()) {
+    const tool = prepared.toolName ?? 'exec_command';
+    const named = this.options.toolPolicy?.(tool);
+    const bash = this.options.commandPolicy?.({
+      tool: 'Bash',
+      target: prepared.command,
+      ...(prepared.classification ? {segments: prepared.classification.commands?.map(commandText) ?? null} : {}),
+    });
+    if (named === 'deny' || bash === 'deny') return {effect: 'deny', reason: 'command-rule-denied'};
+    if (pathReview?.decision.effect === 'deny') return pathReview.decision;
+    if (this.options.analysisOnly?.() || (config.permissionMode === 'plan' && (!pathReview || prepared.outsideCwd))) {
       return {effect: 'deny', reason: 'plan-mode'};
     }
-    if (!prepared.outsideCwd) return decision;
-    return {effect: 'ask', reason: 'outside-working-directories'};
+    if (prepared.outsideCwd) return {effect: 'ask', reason: 'outside-working-directories'};
+    if (prepared.escapeRequested) return {effect: 'ask', reason: 'unsandboxed-escalation'};
+    if (pathReview) {
+      if (pathReview.decision.effect === 'ask') return pathReview.decision;
+      if (named === 'ask' || bash === 'ask') return {effect: 'ask', reason: 'known-safe-command-ask'};
+      return pathReview.decision;
+    }
+    if (named === 'ask') return {effect: 'ask', reason: 'command-rule-ask'};
+    if (
+      decision.reason === 'stdin-unsandboxed' &&
+      bash !== 'ask' &&
+      prepared.sessionId &&
+      this.approvedProgramSessions.has(prepared.sessionId) &&
+      this.approvedProgramSessions.get(prepared.sessionId) === this.stdinLaunchIdentity(prepared, prepared.sessionId)
+    ) {
+      return {effect: 'allow', reason: 'stdin-approved-program'};
+    }
+    return decision;
+  }
+
+  private stdinLaunchIdentity(prepared: PreparedCommand, id: string): string | undefined {
+    const session = ownedStdinSession(this.options, prepared.runtime, id);
+    if (!session?.sandbox?.unsandboxed) return undefined;
+    if (!prepared.stdin && (session.command !== prepared.command || session.cwd !== prepared.file.absolute))
+      return undefined;
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          prepared.runtimeId,
+          this.options.sessionId?.(),
+          this.options.grants.generationFor('process.execute'),
+          session.cwd,
+          session.command,
+          session.tty,
+          session.sandbox,
+        ]),
+      )
+      .digest('hex');
+  }
+
+  private rememberProgramSession(prepared: PreparedCommand, id: string, generation: number): void {
+    if (
+      !prepared.sandbox?.unsandboxed ||
+      !prepared.programLaunch ||
+      generation !== this.options.grants.generationFor('process.execute')
+    )
+      return;
+    const identity = this.stdinLaunchIdentity(prepared, id);
+    if (!identity) return;
+    // Finished sessions no longer confer authority. Bound the map even for alternate runtimes.
+    for (const existing of this.approvedProgramSessions.keys()) {
+      if (!prepared.runtime.session?.(existing)) this.approvedProgramSessions.delete(existing);
+    }
+    if (this.approvedProgramSessions.size >= APPROVED_PROGRAM_SESSION_LIMIT) {
+      this.approvedProgramSessions.delete(this.approvedProgramSessions.keys().next().value!);
+    }
+    this.approvedProgramSessions.set(id, identity);
   }
 
   private stdinDecision(
@@ -2064,7 +2142,10 @@ export class ToolOrchestrator {
   private commandGrant(prepared: Extract<PreparedTool, {kind: 'command'}>): string {
     const {command, file, runtimeId, executionKey, excluded, outsideCwd} = prepared;
     // An in-root grant cannot substitute for consent to an external cwd after trust changes.
-    const scope = excluded || outsideCwd ? JSON.stringify([executionKey, Boolean(excluded), outsideCwd]) : executionKey;
+    const scope =
+      excluded || outsideCwd || prepared.safeTargets
+        ? JSON.stringify([executionKey, Boolean(excluded), outsideCwd, prepared.safeTargets])
+        : executionKey;
     return commandGrantTarget(prepared.grantCommand ?? command, file.absolute, runtimeId, scope);
   }
 
@@ -2074,6 +2155,7 @@ export class ToolOrchestrator {
     signal?: AbortSignal,
   ): Promise<Authorization> {
     const {command, file, runtime, label} = prepared;
+    let pathReview: CommandPathReview | undefined;
     if (!prepared.stdin) {
       // Codex-style classification (ADR 0040); a parser that cannot load fails closed.
       const ready = await ensureShellParser();
@@ -2095,12 +2177,28 @@ export class ToolOrchestrator {
         delete prepared.sandbox.denyRead;
         delete prepared.sandbox.denyWrite;
       }
+      // Do not use the rule classification's unwrapped shell for an implicit approval.
+      const plain = ready && !prepared.login ? shellParsers.plain(command) : null;
+      prepared.programLaunch = isProgramLaunch(plain);
+      if (
+        process.platform !== 'win32' &&
+        !prepared.toolName &&
+        !prepared.escapeRequested &&
+        !prepared.excluded &&
+        plain?.length &&
+        plain.every(isKnownSafeCommand)
+      ) {
+        prepared.safeCommands = plain;
+        pathReview = reviewKnownSafePaths(this.options, plain, file.absolute);
+        prepared.safeTargets = createHash('sha256').update(JSON.stringify(pathReview.targets)).digest('hex');
+      }
     }
     const policyDenied =
       prepared.toolName === 'verify_terminal' ? this.probeDenyRule('verify_terminal', prepared) : undefined;
     const decision: PermissionDecision = policyDenied
       ? {effect: 'deny', reason: 'verification-policy'}
-      : this.commandDecision(prepared, file);
+      : this.commandDecision(prepared, file, pathReview);
+    prepared.authorizedEffect = decision.effect;
     const probeAsk =
       prepared.toolName === 'verify_terminal' &&
       [prepared.toolName, 'exec_command'].some(tool => this.options.toolPolicy?.(tool) === 'ask');
@@ -2110,7 +2208,6 @@ export class ToolOrchestrator {
       !prepared.stdin &&
       !prepared.sandbox?.unsandboxed &&
       decision.effect !== 'deny' &&
-      sandboxConfig(this.options).permissionMode !== 'plan' &&
       !this.options.analysisOnly?.() &&
       !runtime.availability().ok
     ) {
@@ -2134,8 +2231,8 @@ export class ToolOrchestrator {
         commandSandbox = prepared.escalation ? 'escape' : 'excluded';
         sandbox = 'NO SANDBOX';
       } else if (prepared.sandbox.unsandboxed) {
-        commandSandbox = 'disabled';
-        sandbox = 'sandbox off';
+        commandSandbox = prepared.escapeRequested ? 'escape' : 'disabled';
+        sandbox = prepared.escapeRequested ? 'NO SANDBOX' : 'sandbox off';
       } else {
         commandSandbox = 'sandboxed';
         sandbox = `${runtime.label} · ${prepared.sandbox.mode === 'read-only' ? 'read-only' : 'sandboxed'}`;
@@ -2160,7 +2257,7 @@ export class ToolOrchestrator {
         // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
         scopeKey: grant,
         reason: probeAsk ? 'verification-terminal-command' : decision.reason,
-        ...(prepared.escalation ? {unsandboxed: true} : {}),
+        ...(prepared.escapeRequested || prepared.escalation ? {unsandboxed: true} : {}),
         ...(prepared.excluded ? {excluded: true} : {}),
         ...(prepared.classification?.dangerous ? {dangerous: true} : {}),
         ...(prepared.justification ? {justification: this.options.redact(prepared.justification)} : {}),
@@ -2203,8 +2300,11 @@ export class ToolOrchestrator {
         };
     }
     const grant = this.commandGrant(prepared);
-    const again = prepared.stdin?.chars === '' ? file : resolveWorkspacePath(this.options, prepared.workdir);
-    const current = this.commandDecision(prepared, again);
+    const transport = prepared.stdin && (!prepared.stdin.chars || prepared.stdin.chars === '\u0003');
+    const again = transport ? file : resolveWorkspacePath(this.options, prepared.workdir);
+    const pathReview =
+      prepared.safeCommands && reviewKnownSafePaths(this.options, prepared.safeCommands, again.absolute);
+    const current = this.commandDecision(prepared, again, pathReview);
     // The configured sandbox is part of the approval: a change before launch voids it (no retrofit).
     const config = sandboxConfig(this.options);
     const expectedWritableRoots =
@@ -2235,6 +2335,9 @@ export class ToolOrchestrator {
       again.kind !== 'directory' ||
       outsideWorkingDirectories(this.options, again.absolute) !== prepared.outsideCwd ||
       current.effect === 'deny' ||
+      (prepared.authorizedEffect === 'allow' && current.effect !== 'allow') ||
+      (pathReview &&
+        createHash('sha256').update(JSON.stringify(pathReview.targets)).digest('hex') !== prepared.safeTargets) ||
       sandboxChanged ||
       runtime.id !== runtimeId ||
       (viaSession && !this.options.grants.has('process.execute', grant))

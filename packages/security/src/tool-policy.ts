@@ -201,10 +201,9 @@ export class ChildSessionGrants extends SessionGrants {
 export const MAX_COMMAND_CHARS = 32 * 1024;
 
 /**
- * Policy for one command (ADR 0022, 0061). A command is never allowed here: the decision names
- * what kind of command it is, and `FutrynClient.requestPermission` applies rules and the
- * permission mode to that kind (a sandboxed command with `autoAllowBashIfSandboxed` is allowed by
- * default/acceptEdits; anything else asks). The reason selects the kind through
+ * Base policy for one command (ADR 0022, 0061, 0162). The command dispatcher applies known-safe
+ * authorization and the approval adapter applies rules and modes to requests that still ask.
+ * The reason selects the kind through
  * `APPROVAL_KIND_FOR_REASON`.
  * - `sandboxed-command`: runs in the OS sandbox and auto-allow is on;
  * - `process-execute`: runs in the sandbox but auto-allow is off;
@@ -256,7 +255,8 @@ export interface ExecPolicyContext extends ReadPolicyContext {
  * Terminal input review (ADR 0034, 0061). Input never widens a session's authority: the process
  * keeps its launch sandbox. Polls and an interrupt are transport, not new commands. Non-empty
  * input is a `stdin-sandboxed` request when the terminal runs in the OS sandbox (like a sandboxed
- * command) and `stdin-unsandboxed` otherwise. A session that can no longer satisfy a stricter
+ * command) and `stdin-unsandboxed` otherwise. The dispatcher checks launch authority for
+ * unsandboxed programs. A session that can no longer satisfy a stricter
  * current policy is refused ("start a new terminal"), because approval cannot retrofit
  * restrictions onto a running process.
  */
@@ -271,7 +271,7 @@ export function evaluateStdin(input: {
 }): PermissionDecision {
   if (input.chars.includes('\u0000')) return {effect: 'deny', reason: 'invalid-input'};
   if (!input.chars && !input.interrupt) return {effect: 'allow', reason: 'stdin-poll'};
-  if (input.interrupt || (!input.tty && input.chars === '\u0003')) return {effect: 'allow', reason: 'stdin-interrupt'};
+  if (input.interrupt || input.chars === '\u0003') return {effect: 'allow', reason: 'stdin-interrupt'};
   if (SANDBOX_MODE_RANK[input.launch.mode] > SANDBOX_MODE_RANK[input.current.mode])
     return {effect: 'deny', reason: 'stdin-policy-tightened'};
   if (input.launch.unsandboxed) return {effect: 'ask', reason: 'stdin-unsandboxed'};

@@ -9,6 +9,7 @@ import {SeatbeltRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 import {writeSandboxSettings} from '../sandbox-config';
+const approvalCommand = 'printf ok';
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
@@ -21,7 +22,7 @@ async function make(enabled = true, real = false) {
     () => rmSync(ws, {recursive: true, force: true}),
   );
   writeFileSync(join(ws, 'source.ts'), 'export const marker = 1;\n');
-  // These tests pin the approval dialog for commands, so sandboxed commands must still ask (ADR 0061).
+  // Keep sandbox auto-approval off to exercise prompts for ordinary commands.
   writeSandboxSettings(dir, false);
   let runs = 0,
     factories = 0,
@@ -84,7 +85,8 @@ async function make(enabled = true, real = false) {
     app.db.close();
   });
   const client = app.createFutrynClient(ws);
-  server.set({toolCall: {name: 'exec_command', args: JSON.stringify({cmd: 'rg -n marker source.ts'})}});
+  const cmd = real ? 'rg -n marker source.ts' : approvalCommand;
+  server.set({toolCall: {name: 'exec_command', args: JSON.stringify({cmd})}});
   app.registry.add(server.provider('chat', {id: 'commands', auth: 'none'}));
   await app.accounts.add('commands', 'fixture', {kind: 'none'});
   await client.discoverModels();
@@ -110,13 +112,13 @@ async function pending(c: Awaited<ReturnType<typeof make>>) {
 }
 test('direct API fixture: exact approval, command pairing, sanitized output and persisted resume', async () => {
   const c = await make();
-  await c.tui.submitPrompt('Locate marker with rg');
+  await c.tui.submitPrompt('Run the fixture command');
   await pending(c);
   expect(c.runs()).toBe(0);
   const prompt = c.client.listPendingPermissions()[0]!;
   expect(prompt.capability).toBe('process.execute');
-  expect(prompt.target).toBe('rg -n marker source.ts');
-  expect(c.tui.computeFrameSnapshot().plainText).toContain('rg -n marker source.ts');
+  expect(prompt.target).toBe(approvalCommand);
+  expect(c.tui.computeFrameSnapshot().plainText).toContain(approvalCommand);
   await c.tui.handleKey('1');
   await c.tui.idle();
   expect(c.runs()).toBe(1);
@@ -124,7 +126,7 @@ test('direct API fixture: exact approval, command pairing, sanitized output and 
   expect(answer.toolResults?.[0]).toMatchObject({name: 'exec_command', status: 'ok', exitCode: 0});
   expect(answer.toolResults?.[0]?.callId).toBe(answer.toolCalls?.[0]?.id);
   expect(answer.toolResults?.[0]?.content).not.toContain('\x1b');
-  expect(c.tui.computeFrameSnapshot().plainText).toContain('Searched for 1 pattern');
+  expect(c.tui.computeFrameSnapshot().plainText).toContain('Ran 1 shell command');
   const id = c.client.activeSession()!.id;
   const saved = c.app.conversations.get(id)!;
   expect(saved.messages.find(m => m.role === 'tool')?.content).toStartWith('Exit code: 0\nWall time:');
@@ -147,14 +149,12 @@ test('production FUTRYN keeps exec unadvertised and never executes an unsolicite
 });
 
 test.skipIf(process.platform !== 'darwin')(
-  'research-only FUTRYN TUI acceptance: approved rg executes in actual Seatbelt without project mutation',
+  'research-only FUTRYN TUI acceptance: known-safe rg executes without a prompt in actual Seatbelt without project mutation',
   async () => {
     const c = await make(true, true);
     const before = readFileSync(join(c.ws, 'source.ts'), 'utf8');
     await c.tui.submitPrompt('Locate marker with rg');
-    await pending(c);
-    expect(c.runs()).toBe(0);
-    await c.tui.handleKey('1');
+    expect(c.client.listPendingPermissions()).toHaveLength(0);
     await c.tui.idle();
     expect(c.runs()).toBe(1);
     expect(c.tui.getTranscript().at(-1)?.toolResults?.[0]).toMatchObject({exitCode: 0, status: 'ok'});
@@ -166,7 +166,7 @@ test.skipIf(process.platform !== 'darwin')(
 
 test('Escape at execution approval creates no process', async () => {
   const c = await make();
-  await c.tui.submitPrompt('Run rg');
+  await c.tui.submitPrompt(`Run ${approvalCommand}`);
   await pending(c);
   await c.tui.handleKey('Escape');
   await c.tui.idle();
@@ -240,7 +240,7 @@ test('CLI reuses its client runtime and shuts down owned runtimes once', async (
   const c = await make();
   for (let i = 0; i < 2; i++) {
     if (i) c.client.createSession();
-    await c.tui.submitPrompt('Locate marker');
+    await c.tui.submitPrompt(`Run ${approvalCommand}`);
     await pending(c);
     await c.tui.handleKey('1');
     await c.tui.idle();
@@ -254,9 +254,9 @@ test('CLI reuses its client runtime and shuts down owned runtimes once', async (
 test('!command shell mode uses the same dispatcher approval and sandbox; denial runs nothing and nothing reaches the model', async () => {
   const c = await make();
   const before = c.server.requests.length;
-  await c.tui.submitPrompt('!rg -n marker source.ts');
+  await c.tui.submitPrompt(`!${approvalCommand}`);
   await pending(c);
-  expect(c.client.listPendingPermissions()[0]!.target).toBe('rg -n marker source.ts');
+  expect(c.client.listPendingPermissions()[0]!.target).toBe(approvalCommand);
   await c.tui.handleKey('Escape');
   await c.tui.waitFor('Shell denied');
   expect(c.runs()).toBe(0);
@@ -265,7 +265,7 @@ test('!command shell mode uses the same dispatcher approval and sandbox; denial 
   await c.tui.handleKey('1');
   await c.tui.waitFor('source.ts:1:marker');
   expect(c.runs()).toBe(1);
-  expect(c.tui.frame()).toContain('⏺ Bash(rg -n marker source.ts)');
+  expect(c.tui.frame()).toContain(`⏺ Bash(${approvalCommand})`);
   expect(c.tui.frame()).toContain('source.ts:1:marker');
   expect(c.tui.getTranscript().at(-1)?.toolResults?.[0]?.exitCode).toBe(0);
   expect(c.server.requests.length).toBe(before);

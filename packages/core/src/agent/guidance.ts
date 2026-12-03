@@ -39,7 +39,7 @@ export function explorationGuidance(
       : []),
     ...(has('exec_command')
       ? [
-          'exec_command follows permissions and the configured sandbox (disabled by default; plan refuses commands). When enabled, it limits writes to the workspace and trusted additional directories, protects .git/Cosmew state, hides credentials (e.g. ~/.ssh), and proxies HTTP(S) to allowed domains (localhost direct). autoAllowBashIfSandboxed is false by default; when on, it skips prompts for sandboxed commands, while deny/ask rules still apply. dangerouslyDisableSandbox needs justification, always prompts, and fails if allowUnsandboxedCommands is false. Collect final exit status/output before claiming checks passed.' +
+          'exec_command follows permissions and the configured sandbox (disabled by default). Known-safe read-only commands can run in every permission mode. When enabled, the sandbox limits writes to the workspace and trusted additional directories, protects .git/Cosmew state, hides credentials (e.g. ~/.ssh), and proxies HTTP(S) to allowed domains (localhost direct). autoAllowBashIfSandboxed is false by default; when on, it skips prompts for sandboxed commands, while deny/ask rules still apply. dangerouslyDisableSandbox needs justification, always prompts, and fails if allowUnsandboxedCommands is false. Collect final exit status/output before claiming checks passed.' +
             (has('write_stdin')
               ? ' If <task-notification> already delivered them, do not call write_stdin unless truncated output is needed.'
               : '') +

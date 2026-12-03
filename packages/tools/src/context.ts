@@ -141,6 +141,8 @@ export interface ToolDispatcherOptions {
   networkPolicy?(origin: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current named-tool rule, rechecked after agent_message approval. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
+  /** Live Bash rule decision for dispatcher-managed command authorization. */
+  commandPolicy?(request: PermissionRuleRequest): 'allow' | 'ask' | 'deny' | undefined;
   /** Matched user-settings rule for a verification authorization request. */
   verificationDenyRule?(request: PermissionRuleRequest): string | undefined;
   /** Search deadline; defaults to 30 s. */

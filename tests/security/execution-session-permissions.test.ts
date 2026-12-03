@@ -54,13 +54,17 @@ test('command session grants bind the hard deadline and revocation still require
         await dispatcher.invoke({
           id: crypto.randomUUID(),
           name: 'exec_command',
-          input: {cmd: 'echo test', timeout_ms: timeout},
+          input: {cmd: 'printf test', timeout_ms: timeout},
         })
       ).status,
     ).toBe('ok');
   expect(prompts).toBe(2);
   grants.clear();
-  await dispatcher.invoke({id: crypto.randomUUID(), name: 'exec_command', input: {cmd: 'echo test', timeout_ms: 1000}});
+  await dispatcher.invoke({
+    id: crypto.randomUUID(),
+    name: 'exec_command',
+    input: {cmd: 'printf test', timeout_ms: 1000},
+  });
   expect(prompts).toBe(3);
   expect(runs).toBe(4);
 });

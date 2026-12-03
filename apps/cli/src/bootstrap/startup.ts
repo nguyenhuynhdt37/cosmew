@@ -1665,6 +1665,7 @@ export function startup(
             analysisOnly: () => runContext.profile.id === 'plan' || parentIsAnalysisOnly(),
             stateDirectory,
             toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
+            commandPolicy: request => permissionRuleDecision(client?.permissionRules(), request),
             readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),
             writePolicy: relative =>
               permissionRuleDecision(client?.permissionRules(), {tool: 'Edit', target: relative}),
@@ -2021,6 +2022,7 @@ export function startup(
           }
         },
         toolPolicy: tool => permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: tool}),
+        commandPolicy: request => permissionRuleDecision(client?.permissionRules(), request),
         networkPolicy: origin => permissionRuleDecision(client?.permissionRules(), {tool: 'WebFetch', target: origin}),
         verificationDenyRule,
         readPolicy: relative => permissionRuleDecision(client?.permissionRules(), {tool: 'Read', target: relative}),

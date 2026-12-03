@@ -289,9 +289,14 @@ test.skipIf(process.platform !== 'darwin')(
     expect(notes()).toBe(true);
     rmSync(join(x.root, 'notes.md'));
 
-    // plan refuses edits and commands.
-    const plan = await scripted(x, [edit, {name: 'exec_command', input: {cmd: 'ls'}}], ['--permission-mode', 'plan']);
-    expect(plan.results.map(r => r.status)).toEqual(['denied', 'denied']);
+    // plan refuses edits and ordinary commands while allowing known-safe reads.
+    const plan = await scripted(
+      x,
+      [edit, {name: 'exec_command', input: {cmd: 'printf ok'}}, {name: 'exec_command', input: {cmd: 'ls'}}],
+      ['--permission-mode', 'plan'],
+    );
+    expect(plan.results.map(r => r.status)).toEqual(['denied', 'denied', 'ok']);
+    expect(plan.results[2].exitCode).toBe(0);
     expect(notes()).toBe(false);
 
     // --allowedTools / --disallowedTools behave like `claude -p`.

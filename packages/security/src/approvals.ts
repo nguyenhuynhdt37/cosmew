@@ -30,6 +30,244 @@ export type DangerousCommandMatch = 'forced-rm' | 'other';
 
 const basename = (word: string) => word.split('/').filter(Boolean).at(-1) ?? '';
 
+const READ_ONLY_COMMANDS = new Set([
+  'cat',
+  'echo',
+  'false',
+  'grep',
+  'head',
+  'id',
+  'ls',
+  'nl',
+  'paste',
+  'pwd',
+  'rev',
+  'seq',
+  'stat',
+  'tail',
+  'tr',
+  'true',
+  'uname',
+  'uniq',
+  'wc',
+  'which',
+  'whoami',
+]);
+const GIT_READ_COMMANDS = new Set(['status', 'log', 'diff', 'show', 'branch']);
+export const SAFE_GIT_GLOBAL_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs'] as const;
+// Allowlist options because Git accepts abbreviations for some long options and future flags may write.
+const GIT_READ_OPTIONS = new Set([
+  'short',
+  'porcelain',
+  'long',
+  'branch',
+  'show-stash',
+  'ahead-behind',
+  'no-ahead-behind',
+  'untracked-files',
+  'ignored',
+  'oneline',
+  'graph',
+  'all',
+  'decorate',
+  'no-decorate',
+  'first-parent',
+  'reverse',
+  'no-merges',
+  'merges',
+  'abbrev-commit',
+  'no-abbrev-commit',
+  'abbrev',
+  'no-abbrev',
+  'max-count',
+  'skip',
+  'format',
+  'pretty',
+  'since',
+  'until',
+  'author',
+  'committer',
+  'grep',
+  'date',
+  'stat',
+  'shortstat',
+  'numstat',
+  'name-only',
+  'name-status',
+  'summary',
+  'patch',
+  'no-patch',
+  'color',
+  'no-color',
+  'no-ext-diff',
+  'no-textconv',
+  'cached',
+  'staged',
+  'check',
+  'exit-code',
+  'quiet',
+  'no-index',
+  'ignore-space-at-eol',
+  'ignore-space-change',
+  'ignore-all-space',
+  'ignore-blank-lines',
+  'word-diff',
+  'word-diff-regex',
+  'diff-filter',
+  'unified',
+  'relative',
+  'find-renames',
+  'find-copies',
+  'no-renames',
+  'renames',
+  'full-index',
+  'binary',
+]);
+const GIT_BRANCH_OPTIONS = new Set([
+  'list',
+  'all',
+  'remotes',
+  'show-current',
+  'verbose',
+  'no-color',
+  'color',
+  'sort',
+  'format',
+  'ignore-case',
+]);
+const gitLongOption = (arg: string, allowed: ReadonlySet<string>) =>
+  arg.startsWith('--') && allowed.has(arg.slice(2).split('=', 1)[0]!);
+
+/** Conservative adaptation of Codex is_known_safe_command / is_safe_to_call_with_exec. */
+export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean {
+  // Bare executable names select trusted PATH entries. Repository-relative executables never qualify.
+  if (!name) return false;
+  const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+  if (READ_ONLY_COMMANDS.has(name)) {
+    // Recursive traversal through symlinks can escape all explicit path arguments.
+    return name === 'grep'
+      ? !options.some(arg => /^--d|^-[^-]*[RD]/.test(arg))
+      : name !== 'ls' || !options.some(arg => /^--d|^-[^-]*L/.test(arg));
+  }
+  switch (name) {
+    case 'cd':
+      return args.length === 1 && !!args[0] && !args[0].startsWith('-');
+    case 'find':
+      // find treats predicates as options even after its optional '--'.
+      return !args.some(arg =>
+        /^-(?:exec|execdir|ok|okdir|delete|fls|fprint.*|fprintf|files0-from|L|follow)$/.test(arg),
+      );
+    case 'rg':
+      return !options.some(arg => /^--(?:pre|hostname-bin|search-zip|follow)(?:=|$)|^-[^-]*[zL]/.test(arg));
+    case 'sed':
+      return (
+        args[0] === '-n' &&
+        /^\d+(?:,\d+)?p$/.test(args[1] ?? '') &&
+        (args[2] === '--' || args.slice(2).every(arg => !arg.startsWith('-') || arg === '-'))
+      );
+    case 'base64':
+      return !options.some(arg => /^--(?:o|ou|out|outp|outpu|output)(?:=|$)|^-[^-]*o/.test(arg));
+    case 'git': {
+      const start = options.findIndex(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg));
+      if (start === -1) return false;
+      const [subcommand, ...flags] = options.slice(start);
+      if (!subcommand || !GIT_READ_COMMANDS.has(subcommand)) return false;
+      if (subcommand === 'branch') {
+        const list = flags.includes('--list');
+        return (
+          (options.length === args.length || list) &&
+          flags.every(arg =>
+            arg.startsWith('-') ? gitLongOption(arg, GIT_BRANCH_OPTIONS) || /^-[arv]+$/.test(arg) : list,
+          )
+        );
+      }
+      return flags.every(
+        arg =>
+          !arg.startsWith('-') ||
+          arg === '-' ||
+          gitLongOption(arg, GIT_READ_OPTIONS) ||
+          /^-(?:[0-9]+|[sbzpvw]+|[nU][0-9]*|u(?:no|normal|all)?)$/.test(arg),
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+const SCRIPT_SHELLS = new Set(['bash', 'sh', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'nu']);
+const SCRIPT_REPLS = new Set([
+  'python',
+  'python3',
+  'ipython',
+  'node',
+  'bun',
+  'deno',
+  'irb',
+  'ruby',
+  'perl',
+  'php',
+  'lua',
+  'r',
+]);
+const INTERACTIVE_LAUNCHERS = new Set([
+  'pwsh',
+  'powershell',
+  'cmd',
+  'psql',
+  'mysql',
+  'sqlite3',
+  'redis-cli',
+  'mongo',
+  'mongosh',
+  'ssh',
+  'telnet',
+  'nc',
+  'ftp',
+  'sftp',
+  'su',
+  'sudo',
+  'doas',
+  'env',
+  'exec',
+  'command',
+  'nohup',
+  'rlwrap',
+  'script',
+]);
+
+/** True when a single plain launch identifies a program that can receive approved terminal input. */
+export function isProgramLaunch(commands: readonly string[][] | null): boolean {
+  if (commands?.length !== 1) return false;
+  const [word, ...args] = commands[0]!;
+  if (!word) return false;
+  const name = basename(word.replaceAll('\\', '/'))
+    .toLowerCase()
+    .replace(/\.exe$/, '');
+  if (INTERACTIVE_LAUNCHERS.has(name)) {
+    return (
+      ['pwsh', 'powershell'].includes(name) &&
+      args[0]?.toLowerCase() === '-file' &&
+      !!args[1] &&
+      !args[1].startsWith('-')
+    );
+  }
+  if (name === 'docker' || name === 'kubectl') {
+    if (args.includes('attach') || (name === 'kubectl' && args.includes('exec'))) return false;
+    return !args.some(arg => /^--(?:interactive|tty)(?:=|$)|^-[^-]*[it]/.test(arg));
+  }
+  if (!SCRIPT_SHELLS.has(name) && !SCRIPT_REPLS.has(name) && !/^python3\.\d+$/.test(name)) return true;
+  // The operand must be a script, not an option value or a subcommand that starts a REPL.
+  const fileFlag = ['php', 'r'].includes(name) && ['-f', '--file'].includes(args[0] ?? '');
+  const runSubcommand = (name === 'bun' || name === 'deno') && args[0] === 'run';
+  const operands = args[0] === '--' || fileFlag || runSubcommand ? args.slice(1) : args;
+  const script = operands[0];
+  if (!script || script.startsWith('-') || args.some(arg => /^(?:-i|--interactive)$/.test(arg))) return false;
+  if (name === 'bun') return /[./\\]/.test(script);
+  if (name === 'deno') return runSubcommand;
+  if (name === 'node') return !['inspect', 'debug', 'repl'].includes(script);
+  return name !== 'r' || fileFlag;
+}
+
 /** Codex `extract_bash_command`: exactly `[bash|zsh|sh, -c|-lc, script]`. */
 export function extractShellScript(argv: string[]): string | null {
   if (argv.length !== 3) return null;

@@ -90,7 +90,7 @@ test('exposure does not authorize reads or commands, and duplicate payloads with
   const f = fixture(),
     tools = new ToolDispatcher(f.options);
   for (const name of ['read', 'exec_command']) {
-    const input = name === 'read' ? {path: '.env'} : {cmd: 'echo ok'};
+    const input = name === 'read' ? {path: '.env'} : {cmd: 'printf ok'};
     for (let i = 0; i < 2; i++)
       expect(await tools.invoke({id: crypto.randomUUID(), name, input})).toMatchObject({status: 'denied'});
   }
@@ -128,7 +128,7 @@ test('runtime availability and policy identity are rechecked after command appro
       return 'once';
     },
   });
-  expect(await tools.invoke({id: 'gate', name: 'exec_command', input: {cmd: 'echo ok'}})).toMatchObject({
+  expect(await tools.invoke({id: 'gate', name: 'exec_command', input: {cmd: 'printf ok'}})).toMatchObject({
     code: 'SANDBOX_UNAVAILABLE',
   });
   expect(f.runs()).toBe(0);
@@ -140,7 +140,7 @@ test('runtime availability and policy identity are rechecked after command appro
       return 'once';
     },
   });
-  expect(await changed.invoke({id: 'policy', name: 'exec_command', input: {cmd: 'echo ok'}})).toMatchObject({
+  expect(await changed.invoke({id: 'policy', name: 'exec_command', input: {cmd: 'printf ok'}})).toMatchObject({
     status: 'denied',
   });
   expect(g.runs()).toBe(0);

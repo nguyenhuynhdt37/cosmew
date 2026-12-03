@@ -1,8 +1,9 @@
 import {afterEach, expect, spyOn, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema, ProviderBillingError, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
+import {NativeCommandRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {redactJsonValue, runExec} from '../../apps/cli/src/exec';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
@@ -13,7 +14,11 @@ afterEach(async () => {
 });
 
 /** Provider wire fixture through the existing fetch port; no socket or OS execution claim. */
-async function setup(allow?: string[], assistantText = 'FINAL private-output-marker', runtime?: CommandRuntime) {
+async function setup(
+  allow?: string[],
+  assistantText = 'FINAL private-output-marker',
+  runtime?: CommandRuntime | ((root: string) => CommandRuntime),
+) {
   const root = mkdtempSync(join(tmpdir(), 'fyn-headless-run-'));
   let failure = false;
   let tool = 'read';
@@ -88,7 +93,7 @@ async function setup(allow?: string[], assistantText = 'FINAL private-output-mar
       ? {
           permissions: {allow},
           commands: () =>
-            runtime ?? {
+            (typeof runtime === 'function' ? runtime(root) : runtime) ?? {
               id: 'headless-command-fixture',
               label: 'headless fixture',
               availability: () => ({ok: true}),
@@ -333,6 +338,65 @@ test('headless runner uses real dispatcher, JSONL order and final response outpu
   expect(events.at(-1).type).toBe('turn.completed');
   expect(readFileSync(join(x.root, 'last.txt'), 'utf8')).toBe('FINAL [REDACTED]\n');
 });
+
+test.skipIf(process.platform === 'win32')(
+  'headless acceptEdits runs read-only Git and ls with no Bash allow rules',
+  async () => {
+    const x = await setup([], undefined, root => new NativeCommandRuntime({workspaceRoot: root, platform: 'win32'}));
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['/usr/bin/git', ...args], {
+        cwd: x.root,
+        env: {PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'},
+      });
+    expect(git('init', '-q').exitCode).toBe(0);
+    writeFileSync(join(x.root, 'tracked.txt'), 'original\n');
+    expect(git('add', 'tracked.txt').exitCode).toBe(0);
+    expect(
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture').exitCode,
+    ).toBe(0);
+    writeFileSync(join(x.root, 'tracked.txt'), 'changed tracked content\n');
+    writeFileSync(join(x.root, '.gitattributes'), 'tracked.txt filter=fixture\n');
+    writeFileSync(join(x.root, 'fsmonitor'), '#!/bin/sh\ntouch fsmonitor-ran\n', {mode: 0o700});
+    expect(git('config', 'core.fsmonitor', './fsmonitor').exitCode).toBe(0);
+    expect(git('config', 'filter.fixture.clean', 'touch filter-ran; cat').exitCode).toBe(0);
+    x.set({tool: 'exec_command', toolInput: {cmd: 'git status --short; ls -a'}});
+    const lines: string[] = [];
+    const output = spyOn(process.stdout, 'write').mockImplementation(value => {
+      lines.push(String(value));
+      return true;
+    });
+    let exit: number;
+    try {
+      exit = await runExec(x.app, {
+        prompt: 'inspect',
+        workspace: x.root,
+        permissions: {mode: 'acceptEdits'},
+        json: true,
+      });
+    } finally {
+      output.mockRestore();
+    }
+    const events = lines
+      .join('')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    const result = events.find(event => event.type === 'toolResult' && event.result.name === 'exec_command')?.result;
+    expect(result).toMatchObject({status: 'ok', exitCode: 0});
+    expect(exit).toBe(0);
+    expect(result.content).toContain('?? in.txt');
+    expect(result.content).toContain(' M tracked.txt');
+    expect(result.content).toMatch(/^\.git$/m);
+    expect(existsSync(join(x.root, 'fsmonitor-ran'))).toBe(false);
+    expect(existsSync(join(x.root, 'filter-ran'))).toBe(false);
+    const records = x.app.db
+      .query('SELECT phase, decision, reason FROM tool_audit WHERE call_id = ?')
+      .all(result.callId);
+    expect(records).toContainEqual({phase: 'decided', decision: 'allow', reason: 'known-safe-command'});
+    expect(records).toContainEqual({phase: 'completed', decision: null, reason: null});
+  },
+  15000,
+);
 
 for (const mode of ['default', 'acceptEdits', 'plan'] as const) {
   test(`headless ${mode} mode refuses network and returns the denial to the model without waiting`, async () => {

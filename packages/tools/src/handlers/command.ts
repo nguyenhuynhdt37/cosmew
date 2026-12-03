@@ -4,6 +4,7 @@ import {effectiveSandboxMode, sandboxConfig, type ToolDispatcherOptions, type To
 import {outsideWorkingDirectories, resolveWorkspacePath} from '../working-roots';
 import {EXEC_LIMITS, clampYield, execDescriptor, execInput, shellOf, type ExecInput} from '../exec/command';
 import {runCommand} from '../runtimes/process';
+import {guardKnownSafeRequest} from '../exec/known-safe';
 import type {PreparedTool, ToolHandler} from './types';
 
 const refuse = (code: string, content: string): ToolOutput => ({status: 'error', code, content});
@@ -59,10 +60,10 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
       const runtime = options.commands!;
       const config = sandboxConfig(options);
 
-      // With the sandbox disabled in settings every command already runs without it, so the escape
-      // hatch has nothing to escape from and is an ordinary command.
+      // With sandboxing off there is nothing to escape from. An explicit escape request still
+      // requires approval, without changing the command's effective sandbox.
       const escalated = input.dangerouslyDisableSandbox === true && config.enabled;
-      if (escalated && !input.justification)
+      if (input.dangerouslyDisableSandbox && !input.justification)
         return refuse(
           'INVALID_INPUT',
           'dangerouslyDisableSandbox needs a justification for the user. Nothing was run.',
@@ -129,6 +130,8 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
         runtimeId: runtime.id,
         executionKey,
         shell: shell!,
+        login: input.login,
+        escapeRequested: input.dangerouslyDisableSandbox,
         sandbox,
         ...(escalated ? {escalation: true} : {}),
         ...(input.justification ? {justification: input.justification} : {}),
@@ -149,7 +152,14 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
           const verificationOptions = verification?.enabled
             ? {captureOutput: true, verificationRunMarker: crypto.randomUUID()}
             : {};
-          return runCommand(runtime, {...request, ...verificationOptions, onOutput}, label, signal, canEscalate);
+          const launch = {...request, ...verificationOptions, onOutput};
+          return runCommand(
+            runtime,
+            prepared.safeCommands ? guardKnownSafeRequest(launch) : launch,
+            label,
+            signal,
+            canEscalate,
+          );
         },
       };
       return prepared;

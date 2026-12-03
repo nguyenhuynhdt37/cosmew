@@ -212,7 +212,10 @@ test('an in-root command approval cannot launch after its additional directory i
     },
     () => ({...DEFAULT_SANDBOX_CONFIG, additionalDirectories}),
   );
-  expect(await invoke(c.dispatcher, {cmd: 'pwd', workdir: f.dir})).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(await invoke(c.dispatcher, {cmd: 'printf ok', workdir: f.dir})).toMatchObject({
+    status: 'denied',
+    code: 'DENIED',
+  });
   expect(c.calls()).toBe(0);
 });
 
@@ -225,7 +228,7 @@ test('an existing in-root session grant cannot approve the same cwd after its ad
     async () => (++prompts === 1 ? 'session' : 'deny'),
     () => ({...DEFAULT_SANDBOX_CONFIG, additionalDirectories}),
   );
-  const input = {cmd: 'pwd', workdir: f.dir};
+  const input = {cmd: 'printf ok', workdir: f.dir};
   expect((await invoke(c.dispatcher, input)).status).toBe('ok');
   additionalDirectories = [];
   expect((await invoke(c.dispatcher, input)).status).toBe('denied');
@@ -241,7 +244,10 @@ test('cwd swapped during approval is denied again before execution', async () =>
     symlinkSync(f.dir, join(f.root, 'sub'));
     return 'once';
   });
-  expect(await invoke(c.dispatcher, {cmd: 'pwd', workdir: 'sub'})).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(await invoke(c.dispatcher, {cmd: 'printf ok', workdir: 'sub'})).toMatchObject({
+    status: 'denied',
+    code: 'DENIED',
+  });
   expect(c.calls()).toBe(0);
 });
 

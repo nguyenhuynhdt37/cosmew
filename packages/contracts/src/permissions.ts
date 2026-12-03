@@ -79,7 +79,7 @@ export type PermissionPromptResolution = z.infer<typeof permissionPromptResoluti
  *   sandbox with `sandbox.autoAllowBashIfSandboxed`; reads of ordinary files are free.
  * - acceptEdits: edits inside the working directory (and `additionalDirectories`) are approved;
  *   commands follow `default`.
- * - plan: read-only research; edits, commands and network are refused.
+ * - plan: read-only research; edits, ordinary commands and network are refused.
  * - bypassPermissions: skips ordinary prompts (`--dangerously-skip-permissions`). External
  *   command working directories still require approval. The OS sandbox and hard denials still apply.
  * The mode answers only what policy and rules left as `ask`; deny rules (and protected paths) win.
@@ -149,9 +149,9 @@ export function permissionModeDecision(mode: PermissionMode, kind: PermissionKin
 
 /** One-line explanation shown when Shift+Tab or /permissions changes the mode. */
 export const PERMISSION_MODE_HINTS: Record<PermissionMode, string> = {
-  default: 'Asks before file edits and before commands that no rule or the sandbox auto-allow covers.',
+  default: 'Asks before file edits and commands that need approval. Known-safe commands can run automatically.',
   acceptEdits: 'File edits in the working directory are approved; commands follow default.',
-  plan: 'Read-only: edits, commands and network are refused.',
+  plan: 'Read-only. Known-safe commands are available. Edits, other commands and network are refused.',
   bypassPermissions: 'Skips ordinary prompts. Commands in external directories still require approval.',
 };
 
