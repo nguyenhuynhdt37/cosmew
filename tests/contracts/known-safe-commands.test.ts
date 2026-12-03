@@ -1,5 +1,5 @@
 import {afterEach, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {permissionRuleDecision, type CommandOutcome, type CommandRuntime} from '@cosmew/contracts';
@@ -18,8 +18,7 @@ afterEach(() => {
   for (const root of temporary.splice(0)) rmSync(root, {recursive: true, force: true});
 });
 
-function fixture() {
-  const root = directory();
+function fixture(root = directory()) {
   const grants = new SessionGrants();
   const audit: ToolAuditRecord[] = [];
   const prompts: string[] = [];
@@ -48,7 +47,7 @@ function fixture() {
     run: async request => {
       if (!request.tty) return exited;
       const sessionId = crypto.randomUUID();
-      sessions.set(sessionId, {cwd: root, command: request.command, tty: true, sandbox: request.sandbox});
+      sessions.set(sessionId, {cwd: request.cwd, command: request.command, tty: true, sandbox: request.sandbox});
       return {...exited, kind: 'running', sessionId, output: ''};
     },
     session: id => sessions.get(id),
@@ -285,7 +284,6 @@ test('stdin reuses dispatcher launch authority for programs and preserves review
     'Rscript x.R',
     'tsx src/menu.ts',
     'ts-node src/menu.ts',
-    './app',
   ];
   for (const command of [
     ...automatic,
@@ -303,6 +301,7 @@ test('stdin reuses dispatcher launch authority for programs and preserves review
     'node inspect x.js',
     'tsx watch x.js',
     'python3 -i app.py',
+    './app',
     './app --inspect-brk=9229',
     './shell',
     'bash',
@@ -366,5 +365,54 @@ test('bun run can reuse stdin approval when the operand bypasses package-script 
   const fileLaunch = await f.exec('bun run ./menu.ts', {tty: true});
   const before = f.prompts.length;
   expect((await f.stdin(fileLaunch.sessionId!, 'x')).status).toBe('ok');
+  expect(f.prompts).toHaveLength(before);
+});
+
+test.each([
+  ['matching script in workspace root', '{"scripts":{"src/menu.ts":"bash"}}', true],
+  ['unrelated script in workspace root', '{"scripts":{"other":"echo package script"}}', false],
+  ['malformed workspace manifest', '{', true],
+])('Bun stdin approval with %s', async (_description, manifest, review) => {
+  const parent = directory();
+  const root = join(parent, 'workspace');
+  mkdirSync(join(root, 'nested/src'), {recursive: true});
+  const f = fixture(root);
+  writeFileSync(join(parent, 'package.json'), '{');
+  writeFileSync(join(root, 'package.json'), manifest);
+  writeFileSync(join(root, 'nested/package.json'), '{}');
+  writeFileSync(join(root, 'nested/src/menu.ts'), '');
+
+  for (const cmd of ['bun src/menu.ts', 'bun run src/menu.ts']) {
+    const launch = await f.exec(cmd, {tty: true, workdir: 'nested'});
+    expect(launch.sessionId).toBeDefined();
+    const before = f.prompts.length;
+    for (const input of ['x', 'y']) expect((await f.stdin(launch.sessionId!, input)).status).toBe('ok');
+    expect(f.prompts.slice(before)).toEqual(review ? ['stdin-unsandboxed', 'stdin-unsandboxed'] : []);
+  }
+});
+
+test('stdin approval requires a regular script with one link inside a trusted working directory', async () => {
+  const f = fixture();
+  const outside = directory();
+  const script = join(outside, 'external.js');
+  writeFileSync(script, '');
+  writeFileSync(join(f.root, 'original.js'), '');
+  linkSync(join(f.root, 'original.js'), join(f.root, 'linked.js'));
+  mkdirSync(join(f.root, 'directory.js'));
+  symlinkSync(script, join(f.root, 'alias.js'));
+
+  for (const cmd of ['node linked.js', 'node directory.js', `node '${script}'`, 'node alias.js']) {
+    const launch = await f.exec(cmd, {tty: true});
+    expect(launch.sessionId).toBeDefined();
+    const before = f.prompts.length;
+    expect((await f.stdin(launch.sessionId!, 'x')).status).toBe('ok');
+    expect(f.prompts.slice(before)).toEqual(['stdin-unsandboxed']);
+  }
+
+  f.config.additionalDirectories = [outside];
+  const launch = await f.exec('node alias.js', {tty: true});
+  expect(launch.sessionId).toBeDefined();
+  const before = f.prompts.length;
+  expect((await f.stdin(launch.sessionId!, 'x')).status).toBe('ok');
   expect(f.prompts).toHaveLength(before);
 });

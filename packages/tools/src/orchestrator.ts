@@ -59,6 +59,7 @@ import {ownedStdinSession} from './handlers/stdin';
 import {join} from 'node:path';
 import {VerificationWorkspace} from './verification-workspace';
 import {
+  additionalDirectories,
   resolveWorkspacePath,
   readTargetDecision,
   outsideWorkingDirectories,
@@ -2180,7 +2181,8 @@ export class ToolOrchestrator {
       // Do not use the rule classification's unwrapped shell for an implicit approval.
       const plain = ready && !prepared.login ? shellParsers.plain(command) : null;
       prepared.programLaunch =
-        prepared.sandbox?.unsandboxed && isProgramLaunch(plain, file.absolute, this.options.workspace.root);
+        prepared.sandbox?.unsandboxed &&
+        isProgramLaunch(plain, file.absolute, this.options.workspace.root, additionalDirectories(this.options));
       if (
         process.platform !== 'win32' &&
         !prepared.toolName &&
@@ -2308,6 +2310,7 @@ export class ToolOrchestrator {
         shellParsers.plain(prepared.command),
         again.absolute,
         this.options.workspace.root,
+        additionalDirectories(this.options),
       );
     }
     const pathReview =

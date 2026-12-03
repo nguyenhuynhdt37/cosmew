@@ -127,7 +127,7 @@ per-file OS sandbox for arbitrary third-party language servers.
 ## Lệnh đọc an toàn và stdin đã duyệt (ADR 0162)
 
 - Dispatcher tự duyệt lệnh đọc thuộc danh sách an toàn trên POSIX trong mọi chế độ quyền, kể cả `plan` và exec không TTY. Mọi thành phần của lệnh ghép phải đạt. Deny, ask tường minh, ngưỡng đường dẫn làm việc, chế độ workflow và sandbox vẫn áp dụng. Cờ `dangerouslyDisableSandbox` tiếp tục cần duyệt, kể cả trong bypass.
-- `write_stdin` tự duyệt dữ liệu vào chương trình đơn chạy ngoài sandbox nếu dispatcher đã cho phép launch trong cùng phiên. Shell, REPL, wrapper, lệnh opaque hoặc launch thiếu bằng chứng vẫn theo quy trình quyền cũ. Sandbox bật lại chặn dữ liệu vào phiên ngoài sandbox. Poll và tín hiệu vẫn được phép.
+- `write_stdin` tự duyệt dữ liệu vào chương trình đơn chạy ngoài sandbox nếu dispatcher đã cho phép launch trong cùng phiên và một trình thông dịch đã biết nhận đối số phân giải thành file script thường có một hard link trong thư mục làm việc đã tin cậy. Với cả `bun` và `bun run`, dispatcher kiểm tra `package.json` từ cwd đến gốc workspace hoặc gốc hệ thống tệp. Manifest không đọc hoặc parse được, hay có mục trong `scripts` với tên trùng đối số, yêu cầu duyệt từng lần nhập. Executable gọi trực tiếp, shell, REPL, wrapper, lệnh opaque và launch thiếu bằng chứng cũng qua luồng duyệt thường. Sandbox bật lại chặn dữ liệu vào phiên ngoài sandbox. Poll và tín hiệu vẫn được phép.
 - Audit lưu quyết định tự duyệt cùng kết quả thực thi. Tool schema và event giữ nguyên. [ADR 0162](../adr/0162-loosen-safe-commands-and-terminal-input.md)
 
 ## Working directories (ADR 0067, no contract bump)

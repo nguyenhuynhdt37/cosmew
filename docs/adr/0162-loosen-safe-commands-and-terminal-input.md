@@ -84,10 +84,13 @@ ngoài sandbox, stdin cho chương trình đơn như `bun src/menu.ts`,
 
 Danh sách tự duyệt gồm `node`, `bun` (gồm `bun run`), `deno run`, `python`,
 `python3`, `python3.x`, `ruby`, `perl`, `php` (gồm `-f`), `Rscript`, `tsx`
-và `ts-node` khi có đối số là file script. `bun run` trong cây có
-`package.json` cần đường dẫn rõ như `./src/menu.ts` vì Bun 1.4.4 có thể ưu
-tiên tên script trong manifest. Đường dẫn executable tương đối như `./app`
-hoặc `bin/tool` đủ điều kiện khi đích thật là file thực thi bên trong workspace.
+và `ts-node` khi có đối số trỏ đến file script thường chỉ có một hard link,
+với đích sau khi phân giải symlink nằm trong workspace hoặc thư mục bổ sung
+đã tin cậy. Cả `bun <script>` lẫn `bun run <script>` cần duyệt từng lần nhập
+nếu bất kỳ `package.json` nào từ cwd đến gốc workspace (hoặc gốc hệ thống
+tệp) không đọc hoặc parse được, hoặc có mục trong `scripts` với tên trùng
+chính xác đối số. Executable gọi trực tiếp như `./app` hay `bin/tool` cũng
+cần duyệt từng lần nhập.
 
 Cờ tương tác hoặc inspect, editor, pager, debugger, shell, REPL, wrapper
 và lệnh ghép hoặc opaque đều qua luồng duyệt stdin thông thường. Poll và

@@ -1,4 +1,4 @@
-import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {dirname, isAbsolute, join, relative, sep} from 'node:path';
 import type {PermissionKind} from '@cosmew/contracts';
 
@@ -217,28 +217,40 @@ const SCRIPT_INTERPRETERS = new Set([
   'ts-node',
 ]);
 
-// Bun run prefers a package script to a bare or unqualified relative filename.
-function bunRunHasExplicitFile(script: string, cwd: string): boolean {
-  if (isAbsolute(script) || /^\.\.?[/\\]/.test(script)) return true;
-  for (let directory = cwd; ; directory = dirname(directory)) {
-    if (lstatSync(join(directory, 'package.json'), {throwIfNoEntry: false})) return false;
-    if (directory === dirname(directory)) return true;
+// Both Bun launch forms can resolve the operand as a package script.
+function bunHasUnambiguousFile(script: string, cwd: string, workspaceRoot: string): boolean {
+  let directory = cwd;
+  while (true) {
+    const path = join(directory, 'package.json');
+    if (lstatSync(path, {throwIfNoEntry: false})) {
+      // Inspect a regular file without blocking on a repository-controlled FIFO.
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        if (!fstatSync(fd).isFile()) return false;
+        const manifest = JSON.parse(readFileSync(fd, 'utf8')) as {scripts?: unknown} | null;
+        const scripts = manifest?.scripts;
+        if (typeof scripts === 'object' && scripts !== null && Object.hasOwn(scripts, script)) return false;
+      } finally {
+        closeSync(fd);
+      }
+    }
+    const parent = dirname(directory);
+    if (directory === workspaceRoot || directory === parent) return true;
+    directory = parent;
   }
 }
 
 /** True when a single plain launch identifies a program that can receive approved terminal input. */
-export function isProgramLaunch(commands: readonly string[][] | null, cwd: string, workspaceRoot: string): boolean {
+export function isProgramLaunch(
+  commands: readonly string[][] | null,
+  cwd: string,
+  workspaceRoot: string,
+  additionalDirectories: readonly string[] = [],
+): boolean {
   if (commands?.length !== 1) return false;
   const [word, ...args] = commands[0]!;
   if (!word || args.some(arg => /^--(?:interactive|inspect[\w-]*)(?:=|$)|^-[^-]*i/.test(arg))) return false;
   try {
-    if (!isAbsolute(word) && (word.includes('/') || word.includes(sep))) {
-      const target = realpathSync.native(join(cwd, word));
-      const path = relative(workspaceRoot, target);
-      if (!path || path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return false;
-      accessSync(target, constants.X_OK);
-      return statSync(target).isFile();
-    }
     if (!SCRIPT_INTERPRETERS.has(word) && !/^python3\.\d+$/.test(word)) return false;
     const run = (word === 'bun' || word === 'deno') && args[0] === 'run';
     if (word === 'deno' && !run) return false;
@@ -247,8 +259,28 @@ export function isProgramLaunch(commands: readonly string[][] | null, cwd: strin
     if (!script || script.startsWith('-') || (!isAbsolute(script) && /^[\w.+-]+:/.test(script))) return false;
     if (word === 'node' && ['inspect', 'debug', 'repl'].includes(script)) return false;
     if (word === 'tsx' && script === 'watch') return false;
-    if (word === 'bun' && (run ? !bunRunHasExplicitFile(script, cwd) : !/[./]/.test(script))) return false;
-    return statSync(isAbsolute(script) ? script : join(cwd, script)).isFile();
+    if (word === 'bun' && !run && !/[./]/.test(script)) return false;
+    // Preserve symlink traversal before resolving any `..` components in the operand.
+    const target = realpathSync.native(isAbsolute(script) ? script : `${cwd}${sep}${script}`);
+    const inside = (root: string) => {
+      const path = relative(root, target);
+      return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+    };
+    if (
+      !inside(workspaceRoot) &&
+      !additionalDirectories.some(directory => {
+        try {
+          return inside(realpathSync.native(directory));
+        } catch {
+          return false;
+        }
+      })
+    ) {
+      return false;
+    }
+    const file = statSync(target);
+    if (!file.isFile() || file.nlink !== 1) return false;
+    return word !== 'bun' || bunHasUnambiguousFile(script, cwd, workspaceRoot);
   } catch {
     return false;
   }
