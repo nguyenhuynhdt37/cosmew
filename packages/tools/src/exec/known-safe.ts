@@ -1,9 +1,9 @@
-import {realpathSync} from 'node:fs';
+import {realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import type {CommandRequest, PermissionDecision} from '@cosmew/contracts';
 import {commandText, SAFE_GIT_GLOBAL_OPTIONS, SENSITIVE_HOME_PATHS} from '@cosmew/security';
-import {readDecision, type ToolDispatcherOptions} from '../context';
+import {readDecision, sandboxConfig, type ToolDispatcherOptions} from '../context';
 import {outsideWorkingDirectories} from '../working-roots';
 
 const NO_FILE_OPERANDS = new Set(['echo', 'false', 'id', 'pwd', 'seq', 'tr', 'true', 'uname', 'which', 'whoami']);
@@ -20,10 +20,11 @@ function fileOperands([name, ...args]: string[]): string[] {
       continue;
     }
     if (positional || !arg.startsWith('-')) paths.push(arg);
-    else if (arg.startsWith('--')) {
+    // A preceding option that takes a value can consume an apparent `--`.
+    if (arg.startsWith('--')) {
       const equal = arg.indexOf('=');
       if (equal !== -1 && !/^--(?:format|pretty)=/.test(arg)) paths.push(arg.slice(equal + 1));
-    } else {
+    } else if (arg.startsWith('-')) {
       const attached = /^(?:grep|rg)$/.test(name)
         ? /^-[^-]*?f(.+)$/.exec(arg)?.[1]
         : name === 'base64' || name === 'find'
@@ -36,6 +37,44 @@ function fileOperands([name, ...args]: string[]): string[] {
   return name === 'git' ? paths.map(arg => arg.replace(/^(?::\(literal\)|[^/:]+:)/, '')) : paths;
 }
 
+/** Identify ripgrep's search roots. An ambiguous option grammar cannot prove a file-only search. */
+function ripgrepSearchPaths(args: readonly string[]): string[] {
+  const operands: string[] = [];
+  let explicitPattern = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') {
+      operands.push(...args.slice(i + 1));
+      break;
+    }
+    if (!arg.startsWith('-') || arg === '-') operands.push(arg);
+    else if (arg === '--files') explicitPattern = true;
+    else if (/^(?:-[inFvwxHhsc]*[ef]|--(?:regexp|file))(?:$|=)/.test(arg)) {
+      explicitPattern = true;
+      if (!arg.includes('=')) i++;
+    } else if (/^-[inFvwxHhsc]*[ef].+/.test(arg)) explicitPattern = true;
+    else if (!/^(?:-[inFvwxHsc]+|--(?:hidden|ignore-case|line-number|fixed-strings|no-ignore))$/.test(arg)) return [];
+  }
+  return explicitPattern ? operands : operands.slice(1);
+}
+
+function implicitlyTraverses([name, ...args]: string[]): boolean {
+  // Git's tree and worktree queries may include paths absent from the command line.
+  if (name === 'git')
+    return args.find(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg)) !== 'branch';
+  if (name === 'find') return true;
+  if (name === 'grep') return args.some(arg => /^--(?:rec|dir)|^-[^-]*[rRd]/.test(arg));
+  return name === 'ls' && args.some(arg => /^--rec|^-[^-]*R/.test(arg));
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path, {throwIfNoEntry: false})?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export function reviewKnownSafePaths(
   options: ToolDispatcherOptions,
   commands: string[][],
@@ -44,10 +83,20 @@ export function reviewKnownSafePaths(
   let ask: PermissionDecision | undefined;
   const targets: string[] = [];
   const directories = new Set([cwd]);
+  const config = sandboxConfig(options);
+  const protectTraversal =
+    process.env.COSMEW_SANDBOX_HIDE_SECRETS !== undefined ||
+    !!config.denyRead?.length ||
+    (config.hasReadRestrictions ?? !!options.readPolicy);
+  const traversalAsk: PermissionDecision = {effect: 'ask', reason: 'known-safe-command-ask'};
   for (const command of commands) {
+    const searchPaths = protectTraversal && command[0] === 'rg' ? ripgrepSearchPaths(command.slice(1)) : undefined;
+    if (protectTraversal && (searchPaths?.length === 0 || searchPaths?.includes('') || implicitlyTraverses(command)))
+      ask ??= traversalAsk;
+    const paths = fileOperands(command);
     const cdTargets: string[] = [];
     for (const directory of directories) {
-      for (const path of fileOperands(command)) {
+      for (const path of paths) {
         if (!path || path === '-') continue;
         const raw = isAbsolute(path) ? path : directory + sep + path;
         let absolute: string;
@@ -78,6 +127,7 @@ export function reviewKnownSafePaths(
         });
         if (sensitive || outside) ask = {effect: 'ask', reason: 'outside-command-path'};
         else if (decision.effect === 'ask') ask ??= {effect: 'ask', reason: 'known-safe-command-ask'};
+        if (searchPaths?.includes(path) && !isFile(absolute)) ask ??= traversalAsk;
         if (command[0] === 'cd') cdTargets.push(absolute);
       }
     }

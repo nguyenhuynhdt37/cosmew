@@ -265,6 +265,8 @@ export interface SandboxConfig {
   permissionMode: PermissionMode;
   denyRead?: string[];
   denyWrite?: string[];
+  /** The effective read policy has at least one Read deny or ask rule, even with the sandbox off. */
+  hasReadRestrictions?: boolean;
 }
 
 /** Without a configured sandbox a dispatcher is read-only: nothing can write and nothing escapes. */

@@ -1,4 +1,5 @@
-import {realpathSync} from 'node:fs';
+import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs';
+import {dirname, isAbsolute, join, relative, sep} from 'node:path';
 import type {PermissionKind} from '@cosmew/contracts';
 
 /**
@@ -34,22 +35,17 @@ const READ_ONLY_COMMANDS = new Set([
   'cat',
   'echo',
   'false',
-  'grep',
   'head',
   'id',
-  'ls',
   'nl',
   'paste',
   'pwd',
   'rev',
   'seq',
   'stat',
-  'tail',
   'tr',
   'true',
   'uname',
-  'uniq',
-  'wc',
   'which',
   'whoami',
 ]);
@@ -142,23 +138,27 @@ const gitLongOption = (arg: string, allowed: ReadonlySet<string>) =>
 export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean {
   // Bare executable names select trusted PATH entries. Repository-relative executables never qualify.
   if (!name) return false;
-  const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
-  if (READ_ONLY_COMMANDS.has(name)) {
-    // Recursive traversal through symlinks can escape all explicit path arguments.
-    return name === 'grep'
-      ? !options.some(arg => /^--d|^-[^-]*[RD]/.test(arg))
-      : name !== 'ls' || !options.some(arg => /^--d|^-[^-]*L/.test(arg));
-  }
+  if (READ_ONLY_COMMANDS.has(name)) return true;
   switch (name) {
+    // Recursive traversal through symlinks can escape all explicit path arguments.
+    case 'grep':
+      return !args.some(arg => /^--d(?!ir)|^-[^-]*[RDS]/.test(arg));
+    case 'ls':
+      return !args.some(arg => /^--d|^-[^-]*L/.test(arg));
+    case 'tail':
+      // Follow can reopen a different file long after the dispatcher checked the operand.
+      return !args.some(arg => /^--f|^-[^-]*[fF]/.test(arg));
+    case 'wc':
+      return !args.some(arg => arg.startsWith('--f')); // GNU --files0-from reads implicit paths.
     case 'cd':
       return args.length === 1 && !!args[0] && !args[0].startsWith('-');
     case 'find':
       // find treats predicates as options even after its optional '--'.
       return !args.some(arg =>
-        /^-(?:exec|execdir|ok|okdir|delete|fls|fprint.*|fprintf|files0-from|L|follow)$/.test(arg),
+        /^-(?:[EHLPXdsx]*L|(?:exec|execdir|ok|okdir|delete|fls|fprint.*|fprintf|files0-from|follow)$)/.test(arg),
       );
     case 'rg':
-      return !options.some(arg => /^--(?:pre|hostname-bin|search-zip|follow)(?:=|$)|^-[^-]*[zL]/.test(arg));
+      return !args.some(arg => /^--(?:pre|hostname-bin|search-zip|follow)(?:=|$)|^-[^-]*[zL]/.test(arg));
     case 'sed':
       return (
         args[0] === '-n' &&
@@ -166,25 +166,34 @@ export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean 
         (args[2] === '--' || args.slice(2).every(arg => !arg.startsWith('-') || arg === '-'))
       );
     case 'base64':
-      return !options.some(arg => /^--(?:o|ou|out|outp|outpu|output)(?:=|$)|^-[^-]*o/.test(arg));
+      // An option that takes a value can consume an apparent `--` terminator.
+      return !args.some(arg => /^--(?:o|ou|out|outp|outpu|output)(?:=|$)|^-[^-]*o/.test(arg));
+    case 'uniq': {
+      const first = args.findIndex(arg => arg === '-' || arg === '--' || !arg.startsWith('-'));
+      return first === -1 || args.length - first <= (args[first] === '--' ? 2 : 1);
+    }
     case 'git': {
+      const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
       const start = options.findIndex(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg));
       if (start === -1) return false;
-      const [subcommand, ...flags] = options.slice(start);
+      const subcommand = options[start];
       if (!subcommand || !GIT_READ_COMMANDS.has(subcommand)) return false;
+      const flags = args.slice(start + 1);
       if (subcommand === 'branch') {
-        const list = flags.includes('--list');
-        return (
-          (options.length === args.length || list) &&
-          flags.every(arg =>
-            arg.startsWith('-') ? gitLongOption(arg, GIT_BRANCH_OPTIONS) || /^-[arv]+$/.test(arg) : list,
-          )
+        const list = options.slice(start + 1).includes('--list');
+        return flags.every((arg, index) =>
+          arg === '--' || !arg.startsWith('-')
+            ? list
+            : arg === '--sort' || arg === '--format'
+              ? !!flags[index + 1] && !flags[index + 1]!.startsWith('-')
+              : gitLongOption(arg, GIT_BRANCH_OPTIONS) || /^-[arv]+$/.test(arg),
         );
       }
       return flags.every(
         arg =>
           !arg.startsWith('-') ||
           arg === '-' ||
+          arg === '--' ||
           gitLongOption(arg, GIT_READ_OPTIONS) ||
           /^-(?:[0-9]+|[sbzpvw]+|[nU][0-9]*|u(?:no|normal|all)?)$/.test(arg),
       );
@@ -194,78 +203,55 @@ export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean 
   }
 }
 
-const SCRIPT_SHELLS = new Set(['bash', 'sh', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh', 'nu']);
-const SCRIPT_REPLS = new Set([
-  'python',
-  'python3',
-  'ipython',
+const SCRIPT_INTERPRETERS = new Set([
   'node',
   'bun',
   'deno',
-  'irb',
+  'python',
+  'python3',
   'ruby',
   'perl',
   'php',
-  'lua',
-  'r',
-]);
-const INTERACTIVE_LAUNCHERS = new Set([
-  'pwsh',
-  'powershell',
-  'cmd',
-  'psql',
-  'mysql',
-  'sqlite3',
-  'redis-cli',
-  'mongo',
-  'mongosh',
-  'ssh',
-  'telnet',
-  'nc',
-  'ftp',
-  'sftp',
-  'su',
-  'sudo',
-  'doas',
-  'env',
-  'exec',
-  'command',
-  'nohup',
-  'rlwrap',
-  'script',
+  'Rscript',
+  'tsx',
+  'ts-node',
 ]);
 
+// Bun run prefers a package script to a bare or unqualified relative filename.
+function bunRunHasExplicitFile(script: string, cwd: string): boolean {
+  if (isAbsolute(script) || /^\.\.?[/\\]/.test(script)) return true;
+  for (let directory = cwd; ; directory = dirname(directory)) {
+    if (lstatSync(join(directory, 'package.json'), {throwIfNoEntry: false})) return false;
+    if (directory === dirname(directory)) return true;
+  }
+}
+
 /** True when a single plain launch identifies a program that can receive approved terminal input. */
-export function isProgramLaunch(commands: readonly string[][] | null): boolean {
+export function isProgramLaunch(commands: readonly string[][] | null, cwd: string, workspaceRoot: string): boolean {
   if (commands?.length !== 1) return false;
   const [word, ...args] = commands[0]!;
-  if (!word) return false;
-  const name = basename(word.replaceAll('\\', '/'))
-    .toLowerCase()
-    .replace(/\.exe$/, '');
-  if (INTERACTIVE_LAUNCHERS.has(name)) {
-    return (
-      ['pwsh', 'powershell'].includes(name) &&
-      args[0]?.toLowerCase() === '-file' &&
-      !!args[1] &&
-      !args[1].startsWith('-')
-    );
+  if (!word || args.some(arg => /^--(?:interactive|inspect[\w-]*)(?:=|$)|^-[^-]*i/.test(arg))) return false;
+  try {
+    if (!isAbsolute(word) && (word.includes('/') || word.includes(sep))) {
+      const target = realpathSync.native(join(cwd, word));
+      const path = relative(workspaceRoot, target);
+      if (!path || path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return false;
+      accessSync(target, constants.X_OK);
+      return statSync(target).isFile();
+    }
+    if (!SCRIPT_INTERPRETERS.has(word) && !/^python3\.\d+$/.test(word)) return false;
+    const run = (word === 'bun' || word === 'deno') && args[0] === 'run';
+    if (word === 'deno' && !run) return false;
+    const fileFlag = word === 'php' && (args[0] === '-f' || args[0] === '--file');
+    const script = args[run || fileFlag || args[0] === '--' ? 1 : 0];
+    if (!script || script.startsWith('-') || (!isAbsolute(script) && /^[\w.+-]+:/.test(script))) return false;
+    if (word === 'node' && ['inspect', 'debug', 'repl'].includes(script)) return false;
+    if (word === 'tsx' && script === 'watch') return false;
+    if (word === 'bun' && (run ? !bunRunHasExplicitFile(script, cwd) : !/[./]/.test(script))) return false;
+    return statSync(isAbsolute(script) ? script : join(cwd, script)).isFile();
+  } catch {
+    return false;
   }
-  if (name === 'docker' || name === 'kubectl') {
-    if (args.includes('attach') || (name === 'kubectl' && args.includes('exec'))) return false;
-    return !args.some(arg => /^--(?:interactive|tty)(?:=|$)|^-[^-]*[it]/.test(arg));
-  }
-  if (!SCRIPT_SHELLS.has(name) && !SCRIPT_REPLS.has(name) && !/^python3\.\d+$/.test(name)) return true;
-  // The operand must be a script, not an option value or a subcommand that starts a REPL.
-  const fileFlag = ['php', 'r'].includes(name) && ['-f', '--file'].includes(args[0] ?? '');
-  const runSubcommand = (name === 'bun' || name === 'deno') && args[0] === 'run';
-  const operands = args[0] === '--' || fileFlag || runSubcommand ? args.slice(1) : args;
-  const script = operands[0];
-  if (!script || script.startsWith('-') || args.some(arg => /^(?:-i|--interactive)$/.test(arg))) return false;
-  if (name === 'bun') return /[./\\]/.test(script);
-  if (name === 'deno') return runSubcommand;
-  if (name === 'node') return !['inspect', 'debug', 'repl'].includes(script);
-  return name !== 'r' || fileFlag;
 }
 
 /** Codex `extract_bash_command`: exactly `[bash|zsh|sh, -c|-lc, script]`. */

@@ -1117,6 +1117,16 @@ test('defaults allow known-safe commands and ask for others, while plan and deny
   expect(deny.launches).toEqual([]);
 });
 
+test.each([
+  {user: {permissions: {allow: ['Bash'], deny: ['Read(secret/**)']}}},
+  {user: {permissions: {allow: ['Bash']}}, project: {permissions: {ask: ['Read(secret/**)']}}},
+])('recursive read review survives Bash allow, sandbox auto-allow and bypass mode %#', async settings => {
+  const c = await chain({mode: 'bypassPermissions', ...settings});
+  expect((await c.attempt('exec_command', exec('rg token'))).outcome).toBe('prompt');
+  expect((await c.attempt('exec_command', exec('cat README.md'))).outcome).toBe('ran');
+  expect((await c.attempt('exec_command', exec('cat secret/x'))).outcome).toBe(settings.project ? 'prompt' : 'refused');
+});
+
 test('a broad Edit allow cannot hide a per-file ask inside a multi-file patch', async () => {
   const c = await chain({mode: 'acceptEdits'});
   c.client.addPermissionRule('allow', 'Edit');

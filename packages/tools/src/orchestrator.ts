@@ -2179,7 +2179,8 @@ export class ToolOrchestrator {
       }
       // Do not use the rule classification's unwrapped shell for an implicit approval.
       const plain = ready && !prepared.login ? shellParsers.plain(command) : null;
-      prepared.programLaunch = isProgramLaunch(plain);
+      prepared.programLaunch =
+        prepared.sandbox?.unsandboxed && isProgramLaunch(plain, file.absolute, this.options.workspace.root);
       if (
         process.platform !== 'win32' &&
         !prepared.toolName &&
@@ -2302,6 +2303,13 @@ export class ToolOrchestrator {
     const grant = this.commandGrant(prepared);
     const transport = prepared.stdin && (!prepared.stdin.chars || prepared.stdin.chars === '\u0003');
     const again = transport ? file : resolveWorkspacePath(this.options, prepared.workdir);
+    if (prepared.programLaunch) {
+      prepared.programLaunch = isProgramLaunch(
+        shellParsers.plain(prepared.command),
+        again.absolute,
+        this.options.workspace.root,
+      );
+    }
     const pathReview =
       prepared.safeCommands && reviewKnownSafePaths(this.options, prepared.safeCommands, again.absolute);
     const current = this.commandDecision(prepared, again, pathReview);

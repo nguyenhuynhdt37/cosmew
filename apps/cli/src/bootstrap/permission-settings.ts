@@ -481,6 +481,7 @@ interface MemoizedSandboxPaths {
   additionalDirectories: string[];
   denyRead: string[];
   denyWrite: string[];
+  hasReadRestrictions: boolean;
 }
 
 const SANDBOX_PATHS_CACHE = new WeakMap<PermissionSettingsSnapshot, Map<string, MemoizedSandboxPaths>>();
@@ -516,6 +517,7 @@ export function sandboxConfigFromSettings(
       }),
       denyRead: sandboxPathGlobs(snapshot.rules.deny, 'Read', workspace, home),
       denyWrite: sandboxPathGlobs(snapshot.rules.deny, 'Edit', workspace, home),
+      hasReadRestrictions: [...snapshot.rules.deny, ...snapshot.rules.ask].some(rule => /^Read(?:\(|$)/.test(rule)),
     };
     byRoots.set(rootKey, paths);
   }
@@ -529,5 +531,6 @@ export function sandboxConfigFromSettings(
     permissionMode: mode,
     denyRead: paths.denyRead,
     denyWrite: paths.denyWrite,
+    hasReadRestrictions: paths.hasReadRestrictions,
   };
 }

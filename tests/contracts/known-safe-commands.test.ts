@@ -1,5 +1,5 @@
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {permissionRuleDecision, type CommandOutcome, type CommandRuntime} from '@cosmew/contracts';
@@ -69,10 +69,14 @@ function fixture() {
     workspace: new WorkspaceRoot(root),
     commands: runtime,
     grants,
-    sandbox: () => config,
+    sandbox: () => ({
+      ...config,
+      hasReadRestrictions: [...rules.ask, ...rules.deny].some(rule => /^Read(?:\(|$)/.test(rule)),
+    }),
     redact: s => s,
     audit: record => audit.push(record),
     commandPolicy: request => permissionRuleDecision(rules, request),
+    readPolicy: relative => permissionRuleDecision(rules, {tool: 'Read', target: relative}),
     approve: async request => {
       prompts.push(request.reason);
       return 'once';
@@ -112,17 +116,20 @@ test.each([
   'tr a b',
   'true',
   'uname',
-  'uniq file',
+  'uniq a',
+  'uniq -- file',
   'wc file',
   'which ls',
   'whoami',
   'find . -name "*.ts"',
   'rg --files .',
+  'rg token',
   'git status --short; ls -a',
   'git log -n 1',
   'git diff -- file',
   'git show HEAD',
   'git branch --list',
+  `git branch --list --format '%(refname:short)'`,
   'sed -n 1,5p file',
   'base64 -i file',
   'false || true && ls | head',
@@ -142,10 +149,15 @@ test.each([
   'find . -delete',
   'find -exec rm {} +',
   'find . -fprint result',
+  'find -XL .',
+  'find -XLf. -print',
+  'grep -rS token .',
   'rg --pre x foo',
   'rg -iz foo',
   'git -c core.pager=x log',
   'git diff --output=f',
+  'git log --format -- --output=f',
+  'git branch --sort --list new',
   'git log --ext-diff',
   'git branch -m new',
   'sed -i 1p f',
@@ -157,12 +169,71 @@ test.each([
   './ls',
   'ls *.ts',
   'base64 -oout',
+  'base64 -i -- -o out',
+  'uniq a b',
+  'uniq -- a b',
+  'uniq - b',
+  'tail -F file',
+  'wc --files0-from paths',
   'bash -lc "ls"',
   'rg -f/etc/passwd',
 ])('asks for unsafe look-alike: %s', async cmd => {
   const f = fixture();
   await f.exec(cmd);
   expect(f.prompts).toHaveLength(1);
+});
+
+test.each(['ask', 'deny'] as const)('recursive reads ask with a Read %s rule', async effect => {
+  const f = fixture();
+  mkdirSync(join(f.root, 'secret'));
+  writeFileSync(join(f.root, 'secret/x'), '');
+  writeFileSync(join(f.root, 'README.md'), '');
+  f.rules[effect].push('Read(secret/**)');
+  const recursive = [
+    'rg token',
+    'rg token .',
+    'rg -f README.md',
+    'rg --files',
+    'grep -r token .',
+    'grep --recursive token .',
+    'grep -R token .',
+    'grep -d recurse token .',
+    'grep --directories=recurse token .',
+    'find .',
+    'ls -R',
+    'ls --recursive',
+    'git diff --no-index . .',
+  ];
+  for (const cmd of recursive) await f.exec(cmd);
+  expect(f.prompts).toHaveLength(recursive.length);
+
+  for (const cmd of ['cat README.md', 'rg -n token README.md', 'rg -e token README.md']) {
+    expect((await f.exec(cmd)).status).toBe('ok');
+  }
+  expect(f.prompts).toHaveLength(recursive.length);
+
+  expect((await f.exec('cat secret/x')).status).toBe(effect === 'deny' ? 'denied' : 'ok');
+  expect(f.prompts).toHaveLength(recursive.length + (effect === 'ask' ? 1 : 0));
+});
+
+test.each(['.env', 'id_rsa', 'cert.pem'])('explicit secret file operands ask: %s', async file => {
+  const f = fixture();
+  writeFileSync(join(f.root, file), '');
+  await f.exec(`cat ${file}`);
+  expect(f.prompts).toEqual(['known-safe-command-ask']);
+});
+
+test('secret hiding makes implicit recursive reads ask', async () => {
+  const f = fixture();
+  const original = process.env.COSMEW_SANDBOX_HIDE_SECRETS;
+  process.env.COSMEW_SANDBOX_HIDE_SECRETS = '1';
+  try {
+    for (const cmd of ['rg token', 'grep -r token .', 'find .', 'ls -R']) await f.exec(cmd);
+    expect(f.prompts).toHaveLength(4);
+  } finally {
+    if (original === undefined) delete process.env.COSMEW_SANDBOX_HIDE_SECRETS;
+    else process.env.COSMEW_SANDBOX_HIDE_SECRETS = original;
+  }
 });
 
 test('Bash deny and ask, path protection and explicit escape take precedence', async () => {
@@ -195,10 +266,45 @@ test('Bash deny and ask, path protection and explicit escape take precedence', a
 
 test('stdin reuses dispatcher launch authority for programs and preserves review for shells and opaque commands', async () => {
   const f = fixture();
-  for (const command of [
+  mkdirSync(join(f.root, 'src'));
+  for (const file of ['src/menu.ts', 'app.py', 'x.js', 'x.php', 'x.rb', 'x.pl', 'x.R', 'inspect', 'watch']) {
+    writeFileSync(join(f.root, file), '');
+  }
+  writeFileSync(join(f.root, 'app'), '', {mode: 0o755});
+  symlinkSync('/bin/sh', join(f.root, 'shell'));
+  const automatic = [
     'bun src/menu.ts',
+    'bun run src/menu.ts',
     'python app.py',
+    'python3.12 app.py',
     'node x.js',
+    'deno run x.js',
+    'ruby x.rb',
+    'perl x.pl',
+    'php -f x.php',
+    'Rscript x.R',
+    'tsx src/menu.ts',
+    'ts-node src/menu.ts',
+    './app',
+  ];
+  for (const command of [
+    ...automatic,
+    'vim x',
+    'nano x',
+    'less x',
+    'more x',
+    'man sh',
+    'gdb ./a',
+    'lldb ./a',
+    'git rebase -i',
+    'top',
+    'bun',
+    'bun run menu',
+    'node inspect x.js',
+    'tsx watch x.js',
+    'python3 -i app.py',
+    './app --inspect-brk=9229',
+    './shell',
     'bash',
     'python',
     'node -i',
@@ -214,15 +320,21 @@ test('stdin reuses dispatcher launch authority for programs and preserves review
     const before = f.prompts.length;
     const written = await f.stdin(launch.sessionId!, 'x');
     expect(written.status).toBe('ok');
-    const automatic = ['bun src/menu.ts', 'python app.py', 'node x.js'].includes(command);
-    expect(f.prompts.length - before).toBe(automatic ? 0 : 1);
-    if (automatic)
-      expect(f.audit.some(record => record.callId === written.callId && record.decision === 'allow')).toBe(true);
+    if (automatic.includes(command)) {
+      expect(f.prompts).toHaveLength(before);
+      expect(
+        f.audit.some(record => record.callId === written.callId && record.reason === 'stdin-approved-program'),
+      ).toBe(true);
+    } else {
+      expect(f.prompts.slice(before)).toEqual(['stdin-unsandboxed']);
+    }
   }
 });
 
 test('unattested, revoked and sandbox-incompatible launches keep their existing stdin gate', async () => {
   const f = fixture();
+  mkdirSync(join(f.root, 'src'));
+  writeFileSync(join(f.root, 'src/menu.ts'), '');
   const id = crypto.randomUUID();
   f.sessions.set(id, {
     cwd: f.root,
@@ -242,4 +354,17 @@ test('unattested, revoked and sandbox-incompatible launches keep their existing 
   expect((await f.stdin(launch.sessionId!, '\u0003')).status).toBe('ok');
   expect(f.writes).toEqual(['x', 'x', '\u0003']);
   expect(f.prompts).toHaveLength(3);
+});
+
+test('bun run can reuse stdin approval when the operand bypasses package-script resolution', async () => {
+  const f = fixture();
+  writeFileSync(join(f.root, 'package.json'), JSON.stringify({scripts: {'menu.ts': 'echo package script'}}));
+  writeFileSync(join(f.root, 'menu.ts'), '');
+  const packageLaunch = await f.exec('bun run menu.ts', {tty: true});
+  await f.stdin(packageLaunch.sessionId!, 'x');
+  expect(f.prompts.at(-1)).toBe('stdin-unsandboxed');
+  const fileLaunch = await f.exec('bun run ./menu.ts', {tty: true});
+  const before = f.prompts.length;
+  expect((await f.stdin(fileLaunch.sessionId!, 'x')).status).toBe('ok');
+  expect(f.prompts).toHaveLength(before);
 });
