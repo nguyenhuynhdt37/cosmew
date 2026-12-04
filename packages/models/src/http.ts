@@ -251,6 +251,8 @@ export function decorate(
 }
 
 export interface CloudTransportOptions {
+  /** Optional host diagnostic. Called at HTTP dispatch, returning a hook for the first body chunk. */
+  observeRequest?: () => () => void;
   env?: Record<string, string | undefined>;
   homeDir?: string;
   onSecret?: (secret: string) => void;
@@ -414,6 +416,7 @@ export class ProviderTransport {
       });
     }
     let response: Response;
+    const firstBodyChunk = this.cloudOptions?.observeRequest?.();
     try {
       response = await this.fetchImpl(target, {...init, body: payload, headers, redirect: 'error'});
     } catch {
@@ -491,6 +494,7 @@ export class ProviderTransport {
           controller.close();
           return;
         }
+        if (size === 0 && chunk.value.byteLength > 0) firstBodyChunk?.();
         size += chunk.value.byteLength;
         if (size > limit) return fail(new FutrynError('PROTOCOL'));
         controller.enqueue(chunk.value);

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {providerSchema, ProviderBillingError, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
 import {NativeCommandRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {redactJsonValue, runExec} from '../../apps/cli/src/exec';
+import {execCli, redactJsonValue, runExec} from '../../apps/cli/src/exec';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -142,6 +142,7 @@ async function setup(
   return {
     app,
     root,
+    fetchFixture,
     views,
     taskNotifications,
     set: (options: {failure?: boolean; tool?: string; toolInput?: Record<string, unknown>}) => {
@@ -151,6 +152,73 @@ async function setup(
     },
   };
 }
+
+test('exec appends opt-in JSON timings after a fake-provider tool round and teardown', async () => {
+  const {root, fetchFixture} = await setup();
+  const previousHome = process.env.COSMEW_HOME;
+  const previousTimings = process.env.COSMEW_EXEC_TIMINGS;
+  process.env.COSMEW_HOME = join(root, 'state');
+  const provider = spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
+  const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
+  const stderr = spyOn(process.stderr, 'write').mockReturnValue(true);
+  const args = ['--cd', root, '--verify', 'off', 'Read in.txt'];
+  const lines = () =>
+    stdout.mock.calls.flatMap(([chunk]) =>
+      String(chunk)
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line)),
+    );
+  try {
+    delete process.env.COSMEW_EXEC_TIMINGS;
+    expect(await execCli(['--json', ...args])).toBe(0);
+    const normal = lines();
+    expect(normal.at(-1)?.type).toBe('turn.completed');
+    expect(normal.some(event => event.type === 'exec.timings')).toBe(false);
+
+    stdout.mockClear();
+    process.env.COSMEW_EXEC_TIMINGS = '1';
+    expect(await execCli(['--json', ...args])).toBe(0);
+    const events = lines();
+    expect(events.slice(0, -1).map(event => event.type)).toEqual(normal.map(event => event.type));
+    const timing = events.at(-1);
+    expect(timing).toMatchObject({type: 'exec.timings', processStartMs: 0, requestCount: 2});
+    expect(timing.requestStartsMs).toHaveLength(2);
+    expect(timing.requestStartsMs[0]).toBe(timing.firstRequestMs);
+    const ordered = [
+      timing.cliParsedMs,
+      timing.startupStartedMs,
+      timing.applicationReadyMs,
+      timing.verifyStartedMs,
+      timing.verifyFinishedMs,
+      timing.mcpStartedMs,
+      timing.mcpSettledMs,
+      timing.turnSubmittedMs,
+      timing.firstRequestMs,
+      timing.firstProviderByteMs,
+      timing.firstOutputMs,
+      timing.requestStartsMs[1],
+      timing.turnFinishedMs,
+      timing.shutdownFinishedMs,
+    ];
+    expect(ordered.every(value => typeof value === 'number' && value >= 0)).toBe(true);
+    expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
+    expect(timing.providerWaitMs).toBeGreaterThan(0);
+    expect(timing.toolMs).toBeGreaterThan(0);
+
+    stdout.mockClear();
+    expect(await execCli(args)).toBe(0);
+    expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join('')).toBe('FINAL private-output-marker\n');
+  } finally {
+    stderr.mockRestore();
+    stdout.mockRestore();
+    provider.mockRestore();
+    if (previousHome === undefined) delete process.env.COSMEW_HOME;
+    else process.env.COSMEW_HOME = previousHome;
+    if (previousTimings === undefined) delete process.env.COSMEW_EXEC_TIMINGS;
+    else process.env.COSMEW_EXEC_TIMINGS = previousTimings;
+  }
+});
 
 const TTY_LEASE_MS = 3000;
 

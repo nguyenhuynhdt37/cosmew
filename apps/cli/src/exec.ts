@@ -29,6 +29,7 @@ import {
 } from './bootstrap/startup';
 import {redactJsonValue, verifyHeadlessSelection} from './bootstrap/headless';
 import {writeMcpNotices} from './bootstrap/mcp';
+import {ExecTimings} from './exec-timings';
 import {ChatInput} from './input';
 
 export {redactJsonValue} from './bootstrap/headless';
@@ -233,6 +234,8 @@ export async function execCli(args: string[]): Promise<number> {
     process.stderr.write(HELP);
     return 64;
   }
+  const timings = options.json && process.env.COSMEW_EXEC_TIMINGS === '1' ? new ExecTimings() : undefined;
+  timings?.mark('cliParsedMs');
   const interactive = !!process.stdin.isTTY && options.prompt !== '-';
   const controller = new AbortController();
   const interrupt = () => {
@@ -255,7 +258,9 @@ export async function execCli(args: string[]): Promise<number> {
       options.prompt = Buffer.concat(chunks).toString('utf8');
       if (!options.prompt.trim()) return 64;
     }
-    app = startup(undefined, {permissions: options.permissions ?? {}});
+    timings?.mark('startupStartedMs');
+    app = startup(undefined, {permissions: options.permissions ?? {}, execTimings: timings});
+    timings?.mark('applicationReadyMs');
     for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);
     await app.migrationCleanup;
     if (rawVerifyQaModel !== undefined) {
@@ -264,7 +269,7 @@ export async function execCli(args: string[]): Promise<number> {
         app.accounts.list().map(account => account.id),
       );
     }
-    return await runExec(app, options, controller.signal, interactive);
+    return await runExec(app, options, controller.signal, interactive, timings);
   } catch (error) {
     const safe = controller.signal.aborted
       ? new FutrynError('CANCELLED')
@@ -274,12 +279,18 @@ export async function execCli(args: string[]): Promise<number> {
     process.stderr.write(JSON.stringify(safe) + '\n');
     return safe.code === 'INVALID_INPUT' ? 64 : 1;
   } finally {
+    timings?.finishTurn();
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', interrupt);
     try {
-      await app?.shutdownCommands();
+      try {
+        await app?.shutdownCommands();
+      } finally {
+        app?.db.close();
+      }
+      if (app) timings?.mark('shutdownFinishedMs');
     } finally {
-      app?.db.close();
+      if (timings) process.stdout.write(JSON.stringify(timings.record()) + '\n');
     }
   }
 }
@@ -340,6 +351,7 @@ export async function runExec(
   options: ExecOptions,
   signal?: AbortSignal,
   interactive = false,
+  timings?: ExecTimings,
 ): Promise<number> {
   let seq = 0;
   // Off retains the existing JSONL envelope for chat and goal execution.
@@ -456,7 +468,9 @@ export async function runExec(
       return 64;
     }
   }
+  timings?.mark('verifyStartedMs');
   const verified = await verifyHeadlessSelection(client, signal);
+  timings?.mark('verifyFinishedMs');
   if (verified) {
     failed(verified.error);
     return goal ? 1 : verified.exitCode;
@@ -484,6 +498,7 @@ export async function runExec(
     failed(new FutrynError('AUTH'));
     return goal ? 1 : 2;
   }
+  timings?.mark('mcpStartedMs');
   try {
     writeMcpNotices(await app.connectMcp(signal));
   } catch (error) {
@@ -492,6 +507,8 @@ export async function runExec(
       return 1;
     }
     process.stderr.write('Notice: MCP servers were not started.\n');
+  } finally {
+    timings?.mark('mcpSettledMs');
   }
   if (client.verification().mode !== 'off' && (options.resume || options.continueLatest) && client.activeSession()) {
     const recovered = await client.checkVerificationFreshness();
@@ -544,6 +561,7 @@ export async function runExec(
       const stopGoalEvents = client.observeGoal(event => emit({type: 'goal', event}));
       try {
         if (signal?.aborted) throw new FutrynError('CANCELLED');
+        timings?.mark('turnSubmittedMs');
         client.startGoal(goal.data);
         const final = await client.waitForGoal(signal);
         const summary = redact(final?.stopReason ?? final?.lastVerdict?.summary ?? 'Goal result unavailable.');
@@ -566,6 +584,7 @@ export async function runExec(
         let roundStart = 0;
         let roundHadTools = false;
         let provisionalText = '';
+        timings?.mark('turnSubmittedMs');
         for await (const event of client.sendMessage(message, {
           signal,
           ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),

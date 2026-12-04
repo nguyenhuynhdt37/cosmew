@@ -100,6 +100,7 @@ import {
 } from '@cosmew/tools';
 import {WebSearchClient, type SearchKeys} from '@cosmew/mcp';
 import {McpManager} from './mcp-manager';
+import type {ExecTimings} from '../exec-timings';
 import {PluginManager} from './plugin-manager';
 import {LspManager, buildServerSpecs} from '@cosmew/code-intel';
 import {
@@ -297,6 +298,7 @@ export function startup(
     commands?: (workspaceRoot: string, stateDirectory: string) => CommandRuntime;
     /** Session-only CLI launch permission overrides (ADR 0061). */
     permissions?: LaunchPermissionFlags;
+    execTimings?: ExecTimings;
   } = {},
 ) {
   const commandRuntimes = new CommandRuntimes();
@@ -502,7 +504,7 @@ export function startup(
   const policy = new ConfiguredNetworkPolicy();
   const googleAdc = new GoogleAdcTokenProvider();
 
-  const transport = (account: Account) => {
+  const transport = (account: Account, observeRequest?: () => () => void) => {
     const provider = structuredClone(registry.get(account.providerId));
     const owner = structuredClone(account);
     return new ProviderTransport(
@@ -517,6 +519,7 @@ export function startup(
       {
         onSecret: secret => redactor.register(secret),
         googleAdc,
+        observeRequest,
       },
     );
   };
@@ -573,6 +576,7 @@ export function startup(
   /** Tools the model may see. Cosmew runs every one of them; a provider only answers API requests (ADR 0049). */
   const modelTools = (account: Account, modelId: string, wiring: ConversationWiring): ToolPort | undefined => {
     const {tools} = wiring;
+    const timings = services.execTimings;
     if (!tools) return undefined;
     const withPatch = offersApplyPatch(modelId);
     return {
@@ -581,7 +585,9 @@ export function startup(
         return tools.descriptors().filter(tool => withPatch || tool.name !== 'apply_patch');
       },
       invoke: (call, signal, onOutput, onEvent, verification) =>
-        tools.invoke(call, signal, onOutput, onEvent, verification),
+        timings?.inTurn
+          ? timings.tool(() => tools.invoke(call, signal, onOutput, onEvent, verification))
+          : tools.invoke(call, signal, onOutput, onEvent, verification),
       verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
       verificationChangedPaths: () => tools.verificationChangedPaths?.() ?? [],
       verificationLiveServerUrls: () => tools.verificationLiveServerUrls?.() ?? [],
@@ -606,15 +612,19 @@ export function startup(
     forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
   ): ModelPort => {
     // Sessions may open before the advisory refresh completes. Resolve again at invocation.
-    const adapter = () =>
+    const timings = services.execTimings;
+    const adapter = (observeRequest?: () => () => void) =>
       new ProviderAdapter(
-        transport(account),
+        transport(account, observeRequest),
         selection.modelId,
         cachedModel(account, selection.modelId) ?? info,
         forkedPrompt,
       );
     return {
-      stream: (request, signal) => adapter().stream(request, signal),
+      stream: (request, signal) =>
+        timings?.inTurn
+          ? timings.stream(observeRequest => adapter(observeRequest).stream(request, signal))
+          : adapter().stream(request, signal),
       generate: (request, signal) => adapter().generate(request, signal),
     };
   };
