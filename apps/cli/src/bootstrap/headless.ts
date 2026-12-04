@@ -1,41 +1,52 @@
 import {FutrynError, ProviderBillingError} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {AccountVerificationFailure, FutrynClient} from '@cosmew/sdk';
+
+type HeadlessSelectionFailure = {ok: false; error: FutrynError; exitCode: number};
+
+export function headlessSelectionFailure(failure: AccountVerificationFailure): HeadlessSelectionFailure {
+  if (failure.reason === 'billing')
+    return {ok: false, error: new ProviderBillingError(failure.providerHint), exitCode: 3};
+  const codes = {auth: 'AUTH', 'no-account': 'AUTH', network: 'TRANSPORT', model: 'NOT_FOUND'} as const;
+  return {
+    ok: false,
+    error: new FutrynError(codes[failure.reason]),
+    exitCode: failure.reason === 'no-account' || failure.reason === 'model' ? 2 : 1,
+  };
+}
 
 /** Validate the current SDK selection with the same small provider request for exec and ACP. */
 export async function verifyHeadlessSelection(
   client: FutrynClient,
   signal?: AbortSignal,
-): Promise<{error: FutrynError; exitCode: number} | undefined> {
+  reuseRecent = false,
+): Promise<{ok: true; cached?: true} | HeadlessSelectionFailure> {
   const status = client.status();
   if (!status.activeAccount || status.activeAccount.status === 'logged-out' || !status.selection)
-    return {error: new FutrynError('AUTH'), exitCode: 2};
+    return headlessSelectionFailure({ok: false, reason: 'no-account'});
 
-  const verification = await client.verifyAccount(signal);
-  if (signal?.aborted) return {error: new FutrynError('CANCELLED'), exitCode: 1};
-  if (!verification.ok) {
-    if (verification.reason === 'billing')
-      return {error: new ProviderBillingError(verification.providerHint), exitCode: 3};
-    const codes = {auth: 'AUTH', 'no-account': 'AUTH', network: 'TRANSPORT', model: 'NOT_FOUND'} as const;
-    return {
-      error: new FutrynError(codes[verification.reason]),
-      exitCode: verification.reason === 'no-account' || verification.reason === 'model' ? 2 : 1,
-    };
-  }
-  const metadata = client.refreshModelMetadata({effortOnly: true});
-  if (metadata) {
-    let cancel: () => void = () => {};
-    try {
-      await Promise.race([
-        metadata,
-        new Promise<void>(resolve => {
-          cancel = resolve;
-          signal?.addEventListener('abort', cancel, {once: true});
-          if (signal?.aborted) resolve();
-        }),
-      ]);
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-    }
+  const verification = await client.verifyAccount(signal, {reuseRecent});
+  if (signal?.aborted) return {ok: false, error: new FutrynError('CANCELLED'), exitCode: 1};
+  return verification.ok ? verification : headlessSelectionFailure(verification);
+}
+
+/** Stop waiting on cancellation without interrupting a refresh shared by other consumers. */
+export async function waitForHeadlessMetadata(
+  metadata: Promise<void> | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!metadata || !signal) return metadata;
+  let cancel: () => void = () => {};
+  try {
+    await Promise.race([
+      metadata,
+      new Promise<void>(resolve => {
+        cancel = resolve;
+        signal.addEventListener('abort', cancel, {once: true});
+        if (signal.aborted) resolve();
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
   }
 }
 

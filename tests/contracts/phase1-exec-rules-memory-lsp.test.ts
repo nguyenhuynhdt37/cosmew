@@ -147,8 +147,8 @@ async function setupHeadlessApp(
 }
 
 describe('Phase 1 (Contract 1.69) — 1A: cosmew exec CI/CD upgrades', () => {
-  test('contract version is 1.102 and output JSON schema compiler rejects external $ref and oversized schemas', () => {
-    expect(CONTRACT_VERSION).toBe('1.102');
+  test('contract version is 1.104 and output JSON schema compiler rejects external $ref and oversized schemas', () => {
+    expect(CONTRACT_VERSION).toBe('1.104');
     const compiled = compileOutputJsonSchema(
       JSON.stringify({
         type: 'object',

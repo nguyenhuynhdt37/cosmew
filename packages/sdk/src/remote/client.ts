@@ -85,6 +85,7 @@ import {parseSlashCommand} from '../commands';
 import type {AccountLimits} from '../limits';
 import type {
   AccountVerification,
+  VerifyAccountOptions,
   AgentMode,
   BackendCapabilitiesReport,
   ConnectAccountInput,
@@ -1311,8 +1312,8 @@ export class RemoteCosmewClient implements CosmewClient {
   connectAccount(input: ConnectAccountInput, signal?: AbortSignal): Promise<Account> {
     return this.invokeRpc('connectAccount', [input, signal]) as Promise<Account>;
   }
-  verifyAccount(signal?: AbortSignal): Promise<AccountVerification> {
-    return this.invokeRpc('verifyAccount', [signal]) as Promise<AccountVerification>;
+  verifyAccount(signal?: AbortSignal, options?: VerifyAccountOptions): Promise<AccountVerification> {
+    return this.invokeRpc('verifyAccount', options ? [signal, options] : [signal]) as Promise<AccountVerification>;
   }
   diagnose(signal?: AbortSignal, generate = false): Promise<string> {
     return this.invokeRpc('diagnose', [signal, generate]) as Promise<string>;

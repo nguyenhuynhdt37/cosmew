@@ -12,7 +12,7 @@ for (const failure of ['newer database', 'invalid settings'] as const) {
       const state = mkdtempSync(join(tmpdir(), 'cosmew-tty-startup-'));
       const db = new Database(join(state, 'provider-auth.sqlite'));
       if (failure === 'newer database') {
-        db.exec('PRAGMA user_version=16;');
+        db.exec('PRAGMA user_version=17;');
       } else {
         db.exec('PRAGMA user_version=15; CREATE TABLE settings (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
         db.query('INSERT INTO settings VALUES (1, ?)').run(
@@ -43,7 +43,7 @@ for (const failure of ['newer database', 'invalid settings'] as const) {
         expect(output).toMatch(/\r?\nCosmew could not open state at /);
         expect(output).toContain(state);
         if (failure === 'newer database') {
-          expect(output).toContain('user_version 16 exceeds the supported maximum of 15');
+          expect(output).toContain('user_version 17 exceeds the supported maximum of 16');
         } else {
           expect(output).toContain('Stored settings could not be validated at $.unexpectedSetting.');
           expect(output).not.toContain('private fixture value');

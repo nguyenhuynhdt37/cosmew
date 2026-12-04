@@ -83,7 +83,7 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew acp                     Serve the Agent Client Protocol over stdio
   cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
-    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify off|light|strict|adaptive]
+    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account] [--verify off|light|strict|adaptive]
     [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
 
 Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, --model <id>, --project.

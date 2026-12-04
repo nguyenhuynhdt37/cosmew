@@ -28,6 +28,7 @@ import {
 } from '@cosmew/contracts';
 import {databasesWithSettingsRevision} from './database';
 export {openPrivateDatabase} from './database';
+export {SqliteAccountVerifications} from './account-verifications';
 export {
   MigrationOutbox,
   REMOVED_RUNTIMES,

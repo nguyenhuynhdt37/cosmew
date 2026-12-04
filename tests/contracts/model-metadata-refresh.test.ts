@@ -3,6 +3,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
+import {SqliteAccountVerifications} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec';
 import {needsEffortMetadata, sharedModelMetadata} from '../../apps/cli/src/bootstrap/model-metadata';
@@ -16,18 +17,23 @@ afterEach(async () => {
 const metadata = {
   xai: {models: {'grok-4.7': {reasoning_options: [{type: 'effort', values: ['low', 'medium', 'high', 'xhigh']}]}}},
 };
-async function fixture(options: {offline?: boolean; fail?: boolean; inject?: boolean; metadataAge?: number} = {}) {
+async function fixture(
+  options: {offline?: boolean; fail?: boolean; inject?: boolean; metadataAge?: number; fetch?: typeof fetch} = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'metadata-refresh-'));
   let calls = 0;
   let finish!: () => void;
+  const started = Promise.withResolvers<void>();
   const app = startup(join(root, 'state'), {
     vault: memoryVault(),
     offline: options.offline,
+    fetch: options.fetch,
     ...(options.inject === false
       ? {}
       : {
           modelsDevFetch: (async () => {
             calls++;
+            started.resolve();
             await new Promise<void>(resolve => {
               finish = resolve;
             });
@@ -64,7 +70,7 @@ async function fixture(options: {offline?: boolean; fail?: boolean; inject?: boo
         }
     });
   const client = app.createFutrynClient(root);
-  return {app, account, client, root, calls: () => calls, finish: () => finish()};
+  return {app, account, client, root, calls: () => calls, started: started.promise, finish: () => finish()};
 }
 test('cached startup refresh shares one request, persists levels and next offline launch reads them synchronously', async () => {
   const x = await fixture();
@@ -182,7 +188,7 @@ for (const stored of [false, true]) {
         {prompt: 'hello', workspace: x.root, json: false},
       );
       if (stored) {
-        await Promise.resolve();
+        await x.started;
         expect(sent).toBe(false);
         x.finish();
       }
@@ -196,3 +202,60 @@ for (const stored of [false, true]) {
     }
   });
 }
+
+test.each([
+  {cachedLevels: false, effort: undefined},
+  {cachedLevels: true, effort: 'low'},
+  {cachedLevels: false, effort: 'low'},
+])(
+  'warm exec resolves effort before sending ($cachedLevels cached levels, effort $effort)',
+  async ({cachedLevels, effort}) => {
+    const sent: unknown[] = [];
+    const x = await fixture({
+      fetch: (async (input, init) => {
+        const body = (await new Request(input, init).json()) as {stream?: boolean; reasoning_effort?: string};
+        sent.push(body);
+        const base = {id: 'fixture', created: 123, model: 'grok-4.7', object: 'chat.completion.chunk'};
+        const packets = [
+          {...base, choices: [{index: 0, delta: {role: 'assistant', content: 'Answer'}, finish_reason: null}]},
+          {...base, choices: [{index: 0, delta: {}, finish_reason: 'stop'}]},
+        ];
+        return new Response(
+          packets.map(packet => `data: ${JSON.stringify(packet)}\n\n`).join('') + 'data: [DONE]\n\n',
+          {
+            headers: {'content-type': 'text/event-stream'},
+          },
+        );
+      }) as typeof fetch,
+    });
+    if (cachedLevels)
+      x.app.settings.update(state => {
+        state.catalogs[0]!.models[0]!.capabilities.reasoning = 'supported';
+        state.catalogs[0]!.models[0]!.reasoningEfforts = ['low', 'high'];
+      });
+    new SqliteAccountVerifications(x.app.db).record({
+      accountId: x.account.id,
+      authGeneration: 1,
+      providerId: x.account.providerId,
+      modelId: 'grok-4.7',
+    });
+    const output = spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      const run = runExec(x.app, {prompt: 'hello', workspace: x.root, json: true, effort});
+      if (effort && !cachedLevels) {
+        // The injected response is still pending when exec reaches the metadata request.
+        await x.started;
+        expect(x.calls()).toBe(1);
+        expect(sent).toHaveLength(0);
+        x.finish();
+      }
+      expect(await run).toBe(0);
+      expect(x.calls()).toBe(effort && !cachedLevels ? 1 : 0);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({stream: true});
+      expect((sent[0] as {reasoning_effort?: string}).reasoning_effort).toBe(effort);
+    } finally {
+      output.mockRestore();
+    }
+  },
+);

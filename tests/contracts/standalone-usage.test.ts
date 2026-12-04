@@ -172,15 +172,15 @@ test('schema 11 migrates billing additively and future schemas fail closed', () 
     db.exec('DROP TABLE session_usage; PRAGMA user_version=11;');
     db.close();
     db = openPrivateDatabase(root);
-    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 13});
+    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
     const migrated = new SqliteConversations(db);
     expect(migrated.get(id)?.messages[0]?.content).toBe('legacy context');
     expect(migrated.get(id)?.additionalUsage).toBeUndefined();
     migrated.addUsage(id, billed);
     expect(migrated.get(id)?.additionalUsage?.inputTokens).toBe(1000);
-    db.exec('PRAGMA user_version=16;');
+    db.exec('PRAGMA user_version=17;');
     expect(() => openPrivateDatabase(root)).toThrow();
-    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 17});
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});

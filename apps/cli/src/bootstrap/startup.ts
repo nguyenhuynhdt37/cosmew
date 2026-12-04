@@ -158,11 +158,14 @@ import {
   SqliteToolOutputArchive,
   SqliteSettings,
   SqliteBackgroundTaskHistory,
+  SqliteAccountVerifications,
   ToolAuditStore,
   openPrivateDatabase,
 } from '@cosmew/persistence';
 import {
   FutrynClient,
+  accountVerificationFailure,
+  type AccountVerificationFailure,
   SLASH_COMMANDS,
   parseSlashCommand,
   type FetchCustomModelsInput,
@@ -271,6 +274,7 @@ interface ConversationWiring {
   /** Trusted lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, ADR 0120). */
   hooks?: HookPort;
   modeInstructions?: () => string | undefined;
+  observeModelStream?: () => ((failure: AccountVerificationFailure) => void) | undefined;
 }
 
 /**
@@ -306,6 +310,23 @@ export function startup(
   process.umask(0o077);
   const db = openPrivateDatabase(directory);
   const settings = new SqliteSettings(db);
+  const accountVerifications = new SqliteAccountVerifications(db);
+  const verificationKey = (account: Account, modelId: string) => ({
+    accountId: account.id,
+    authGeneration: account.authGeneration ?? 1,
+    providerId: account.providerId,
+    modelId,
+  });
+  const invalidateVerification = (account: Account, modelId: string, failure: AccountVerificationFailure) => {
+    try {
+      accountVerifications.invalidate(
+        verificationKey(account, modelId),
+        failure.reason === 'model' ? 'model' : 'account',
+      );
+    } catch {
+      // Preserve the provider's error if storage has become unavailable.
+    }
+  };
   try {
     settings.update(state => {
       state.chatgptHostID ??= crypto.randomUUID();
@@ -610,6 +631,7 @@ export function startup(
     selection: Selection,
     info: ModelInfo,
     forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
+    observeModelStream?: ConversationWiring['observeModelStream'],
   ): ModelPort => {
     // Sessions may open before the advisory refresh completes. Resolve again at invocation.
     const timings = services.execTimings;
@@ -621,11 +643,30 @@ export function startup(
         forkedPrompt,
       );
     return {
-      stream: (request, signal) =>
-        timings?.inTurn
-          ? timings.stream(observeRequest => adapter(observeRequest).stream(request, signal))
-          : adapter().stream(request, signal),
-      generate: (request, signal) => adapter().generate(request, signal),
+      async *stream(request, signal) {
+        const reportFailure = observeModelStream?.();
+        try {
+          yield* timings?.inTurn
+            ? timings.stream(observeRequest => adapter(observeRequest).stream(request, signal))
+            : adapter().stream(request, signal);
+        } catch (error) {
+          const failure = accountVerificationFailure(error);
+          if (failure) {
+            invalidateVerification(account, selection.modelId, failure);
+            reportFailure?.(failure);
+          }
+          throw error;
+        }
+      },
+      async generate(request, signal) {
+        try {
+          return await adapter().generate(request, signal);
+        } catch (error) {
+          const failure = accountVerificationFailure(error);
+          if (failure) invalidateVerification(account, selection.modelId, failure);
+          throw error;
+        }
+      },
     };
   };
 
@@ -822,7 +863,10 @@ export function startup(
     const conversationTools = modelTools(account, selection.modelId, wiring);
     return new Conversation(
       selection,
-      redactModel(modelPort(account, selection, info, wiring.forkedPromptPrefix?.()), redactor),
+      redactModel(
+        modelPort(account, selection, info, wiring.forkedPromptPrefix?.(), wiring.observeModelStream),
+        redactor,
+      ),
       wiring.historyWorkspace
         ? new SqliteConversations(db, value => redactor.text(value), wiring.historyWorkspace)
         : conversations,
@@ -906,6 +950,7 @@ export function startup(
     const checksKey = provider.id === 'openrouter' && provider.baseURL === OPENROUTER_API;
     // Manual catalogs (no model list) can only be validated by generating.
     const generates = !nonBillable && (generate || (provider.catalog === 'manual' && provider.auth !== 'oauth'));
+    let modelId = account.defaultModel;
     try {
       if (checksKey) {
         const info = await transport(account).json('key', signal);
@@ -918,12 +963,19 @@ export function startup(
       const discovered = cached.length ? {models: cached, stale: false} : await discoverModels(account, signal);
       if (discovered.stale) throw new FutrynError('TRANSPORT');
 
-      const modelId = account.defaultModel ?? discovered.models.find(m => isCodingModel(m))?.id;
+      modelId ??= discovered.models.find(m => isCodingModel(m))?.id;
       if (generates && !modelId) throw new FutrynError('NOT_FOUND');
       if (generates && modelId) await generateProbe(account, modelId, signal);
       if (signal?.aborted) throw new FutrynError('CANCELLED');
 
       accounts.validation(account.id, true, account);
+      if (generates && modelId) {
+        try {
+          accountVerifications.record(verificationKey(account, modelId));
+        } catch {
+          // The probe succeeded. A cache write is optional and a future exec can probe again.
+        }
+      }
       let validation = 'model-discovery';
       if (generates) validation = 'generation';
       else if (checksKey) validation = 'authenticated-key-and-model-discovery';
@@ -936,7 +988,18 @@ export function startup(
         checkedAt: new Date().toISOString(),
       };
     } catch (error) {
-      if (error instanceof FutrynError && ['AUTH', 'FORBIDDEN'].includes(error.code)) {
+      const failure = accountVerificationFailure(error);
+      if (failure) {
+        invalidateVerification(account, modelId ?? '', failure);
+      } else if (
+        generates &&
+        modelId &&
+        error instanceof FutrynError &&
+        (error.code === 'INVALID_INPUT' || error.code === 'UNSUPPORTED')
+      ) {
+        invalidateVerification(account, modelId, {ok: false, reason: 'model'});
+      }
+      if (failure?.reason === 'auth') {
         accounts.validation(account.id, false, account);
       }
       throw error;
@@ -1111,6 +1174,7 @@ export function startup(
       deferWorkspaceDiscovery?: boolean;
       migrateLegacyRules?: 'overlay';
       waitForMcp?: (signal?: AbortSignal) => Promise<void>;
+      exec?: {onFirstModelFailure: (failure: AccountVerificationFailure) => FutrynError | undefined};
     } = {},
   ): FutrynClient => {
     const contextBudget = projectContextOptions(contextOptions);
@@ -1862,12 +1926,16 @@ export function startup(
       sessionBusy(sessionId) ||
       runningScheduledSessions.has(sessionId) ||
       sessionScheduler.list(sessionId).some(job => job.status === 'running');
+    let firstExecModelError: FutrynError | undefined;
     const goalRunner = new GoalRunner({
       store: goalStore,
       isBusy: goalBusy,
-      executeTurn: (sessionId, prompt, context, signal) => {
+      executeTurn: async (sessionId, prompt, context, signal) => {
         if (!client || client.activeSession()?.id !== sessionId) throw new FutrynError('POLICY');
-        return client.executeGoalTurn(prompt, context, signal);
+        const result = await client.executeGoalTurn(prompt, context, signal);
+        // A cached selection failure stops the goal before it can request an evaluation.
+        if (firstExecModelError) throw firstExecModelError;
+        return result;
       },
       evaluator: new ProviderGoalEvaluator({
         redact: text => redactor.text(text),
@@ -2338,8 +2406,21 @@ export function startup(
       },
     };
 
+    let modelStreamOpened = false;
+    const execOptions = clientOptions.exec;
     /** Every session of this client is wired the same way. */
     const wiring: ConversationWiring = {
+      observeModelStream:
+        execOptions &&
+        (() => {
+          // The compaction fallback can consume the first stream error and try another request.
+          if (firstExecModelError) throw firstExecModelError;
+          if (modelStreamOpened) return;
+          modelStreamOpened = true;
+          return failure => {
+            firstExecModelError = execOptions.onFirstModelFailure(failure);
+          };
+        }),
       historyWorkspace: canonicalWorkspace,
       tools: toolPort,
       skills: skillPort,
@@ -3124,6 +3205,14 @@ export function startup(
         await accounts.logout(accounts.get(idOrAlias).id, remove);
       },
       validateAccount,
+      hasRecentAccountVerification: key => {
+        try {
+          return accountVerifications.isFresh(key);
+        } catch {
+          // A failed cache read still permits the regular provider probe.
+          return false;
+        }
+      },
       listQuotaSources: () => conversations.listQuotaSources(canonicalWorkspace),
       fetchAccountLimits: (account, signal) => {
         const provider = registry.get(account.providerId);
@@ -3138,6 +3227,7 @@ export function startup(
       },
       discoverModels,
       refreshModelMetadata,
+      skipAdvisoryMetadataOnSend: !!clientOptions.exec,
       cachedModels,
       addManualModel: (account, modelId) => catalog(account).manual(modelId),
       selectModel: (account, model, project) => {

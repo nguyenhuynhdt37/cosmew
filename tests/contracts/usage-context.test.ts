@@ -70,7 +70,7 @@ test('SQLite v1 migration preserves conversations; cancelled/failed usage persis
   legacy.close();
   const db = openPrivateDatabase(dir);
   cleanup.push(() => db.close());
-  expect((db.query('PRAGMA user_version').get() as any).user_version).toBe(13);
+  expect((db.query('PRAGMA user_version').get() as any).user_version).toBe(16);
   expect(
     (db.query('PRAGMA table_info(messages)').all() as {name: string}[]).some(column => column.name === 'parts'),
   ).toBe(true); // v3 tool parts
@@ -120,8 +120,8 @@ test('SQLite v1 migration preserves conversations; cancelled/failed usage persis
   }
   const future = directory();
   const invalid = new Database(join(future, 'provider-auth.sqlite'));
-  // 14 and 15 are known additive schemas this build opens; the first unknown one is 16.
-  invalid.exec('PRAGMA user_version=16');
+  // Schema 17 is newer than the latest supported migration.
+  invalid.exec('PRAGMA user_version=17');
   invalid.close();
   expect(() => openPrivateDatabase(future)).toThrow();
 });

@@ -4,8 +4,7 @@ import {join, resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
-/** Highest schema this build can open: its own (13) plus newer additive-only schemas. */
-const MAX_COMPATIBLE_SCHEMA = 15;
+const MAX_COMPATIBLE_SCHEMA = 16;
 
 export const databasesWithSettingsRevision = new WeakSet<Database>();
 
@@ -29,8 +28,7 @@ export function openPrivateDatabase(directory: string): Database {
     const db = (opened = new Database(path, {strict: true}));
     db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;');
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
-    // Schemas 14 (team_tasks) and 15 (three indexes) written by newer builds are additive: this build
-    // can use them unchanged. Anything newer is refused, and user_version is never lowered.
+    // Schemas 14 (team_tasks) and 15 (three indexes) are additive and their objects are preserved.
     if (version > MAX_COMPATIBLE_SCHEMA) {
       const error = new FutrynError('STORAGE');
       error.message = `Database user_version ${version} exceeds the supported maximum of ${MAX_COMPATIBLE_SCHEMA}.`;
@@ -183,7 +181,28 @@ export function openPrivateDatabase(directory: string): Database {
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);`);
       if (!conversationColumns.some(column => column.name === 'title'))
         db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
-      if (version < 13) db.exec('PRAGMA user_version=13;');
+      // v16 (ADR 0163): durable account and model verification receipts.
+      if (version < 16) {
+        db.exec(`CREATE TABLE IF NOT EXISTS account_verifications (
+          account_id TEXT NOT NULL, auth_generation INTEGER NOT NULL,
+          provider_id TEXT NOT NULL, model_id TEXT NOT NULL, verified_at_ms INTEGER NOT NULL,
+          PRIMARY KEY(account_id, auth_generation, provider_id, model_id));
+          CREATE TRIGGER IF NOT EXISTS account_verifications_prune AFTER UPDATE OF data ON settings
+          WHEN json_extract(OLD.data, '$.accounts') IS NOT json_extract(NEW.data, '$.accounts') BEGIN
+            DELETE FROM account_verifications
+            WHERE NOT EXISTS (
+              SELECT 1 FROM json_each(NEW.data, '$.accounts') account
+              WHERE account.value ->> 'id' = account_id
+                AND account.value ->> 'providerId' = provider_id
+                AND coalesce(account.value ->> 'authGeneration', 1) = auth_generation
+                AND account.value ->> 'status' <> 'logged-out'
+            );
+          END;
+          CREATE TRIGGER IF NOT EXISTS account_verifications_clear AFTER DELETE ON settings BEGIN
+            DELETE FROM account_verifications;
+          END;
+          PRAGMA user_version=16;`);
+      }
     })();
     databasesWithSettingsRevision.add(db);
     return db;

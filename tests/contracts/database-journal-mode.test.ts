@@ -15,6 +15,8 @@ test('a new database uses WAL', () => {
   roots.push(root);
   const db = openPrivateDatabase(root);
   expect((db.query('PRAGMA journal_mode').get() as {journal_mode: string}).journal_mode).toBe('wal');
+  expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+  expect(db.query('SELECT * FROM account_verifications').all()).toEqual([]);
   db.close();
 });
 
@@ -40,19 +42,29 @@ test('an older process holding the database open in rollback-journal mode does n
   }
 });
 
-// A newer Cosmew build migrated this state to schema 14 (team_tasks) or 15 (indexes only). Both are
-// additive, so this build must open them without failing and must never downgrade user_version.
-for (const newer of [14, 15])
-  test(`an additive schema ${newer} database opens and keeps its version`, () => {
+for (const previous of [13, 14, 15])
+  test(`schema ${previous} upgrades to verification storage while preserving existing data`, () => {
     const root = mkdtempSync(join(tmpdir(), 'cosmew-schema-'));
     roots.push(root);
-    openPrivateDatabase(root).close();
     const raw = new Database(join(root, 'provider-auth.sqlite'));
-    raw.exec(`CREATE TABLE IF NOT EXISTS team_tasks (id TEXT PRIMARY KEY, session_id TEXT, updated_at TEXT);
-      PRAGMA user_version=${newer};`);
+    raw.exec(`CREATE TABLE conversations (id TEXT PRIMARY KEY, selection TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, title TEXT, workspace TEXT);
+      INSERT INTO conversations(id, selection) VALUES ('fixture', '{}');
+      PRAGMA user_version=${previous};`);
+    if (previous >= 14) {
+      raw.exec(`CREATE TABLE team_tasks (id TEXT PRIMARY KEY, session_id TEXT, updated_at TEXT);
+        INSERT INTO team_tasks VALUES ('task-fixture', 'fixture', 'fixture-time');`);
+    }
+    if (previous === 15) raw.exec('CREATE INDEX fixture_team_task_index ON team_tasks(session_id)');
     raw.close();
     const db = openPrivateDatabase(root);
-    expect((db.query('PRAGMA user_version').get() as {user_version: number}).user_version).toBe(newer);
+    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+    expect(db.query('SELECT * FROM account_verifications').all()).toEqual([]);
+    expect(db.query('SELECT id FROM conversations').all()).toEqual([{id: 'fixture'}]);
+    if (previous >= 14) expect(db.query('SELECT id FROM team_tasks').all()).toEqual([{id: 'task-fixture'}]);
+    if (previous === 15)
+      expect(db.query("SELECT name FROM sqlite_schema WHERE name = 'fixture_team_task_index'").get()).toEqual({
+        name: 'fixture_team_task_index',
+      });
     db.close();
   });
 
@@ -61,12 +73,12 @@ test('a schema newer than every known additive version is still refused', () => 
   roots.push(root);
   openPrivateDatabase(root).close();
   const raw = new Database(join(root, 'provider-auth.sqlite'));
-  raw.exec('PRAGMA user_version=16;');
+  raw.exec('PRAGMA user_version=17;');
   raw.close();
-  expect(() => openPrivateDatabase(root)).toThrow('Database user_version 16 exceeds the supported maximum of 15.');
+  expect(() => openPrivateDatabase(root)).toThrow('Database user_version 17 exceeds the supported maximum of 16.');
   const unchanged = new Database(join(root, 'provider-auth.sqlite'), {readonly: true});
   try {
-    expect(unchanged.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+    expect(unchanged.query('PRAGMA user_version').get()).toEqual({user_version: 17});
   } finally {
     unchanged.close();
   }

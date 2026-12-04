@@ -4,7 +4,7 @@ import type {Readable, Writable} from 'node:stream';
 import {FutrynError, type PermissionPromptRequest, type PermissionResolutionScope} from '@cosmew/contracts';
 import {parseSlashCommand, SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 import {version} from '../../package.json';
-import {verifyHeadlessSelection} from '../bootstrap/headless';
+import {verifyHeadlessSelection, waitForHeadlessMetadata} from '../bootstrap/headless';
 import type {Application} from '../bootstrap/startup';
 import {promptContent} from './prompt';
 import {AcpConnection, invalidParams, object, RpcError} from './rpc';
@@ -283,11 +283,13 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       }
       const verification = await verifyHeadlessSelection(client, rpc.signal);
       if (rpc.signal.aborted) throw new RpcError(-32603, 'ACP connection closed');
-      if (verification) {
+      if (!verification.ok) {
         if (verification.error.code === 'AUTH')
           throw new RpcError(-32000, 'Run cosmew and /login first, then select an active model.');
         throw new RpcError(-32603, new FutrynError(verification.error.code).message);
       }
+      await waitForHeadlessMetadata(client.refreshModelMetadata({effortOnly: true}), rpc.signal);
+      if (rpc.signal.aborted) throw new RpcError(-32603, 'ACP connection closed');
       if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
       const id = resumeId ?? client.createSession().id;
       launchMode(client); // Session creation resets the SDK mode to its settings default.

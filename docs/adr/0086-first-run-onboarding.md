@@ -38,6 +38,7 @@ The integration dialog syncs provider and model metadata after connecting. The c
 local model availability, admits the user's prompt to the session, and the runner handles provider
 errors from that prompt's stream. [Integration dialog](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/component/dialog-integration.tsx) · [Composer](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/tui/src/component/prompt/index.tsx) · [Runner step](https://github.com/anomalyco/opencode/blob/9268e29823012e527d1b5ed98e3201cbedaafb4c/packages/core/src/session/runner/step.ts)
 
-`cosmew exec` verifies the account and selection before starting its turn. Provider billing is non-retryable.
-Headless verification emits `PROVIDER_BILLING` in the existing failure format and exits with
+`cosmew exec` reuses a recent account and selection verification or verifies before starting its turn.
+Provider billing is non-retryable. Headless verification emits `PROVIDER_BILLING` in the existing failure format and exits with
 status 3. `cosmew model doctor --generate` reports the same billing code and optional safe hint.
+[ADR 0163](0163-exec-cached-account-verification.md)

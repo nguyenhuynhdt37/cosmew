@@ -284,10 +284,26 @@ export class McpManagementError extends Error {
   }
 }
 
-export type AccountVerification =
-  | {ok: true}
+export type AccountVerificationFailure =
   | {ok: false; reason: 'no-account' | 'auth' | 'network' | 'model'}
   | {ok: false; reason: 'billing'; providerHint?: string};
+
+export type AccountVerification = {ok: true; cached?: true} | AccountVerificationFailure;
+export interface VerifyAccountOptions {
+  /** Opt in to reusing a recent durable verification of the current selection. */
+  reuseRecent?: boolean;
+}
+
+/** Provider errors that invalidate a previously verified account or model. */
+export function accountVerificationFailure(error: unknown): AccountVerificationFailure | undefined {
+  if (!(error instanceof FutrynError)) return;
+  if (error.code === 'AUTH' || error.code === 'FORBIDDEN') return {ok: false, reason: 'auth'};
+  if (error.code === 'NOT_FOUND') return {ok: false, reason: 'model'};
+  if (error.code === 'PROVIDER_BILLING') {
+    const providerHint = error instanceof ProviderBillingError ? error.providerHint : undefined;
+    return {ok: false, reason: 'billing', ...(providerHint ? {providerHint} : {})};
+  }
+}
 
 export type EditorMode = 'normal' | 'vim';
 
@@ -523,6 +539,7 @@ export interface FutrynBackendPorts {
   useAccount(idOrAlias: string): Account;
   renameAccount(idOrAlias: string, newAlias: string): Account;
   logoutAccount(idOrAlias: string, remove?: boolean): Promise<void>;
+  hasRecentAccountVerification?(key: import('@cosmew/contracts').AccountVerificationKey): boolean;
   validateAccount(
     account: Account,
     signal?: AbortSignal,
@@ -541,6 +558,8 @@ export interface FutrynBackendPorts {
   ): Promise<{models: ModelInfo[]; stale: boolean; warning?: string}>;
   /** Advisory refresh; undefined when fresh, offline, unavailable or already attempted. */
   refreshModelMetadata?(account: Account, modelId: string): Promise<void> | undefined;
+  /** The host resolves any required metadata explicitly before submitting a turn. */
+  skipAdvisoryMetadataOnSend?: boolean;
   cachedModels(account: Account): ModelInfo[];
   addManualModel(account: Account, modelId: string): ModelInfo;
   selectModel(account: Account, model: ModelInfo, project?: string): Selection;
@@ -2662,14 +2681,22 @@ export class FutrynClient {
   }
 
   /** Share verification for the pinned selection and retry recoverable failures on the next check. */
-  async verifyAccount(signal?: AbortSignal): Promise<AccountVerification> {
-    const {activeAccount: account, selection} = this.status();
+  async verifyAccount(signal?: AbortSignal, options?: VerifyAccountOptions): Promise<AccountVerification> {
+    const {activeAccount: account, activeModel, selection} = this.status();
     if (!account || account.status === 'logged-out') return {ok: false, reason: 'no-account'};
     if (!selection) return {ok: false, reason: 'model'};
     const interrupted = {ok: false, reason: 'network'} as const;
     if (signal?.aborted) return interrupted;
 
-    const key = JSON.stringify([account.id, account.authGeneration ?? 1, selection.modelId]);
+    const identity = {
+      accountId: account.id,
+      authGeneration: account.authGeneration ?? 1,
+      providerId: account.providerId,
+      modelId: selection.modelId,
+    };
+    if (options?.reuseRecent && activeModel && this.ports.hasRecentAccountVerification?.(identity))
+      return {ok: true, cached: true};
+    const key = JSON.stringify(identity);
     let pending = this.accountVerifications.get(key);
     if (!pending) {
       const deadline = AbortSignal.timeout(20_000);
@@ -2682,13 +2709,9 @@ export class FutrynClient {
           return {ok: true};
         } catch (error) {
           if (requestSignal.aborted) return interrupted;
-          const code = error instanceof FutrynError ? error.code : undefined;
-          if (code === 'PROVIDER_BILLING') {
-            const providerHint = error instanceof ProviderBillingError ? error.providerHint : undefined;
-            return {ok: false, reason: 'billing', ...(providerHint ? {providerHint} : {})};
-          }
-          if (code === 'AUTH' || code === 'FORBIDDEN') return {ok: false, reason: 'auth'};
-          if (code === 'NOT_FOUND' || code === 'INVALID_INPUT' || code === 'UNSUPPORTED')
+          const failure = accountVerificationFailure(error);
+          if (failure) return failure;
+          if (error instanceof FutrynError && (error.code === 'INVALID_INPUT' || error.code === 'UNSUPPORTED'))
             return {ok: false, reason: 'model'};
           return interrupted;
         } finally {
@@ -2713,6 +2736,7 @@ export class FutrynClient {
     if (
       current.activeAccount.id !== account.id ||
       (current.activeAccount.authGeneration ?? 1) !== (account.authGeneration ?? 1) ||
+      current.activeAccount.providerId !== account.providerId ||
       current.selection?.modelId !== selection.modelId
     )
       return {ok: false, reason: 'model'};
@@ -3286,7 +3310,7 @@ export class FutrynClient {
         this.sessionEfforts.delete(pendingKey);
       }
     }
-    this.refreshModelMetadata();
+    if (!this.ports.skipAdvisoryMetadataOnSend) this.refreshModelMetadata();
     const images = [...this.pendingImages.splice(0).map(i => i.attachment), ...this.pendingPromptAttachments.splice(0)];
     this.imageGeneration++;
     const session = this.currentSession;

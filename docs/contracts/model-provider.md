@@ -1,5 +1,11 @@
 # Model provider port
 
+Contract **1.104** adds `verifyAccount(signal?, {reuseRecent: true})` to the SDK. A durable cache
+hit returns `{ok: true, cached: true}` through the existing IPC method. Calls without the option retain
+the existing in-process verification behavior. The host injects `hasRecentAccountVerification` over
+an `AccountVerificationKey` containing only account ID, auth generation, provider ID and model ID.
+[ADR 0163](../adr/0163-exec-cached-account-verification.md)
+
 Contract **1.82** adds optional `Integration.modelsDev` with a snapshot model count and suggested environment-variable names. Both fields are display metadata. The integration's `provider` supplies the reviewed endpoint for first sign-in. [ADR 0144](../adr/0144-models-dev-provider-snapshot.md)
 
 Current contract is **1.43** (subagent controls and durable task history; [ADR 0089](../adr/0089-subagent-task-management.md); model wire formats unchanged). Contract **1.42** (background task command overlay; model wire formats unchanged). Contract **1.41** added provider-bound, bounded opaque replay state. It is internal continuation data, not UI text or execution authority; see [ADR 0082](../adr/0082-provider-reasoning-replay.md). Existing 1.40 reasoning-effort controls remain unchanged.

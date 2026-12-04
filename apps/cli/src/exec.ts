@@ -27,7 +27,12 @@ import {
   type Application,
   type LaunchPermissionFlags,
 } from './bootstrap/startup';
-import {redactJsonValue, verifyHeadlessSelection} from './bootstrap/headless';
+import {
+  headlessSelectionFailure,
+  redactJsonValue,
+  verifyHeadlessSelection,
+  waitForHeadlessMetadata,
+} from './bootstrap/headless';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {ExecTimings} from './exec-timings';
 import {ChatInput} from './input';
@@ -47,6 +52,7 @@ export interface ExecOptions {
   verify?: VerificationMode;
   verifyQa?: VerificationQaMode;
   verifyQaModel?: VerificationQaModel;
+  verifyAccount?: boolean;
   account?: string;
   model?: string;
   effort?: string;
@@ -77,7 +83,7 @@ const HELP = `cosmew exec <prompt|-|--goal <objective>> [--cd|-C <dir>] [--json]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
   [--effort <level|default>] [--fast]
-  [--verify off|light|strict|adaptive] [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
+  [--verify-account] [--verify off|light|strict|adaptive] [--verify-qa off|readonly|interactive] [--verify-qa-model <modelId>]
   [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--max-time <1m..8h> (with --goal)]
   [--system-prompt <text>] [--append-system-prompt <text>]
@@ -88,7 +94,8 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 (bypassPermissions) approves everything without asking; the OS sandbox and deny rules still apply. Settings come from
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
-Exit: 0 complete, 1 turn failure/cancelled, 2 no tool-capable selection/consent, 3 Strict/Adaptive verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
+--verify-account or COSMEW_EXEC_VERIFY_ACCOUNT=always checks provider access before the turn, even with a recent verification.
+Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 Strict/Adaptive verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -136,6 +143,7 @@ export async function execCli(args: string[]): Promise<number> {
         goal: {type: 'string'},
         'max-time': {type: 'string'},
         verify: {type: 'string'},
+        'verify-account': {type: 'boolean'},
         'verify-qa': {type: 'string'},
         'verify-qa-model': {type: 'string'},
         'output-last-message': {type: 'string', short: 'o'},
@@ -219,6 +227,7 @@ export async function execCli(args: string[]): Promise<number> {
       model: values.model,
       effort: values.effort,
       fast: values.fast,
+      verifyAccount: values['verify-account'],
       fallbackModel: values['fallback-model'],
       outputLastMessage: values['output-last-message'],
       jsonSchema,
@@ -319,27 +328,11 @@ export async function applyExecModelPreferences(
   options: Pick<ExecOptions, 'effort' | 'fast'>,
   signal?: AbortSignal,
 ): Promise<void> {
-  // Explicit effort has the same metadata needs as a saved preference. The regular headless
-  // selection check only waits for this metadata when a preference is already known to the SDK.
+  // Explicit levels need the model's supported effort list. The SDK refreshes only when
+  // that list could be missing from the local catalog.
   if (signal?.aborted) throw new FutrynError('CANCELLED');
-  if (options.effort !== undefined && options.effort !== 'default') {
-    const metadata = client.refreshModelMetadata();
-    if (metadata && signal) {
-      let cancel: () => void = () => {};
-      try {
-        await Promise.race([
-          metadata,
-          new Promise<void>(resolve => {
-            cancel = resolve;
-            signal.addEventListener('abort', cancel, {once: true});
-            if (signal.aborted) resolve();
-          }),
-        ]);
-      } finally {
-        signal.removeEventListener('abort', cancel);
-      }
-    } else if (metadata) await metadata;
-  }
+  if (options.effort !== undefined && options.effort !== 'default')
+    await waitForHeadlessMetadata(client.refreshModelMetadata(), signal);
   if (signal?.aborted) throw new FutrynError('CANCELLED');
   if (options.effort !== undefined) client.setReasoningEffort(options.effort, {scope: 'session'});
   if (options.fast) client.setFastMode(true);
@@ -391,7 +384,21 @@ export async function runExec(
     failed(new FutrynError('POLICY'));
     return goal ? 1 : 2;
   }
-  const client = app.createFutrynClient(options.workspace);
+  let reusedVerification = false;
+  let firstModelFailure: ReturnType<typeof headlessSelectionFailure> | undefined;
+  const client = app.createFutrynClient(
+    options.workspace,
+    {},
+    {
+      exec: {
+        onFirstModelFailure: failure => {
+          if (!reusedVerification) return;
+          firstModelFailure = headlessSelectionFailure(failure);
+          return firstModelFailure.error;
+        },
+      },
+    },
+  );
   try {
     if (options.resume) {
       client.resumeSession(options.resume);
@@ -469,13 +476,21 @@ export async function runExec(
     }
   }
   timings?.mark('verifyStartedMs');
-  const verified = await verifyHeadlessSelection(client, signal);
+  const forceVerification = options.verifyAccount || process.env.COSMEW_EXEC_VERIFY_ACCOUNT === 'always';
+  const verified = await verifyHeadlessSelection(client, signal, !forceVerification);
   timings?.mark('verifyFinishedMs');
-  if (verified) {
+  if (!verified.ok) {
     failed(verified.error);
     return goal ? 1 : verified.exitCode;
   }
+  reusedVerification = verified.cached === true;
   try {
+    // Await missing effort metadata only if it can affect the request. Cached levels or known
+    // lack of reasoning support suffice. With no preference, the provider default is usable.
+    // The exec client skips advisory enrichment on send so the resolved effort stays stable.
+    if (options.effort === undefined || options.effort === 'default')
+      await waitForHeadlessMetadata(client.refreshModelMetadata({effortOnly: true}), signal);
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
     if (options.effort !== undefined || options.fast) await applyExecModelPreferences(client, options, signal);
   } catch (error) {
     failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
@@ -564,6 +579,10 @@ export async function runExec(
         timings?.mark('turnSubmittedMs');
         client.startGoal(goal.data);
         const final = await client.waitForGoal(signal);
+        if (!signal?.aborted && firstModelFailure) {
+          failed(firstModelFailure.error);
+          return 1;
+        }
         const summary = redact(final?.stopReason ?? final?.lastVerdict?.summary ?? 'Goal result unavailable.');
         if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, summary);
         else if (!options.json) process.stdout.write(summary + '\n');
@@ -769,6 +788,10 @@ export async function runExec(
     emit({type: 'turn.completed'});
     return gatingVerdict ? 3 : 0;
   } catch (error) {
+    if (!signal?.aborted && firstModelFailure) {
+      failed(firstModelFailure.error);
+      return firstModelFailure.exitCode;
+    }
     failed(
       signal?.aborted
         ? new FutrynError('CANCELLED')
