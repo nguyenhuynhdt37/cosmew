@@ -59,3 +59,9 @@ these changes a cold `exec` verification took 3.7 s median in the benchmark, wit
 in single runs. After them three traced cold verifications took 2.0, 2.4 and 3.0 s. The probe sent
 `reasoning.effort: "low"`. The response headers and the first body chunk arrived about 1.1–1.3 s in, and a
 models.dev catalog request took 0.3–0.5 s before it.
+
+On 2026-12-04, first-party probes switched to streaming and abort after the first successful SSE
+data frame. HTTP errors and a failure frame received before acceptance use the provider's normal
+error mapping. When the model is pinned, the probe uses the model information already available
+and runs alongside catalog refresh. Discovery stays sequential when the model must be selected
+from the catalog. A stale catalog still fails verification, and cancellation stops pending work.

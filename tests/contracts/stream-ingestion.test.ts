@@ -2,6 +2,7 @@ import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createRequire} from 'node:module';
 import {accountSchema, providerSchema, settingsSchema, type ModelEvent, type ModelRequest} from '@cosmew/contracts';
 import {ProviderAdapter, ProviderTransport} from '@cosmew/models';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
@@ -233,4 +234,37 @@ test('transport passes original byte views through on demand and cancels the sou
   expect(pull).toHaveBeenCalledTimes(1);
   await reader.cancel('finished');
   expect(cancel).toHaveBeenCalledWith('finished');
+});
+
+test('tool schemas compile once across adapter instances and rebuild after an in-place schema change', async () => {
+  const requireModelDependency = createRequire(new URL('../../packages/models/package.json', import.meta.url));
+  const Ajv = requireModelDependency('ajv').default;
+  // Spy on the shared Ajv core prototype: a spy on the subclass prototype leaves an own `compile`
+  // behind after restore and hides later core-prototype spies in the same process.
+  const ajvCore = Object.getPrototypeOf(Ajv.prototype) as {compile(schema: unknown): unknown};
+  const compile = spyOn(ajvCore, 'compile');
+  const property = {type: 'string'};
+  const tools = [
+    {
+      name: 'cache_fixture_lookup',
+      description: 'Cache fixture',
+      inputSchema: {type: 'object', properties: {key: property}},
+    },
+  ];
+  const chunks = [encode(packet({content: 'result'}) + packet({}, 'stop') + 'data: [DONE]\r\n\r\n')];
+  const stream = (descriptors: ModelRequest['tools']) =>
+    Array.fromAsync(adapterFor(chunks).stream({...request, tools: descriptors}));
+  try {
+    await stream(tools);
+    expect(compile).toHaveBeenCalledTimes(1);
+    await stream(structuredClone(tools));
+    expect(compile).toHaveBeenCalledTimes(1);
+    property.type = 'number';
+    await stream(tools);
+    expect(compile).toHaveBeenCalledTimes(2);
+    property.type = 'invalid';
+    await expect(stream(tools)).rejects.toMatchObject({code: 'INVALID_INPUT'});
+  } finally {
+    compile.mockRestore();
+  }
 });

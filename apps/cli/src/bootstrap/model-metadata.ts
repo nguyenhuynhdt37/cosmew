@@ -12,25 +12,56 @@ export function needsEffortMetadata(model: ModelInfo, now = Date.now()): boolean
   );
 }
 
-/** One bounded request per application, including discovery. A caller cannot cancel other consumers. */
+/** One bounded request per application. A cancelled caller releases its share of the request. */
 export function sharedModelMetadata(fetchMetadata: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) {
-  let request: Promise<unknown> | undefined;
-  return () =>
-    (request ??= (async () => {
-      const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-      bounded.throwIfAborted();
-      let abort: () => void = () => {};
-      try {
-        return await Promise.race([
-          fetchMetadata(bounded),
-          new Promise<never>((_, reject) => {
-            abort = () => reject(bounded.reason);
-            bounded.addEventListener('abort', abort, {once: true});
-            if (bounded.aborted) abort();
-          }),
-        ]);
-      } finally {
-        bounded.removeEventListener('abort', abort);
+  function start() {
+    const controller = new AbortController();
+    const bounded = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5000)]);
+    const flight = {
+      controller,
+      promise: fetchUntilAbort(fetchMetadata, bounded).finally(() => {
+        flight.settled = true;
+      }),
+      settled: false,
+      consumers: 0,
+      hasUncancellableConsumer: false,
+    };
+    return flight;
+  }
+
+  let flight: ReturnType<typeof start> | undefined;
+  return (caller?: AbortSignal) => {
+    if (caller?.aborted) return Promise.reject(caller.reason);
+    const current = (flight ??= start());
+    if (!caller) {
+      current.hasUncancellableConsumer = true;
+      return current.promise;
+    }
+    current.consumers++;
+    return fetchUntilAbort(() => current.promise, caller).finally(() => {
+      current.consumers--;
+      if (!current.settled && current.consumers === 0 && !current.hasUncancellableConsumer) {
+        flight = undefined;
+        current.controller.abort();
       }
-    })());
+    });
+  };
+}
+
+/** Settle on abort even if an injected fetch does not observe its signal. */
+async function fetchUntilAbort<T>(fetch: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let abort = () => {};
+  try {
+    return await Promise.race([
+      fetch(signal),
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, {once: true});
+        if (signal.aborted) abort();
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }

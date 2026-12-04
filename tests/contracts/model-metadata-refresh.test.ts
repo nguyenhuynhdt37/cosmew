@@ -139,6 +139,23 @@ test('shared request is abortable even when an injected fetch ignores the signal
   await expect(pending).rejects.toBeDefined();
 });
 
+test('cancelling one consumer leaves a shared metadata fetch alive for the other', async () => {
+  const caller = new AbortController();
+  const fetch = Promise.withResolvers<unknown>();
+  let requestSignal: AbortSignal | undefined;
+  const load = sharedModelMetadata(signal => {
+    requestSignal = signal;
+    return fetch.promise;
+  }, new AbortController().signal);
+  const first = load(caller.signal);
+  const second = load(new AbortController().signal);
+  caller.abort();
+  await expect(first).rejects.toBe(caller.signal.reason);
+  expect(requestSignal?.aborted).toBe(false);
+  fetch.resolve(metadata);
+  expect(await second).toEqual(metadata);
+});
+
 test('a second offline application reads persisted enrichment immediately', async () => {
   const x = await fixture();
   const pending = x.client.refreshModelMetadata();

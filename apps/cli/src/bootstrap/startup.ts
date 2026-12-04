@@ -140,6 +140,7 @@ import {
   deriveProviderId,
   fetchCustomProviderModels,
   formatTokenCount,
+  normalizeError,
   parseOpenRouterKeyLimits,
   parseQuickProviderInput,
   probeCustomProvider,
@@ -530,7 +531,7 @@ export function startup(
   const policy = new ConfiguredNetworkPolicy();
   const googleAdc = new GoogleAdcTokenProvider();
 
-  const transport = (account: Account, observeRequest?: () => () => void) => {
+  const transport = (account: Account, observeRequest?: () => () => void, acceptProbeStream?: () => void) => {
     const provider = structuredClone(registry.get(account.providerId));
     const owner = structuredClone(account);
     return new ProviderTransport(
@@ -546,6 +547,7 @@ export function startup(
         onSecret: secret => redactor.register(secret),
         googleAdc,
         observeRequest,
+        acceptProbeStream,
       },
     );
   };
@@ -962,15 +964,46 @@ export function startup(
         const valid = info && typeof info === 'object' && 'data' in info && info.data && typeof info.data === 'object';
         if (!valid) throw new FutrynError('PROTOCOL');
       }
-      // An explicit generation probe validates the pinned model without replacing richer cached
-      // metadata with a less complete model-list response.
-      const cached = generate ? await catalog(account).refreshMetadata(signal) : [];
-      const discovered = cached.length ? {models: cached, stale: false} : await discoverModels(account, signal);
-      if (discovered.stale) throw new FutrynError('TRANSPORT');
+      const refreshCatalog = async (requestSignal?: AbortSignal) => {
+        // Preserve richer cached metadata when the provider's model list is less complete.
+        const cached = generate ? await catalog(account).refreshMetadata(requestSignal) : [];
+        if (requestSignal?.aborted) throw new FutrynError('CANCELLED');
+        const result = cached.length ? {models: cached, stale: false} : await discoverModels(account, requestSignal);
+        if (result.stale) throw new FutrynError('TRANSPORT');
+        return result;
+      };
 
-      modelId ??= discovered.models.find(m => isCodingModel(m))?.id;
-      if (generates && !modelId) throw new FutrynError('NOT_FOUND');
-      if (generates && modelId) await generateProbe(account, modelId, signal);
+      let discovered: Awaited<ReturnType<typeof refreshCatalog>>;
+      if (generates && modelId) {
+        const sibling = new AbortController();
+        const requestSignal = signal ? AbortSignal.any([signal, sibling.signal]) : sibling.signal;
+        let refreshFailed = false;
+        const refresh = refreshCatalog(requestSignal).catch(error => {
+          refreshFailed = !requestSignal.aborted;
+          sibling.abort();
+          throw error;
+        });
+        const probe = generateProbe(account, modelId, requestSignal).catch(error => {
+          sibling.abort();
+          throw error;
+        });
+        const [catalogResult, probeResult] = await Promise.allSettled([refresh, probe]);
+        if (signal?.aborted) throw normalizeError(null, signal);
+        // A provider failure keeps its own mapping. Cancellation caused by the catalog
+        // instead leaves the catalog's original error as the result.
+        if (
+          probeResult.status === 'rejected' &&
+          !(refreshFailed && probeResult.reason instanceof FutrynError && probeResult.reason.code === 'CANCELLED')
+        )
+          throw probeResult.reason;
+        if (catalogResult.status === 'rejected') throw catalogResult.reason;
+        discovered = catalogResult.value;
+      } else {
+        discovered = await refreshCatalog(signal);
+        modelId ??= discovered.models.find(m => isCodingModel(m))?.id;
+        if (generates && !modelId) throw new FutrynError('NOT_FOUND');
+        if (generates && modelId) await generateProbe(account, modelId, signal);
+      }
       if (signal?.aborted) throw new FutrynError('CANCELLED');
 
       accounts.validation(account.id, true, account);
@@ -1014,9 +1047,8 @@ export function startup(
   /** A minimal, possibly billable generation that proves the account can use the model. */
   const generateProbe = async (account: Account, modelId: string, signal?: AbortSignal) => {
     const maxOutputTokens = 16;
-    // First-party endpoints report auth, billing and unknown-model failures as HTTP status codes, so a
-    // 2xx response with its first body bytes already proves access. Stop there instead of waiting for
-    // the generated text. Other gateways may send errors inside a 200 body and must finish the reply.
+    // First-party endpoints report auth, billing and unknown-model failures as HTTP status codes.
+    // Accept a successful SSE frame before generation finishes. Configured gateways read the full reply.
     const provider = registry.get(account.providerId);
     const firstParty =
       provider.source !== 'config' &&
@@ -1029,14 +1061,14 @@ export function startup(
     const early = new AbortController();
     let accepted = false;
     const probeSignal = signal ? AbortSignal.any([signal, early.signal]) : early.signal;
-    const observe = firstParty
-      ? () => () => {
+    const accept = firstParty
+      ? () => {
           accepted = true;
           early.abort();
         }
       : undefined;
     const {adapter, effort} = ProviderAdapter.forProbe(
-      transport(account, observe),
+      transport(account, undefined, accept),
       modelId,
       cachedModel(account, modelId),
       maxOutputTokens,
@@ -1048,11 +1080,22 @@ export function startup(
       maxOutputTokens,
       tools: [],
     };
+    const stream = async (probe: ModelRequest) => {
+      let completed = false;
+      try {
+        for await (const event of adapter.stream(probe, probeSignal)) {
+          if (event.type === 'completed') completed = true;
+        }
+      } catch (error) {
+        if (!accepted || signal?.aborted) throw error;
+      }
+      if (!completed && !(accepted && !signal?.aborted)) throw new FutrynError('PROTOCOL');
+    };
     const generate = async (probe: ModelRequest) => {
+      if (firstParty) return stream(probe);
       try {
         await adapter.generate(probe, probeSignal);
       } catch (error) {
-        if (accepted && !signal?.aborted) return;
         // Gateways such as 9Router may always respond with SSE even for non-streaming requests.
         if (
           !(error instanceof FutrynError) ||
@@ -1064,16 +1107,7 @@ export function startup(
           signal?.aborted
         )
           throw error;
-        let completed = false;
-        try {
-          for await (const event of adapter.stream(probe, probeSignal)) {
-            if (event.type === 'completed') completed = true;
-          }
-        } catch (streamError) {
-          if (accepted && !signal?.aborted) return;
-          throw streamError;
-        }
-        if (!completed && !(accepted && !signal?.aborted)) throw new FutrynError('PROTOCOL');
+        await stream(probe);
       }
     };
     try {

@@ -2,7 +2,6 @@ import {estimateUsageCost} from './usage-pricing';
 import {
   generateText,
   streamText,
-  jsonSchema,
   NoOutputGeneratedError,
   NoSuchToolError,
   type LanguageModel,
@@ -15,8 +14,7 @@ import {createAnthropic} from '@ai-sdk/anthropic';
 import {createAmazonBedrock} from '@ai-sdk/amazon-bedrock';
 import {createGoogle} from '@ai-sdk/google';
 import {createOpenAICompatible} from '@ai-sdk/openai-compatible';
-import Ajv, {type ValidateFunction} from 'ajv';
-import Ajv2020 from 'ajv/dist/2020.js';
+import {prepareToolSchemas} from './tool-schemas';
 import {parseRateLimitHeaders} from './limits';
 import {enableChatDeltaValidation} from './chat-delta';
 import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
@@ -656,14 +654,6 @@ function idleDeadline(ms: number): {signal: AbortSignal; touch: () => void; stop
   return {signal: controller.signal, touch, stop};
 }
 
-function hasSchemaIdentity(schema: unknown): boolean {
-  if (schema === null || typeof schema !== 'object') return false;
-  return (
-    ['$id', 'id', '$anchor', '$dynamicAnchor'].some(keyword => Object.hasOwn(schema, keyword)) ||
-    Object.values(schema).some(hasSchemaIdentity)
-  );
-}
-
 /** Reconcile the SDK's additive thinking budget before ProviderTransport signs the final request. */
 function capBedrockThinking(body: RequestInit['body'], cap: number): RequestInit['body'] {
   if (typeof body !== 'string') return body;
@@ -1035,58 +1025,7 @@ export class ProviderAdapter implements ModelPort {
     // Adapters convert, never decide (ADR 0029): a call with wrong arguments or an unknown name is
     // passed to the Cosmew ToolRouter, which answers the model with INVALID_INPUT / UNKNOWN_TOOL, as
     // Codex responds-to-model. Only genuine wire faults (duplicate ids, >32 calls, oversize) fail here.
-    const tools: ToolSet = {};
-    const toolNames: string[] = [];
-    const names = new Set<string>();
-    // Keep Ajv aligned with `compileMcpSchema`. Ajv's strict lint rules for
-    // type, tuples and required properties reject valid schema compositions.
-    const schemaOptions = {
-      strict: true,
-      strictTypes: false,
-      strictTuples: false,
-      strictRequired: false,
-      addUsedSchema: false,
-      coerceTypes: false,
-      removeAdditional: false,
-      useDefaults: false,
-      validateFormats: false,
-      logger: false as const,
-    };
-    let ajv: Ajv | undefined;
-    let ajv2020: Ajv2020 | undefined;
-    for (const descriptor of request.tools) {
-      let validate: ValidateFunction;
-      try {
-        const dialect = descriptor.inputSchema.$schema;
-        const modern =
-          dialect === 'https://json-schema.org/draft/2020-12/schema' ||
-          dialect === 'https://json-schema.org/draft/2020-12/schema#';
-        // Nested IDs and anchors can still populate Ajv's reference registry
-        // even with addUsedSchema disabled. Each tool owns its own namespace.
-        const validator = hasSchemaIdentity(descriptor.inputSchema)
-          ? new (modern ? Ajv2020 : Ajv)(schemaOptions)
-          : modern
-            ? (ajv2020 ??= new Ajv2020(schemaOptions))
-            : (ajv ??= new Ajv(schemaOptions));
-        const schema =
-          dialect === 'https://json-schema.org/draft-07/schema' ||
-          dialect === 'https://json-schema.org/draft-07/schema#'
-            ? {...descriptor.inputSchema, $schema: 'http://json-schema.org/draft-07/schema#'}
-            : descriptor.inputSchema;
-        validate = validator.compile(schema);
-        if (('$async' in validate && validate.$async) || names.has(descriptor.name)) throw new Error();
-      } catch {
-        throw new FutrynError('INVALID_INPUT');
-      }
-      names.add(descriptor.name);
-      toolNames.push(descriptor.name);
-      tools[descriptor.name] = {
-        description: descriptor.description,
-        inputSchema: jsonSchema(descriptor.inputSchema, {
-          validate: value => ({success: true, value}),
-        }),
-      };
-    }
+    const {tools, toolNames} = prepareToolSchemas(request.tools);
     // Codex stream_idle_timeout_ms: the provider timeout bounds silence (waiting for headers or
     // between chunks), not the whole response, so a long streamed answer or file is never cut.
     const idle = idleDeadline(p.streamIdleTimeoutMs ?? GENERATION_LIMITS.streamIdleTimeoutMs);

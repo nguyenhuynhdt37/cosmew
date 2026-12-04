@@ -250,9 +250,62 @@ export function decorate(
   }
 }
 
+/** Inspect the first complete SSE data without consuming frames from the SDK's stream. */
+function inspectProbeStream() {
+  const decoder = new TextDecoder();
+  let pending = '';
+  let bytes = 0;
+  return (chunk: Uint8Array): 'pending' | 'accept' | 'pass' | 'failed' => {
+    bytes += chunk.byteLength;
+    if (bytes > 64 * 1024) return 'pass';
+    pending += decoder.decode(chunk, {stream: true});
+    const boundary = /(?:\r\n|\r(?!\n)|\n){2}/;
+    let accepted = false;
+    for (let end = boundary.exec(pending); end; end = boundary.exec(pending)) {
+      const lines = pending.slice(0, end.index).split(/\r\n|\r|\n/);
+      pending = pending.slice(end.index + end[0].length);
+      const data = lines
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).replace(/^ /, ''))
+        .join('\n');
+      if (!data) continue;
+      if (data === '[DONE]') return accepted ? 'accept' : 'pass';
+      const event = lines
+        .find(line => line.startsWith('event:'))
+        ?.slice(6)
+        .trim();
+      let frame: {type?: unknown; error?: unknown; response?: {error?: unknown}} | null;
+      try {
+        frame = JSON.parse(data);
+      } catch {
+        // Leave malformed frames and stream terminators to the SDK.
+        return 'pass';
+      }
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return 'pass';
+      // The SDK classifies an error payload. A failure without details is a
+      // protocol error even if the endpoint keeps its stream open.
+      if (frame.type === 'response.failed' && frame.response?.error == null) return 'failed';
+      if (
+        event === 'error' ||
+        event === 'response.failed' ||
+        frame.type === 'error' ||
+        frame.type === 'response.failed' ||
+        frame.error != null
+      )
+        return 'pass';
+      accepted = true;
+    }
+    // Inspect all frames in this read before accepting, including any failure
+    // that arrived with the initial success frame.
+    return accepted ? 'accept' : 'pending';
+  };
+}
+
 export interface CloudTransportOptions {
   /** Optional host diagnostic. Called at HTTP dispatch, returning a hook for the first body chunk. */
   observeRequest?: () => () => void;
+  /** First-party verification only. Stop after the first successful SSE data frame. */
+  acceptProbeStream?: () => void;
   env?: Record<string, string | undefined>;
   homeDir?: string;
   onSecret?: (secret: string) => void;
@@ -469,6 +522,12 @@ export class ProviderTransport {
     }
     if (!response.body) throw new FutrynError('PROTOCOL');
     const reader = response.body.getReader();
+    const acceptProbe = this.cloudOptions?.acceptProbeStream;
+    let inspectProbe =
+      acceptProbe &&
+      response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream'
+        ? inspectProbeStream()
+        : undefined;
     let size = 0;
     let controller: ReadableStreamDefaultController<Uint8Array>;
     let cancelled = false;
@@ -497,6 +556,15 @@ export class ProviderTransport {
         if (size === 0 && chunk.value.byteLength > 0) firstBodyChunk?.();
         size += chunk.value.byteLength;
         if (size > limit) return fail(new FutrynError('PROTOCOL'));
+        if (inspectProbe) {
+          const result = inspectProbe(chunk.value);
+          if (result !== 'pending') inspectProbe = undefined;
+          if (result === 'failed') return fail(new FutrynError('PROTOCOL'));
+          if (result === 'accept' && !init.signal?.aborted) {
+            acceptProbe?.();
+            return fail(new FutrynError('CANCELLED'));
+          }
+        }
         controller.enqueue(chunk.value);
       } catch (error) {
         return fail(error);
