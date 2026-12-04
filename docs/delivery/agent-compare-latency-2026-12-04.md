@@ -54,9 +54,21 @@ Mốc thời gian (ms từ lúc tiến trình khởi động, mean / median):
 3. Không còn MCP của người dùng nên RSS median giảm từ 536 MiB (lượt chạy lại ngày 2026-12-03) xuống 254 MiB. Lượt chạy
    không ghi vào `~/.cosmew` thật nên không còn làm hỏng test isolation guard của các phiên test chạy song song.
 
-Hướng cải thiện (chưa làm): bỏ qua bước xác minh trong `exec` khi tài khoản và model đã được xác minh gần đây, hoặc chạy
-xác minh song song với request đầu tiên và huỷ lượt nếu xác minh thất bại. Thay đổi này đụng tới ADR 0086 nên cần một ADR
-bổ sung.
+## Sau thay đổi: dùng lại kết quả xác minh (ADR 0163, commit `8e5543dd`)
+
+`cosmew exec` dùng lại kết quả xác minh tài khoản/model thành công trong 24 giờ. Kết quả này được lưu trong SQLite
+(schema 16). Lần chạy đầu vẫn xác minh như cũ. Đo lại cùng 3 task, cùng cấu hình, với một bản home mới:
+
+| Task           | Xác minh           | Request đầu | Đầu ra đầu tiên | Wall   | Kết quả       |
+| -------------- | ------------------ | ----------- | --------------- | ------ | ------------- |
+| `http-items`   | 8 535 ms (lần đầu) | 9 251 ms    | 13 269 ms       | 26,7 s | Đạt, báo xong |
+| `cli-argument` | 0,4 ms (dùng lại)  | 683 ms      | 3 054 ms        | 13,9 s | Đạt, báo xong |
+| `pagination`   | 0,5 ms (dùng lại)  | 690 ms      | 4 782 ms        | 14,9 s | Đạt, báo xong |
+
+Khi dùng lại kết quả xác minh, request model đầu tiên được gửi sau khoảng 0,7 s thay vì 4,3 s (median trước thay đổi).
+Đầu ra đầu tiên đến sau 3,1–4,8 s, trước đó median là 7,7 s. Con số này ngang hoặc tốt hơn Codex (7,3 s) và gần
+OpenCode (4,1 s) trong lần đo ngày 2026-12-03. Lần đầu với home mới vẫn phải xác minh, và lần này mất 8,5 s. Dao động
+của provider lớn nên không kết luận gì về chi phí của lần xác minh đầu.
 
 Giới hạn: chỉ có n=3, một tài khoản, một mạng. Chưa đo lại Codex và OpenCode trong cùng phiên. Số liệu ở đây chỉ dùng để
 định hướng, không thay thế baseline 3 agent × 3 lần.
