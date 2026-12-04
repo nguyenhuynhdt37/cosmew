@@ -8,6 +8,7 @@ import {needsEffortMetadata, sharedModelMetadata} from './model-metadata';
 import {fetchModelsDev} from '@cosmew/security';
 import {BackgroundTasks} from './background-tasks';
 import {ProviderGoalEvaluator} from './goal-evaluator';
+import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from './hook-evaluators';
 import {accountModelUsage} from './usage-model';
 import {runUserShellCommand} from './user-shell';
 import {oneStepHistory} from './one-step-history';
@@ -1101,12 +1102,26 @@ export function startup(
         record = parent;
       }
     };
+    let client: FutrynClient | undefined;
+    let hookExecutorRef: HookExecutor | undefined;
     const permissionSettings = new FilePermissionSettings({
       workspace: canonicalWorkspace,
       stateDirectory,
       store: settings,
       migrateLegacyRules: clientOptions.migrateLegacyRules,
       launch: {allow: services.permissions?.allow, deny: services.permissions?.deny},
+      onConfigChange: ({source, filePath}) => {
+        if (!toolsEnabled() || !hookExecutorRef) return;
+        void hookExecutorRef
+          .run({
+            event: 'ConfigChange',
+            sessionId: client?.activeSession()?.id,
+            turnId: client?.currentTurnId(),
+            configSource: source,
+            configFilePath: filePath,
+          })
+          .catch(() => undefined);
+      },
     });
     const sandboxConfigNow = (): SandboxConfig =>
       sandboxConfigFromSettings(
@@ -1140,7 +1155,6 @@ export function startup(
       if (activeCheckpoint) checkpointStore.markUntrackedEffects(activeCheckpoint);
       checkpointStore.invalidateRedo(canonicalWorkspace);
     };
-    let client: FutrynClient | undefined;
     const verificationDenyRule = (request: PermissionRuleRequest) =>
       client
         ?.permissionRules()
@@ -1521,6 +1535,62 @@ export function startup(
     };
 
     const subagentConversationIds = new Set<string>();
+    const hookPromptEvaluator = new ProviderHookPromptEvaluator({
+      redact: text => terminalText(redactor.text(text)),
+      resolveModel: requestedModel => {
+        const session = client?.activeSession();
+        const baseSelection =
+          session?.selection ??
+          (resolveRootConversation() ? conversations.get(resolveRootConversation()!.id)?.selection : undefined) ??
+          router.resolve(workspaceRoot);
+        const resolvedOverride = requestedModel
+          ? lookupSubagentModel(requestedModel, baseSelection.accountId)
+          : undefined;
+        const targetSelection = resolvedOverride?.selection ?? baseSelection;
+        const {account, info} = requireSessionSelection(targetSelection);
+        const usageSessionId = session?.id ?? resolveRootConversation()?.id;
+        return {
+          model: redactModel(modelPort(account, targetSelection, info), redactor),
+          modelId: targetSelection.modelId,
+          recordUsage: usage => {
+            if (!usageSessionId) return;
+            conversations.addUsage(
+              usageSessionId,
+              attributeUsage(usage, {
+                sessionId: usageSessionId,
+                accountId: account.id,
+                providerId: account.providerId,
+                modelId: info.id,
+              }),
+            );
+          },
+        };
+      },
+    });
+    let hookAgentSubagents: SubagentManager | undefined;
+    const hookAgentEvaluator = new SubagentHookAgentEvaluator({
+      fallbackPromptEvaluator: hookPromptEvaluator,
+      redact: text => terminalText(redactor.text(text)),
+      runExplore: async (agentPrompt, requestedModel, agentSignal) => {
+        if (!hookAgentSubagents) throw new FutrynError('RUNTIME_UNAVAILABLE');
+        const outcome = await hookAgentSubagents.run(
+          crypto.randomUUID(),
+          {
+            agent_type: 'explore',
+            description: 'Evaluate read-only hook policy',
+            prompt: agentPrompt,
+            ...(requestedModel ? {model: requestedModel} : {}),
+          },
+          agentSignal,
+        );
+        if (outcome.status !== 'ok') {
+          const error = new FutrynError('EXECUTION_FAILED' as never);
+          error.message = outcome.content || 'Read-only hook evaluation subagent failed.';
+          throw error;
+        }
+        return outcome.content;
+      },
+    });
     const hookExecutor = new HookExecutor({
       workspace: canonicalWorkspace,
       stateDirectory: directory,
@@ -1535,6 +1605,8 @@ export function startup(
       extraUntrustedHooksCount: () => pluginManager.untrustedHooksCount(),
       isMcpToolDenied: qualified =>
         permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: qualified}) === 'deny',
+      promptEvaluator: hookPromptEvaluator,
+      agentEvaluator: hookAgentEvaluator,
       mcp: {
         callTool: async (server, tool, input, signal) => {
           if (!toolsEnabled()) {
@@ -1558,6 +1630,7 @@ export function startup(
         },
       },
     });
+    hookExecutorRef = hookExecutor;
     const activeHooks: HookPort = {
       snapshot: () => hookExecutor.snapshot(),
       run: (input, signal) =>
@@ -1865,6 +1938,18 @@ export function startup(
         },
       });
 
+    hookAgentSubagents = createSubagentManager({
+      depth: 0,
+      getParentConversation: resolveRootConversation,
+      getParentSessionId: () => client?.activeSession()?.id ?? resolveRootConversation()?.id ?? '',
+      getParentSelection: () =>
+        client?.activeSession()?.selection ??
+        (resolveRootConversation() ? conversations.get(resolveRootConversation()!.id)?.selection : undefined) ??
+        router.resolve(workspaceRoot),
+      getParentReasoningEffort: () => 'low',
+      getParentAnalysisOnly: () => true,
+      hooks: undefined,
+    });
     const rootSubagents = createSubagentManager({
       depth: 0,
       getParentConversation: resolveRootConversation,
@@ -2669,6 +2754,19 @@ export function startup(
         return skillReport();
       },
       hooks: () => hookExecutor.snapshot(),
+      onNotificationHook: event => {
+        if (!toolsEnabled()) return;
+        void hookExecutor
+          .run({
+            event: 'Notification',
+            sessionId: event.sessionId || client?.activeSession()?.id,
+            turnId: client?.currentTurnId(),
+            notificationType: event.notificationType,
+            notificationTitle: event.title,
+            notificationMessage: event.message,
+          })
+          .catch(() => undefined);
+      },
       plugins: () => pluginManager.snapshot(),
       managePlugin: async (action, signal) => {
         const result = pluginManager.manage(action);

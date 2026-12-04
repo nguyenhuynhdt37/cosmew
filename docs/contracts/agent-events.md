@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Complete Hook Handlers & Lifecycle Events (contract 1.106)
+
+[ADR 0165](../adr/0165-complete-hook-handlers-and-events.md) expands Cosmew's hook system from 2 handler types / 13 events to all 5 handler types (`command`, `mcp_tool`, `http`, `prompt`, `agent`) and 19 lifecycle events (`PostToolUseFailure`, `PermissionRequest`, `Notification`, `ConfigChange`, `WorktreeCreate`, and `WorktreeRemove`). HTTP hooks enforce HTTPS (or explicit loopback HTTP), SSRF/DNS-pinning checks, `allowedEnvVars` scoping, and `sandbox.network.allowedDomains`; `PermissionRequest` hooks may deny or attach context but never auto-grant permissions. IPC v6, SQLite schemas, and existing `hook.ran` / `HeadlessEvent` shapes remain backward-compatible.
+
 ## Kiểm chứng cơ học và dữ liệu QA lịch sử (contract 1.103)
 
 Cosmew gỡ QA subagent và reviewer tự động. `/verify` vẫn mở kiểm chứng host
@@ -626,7 +630,6 @@ không được cấp quyền. Completion shell `<task-notification>` vào cùng
 đường với background subagent trước khi event có delivery xuất hiện. Task execution là live-only;
 inbox đã lưu tồn tại qua restart. Không thêm SQLite migration.
 
-
 ## P3 SDK (introduced in 1.39, current contract 1.40; ADR 0074)
 
 `WorkspaceDiffReport` thêm effective `base` và `capabilities` theo nguồn; SDK nhận optional base.
@@ -687,7 +690,6 @@ No new lifecycle event, permission grant or storage schema is introduced.
 Headless envelopes use 1.49. See the tools contract and ADR 0097 for conflict and
 unsupported-file behavior; unresolved worktrees remain available for review.
 
-
 ### Standalone summary billing (contract 1.50, ADR 0098)
 
 `SessionRecord.additionalUsage` optionally carries billed requests without an
@@ -696,7 +698,6 @@ turns or copying historical charges into a fork. SQLite schema 12 stores it
 separately; future schema versions fail closed. `knownCostUSD` exposes a lower
 bound for budget guards when aggregate pricing is unknown. Headless envelopes use
 1.50; event payloads are unchanged.
-
 
 ## MCP management (contract1.54)
 

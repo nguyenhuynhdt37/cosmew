@@ -192,11 +192,19 @@ export function HooksDialog(props: DialogProps) {
             {(hook, index) => {
               const scopeLabel =
                 hook.scope === 'plugin' && hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : hook.scope;
-              const tags = [
-                hook.handlerType === 'mcp_tool' ? 'mcp' : '',
-                hook.async ? 'async' : '',
-                hook.onFailure === 'block' ? 'fail-closed' : '',
-              ].filter(Boolean);
+              const typeTag =
+                hook.handlerType === 'mcp_tool'
+                  ? 'mcp'
+                  : hook.handlerType === 'http'
+                    ? 'http'
+                    : hook.handlerType === 'prompt'
+                      ? 'prompt'
+                      : hook.handlerType === 'agent'
+                        ? 'agent'
+                        : '';
+              const tags = [typeTag, hook.async ? 'async' : '', hook.onFailure === 'block' ? 'fail-closed' : ''].filter(
+                Boolean,
+              );
               const suffix = tags.length ? ` · ${tags.join(' · ')}` : '';
               const label = `[${scopeLabel}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
               return (

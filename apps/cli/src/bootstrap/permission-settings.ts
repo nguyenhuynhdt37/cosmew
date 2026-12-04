@@ -5,6 +5,7 @@ import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {
   FutrynError,
   permissionRuleSchema,
+  type HookConfigChangeSource,
   type PendingSettingsTrust,
   type PermissionMode,
   type PermissionRuleEffect,
@@ -58,6 +59,8 @@ export interface FilePermissionSettingsOptions {
   migrateLegacyRules?: boolean | 'overlay';
   /** `--allowedTools` / `--disallowedTools` of this launch: a trusted, unstored overlay. */
   launch?: {allow?: readonly string[]; ask?: readonly string[]; deny?: readonly string[]};
+  /** Invoked when a settings file's content hash or repository trust state changes after startup. */
+  onConfigChange?: (change: {source: HookConfigChangeSource; filePath: string}) => void;
 }
 
 interface Loaded {
@@ -77,6 +80,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
   private readonly paths: Record<PermissionSettingsScope, string>;
   private readonly cache = new Map<string, {key: string; loaded: Loaded}>();
   private snapshotCache?: {key: string; value: PermissionSettingsSnapshot};
+  private observedFileStates?: Record<PermissionSettingsScope, string>;
   /** Content approved for this session only (`session` answer); never persisted. */
   private readonly sessionTrusted = new Set<string>();
   /** Directories explicitly added via `/add-dir` for this session. */
@@ -257,6 +261,27 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       ],
     };
     this.snapshotCache = {key: snapshotKey, value};
+    const nextStates: Record<PermissionSettingsScope, string> = {
+      user: `${loaded[0]!.exists ? loaded[0]!.hash : 'missing'}:${trustFlags[0] ? '1' : '0'}`,
+      project: `${loaded[1]!.exists ? loaded[1]!.hash : 'missing'}:${trustFlags[1] ? '1' : '0'}`,
+      local: `${loaded[2]!.exists ? loaded[2]!.hash : 'missing'}:${trustFlags[2] ? '1' : '0'}`,
+    };
+    const prevStates = this.observedFileStates;
+    this.observedFileStates = nextStates;
+    if (prevStates && this.options.onConfigChange) {
+      for (const item of loaded) {
+        if (prevStates[item.scope] !== nextStates[item.scope]) {
+          try {
+            this.options.onConfigChange({
+              source: `${item.scope}_settings`,
+              filePath: item.path,
+            });
+          } catch {
+            /* config-change observers must never disrupt settings loading */
+          }
+        }
+      }
+    }
     return value;
   }
 

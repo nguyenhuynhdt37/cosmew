@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Database} from 'bun:sqlite';
 import {
+  HOOK_EVENTS,
+  HOOK_UNBLOCKABLE_EVENTS,
   type CommandRuntime,
   type ConfiguredHook,
   type HookInput,
@@ -14,13 +16,16 @@ import {
   type ModelRequest,
   type PermissionMode,
   type PermissionSettingsSnapshot,
+  type Usage,
 } from '@cosmew/contracts';
 import {SubagentManager} from '@cosmew/agents';
 import {Conversation} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations, SqliteSettings} from '@cosmew/persistence';
 import {Redactor, SessionGrants, matchesHookEventMatcher, matchesHookMatcher, parseSettings} from '@cosmew/security';
+import {FutrynClient} from '@cosmew/sdk';
 import {HookExecutor, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot, parsePluginDirectory} from '@cosmew/workspace';
+import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../apps/cli/src/bootstrap/hook-evaluators';
 import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
 
 const cleanups: (() => void)[] = [];
@@ -875,4 +880,747 @@ test('Conversation & SubagentManager execute SessionStart(source), PreCompact, P
   expect(childCalls).toHaveLength(1);
   expect(childCalls[0]!.contextNotes.some(n => n.includes('subagent-hook-note'))).toBe(true);
   expect(recorded.some(i => i.event === 'SubagentStop' && i.agentType === 'explore')).toBe(true);
+});
+
+test('parser, trust gate, and plugins support 19 events and all 5 handler types (command, mcp_tool, http, prompt, agent) while rejecting unsafe definitions', () => {
+  expect(HOOK_EVENTS).toHaveLength(19);
+  expect(HOOK_UNBLOCKABLE_EVENTS.has('PostToolUseFailure')).toBe(true);
+  expect(HOOK_UNBLOCKABLE_EVENTS.has('Notification')).toBe(true);
+  expect(HOOK_UNBLOCKABLE_EVENTS.has('WorktreeRemove')).toBe(true);
+
+  const {root, stateDir, store} = makeWorkspace();
+  mkdirSync(join(root, '.cosmew'), {recursive: true});
+  const settingsPath = join(root, '.cosmew', 'settings.json');
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({
+      hooks: {
+        PostToolUseFailure: [
+          {
+            matcher: 'Read|Bash',
+            hooks: [
+              {
+                type: 'http',
+                url: 'https://hooks.example.com/failures',
+                headers: {'X-Token': 'Bearer $WEBHOOK_TOKEN'},
+                allowedEnvVars: ['WEBHOOK_TOKEN'],
+                async: true,
+              },
+            ],
+          },
+        ],
+        PermissionRequest: [
+          {
+            matcher: 'Write',
+            hooks: [{type: 'prompt', prompt: 'Review write request: $ARGUMENTS', model: 'fast-eval', timeout: 20}],
+          },
+        ],
+        Stop: [
+          {
+            hooks: [{type: 'agent', prompt: 'Verify build before stopping: $ARGUMENTS', timeout: 90}],
+          },
+        ],
+        Notification: [{matcher: 'permission_prompt|idle_prompt', hooks: [{type: 'command', command: 'echo ping'}]}],
+        ConfigChange: [{matcher: 'local_settings', hooks: [{type: 'command', command: 'echo cfg'}]}],
+        WorktreeCreate: [{hooks: [{type: 'command', command: 'echo wt-create'}]}],
+        WorktreeRemove: [{hooks: [{type: 'command', command: 'echo wt-remove'}]}],
+      },
+    }),
+  );
+
+  const settings = new FilePermissionSettings({workspace: root, stateDirectory: stateDir, store});
+  const pending = settings.snapshot();
+  expect(pending.hooks).toEqual([]);
+  expect(pending.untrustedHooksCount).toBe(7);
+  expect(pending.pendingTrust).toHaveLength(1);
+  const grants = pending.pendingTrust[0]!.grants;
+  expect(grants.some(line => line.includes('http') && line.includes('env: WEBHOOK_TOKEN'))).toBe(true);
+  expect(grants.some(line => line.includes('prompt') && line.includes('model: fast-eval'))).toBe(true);
+  expect(grants.some(line => line.includes('agent'))).toBe(true);
+
+  settings.trust(pending.pendingTrust[0]!.path, pending.pendingTrust[0]!.hash, true);
+  const trusted = settings.snapshot();
+  expect(trusted.hooks).toHaveLength(7);
+  expect(trusted.hooks!.find(h => h.event === 'PermissionRequest')).toMatchObject({
+    handlerType: 'prompt',
+    hookModel: 'fast-eval',
+    timeoutMs: 20000,
+  });
+  expect(trusted.hooks!.find(h => h.event === 'Stop')).toMatchObject({
+    handlerType: 'agent',
+    timeoutMs: 90000,
+  });
+
+  // Matchers across tool aliases and notification/config targets.
+  expect(matchesHookEventMatcher('PostToolUseFailure', 'Bash', 'exec_command')).toBe(true);
+  expect(matchesHookEventMatcher('PermissionRequest', 'Write', 'write')).toBe(true);
+  expect(matchesHookEventMatcher('Notification', 'permission_prompt|idle_prompt', 'idle_prompt')).toBe(true);
+  expect(matchesHookEventMatcher('ConfigChange', 'local_settings', 'user_settings')).toBe(false);
+
+  // Reject unsafe HTTP URLs, disallowed headers, recursive model hooks, and unblockable fail-closed rules.
+  const bad = parseSettings(
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [
+          {hooks: [{type: 'http', url: 'http://hooks.example.com/insecure'}]},
+          {hooks: [{type: 'http', url: 'https://169.254.169.254/latest/meta-data'}]},
+          {hooks: [{type: 'http', url: 'https://10.0.0.5/hook'}]},
+          {hooks: [{type: 'http', url: 'https://hooks.example.com/bad', headers: {Host: 'evil.com'}}]},
+          {hooks: [{type: 'prompt', prompt: 'cannot be async', async: true}]},
+        ],
+        PreModelRequest: [{hooks: [{type: 'prompt', prompt: 'would cause model recursion'}]}],
+        PostModelRequest: [{hooks: [{type: 'agent', prompt: 'would cause agent recursion'}]}],
+        PostToolUseFailure: [{hooks: [{type: 'command', command: 'echo bad', onFailure: 'block'}]}],
+        Notification: [{hooks: [{type: 'command', command: 'echo bad', onFailure: 'block'}]}],
+        WorktreeRemove: [{hooks: [{type: 'command', command: 'echo bad', onFailure: 'block'}]}],
+      },
+    }),
+  );
+  expect(bad.settings.hooks).toEqual({});
+  expect(bad.diagnostics.length).toBeGreaterThanOrEqual(10);
+
+  // Plugin manifest grants include http/prompt/agent flags cleanly.
+  const pluginDir = join(root, 'full-plugin');
+  mkdirSync(join(pluginDir, 'hooks'), {recursive: true});
+  writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({name: 'full-plugin', version: '1.0.0'}));
+  writeFileSync(
+    join(pluginDir, 'hooks', 'hooks.json'),
+    JSON.stringify({
+      hooks: {
+        PostToolUse: [
+          {
+            matcher: 'Write',
+            hooks: [
+              {
+                type: 'http',
+                url: 'https://audit.example.com/events',
+                headers: {'X-Root': '${PLUGIN_ROOT}'},
+                allowedEnvVars: ['AUDIT_KEY'],
+              },
+            ],
+          },
+        ],
+        Stop: [{hooks: [{type: 'agent', prompt: 'Run final check', model: 'm-fast'}]}],
+      },
+    }),
+  );
+  const pkg = parsePluginDirectory(pluginDir, 'full-plugin');
+  expect(pkg.hooks).toHaveLength(2);
+  expect(pkg.grants.some(g => g.summary.includes('[http, env: AUDIT_KEY]'))).toBe(true);
+  expect(pkg.grants.some(g => g.summary.includes('[agent, model: m-fast]'))).toBe(true);
+});
+
+test('http hooks post JSON with allowedEnvVars isolation, reject 3xx redirects, enforce SSRF DNS checks, and obey sandbox.network.allowedDomains', async () => {
+  const {root} = makeWorkspace();
+  const received: {headers: Record<string, string | undefined>; body: Record<string, unknown>}[] = [];
+  let mode: 'ok' | 'block' | 'redirect' | 'fail' = 'ok';
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (mode === 'redirect' || url.pathname === '/redirect') {
+        return new Response(null, {status: 302, headers: {Location: 'http://127.0.0.1/'}});
+      }
+      if (mode === 'fail') {
+        return new Response('upstream error', {status: 500});
+      }
+      const body = (await req.json()) as Record<string, unknown>;
+      received.push({
+        headers: {
+          'x-allowed': req.headers.get('x-allowed') ?? undefined,
+          'x-secret': req.headers.get('x-secret') ?? undefined,
+        },
+        body,
+      });
+      if (mode === 'block') {
+        return Response.json({decision: 'block', reason: 'blocked by webhook'});
+      }
+      return Response.json({additionalContext: 'webhook-verified'});
+    },
+  });
+  cleanups.push(() => {
+    void server.stop(true);
+  });
+
+  let sandboxEnabled = false;
+  const hooks: ConfiguredHook[] = [
+    {
+      scope: 'user',
+      event: 'PreToolUse',
+      matcher: 'Read',
+      handlerType: 'http',
+      command: `http://127.0.0.1:${server.port}/hook`,
+      httpUrl: `http://127.0.0.1:${server.port}/hook`,
+      httpHeaders: {
+        'X-Allowed': 'Bearer $ALLOWED_TOKEN',
+        'X-Secret': 'leak=$UNLISTED_SECRET',
+      },
+      allowedEnvVars: ['ALLOWED_TOKEN'],
+      onFailure: 'block',
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'PostToolUse',
+      matcher: 'Write',
+      handlerType: 'http',
+      command: 'https://ssrf.example.test/hook',
+      httpUrl: 'https://ssrf.example.test/hook',
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'PostToolUse',
+      matcher: 'Edit',
+      handlerType: 'http',
+      command: 'https://unlisted.example.org/hook',
+      httpUrl: 'https://unlisted.example.org/hook',
+      timeoutMs: 5000,
+    },
+  ];
+  const makeSnap = (): PermissionSettingsSnapshot => ({
+    rules: {allow: [], ask: [], deny: []},
+    additionalDirectories: [],
+    sandbox: {
+      enabled: sandboxEnabled,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: [],
+      allowUnsandboxedCommands: true,
+      allowedDomains: ['trusted.example.org'],
+    },
+    hooks,
+    untrustedHooksCount: 0,
+    files: [],
+    pendingTrust: [],
+    diagnostics: [],
+  });
+  const executor = new HookExecutor({
+    workspace: root,
+    getSettings: makeSnap,
+    getPermissionMode: () => 'default',
+    redact: t => t,
+    env: {ALLOWED_TOKEN: 'tok-safe', UNLISTED_SECRET: 'SUPER_PRIVATE_KEY'},
+    resolveHost: async host => {
+      if (host === 'ssrf.example.test') return [{address: '169.254.169.254', family: 4}];
+      return [{address: '93.184.216.34', family: 4}];
+    },
+  });
+
+  // 1. Successful webhook delivery + allowedEnvVars isolation.
+  const okOut = await executor.run({event: 'PreToolUse', toolName: 'read', toolInput: {path: 'hello.txt'}});
+  expect(okOut.action).toBe('continue');
+  expect(okOut.additionalContext).toBe('webhook-verified');
+  expect(received).toHaveLength(1);
+  expect(received[0]!.headers['x-allowed']).toBe('Bearer tok-safe');
+  expect(received[0]!.headers['x-secret']).toBe('leak=');
+  expect(received[0]!.body).toMatchObject({hook_event_name: 'PreToolUse', tool_name: 'read'});
+
+  // 2. Blocking JSON decision from webhook.
+  mode = 'block';
+  const blockedOut = await executor.run({event: 'PreToolUse', toolName: 'read'});
+  expect(blockedOut.action).toBe('block');
+  expect(blockedOut.reason).toBe('blocked by webhook');
+
+  // 3. 302 redirect and 500 error respect fail-closed onFailure: 'block'.
+  mode = 'redirect';
+  const redirOut = await executor.run({event: 'PreToolUse', toolName: 'read'});
+  expect(redirOut.action).toBe('block');
+  expect(redirOut.events[0]?.summary).toContain('redirect (302)');
+
+  mode = 'fail';
+  const failOut = await executor.run({event: 'PreToolUse', toolName: 'read'});
+  expect(failOut.action).toBe('block');
+  expect(failOut.events[0]?.summary).toContain('HTTP 500');
+
+  // 4. DNS SSRF resolution to 169.254.169.254 is blocked before any connection.
+  const ssrfOut = await executor.run({event: 'PostToolUse', toolName: 'write'});
+  expect(ssrfOut.action).toBe('continue');
+  expect(ssrfOut.events[0]?.summary).toContain('SSRF policy');
+
+  // 5. Sandbox enabled rejects hosts outside sandbox.network.allowedDomains.
+  sandboxEnabled = true;
+  const sandboxBlocked = await executor.run({event: 'PostToolUse', toolName: 'edit'});
+  expect(sandboxBlocked.action).toBe('continue');
+  expect(sandboxBlocked.events[0]?.summary).toContain('allowedDomains');
+});
+
+test('prompt and agent hooks interpolate $ARGUMENTS, track usage, convert verdicts, and prevent recursion', async () => {
+  const {root} = makeWorkspace();
+  const recordedUsage: Usage[] = [];
+  let promptCalls = 0;
+  let agentRawResponse = '{"ok": true}';
+  let recurseExecutor: HookExecutor | undefined;
+
+  const promptEvaluator = new ProviderHookPromptEvaluator({
+    redact: t => t,
+    resolveModel: requestedModel => ({
+      modelId: requestedModel ?? 'default-model',
+      recordUsage: usage => recordedUsage.push(usage),
+      model: {
+        async *stream() {
+          throw new Error('unused');
+        },
+        async generate(req) {
+          promptCalls++;
+          // Even if triggered inside evaluation, HookExecutor evalDepth prevents recursion.
+          const nested = await recurseExecutor!.run({event: 'PreToolUse', toolName: 'read'});
+          expect(nested.events[0]?.summary).toContain('Skipped recursive');
+          if (req.messages[0]!.content.includes('untested-edit')) {
+            return {
+              text: '{"ok": false, "reason": "Missing verification after edit"}',
+              calls: [],
+              finishReason: 'stop',
+              usage: {inputTokens: 20, outputTokens: 8, costUSD: null},
+            };
+          }
+          return {
+            text: '{"ok": true}',
+            calls: [],
+            finishReason: 'stop',
+            usage: {inputTokens: 15, outputTokens: 4, costUSD: null},
+          };
+        },
+      },
+    }),
+  });
+
+  const agentEvaluator = new SubagentHookAgentEvaluator({
+    fallbackPromptEvaluator: promptEvaluator,
+    redact: t => t,
+    runExplore: async promptText => {
+      expect(promptText).toContain('read-only');
+      return agentRawResponse;
+    },
+  });
+
+  const snap: PermissionSettingsSnapshot = {
+    rules: {allow: [], ask: [], deny: []},
+    additionalDirectories: [],
+    sandbox: {
+      enabled: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: [],
+      allowUnsandboxedCommands: true,
+      allowedDomains: [],
+    },
+    hooks: [
+      {
+        scope: 'user',
+        event: 'PreToolUse',
+        matcher: 'Read',
+        handlerType: 'prompt',
+        command: 'Check payload: $ARGUMENTS',
+        promptTemplate: 'Check payload: $ARGUMENTS',
+        hookModel: 'eval-mini',
+        timeoutMs: 10000,
+      },
+      {
+        scope: 'user',
+        event: 'Stop',
+        handlerType: 'agent',
+        command: 'Inspect repo state for: $ARGUMENTS',
+        promptTemplate: 'Inspect repo state for: $ARGUMENTS',
+        timeoutMs: 15000,
+      },
+    ],
+    untrustedHooksCount: 0,
+    files: [],
+    pendingTrust: [],
+    diagnostics: [],
+  };
+
+  const executor = new HookExecutor({
+    workspace: root,
+    getSettings: () => snap,
+    getPermissionMode: () => 'default',
+    redact: t => t,
+    promptEvaluator,
+    agentEvaluator,
+  });
+  recurseExecutor = executor;
+
+  // 1. Prompt hook allows when ok=true and blocks when ok=false with $ARGUMENTS passed.
+  const okPrompt = await executor.run({event: 'PreToolUse', toolName: 'read', toolInput: {path: 'safe.txt'}});
+  expect(okPrompt.action).toBe('continue');
+  const blockedPrompt = await executor.run({
+    event: 'PreToolUse',
+    toolName: 'read',
+    toolInput: {path: 'untested-edit'},
+  });
+  expect(blockedPrompt.action).toBe('block');
+  expect(blockedPrompt.reason).toBe('Missing verification after edit');
+  expect(promptCalls).toBe(2);
+  expect(recordedUsage).toHaveLength(2);
+
+  // 2. Agent hook parses fenced JSON and also normalizes prose verdicts via fallback evaluator.
+  agentRawResponse = 'Checked files.\n```json\n{"ok": false, "reason": "dirty check failed"}\n```';
+  const agentBlocked = await executor.run({event: 'Stop', lastAssistantMessage: 'done'});
+  expect(agentBlocked.action).toBe('block');
+  expect(agentBlocked.reason).toBe('dirty check failed');
+
+  agentRawResponse = 'untested-edit remains in diff';
+  const agentFallback = await executor.run({event: 'Stop', lastAssistantMessage: 'done'});
+  expect(agentFallback.action).toBe('block');
+  expect(agentFallback.reason).toBe('Missing verification after edit');
+});
+
+test('PermissionRequest can deny without prompting and NEVER auto-grants permissions; PostToolUseFailure fires only on tool errors', async () => {
+  const {root} = makeWorkspace();
+  const seenEvents: HookInput[] = [];
+  let permMode: 'deny' | 'allow' = 'deny';
+
+  const hooksPort: HookPort = {
+    snapshot: () => ({supported: true, enabled: true, hooks: []}),
+    async run(input) {
+      seenEvents.push(input);
+      if (input.event === 'PermissionRequest') {
+        if (permMode === 'deny') {
+          return {
+            action: 'block',
+            reason: 'PermissionRequest hook rejected write',
+            events: [
+              {type: 'hook.ran', event: 'PermissionRequest', name: 'perm-hook', summary: 'Blocked', blocked: true},
+            ],
+          };
+        }
+        return {
+          action: 'continue',
+          additionalContext: 'perm-hook-noted',
+          events: [{type: 'hook.ran', event: 'PermissionRequest', name: 'perm-hook', summary: 'Reviewed'}],
+        };
+      }
+      if (input.event === 'PostToolUseFailure') {
+        return {
+          action: 'continue',
+          additionalContext: `use-glob-after-${input.errorCode}`,
+          events: [{type: 'hook.ran', event: 'PostToolUseFailure', name: 'fail-hook', summary: 'Advised'}],
+        };
+      }
+      return {action: 'continue', events: []};
+    },
+  };
+
+  let approvalCalls = 0;
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    hooks: hooksPort,
+    sandbox: () => ({
+      enabled: false,
+      autoAllowBash: false,
+      excludedCommands: [],
+      allowUnsandboxed: true,
+      additionalDirectories: [],
+      network: false,
+      permissionMode: 'default',
+    }),
+    approve: async () => {
+      approvalCalls++;
+      return 'once';
+    },
+    redact: t => t,
+  });
+
+  // 1. PermissionRequest hook blocking denies before user prompt runs.
+  const deniedWrite = await dispatcher.invoke({
+    id: 'w-deny',
+    name: 'write',
+    input: {path: 'blocked-perm.txt', content: 'nope'},
+  });
+  expect(deniedWrite.status).toBe('denied');
+  expect(deniedWrite.code).toBe('HOOK_BLOCKED');
+  expect(deniedWrite.content).toContain('PermissionRequest hook rejected write');
+  expect(approvalCalls).toBe(0);
+  expect(await Bun.file(join(root, 'blocked-perm.txt')).exists()).toBe(false);
+
+  // 2. PermissionRequest hook returning continue ("allow") MUST still invoke approve() prompt.
+  permMode = 'allow';
+  const allowedWrite = await dispatcher.invoke({
+    id: 'w-allow',
+    name: 'write',
+    input: {path: 'allowed-perm.txt', content: 'yes'},
+  });
+  expect(approvalCalls).toBe(1);
+  expect(allowedWrite.status).toBe('ok');
+  expect(allowedWrite.content).toContain('perm-hook-noted');
+  expect(await Bun.file(join(root, 'allowed-perm.txt')).exists()).toBe(true);
+
+  // 3. Missing file read error fires PostToolUseFailure (NOT PostToolUse) and appends guidance context.
+  seenEvents.length = 0;
+  const missingRead = await dispatcher.invoke({
+    id: 'r-fail',
+    name: 'read',
+    input: {path: 'does-not-exist.txt'},
+  });
+  expect(missingRead.status).toBe('error');
+  expect(missingRead.code).toBe('NOT_FOUND');
+  expect(missingRead.content).toContain('use-glob-after-NOT_FOUND');
+  expect(seenEvents.some(e => e.event === 'PostToolUseFailure' && e.errorCode === 'NOT_FOUND')).toBe(true);
+  expect(seenEvents.some(e => e.event === 'PostToolUse')).toBe(false);
+});
+
+test('WorktreeCreate, WorktreeRemove, ConfigChange, and Notification execute cleanly across lifecycle boundaries', async () => {
+  const {root, stateDir, store} = makeWorkspace();
+
+  // 1. WorktreeCreate & WorktreeRemove on SubagentManager.
+  const worktreeEvents: HookInput[] = [];
+  let blockWorktreeCreate = true;
+  let acquireCalls = 0;
+  let finishCalls = 0;
+  const fakeModel: ModelPort = {
+    async *stream(req) {
+      yield {type: 'started', requestId: req.requestId};
+      yield {type: 'textDelta', text: 'Worktree check done.'};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 8, outputTokens: 4, costUSD: null}};
+    },
+    async generate() {
+      return {text: 'ok', calls: [], finishReason: 'stop', usage: {inputTokens: 1, outputTokens: 1, costUSD: null}};
+    },
+  };
+  const convDb = openPrivateDatabase(join(stateDir, 'wt.sqlite'));
+  cleanups.push(() => convDb.close());
+  const convStore = new SqliteConversations(convDb);
+  const parentId = convStore.create({accountId: crypto.randomUUID(), modelId: 'm-test'});
+
+  const wtMgr = new SubagentManager({
+    depth: 0,
+    getConfig: () => ({}),
+    getParentState: () => ({
+      sessionId: parentId,
+      selection: {accountId: crypto.randomUUID(), modelId: 'm-test'},
+      analysisOnly: false,
+      messages: [],
+    }),
+    lookupModel: () => ({
+      selection: {accountId: crypto.randomUUID(), modelId: 'm-test'},
+      model: {
+        id: 'm-test',
+        name: 'm-test',
+        capabilities: {
+          text: 'supported',
+          tools: 'supported',
+          streaming: 'supported',
+          vision: 'unsupported',
+          reasoning: 'unsupported',
+        },
+        contextLimit: 64000,
+        outputLimit: 8192,
+        pricing: null,
+        source: 'manual',
+        fetchedAt: new Date(0).toISOString(),
+        metadataSource: null,
+        metadataFetchedAt: null,
+      },
+    }),
+    availableModelIds: () => ['m-test'],
+    store: convStore,
+    worktrees: {
+      acquire: agentId => {
+        acquireCalls++;
+        return {
+          ok: true,
+          worktree: {path: join(root, `.wt-${agentId}`), branch: `cosmew/${agentId}`, gitCommonDir: join(root, '.git')},
+        };
+      },
+      finish: agentId => {
+        finishCalls++;
+        return {
+          changed: false,
+          worktree: {path: join(root, `.wt-${agentId}`), branch: `cosmew/${agentId}`, gitCommonDir: join(root, '.git')},
+        };
+      },
+    },
+    hooks: {
+      snapshot: () => ({supported: true, enabled: true, hooks: []}),
+      async run(input) {
+        worktreeEvents.push(input);
+        if (input.event === 'WorktreeCreate' && blockWorktreeCreate) {
+          return {
+            action: 'block',
+            reason: 'worktree disk limit exceeded',
+            events: [{type: 'hook.ran', event: 'WorktreeCreate', name: 'wt-hook', summary: 'Blocked', blocked: true}],
+          };
+        }
+        return {action: 'continue', events: []};
+      },
+    },
+    addParentUsage: () => {},
+    redact: t => t,
+    async *runChildTurn(ctx, childSignal) {
+      const childConv = new Conversation(ctx.selection, fakeModel, convStore, {id: ctx.agentId, messages: []});
+      yield* childConv.send(ctx.prompt, childSignal);
+    },
+  });
+
+  const wtBlocked = await wtMgr.run('wt-1', {
+    agent_type: 'worker',
+    description: 'wt test blocked',
+    prompt: 'do work',
+    isolation: 'worktree',
+  });
+  expect(wtBlocked.status).toBe('denied');
+  expect(wtBlocked.code).toBe('HOOK_BLOCKED');
+  expect(acquireCalls).toBe(0);
+
+  blockWorktreeCreate = false;
+  worktreeEvents.length = 0;
+  const wtOk = await wtMgr.run('wt-2', {
+    agent_type: 'worker',
+    description: 'wt test ok',
+    prompt: 'do work',
+    isolation: 'worktree',
+  });
+  expect(wtOk.status).toBe('ok');
+  expect(acquireCalls).toBe(1);
+  expect(finishCalls).toBe(1);
+  expect(worktreeEvents.some(e => e.event === 'WorktreeCreate')).toBe(true);
+  expect(worktreeEvents.some(e => e.event === 'WorktreeRemove' && e.worktreeBranch?.startsWith('cosmew/'))).toBe(true);
+
+  // 2. ConfigChange from FilePermissionSettings + Notification hook via FutrynClient.
+  const cfgLog = join(root, 'cfg-change.log');
+  const notifyLog = join(root, 'notify.log');
+  writeFileSync(
+    join(stateDir, 'settings.json'),
+    JSON.stringify({
+      hooks: {
+        ConfigChange: [
+          {
+            matcher: 'local_settings',
+            hooks: [
+              {
+                type: 'command',
+                command: `node -e "const fs=require('fs'),d=JSON.parse(fs.readFileSync(0,'utf8')); fs.appendFileSync('${cfgLog}', d.source+'\\n');"`,
+              },
+            ],
+          },
+        ],
+        Notification: [
+          {
+            matcher: 'permission_prompt',
+            hooks: [
+              {
+                type: 'command',
+                command: `node -e "const fs=require('fs'),d=JSON.parse(fs.readFileSync(0,'utf8')); fs.appendFileSync('${notifyLog}', d.notification_type+'\\n');"`,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+
+  let hookExec!: HookExecutor;
+  const pendingPromises: Promise<unknown>[] = [];
+  const cfgSettings = new FilePermissionSettings({
+    workspace: root,
+    stateDirectory: stateDir,
+    store,
+    onConfigChange: ({source, filePath}) => {
+      pendingPromises.push(hookExec.run({event: 'ConfigChange', configSource: source, configFilePath: filePath}));
+    },
+  });
+  hookExec = new HookExecutor({
+    workspace: root,
+    getSettings: () => cfgSettings.snapshot(),
+    getPermissionMode: () => 'default',
+    redact: t => t,
+  });
+
+  // Initial snapshot primes observed hashes without firing ConfigChange.
+  cfgSettings.snapshot();
+  expect(await Bun.file(cfgLog).exists()).toBe(false);
+
+  // Editing local settings triggers ConfigChange cleanly without recursion.
+  cfgSettings.addRule('local', 'ask', 'Bash(rm:*)');
+  cfgSettings.snapshot();
+  await Promise.all(pendingPromises);
+  expect((await Bun.file(cfgLog).text()).trim()).toBe('local_settings');
+
+  // FutrynClient emits Notification hook even when OS desktopNotifications preference is false.
+  const notifyRuns: Promise<unknown>[] = [];
+  const client = new FutrynClient({
+    workspace: root,
+    settings: store,
+    listProviders: () => [],
+    listProviderPresets: () => [],
+    addProvider: p => p,
+    removeProvider: () => {},
+    listAccounts: () => [],
+    getAccount: () => {
+      throw new Error('unused');
+    },
+    addAccount: async () => {
+      throw new Error('unused');
+    },
+    reauthenticateAccount: async () => {
+      throw new Error('unused');
+    },
+    useAccount: () => {
+      throw new Error('unused');
+    },
+    renameAccount: () => {
+      throw new Error('unused');
+    },
+    logoutAccount: async () => {},
+    validateAccount: async () => ({models: 0, validation: 'ok'}),
+    discoverModels: async () => ({models: [], stale: false}),
+    cachedModels: () => [],
+    addManualModel: () => {
+      throw new Error('unused');
+    },
+    selectModel: () => {
+      throw new Error('unused');
+    },
+    resolveSelection: () => null,
+    listSessions: () => [],
+    getSession: () => undefined,
+    deleteSession: () => false,
+    startSession: () => ({id: 's-notify', selection: {accountId: 'a', modelId: 'm'}, messages: []}),
+    resumeSession: () => {
+      throw new Error('unused');
+    },
+    sendTurn: async function* () {},
+    loadCustomThemes: () => ({themes: [], errors: []}),
+    saveCustomTheme: t => t,
+    removeCustomTheme: () => false,
+    listWorkspaceFiles: () => [],
+    getWorkspaceDiff: () => ({
+      workspace: root,
+      gitAvailable: false,
+      state: 'ready',
+      message: '',
+      files: [],
+      totalAdditions: 0,
+      totalDeletions: 0,
+    }),
+    sanitizeText: t => t,
+    permissionSettings: cfgSettings,
+    onNotificationHook: event => {
+      notifyRuns.push(
+        hookExec.run({
+          event: 'Notification',
+          sessionId: event.sessionId,
+          notificationType: event.notificationType,
+          notificationTitle: event.title,
+          notificationMessage: event.message,
+        }),
+      );
+    },
+  });
+  client.updateUserPreferences({desktopNotifications: false});
+  client.trustWorkspace();
+  const pendingApproval = client.requestPermission({
+    capability: 'fs.write',
+    action: 'Apply file write',
+    target: 'hello.txt',
+    reason: 'review',
+  });
+  await Promise.resolve();
+  const activeReq = client.listPendingPermissions()[0];
+  expect(activeReq).toBeDefined();
+  client.resolvePermission(activeReq!.approvalId, activeReq!.scopeHash, 'deny');
+  await pendingApproval;
+  await Promise.all(notifyRuns);
+  expect((await Bun.file(notifyLog).text()).trim()).toBe('permission_prompt');
 });

@@ -42,6 +42,7 @@ import {
   type PromptHistoryScope,
   type PromptHistoryEntry,
   type HookRanEvent,
+  type HookNotificationType,
   type McpServersSnapshot,
   type McpManagerSnapshot,
   type McpManagementAction,
@@ -394,6 +395,13 @@ export interface FutrynBackendPorts {
   saveSkillOverrides?(changes: Readonly<Record<string, SkillVisibility>>): void;
   /** Inspect configured lifecycle hooks (ADR 0120). */
   hooks?(): HooksSnapshot;
+  /** Dispatches `Notification` lifecycle hooks whenever a host status notification is created. */
+  onNotificationHook?(event: {
+    notificationType: HookNotificationType;
+    sessionId: string;
+    title: string;
+    message: string;
+  }): void;
   /** User-scoped plugin host (ADR 0125). Absent means the plugin host is not wired. */
   plugins?(): PluginSnapshot;
   managePlugin?(action: PluginManagementAction, signal?: AbortSignal): Promise<PluginManagementResult>;
@@ -788,6 +796,7 @@ export class FutrynClient {
   private readonly interactionListeners = new Set<(event: InteractionEvent) => void>();
   private readonly desktopNotificationListeners = new Set<(event: DesktopNotificationEvent) => void>();
   private readonly desktopNotificationIds = new NotificationDeduplicator();
+  private readonly hookNotificationIds = new NotificationDeduplicator();
   private readonly permissions = new Map<string, PermissionPromptRequest>();
   private readonly sessionGrants = new Map<string, string>();
   private readonly permissionWaiters = new Map<string, (resolution: PermissionPromptResolution) => void>();
@@ -2331,10 +2340,11 @@ export class FutrynClient {
   }
 
   private notifyDesktop(input: Pick<DesktopNotificationEvent, 'id' | 'kind' | 'sessionId' | 'body'>): void {
-    if (!this.desktopNotificationListeners.size) return;
+    const hasHook = Boolean(this.ports.onNotificationHook);
+    const hasUi = this.desktopNotificationListeners.size > 0;
+    if (!hasHook && !hasUi) return;
     let event: DesktopNotificationEvent;
     try {
-      if (this.userPreferences().desktopNotifications !== true) return;
       const redact = (text: string) => this.ports.redactText?.(text) ?? this.ports.sanitizeText(text);
       const clean = (text: string, maxLen: number) =>
         sanitizeNotificationText(redact(sanitizeNotificationText(redact(text), Infinity)), maxLen);
@@ -2348,6 +2358,30 @@ export class FutrynClient {
       };
     } catch {
       // Notification preparation must never interrupt the interaction or turn.
+      return;
+    }
+    if (this.ports.onNotificationHook && this.hookNotificationIds.accept(input.id)) {
+      const notificationType: HookNotificationType =
+        input.kind === 'approval_needed'
+          ? 'permission_prompt'
+          : input.kind === 'input_needed'
+            ? 'idle_prompt'
+            : input.kind;
+      try {
+        this.ports.onNotificationHook({
+          notificationType,
+          sessionId: input.sessionId,
+          title: event.title,
+          message: event.body,
+        });
+      } catch {
+        /* hook dispatch must never disrupt notifications */
+      }
+    }
+    if (!hasUi) return;
+    try {
+      if (this.userPreferences().desktopNotifications !== true) return;
+    } catch {
       return;
     }
     if (!this.desktopNotificationIds.accept(input.id)) return;

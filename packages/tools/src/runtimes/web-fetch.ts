@@ -82,7 +82,7 @@ function parseIpv6Hextets(ip: string): number[] | null {
 }
 
 /** True only for RFC 6052 Well-Known Prefix 64:ff9b::/96 wrapping a public IPv4 address. */
-function isPublicNat64Synthesized(address: ResolvedAddress): boolean {
+export function isPublicNat64Synthesized(address: ResolvedAddress): boolean {
   if (address.family !== 6 || isIP(address.address) !== 6) return false;
   const hextets = parseIpv6Hextets(address.address);
   if (

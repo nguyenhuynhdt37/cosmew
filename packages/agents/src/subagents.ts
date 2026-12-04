@@ -576,10 +576,10 @@ export class SubagentManager implements SubagentExecutionPort {
     let worktree: SubagentWorktree | undefined;
     let worktreeNote = '';
     let worktreeClosed = false;
-    const closeWorktree = () => {
+    const closeWorktree = async () => {
       if (worktreeClosed || !worktree || !agentId) return;
       worktreeClosed = true;
-      worktreeNote = this.finishWorktree(agentId);
+      worktreeNote = await this.finishWorktree(agentId);
     };
     let latestUsage: Usage | null = null;
     let usageReported = false;
@@ -673,6 +673,43 @@ export class SubagentManager implements SubagentExecutionPort {
         startHookContext = startHook.additionalContext;
       }
       if (isolated) {
+        if (this.deps.hooks && !parent.analysisOnly) {
+          const wtHook = await this.deps.hooks.run(
+            {
+              event: 'WorktreeCreate',
+              sessionId: parent.sessionId,
+              turnId: parent.turnId,
+              model: selection.modelId,
+              agentId,
+              agentType: profile.id,
+            },
+            signal,
+          );
+          for (const ev of wtHook.events) {
+            try {
+              this.deps.onHookEvent?.(ev);
+            } catch {
+              /* observers cannot block worktree creation */
+            }
+          }
+          if (wtHook.action === 'block') {
+            this.deps.store.updateSubagentSession?.(agentId, {
+              status: 'failed',
+              finishedAt: new Date().toISOString(),
+              errorCode: 'HOOK_BLOCKED',
+            });
+            return {
+              status: 'denied',
+              code: 'HOOK_BLOCKED',
+              target: description,
+              content:
+                wtHook.reason || `Worktree creation for subagent "${profile.id}" was blocked by a WorktreeCreate hook.`,
+            };
+          }
+          if (wtHook.additionalContext) {
+            startHookContext = [startHookContext, wtHook.additionalContext].filter(Boolean).join('\n\n');
+          }
+        }
         const acquired = this.deps.worktrees!.acquire(agentId);
         if (!acquired.ok) {
           this.deps.store.updateSubagentSession?.(agentId, {
@@ -796,7 +833,7 @@ export class SubagentManager implements SubagentExecutionPort {
       }
 
       reportUsageOnce();
-      closeWorktree();
+      await closeWorktree();
       const finishedAt = new Date().toISOString();
       const durationMs = Math.max(0, Date.now() - startedAt);
       const summary = [worktreeNote, this.deps.redact(finalText.trim())].filter(Boolean).join('\n\n');
@@ -834,7 +871,7 @@ export class SubagentManager implements SubagentExecutionPort {
       };
     } catch (error) {
       reportUsageOnce();
-      closeWorktree();
+      await closeWorktree();
       const cancelled =
         signal?.aborted || childAbort.signal.aborted || (error instanceof FutrynError && error.code === 'CANCELLED');
       const errorCode = cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'EXECUTION_FAILED';
@@ -882,7 +919,7 @@ export class SubagentManager implements SubagentExecutionPort {
       };
     } finally {
       signal?.removeEventListener('abort', onParentAbort);
-      if (!handedOff) closeWorktree();
+      if (!handedOff) await closeWorktree();
       if (!handedOff) {
         if (agentId) this.scheduler.removeTask(agentId);
         slot.reservation.release();
@@ -918,11 +955,33 @@ export class SubagentManager implements SubagentExecutionPort {
   }
 
   /** Deletes an unchanged worktree or keeps one with changes; returns the note for the child's result. */
-  private finishWorktree(agentId: string): string {
+  private async finishWorktree(agentId: string): Promise<string> {
     try {
       const outcome = this.deps.worktrees?.finish(agentId);
       if (!outcome) return '';
-      if (!outcome.changed) return 'The isolated worktree had no changes and was removed.';
+      if (!outcome.changed) {
+        if (this.deps.hooks && !this.deps.getParentState().analysisOnly) {
+          try {
+            const res = await this.deps.hooks.run({
+              event: 'WorktreeRemove',
+              sessionId: this.deps.getParentState().sessionId,
+              agentId,
+              worktreePath: outcome.worktree.path,
+              worktreeBranch: outcome.worktree.branch,
+            });
+            for (const ev of res.events) {
+              try {
+                this.deps.onHookEvent?.(ev);
+              } catch {
+                /* observers cannot disrupt cleanup */
+              }
+            }
+          } catch {
+            /* WorktreeRemove hook errors must not block cleanup */
+          }
+        }
+        return 'The isolated worktree had no changes and was removed.';
+      }
       const header = this.deps.redact(
         `Worktree kept with changes: ${outcome.worktree.path} (branch ${outcome.worktree.branch}).`,
       );
@@ -1187,7 +1246,7 @@ export class SubagentManager implements SubagentExecutionPort {
           }
 
           if (!continues && task.isolation === 'worktree') {
-            const note = this.finishWorktree(task.agentId);
+            const note = await this.finishWorktree(task.agentId);
             if (note) summary = [note, summary].filter(Boolean).join('\n\n');
           }
           if (finalUsage) {
@@ -1484,7 +1543,7 @@ export class SubagentManager implements SubagentExecutionPort {
     } finally {
       if (!handedOff) {
         slot.reservation.release();
-        if (reopened) this.finishWorktree(id);
+        if (reopened) await this.finishWorktree(id);
       }
     }
   }

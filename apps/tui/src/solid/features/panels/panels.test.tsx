@@ -150,6 +150,51 @@ test('/hooks displays configured hooks, plan-mode pause state, and untrusted rep
   }
 });
 
+test('/hooks displays http, prompt, and agent handler tags', async () => {
+  const fixture = dialogFixture({
+    hooks: () => ({
+      supported: true,
+      enabled: true,
+      untrustedPendingCount: 0,
+      hooks: [
+        {
+          scope: 'user',
+          event: 'PostToolUseFailure',
+          matcher: 'Bash',
+          handlerType: 'http',
+          command: 'https://hooks.example.com/fail',
+          async: true,
+          timeoutMs: 10000,
+        },
+        {
+          scope: 'user',
+          event: 'PermissionRequest',
+          matcher: 'Write',
+          handlerType: 'prompt',
+          command: 'Verify write target',
+          timeoutMs: 30000,
+        },
+        {
+          scope: 'user',
+          event: 'Stop',
+          handlerType: 'agent',
+          command: 'Run test verification',
+          timeoutMs: 60000,
+        },
+      ],
+    }),
+  });
+  const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
+  try {
+    expect(view.frame()).toContain('3 active hooks · active');
+    expect(view.frame()).toContain('[user] PostToolUseFailure (Bash) · 10s · http · async');
+    expect(view.frame()).toContain('[user] PermissionRequest (Write) · 30s · prompt');
+    expect(view.frame()).toContain('[user] Stop · 60s · agent');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('rewind uses durable checkpoints and requires a scope confirmation', async () => {
   const checkpoint = {
     id: 'cp-1',

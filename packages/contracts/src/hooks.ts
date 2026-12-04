@@ -1,7 +1,10 @@
-/** Supported lifecycle hook events (ADR 0120, ADR 0164). Hooks never carry permission grants. */
+/** Supported lifecycle hook events (ADR 0120, ADR 0164, ADR 0165). Hooks never carry permission grants. */
 export const HOOK_EVENTS = [
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
+  'PermissionRequest',
+  'Notification',
   'Stop',
   'SessionStart',
   'SessionEnd',
@@ -11,6 +14,9 @@ export const HOOK_EVENTS = [
   'SubagentStart',
   'SubagentStop',
   'Interrupt',
+  'ConfigChange',
+  'WorktreeCreate',
+  'WorktreeRemove',
   'PreModelRequest',
   'PostModelRequest',
 ] as const;
@@ -20,20 +26,28 @@ export type HookEventName = (typeof HOOK_EVENTS)[number];
 export const HOOK_EVENTS_WITH_MATCHERS = [
   'PreToolUse',
   'PostToolUse',
+  'PostToolUseFailure',
+  'PermissionRequest',
+  'Notification',
   'SessionStart',
   'SessionEnd',
   'PreCompact',
   'PostCompact',
   'SubagentStart',
   'SubagentStop',
+  'ConfigChange',
 ] as const;
 
 export type HookFailurePolicy = 'continue' | 'block';
+export type HookHandlerType = 'command' | 'mcp_tool' | 'http' | 'prompt' | 'agent';
 export type HookSessionStartSource = 'startup' | 'resume' | 'clear' | 'compact' | 'fork';
 export type HookSessionEndReason = 'exit' | 'clear' | 'close' | 'other';
 export type HookCompactTrigger = 'manual' | 'auto';
 export type HookSamplingKind = 'sampling' | 'compaction';
 export type HookModelRequestStatus = 'completed' | 'failed' | 'cancelled';
+export type HookNotificationType =
+  'permission_prompt' | 'idle_prompt' | 'turn_completed' | 'turn_failed' | 'auth_success';
+export type HookConfigChangeSource = 'user_settings' | 'project_settings' | 'local_settings' | 'plugin_settings';
 
 export interface HookCommandDefinition {
   type: 'command';
@@ -63,7 +77,45 @@ export interface HookMcpToolDefinition {
   additionalContextLimit?: number;
 }
 
-export type HookHandlerDefinition = HookCommandDefinition | HookMcpToolDefinition;
+export interface HookHttpDefinition {
+  type: 'http';
+  url: string;
+  headers?: Record<string, string>;
+  /** Environment variable names explicitly allowed for `$VAR` / `${VAR}` interpolation in headers. */
+  allowedEnvVars?: string[];
+  /** Per-hook timeout in seconds (1..60, defaults to 10; SessionEnd/Interrupt clamped to 1..5, defaults to 3). */
+  timeout?: number;
+  /** Run webhook in background without blocking the turn (incompatible with `onFailure: 'block'`). */
+  async?: boolean;
+  statusMessage?: string;
+  onFailure?: HookFailurePolicy;
+  additionalContextLimit?: number;
+}
+
+export interface HookPromptDefinition {
+  type: 'prompt';
+  prompt: string;
+  model?: string;
+  /** Per-hook timeout in seconds (1..60, defaults to 30). */
+  timeout?: number;
+  statusMessage?: string;
+  onFailure?: HookFailurePolicy;
+  additionalContextLimit?: number;
+}
+
+export interface HookAgentDefinition {
+  type: 'agent';
+  prompt: string;
+  model?: string;
+  /** Per-hook timeout in seconds (1..120, defaults to 60). */
+  timeout?: number;
+  statusMessage?: string;
+  onFailure?: HookFailurePolicy;
+  additionalContextLimit?: number;
+}
+
+export type HookHandlerDefinition =
+  HookCommandDefinition | HookMcpToolDefinition | HookHttpDefinition | HookPromptDefinition | HookAgentDefinition;
 
 export interface HookMatcherEntry {
   matcher?: string;
@@ -78,12 +130,17 @@ export interface ConfiguredHook {
   pluginRoot?: string;
   event: HookEventName;
   matcher?: string;
-  handlerType?: 'command' | 'mcp_tool';
+  handlerType?: HookHandlerType;
   command: string;
   commandWindows?: string;
   mcpServer?: string;
   mcpTool?: string;
   mcpInput?: Record<string, unknown>;
+  httpUrl?: string;
+  httpHeaders?: Record<string, string>;
+  allowedEnvVars?: string[];
+  promptTemplate?: string;
+  hookModel?: string;
   async?: boolean;
   statusMessage?: string;
   onFailure?: HookFailurePolicy;
@@ -96,7 +153,7 @@ export interface HookSummaryView {
   pluginId?: string;
   event: HookEventName;
   matcher?: string;
-  handlerType?: 'command' | 'mcp_tool';
+  handlerType?: HookHandlerType;
   command: string;
   async?: boolean;
   statusMessage?: string;
@@ -131,6 +188,16 @@ export interface HookInput {
   toolUseId?: string;
   toolInput?: unknown;
   toolResult?: {status: string; code?: string; content: string};
+  errorMessage?: string;
+  permissionReason?: string;
+  permissionTarget?: string;
+  notificationType?: HookNotificationType;
+  notificationTitle?: string;
+  notificationMessage?: string;
+  configSource?: HookConfigChangeSource;
+  configFilePath?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
   prompt?: string;
   stopHookActive?: boolean;
   agentId?: string;
@@ -153,6 +220,25 @@ export interface HookOutcome {
   events: HookRanEvent[];
 }
 
+export interface HookPromptEvaluation {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface HookPromptPort {
+  evaluate(
+    request: {prompt: string; eventPayloadJson: string; model?: string},
+    signal?: AbortSignal,
+  ): Promise<HookPromptEvaluation>;
+}
+
+export interface HookAgentPort {
+  evaluate(
+    request: {prompt: string; eventPayloadJson: string; model?: string},
+    signal?: AbortSignal,
+  ): Promise<HookPromptEvaluation>;
+}
+
 export interface HookMcpPort {
   callTool(
     server: string,
@@ -172,17 +258,122 @@ export const HOOK_UNBLOCKABLE_EVENTS: ReadonlySet<HookEventName> = new Set([
   'SessionEnd',
   'Interrupt',
   'PostModelRequest',
+  'PostToolUseFailure',
+  'Notification',
+  'WorktreeRemove',
 ]);
 export const HOOK_NO_MCP_EVENTS: ReadonlySet<HookEventName> = new Set(['SessionEnd', 'Interrupt']);
+export const HOOK_NO_MODEL_EVAL_EVENTS: ReadonlySet<HookEventName> = new Set([
+  'SessionEnd',
+  'Interrupt',
+  'PreModelRequest',
+  'PostModelRequest',
+]);
 export const HOOK_SHORT_TIMEOUT_EVENTS: ReadonlySet<HookEventName> = new Set(['SessionEnd', 'Interrupt']);
 
 const HOOK_MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/;
 const HOOK_MCP_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const HOOK_ENV_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const HOOK_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/;
+const FORBIDDEN_HTTP_HEADERS = new Set([
+  'host',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'upgrade',
+  'te',
+  'trailer',
+]);
 const FORBIDDEN_HOOK_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const MAX_HOOK_STATUS_MESSAGE_CHARS = 160;
 const MAX_HOOK_MCP_INPUT_BYTES = 8192;
+const MAX_HOOK_URL_CHARS = 2048;
+const MAX_HOOK_HEADERS = 24;
+const MAX_HOOK_HEADER_VALUE_CHARS = 2048;
+const MAX_HOOK_ALLOWED_ENV_VARS = 32;
+const MAX_HOOK_PROMPT_CHARS = 8000;
+const MAX_HOOK_MODEL_CHARS = 128;
 const MIN_HOOK_CONTEXT_LIMIT_BYTES = 64;
 const MAX_HOOK_CONTEXT_LIMIT_BYTES = 16384;
+
+function isLoopbackHookHost(cleanHost: string): boolean {
+  return cleanHost === 'localhost' || cleanHost === '127.0.0.1' || cleanHost === '::1';
+}
+
+function isDisallowedHookLiteralIp(cleanHost: string): boolean {
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(cleanHost);
+  if (ipv4Match) {
+    const octets = [Number(ipv4Match[1]), Number(ipv4Match[2]), Number(ipv4Match[3]), Number(ipv4Match[4])];
+    if (octets.some(n => n > 255)) return true;
+    const [a, b, c, d] = octets as [number, number, number, number];
+    if (a === 127 && b === 0 && c === 0 && d === 1) return false;
+    const isPublicV4 = !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) ||
+      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+      (a === 203 && b === 0 && c === 113)
+    );
+    return !isPublicV4;
+  }
+  if (cleanHost.includes(':')) {
+    if (cleanHost === '::1' || cleanHost === '0:0:0:0:0:0:0:1') return false;
+    if (cleanHost.includes('%') || cleanHost.includes('.')) return true;
+    const first = parseInt(cleanHost.split(':')[0] || '0', 16);
+    if (Number.isNaN(first) || first < 0x2000 || first > 0x3fff || first === 0x2002) return true;
+    const second = parseInt(cleanHost.split(':')[1] || '0', 16);
+    if (first === 0x2001 && (second < 0x200 || second === 0xdb8)) return true;
+    if (first === 0x3fff && second < 0x1000) return true;
+    return false;
+  }
+  return false;
+}
+
+/** Validates an HTTP hook endpoint URL: HTTPS for public hosts, or explicit HTTP only on loopback. */
+export function validateHookHttpUrl(
+  rawUrl: string,
+): {ok: true; url: URL; loopback: boolean} | {ok: false; reason: string} {
+  if (!rawUrl || rawUrl.length > MAX_HOOK_URL_CHARS || /[\u0000-\u0020\u007f]/.test(rawUrl)) {
+    return {ok: false, reason: 'invalid or empty URL'};
+  }
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return {ok: false, reason: 'malformed URL'};
+  }
+  if (url.username || url.password) {
+    return {ok: false, reason: 'embedded URL credentials are not allowed'};
+  }
+  url.hash = '';
+  const cleanHost = url.hostname
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase()
+    .replace(/\.+$/, '');
+  if (!cleanHost) return {ok: false, reason: 'URL missing hostname'};
+  const loopback = isLoopbackHookHost(cleanHost);
+  if (url.protocol === 'http:') {
+    if (!loopback) return {ok: false, reason: 'plain http:// is only allowed for loopback hosts'};
+    return {ok: true, url, loopback};
+  }
+  if (url.protocol !== 'https:') {
+    return {ok: false, reason: `unsupported URL protocol "${url.protocol}"`};
+  }
+  if (cleanHost.endsWith('.local') || cleanHost.endsWith('.internal') || isDisallowedHookLiteralIp(cleanHost)) {
+    return {ok: false, reason: 'private, link-local, or internal host is not allowed'};
+  }
+  return {ok: true, url, loopback};
+}
+
+function summarizePromptText(prompt: string): string {
+  return prompt.replace(/\s+/g, ' ').trim();
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -243,7 +434,7 @@ export interface ParsedHookHandler {
   configured: ConfiguredHook;
 }
 
-/** Validates and normalizes one `command` or `mcp_tool` hook definition for both settings and plugins. */
+/** Validates and normalizes one hook handler (`command`, `mcp_tool`, `http`, `prompt`, or `agent`) for settings and plugins. */
 export function parseHookHandlerDefinition(
   raw: unknown,
   options: ParseHookHandlerOptions,
@@ -255,8 +446,10 @@ export function parseHookHandlerDefinition(
     return undefined;
   }
   const type = raw.type;
-  if (type !== 'command' && type !== 'mcp_tool') {
-    diagnostics.push(`${labelPrefix}: ignored hook (only {type: "command"} and {type: "mcp_tool"} are supported)`);
+  if (type !== 'command' && type !== 'mcp_tool' && type !== 'http' && type !== 'prompt' && type !== 'agent') {
+    diagnostics.push(
+      `${labelPrefix}: ignored hook (expected type "command", "mcp_tool", "http", "prompt", or "agent")`,
+    );
     return undefined;
   }
 
@@ -268,8 +461,8 @@ export function parseHookHandlerDefinition(
     }
     isAsync = raw.async;
   }
-  if (type === 'mcp_tool' && isAsync) {
-    diagnostics.push(`${labelPrefix}: ignored mcp_tool hook with async: true`);
+  if (type !== 'command' && type !== 'http' && isAsync) {
+    diagnostics.push(`${labelPrefix}: ignored ${type} hook with async: true`);
     return undefined;
   }
 
@@ -316,17 +509,18 @@ export function parseHookHandlerDefinition(
     additionalContextLimit = raw.additionalContextLimit;
   }
 
-  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : 60;
-  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 3 : 10;
+  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : type === 'agent' ? 120 : 60;
+  const rejectMaxSec = type === 'agent' ? 120 : 60;
+  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 3 : type === 'agent' ? 60 : type === 'prompt' ? 30 : 10;
   let timeoutSec: number | undefined;
   let timeoutMs = defaultSec * 1000;
   if (raw.timeout !== undefined) {
     if (typeof raw.timeout !== 'number' || !Number.isFinite(raw.timeout)) {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..60 seconds)`);
+      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..${rejectMaxSec} seconds)`);
       return undefined;
     }
-    if (timeoutMode === 'reject' && (raw.timeout < 1 || raw.timeout > 60)) {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..60 seconds)`);
+    if (timeoutMode === 'reject' && (raw.timeout < 1 || raw.timeout > rejectMaxSec)) {
+      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..${rejectMaxSec} seconds)`);
       return undefined;
     }
     const clampedSec = Math.min(maxSec, Math.max(1, raw.timeout));
@@ -394,6 +588,152 @@ export function parseHookHandlerDefinition(
     };
   }
 
+  if (type === 'http') {
+    if (typeof raw.url !== 'string') {
+      diagnostics.push(`${labelPrefix}: ignored http hook without url string`);
+      return undefined;
+    }
+    const transformedUrl = (transformString ? transformString(raw.url.trim()) : raw.url.trim()).trim();
+    const urlCheck = validateHookHttpUrl(transformedUrl);
+    if (!urlCheck.ok) {
+      diagnostics.push(`${labelPrefix}: ignored http hook (${urlCheck.reason})`);
+      return undefined;
+    }
+    let headers: Record<string, string> | undefined;
+    if (raw.headers !== undefined) {
+      if (!isPlainRecord(raw.headers)) {
+        diagnostics.push(`${labelPrefix}: ignored http hook with non-object headers`);
+        return undefined;
+      }
+      const entries = Object.entries(raw.headers);
+      if (entries.length > MAX_HOOK_HEADERS) {
+        diagnostics.push(`${labelPrefix}: ignored http hook with too many headers (max ${MAX_HOOK_HEADERS})`);
+        return undefined;
+      }
+      const normalizedHeaders: Record<string, string> = {};
+      for (const [key, val] of entries) {
+        if (
+          !HOOK_HEADER_NAME.test(key) ||
+          FORBIDDEN_HOOK_KEYS.has(key) ||
+          FORBIDDEN_HTTP_HEADERS.has(key.toLowerCase()) ||
+          typeof val !== 'string' ||
+          val.length > MAX_HOOK_HEADER_VALUE_CHARS ||
+          /[\r\n\u0000]/.test(val)
+        ) {
+          diagnostics.push(`${labelPrefix}: ignored http hook with invalid header "${key}"`);
+          return undefined;
+        }
+        const transformedVal = transformString ? transformString(val) : val;
+        if (/[\r\n\u0000]/.test(transformedVal) || transformedVal.length > MAX_HOOK_HEADER_VALUE_CHARS) {
+          diagnostics.push(`${labelPrefix}: ignored http hook with invalid header "${key}"`);
+          return undefined;
+        }
+        normalizedHeaders[key] = transformedVal;
+      }
+      if (Object.keys(normalizedHeaders).length > 0) headers = normalizedHeaders;
+    }
+    let allowedEnvVars: string[] | undefined;
+    if (raw.allowedEnvVars !== undefined) {
+      if (!Array.isArray(raw.allowedEnvVars) || raw.allowedEnvVars.length > MAX_HOOK_ALLOWED_ENV_VARS) {
+        diagnostics.push(`${labelPrefix}: ignored http hook with invalid allowedEnvVars`);
+        return undefined;
+      }
+      const vars: string[] = [];
+      for (const item of raw.allowedEnvVars) {
+        if (typeof item !== 'string' || !HOOK_ENV_VAR_NAME.test(item)) {
+          diagnostics.push(`${labelPrefix}: ignored http hook with invalid allowedEnvVars entry`);
+          return undefined;
+        }
+        if (!vars.includes(item)) vars.push(item);
+      }
+      if (vars.length > 0) allowedEnvVars = vars;
+    }
+    const cleanHref = urlCheck.url.href;
+    const definition: HookHttpDefinition = {
+      type: 'http',
+      url: cleanHref,
+      ...(headers ? {headers} : {}),
+      ...(allowedEnvVars ? {allowedEnvVars} : {}),
+      ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
+      ...shared,
+    };
+    return {
+      definition,
+      configured: {
+        ...commonConfigured,
+        handlerType: 'http',
+        command: cleanHref,
+        httpUrl: cleanHref,
+        ...(headers ? {httpHeaders: headers} : {}),
+        ...(allowedEnvVars ? {allowedEnvVars} : {}),
+      },
+    };
+  }
+
+  if (type === 'prompt' || type === 'agent') {
+    if (HOOK_NO_MODEL_EVAL_EVENTS.has(event)) {
+      diagnostics.push(`${labelPrefix}: ignored ${type} hook on ${event}`);
+      return undefined;
+    }
+    if (typeof raw.prompt !== 'string') {
+      diagnostics.push(`${labelPrefix}: ignored ${type} hook without prompt string`);
+      return undefined;
+    }
+    const rawPrompt = raw.prompt.trim();
+    const promptText = (transformString ? transformString(rawPrompt) : rawPrompt).trim();
+    if (!promptText || promptText.length > MAX_HOOK_PROMPT_CHARS || promptText.includes('\u0000')) {
+      diagnostics.push(`${labelPrefix}: ignored ${type} hook with empty or invalid prompt`);
+      return undefined;
+    }
+    let model: string | undefined;
+    if (raw.model !== undefined) {
+      if (
+        typeof raw.model !== 'string' ||
+        raw.model.length > MAX_HOOK_MODEL_CHARS ||
+        /[\u0000-\u001f\u007f]/.test(raw.model)
+      ) {
+        diagnostics.push(`${labelPrefix}: ignored ${type} hook with invalid model`);
+        return undefined;
+      }
+      const trimmedModel = raw.model.trim();
+      if (!trimmedModel) {
+        diagnostics.push(`${labelPrefix}: ignored ${type} hook with empty model`);
+        return undefined;
+      }
+      model = trimmedModel;
+    }
+    const definition: HookPromptDefinition | HookAgentDefinition =
+      type === 'prompt'
+        ? {
+            type: 'prompt',
+            prompt: promptText,
+            ...(model ? {model} : {}),
+            ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
+            ...(statusMessage ? {statusMessage} : {}),
+            ...(onFailure ? {onFailure} : {}),
+            ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
+          }
+        : {
+            type: 'agent',
+            prompt: promptText,
+            ...(model ? {model} : {}),
+            ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
+            ...(statusMessage ? {statusMessage} : {}),
+            ...(onFailure ? {onFailure} : {}),
+            ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
+          };
+    return {
+      definition,
+      configured: {
+        ...commonConfigured,
+        handlerType: type,
+        command: summarizePromptText(promptText),
+        promptTemplate: promptText,
+        ...(model ? {hookModel: model} : {}),
+      },
+    };
+  }
+
   if (HOOK_NO_MCP_EVENTS.has(event)) {
     diagnostics.push(`${labelPrefix}: ignored mcp_tool hook on ${event}`);
     return undefined;
@@ -456,8 +796,14 @@ export function hookDefinitionToConfigured(
   matcher: string | undefined,
   hook: HookHandlerDefinition,
 ): ConfiguredHook {
-  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 3 : 10;
-  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : 60;
+  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event)
+    ? 3
+    : hook.type === 'agent'
+      ? 60
+      : hook.type === 'prompt'
+        ? 30
+        : 10;
+  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : hook.type === 'agent' ? 120 : 60;
   const rawTimeout = hook.timeout ?? defaultSec;
   const timeoutMs = Math.round(Math.min(maxSec, Math.max(1, rawTimeout)) * 1000);
   const shared = {
@@ -479,6 +825,26 @@ export function hookDefinitionToConfigured(
       ...(hook.input ? {mcpInput: hook.input} : {}),
     };
   }
+  if (hook.type === 'http') {
+    return {
+      ...shared,
+      handlerType: 'http',
+      command: hook.url,
+      httpUrl: hook.url,
+      ...(hook.headers ? {httpHeaders: hook.headers} : {}),
+      ...(hook.allowedEnvVars ? {allowedEnvVars: hook.allowedEnvVars} : {}),
+      ...(hook.async ? {async: true} : {}),
+    };
+  }
+  if (hook.type === 'prompt' || hook.type === 'agent') {
+    return {
+      ...shared,
+      handlerType: hook.type,
+      command: summarizePromptText(hook.prompt),
+      promptTemplate: hook.prompt,
+      ...(hook.model ? {hookModel: hook.model} : {}),
+    };
+  }
   return {
     ...shared,
     handlerType: 'command',
@@ -490,15 +856,22 @@ export function hookDefinitionToConfigured(
 
 /** Formats concise metadata flags for hook trust prompts and plugin grant summaries. */
 export function describeHookFlags(hook: {
-  type?: 'command' | 'mcp_tool';
-  handlerType?: 'command' | 'mcp_tool';
+  type?: HookHandlerType;
+  handlerType?: HookHandlerType;
   async?: boolean;
   onFailure?: HookFailurePolicy;
+  allowedEnvVars?: readonly string[];
+  model?: string;
+  hookModel?: string;
 }): string[] {
   const flags: string[] = [];
-  if (hook.type === 'mcp_tool' || hook.handlerType === 'mcp_tool') flags.push('mcp_tool');
+  const kind = hook.type ?? hook.handlerType;
+  if (kind && kind !== 'command') flags.push(kind);
   if (hook.async) flags.push('async');
   if (hook.onFailure === 'block') flags.push('onFailure: block');
+  if (hook.allowedEnvVars?.length) flags.push(`env: ${hook.allowedEnvVars.join('|')}`);
+  const model = hook.model ?? hook.hookModel;
+  if (model) flags.push(`model: ${model}`);
   return flags;
 }
 

@@ -238,7 +238,14 @@ export function describeLoosening(file: SettingsFile): string[] {
         const target = entry.matcher ? `, matcher: ${entry.matcher}` : '';
         const flags = describeHookFlags(hook);
         const flagSuffix = flags.length ? `, ${flags.join(', ')}` : '';
-        const rawLabel = hook.type === 'mcp_tool' ? `${hook.server}/${hook.tool}` : hook.command;
+        const rawLabel =
+          hook.type === 'mcp_tool'
+            ? `${hook.server}/${hook.tool}`
+            : hook.type === 'http'
+              ? hook.url
+              : hook.type === 'prompt' || hook.type === 'agent'
+                ? hook.prompt.replace(/\s+/g, ' ').trim()
+                : hook.command;
         const preview = rawLabel.length > 120 ? rawLabel.slice(0, 117) + '...' : rawLabel;
         lines.push(`hook (${event}${target}${flagSuffix}): ${preview}`);
       }
@@ -463,7 +470,12 @@ export function matchesHookEventMatcher(
   matcher: string | undefined,
   target: string | undefined,
 ): boolean {
-  if (event === 'PreToolUse' || event === 'PostToolUse') {
+  if (
+    event === 'PreToolUse' ||
+    event === 'PostToolUse' ||
+    event === 'PostToolUseFailure' ||
+    event === 'PermissionRequest'
+  ) {
     return matchesHookMatcher(matcher, target);
   }
   if (!HOOK_MATCHER_EVENT_SET.has(event)) return true;

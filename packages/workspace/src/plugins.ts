@@ -508,9 +508,10 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
     ...hooks.map(hook => {
       const flags = describeHookFlags(hook);
       const flagSuffix = flags.length ? ` [${flags.join(', ')}]` : '';
+      const preview = hook.command.length > 160 ? hook.command.slice(0, 157) + '...' : hook.command;
       return {
         kind: 'hook' as const,
-        summary: `${hook.event}${hook.matcher ? `(${hook.matcher})` : ''}${flagSuffix}: ${hook.command}`,
+        summary: `${hook.event}${hook.matcher ? `(${hook.matcher})` : ''}${flagSuffix}: ${preview}`,
       };
     }),
     ...Object.entries(rawMcpServers).map(([serverName, spec]) => ({

@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash} from 'node:crypto';
 import {
   browserProbeTool,
@@ -40,6 +41,7 @@ import {
   commandGrantTarget,
   effectiveSandboxMode,
   sandboxConfig,
+  type ApprovalDecision,
   type ApprovalRequest,
   type Audit,
   type ToolDispatcherOptions,
@@ -94,11 +96,21 @@ export const isLspTool = (name: string): boolean => name === 'lsp' || name === '
 type ArchiveTail = {text: string; skipLine: boolean};
 type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
 
+interface ActiveHookTurnContext {
+  toolName: string;
+  toolUseId: string;
+  getHookInput: () => unknown;
+  enabled: boolean;
+  onEvent?: (event: SubagentEvent | HookRanEvent) => void;
+  addPermissionContext: (text: string) => void;
+}
+
 /** Shared invocation lifecycle. Discovery never replaces policy, approval or launch-time checks. */
 export class ToolOrchestrator {
   private readonly outputFolding = readOptimizationFlags().outputFolding;
   // Only in-flight duplicates are fenced. Completed calls are not cached/replayed across grants.
   private readonly active = new Set<string>();
+  private readonly activeHookContext = new AsyncLocalStorage<ActiveHookTurnContext>();
   private readonly archiveTails = new Map<string, ArchiveTails>();
   private readonly approvedProgramSessions = new Map<string, string>();
   private readonly patchFormatter: PatchFormatter;
@@ -403,763 +415,885 @@ export class ToolOrchestrator {
       });
     if (call.name === 'restore_checkpoint' && !checkpointRestore)
       return finish({status: 'denied', code: 'DENIED', content: 'Checkpoint restore is a host operation.'});
-    this.active.add(call.id);
-    try {
-      const verificationHandler = verification
-        ? call.name === 'verification_plan'
-          ? verificationPlanHandler(verification)
-          : call.name === 'verify_qa' && typeof verification.runQa === 'function'
-            ? verificationQaHandler(verification)
-            : this.probes.get(call.name)
-        : undefined;
-      const resolve = () => {
-        if (!verificationHandler) return this.router.resolve(call.name);
-        if (this.probes.has(call.name) && !verificationHandler.available())
-          return (
-            verificationHandler.unavailable ?? {
-              status: 'error' as const,
-              code: 'TOOL_UNAVAILABLE',
-              content: 'This verification capability is unavailable.',
-            }
+    let hookInputForHooks: unknown = effectiveInput;
+    let preHookContext: string | undefined;
+    const permHookContexts: string[] = [];
+    const hooksActive = Boolean(this.options.hooks && !userSkill && checkpointRestore !== 'one-step');
+    const hookTurnContext: ActiveHookTurnContext = {
+      toolName: call.name,
+      toolUseId: call.id,
+      getHookInput: () => hookInputForHooks,
+      enabled: hooksActive,
+      onEvent,
+      addPermissionContext: text => {
+        if (text) permHookContexts.push(text);
+      },
+    };
+    const finishFailure = async (errorOutput: ToolOutput): Promise<ToolResult> => {
+      let failureHookContext: string | undefined;
+      if (hooksActive && this.options.hooks && errorOutput.status === 'error') {
+        try {
+          const failOutcome = await this.options.hooks.run(
+            {
+              event: 'PostToolUseFailure',
+              sessionId: this.options.sessionId?.(),
+              turnId: this.options.turnId?.(),
+              cwd: this.options.workspace.root,
+              permissionMode: sandboxConfig(this.options).permissionMode,
+              toolName: call.name,
+              toolUseId: call.id,
+              toolInput: hookInputForHooks,
+              toolResult: {
+                status: errorOutput.status,
+                ...(errorOutput.code ? {code: errorOutput.code} : {}),
+                content: errorOutput.content,
+              },
+              ...(errorOutput.code ? {errorCode: errorOutput.code} : {}),
+              errorMessage: errorOutput.content,
+            },
+            signal,
           );
-        return {handler: verificationHandler};
-      };
-      const resolved = resolve();
-      if (!('handler' in resolved)) return finish(resolved);
-      const prepareEffective = async (
-        rawInput: unknown,
-      ): Promise<
-        | {early: ToolResult}
-        | {
-            prepared: Exclude<PreparedTool, {kind: 'deferred'}>;
-            lspRule: Awaited<ReturnType<ToolOrchestrator['authorizeLspRule']>> | undefined;
+          for (const ev of failOutcome.events) onEvent?.(ev);
+          failureHookContext = failOutcome.additionalContext;
+        } catch (hookError) {
+          if (signal?.aborted || (hookError instanceof FutrynError && hookError.code === 'CANCELLED')) {
+            throw new FutrynError('CANCELLED');
           }
-      > => {
-        let nextPrepared = resolved.handler.prepare(rawInput, userSkill);
-        const nextLspRule =
-          isLspTool(call.name) &&
-          'kind' in nextPrepared &&
-          (nextPrepared.kind === 'read' || nextPrepared.kind === 'deferred')
-            ? await this.authorizeLspRule(call.name, nextPrepared.file, audit, signal)
-            : undefined;
-        if (nextLspRule?.gate) return {early: finish(nextLspRule.gate)};
-        const key = probeKey(nextPrepared);
-        uiDenialKey = undefined;
-        uiDenialReceipt = undefined;
-        if (key !== undefined && 'kind' in nextPrepared && nextPrepared.kind === 'mcp' && uiProbeTool(call.name)) {
-          uiDenialKey = key;
-          uiDenialReceipt = this.ui.denialReceipt(
-            call.name,
-            nextPrepared.uiInput,
-            nextPrepared.identity,
-            this.options.sessionId?.(),
-            this.options.redact,
+        }
+      }
+      const extra = [preHookContext, ...permHookContexts, failureHookContext].filter(Boolean).join('\n\n');
+      return finish(errorOutput, extra || undefined);
+    };
+    this.active.add(call.id);
+    return await this.activeHookContext.run(hookTurnContext, async () => {
+      try {
+        const verificationHandler = verification
+          ? call.name === 'verification_plan'
+            ? verificationPlanHandler(verification)
+            : call.name === 'verify_qa' && typeof verification.runQa === 'function'
+              ? verificationQaHandler(verification)
+              : this.probes.get(call.name)
+          : undefined;
+        const resolve = () => {
+          if (!verificationHandler) return this.router.resolve(call.name);
+          if (this.probes.has(call.name) && !verificationHandler.available())
+            return (
+              verificationHandler.unavailable ?? {
+                status: 'error' as const,
+                code: 'TOOL_UNAVAILABLE',
+                content: 'This verification capability is unavailable.',
+              }
+            );
+          return {handler: verificationHandler};
+        };
+        const resolved = resolve();
+        if (!('handler' in resolved)) return finish(resolved);
+        type PrepareResult =
+          | {early: ToolResult}
+          | {
+              prepared: Exclude<PreparedTool, {kind: 'deferred'}>;
+              lspRule: Awaited<ReturnType<ToolOrchestrator['authorizeLspRule']>> | undefined;
+            };
+        const finishPrepareAfterLsp = (
+          initialPrepared: PreparedTool | ToolOutput,
+          nextLspRule: Awaited<ReturnType<ToolOrchestrator['authorizeLspRule']>> | undefined,
+        ): PrepareResult | Promise<PrepareResult> => {
+          if (nextLspRule?.gate) return {early: finish(nextLspRule.gate)};
+          const key = probeKey(initialPrepared);
+          uiDenialKey = undefined;
+          uiDenialReceipt = undefined;
+          if (
+            key !== undefined &&
+            'kind' in initialPrepared &&
+            initialPrepared.kind === 'mcp' &&
+            uiProbeTool(call.name)
+          ) {
+            uiDenialKey = key;
+            uiDenialReceipt = this.ui.denialReceipt(
+              call.name,
+              initialPrepared.uiInput,
+              initialPrepared.identity,
+              this.options.sessionId?.(),
+              this.options.redact,
+            );
+          }
+          const blocked =
+            verification && key !== undefined ? this.blockedProbes.get(verification)?.get(key) : undefined;
+          if (blocked) return {early: finishProbeBlock(blocked)};
+          if (verification && 'kind' in initialPrepared) {
+            const rule = this.probeDenyRule(call.name, initialPrepared);
+            const denied = rule && blockProbe(initialPrepared, 'denied by current policy', rule);
+            if (denied) return {early: denied};
+          }
+          if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
+            audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
+            const denied = {
+              status: 'denied',
+              code: 'DENIED',
+              content: 'This runtime probe is restricted by current permissions.',
+            } as const;
+            return {
+              early:
+                'kind' in initialPrepared
+                  ? (blockProbe(initialPrepared, 'denied by the current permission mode') ?? finish(denied))
+                  : finish(denied),
+            };
+          }
+          const finalizePrepared = (nextPrepared: PreparedTool | ToolOutput): PrepareResult => {
+            signal?.throwIfAborted();
+            const changedLspRule = nextLspRule?.revalidate();
+            if (changedLspRule) return {early: finish(changedLspRule)};
+            if (!('kind' in nextPrepared) || nextPrepared.kind === 'deferred') {
+              if (!('kind' in nextPrepared) && nextPrepared.status === 'denied')
+                audit({target: null, phase: 'decided', decision: 'deny', reason: 'write-boundary'});
+              if ('kind' in nextPrepared)
+                return {early: finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'})};
+              return {early: finish(nextPrepared)};
+            }
+            return {prepared: nextPrepared, lspRule: nextLspRule};
+          };
+          // A tool that must ask a helper (language server) before it knows its effect resolves first;
+          // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
+          if ('kind' in initialPrepared && initialPrepared.kind === 'deferred') {
+            return (async (): Promise<PrepareResult> => {
+              const read = await this.authorizeRead(call.name, initialPrepared.file, audit, signal);
+              if (read.gate) return {early: finish(read.gate)};
+              signal?.throwIfAborted();
+              const denied = this.revalidateRead(
+                initialPrepared.file,
+                read.viaSession,
+                audit,
+                true,
+                undefined,
+                read.readDecision,
+              );
+              if (denied) return {early: finish(denied)};
+              const lspDenied = nextLspRule?.revalidate();
+              if (lspDenied) return {early: finish(lspDenied)};
+              const current = resolve();
+              if (!('handler' in current) || current.handler !== resolved.handler)
+                return {
+                  early: finish({
+                    status: 'denied',
+                    code: 'DENIED',
+                    content: 'The tool registration changed before execution.',
+                  }),
+                };
+              const resolvedPrepared = await initialPrepared.resolve(signal);
+              return finalizePrepared(resolvedPrepared);
+            })();
+          }
+          return finalizePrepared(initialPrepared);
+        };
+        const prepareEffective = (rawInput: unknown): PrepareResult | Promise<PrepareResult> => {
+          const nextPrepared = resolved.handler.prepare(rawInput, userSkill);
+          if (
+            isLspTool(call.name) &&
+            'kind' in nextPrepared &&
+            (nextPrepared.kind === 'read' || nextPrepared.kind === 'deferred')
+          ) {
+            return this.authorizeLspRule(call.name, nextPrepared.file, audit, signal).then(nextLspRule =>
+              finishPrepareAfterLsp(nextPrepared, nextLspRule),
+            );
+          }
+          return finishPrepareAfterLsp(nextPrepared, undefined);
+        };
+        const initialPrepareOrPromise = prepareEffective(effectiveInput);
+        const initialPrepare =
+          initialPrepareOrPromise instanceof Promise ? await initialPrepareOrPromise : initialPrepareOrPromise;
+        if ('early' in initialPrepare) return initialPrepare.early;
+        let {prepared, lspRule} = initialPrepare;
+        // Test auth values are scoped to the attested socket and must never reach hooks.
+        let hookInput =
+          prepared.kind === 'verification-http' && effectiveInput && typeof effectiveInput === 'object'
+            ? Object.fromEntries(Object.entries(effectiveInput).filter(([key]) => key !== 'test_auth'))
+            : effectiveInput;
+        hookInputForHooks = hookInput;
+        if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
+        if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
+          const preOutcome = await this.options.hooks.run(
+            {
+              event: 'PreToolUse',
+              sessionId: this.options.sessionId?.(),
+              turnId: this.options.turnId?.(),
+              cwd: this.options.workspace.root,
+              permissionMode: sandboxConfig(this.options).permissionMode,
+              toolName: call.name,
+              toolUseId: call.id,
+              toolInput: hookInput,
+            },
+            signal,
           );
+          for (const ev of preOutcome.events) onEvent?.(ev);
+          if (preOutcome.action === 'block') {
+            audit({target: null, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
+            return finishAuthorization(
+              prepared,
+              {
+                status: 'denied',
+                code: 'HOOK_BLOCKED',
+                content: preOutcome.reason || `Tool ${call.name} was blocked by a PreToolUse hook.`,
+              },
+              {gate: null, viaSession: false, denialReason: 'blocked by a PreToolUse hook'},
+            );
+          }
+          preHookContext = preOutcome.additionalContext;
+          if (preOutcome.updatedInput) {
+            // Hooks must never inject test_auth or bypass handler validation/policy/approval.
+            const sanitizedUpdated = Object.fromEntries(
+              Object.entries(preOutcome.updatedInput).filter(([k]) => k !== 'test_auth'),
+            );
+            effectiveInput = sanitizedUpdated;
+            hookInput = sanitizedUpdated;
+            hookInputForHooks = sanitizedUpdated;
+            const updatedPrepare = await prepareEffective(effectiveInput);
+            if ('early' in updatedPrepare) return updatedPrepare.early;
+            prepared = updatedPrepare.prepared;
+            lspRule = updatedPrepare.lspRule;
+            if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
+          }
         }
-        const blocked = verification && key !== undefined ? this.blockedProbes.get(verification)?.get(key) : undefined;
-        if (blocked) return {early: finishProbeBlock(blocked)};
-        if (verification && 'kind' in nextPrepared) {
-          const rule = this.probeDenyRule(call.name, nextPrepared);
-          const denied = rule && blockProbe(nextPrepared, 'denied by current policy', rule);
-          if (denied) return {early: denied};
-        }
-        if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
-          audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
-          const denied = {
-            status: 'denied',
-            code: 'DENIED',
-            content: 'This runtime probe is restricted by current permissions.',
-          } as const;
-          return {
-            early:
-              'kind' in nextPrepared
-                ? (blockProbe(nextPrepared, 'denied by the current permission mode') ?? finish(denied))
-                : finish(denied),
+        if (prepared.kind === 'web-fetch') {
+          prepared.authorize = async (url, fetchSignal) => {
+            const gate = await this.authorizeWeb(call.name, url, false, audit, fetchSignal);
+            if (gate.gate) return false;
+            fetchSignal?.throwIfAborted();
+            const route = this.router.resolve(call.name);
+            return 'handler' in route && route.handler === resolved.handler;
           };
         }
-        // A tool that must ask a helper (language server) before it knows its effect resolves first;
-        // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
-        if ('kind' in nextPrepared && nextPrepared.kind === 'deferred') {
-          const read = await this.authorizeRead(call.name, nextPrepared.file, audit, signal);
-          if (read.gate) return {early: finish(read.gate)};
-          signal?.throwIfAborted();
-          const denied = this.revalidateRead(
-            nextPrepared.file,
-            read.viaSession,
-            audit,
-            true,
-            undefined,
-            read.readDecision,
-          );
-          if (denied) return {early: finish(denied)};
-          const lspDenied = nextLspRule?.revalidate();
-          if (lspDenied) return {early: finish(lspDenied)};
-          const current = resolve();
-          if (!('handler' in current) || current.handler !== resolved.handler)
-            return {
-              early: finish({
-                status: 'denied',
-                code: 'DENIED',
-                content: 'The tool registration changed before execution.',
-              }),
-            };
-          nextPrepared = await nextPrepared.resolve(signal);
-        }
+        if (prepared.kind === 'patch' && FORMAT_TOOLS.has(call.name) && this.patchFormatter.enabled())
+          await this.patchFormatter.format(prepared, audit, signal);
+        const restorePolicy =
+          checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
+        const uiTool = prepared.kind === 'mcp' ? uiProbeTool(call.name) : undefined;
+        const uiSession = uiTool ? this.options.sessionId?.() : undefined;
+        const uiTracked = uiTool && this.uiTools(uiTool.platform).includes(call.name);
+        const uiReview =
+          uiTool && prepared.kind === 'mcp'
+            ? this.ui.approvalContext(
+                call.name,
+                prepared.uiInput,
+                prepared.identity,
+                uiTracked ? uiSession : undefined,
+                this.options.redact,
+              )
+            : undefined;
+        const authorization =
+          prepared.kind === 'verification-http'
+            ? await this.authorizeVerificationHttp(prepared, audit, signal)
+            : prepared.kind === 'output'
+              ? await this.authorizeOutput(prepared, audit, signal)
+              : prepared.kind === 'patch'
+                ? await this.authorizePatch(call.name, prepared, audit, signal)
+                : prepared.kind === 'command'
+                  ? await this.authorizeCommand(prepared, audit, signal)
+                  : prepared.kind === 'read'
+                    ? await this.authorizeRead(call.name, prepared.file, audit, signal, true, !!prepared.revalidate)
+                    : prepared.kind === 'web-search'
+                      ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal, prepared.query)
+                      : prepared.kind === 'web-fetch'
+                        ? {gate: null, viaSession: false}
+                        : prepared.kind === 'state-write'
+                          ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
+                          : prepared.kind === 'settings-read'
+                            ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
+                            : prepared.kind === 'verification-plan'
+                              ? await this.authorizeVerificationPlan(audit, signal)
+                              : prepared.kind === 'verification-qa'
+                                ? await this.authorizeVerificationQa(audit, signal)
+                                : prepared.kind === 'state' || prepared.kind === 'question'
+                                  ? this.authorizeState(audit, prepared.kind)
+                                  : prepared.kind === 'agent'
+                                    ? await this.authorizeAgent(call, prepared, audit, signal)
+                                    : prepared.kind === 'mcp'
+                                      ? await this.authorizeMcp(
+                                          call.name,
+                                          prepared.target,
+                                          audit,
+                                          signal,
+                                          prepared.identity,
+                                          prepared.reviewArguments,
+                                          uiReview?.target,
+                                        )
+                                      : await this.authorizeSearch(call.name, prepared, audit, signal);
+        authorizationScopeHash = authorization.scopeHash;
+        if (authorization.gate) return finishAuthorization(prepared, authorization.gate, authorization);
         signal?.throwIfAborted();
-        const changedLspRule = nextLspRule?.revalidate();
-        if (changedLspRule) return {early: finish(changedLspRule)};
-        if (!('kind' in nextPrepared) || nextPrepared.kind === 'deferred') {
-          if (!('kind' in nextPrepared) && nextPrepared.status === 'denied')
-            audit({target: null, phase: 'decided', decision: 'deny', reason: 'write-boundary'});
-          if ('kind' in nextPrepared)
-            return {early: finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'})};
-          return {early: finish(nextPrepared)};
+        if (verification) {
+          const rule = this.probeDenyRule(call.name, prepared);
+          const denied = rule && blockProbe(prepared, 'denied by current policy', rule);
+          if (denied) return denied;
         }
-        return {prepared: nextPrepared, lspRule: nextLspRule};
-      };
-      const initialPrepare = await prepareEffective(effectiveInput);
-      if ('early' in initialPrepare) return initialPrepare.early;
-      let {prepared, lspRule} = initialPrepare;
-      // Test auth values are scoped to the attested socket and must never reach hooks.
-      let hookInput =
-        prepared.kind === 'verification-http' && effectiveInput && typeof effectiveInput === 'object'
-          ? Object.fromEntries(Object.entries(effectiveInput).filter(([key]) => key !== 'test_auth'))
-          : effectiveInput;
-      let preHookContext: string | undefined;
-      if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
-      if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
-        const preOutcome = await this.options.hooks.run(
-          {
-            event: 'PreToolUse',
-            sessionId: this.options.sessionId?.(),
-            turnId: this.options.turnId?.(),
-            cwd: this.options.workspace.root,
-            permissionMode: sandboxConfig(this.options).permissionMode,
-            toolName: call.name,
-            toolUseId: call.id,
-            toolInput: hookInput,
-          },
-          signal,
-        );
-        for (const ev of preOutcome.events) onEvent?.(ev);
-        if (preOutcome.action === 'block') {
-          audit({target: null, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
-          return finishAuthorization(
-            prepared,
-            {
-              status: 'denied',
-              code: 'HOOK_BLOCKED',
-              content: preOutcome.reason || `Tool ${call.name} was blocked by a PreToolUse hook.`,
-            },
-            {gate: null, viaSession: false, denialReason: 'blocked by a PreToolUse hook'},
-          );
-        }
-        preHookContext = preOutcome.additionalContext;
-        if (preOutcome.updatedInput) {
-          // Hooks must never inject test_auth or bypass handler validation/policy/approval.
-          const sanitizedUpdated = Object.fromEntries(
-            Object.entries(preOutcome.updatedInput).filter(([k]) => k !== 'test_auth'),
-          );
-          effectiveInput = sanitizedUpdated;
-          hookInput = sanitizedUpdated;
-          const updatedPrepare = await prepareEffective(effectiveInput);
-          if ('early' in updatedPrepare) return updatedPrepare.early;
-          prepared = updatedPrepare.prepared;
-          lspRule = updatedPrepare.lspRule;
-          if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
-        }
-      }
-      if (prepared.kind === 'web-fetch') {
-        prepared.authorize = async (url, fetchSignal) => {
-          const gate = await this.authorizeWeb(call.name, url, false, audit, fetchSignal);
-          if (gate.gate) return false;
-          fetchSignal?.throwIfAborted();
-          const route = this.router.resolve(call.name);
-          return 'handler' in route && route.handler === resolved.handler;
-        };
-      }
-      if (prepared.kind === 'patch' && FORMAT_TOOLS.has(call.name) && this.patchFormatter.enabled())
-        await this.patchFormatter.format(prepared, audit, signal);
-      const restorePolicy =
-        checkpointRestore && prepared.kind === 'patch' ? this.checkpointWritePolicy(prepared.plan) : undefined;
-      const uiTool = prepared.kind === 'mcp' ? uiProbeTool(call.name) : undefined;
-      const uiSession = uiTool ? this.options.sessionId?.() : undefined;
-      const uiTracked = uiTool && this.uiTools(uiTool.platform).includes(call.name);
-      const uiReview =
-        uiTool && prepared.kind === 'mcp'
-          ? this.ui.approvalContext(
-              call.name,
-              prepared.uiInput,
-              prepared.identity,
-              uiTracked ? uiSession : undefined,
-              this.options.redact,
-            )
-          : undefined;
-      const authorization =
-        prepared.kind === 'verification-http'
-          ? await this.authorizeVerificationHttp(prepared, audit, signal)
-          : prepared.kind === 'output'
-            ? await this.authorizeOutput(prepared, audit, signal)
-            : prepared.kind === 'patch'
-              ? await this.authorizePatch(call.name, prepared, audit, signal)
-              : prepared.kind === 'command'
-                ? await this.authorizeCommand(prepared, audit, signal)
-                : prepared.kind === 'read'
-                  ? await this.authorizeRead(call.name, prepared.file, audit, signal, true, !!prepared.revalidate)
-                  : prepared.kind === 'web-search'
-                    ? await this.authorizeWeb(call.name, prepared.target, true, audit, signal, prepared.query)
-                    : prepared.kind === 'web-fetch'
-                      ? {gate: null, viaSession: false}
-                      : prepared.kind === 'state-write'
-                        ? await this.authorizeStateWrite(call.name, prepared.target, audit, signal)
-                        : prepared.kind === 'settings-read'
-                          ? await this.authorizeSettingsView(call.name, prepared.section, audit, signal)
-                          : prepared.kind === 'verification-plan'
-                            ? await this.authorizeVerificationPlan(audit, signal)
-                            : prepared.kind === 'verification-qa'
-                              ? await this.authorizeVerificationQa(audit, signal)
-                              : prepared.kind === 'state' || prepared.kind === 'question'
-                                ? this.authorizeState(audit, prepared.kind)
-                                : prepared.kind === 'agent'
-                                  ? await this.authorizeAgent(call, prepared, audit, signal)
-                                  : prepared.kind === 'mcp'
-                                    ? await this.authorizeMcp(
-                                        call.name,
-                                        prepared.target,
-                                        audit,
-                                        signal,
-                                        prepared.identity,
-                                        prepared.reviewArguments,
-                                        uiReview?.target,
-                                      )
-                                    : await this.authorizeSearch(call.name, prepared, audit, signal);
-      authorizationScopeHash = authorization.scopeHash;
-      if (authorization.gate) return finishAuthorization(prepared, authorization.gate, authorization);
-      signal?.throwIfAborted();
-      if (verification) {
-        const rule = this.probeDenyRule(call.name, prepared);
-        const denied = rule && blockProbe(prepared, 'denied by current policy', rule);
-        if (denied) return denied;
-      }
-      // Availability/exposure may change while an approval is pending. Never execute an old route.
-      const current = resolve();
-      if (!('handler' in current)) return finishAuthorization(prepared, current);
-      if (current.handler !== resolved.handler)
-        return finishAuthorization(prepared, {
-          status: 'denied',
-          code: 'DENIED',
-          content: 'The tool registration changed before execution.',
-        });
-      const revalidation =
-        prepared.kind === 'read'
-          ? this.revalidateRead(
-              prepared.file,
-              authorization.viaSession,
-              audit,
-              true,
-              prepared.revalidate,
-              prepared.readDecision ?? authorization.readDecision,
-            )
-          : prepared.kind === 'search'
+        // Availability/exposure may change while an approval is pending. Never execute an old route.
+        const current = resolve();
+        if (!('handler' in current)) return finishAuthorization(prepared, current);
+        if (current.handler !== resolved.handler)
+          return finishAuthorization(prepared, {
+            status: 'denied',
+            code: 'DENIED',
+            content: 'The tool registration changed before execution.',
+          });
+        const revalidation =
+          prepared.kind === 'read'
             ? this.revalidateRead(
                 prepared.file,
                 authorization.viaSession,
                 audit,
                 true,
-                undefined,
-                authorization.readDecision,
+                prepared.revalidate,
+                prepared.readDecision ?? authorization.readDecision,
               )
-            : prepared.kind === 'command'
-              ? this.revalidateCommand(prepared, authorization.viaSession, audit)
-              : prepared.kind === 'output' && authorization.sourceRead
-                ? this.revalidateOutputSource(prepared, authorization, audit)
-                : prepared.kind === 'mcp'
-                  ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
-                  : null;
-      if (revalidation) return finishAuthorization(prepared, revalidation);
-      if (uiReview?.valid && (uiSession !== this.options.sessionId?.() || !uiReview.valid())) {
-        audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-        return finishAuthorization(prepared, {
-          status: 'denied',
-          code: 'DENIED',
-          content: 'The selected UI target changed before execution. Focus the intended target and retry.',
-        });
-      }
-      if (this.probes.has(call.name) && this.verificationRestriction(call.name))
-        return finishAuthorization(prepared, {
-          status: 'denied',
-          code: 'DENIED',
-          content: 'Verification permissions changed before observation.',
-        });
-      const revoked = 'approval was revoked or permissions changed';
-      let liveDenial: {rule?: string} | undefined;
-      let authorizeNetwork: (() => boolean) | undefined;
-      if (prepared.kind === 'verification-http') {
-        const origin = new URL(prepared.url).origin;
-        const grant = prepared.grantKey;
-        const generation = this.options.grants.generationFor('network.connect');
-        authorizeNetwork = () => {
-          const rule = this.probeDenyRule(call.name, prepared);
-          const decision = this.verificationNetworkDecision(origin);
-          const allowed =
-            !liveDenial &&
-            !rule &&
-            !this.verificationRestriction(call.name) &&
-            decision.effect !== 'deny' &&
-            this.options.grants.generationFor('network.connect') === generation &&
-            (authorization.readDecision?.effect !== 'allow' || decision.effect === 'allow') &&
-            (!authorization.viaSession || this.options.grants.has('network.connect', grant));
-          if (!allowed) liveDenial ??= {rule};
-          return allowed;
-        };
-        if (!authorizeNetwork()) {
-          return blockProbe(prepared, revoked, liveDenial?.rule)!;
-        }
-      }
-      const probeCommand =
-        prepared.kind === 'command' && prepared.toolName === 'verify_terminal' ? prepared : undefined;
-      const inputGeneration = this.options.grants.generationFor('process.execute');
-      if (probeCommand?.probeKeys?.length) {
-        const keys = await this.authorizeVerificationKeys(probeCommand, audit, signal);
-        if (keys.gate) return finishAuthorization(probeCommand, keys.gate, keys);
-        const rule = this.probeDenyRule(call.name, probeCommand);
-        if (rule) return blockProbe(probeCommand, revoked, rule)!;
-        if (
-          inputGeneration !== this.options.grants.generationFor('process.execute') ||
-          this.verificationRestriction(call.name)
-        ) {
-          return blockProbe(probeCommand, revoked)!;
-        }
-        const launchChanged = this.revalidateCommand(probeCommand, authorization.viaSession, audit);
-        if (launchChanged) return finishAuthorization(probeCommand, launchChanged);
-      }
-      if (prepared.kind === 'verification-plan') {
-        const policy = this.options.toolPolicy?.(call.name);
-        if (
-          policy === 'deny' ||
-          (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
-          (authorization.viaSession && !this.options.grants.has('agent.state.write', call.name))
-        ) {
+            : prepared.kind === 'search'
+              ? this.revalidateRead(
+                  prepared.file,
+                  authorization.viaSession,
+                  audit,
+                  true,
+                  undefined,
+                  authorization.readDecision,
+                )
+              : prepared.kind === 'command'
+                ? this.revalidateCommand(prepared, authorization.viaSession, audit)
+                : prepared.kind === 'output' && authorization.sourceRead
+                  ? this.revalidateOutputSource(prepared, authorization, audit)
+                  : prepared.kind === 'mcp'
+                    ? this.revalidateMcp(call.name, prepared, authorization.viaSession, audit)
+                    : null;
+        if (revalidation) return finishAuthorization(prepared, revalidation);
+        if (uiReview?.valid && (uiSession !== this.options.sessionId?.() || !uiReview.valid())) {
           audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-          return finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
+          return finishAuthorization(prepared, {
+            status: 'denied',
+            code: 'DENIED',
+            content: 'The selected UI target changed before execution. Focus the intended target and retry.',
+          });
         }
-      }
-      if (prepared.kind === 'verification-qa') {
-        const policy = this.options.toolPolicy?.(call.name);
-        if (
-          this.verificationQaRestricted() ||
-          policy === 'deny' ||
-          (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
-          (authorization.viaSession && !this.options.grants.has('agent.spawn', call.name))
-        ) {
-          audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-          return finish({status: 'denied', code: 'DENIED', content: 'Proactive QA verification permission changed.'});
-        }
-      }
-      if (observation && prepared.kind === 'command') {
-        if (call.name === 'exec_command') {
-          const input = effectiveInput as {
-            shell?: unknown;
-            login?: boolean;
-            tty?: boolean;
-            dangerouslyDisableSandbox?: boolean;
+        if (this.probes.has(call.name) && this.verificationRestriction(call.name))
+          return finishAuthorization(prepared, {
+            status: 'denied',
+            code: 'DENIED',
+            content: 'Verification permissions changed before observation.',
+          });
+        const revoked = 'approval was revoked or permissions changed';
+        let liveDenial: {rule?: string} | undefined;
+        let authorizeNetwork: (() => boolean) | undefined;
+        if (prepared.kind === 'verification-http') {
+          const origin = new URL(prepared.url).origin;
+          const grant = prepared.grantKey;
+          const generation = this.options.grants.generationFor('network.connect');
+          authorizeNetwork = () => {
+            const rule = this.probeDenyRule(call.name, prepared);
+            const decision = this.verificationNetworkDecision(origin);
+            const allowed =
+              !liveDenial &&
+              !rule &&
+              !this.verificationRestriction(call.name) &&
+              decision.effect !== 'deny' &&
+              this.options.grants.generationFor('network.connect') === generation &&
+              (authorization.readDecision?.effect !== 'allow' || decision.effect === 'allow') &&
+              (!authorization.viaSession || this.options.grants.has('network.connect', grant));
+            if (!allowed) liveDenial ??= {rule};
+            return allowed;
           };
-          if (
-            prepared.file.absolute === this.options.workspace.root &&
-            !prepared.outsideCwd &&
-            input.shell === undefined &&
-            !input.login &&
-            !input.tty &&
-            !input.dangerouslyDisableSandbox &&
-            (process.platform !== 'win32' ||
-              !prepared.command.includes('\\') ||
-              (prepared.runtime instanceof NativeCommandRuntime &&
-                prepared.runtime.preservesVerificationPathSeparators(prepared.shell)))
-          )
-            observation.rootCommand = true;
-        } else if (
-          call.name === 'write_stdin' &&
-          prepared.stdin &&
-          !prepared.stdin.chars &&
-          !prepared.stdin.interrupt
-        ) {
-          observation.readOnlyPoll = true;
+          if (!authorizeNetwork()) {
+            return blockProbe(prepared, revoked, liveDenial?.rule)!;
+          }
         }
-      }
-      if (prepared.kind === 'settings-read') {
-        const current = this.options.toolPolicy?.(call.name);
+        const probeCommand =
+          prepared.kind === 'command' && prepared.toolName === 'verify_terminal' ? prepared : undefined;
+        const inputGeneration = this.options.grants.generationFor('process.execute');
+        if (probeCommand?.probeKeys?.length) {
+          const keys = await this.authorizeVerificationKeys(probeCommand, audit, signal);
+          if (keys.gate) return finishAuthorization(probeCommand, keys.gate, keys);
+          const rule = this.probeDenyRule(call.name, probeCommand);
+          if (rule) return blockProbe(probeCommand, revoked, rule)!;
+          if (
+            inputGeneration !== this.options.grants.generationFor('process.execute') ||
+            this.verificationRestriction(call.name)
+          ) {
+            return blockProbe(probeCommand, revoked)!;
+          }
+          const launchChanged = this.revalidateCommand(probeCommand, authorization.viaSession, audit);
+          if (launchChanged) return finishAuthorization(probeCommand, launchChanged);
+        }
+        if (prepared.kind === 'verification-plan') {
+          const policy = this.options.toolPolicy?.(call.name);
+          if (
+            policy === 'deny' ||
+            (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+            (authorization.viaSession && !this.options.grants.has('agent.state.write', call.name))
+          ) {
+            audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+            return finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
+          }
+        }
+        if (prepared.kind === 'verification-qa') {
+          const policy = this.options.toolPolicy?.(call.name);
+          if (
+            this.verificationQaRestricted() ||
+            policy === 'deny' ||
+            (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+            (authorization.viaSession && !this.options.grants.has('agent.spawn', call.name))
+          ) {
+            audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+            return finish({status: 'denied', code: 'DENIED', content: 'Proactive QA verification permission changed.'});
+          }
+        }
+        if (observation && prepared.kind === 'command') {
+          if (call.name === 'exec_command') {
+            const input = effectiveInput as {
+              shell?: unknown;
+              login?: boolean;
+              tty?: boolean;
+              dangerouslyDisableSandbox?: boolean;
+            };
+            if (
+              prepared.file.absolute === this.options.workspace.root &&
+              !prepared.outsideCwd &&
+              input.shell === undefined &&
+              !input.login &&
+              !input.tty &&
+              !input.dangerouslyDisableSandbox &&
+              (process.platform !== 'win32' ||
+                !prepared.command.includes('\\') ||
+                (prepared.runtime instanceof NativeCommandRuntime &&
+                  prepared.runtime.preservesVerificationPathSeparators(prepared.shell)))
+            )
+              observation.rootCommand = true;
+          } else if (
+            call.name === 'write_stdin' &&
+            prepared.stdin &&
+            !prepared.stdin.chars &&
+            !prepared.stdin.interrupt
+          ) {
+            observation.readOnlyPoll = true;
+          }
+        }
+        if (prepared.kind === 'settings-read') {
+          const current = this.options.toolPolicy?.(call.name);
+          if (
+            current === 'deny' ||
+            (current === 'ask' && authorization.readDecision?.effect !== 'ask') ||
+            (authorization.viaSession && !this.options.grants.has('settings.read', prepared.section))
+          ) {
+            audit({target: prepared.section, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+            return finish({
+              status: 'denied',
+              code: 'DENIED',
+              content: 'Settings view access changed before execution.',
+            });
+          }
+        }
+        if (prepared.kind === 'output' && !prepared.valid())
+          return finish({
+            status: 'denied',
+            code: 'DENIED',
+            content: 'Output permission context changed before retrieval.',
+          });
+        if (call.name === 'agent_message') {
+          const denied = this.agentMessageRestriction();
+          if (denied) return finish(denied);
+        }
+        if (prepared.kind === 'state-write') {
+          const denied = this.stateWriteRestriction();
+          if (denied) return finish(denied);
+        }
+        if (prepared.kind === 'patch') {
+          if (verification) {
+            endObservation = this.workspace.beginTool(verification);
+            await this.workspace.observe(verification);
+            signal?.throwIfAborted();
+          }
+          const lspDenied = lspRule?.revalidate();
+          if (lspDenied) return finish(lspDenied);
+          const mode = sandboxConfig(this.options);
+          if (mode.readOnly || mode.permissionMode === 'plan' || this.options.analysisOnly?.())
+            return finish({
+              status: 'denied',
+              code: 'MODE_RESTRICTED',
+              content: 'Read-only mode refuses file changes. Nothing was written.',
+            });
+          if (authorization.viaSession && !this.options.grants.has('fs.write', prepared.plan.scopeKey))
+            return finish({
+              status: 'denied',
+              code: 'DENIED',
+              content: 'Patch approval was revoked. No changes were made.',
+            });
+          if (restorePolicy) {
+            const currentPolicy = this.checkpointWritePolicy(prepared.plan);
+            if (
+              restorePolicy.mode !== currentPolicy.mode ||
+              restorePolicy.roots !== currentPolicy.roots ||
+              currentPolicy.effects.some(
+                (effect, index) => effect !== 'allow' && effect !== restorePolicy.effects[index],
+              )
+            )
+              return finish({
+                status: 'denied',
+                code: 'DENIED',
+                content: 'Restore permissions changed before execution.',
+              });
+          }
+          prepared.runtime.revalidate(prepared.plan);
+          prepared.plan.onAppliedChanges = changes => {
+            if (learn) {
+              changedPaths = lessonPaths(
+                changes.map(change => change.path),
+                this.options.redact,
+              );
+              if (changedPaths.length !== changes.length) unscopedChange = true;
+            }
+            if (observation) {
+              appliedPaths = changes.map(change => change.path);
+              observation.changedPaths = lessonPaths(appliedPaths, this.options.redact);
+              if (observation.changedPaths.length !== changes.length) observation.unscopedChange = true;
+            }
+            this.patchFormatter.recordWrites(changes);
+          };
+        }
+        // Redact the cumulative prefix before emitting a delta: registered secrets split across chunks cannot leak.
+        const raw = {stdout: '', stderr: ''},
+          sent = {stdout: 0, stderr: 0};
+        let streamed = 0;
+        // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
+        const before =
+          prepared.kind === 'patch' && checkpointRestore !== 'one-step' ? this.knownErrors(prepared.plan) : undefined;
         if (
-          current === 'deny' ||
-          (current === 'ask' && authorization.readDecision?.effect !== 'ask') ||
-          (authorization.viaSession && !this.options.grants.has('settings.read', prepared.section))
+          this.options.outputArchive &&
+          ['read', 'search', 'command', 'web-fetch', 'web-search', 'mcp'].includes(prepared.kind)
         ) {
-          audit({target: prepared.section, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-          return finish({status: 'denied', code: 'DENIED', content: 'Settings view access changed before execution.'});
+          const kind = prepared.kind;
+          archiveSource = {
+            tool: call.name,
+            kind:
+              kind === 'web-fetch' || kind === 'web-search' ? 'web' : (kind as 'read' | 'search' | 'command' | 'mcp'),
+            target: this.options
+              .redact(
+                'file' in prepared
+                  ? prepared.file.relative
+                  : 'url' in prepared
+                    ? prepared.url
+                    : 'target' in prepared
+                      ? prepared.target
+                      : '',
+              )
+              .slice(0, 1000),
+            ...(prepared.kind === 'mcp' && prepared.identity ? {identity: prepared.identity} : {}),
+            truncated: false,
+          };
+          archiveContext = outputPermissionContext(this.options);
+          archiveScope = this.options.outputArchive.scope();
         }
-      }
-      if (prepared.kind === 'output' && !prepared.valid())
-        return finish({
-          status: 'denied',
-          code: 'DENIED',
-          content: 'Output permission context changed before retrieval.',
-        });
-      if (call.name === 'agent_message') {
-        const denied = this.agentMessageRestriction();
-        if (denied) return finish(denied);
-      }
-      if (prepared.kind === 'state-write') {
-        const denied = this.stateWriteRestriction();
-        if (denied) return finish(denied);
-      }
-      if (prepared.kind === 'patch') {
-        if (verification) {
-          endObservation = this.workspace.beginTool(verification);
-          await this.workspace.observe(verification);
-          signal?.throwIfAborted();
-        }
-        const lspDenied = lspRule?.revalidate();
-        if (lspDenied) return finish(lspDenied);
-        const mode = sandboxConfig(this.options);
-        if (mode.readOnly || mode.permissionMode === 'plan' || this.options.analysisOnly?.())
-          return finish({
-            status: 'denied',
-            code: 'MODE_RESTRICTED',
-            content: 'Read-only mode refuses file changes. Nothing was written.',
-          });
-        if (authorization.viaSession && !this.options.grants.has('fs.write', prepared.plan.scopeKey))
-          return finish({
-            status: 'denied',
-            code: 'DENIED',
-            content: 'Patch approval was revoked. No changes were made.',
-          });
-        if (restorePolicy) {
-          const currentPolicy = this.checkpointWritePolicy(prepared.plan);
-          if (
-            restorePolicy.mode !== currentPolicy.mode ||
-            restorePolicy.roots !== currentPolicy.roots ||
-            currentPolicy.effects.some((effect, index) => effect !== 'allow' && effect !== restorePolicy.effects[index])
-          )
-            return finish({status: 'denied', code: 'DENIED', content: 'Restore permissions changed before execution.'});
-        }
-        prepared.runtime.revalidate(prepared.plan);
-        prepared.plan.onAppliedChanges = changes => {
-          if (learn) {
-            changedPaths = lessonPaths(
-              changes.map(change => change.path),
-              this.options.redact,
-            );
-            if (changedPaths.length !== changes.length) unscopedChange = true;
+        const streamSafePrefix = (text: string): string => {
+          let end = text.length;
+          // Hold back incomplete trailing ANSI CSI/OSC escapes so chunk boundaries never shrink sanitized text.
+          const ansi = /\x1b(?:\[[0-9;?:<=>!#$%&'()*+,\-./]*|\][^\x07\x1b]*(?:\x1b)?)?$/.exec(text);
+          if (ansi) end = Math.min(end, ansi.index);
+          // Hold back incomplete URL userinfo (`https://user:pass` before `@`) up to 256 chars.
+          const tail = text.slice(Math.max(0, end - 256), end);
+          const urlCred = /https?:\/\/[^\s"'<>/@]*:[^\s"'<>/@]*$/i.exec(tail);
+          if (urlCred) end = Math.min(end, end - (tail.length - urlCred.index));
+          return text.slice(0, end);
+        };
+        if (
+          ['command', 'mcp', 'agent'].includes(prepared.kind) ||
+          (prepared.kind === 'verification-http' && prepared.mutates)
+        )
+          this.options.checkpoints?.untrackedEffect?.();
+        const browser =
+          prepared.kind === 'mcp'
+            ? this.browser.begin(
+                call.name,
+                call.id,
+                effectiveInput,
+                prepared.identity,
+                this.options.sessionId?.(),
+                this.options.redact,
+                !!verification && this.browserTools().includes(call.name),
+              )
+            : undefined;
+        const ui =
+          prepared.kind === 'mcp'
+            ? this.ui.begin(
+                call.name,
+                call.id,
+                prepared.uiInput,
+                prepared.identity,
+                this.options.sessionId?.(),
+                this.options.redact,
+                !!uiTracked,
+                !!verification,
+              )
+            : undefined;
+        const shell = call.name === 'exec_command' || call.name === 'write_stdin';
+        if (verification && shell) endObservation = this.workspace.beginTool(verification);
+        const lspDeniedBeforeExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+        if (lspDeniedBeforeExecution) return finish(lspDeniedBeforeExecution);
+        let output: ToolOutput | undefined;
+        try {
+          output = await prepared.execute(
+            signal,
+            onOutput
+              ? chunk => {
+                  if (streamed >= 56000) return;
+                  const text = chunk.text.slice(0, 56000 - streamed);
+                  streamed += text.length;
+                  raw[chunk.stream] += text;
+                  const safe = plainTerminalText(this.options.redact(streamSafePrefix(raw[chunk.stream]), true));
+                  const delta = safe.slice(sent[chunk.stream]);
+                  if (safe.length > sent[chunk.stream]) sent[chunk.stream] = safe.length;
+                  if (delta) onOutput({stream: chunk.stream, text: delta});
+                }
+              : undefined,
+            onEvent,
+            call.id,
+            verification
+              ? {
+                  enabled: true,
+                  authorizeNetwork,
+                  ...(verification.qaReadPaths ? {qaReadPaths: true as const} : {}),
+                  ...(probeCommand
+                    ? {
+                        authorizeKeys: () => {
+                          const rule = this.probeDenyRule(call.name, probeCommand);
+                          const allowed =
+                            !liveDenial &&
+                            !rule &&
+                            inputGeneration === this.options.grants.generationFor('process.execute') &&
+                            !this.verificationRestriction(call.name) &&
+                            !this.revalidateCommand(probeCommand, authorization.viaSession, audit);
+                          if (!allowed) liveDenial ??= {rule};
+                          return allowed;
+                        },
+                      }
+                    : {}),
+                }
+              : undefined,
+            call.name === 'read' && prepared.kind === 'read' ? readVisibilityFor(call) : undefined,
+          );
+        } finally {
+          if (verification && shell) {
+            shellWorkspace = await this.workspace.shell(verification);
+            if (observation && shellWorkspace) Object.assign(observation, shellWorkspace);
+          } else if (verification && prepared.kind === 'patch') {
+            await this.workspace.observe(verification, appliedPaths);
           }
-          if (observation) {
-            appliedPaths = changes.map(change => change.path);
-            observation.changedPaths = lessonPaths(appliedPaths, this.options.redact);
-            if (observation.changedPaths.length !== changes.length) observation.unscopedChange = true;
-          }
-          this.patchFormatter.recordWrites(changes);
-        };
-      }
-      // Redact the cumulative prefix before emitting a delta: registered secrets split across chunks cannot leak.
-      const raw = {stdout: '', stderr: ''},
-        sent = {stdout: 0, stderr: 0};
-      let streamed = 0;
-      // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
-      const before =
-        prepared.kind === 'patch' && checkpointRestore !== 'one-step' ? this.knownErrors(prepared.plan) : undefined;
-      if (
-        this.options.outputArchive &&
-        ['read', 'search', 'command', 'web-fetch', 'web-search', 'mcp'].includes(prepared.kind)
-      ) {
-        const kind = prepared.kind;
-        archiveSource = {
-          tool: call.name,
-          kind: kind === 'web-fetch' || kind === 'web-search' ? 'web' : (kind as 'read' | 'search' | 'command' | 'mcp'),
-          target: this.options
-            .redact(
-              'file' in prepared
-                ? prepared.file.relative
-                : 'url' in prepared
-                  ? prepared.url
-                  : 'target' in prepared
-                    ? prepared.target
-                    : '',
-            )
-            .slice(0, 1000),
-          ...(prepared.kind === 'mcp' && prepared.identity ? {identity: prepared.identity} : {}),
-          truncated: false,
-        };
-        archiveContext = outputPermissionContext(this.options);
-        archiveScope = this.options.outputArchive.scope();
-      }
-      const streamSafePrefix = (text: string): string => {
-        let end = text.length;
-        // Hold back incomplete trailing ANSI CSI/OSC escapes so chunk boundaries never shrink sanitized text.
-        const ansi = /\x1b(?:\[[0-9;?:<=>!#$%&'()*+,\-./]*|\][^\x07\x1b]*(?:\x1b)?)?$/.exec(text);
-        if (ansi) end = Math.min(end, ansi.index);
-        // Hold back incomplete URL userinfo (`https://user:pass` before `@`) up to 256 chars.
-        const tail = text.slice(Math.max(0, end - 256), end);
-        const urlCred = /https?:\/\/[^\s"'<>/@]*:[^\s"'<>/@]*$/i.exec(tail);
-        if (urlCred) end = Math.min(end, end - (tail.length - urlCred.index));
-        return text.slice(0, end);
-      };
-      if (
-        ['command', 'mcp', 'agent'].includes(prepared.kind) ||
-        (prepared.kind === 'verification-http' && prepared.mutates)
-      )
-        this.options.checkpoints?.untrackedEffect?.();
-      const browser =
-        prepared.kind === 'mcp'
-          ? this.browser.begin(
-              call.name,
-              call.id,
-              effectiveInput,
-              prepared.identity,
-              this.options.sessionId?.(),
-              this.options.redact,
-              !!verification && this.browserTools().includes(call.name),
-            )
-          : undefined;
-      const ui =
-        prepared.kind === 'mcp'
-          ? this.ui.begin(
-              call.name,
-              call.id,
-              prepared.uiInput,
-              prepared.identity,
-              this.options.sessionId?.(),
-              this.options.redact,
-              !!uiTracked,
-              !!verification,
-            )
-          : undefined;
-      const shell = call.name === 'exec_command' || call.name === 'write_stdin';
-      if (verification && shell) endObservation = this.workspace.beginTool(verification);
-      const lspDeniedBeforeExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
-      if (lspDeniedBeforeExecution) return finish(lspDeniedBeforeExecution);
-      let output: ToolOutput | undefined;
-      try {
-        output = await prepared.execute(
-          signal,
-          onOutput
-            ? chunk => {
-                if (streamed >= 56000) return;
-                const text = chunk.text.slice(0, 56000 - streamed);
-                streamed += text.length;
-                raw[chunk.stream] += text;
-                const safe = plainTerminalText(this.options.redact(streamSafePrefix(raw[chunk.stream]), true));
-                const delta = safe.slice(sent[chunk.stream]);
-                if (safe.length > sent[chunk.stream]) sent[chunk.stream] = safe.length;
-                if (delta) onOutput({stream: chunk.stream, text: delta});
-              }
-            : undefined,
-          onEvent,
-          call.id,
-          verification
-            ? {
-                enabled: true,
-                authorizeNetwork,
-                ...(verification.qaReadPaths ? {qaReadPaths: true as const} : {}),
-                ...(probeCommand
-                  ? {
-                      authorizeKeys: () => {
-                        const rule = this.probeDenyRule(call.name, probeCommand);
-                        const allowed =
-                          !liveDenial &&
-                          !rule &&
-                          inputGeneration === this.options.grants.generationFor('process.execute') &&
-                          !this.verificationRestriction(call.name) &&
-                          !this.revalidateCommand(probeCommand, authorization.viaSession, audit);
-                        if (!allowed) liveDenial ??= {rule};
-                        return allowed;
-                      },
-                    }
-                  : {}),
-              }
-            : undefined,
-          call.name === 'read' && prepared.kind === 'read' ? readVisibilityFor(call) : undefined,
-        );
-      } finally {
-        if (verification && shell) {
-          shellWorkspace = await this.workspace.shell(verification);
-          if (observation && shellWorkspace) Object.assign(observation, shellWorkspace);
-        } else if (verification && prepared.kind === 'patch') {
-          await this.workspace.observe(verification, appliedPaths);
+          const permitted = (verification || uiTracked) && !signal?.aborted && !this.verificationRestriction(call.name);
+          const browserProbe = browser?.(verification && permitted ? output : undefined);
+          const uiRoute = uiTracked && permitted && output ? this.router.resolve(call.name) : undefined;
+          const uiProbe = ui?.(
+            uiRoute &&
+              'handler' in uiRoute &&
+              uiRoute.handler === resolved.handler &&
+              uiSession === this.options.sessionId?.()
+              ? output
+              : undefined,
+          );
+          const probe = browserProbe ?? uiProbe;
+          if (observation && probe) observation.probe = probe;
         }
-        const permitted = (verification || uiTracked) && !signal?.aborted && !this.verificationRestriction(call.name);
-        const browserProbe = browser?.(verification && permitted ? output : undefined);
-        const uiRoute = uiTracked && permitted && output ? this.router.resolve(call.name) : undefined;
-        const uiProbe = ui?.(
-          uiRoute &&
-            'handler' in uiRoute &&
-            uiRoute.handler === resolved.handler &&
-            uiSession === this.options.sessionId?.()
-            ? output
-            : undefined,
-        );
-        const probe = browserProbe ?? uiProbe;
-        if (observation && probe) observation.probe = probe;
-      }
-      if (prepared.kind === 'command' && !prepared.stdin && output.status === 'ok' && output.sessionId) {
-        this.rememberProgramSession(prepared, output.sessionId, inputGeneration);
-      }
-      if (liveDenial) {
-        const detail = probeCommand ? 'Terminal input permission changed.' : undefined;
-        return blockProbe(prepared, revoked, liveDenial.rule, output.code, detail)!;
-      }
-      if (
-        observation &&
-        verification?.qaReadPaths &&
-        output.status === 'ok' &&
-        (prepared.kind === 'read' || prepared.kind === 'search') &&
-        prepared.file.root === this.options.workspace.root
-      ) {
-        const paths = prepared.kind === 'read' ? [prepared.file.relative] : (output.readPaths ?? []);
-        const verified = paths.flatMap(raw => {
-          const path = normalizeVerificationQaPath(raw);
-          return path && this.options.redact(path) === path ? [path] : [];
-        });
-        if (verified.length) observation.readPaths = verified.slice(0, 64);
-      }
-      if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
-        const {stdout, stderr, output: combinedOutput, identity, truncated, orphanWarning} = output.commandObservation;
-        const text = probeText(this.options.redact, combinedOutput, 65536);
-        const command = prepared.observedCommand ?? prepared.command;
-        const summary = testSummary(text, command);
-        const {assertions, ...tests} = summary ?? {assertions: undefined};
-        const runtimeErrors =
-          summary && output.exitCode === 0
-            ? []
-            : detectRuntimeErrors(stderr ?? '', stdout ?? combinedOutput, this.options.redact);
-        const changedPaths = shellWorkspace?.changedPaths
-          ?.slice(0, 16)
-          .map(path => probeText(this.options.redact, path, 240));
-        const target = {
-          sessionId: this.options.sessionId?.(),
-          processSessionId: prepared.sessionId,
-          ...identity,
-          command: probeText(this.options.redact, command, 32768),
-          cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
-        };
-        const commandRecord = {
-          exitCode: output.exitCode,
-          ...(summary ? {tests} : {}),
-          ...(assertions === undefined ? {} : {assertions}),
-          truncated: truncated || Buffer.byteLength(text) > 4096,
-          ...(stdout === undefined ? {} : {stdoutExcerpt: probeText(this.options.redact, stdout)}),
-          ...(stderr === undefined ? {} : {stderrExcerpt: probeText(this.options.redact, stderr)}),
-          ...(runtimeErrors.length ? {runtimeErrors} : {}),
-          ...(changedPaths?.length ? {changedPaths} : {}),
-          ...(orphanWarning ? {orphanWarning: probeText(this.options.redact, orphanWarning, 240)} : {}),
-        };
-        observation.probe = verificationProbeSchema.parse({
-          kind: 'command',
-          target,
-          observation: commandRecord,
-          digest: probeDigest([target, commandRecord, text]),
-          excerpt: clipBytes(text, 4096).text,
-        });
-      }
-      if (prepared.kind === 'command' && archiveSource?.kind === 'command') {
-        capturedEvidence = this.sanitizeCommandCapture(output, prepared.sessionId);
-      }
-      const executedOutput =
-        prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal, observation) : output;
-      const lspDeniedAfterExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
-      if (lspDeniedAfterExecution) return finish(lspDeniedAfterExecution);
-      let postHookContext: string | undefined;
-      let postBlockFeedback: string | undefined;
-      if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
-        const postOutcome = await this.options.hooks.run(
-          {
-            event: 'PostToolUse',
+        if (prepared.kind === 'command' && !prepared.stdin && output.status === 'ok' && output.sessionId) {
+          this.rememberProgramSession(prepared, output.sessionId, inputGeneration);
+        }
+        if (liveDenial) {
+          const detail = probeCommand ? 'Terminal input permission changed.' : undefined;
+          return blockProbe(prepared, revoked, liveDenial.rule, output.code, detail)!;
+        }
+        if (
+          observation &&
+          verification?.qaReadPaths &&
+          output.status === 'ok' &&
+          (prepared.kind === 'read' || prepared.kind === 'search') &&
+          prepared.file.root === this.options.workspace.root
+        ) {
+          const paths = prepared.kind === 'read' ? [prepared.file.relative] : (output.readPaths ?? []);
+          const verified = paths.flatMap(raw => {
+            const path = normalizeVerificationQaPath(raw);
+            return path && this.options.redact(path) === path ? [path] : [];
+          });
+          if (verified.length) observation.readPaths = verified.slice(0, 64);
+        }
+        if (observation && prepared.kind === 'command' && output.commandObservation && output.exitCode !== undefined) {
+          const {
+            stdout,
+            stderr,
+            output: combinedOutput,
+            identity,
+            truncated,
+            orphanWarning,
+          } = output.commandObservation;
+          const text = probeText(this.options.redact, combinedOutput, 65536);
+          const command = prepared.observedCommand ?? prepared.command;
+          const summary = testSummary(text, command);
+          const {assertions, ...tests} = summary ?? {assertions: undefined};
+          const runtimeErrors =
+            summary && output.exitCode === 0
+              ? []
+              : detectRuntimeErrors(stderr ?? '', stdout ?? combinedOutput, this.options.redact);
+          const changedPaths = shellWorkspace?.changedPaths
+            ?.slice(0, 16)
+            .map(path => probeText(this.options.redact, path, 240));
+          const target = {
             sessionId: this.options.sessionId?.(),
-            turnId: this.options.turnId?.(),
-            cwd: this.options.workspace.root,
-            permissionMode: sandboxConfig(this.options).permissionMode,
-            toolName: call.name,
-            toolUseId: call.id,
-            toolInput: hookInput,
-            toolResult: {
-              status: executedOutput.status,
-              ...(executedOutput.code ? {code: executedOutput.code} : {}),
-              content: executedOutput.content,
-            },
-          },
-          signal,
-        );
-        for (const ev of postOutcome.events) onEvent?.(ev);
-        postHookContext = postOutcome.additionalContext;
-        if (postOutcome.action === 'block') {
-          postBlockFeedback = postOutcome.reason || `Tool ${call.name} flagged by a PostToolUse hook.`;
+            processSessionId: prepared.sessionId,
+            ...identity,
+            command: probeText(this.options.redact, command, 32768),
+            cwd: probeText(this.options.redact, verificationCwd(prepared.file.relative)),
+          };
+          const commandRecord = {
+            exitCode: output.exitCode,
+            ...(summary ? {tests} : {}),
+            ...(assertions === undefined ? {} : {assertions}),
+            truncated: truncated || Buffer.byteLength(text) > 4096,
+            ...(stdout === undefined ? {} : {stdoutExcerpt: probeText(this.options.redact, stdout)}),
+            ...(stderr === undefined ? {} : {stderrExcerpt: probeText(this.options.redact, stderr)}),
+            ...(runtimeErrors.length ? {runtimeErrors} : {}),
+            ...(changedPaths?.length ? {changedPaths} : {}),
+            ...(orphanWarning ? {orphanWarning: probeText(this.options.redact, orphanWarning, 240)} : {}),
+          };
+          observation.probe = verificationProbeSchema.parse({
+            kind: 'command',
+            target,
+            observation: commandRecord,
+            digest: probeDigest([target, commandRecord, text]),
+            excerpt: clipBytes(text, 4096).text,
+          });
         }
-      }
-      const lspDeniedBeforeResult = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
-      if (lspDeniedBeforeResult) return finish(lspDeniedBeforeResult);
-      const extraHookContext = [
-        ...(postBlockFeedback ? [`[PostToolUse hook feedback]\n${postBlockFeedback}`] : []),
-        ...[preHookContext, postHookContext].filter(Boolean),
-      ].join('\n\n');
-      if (call.name === 'read' && prepared.kind === 'read' && executedOutput.readCursor) {
-        const denied = this.revalidateRead(
-          prepared.file,
-          authorization.viaSession,
-          audit,
-          true,
-          undefined,
-          authorization.readDecision,
-        );
-        if (denied) return finish(denied);
-        return finish(executedOutput, extraHookContext);
-      }
-      const finalOutput = extraHookContext
-        ? {
-            ...executedOutput,
-            content: `${executedOutput.content}\n\n[Hook context]\n${extraHookContext}`,
+        if (prepared.kind === 'command' && archiveSource?.kind === 'command') {
+          capturedEvidence = this.sanitizeCommandCapture(output, prepared.sessionId);
+        }
+        const executedOutput =
+          prepared.kind === 'patch' && before
+            ? await this.withDiagnostics(output, before, signal, observation)
+            : output;
+        const lspDeniedAfterExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+        if (lspDeniedAfterExecution) return finish(lspDeniedAfterExecution);
+        let postHookContext: string | undefined;
+        let postBlockFeedback: string | undefined;
+        if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
+          if (executedOutput.status === 'error') {
+            const failOutcome = await this.options.hooks.run(
+              {
+                event: 'PostToolUseFailure',
+                sessionId: this.options.sessionId?.(),
+                turnId: this.options.turnId?.(),
+                cwd: this.options.workspace.root,
+                permissionMode: sandboxConfig(this.options).permissionMode,
+                toolName: call.name,
+                toolUseId: call.id,
+                toolInput: hookInput,
+                toolResult: {
+                  status: executedOutput.status,
+                  ...(executedOutput.code ? {code: executedOutput.code} : {}),
+                  content: executedOutput.content,
+                },
+                ...(executedOutput.code ? {errorCode: executedOutput.code} : {}),
+                errorMessage: executedOutput.content,
+              },
+              signal,
+            );
+            for (const ev of failOutcome.events) onEvent?.(ev);
+            postHookContext = failOutcome.additionalContext;
+          } else {
+            const postOutcome = await this.options.hooks.run(
+              {
+                event: 'PostToolUse',
+                sessionId: this.options.sessionId?.(),
+                turnId: this.options.turnId?.(),
+                cwd: this.options.workspace.root,
+                permissionMode: sandboxConfig(this.options).permissionMode,
+                toolName: call.name,
+                toolUseId: call.id,
+                toolInput: hookInput,
+                toolResult: {
+                  status: executedOutput.status,
+                  ...(executedOutput.code ? {code: executedOutput.code} : {}),
+                  content: executedOutput.content,
+                },
+              },
+              signal,
+            );
+            for (const ev of postOutcome.events) onEvent?.(ev);
+            postHookContext = postOutcome.additionalContext;
+            if (postOutcome.action === 'block') {
+              postBlockFeedback = postOutcome.reason || `Tool ${call.name} flagged by a PostToolUse hook.`;
+            }
           }
-        : executedOutput;
-      return finish(finalOutput);
-    } catch (error) {
-      if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
-        if (shellWorkspace) verification?.workspace?.record(shellWorkspace);
-        audit({target: null, phase: 'completed', outcome: 'error', code: 'CANCELLED'});
-        throw new FutrynError('CANCELLED');
-      }
-      if (error instanceof WriteBoundaryError)
-        return finish({
-          status: 'error',
-          code: error.code,
-          content: 'Patch targets changed or became unsafe. No changes were made.',
-        });
-      if (error instanceof WorkspaceDenied) {
-        if (error.reason === 'outside-workspace') {
-          audit({target: null, phase: 'decided', decision: 'deny', reason: error.reason});
-          return finish({
-            status: 'denied',
-            code: 'DENIED',
-            content: OUTSIDE_WORKING_DIRECTORIES_MESSAGE,
-          });
         }
-        if (error.reason === 'inaccessible')
-          return finish({status: 'error', code: 'UNREADABLE', content: 'File metadata is inaccessible.'});
-        if (error.reason === 'not-found')
-          return finish({
+        const lspDeniedBeforeResult = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+        if (lspDeniedBeforeResult) return finish(lspDeniedBeforeResult);
+        const extraHookContext = [
+          ...(postBlockFeedback ? [`[PostToolUse hook feedback]\n${postBlockFeedback}`] : []),
+          ...[preHookContext, ...permHookContexts, postHookContext].filter(Boolean),
+        ].join('\n\n');
+        if (call.name === 'read' && prepared.kind === 'read' && executedOutput.readCursor) {
+          const denied = this.revalidateRead(
+            prepared.file,
+            authorization.viaSession,
+            audit,
+            true,
+            undefined,
+            authorization.readDecision,
+          );
+          if (denied) return finish(denied);
+          return finish(executedOutput, extraHookContext);
+        }
+        const finalOutput = extraHookContext
+          ? {
+              ...executedOutput,
+              content: `${executedOutput.content}\n\n[Hook context]\n${extraHookContext}`,
+            }
+          : executedOutput;
+        return finish(finalOutput);
+      } catch (error) {
+        if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+          if (shellWorkspace) verification?.workspace?.record(shellWorkspace);
+          audit({target: null, phase: 'completed', outcome: 'error', code: 'CANCELLED'});
+          throw new FutrynError('CANCELLED');
+        }
+        if (error instanceof WriteBoundaryError)
+          return await finishFailure({
             status: 'error',
-            code: 'NOT_FOUND',
-            content:
-              'Path not found in the working directories; this is not a permission denial. Check the path with glob before retrying.',
+            code: error.code,
+            content: 'Patch targets changed or became unsafe. No changes were made.',
           });
-        return finish({status: 'error', code: 'INVALID_INPUT', content: 'Invalid path.'});
+        if (error instanceof WorkspaceDenied) {
+          if (error.reason === 'outside-workspace') {
+            audit({target: null, phase: 'decided', decision: 'deny', reason: error.reason});
+            return finish({
+              status: 'denied',
+              code: 'DENIED',
+              content: OUTSIDE_WORKING_DIRECTORIES_MESSAGE,
+            });
+          }
+          if (error.reason === 'inaccessible')
+            return await finishFailure({
+              status: 'error',
+              code: 'UNREADABLE',
+              content: 'File metadata is inaccessible.',
+            });
+          if (error.reason === 'not-found')
+            return await finishFailure({
+              status: 'error',
+              code: 'NOT_FOUND',
+              content:
+                'Path not found in the working directories; this is not a permission denial. Check the path with glob before retrying.',
+            });
+          return await finishFailure({status: 'error', code: 'INVALID_INPUT', content: 'Invalid path.'});
+        }
+        if (error instanceof FutrynError && error.code === 'TIMEOUT')
+          return await finishFailure({
+            status: 'error',
+            code: 'TIMEOUT',
+            content: 'The search took longer than 30 seconds and was stopped. Narrow the path, glob or pattern.',
+          });
+        return await finishFailure({status: 'error', code: 'EXECUTION_FAILED', content: 'The tool failed.'});
+      } finally {
+        endObservation?.();
+        this.active.delete(call.id);
       }
-      if (error instanceof FutrynError && error.code === 'TIMEOUT')
-        return finish({
-          status: 'error',
-          code: 'TIMEOUT',
-          content: 'The search took longer than 30 seconds and was stopped. Narrow the path, glob or pattern.',
-        });
-      return finish({status: 'error', code: 'EXECUTION_FAILED', content: 'The tool failed.'});
-    } finally {
-      endObservation?.();
-      this.active.delete(call.id);
-    }
+    });
   }
 
   private sanitizeCommandCapture(output: ToolOutput, polledSession?: string) {
@@ -1345,6 +1479,44 @@ export class ToolOrchestrator {
     return this.revalidateRead(source.file, authorization.viaSession, audit, true, undefined, source.decision);
   }
 
+  private async requestUserApproval(
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+    onPromptUnavailable?: () => void,
+  ): Promise<{answer: ApprovalDecision; blockedReason?: string}> {
+    const ctx = this.activeHookContext.getStore();
+    if (ctx?.enabled && this.options.hooks) {
+      const permOutcome = await this.options.hooks.run(
+        {
+          event: 'PermissionRequest',
+          sessionId: this.options.sessionId?.(),
+          turnId: this.options.turnId?.(),
+          cwd: this.options.workspace.root,
+          permissionMode: sandboxConfig(this.options).permissionMode,
+          toolName: ctx.toolName,
+          toolUseId: ctx.toolUseId,
+          toolInput: ctx.getHookInput(),
+          permissionReason: request.reason,
+          permissionTarget: request.target,
+        },
+        signal,
+      );
+      for (const ev of permOutcome.events) ctx.onEvent?.(ev);
+      if (permOutcome.action === 'block') {
+        return {
+          answer: 'deny',
+          blockedReason:
+            permOutcome.reason || `Permission request for ${ctx.toolName} was denied by a PermissionRequest hook.`,
+        };
+      }
+      if (permOutcome.additionalContext) ctx.addPermissionContext(permOutcome.additionalContext);
+    }
+    // Security invariant (AGENTS.md): PermissionRequest hooks NEVER grant approvals; even when a hook
+    // outputs "allow", execution proceeds to normal user approval and policy revalidation.
+    const answer = await this.options.approve(request, signal, onPromptUnavailable);
+    return {answer};
+  }
+
   private async permission(
     decision: PermissionDecision,
     request: ApprovalRequest,
@@ -1382,10 +1554,19 @@ export class ToolOrchestrator {
         scopeHash,
       };
     let promptUnavailable = false;
-    const answer = await this.options.approve(request, signal, () => {
+    const {answer, blockedReason} = await this.requestUserApproval(request, signal, () => {
       promptUnavailable = true;
     });
     signal?.throwIfAborted();
+    if (blockedReason !== undefined) {
+      audit({target, phase: 'decided', decision: 'deny', reason: 'hook-blocked', scopeHash});
+      return {
+        gate: {status: 'denied', code: 'HOOK_BLOCKED', content: blockedReason, target},
+        denialReason: 'blocked by a PermissionRequest hook',
+        viaSession: false,
+        scopeHash,
+      };
+    }
     if (this.options.grants.generationFor(request.capability) !== generation) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'approval-revoked', scopeHash});
       return {
@@ -1791,11 +1972,18 @@ export class ToolOrchestrator {
     // Always consult current policy, even after a session approval: project deny rules must win.
     // The adapter resolves normal edit policy without a prompt; untrusted asks.
     audit({target, phase: 'decided', decision: 'ask', reason: 'agent-state-edit'});
-    const answer = await this.options.approve(
+    const {answer, blockedReason} = await this.requestUserApproval(
       {tool, capability: 'agent.state.write', target, reason: 'agent-state-edit'},
       signal,
     );
     signal?.throwIfAborted();
+    if (blockedReason !== undefined) {
+      audit({target, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
+      return {
+        gate: {status: 'denied', code: 'HOOK_BLOCKED', content: blockedReason, target},
+        viaSession: false,
+      };
+    }
     audit({target, phase: 'decided', decision: answer, reason: 'user'});
     return {
       gate: ['once', 'session', 'always'].includes(answer)
@@ -2022,7 +2210,7 @@ export class ToolOrchestrator {
       )
       .digest('hex');
     audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'subagent-message'});
-    const answer = await this.options.approve(
+    const {answer, blockedReason} = await this.requestUserApproval(
       {
         tool: call.name,
         capability: 'agent.spawn',
@@ -2033,6 +2221,13 @@ export class ToolOrchestrator {
       signal,
     );
     signal?.throwIfAborted();
+    if (blockedReason !== undefined) {
+      audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
+      return {
+        gate: {status: 'denied', code: 'HOOK_BLOCKED', content: blockedReason, target: prepared.target},
+        viaSession: false,
+      };
+    }
     const currentPolicy = this.options.toolPolicy?.(call.name);
     const changed =
       sessionId !== this.options.sessionId?.() ||
