@@ -154,4 +154,8 @@ Live host check on the same day: `cosmew exec` against the ChatGPT API with
 `COSMEW_EXEC_TIMINGS=1`. Process start to first provider request went from about
 690 ms to 433–575 ms. Verification finished to MCP start went from about 290 ms
 to 0–1 ms. Turn submitted to first request stayed at 210–334 ms before the
-catalog change, and provider time still dominates the turn.
+catalog change. After it, four warm runs measured 130–134 ms from turn submitted
+to first request and 368–481 ms from process start to first request. One cold
+run that had to probe the account took 8.6 s for verification, so the probe's
+latency still varies widely with the provider. Provider time still dominates
+the turn.
