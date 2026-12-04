@@ -985,6 +985,9 @@ export class RemoteCosmewClient implements CosmewClient {
   planProposal(): PlanProposal | null {
     return this.snapshotValue(this.snapshot.planProposal);
   }
+  canEnterPlanMode(): boolean {
+    this.unsupported('canEnterPlanMode');
+  }
   canProposePlan(): boolean {
     return this.snapshot.canProposePlan;
   }
@@ -1599,6 +1602,12 @@ export class RemoteCosmewClient implements CosmewClient {
   }
   stopSubagent(_agentId: string): boolean {
     this.unsupported('stopSubagent');
+  }
+  enterPlanMode(_options?: {reason?: string; title?: string}): {mode: 'plan'; path?: string} {
+    this.unsupported('enterPlanMode');
+  }
+  savePlanDraft(_text: string, _options?: {title?: string; source?: 'agent' | 'user'}): PlanProposal {
+    this.unsupported('savePlanDraft');
   }
   editPlanProposal(_text: string, _expected?: {id: string; expectedRevision: number}): PlanProposal {
     this.unsupported('editPlanProposal');

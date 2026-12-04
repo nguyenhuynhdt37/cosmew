@@ -797,6 +797,7 @@ export class FutrynClient {
   private readonly desktopNotificationListeners = new Set<(event: DesktopNotificationEvent) => void>();
   private readonly desktopNotificationIds = new NotificationDeduplicator();
   private readonly hookNotificationIds = new NotificationDeduplicator();
+  private readonly pendingPlanTitle = new Map<string, string>();
   private readonly permissions = new Map<string, PermissionPromptRequest>();
   private readonly sessionGrants = new Map<string, string>();
   private readonly permissionWaiters = new Map<string, (resolution: PermissionPromptResolution) => void>();
@@ -1063,6 +1064,7 @@ export class FutrynClient {
   setMode(mode: AgentMode): AgentMode {
     if (!['chat', 'plan', 'review'].includes(mode)) throw new FutrynError('INVALID_INPUT');
     if (this.sending) throw new FutrynError('POLICY');
+    if (mode !== 'plan' && this.permissionModeValue !== 'plan') this.cancelPlanApproval();
     if (this.currentSession) this.rememberSessionMode(this.currentSession.id, mode);
     if (this.currentSession) this.transientSessionModes.delete(this.currentSession.id);
     this.currentMode = mode;
@@ -2024,11 +2026,68 @@ export class FutrynClient {
     this.planListeners.add(listener);
     return () => this.planListeners.delete(listener);
   }
+  canEnterPlanMode(): boolean {
+    return (
+      this.toolsEnabled() &&
+      this.userInputAvailable &&
+      this.currentMode === 'chat' &&
+      this.permissionModeValue !== 'plan'
+    );
+  }
+  /** Transitions an active interactive session into read-only Plan mode mid-turn (ADR 0166). */
+  enterPlanMode(options?: {reason?: string; title?: string}): {mode: 'plan'; path?: string} {
+    if (!this.canEnterPlanMode() || !this.currentSession) throw new FutrynError('POLICY');
+    this.setPermissionMode('plan');
+    this.rememberSessionMode(this.currentSession.id, 'plan');
+    this.transientSessionModes.delete(this.currentSession.id);
+    this.currentMode = 'plan';
+    const cleanTitle = options?.title ? this.ports.sanitizeText(options.title.trim()).slice(0, 200) : undefined;
+    if (cleanTitle) this.pendingPlanTitle.set(this.currentSession.id, cleanTitle);
+    const existing = this.planProposal();
+    this.notifyStateChange();
+    return {mode: 'plan', ...(existing?.path ? {path: existing.path} : {})};
+  }
   canProposePlan(): boolean {
-    return this.toolsEnabled() && this.permissionModeValue === 'plan' && this.currentMode !== 'review';
+    return (
+      this.toolsEnabled() &&
+      (this.permissionModeValue === 'plan' || this.currentMode === 'plan') &&
+      this.currentMode !== 'review'
+    );
+  }
+  /** Saves or updates a durable Markdown plan draft without requesting approval yet (ADR 0166). */
+  savePlanDraft(text: string, options?: {title?: string; source?: 'agent' | 'user'}): PlanProposal {
+    const source = options?.source ?? 'agent';
+    if (!this.currentSession) throw new FutrynError('NOT_FOUND');
+    if (source !== 'user' && (!this.canProposePlan() || this.planApproval)) throw new FutrynError('POLICY');
+    if (source === 'user' && this.planApproval) return this.editPlanProposal(text);
+    if (typeof text !== 'string' || !text.trim() || text.length > 32000) throw new FutrynError('INVALID_INPUT');
+    const cleanPlan = this.ports.sanitizeText(text.trim());
+    if (!cleanPlan || cleanPlan.length > 32000) throw new FutrynError('INVALID_INPUT');
+    const existing = this.planProposal();
+    const rawTitle = options?.title?.trim();
+    const cleanTitle = rawTitle
+      ? this.ports.sanitizeText(rawTitle).slice(0, 200)
+      : (existing?.title ?? this.pendingPlanTitle.get(this.currentSession.id));
+    if (cleanTitle) this.pendingPlanTitle.delete(this.currentSession.id);
+    const isReusableExisting = !!existing && existing.status === 'draft';
+    const unchanged = isReusableExisting && existing.plan === cleanPlan && existing.title === cleanTitle;
+    if (unchanged) return structuredClone(existing);
+    const record: PlanProposal = {
+      id: isReusableExisting ? existing.id : crypto.randomUUID(),
+      sessionId: this.currentSession.id,
+      ...(cleanTitle ? {title: cleanTitle} : {}),
+      plan: cleanPlan,
+      createdAt: new Date().toISOString(),
+      revision: existing ? (existing.revision ?? 1) + 1 : 1,
+      status: 'draft',
+      source,
+    };
+    const saved = this.ports.savePlanProposal?.(record.sessionId, record) ?? record;
+    this.notifyStateChange();
+    return structuredClone(saved);
   }
   /** Called only through the dispatcher; approval does not replay any tool. */
-  proposePlan(plan: string, signal?: AbortSignal): Promise<PlanApprovalOutcome> {
+  proposePlan(plan: string, signal?: AbortSignal, title?: string): Promise<PlanApprovalOutcome> {
     if (!this.canProposePlan()) return Promise.reject(new FutrynError('POLICY'));
     if (!this.userInputAvailable)
       return Promise.resolve({kind: 'unavailable', reason: 'no interactive user is attached'});
@@ -2036,13 +2095,29 @@ export class FutrynClient {
     if (!this.currentSession || this.planApproval) return Promise.reject(new FutrynError('POLICY'));
     if (typeof plan !== 'string' || !plan.trim() || plan.length > 32000)
       return Promise.reject(new FutrynError('INVALID_INPUT'));
+    const cleanPlan = this.ports.sanitizeText(plan.trim());
+    const existing = this.planProposal();
+    const rawTitle = title?.trim();
+    const cleanTitle = rawTitle
+      ? this.ports.sanitizeText(rawTitle).slice(0, 200)
+      : ((existing?.status === 'draft' ? existing.title : undefined) ??
+        this.pendingPlanTitle.get(this.currentSession.id));
+    this.pendingPlanTitle.delete(this.currentSession.id);
+    const fromDraft = existing?.status === 'draft';
+    const revision = fromDraft
+      ? cleanPlan === existing.plan && cleanTitle === existing.title
+        ? (existing.revision ?? 1)
+        : (existing.revision ?? 1) + 1
+      : 1;
     let request: PlanProposal = {
-      id: crypto.randomUUID(),
+      id: fromDraft ? existing.id : crypto.randomUUID(),
       sessionId: this.currentSession.id,
-      plan: this.ports.sanitizeText(plan.trim()),
+      ...(cleanTitle ? {title: cleanTitle} : {}),
+      plan: cleanPlan,
       createdAt: new Date().toISOString(),
       status: 'proposed',
-      revision: 1,
+      source: 'agent',
+      revision,
     };
     request = this.ports.savePlanProposal?.(request.sessionId, request) ?? request;
     return new Promise((resolve, reject) => {
@@ -3145,6 +3220,7 @@ export class FutrynClient {
     const deleted = this.ports.deleteSession(id);
     if (!deleted) return false;
     this.claimedNextTurn.delete(id);
+    this.pendingPlanTitle.delete(id);
     this.sessionFastMode.delete(id);
     this.transientSessionModes.delete(id);
     this.verificationOverrides.delete(id);

@@ -238,8 +238,17 @@ export interface ToolDispatcherOptions {
    */
   agentState?: {
     updatePlan?(plan: PlanState): void;
+    canEnterPlanMode?(): boolean;
+    enterPlanMode?(input?: {reason?: string; title?: string}): {mode: 'plan'; path?: string};
+    canWritePlan?(): boolean;
+    savePlanDraft?(plan: string, title?: string): {path?: string; revision: number};
+    getPlanDraft?(): {plan: string; title?: string; path?: string; revision?: number} | null;
     canProposePlan?(): boolean;
-    proposePlan?(plan: string, signal?: AbortSignal): Promise<import('@cosmew/contracts').PlanApprovalOutcome>;
+    proposePlan?(
+      plan: string,
+      signal?: AbortSignal,
+      title?: string,
+    ): Promise<import('@cosmew/contracts').PlanApprovalOutcome>;
     /** Ask the user (ADR 0042); resolves `unavailable` without a UI, and on abort the call is cancelled. */
     askUser?(questions: UserQuestion[], signal?: AbortSignal): Promise<UserInputOutcome>;
     /** Whether a user can answer now; the tool is offered only then (never in non-interactive runs). */

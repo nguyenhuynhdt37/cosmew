@@ -1736,7 +1736,7 @@ export class TurnRun {
       }
       throw error;
     }
-    const handoff = assembleHandoff(summary.text, input, store.loadPlan?.(host.id));
+    const handoff = assembleHandoff(summary.text, input, store.loadPlan?.(host.id), store.loadPlanProposal?.(host.id));
     const before = this.estimate(input);
 
     if (inTurn) {

@@ -134,7 +134,12 @@ export async function compactConversation(
         )
         .catch(() => undefined);
     }
-    const handoff = assembleHandoff(summary.text, visible, store.loadPlan?.(host.id));
+    const handoff = assembleHandoff(
+      summary.text,
+      visible,
+      store.loadPlan?.(host.id),
+      store.loadPlanProposal?.(host.id),
+    );
     const snapshot = modelSnapshot(
       normalized,
       handoff,

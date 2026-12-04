@@ -55,6 +55,19 @@ export const MAX_SESSION_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 export const MAX_SESSION_INSTRUCTION_DIRECTORIES = 64;
 const MAX_SESSION_CACHE_ENTRIES = 16;
 
+function slugifyPlanTitle(title: string | undefined): string | undefined {
+  if (!title) return undefined;
+  const slug = title
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return slug.length >= 2 ? slug : undefined;
+}
+
 function cloneRecoveredConversation(
   recovered: import('@cosmew/contracts').RecoveredConversation,
 ): import('@cosmew/contracts').RecoveredConversation {
@@ -440,7 +453,9 @@ export class SqliteConversations implements ConversationStore {
         )
           throw new FutrynError('STORAGE');
         parsed.revision ??= 1;
-        const path = join(directory, `${parsed.id}-${parsed.revision}.md`);
+        const slug = slugifyPlanTitle(parsed.title);
+        const stem = slug ? `${slug}-${parsed.id.slice(0, 8)}` : parsed.id;
+        const path = join(directory, `${stem}-${parsed.revision}.md`);
         let fd: number;
         let created = false;
         try {

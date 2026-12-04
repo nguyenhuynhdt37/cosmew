@@ -38,12 +38,14 @@ export {SAFETY_LIMITS, estimateTokens, type ConversationOptions, type TurnLimits
 const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
 
 function liveToolOffer({name}: ToolDescriptor): boolean {
-  // MCP, skill discovery and interactive UI state retain their existing live availability.
+  // MCP, skill discovery, dynamic plan-mode transitions and interactive UI state retain live availability.
   return (
     name.startsWith('mcp__') ||
     name === 'tool_search' ||
     name === 'mcp_resource' ||
     name === 'skill' ||
+    name === 'enter_plan_mode' ||
+    name === 'write_plan' ||
     name === 'request_user_input' ||
     name === 'exit_plan_mode'
   );

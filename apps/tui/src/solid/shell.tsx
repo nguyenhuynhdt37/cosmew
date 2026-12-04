@@ -521,6 +521,7 @@ export function SolidShell(props: SolidShellProps) {
       submit: submission.submit,
       exit: requestExit,
       exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.snapshot())).content),
+      editPlanFile: text => editPlan(text),
       responseText: index => {
         for (let i = transcript.items.length - 1; i >= 0; i--) {
           const item = transcript.items[i]!;

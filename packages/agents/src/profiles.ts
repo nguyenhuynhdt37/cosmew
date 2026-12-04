@@ -338,6 +338,9 @@ export function filterSubagentTools(
   const forbidSet = new Set(profile.forbiddenTools);
   forbidSet.add('request_user_input');
   forbidSet.add('memory');
+  forbidSet.add('enter_plan_mode');
+  forbidSet.add('write_plan');
+  forbidSet.add('exit_plan_mode');
   if (options.depth >= options.maxDepth || profile.readOnly || profile.forbiddenTools.includes('agent'))
     for (const name of AGENT_TOOL_NAMES) forbidSet.add(name);
   if (options.parentAnalysisOnly || profile.readOnly) {
@@ -369,7 +372,14 @@ export function isToolAllowedForProfile(
   profile: AgentProfile,
   options: {depth: number; maxDepth: number; parentAnalysisOnly?: boolean},
 ): boolean {
-  if (toolName === 'request_user_input' || toolName === 'memory') return false;
+  if (
+    toolName === 'request_user_input' ||
+    toolName === 'memory' ||
+    toolName === 'enter_plan_mode' ||
+    toolName === 'write_plan' ||
+    toolName === 'exit_plan_mode'
+  )
+    return false;
   if (
     AGENT_TOOLS.has(toolName) &&
     (options.depth >= options.maxDepth || profile.readOnly || profile.forbiddenTools.includes('agent'))

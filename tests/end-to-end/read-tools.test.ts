@@ -83,6 +83,7 @@ test('model reads a workspace file through the tool loop; result returns to the 
     'agent_wait',
     'agent_close',
     // Live, UI-dependent tools follow the session's fixed built-in offer so the prefix stays cacheable.
+    'enter_plan_mode',
     'request_user_input',
   ]);
   // Resume: the stored turn keeps the tool call and result, and the transcript folds them into one card.

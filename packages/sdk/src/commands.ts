@@ -579,7 +579,7 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: [],
     arguments: 'optional',
     title: 'Plan Mode',
-    description: 'Plan with read-only tools; optional request starts a planning turn',
+    description: 'Plan in Markdown (read-only); /plan <task>, /plan open ($EDITOR), or /plan show',
     category: 'Workspace & Security',
   },
   {

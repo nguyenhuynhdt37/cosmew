@@ -10,6 +10,7 @@ import {stdinHandler} from './stdin';
 import {commandHandler} from './command';
 import {EditHandler, MultiEditHandler, WriteHandler} from './file-edit';
 import {planHandler} from './plan';
+import {enterPlanHandler, writePlanHandler} from './enter-plan';
 import {exitPlanHandler} from './exit-plan';
 import {questionHandler} from './question';
 import {webFetchHandler} from './web-fetch';
@@ -32,6 +33,8 @@ export function createHandlers(options: ToolDispatcherOptions, filesystem = new 
     new MultiEditHandler(options, filesystem.ledger),
     new WriteHandler(options, filesystem.ledger),
     planHandler(options),
+    enterPlanHandler(options),
+    writePlanHandler(options),
     exitPlanHandler(options),
     questionHandler(options),
     webSearchHandler(options),

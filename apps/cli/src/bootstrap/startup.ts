@@ -2198,10 +2198,20 @@ export function startup(
             plans.set(id, plan);
             client?.planUpdated();
           },
+          canEnterPlanMode: () => client?.canEnterPlanMode() === true,
+          enterPlanMode: input => (client ? client.enterPlanMode(input) : {mode: 'plan' as const}),
+          canWritePlan: () => client?.canProposePlan() === true,
+          savePlanDraft: (plan, title) => {
+            const saved = client?.savePlanDraft(plan, {title, source: 'agent'});
+            return {path: saved?.path, revision: saved?.revision ?? 1};
+          },
+          getPlanDraft: () => client?.planProposal() ?? null,
           canProposePlan: () => client?.canProposePlan() === true,
-          proposePlan: (plan, signal) =>
+          proposePlan: (plan, signal, title) =>
             client
-              ? client.proposePlan(plan, signal)
+              ? title !== undefined
+                ? client.proposePlan(plan, signal, title)
+                : client.proposePlan(plan, signal)
               : Promise.resolve({kind: 'unavailable' as const, reason: 'no client'}),
           // Questions go to the attached UI; without one the tool reports itself unavailable.
           askUser: (questions, signal) =>
@@ -2589,8 +2599,22 @@ export function startup(
       // Custom agent names/descriptions are untrusted project data: user-context channel, like the skills catalog.
       contextNotes: () => {
         if (!toolsEnabled()) return [];
+        const notes: string[] = [];
         const catalog = rootSubagents.catalogInstructions();
-        return catalog ? [catalog] : [];
+        if (catalog) notes.push(catalog);
+        const proposal = client?.planProposal();
+        if (
+          client?.mode() === 'chat' &&
+          client?.permissionMode() !== 'plan' &&
+          proposal?.source === 'user' &&
+          proposal.status === 'draft'
+        ) {
+          notes.push(
+            `User-authored session plan (.md${proposal.path ? `, ${proposal.path}` : ''}; follow unless the user overrides it):\n` +
+              redactor.text(proposal.plan.slice(0, 8000)),
+          );
+        }
+        return notes;
       },
       budget: () => client?.turnBudget(),
       verification: () => {
@@ -2610,12 +2634,13 @@ export function startup(
       analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
       hooks: activeHooks,
       modeInstructions: () => {
-        const modePrompt =
-          client?.mode() === 'plan'
-            ? 'Current session mode: PLAN. Inspect relevant files using read/search tools only. Preserve the user request. Return a structured actionable plan with objective, ordered steps, affected files, risks and verification. Do not execute commands or modify files. Implementation requires the user to switch to Chat mode explicitly.'
-            : client?.mode() === 'review'
-              ? 'Current session mode: REVIEW. Inspect the supplied repository diff and relevant files using read/search tools only. Do not execute commands or modify files. Report concrete correctness, security and regression findings with severity, file and line references, evidence and impact. Separate uncertainty from verified findings. If no actionable issues are supported by evidence, say so and list verification limits.'
-              : '';
+        const inPlan =
+          client?.mode() === 'plan' || (client?.permissionMode() === 'plan' && client?.mode() !== 'review');
+        const modePrompt = inPlan
+          ? 'Current session mode: PLAN. Inspect relevant files using read/search/code-intel tools without modifying the workspace. Draft or update the Markdown plan with write_plan when helpful, and when proposing an implementation plan in an interactive session call exit_plan_mode with a complete Markdown plan (objective, affected files, ordered steps, verification, and risks) so the user can review and approve it. For pure questions or non-interactive runs, return the structured plan directly.'
+          : client?.mode() === 'review'
+            ? 'Current session mode: REVIEW. Inspect the supplied repository diff and relevant files using read/search tools only. Do not execute commands or modify files. Report concrete correctness, security and regression findings with severity, file and line references, evidence and impact. Separate uncertainty from verified findings. If no actionable issues are supported by evidence, say so and list verification limits.'
+            : '';
         const extra = client?.additionalInstructions() ?? '';
         return [modePrompt, extra].filter(Boolean).join('\n\n');
       },

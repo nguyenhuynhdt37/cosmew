@@ -121,6 +121,8 @@ export const PRUNE_MIN_MESSAGE_CHARS = 512;
 const PROTECTED_PRUNE_TOOLS: ReadonlySet<string> = new Set([
   'skill',
   'update_plan',
+  'enter_plan_mode',
+  'write_plan',
   'memory',
   'request_user_input',
   'exit_plan_mode',

@@ -247,6 +247,12 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   pendingPlanApproval: snap('Reads pending plan proposal from snapshot'),
   planProposal: snap('Reads latest plan proposal from snapshot'),
   onPlanProposed: sub('Subscribes to plan proposal events in order'),
+  canEnterPlanMode: unsupportedRead(
+    'canEnterPlanMode',
+    'Checks whether interactive session can enter plan mode on backend',
+  ),
+  enterPlanMode: unsupported('enterPlanMode', 'Switches active session into read-only plan mode on backend'),
+  savePlanDraft: unsupported('savePlanDraft', 'Saves or updates the session Markdown plan draft on backend'),
   canProposePlan: snap('Reads whether interactive plan approval is available from snapshot'),
   proposePlan: reverseRpc('Proposes a plan on backend and awaits UI approval via event / reverse-RPC'),
   editPlanProposal: unsupported('editPlanProposal', 'Edits pending plan proposal revision on backend'),

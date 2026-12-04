@@ -6,6 +6,7 @@ import {
   type Message,
   type ModelPort,
   type ModelRequest,
+  type PlanProposal,
   type PlanState,
   type PromptReplayProfile,
   type Selection,
@@ -228,8 +229,16 @@ export function assembleHandoff(
   summary: string,
   messages: readonly Message[],
   plan: PlanState | null | undefined,
+  planProposal?: PlanProposal | null,
 ): string {
   const parts = [summary.trim()];
+  if (planProposal && (planProposal.status === 'approved' || planProposal.status === 'draft')) {
+    const label = planProposal.status === 'approved' ? 'Approved plan document' : 'Draft plan document';
+    parts.push(
+      `${label} (host record${planProposal.path ? `, ${planProposal.path}` : ''}):\n` +
+        planProposal.plan.slice(0, 8000),
+    );
+  }
   if (plan?.items.length)
     parts.push(
       'Current plan (host record):\n' +

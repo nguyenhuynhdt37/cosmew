@@ -58,16 +58,18 @@ export const planStateSchema = z.strictObject({
 });
 export type PlanItem = z.infer<typeof planItemSchema>;
 
-/** Explicit plan review (ADR 0071). Stored history never restores execution authority. */
+/** Explicit plan review (ADR 0071, ADR 0166). Stored history never restores execution authority. */
 export const planProposalSchema = z.strictObject({
   id: z.string().uuid(),
   sessionId: z.string().min(1),
+  title: z.string().min(1).max(200).optional(),
   plan: z.string().min(1).max(32000),
   createdAt: z.string().datetime(),
   /** Absent on legacy rows or hosts without artifact persistence. */
   path: z.string().min(1).optional(),
   revision: z.number().int().positive().optional(),
-  status: z.enum(['proposed', 'approved', 'feedback', 'cancelled']),
+  status: z.enum(['draft', 'proposed', 'approved', 'feedback', 'cancelled']),
+  source: z.enum(['agent', 'user']).optional(),
   resolution: z.enum(['acceptEdits', 'manual']).optional(),
   feedback: z.string().max(4000).optional(),
 });
