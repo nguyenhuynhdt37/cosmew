@@ -101,6 +101,8 @@ export type PreparedTool = {
 export interface ToolHandler {
   readonly descriptor: ToolDescriptor;
   available(): boolean;
+  /** Advisory discovery may defer expensive checks that invocation performs. */
+  discoverable?(): boolean;
   /** Registered tools may be unavailable without becoming unknown (e.g. the closed exec gate). */
   unavailable?: ToolOutput;
   prepare(input: unknown, userSkill?: boolean): PreparedTool | ToolOutput;

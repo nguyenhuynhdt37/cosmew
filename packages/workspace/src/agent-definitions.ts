@@ -165,12 +165,18 @@ export class AgentDefinitionCatalog {
       scopes.push(scope);
       if (scope === repo) break;
     }
-    const projectDirs: string[] = [];
-    for (const scope of scopes) {
-      projectDirs.push(relative(repo, scope) || '.');
-      for (const dir of ['.cosmew', '.claude', '.agents']) projectDirs.push(relative(repo, join(scope, dir, 'agents')));
-    }
-    const ignoredDirs = ignoredDirectories(repository, projectDirs);
+    // Only existing project roots get the Git ignore check (no `git check-ignore` process when there
+    // are none); a root created after this point is skipped until the next reload.
+    const checkedProjectRoots = new Set<string>();
+    for (const scope of scopes)
+      for (const dir of ['.cosmew', '.claude', '.agents'])
+        if (existsSync(join(scope, dir, 'agents'))) checkedProjectRoots.add(join(scope, dir, 'agents'));
+    const ignoredDirs = checkedProjectRoots.size
+      ? ignoredDirectories(repository, [
+          ...scopes.map(scope => relative(repo, scope) || '.'),
+          ...[...checkedProjectRoots].map(path => relative(repo, path)),
+        ])
+      : new Set<string>();
     const roots: {path: string; source: 'project' | 'user'; pluginId?: string}[] = [];
     for (const scope of scopes) {
       if (!ignoredDirs.has(relative(repo, scope) || '.'))
@@ -185,7 +191,11 @@ export class AgentDefinitionCatalog {
     for (const scan of roots) {
       try {
         if (!existsSync(scan.path)) continue;
-        if (scan.source === 'project' && ignoredDirs.has(relative(repo, scan.path))) continue;
+        if (
+          scan.source === 'project' &&
+          (!checkedProjectRoots.has(scan.path) || ignoredDirs.has(relative(repo, scan.path)))
+        )
+          continue;
         if (!lstatSync(scan.path).isDirectory() || realpathSync(scan.path) !== scan.path) {
           this.errors.push({path: this.short(scan, scan.path, repo, home), code: 'UNSAFE_AGENT_PATH'});
           continue;

@@ -77,17 +77,20 @@ export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly
   if (!candidates.length) return ignored;
   const git = Bun.spawnSync(['git', ...SAFE_GIT_OPTIONS, 'check-ignore', '--stdin', '-z'], {
     cwd: workspace.root,
-    env: safeGitEnvironment(),
+    env: {...safeGitEnvironment(), LC_ALL: 'C'},
     stdin: Buffer.from(candidates.map(item => `${item}/\0`).join(''), 'utf8'),
     stdout: 'pipe',
-    stderr: 'ignore',
+    stderr: 'pipe',
   });
   if (git.exitCode === 0) {
     for (const raw of Buffer.from(git.stdout).toString('utf8').split('\0')) {
       if (!raw) continue;
       ignored.add(raw.endsWith('/') ? raw.slice(0, -1) : raw);
     }
-  } else if (git.exitCode !== 1) {
+  } else if (
+    git.exitCode !== 1 &&
+    !Buffer.from(git.stderr).toString('utf8').startsWith('fatal: not a git repository (')
+  ) {
     // Git aborts the whole batch on one bad path (e.g. beyond a symlink); never let that
     // un-ignore the others: check each candidate on its own, exactly like the per-path helper.
     for (const relative of candidates) if (ignoredDirectory(workspace, relative)) ignored.add(relative);

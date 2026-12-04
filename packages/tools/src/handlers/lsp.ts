@@ -213,6 +213,7 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
   return {
     descriptor: lspDescriptor,
     available: () => options.codeIntel?.available() === true,
+    discoverable: options.codeIntelDiscoverable,
     unavailable: {
       status: 'error',
       code: 'LSP_UNAVAILABLE',
@@ -464,6 +465,9 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
   return {
     descriptor: lspRenameDescriptor,
     available: () => options.codeIntel?.available() === true && runtime.available(),
+    discoverable: options.codeIntelDiscoverable
+      ? () => options.codeIntelDiscoverable!() && runtime.available()
+      : undefined,
     unavailable: {
       status: 'error',
       code: 'LSP_UNAVAILABLE',

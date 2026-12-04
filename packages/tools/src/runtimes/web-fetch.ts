@@ -2,7 +2,6 @@ import {lookup} from 'node:dns/promises';
 import {request as httpRequest, type IncomingHttpHeaders} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import {isIP} from 'node:net';
-import TurndownService from 'turndown';
 import {FutrynError} from '@cosmew/contracts';
 
 export const MAX_WEB_BODY_BYTES = 5 * 1024 * 1024;
@@ -332,7 +331,7 @@ export class WebFetchRuntime {
         // HTML is parsed as inert DOM by turndown; never evaluated, no subresource fetching.
         const html = mime === 'text/html' || mime === 'application/xhtml+xml';
         const format = options.format ?? 'markdown';
-        const content = html && format !== 'html' ? convertHtml(text, format) : text;
+        const content = html && format !== 'html' ? await convertHtml(text, format, signal) : text;
         return {
           url: url.href,
           mime,
@@ -348,7 +347,9 @@ export class WebFetchRuntime {
   }
 }
 
-function convertHtml(html: string, format: 'markdown' | 'text'): string {
+async function convertHtml(html: string, format: 'markdown' | 'text', signal: AbortSignal): Promise<string> {
+  const {default: TurndownService} = await abortable(import('turndown'), signal);
+  signal.throwIfAborted();
   const converter = new TurndownService({headingStyle: 'atx', codeBlockStyle: 'fenced'});
   converter.remove(['script', 'style', 'noscript', 'iframe', 'object', 'embed', 'template']);
   if (format === 'text')

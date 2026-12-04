@@ -5,6 +5,7 @@ import {outsideWorkingDirectories, resolveWorkspacePath} from '../working-roots'
 import {EXEC_LIMITS, clampYield, execDescriptor, execInput, shellOf, type ExecInput} from '../exec/command';
 import {runCommand} from '../runtimes/process';
 import {guardKnownSafeRequest} from '../exec/known-safe';
+import {NativeCommandRuntime} from '../exec/native';
 import type {PreparedTool, ToolHandler} from './types';
 
 const refuse = (code: string, content: string): ToolOutput => ({status: 'error', code, content});
@@ -18,19 +19,21 @@ const LEGACY_CAPABILITIES = {network: false, tty: false, unsandboxed: false, she
  * Nothing runs here; the orchestrator authorizes and revalidates before `execute`.
  */
 export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
+  const available = (discovery = false) => {
+    const runtime = options.commands;
+    if (!runtime) return false;
+    const config = sandboxConfig(options);
+    if ((!config.enabled || config.allowUnsandboxed) && runtime.capabilities?.().unsandboxed === true) return true;
+    if (discovery && runtime instanceof NativeCommandRuntime) return runtime.knownAvailability()?.ok ?? true;
+    return runtime.availability().ok;
+  };
   return {
     descriptor: execDescriptor,
     // Offered while the backend is healthy, when the sandbox is turned off, or when the user allows
     // unsandboxed commands (every such run still needs its own approval; sandbox-required commands
     // fail closed). Only `allowUnsandboxedCommands: false` with a broken backend removes the tool.
-    available: () => {
-      if (!options.commands) return false;
-      const config = sandboxConfig(options);
-      if (options.commands.availability().ok) return true;
-      // Only a runtime that can really run an approved command without its sandbox is offered while unhealthy;
-      // `COSMEW_COMMAND_BACKEND=none` / unsupported platforms stay closed.
-      return options.commands.capabilities?.().unsandboxed === true && (!config.enabled || config.allowUnsandboxed);
-    },
+    available,
+    discoverable: () => available(true),
     unavailable: {
       status: 'error',
       code: 'SANDBOX_UNAVAILABLE',

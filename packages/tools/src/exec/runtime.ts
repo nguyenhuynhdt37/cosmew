@@ -1,4 +1,4 @@
-import {NativeCommandRuntime} from './native';
+import {NativeCommandRuntime, type NativeRuntimeOptions} from './native';
 import {createHash} from 'node:crypto';
 import {existsSync, realpathSync, statSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -237,7 +237,8 @@ export class SeatbeltRuntime implements CommandRuntime {
  * Windows is not implemented. `backend: 'none'` disables commands.
  */
 export function platformCommandRuntime(
-  options: SeatbeltOptions & {backend?: 'native' | 'none'; hideSecrets?: boolean},
+  options: SeatbeltOptions &
+    Pick<NativeRuntimeOptions, 'hideSecrets' | 'loadSkillDirectories'> & {backend?: 'native' | 'none'},
 ): CommandRuntime {
   if (options.backend === 'none') return new UnsupportedRuntime('Commands are disabled (COSMEW_COMMAND_BACKEND).');
   return new NativeCommandRuntime({
@@ -248,6 +249,7 @@ export function platformCommandRuntime(
     hideSecrets: options.hideSecrets,
     skillDirectories: options.skillDirectories,
     readOnlySkillDirectories: options.readOnlySkillDirectories,
+    loadSkillDirectories: options.loadSkillDirectories,
   });
 }
 

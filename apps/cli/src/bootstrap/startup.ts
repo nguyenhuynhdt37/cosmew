@@ -91,11 +91,14 @@ import {
 } from '@cosmew/agents';
 import {
   HookExecutor,
+  NativeCommandRuntime,
+  UnsupportedRuntime,
   validateImageAttachment,
   SandboxProxy,
   ToolDispatcher,
   type CheckpointRestore,
   type CommandRuntime,
+  type RuntimeAvailability,
   type SandboxConfig,
 } from '@cosmew/tools';
 import {WebSearchClient, type SearchKeys} from '@cosmew/mcp';
@@ -306,6 +309,8 @@ export function startup(
   } = {},
 ) {
   const commandRuntimes = new CommandRuntimes();
+  const runtimeWarmupAbort = new AbortController();
+  const runtimeWarmups = new Set<Promise<void>>();
   const backgroundTaskRegistries = new Set<BackgroundTasks>();
   process.umask(0o077);
   const db = openPrivateDatabase(directory);
@@ -1471,18 +1476,42 @@ export function startup(
       if (!commandRuntime) {
         commandRuntime = services.commands
           ? services.commands(workspaceTree().root, stateDirectory)
-          : createCommandRuntime(
-              workspaceTree().root,
-              stateDirectory,
-              process.env,
-              skills().scriptDirectories(),
-              skills().userDirectories(),
-            );
+          : createCommandRuntime(workspaceTree().root, stateDirectory, process.env, {
+              loadSkillDirectories: () => ({
+                skillDirectories: skills().scriptDirectories(),
+                readOnlySkillDirectories: skills().userDirectories(),
+              }),
+            });
         commandRuntimes.add(commandRuntime);
         const observedRuntime = commandRuntime;
         commandRuntime.observeBackgroundTasks?.(event => backgroundTasks.accept(event, observedRuntime));
       }
       return commandRuntime;
+    };
+
+    let runtimeWarmup: Promise<void> | undefined;
+    let runtimeReport: RuntimeAvailability | undefined;
+    const warmCommandRuntime = () => {
+      const signal = runtimeWarmupAbort.signal;
+      if (runtimeWarmup || signal.aborted) return;
+      const task = Promise.resolve()
+        .then(() => {
+          if (signal.aborted || !toolsEnabled()) return undefined;
+          const runtime = commands();
+          if (runtime instanceof NativeCommandRuntime) return runtime.warmAvailability(signal);
+          if (runtime instanceof UnsupportedRuntime) return runtime.availability();
+          return {ok: false, reason: 'Runtime details unavailable.'} satisfies RuntimeAvailability;
+        })
+        .catch((): RuntimeAvailability => ({ok: false, reason: 'Command runtime inspection failed.'}))
+        .then(result => {
+          runtimeWarmups.delete(task);
+          runtimeWarmup = undefined;
+          if (!result || signal.aborted) return;
+          runtimeReport = result;
+          if (toolsEnabled() && client) client.emitReactiveEvent(client.currentReactiveEvent().kind, 'state-changed');
+        });
+      runtimeWarmup = task;
+      runtimeWarmups.add(task);
     };
 
     // Workspace tools (ADR 0017+): offered only while the client allows them, i.e. after the TUI
@@ -1740,13 +1769,10 @@ export function startup(
           const childCommands = worktree
             ? services.commands
               ? services.commands(childWorkspace.root, stateDirectory)
-              : createCommandRuntime(
-                  childWorkspace.root,
-                  stateDirectory,
-                  process.env,
-                  [...skills().scriptDirectories(), worktree.gitCommonDir],
-                  [...skills().userDirectories(), worktree.gitCommonDir],
-                )
+              : createCommandRuntime(childWorkspace.root, stateDirectory, process.env, {
+                  skillDirectories: [...skills().scriptDirectories(), worktree.gitCommonDir],
+                  readOnlySkillDirectories: [...skills().userDirectories(), worktree.gitCommonDir],
+                })
             : commands();
           const stopChildTaskEvents = worktree
             ? childCommands.observeBackgroundTasks?.(event => backgroundTasks.accept(event, childCommands))
@@ -2159,6 +2185,13 @@ export function startup(
         sessionId: () => client?.activeSession()?.id ?? resolveRootConversation()?.id,
         turnId: () => client?.currentTurnId(),
         codeIntel: languageServers(),
+        codeIntelDiscoverable: () => {
+          if (commandRuntimes.closed) return false;
+          const runtime = commands();
+          return runtime instanceof NativeCommandRuntime
+            ? !!runtime.spawnService && (runtime.knownAvailability()?.ok ?? true)
+            : languageServers().available();
+        },
         web: {
           search: (query, count, signal) => webSearch.search(query, count, signal),
           searchEndpoint: webSearch.endpoint,
@@ -2906,14 +2939,7 @@ export function startup(
                   onUpdate?.();
                   await yieldTick();
                   if (signal?.aborted || !toolsEnabled()) return;
-                  try {
-                    const runtime = commands() as CommandRuntime & {
-                      warmAvailability?: (abort?: AbortSignal) => Promise<unknown>;
-                    };
-                    if (typeof runtime.warmAvailability === 'function') await runtime.warmAvailability(signal);
-                  } catch {
-                    /* unavailable command runtimes fail closed on execution */
-                  }
+                  warmCommandRuntime();
                   if (signal?.aborted || !toolsEnabled()) return;
                   try {
                     tools();
@@ -3064,45 +3090,31 @@ export function startup(
       },
       workspace: resolve(workspaceRoot),
       terminalRuntime: () => {
-        if (!discoveryReady) {
-          const config = sandboxConfigNow();
-          const disabled = process.env.COSMEW_COMMAND_BACKEND === 'none';
-          return {
-            label: disabled
-              ? 'no sandbox'
-              : process.platform === 'darwin'
-                ? 'macOS Seatbelt'
-                : process.platform === 'linux'
-                  ? 'Linux bubblewrap'
-                  : 'no sandbox',
-            available: false,
-            reason: disabled ? 'Commands are disabled (COSMEW_COMMAND_BACKEND).' : 'Checking command runtime…',
-            sandbox: disabled ? 'unavailable' : config.enabled ? 'enabled' : 'disabled',
-            unsandboxedAllowed: config.allowUnsandboxed,
-            limitations: !config.enabled
-              ? ['sandbox.enabled is false: commands run WITHOUT the OS sandbox and with network.']
-              : [],
-          };
-        }
-        const runtime = commands();
-        const availability = runtime.availability();
         const config = sandboxConfigNow();
+        const runtime = commandRuntime;
+        const availability =
+          runtime instanceof NativeCommandRuntime
+            ? (runtime.knownAvailability() ?? runtimeReport)
+            : runtime instanceof UnsupportedRuntime
+              ? runtime.availability()
+              : runtimeReport;
+        if (!availability) warmCommandRuntime();
         return {
-          label: runtime.label,
-          available: availability.ok,
-          ...(!availability.ok ? {reason: availability.reason} : {}),
-          sandbox: !availability.ok ? 'unavailable' : config.enabled ? 'enabled' : 'disabled',
+          label: runtime?.label ?? 'Command runtime',
+          available: availability?.ok ?? false,
+          ...(!availability?.ok ? {reason: availability?.reason ?? 'Checking command runtime…'} : {}),
+          sandbox: availability?.ok === false ? 'unavailable' : config.enabled ? 'enabled' : 'disabled',
           unsandboxedAllowed: config.allowUnsandboxed,
           limitations: [
             ...(!config.enabled
               ? ['sandbox.enabled is false: commands run WITHOUT the OS sandbox and with network.']
               : []),
-            ...(runtime.id.startsWith('native-macos')
+            ...(runtime?.id.startsWith('native-macos')
               ? [
                   'Detached setsid descendants may survive; termination can be unconfirmed.',
                   'Secret files inside the project are readable unless COSMEW_SANDBOX_HIDE_SECRETS=1.',
                 ]
-              : runtime.id.startsWith('native-linux')
+              : runtime?.id.startsWith('native-linux')
                 ? [
                     'Linux bubblewrap has not received live platform acceptance.',
                     'On Linux sandboxed commands have no network (no bridge to the proxy yet).',
@@ -3696,6 +3708,8 @@ export function startup(
     connectMcp: (signal?: AbortSignal) => mcpManager.connect(signal),
     shutdownCommands: async () => {
       metadataAbort.abort();
+      runtimeWarmupAbort.abort();
+      await Promise.allSettled(runtimeWarmups);
       await Promise.allSettled([...metadataRefreshes.values()].filter(Boolean));
       // Background subagents never outlive the session: abort and await them before tearing down runtimes.
       await Promise.allSettled([...subagentShutdowns].map(shutdown => shutdown()));

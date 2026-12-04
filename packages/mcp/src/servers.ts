@@ -1,8 +1,8 @@
 import type {ChildProcess} from 'node:child_process';
 import {basename} from 'node:path';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {getDefaultEnvironment, StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import type {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   PromptListChangedNotificationSchema,
   ResourceListChangedNotificationSchema,
@@ -633,6 +633,12 @@ async function connectStdio(
   ownedSignal?: AbortSignal,
   runtime = false,
 ): Promise<LiveServer> {
+  const [{Client}, {getDefaultEnvironment, StdioClientTransport}] = await Promise.all([
+    import('@modelcontextprotocol/sdk/client/index.js'),
+    import('@modelcontextprotocol/sdk/client/stdio.js'),
+  ]);
+  signal?.throwIfAborted();
+  ownedSignal?.throwIfAborted();
   const lifetime = new AbortController();
   let closing: Promise<void> | undefined;
   const close = () => {

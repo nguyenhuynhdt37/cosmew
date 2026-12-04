@@ -1,5 +1,11 @@
 import {FutrynError} from '@cosmew/contracts';
-import {UnsupportedRuntime, commandBackendFromEnv, platformCommandRuntime, type CommandRuntime} from '@cosmew/tools';
+import {
+  UnsupportedRuntime,
+  commandBackendFromEnv,
+  platformCommandRuntime,
+  type CommandRuntime,
+  type NativeRuntimeOptions,
+} from '@cosmew/tools';
 
 export {
   PERMISSION_CLI_OPTIONS,
@@ -17,8 +23,7 @@ export function createCommandRuntime(
   workspaceRoot: string,
   stateDirectory: string,
   env = process.env,
-  skillDirectories: readonly string[] = [],
-  readOnlySkillDirectories: readonly string[] = [],
+  skills: Pick<NativeRuntimeOptions, 'skillDirectories' | 'readOnlySkillDirectories' | 'loadSkillDirectories'> = {},
 ): CommandRuntime {
   const requested = env.COSMEW_COMMAND_BACKEND;
   if (requested === 'docker')
@@ -29,8 +34,7 @@ export function createCommandRuntime(
     workspaceRoot,
     stateDirectory,
     backend,
-    skillDirectories,
-    readOnlySkillDirectories,
+    ...skills,
     hideSecrets: env.COSMEW_SANDBOX_HIDE_SECRETS === '1',
   });
 }

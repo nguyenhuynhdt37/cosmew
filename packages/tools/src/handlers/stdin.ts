@@ -78,7 +78,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
       return (
         !!runtime?.writeStdin &&
         !!runtime.session &&
-        (runtime.availability().ok || runtime.capabilities?.().unsandboxed === true)
+        (runtime.capabilities?.().unsandboxed === true || runtime.availability().ok)
       );
     },
     unavailable: {status: 'error', code: 'UNSUPPORTED', content: 'No verified session runtime on this host.'},

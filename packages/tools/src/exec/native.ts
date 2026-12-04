@@ -92,6 +92,8 @@ export interface NativeRuntimeOptions {
   skillDirectories?: readonly string[];
   /** User skill resources stay read-only even when home is the workspace. */
   readOnlySkillDirectories?: readonly string[];
+  /** Resolve catalog-derived read exceptions only when building a command profile. */
+  loadSkillDirectories?: () => Pick<NativeRuntimeOptions, 'skillDirectories' | 'readOnlySkillDirectories'>;
   workspaceRoot: string;
   stateDirectory?: string;
   platform?: NodeJS.Platform;
@@ -280,6 +282,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private readonly deniedFiles: string[];
   private readonly invalidWorkspaceReason: string | undefined;
   private proven?: RuntimeAvailability;
+  private lastProbe?: RuntimeAvailability;
   private probing?: Promise<RuntimeAvailability>;
   private closed = false;
 
@@ -330,13 +333,19 @@ export class NativeCommandRuntime implements CommandRuntime {
     const bwrap = os === 'linux' ? findExecutable('bwrap', this.path, os) : undefined;
     const socat = os === 'linux' ? findExecutable('socat', this.path, os) : undefined;
     if (os === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
+      let skillRoots: ReturnType<NonNullable<NativeRuntimeOptions['loadSkillDirectories']>> | undefined;
+      const skillDirectories = () => (skillRoots ??= options.loadSkillDirectories?.() ?? options);
       this.sandbox = new SeatbeltSandbox({
         workspace: this.canonicalWorkspaceRoot,
         state: this.canonicalStateDirectory,
         scratch: this.scratch,
         home,
-        skillDirectories: options.skillDirectories,
-        readOnlySkillDirectories: options.readOnlySkillDirectories,
+        get skillDirectories() {
+          return skillDirectories().skillDirectories;
+        },
+        get readOnlySkillDirectories() {
+          return skillDirectories().readOnlySkillDirectories;
+        },
         secrets: options.hideSecrets ? secretPatterns() : undefined,
         denied: this.deniedFiles,
       });
@@ -450,24 +459,33 @@ export class NativeCommandRuntime implements CommandRuntime {
     }
   }
 
-  availability(): RuntimeAvailability {
+  private preflightAvailability(): RuntimeAvailability | undefined {
     if (this.closed) return {ok: false, reason: 'Command runtime is closed.'};
     if (this.invalidWorkspaceReason) return {ok: false, reason: this.invalidWorkspaceReason};
     if (!this.sandbox) return {ok: false, reason: this.unavailableReason!};
     if (this.workspaceRetargeted())
       return {ok: false, reason: 'The configured workspace path changed after runtime initialization.'};
-    if (this.proven) return this.proven;
+    return this.proven;
+  }
 
+  /** Advisory status only. A failed probe can still be retried at launch. */
+  knownAvailability(): RuntimeAvailability | undefined {
+    return this.preflightAvailability() ?? this.lastProbe;
+  }
+
+  availability(): RuntimeAvailability {
+    const known = this.preflightAvailability();
+    if (known) return known;
     const probe = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-probe-')));
     try {
       const result = this.runSelfTest(probe);
       if (result) return (this.proven = {ok: true});
-      return {ok: false, reason: 'The native sandbox self-test failed.'};
+      return (this.lastProbe = {ok: false, reason: 'The native sandbox self-test failed.'});
     } catch (error) {
-      return {
+      return (this.lastProbe = {
         ok: false,
         reason: 'The native sandbox self-test failed: ' + (error instanceof Error ? error.message : 'unknown'),
-      };
+      });
     } finally {
       rmSync(probe, {recursive: true, force: true});
     }
@@ -475,15 +493,8 @@ export class NativeCommandRuntime implements CommandRuntime {
 
   /** Nonblocking variant of `availability()` for background warmup so IPC/UI stays responsive. */
   warmAvailability(signal?: AbortSignal): Promise<RuntimeAvailability> {
-    if (this.closed) return Promise.resolve({ok: false, reason: 'Command runtime is closed.'});
-    if (this.invalidWorkspaceReason) return Promise.resolve({ok: false, reason: this.invalidWorkspaceReason});
-    if (!this.sandbox) return Promise.resolve({ok: false, reason: this.unavailableReason!});
-    if (this.workspaceRetargeted())
-      return Promise.resolve({
-        ok: false,
-        reason: 'The configured workspace path changed after runtime initialization.',
-      });
-    if (this.proven) return Promise.resolve(this.proven);
+    const known = this.preflightAvailability();
+    if (known) return Promise.resolve(known);
     if (this.probing) return this.probing;
 
     const task = (async (): Promise<RuntimeAvailability> => {
@@ -502,9 +513,13 @@ export class NativeCommandRuntime implements CommandRuntime {
       }
     })();
     this.probing = task;
-    void task.finally(() => {
+    const clear = () => {
       if (this.probing === task) this.probing = undefined;
-    });
+    };
+    void task.then(result => {
+      if (!signal?.aborted && !this.closed) this.lastProbe = result;
+      clear();
+    }, clear);
     return task;
   }
 

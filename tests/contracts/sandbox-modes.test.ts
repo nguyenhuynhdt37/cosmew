@@ -61,7 +61,7 @@ for (const failure of ['missing backend', 'failed self-test']) {
           expect(result.content).toContain('sandbox-mode-output');
           expect(approvals).toBe(1);
           expect(launches).toHaveBeenCalledTimes(1);
-          // Health may be consulted to decide whether the tool is offered; it must not gate this launch (status ok above).
+          expect(health?.mock.calls.length ?? 0).toBe(0);
         }
       } finally {
         health?.mockRestore();

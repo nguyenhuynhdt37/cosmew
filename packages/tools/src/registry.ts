@@ -18,7 +18,7 @@ export class ToolRegistry {
   }
   descriptors(): ToolDescriptor[] {
     return [...this.entries.values()]
-      .filter(e => e.exposed && e.handler.available())
+      .filter(e => e.exposed && (e.handler.discoverable?.() ?? e.handler.available()))
       .map(e => structuredClone(e.handler.descriptor));
   }
 }

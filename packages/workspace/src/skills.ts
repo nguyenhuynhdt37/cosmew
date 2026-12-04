@@ -71,15 +71,22 @@ export class SkillCatalog {
       scopes.push(scope);
       if (scope === repo) break;
     }
-    const projectScopesAndRoots: string[] = [];
-    for (const scope of scopes) {
-      projectScopesAndRoots.push(relative(repo, scope) || '.');
-      for (const dir of ['.cosmew', '.agents', '.claude']) {
-        projectScopesAndRoots.push(relative(repo, join(scope, dir, 'skills')));
-        projectScopesAndRoots.push(relative(repo, join(scope, dir, 'commands')));
-      }
-    }
-    const ignoredRoots = ignoredDirectories(repository, projectScopesAndRoots);
+    // Only project roots that exist now are scanned, so only they (and their scopes) get the Git
+    // ignore check. Most workspaces have none, which saves a `git check-ignore` process per load.
+    // A root created after this point is skipped until the next reload, never walked unchecked.
+    const checkedProjectRoots = new Set<string>();
+    for (const scope of scopes)
+      for (const dir of ['.cosmew', '.agents', '.claude'])
+        for (const kind of ['skills', 'commands'])
+          if (existsSync(join(scope, dir, kind))) checkedProjectRoots.add(join(scope, dir, kind));
+    const ignoredRoots = checkedProjectRoots.size
+      ? ignoredDirectories(repository, [
+          ...scopes.map(scope => relative(repo, scope) || '.'),
+          ...[...checkedProjectRoots].map(path => relative(repo, path)),
+        ])
+      : new Set<string>();
+    const projectRootAllowed = (path: string) =>
+      checkedProjectRoots.has(path) && !ignoredRoots.has(relative(repo, path));
     const roots: {path: string; source: SkillMetadata['source']; pluginId?: string}[] = [];
     for (const scope of scopes) {
       if (!ignoredRoots.has(relative(repo, scope) || '.'))
@@ -172,8 +179,7 @@ export class SkillCatalog {
         }
       };
       // Missing roots are normal, permission errors are diagnostics.
-      if (existsSync(scan.path) && (scan.source !== 'project' || !ignoredRoots.has(relative(repo, scan.path))))
-        walk(scan.path, 0);
+      if (existsSync(scan.path) && (scan.source !== 'project' || projectRootAllowed(scan.path))) walk(scan.path, 0);
     }
 
     // Custom prompt commands: `.cosmew/commands/**/*.md`, `.agents/commands/**/*.md`, `.claude/commands/**/*.md` (ADR 0124).
@@ -265,7 +271,7 @@ export class SkillCatalog {
           this.errors.push({path: directory, code: 'INVALID_OR_UNREADABLE_SKILL'});
         }
       };
-      if (existsSync(scan.path) && (scan.source !== 'project' || !ignoredRoots.has(relative(repo, scan.path))))
+      if (existsSync(scan.path) && (scan.source !== 'project' || projectRootAllowed(scan.path)))
         walkCommands(scan.path, 0, []);
     }
   }

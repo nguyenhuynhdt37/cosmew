@@ -16,8 +16,11 @@ import {
   ToolListChangedNotificationSchema,
   ToolSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StreamableHTTPClientTransport, StreamableHTTPError} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import type {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {FutrynError, type Attachment} from '@cosmew/contracts';
 import {MAX_MCP_ATTACHMENTS, validateMcpMediaAttachment} from './media';
 
@@ -129,9 +132,17 @@ export class McpClient {
       throw new FutrynError('POLICY');
   }
 
-  private connect(): Promise<ClientSession> {
-    if (this.closed) return Promise.reject(new FutrynError('RUNTIME_UNAVAILABLE'));
-    if (this.session) return Promise.resolve(this.session);
+  private async connect(
+    Transport: typeof StreamableHTTPClientTransport,
+    combined: AbortSignal,
+  ): Promise<ClientSession> {
+    if (this.closed) throw new FutrynError('RUNTIME_UNAVAILABLE');
+    if (this.session) return this.session;
+    if (this.connecting) return this.connecting;
+    const {Client} = await abortable(import('@modelcontextprotocol/sdk/client/index.js'), combined);
+    combined.throwIfAborted();
+    if (this.closed) throw new FutrynError('RUNTIME_UNAVAILABLE');
+    if (this.session) return this.session;
     return (this.connecting ??= (async () => {
       const attempt = new AbortController();
       this.attempt = attempt;
@@ -214,7 +225,7 @@ export class McpClient {
           headers: response.headers,
         });
       };
-      const transport = new StreamableHTTPClientTransport(this.options.endpoint, {
+      const transport = new Transport(this.options.endpoint, {
         fetch: boundedFetch,
         authProvider: this.options.authProvider,
       });
@@ -255,8 +266,11 @@ export class McpClient {
     const combined = AbortSignal.any([this.lifetime.signal, deadline, ...(signal ? [signal] : [])]);
     this.activeCalls++;
     let session: ClientSession | undefined;
+    let HttpError: typeof StreamableHTTPError | undefined;
     try {
-      session = await abortable(this.connect(), combined);
+      const http = await abortable(import('@modelcontextprotocol/sdk/client/streamableHttp.js'), combined);
+      HttpError = http.StreamableHTTPError;
+      session = await abortable(this.connect(http.StreamableHTTPClientTransport, combined), combined);
       if (session.oversize) throw session.oversize;
       if (combined.aborted) throw new FutrynError('CANCELLED');
       return await execute(session.client, combined);
@@ -267,13 +281,15 @@ export class McpClient {
       if (deadline.aborted || (error instanceof Error && /timed out/i.test(error.message)))
         throw new FutrynError('TIMEOUT');
       if (error instanceof FutrynError) throw error;
+      if (error instanceof UnauthorizedError) throw new FutrynError('AUTH');
       // Session-bearing HTTP 404 means the server no longer recognizes this session.
       // Discard it before any later request; the current operation is never replayed.
       if (
         session &&
         session === this.session &&
         session.transport.sessionId &&
-        error instanceof StreamableHTTPError &&
+        HttpError &&
+        error instanceof HttpError &&
         error.code === 404
       ) {
         this.session = undefined;
@@ -281,8 +297,7 @@ export class McpClient {
         this.options.onDisconnect?.();
         throw new FutrynError('TRANSPORT');
       }
-      if (error instanceof UnauthorizedError) throw new FutrynError('AUTH');
-      if (error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403 || error.code === 404))
+      if (HttpError && error instanceof HttpError && (error.code === 401 || error.code === 403 || error.code === 404))
         throw new McpHttpFailure(`HTTP ${error.code}`);
       if (isTlsFailure(error)) throw new McpHttpFailure('TLS certificate error');
       // SDK errors may embed endpoint query credentials or remote response bodies. Never return them.

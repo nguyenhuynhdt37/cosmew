@@ -166,6 +166,8 @@ export interface ToolDispatcherOptions {
   turnId?: () => string | undefined;
   /** Language servers (ADR 0043); `lsp`/`lsp_rename` are offered only while they are available. */
   codeIntel?: LspManager;
+  /** Optional advisory check for the descriptor list. Tool calls still use the real LSP availability gate. */
+  codeIntelDiscoverable?: () => boolean;
   /** Public web operations, wired only by the composition root. */
   web?: {search?(query: string, numResults: number, signal?: AbortSignal): Promise<string>; searchEndpoint?: string};
   /**

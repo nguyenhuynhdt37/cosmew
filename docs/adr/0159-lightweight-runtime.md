@@ -98,3 +98,60 @@ LSP/MCP process trees and R01 capture frequencies. The POSIX test covers
 descendants within the owned process group. Windows and descendants that
 create a new session have separate lifecycle limits. No model-provider
 or TUI startup speed claim follows from the sandbox fixtures.
+
+## 2026-12-04 — Headless startup
+
+Terminal status reports a known sandbox result or displays a checking state.
+It starts the asynchronous native self-test and publishes settlement through
+the existing state-change notification. Shutdown cancels and drains pending
+probes. Tool discovery can list a runtime whose probe is pending. The dispatcher
+still checks sandbox availability before approving and revalidating a sandboxed
+launch, and the native launcher checks again before spawning. With sandboxing
+disabled, native shell commands use the existing permission flow without a
+sandbox health check. LSP invocation and service launch still require a verified
+sandbox.
+
+Status and runtime construction leave the skills catalog unloaded. The first
+catalog consumer discovers the same project, user, plugin, and system entries.
+Seatbelt gets the catalog-derived read exceptions when it first builds a command
+profile. A hardened Git ignore batch in a non-repository skips redundant
+per-path subprocesses. The per-path fallback still handles a bad candidate
+inside a repository.
+
+The CLI entry routes exec and the simple version forms directly. HTML conversion
+loads Turndown only when web fetch needs Markdown or text from HTML. MCP loads
+its HTTP and stdio transports on first connection.
+
+Warm medians from ten subprocess runs on macOS with Bun 1.4.4, a temporary
+workspace and home, cached account verification, and an in-process fake
+provider reached through the normal exec adapter:
+
+| Measurement                                     |   Before |    After |
+| ----------------------------------------------- | -------: | -------: |
+| `bun apps/cli/src/index.ts --version` wall time | 220.6 ms |  23.7 ms |
+| Exec `cliParsedMs`                              | 212.4 ms | 188.6 ms |
+| Verification finished to MCP start              | 205.9 ms |   0.6 ms |
+| Turn submitted to first provider request        | 286.2 ms | 117.1 ms |
+| Process start to first provider request         | 722.4 ms | 334.7 ms |
+
+The CPU trace from `sendMessage` to `ModelPort.stream` showed repeated failed
+Seatbelt probes in tool discovery and repeated Git calls from agent discovery.
+After the change, skills and agent discovery together spent about 50 ms in two
+Git batches in the sampled run. The adapter then spent about 38 ms compiling
+tool schemas before sending the request. Settings reads and descriptor building
+were smaller in this fixture. The fixture ran under process sandbox restrictions,
+so these timings reflect failed native probes. Host Seatbelt acceptance and
+PTY/socket coverage still require a host run.
+
+Skills and agent discovery now pass only project roots that exist to the Git
+ignore batch. A workspace without `.cosmew`, `.agents` or `.claude` skill,
+command or agent directories spawns no `git check-ignore` process. A project root
+created after the check is skipped until the next reload, never scanned unchecked.
+The sampled catalog load had spent 30–41 ms in that process.
+
+Live host check on the same day: `cosmew exec` against the ChatGPT API with
+`gpt-6.2-sol`, an isolated home with a fresh verification receipt, and
+`COSMEW_EXEC_TIMINGS=1`. Process start to first provider request went from about
+690 ms to 433–575 ms. Verification finished to MCP start went from about 290 ms
+to 0–1 ms. Turn submitted to first request stayed at 210–334 ms before the
+catalog change, and provider time still dominates the turn.
