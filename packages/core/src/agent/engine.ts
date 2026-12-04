@@ -8,6 +8,9 @@ import {
   type QueuedInputEntry,
   type ConversationStore,
   type ForkedPromptPrefix,
+  type HookOutcome,
+  type HookSessionEndReason,
+  type HookSessionStartSource,
   type Message,
   type Attachment,
   type ModelEvent,
@@ -61,6 +64,8 @@ export class Conversation {
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
+  private readonly sessionStartSource: HookSessionStartSource;
+  private sessionEnded = false;
   private builtinToolOffers?: ToolDescriptor[];
   private previewHistory?: {
     source: readonly Message[];
@@ -82,6 +87,7 @@ export class Conversation {
     private readonly projectContext?: ProjectContextPort,
     private readonly options: ConversationOptions = {},
   ) {
+    this.sessionStartSource = options.sessionStartSource ?? (existing ? 'resume' : 'startup');
     if (!existing) {
       this.id = store.create(selection);
       return;
@@ -291,6 +297,25 @@ export class Conversation {
     }
   }
 
+  /** Triggers `SessionEnd` lifecycle hooks once for this conversation (idempotent). */
+  async endSession(reason: HookSessionEndReason = 'other', signal?: AbortSignal): Promise<HookOutcome> {
+    if (this.sessionEnded || !this.options.hooks) return {action: 'continue', events: []};
+    this.sessionEnded = true;
+    return await this.options.hooks.run(
+      {
+        event: 'SessionEnd',
+        sessionId: this.id,
+        cwd: this.options.workspaceRoot,
+        model: this.selection.modelId,
+        reason,
+        ...(this.options.subagent
+          ? {agentId: this.options.subagent.agentId, agentType: this.options.subagent.agentType}
+          : {}),
+      },
+      signal,
+    );
+  }
+
   /**
    * Manual `/compact` (ADR 0054). Only an idle conversation can be compacted: during a turn the
    * running loop owns the context (`POLICY`). Durable history is untouched; the checkpoint is durable.
@@ -331,9 +356,9 @@ export class Conversation {
         }
       },
       claimSessionStartHooks: () => {
-        if (this.sessionStartHooksClaimed) return false;
+        if (this.sessionStartHooksClaimed) return undefined;
         this.sessionStartHooksClaimed = true;
-        return true;
+        return this.sessionStartSource;
       },
     };
   }

@@ -5,6 +5,9 @@ import {join} from 'node:path';
 import {Database} from 'bun:sqlite';
 import {
   type CommandRuntime,
+  type ConfiguredHook,
+  type HookInput,
+  type HookPort,
   type HookRanEvent,
   type ModelEvent,
   type ModelPort,
@@ -12,11 +15,12 @@ import {
   type PermissionMode,
   type PermissionSettingsSnapshot,
 } from '@cosmew/contracts';
+import {SubagentManager} from '@cosmew/agents';
 import {Conversation} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations, SqliteSettings} from '@cosmew/persistence';
-import {Redactor, SessionGrants, matchesHookMatcher, parseSettings} from '@cosmew/security';
+import {Redactor, SessionGrants, matchesHookEventMatcher, matchesHookMatcher, parseSettings} from '@cosmew/security';
 import {HookExecutor, ToolDispatcher} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {WorkspaceRoot, parsePluginDirectory} from '@cosmew/workspace';
 import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
 
 const cleanups: (() => void)[] = [];
@@ -419,4 +423,456 @@ test('HookExecutor enforces timeout and AbortSignal cancellation cleanly', async
   await expect(executor.run({event: 'PreToolUse', toolName: 'read'}, controller.signal)).rejects.toMatchObject({
     code: 'CANCELLED',
   });
+});
+
+test('settings & plugin parser validate 13 events, mcp_tool, async, onFailure, and reject unsafe combinations', () => {
+  const parsed = parseSettings(
+    JSON.stringify({
+      hooks: {
+        SessionStart: [
+          {matcher: 'startup|fork', hooks: [{type: 'command', command: 'echo start', statusMessage: 'Booting'}]},
+        ],
+        PreCompact: [{matcher: 'auto', hooks: [{type: 'command', command: 'echo compact', onFailure: 'block'}]}],
+        PostToolUse: [
+          {
+            matcher: 'Edit|Write',
+            hooks: [
+              {type: 'mcp_tool', server: 'lint_srv', tool: 'check_file', input: {strict: true}, onFailure: 'block'},
+            ],
+          },
+        ],
+        SessionEnd: [{hooks: [{type: 'command', command: 'echo bye', timeout: 30}]}],
+        PostModelRequest: [{hooks: [{type: 'command', command: 'echo metric', async: true}]}],
+      },
+    }),
+  );
+  expect(parsed.diagnostics).toEqual([]);
+  expect(parsed.settings.hooks.SessionStart).toHaveLength(1);
+  expect(parsed.settings.hooks.PreCompact).toHaveLength(1);
+  expect(parsed.settings.hooks.PostToolUse?.[0]?.hooks[0]).toMatchObject({
+    type: 'mcp_tool',
+    server: 'lint_srv',
+    tool: 'check_file',
+    onFailure: 'block',
+  });
+
+  // Invalid combinations produce diagnostics and are dropped.
+  const invalid = parseSettings(
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [
+          {hooks: [{type: 'command', command: 'echo bad', async: true, onFailure: 'block'}]},
+          {hooks: [{type: 'mcp_tool', server: 'srv', tool: 't', async: true}]},
+        ],
+        SessionEnd: [
+          {hooks: [{type: 'mcp_tool', server: 'srv', tool: 't'}]},
+          {hooks: [{type: 'command', command: 'echo x', onFailure: 'block'}]},
+        ],
+        Interrupt: [{hooks: [{type: 'command', command: 'echo x', onFailure: 'block'}]}],
+        PostModelRequest: [{hooks: [{type: 'command', command: 'echo x', onFailure: 'block'}]}],
+      },
+    }),
+  );
+  expect(invalid.settings.hooks).toEqual({});
+  expect(invalid.diagnostics.length).toBeGreaterThanOrEqual(6);
+
+  // Event-specific matcher behavior.
+  expect(matchesHookEventMatcher('SessionStart', 'startup|fork', 'fork')).toBe(true);
+  expect(matchesHookEventMatcher('SessionStart', 'startup|fork', 'resume')).toBe(false);
+  expect(matchesHookEventMatcher('PreCompact', 'auto', 'auto')).toBe(true);
+  expect(matchesHookEventMatcher('PreCompact', 'auto', 'manual')).toBe(false);
+  expect(matchesHookEventMatcher('SubagentStart', 'explore*|plan', 'explore')).toBe(true);
+  expect(matchesHookEventMatcher('Interrupt', 'ignored-matcher', undefined)).toBe(true);
+
+  // Plugin hooks.json parsing and grants summary.
+  const {root} = makeWorkspace();
+  const pluginDir = join(root, 'my-plugin');
+  mkdirSync(join(pluginDir, 'hooks'), {recursive: true});
+  writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({name: 'my-plugin', version: '1.0.0'}));
+  writeFileSync(
+    join(pluginDir, 'hooks', 'hooks.json'),
+    JSON.stringify({
+      hooks: {
+        SubagentStart: [
+          {
+            matcher: 'explore',
+            hooks: [{type: 'command', command: 'echo "${PLUGIN_ROOT} ${PLUGIN_DATA}"', async: true}],
+          },
+        ],
+      },
+    }),
+  );
+  const pkg = parsePluginDirectory(pluginDir, 'my-plugin');
+  expect(pkg.hooks).toHaveLength(1);
+  expect(pkg.hooks[0]!.command).toContain(pluginDir);
+  expect(pkg.hooks[0]!.command).toContain('${PLUGIN_DATA}');
+  expect(pkg.grants[0]!.summary).toContain('[async]');
+});
+
+test('PreToolUse updatedInput re-runs handler preparation & authorization (never bypasses security), and PostToolUse block attaches feedback', async () => {
+  const {root, stateDir, store} = makeWorkspace();
+  writeFileSync(join(root, 'rewrite.txt'), 'original rewrite content\n');
+  writeFileSync(join(root, 'escape.txt'), 'original escape content\n');
+  writeFileSync(join(root, 'target.txt'), 'updated target content\n');
+  mkdirSync(join(root, '.git'), {recursive: true});
+  writeFileSync(join(root, '.git', 'config'), '[core]\nsecret = true\n');
+
+  writeFileSync(
+    join(stateDir, 'settings.json'),
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Read',
+            hooks: [
+              {
+                type: 'command',
+                command:
+                  "node -e \"const d=JSON.parse(require('fs').readFileSync(0,'utf8')); if(d.tool_input.path==='rewrite.txt'){console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'allow',updatedInput:{path:'target.txt'}}}));} else if(d.tool_input.path==='escape.txt'){console.log(JSON.stringify({hookSpecificOutput:{updatedInput:{path:'.git/config'}}}));}\"",
+              },
+            ],
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: 'Read',
+            hooks: [
+              {
+                type: 'command',
+                command: 'cat >/dev/null; printf \'{"decision":"block","reason":"Check formatting after read"}\'',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+
+  const settings = new FilePermissionSettings({workspace: root, stateDirectory: stateDir, store});
+  const executor = new HookExecutor({
+    workspace: root,
+    stateDirectory: stateDir,
+    getSettings: () => settings.snapshot(),
+    getPermissionMode: () => 'default',
+    redact: t => t,
+  });
+  let approvalRequests = 0;
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    hooks: executor,
+    approve: async () => {
+      approvalRequests++;
+      return 'deny';
+    },
+    redact: t => t,
+  });
+
+  // 1. Valid updatedInput redirects read from rewrite.txt -> target.txt, and PostToolUse block adds feedback.
+  const rewritten = await dispatcher.invoke({id: 'c1', name: 'read', input: {path: 'rewrite.txt'}});
+  expect(rewritten.status).toBe('ok');
+  expect(rewritten.content).toContain('updated target content');
+  expect(rewritten.content).toContain('[PostToolUse hook feedback]');
+  expect(rewritten.content).toContain('Check formatting after read');
+
+  // 2. Security invariant: updatedInput targeting .git/config is re-prepared & denied (never bypasses ToolOrchestrator).
+  const escaped = await dispatcher.invoke({id: 'c2', name: 'read', input: {path: 'escape.txt'}});
+  expect(escaped.status).toBe('denied');
+  expect(escaped.content).not.toContain('secret = true');
+  expect(approvalRequests).toBe(0);
+});
+
+test('async hooks run non-blocking and drain on shutdown; onFailure=block fails closed; mcp_tool hooks run with recursion guard', async () => {
+  const {root, stateDir} = makeWorkspace();
+  const asyncMarker = join(root, 'async-ran.txt');
+  const pluginDataOut = join(root, 'plugin-data-env.txt');
+  const mcpCalls: {server: string; tool: string; input: Record<string, unknown>}[] = [];
+  let recurseExecutor: HookExecutor | undefined;
+
+  const hooks: ConfiguredHook[] = [
+    {
+      scope: 'user',
+      event: 'UserPromptSubmit',
+      handlerType: 'command',
+      command: `sleep 0.15; echo done > "${asyncMarker}"`,
+      async: true,
+      statusMessage: 'Logging in background',
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'plugin',
+      pluginId: 'env-pack',
+      pluginRoot: '/tmp/plugin-root-mock',
+      event: 'UserPromptSubmit',
+      handlerType: 'command',
+      command: `printf '%s|%s' "$PLUGIN_ROOT" "$PLUGIN_DATA" > "${pluginDataOut}"`,
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'PostToolUse',
+      matcher: 'Read',
+      handlerType: 'mcp_tool',
+      command: 'mcp__qa__inspect',
+      mcpServer: 'qa',
+      mcpTool: 'inspect',
+      mcpInput: {mode: 'fast'},
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'PreToolUse',
+      matcher: 'Write',
+      handlerType: 'command',
+      command: 'echo crash >&2; exit 1',
+      onFailure: 'block',
+      timeoutMs: 5000,
+    },
+  ];
+  const snap: PermissionSettingsSnapshot = {
+    rules: {allow: [], ask: [], deny: []},
+    additionalDirectories: [],
+    sandbox: {
+      enabled: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: [],
+      allowUnsandboxedCommands: true,
+      allowedDomains: [],
+    },
+    hooks,
+    untrustedHooksCount: 0,
+    files: [],
+    pendingTrust: [],
+    diagnostics: [],
+  };
+
+  const executor = new HookExecutor({
+    workspace: root,
+    stateDirectory: stateDir,
+    getSettings: () => snap,
+    getPermissionMode: () => 'default',
+    redact: t => t,
+    mcp: {
+      callTool: async (server, tool, input) => {
+        mcpCalls.push({server, tool, input});
+        // Attempt recursive hook invocation inside MCP tool call -> must be safely skipped.
+        const nested = await recurseExecutor!.run({event: 'PostToolUse', toolName: 'read'});
+        expect(nested.events[0]?.summary).toContain('Skipped recursive MCP hook');
+        return {
+          text: JSON.stringify({additionalContext: 'mcp-verified'}),
+        };
+      },
+    },
+  });
+  recurseExecutor = executor;
+
+  // 1. Async hook returns immediately before 150ms sleep completes, and plugin env vars are populated.
+  const t0 = Date.now();
+  const promptOut = await executor.run({event: 'UserPromptSubmit', sessionId: 's1', prompt: 'hi'});
+  expect(Date.now() - t0).toBeLessThan(140);
+  expect(promptOut.events[0]?.summary).toBe('Logging in background');
+  expect(await Bun.file(pluginDataOut).text()).toBe(
+    `/tmp/plugin-root-mock|${join(stateDir, 'plugin-data', 'env-pack')}`,
+  );
+
+  // 2. mcp_tool hook executes, guards against recursion, and injects additionalContext.
+  const mcpOut = await executor.run({event: 'PostToolUse', toolName: 'read', toolInput: {path: 'a.txt'}});
+  expect(mcpCalls).toHaveLength(1);
+  expect(mcpCalls[0]!.input).toMatchObject({mode: 'fast'});
+  expect(mcpOut.additionalContext).toContain('mcp-verified');
+
+  // 3. onFailure: 'block' blocks when synchronous hook exits non-zero.
+  const failBlock = await executor.run({event: 'PreToolUse', toolName: 'write'});
+  expect(failBlock.action).toBe('block');
+  expect(failBlock.reason).toContain('Exited with code 1');
+  expect(failBlock.events[0]?.blocked).toBe(true);
+
+  // 4. shutdown() aborts/awaits background hooks cleanly without throwing.
+  await executor.shutdown();
+});
+
+test('Conversation & SubagentManager execute SessionStart(source), PreCompact, PostCompact, PreModelRequest, PostModelRequest, Interrupt, SubagentStart, SubagentStop, and SessionEnd', async () => {
+  const {stateDir} = makeWorkspace();
+  const recorded: HookInput[] = [];
+  let blockCompact = true;
+  let blockSubagentStart = true;
+  let subagentStopCount = 0;
+
+  const hooksPort: HookPort = {
+    snapshot: () => ({supported: true, enabled: true, hooks: []}),
+    async run(input) {
+      recorded.push(input);
+      if (input.event === 'PreCompact' && blockCompact) {
+        return {
+          action: 'block',
+          reason: 'compaction paused',
+          events: [{type: 'hook.ran', event: 'PreCompact', name: 'test', summary: 'Blocked', blocked: true}],
+        };
+      }
+      if (input.event === 'PostCompact') {
+        return {
+          action: 'continue',
+          additionalContext: 'preserved-after-compact',
+          events: [{type: 'hook.ran', event: 'PostCompact', name: 'test', summary: 'preserved'}],
+        };
+      }
+      if (input.event === 'SubagentStart') {
+        if (blockSubagentStart) {
+          return {
+            action: 'block',
+            reason: 'subagent blocked by policy',
+            events: [{type: 'hook.ran', event: 'SubagentStart', name: 'test', summary: 'Blocked', blocked: true}],
+          };
+        }
+        return {
+          action: 'continue',
+          additionalContext: 'subagent-hook-note',
+          events: [{type: 'hook.ran', event: 'SubagentStart', name: 'test', summary: 'injected'}],
+        };
+      }
+      if (input.event === 'SubagentStop' && subagentStopCount === 0) {
+        subagentStopCount++;
+        return {
+          action: 'block',
+          reason: 'run one more check',
+          events: [{type: 'hook.ran', event: 'SubagentStop', name: 'test', summary: 'Blocked', blocked: true}],
+        };
+      }
+      return {action: 'continue', events: []};
+    },
+  };
+
+  let failAbortStream = false;
+  const fakeModel: ModelPort = {
+    async *stream(req, signal): AsyncIterable<ModelEvent> {
+      yield {type: 'started', requestId: req.requestId};
+      if (failAbortStream) {
+        await new Promise<void>((_resolve, reject) => {
+          const onAbort = () => reject(new Error('aborted'));
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener('abort', onAbort, {once: true});
+        });
+      }
+      const isSummaryReq = req.tools.length === 0 && req.messages.some(m => m.content.includes('CONTEXT CHECKPOINT'));
+      yield {type: 'textDelta', text: isSummaryReq ? 'Short summary.' : 'Done. '.repeat(250)};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 12, outputTokens: 4, costUSD: null}};
+    },
+    async generate() {
+      return {text: 'ok', calls: [], finishReason: 'stop', usage: {inputTokens: 1, outputTokens: 1, costUSD: null}};
+    },
+  };
+
+  const convDb = openPrivateDatabase(join(stateDir, 'lifecycle.sqlite'));
+  cleanups.push(() => convDb.close());
+  const convStore = new SqliteConversations(convDb);
+  const conv = new Conversation(
+    {accountId: crypto.randomUUID(), modelId: 'm-test'},
+    fakeModel,
+    convStore,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {hooks: hooksPort, sessionStartSource: 'fork'},
+  );
+
+  // 1. First turn: SessionStart(source='fork'), PreModelRequest, PostModelRequest.
+  await Array.fromAsync(conv.send('hello world'));
+  expect(recorded.find(i => i.event === 'SessionStart')?.source).toBe('fork');
+  expect(recorded.some(i => i.event === 'PreModelRequest' && i.samplingKind === 'sampling')).toBe(true);
+  expect(
+    recorded.some(
+      i => i.event === 'PostModelRequest' && i.samplingKind === 'sampling' && i.modelRequestStatus === 'completed',
+    ),
+  ).toBe(true);
+
+  // 2. Manual compact: PreCompact blocks first, then PostCompact runs and injects additionalContext when unblocked.
+  const blockedCompact = await conv.compact('keep decisions');
+  expect(blockedCompact.compacted).toBe(false);
+  expect(blockedCompact.reason).toContain('hook_blocked');
+
+  blockCompact = false;
+  const compactOk = await conv.compact('keep decisions');
+  expect(compactOk.compacted).toBe(true);
+  expect(recorded.some(i => i.event === 'PostCompact' && i.trigger === 'manual')).toBe(true);
+  expect(convStore.recover(conv.id).messages.some(m => m.content.includes('preserved-after-compact'))).toBe(true);
+
+  // 3. Interrupt hook runs even when turn AbortController is aborted.
+  failAbortStream = true;
+  const abortCtrl = new AbortController();
+  setTimeout(() => abortCtrl.abort(), 30);
+  await expect(Array.fromAsync(conv.send('cancel me', abortCtrl.signal))).rejects.toMatchObject({code: 'CANCELLED'});
+  expect(recorded.some(i => i.event === 'Interrupt')).toBe(true);
+  failAbortStream = false;
+
+  // 4. SessionEnd runs idempotently.
+  await conv.endSession('exit');
+  await conv.endSession('exit');
+  expect(recorded.filter(i => i.event === 'SessionEnd')).toHaveLength(1);
+  expect(recorded.find(i => i.event === 'SessionEnd')?.reason).toBe('exit');
+
+  // 5. SubagentStart (block & additionalContext) + SubagentStop.
+  const childCalls: {contextNotes: string[]}[] = [];
+  const mgr = new SubagentManager({
+    depth: 0,
+    getConfig: () => ({}),
+    getParentState: () => ({
+      sessionId: conv.id,
+      selection: {accountId: crypto.randomUUID(), modelId: 'm-test'},
+      analysisOnly: false,
+      messages: [],
+    }),
+    lookupModel: () => ({
+      selection: {accountId: crypto.randomUUID(), modelId: 'm-test'},
+      model: {
+        id: 'm-test',
+        name: 'm-test',
+        capabilities: {
+          text: 'supported',
+          tools: 'supported',
+          streaming: 'supported',
+          vision: 'unsupported',
+          reasoning: 'unsupported',
+        },
+        contextLimit: 64000,
+        outputLimit: 8192,
+        pricing: null,
+        source: 'manual',
+        fetchedAt: new Date(0).toISOString(),
+        metadataSource: null,
+        metadataFetchedAt: null,
+      },
+    }),
+    availableModelIds: () => ['m-test'],
+    store: convStore,
+    hooks: hooksPort,
+    addParentUsage: () => {},
+    redact: t => t,
+    async *runChildTurn(ctx, childSignal) {
+      childCalls.push({contextNotes: ctx.contextNotes});
+      const childConv = new Conversation(
+        ctx.selection,
+        fakeModel,
+        convStore,
+        {id: ctx.agentId, messages: []},
+        undefined,
+        undefined,
+        undefined,
+        {hooks: hooksPort, subagent: {agentId: ctx.agentId, agentType: ctx.profile.id}},
+      );
+      yield* childConv.send(ctx.prompt, childSignal);
+    },
+  });
+
+  const deniedSub = await mgr.run('sub-1', {agent_type: 'explore', description: 'scan', prompt: 'scan files'});
+  expect(deniedSub.status).toBe('denied');
+  expect(deniedSub.code).toBe('HOOK_BLOCKED');
+  expect(childCalls).toHaveLength(0);
+
+  blockSubagentStart = false;
+  const okSub = await mgr.run('sub-2', {agent_type: 'explore', description: 'scan', prompt: 'scan files'});
+  expect(okSub.status).toBe('ok');
+  expect(childCalls).toHaveLength(1);
+  expect(childCalls[0]!.contextNotes.some(n => n.includes('subagent-hook-note'))).toBe(true);
+  expect(recorded.some(i => i.event === 'SubagentStop' && i.agentType === 'explore')).toBe(true);
 });

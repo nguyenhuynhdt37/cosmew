@@ -169,6 +169,7 @@ export interface ConversationStore {
     state: 'pending' | 'committed',
     receipt?: import('./telemetry').TurnReceipt,
   ): number;
+  appendContext?(id: string, message: Message, source?: import('./recovery').InheritedContinuation): number;
   /** Commit the pending user message, any tool rounds of this turn (`intermediate`) and the final answer atomically. */
   complete(
     id: string,

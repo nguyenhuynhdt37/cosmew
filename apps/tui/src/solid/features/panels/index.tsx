@@ -190,7 +190,15 @@ export function HooksDialog(props: DialogProps) {
         >
           <For each={visible()}>
             {(hook, index) => {
-              const label = `[${hook.scope}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s`;
+              const scopeLabel =
+                hook.scope === 'plugin' && hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : hook.scope;
+              const tags = [
+                hook.handlerType === 'mcp_tool' ? 'mcp' : '',
+                hook.async ? 'async' : '',
+                hook.onFailure === 'block' ? 'fail-closed' : '',
+              ].filter(Boolean);
+              const suffix = tags.length ? ` · ${tags.join(' · ')}` : '';
+              const label = `[${scopeLabel}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
               return (
                 <Box flexDirection="column" onMouseOver={() => setCursor(first() + index())}>
                   <OptionList
@@ -198,7 +206,9 @@ export function HooksDialog(props: DialogProps) {
                     cursor={cursor() === first() + index() ? 0 : -1}
                     items={[{id: String(first() + index()), label: safeText(label), numbered: false}]}
                   />
-                  <TextLine color={muted()}>{`  ${safeText(hook.command)}`}</TextLine>
+                  <TextLine color={muted()}>
+                    {`  ${safeText(hook.command)}${hook.statusMessage ? ` (${safeText(hook.statusMessage)})` : ''}`}
+                  </TextLine>
                 </Box>
               );
             }}

@@ -110,6 +110,7 @@ export type HeadlessEvent = {
     | '1.100'
     | '1.101'
     | '1.102'
+    | '1.104'
     | typeof import('./models').CONTRACT_VERSION;
   seq: number;
 } & (

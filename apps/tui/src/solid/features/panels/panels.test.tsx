@@ -110,16 +110,41 @@ test('/hooks displays configured hooks, plan-mode pause state, and untrusted rep
       enabled: false,
       disabledReason: 'Hooks are disabled in plan mode (read-only).',
       untrustedPendingCount: 2,
-      hooks: [{scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000}],
+      hooks: [
+        {scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000},
+        {
+          scope: 'plugin',
+          pluginId: 'qa-pack',
+          event: 'PostToolUse',
+          matcher: 'Edit',
+          handlerType: 'mcp_tool',
+          command: 'mcp__qa__lint',
+          async: false,
+          onFailure: 'block',
+          statusMessage: 'Checking lint',
+          timeoutMs: 5000,
+        },
+        {
+          scope: 'project',
+          event: 'PostModelRequest',
+          handlerType: 'command',
+          command: 'echo telemetry',
+          async: true,
+          timeoutMs: 10000,
+        },
+      ],
     }),
   });
   const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
   try {
-    expect(view.frame()).toContain('1 active hook · paused');
+    expect(view.frame()).toContain('3 active hooks · paused');
     expect(view.frame()).toContain('Hooks are disabled in plan mode');
     expect(view.frame()).toContain('2 repository hooks ignored until trusted');
     expect(view.frame()).toContain('[user] PreToolUse (Bash)');
     expect(view.frame()).toContain('echo check');
+    expect(view.frame()).toContain('[plugin:qa-pack] PostToolUse (Edit) · 5s · mcp · fail-closed');
+    expect(view.frame()).toContain('mcp__qa__lint (Checking lint)');
+    expect(view.frame()).toContain('[project] PostModelRequest · 10s · async');
   } finally {
     await view.unmount();
   }

@@ -1702,6 +1702,7 @@ export class FutrynClient {
         ...hook,
         command: this.ports.sanitizeText(hook.command),
         ...(hook.matcher ? {matcher: this.ports.sanitizeText(hook.matcher)} : {}),
+        ...(hook.statusMessage ? {statusMessage: this.ports.sanitizeText(hook.statusMessage)} : {}),
       })),
     };
   }

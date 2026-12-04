@@ -4,11 +4,15 @@ import {isAbsolute, posix, resolve} from 'node:path';
 import {
   DOMAIN_PATTERN,
   HOOK_EVENTS,
+  HOOK_EVENTS_WITH_MATCHERS,
+  describeHookFlags,
+  hookDefinitionToConfigured,
+  parseHookHandlerDefinition,
   permissionModeSchema,
   permissionRuleSchema,
   type ConfiguredHook,
-  type HookCommandDefinition,
   type HookEventName,
+  type HookHandlerDefinition,
   type HookMatcherEntry,
   type HooksConfig,
   type PermissionMode,
@@ -174,35 +178,26 @@ export function parseSettings(text: string): {
             diagnostics.push(`hooks.${event}: entry hooks must be an array`);
             continue;
           }
-          const parsedHooks: HookCommandDefinition[] = [];
+          const parsedHooks: HookHandlerDefinition[] = [];
           for (const hookValue of entryValue.hooks) {
             if (totalHooks >= MAX_HOOKS_PER_FILE) {
               diagnostics.push(`hooks: ignored entries beyond limit of ${MAX_HOOKS_PER_FILE}`);
               break;
             }
-            if (!isRecord(hookValue) || hookValue.type !== 'command' || typeof hookValue.command !== 'string') {
-              diagnostics.push(`hooks.${event}: ignored hook (only {type: "command", command} is supported)`);
-              continue;
-            }
-            const command = hookValue.command.trim();
-            if (!command || command.length > 2000 || command.includes('\u0000')) {
-              diagnostics.push(`hooks.${event}: ignored hook with empty or invalid command`);
-              continue;
-            }
-            let timeout: number | undefined;
-            if (hookValue.timeout !== undefined) {
-              if (
-                typeof hookValue.timeout !== 'number' ||
-                !Number.isFinite(hookValue.timeout) ||
-                hookValue.timeout < 1 ||
-                hookValue.timeout > 60
-              ) {
-                diagnostics.push(`hooks.${event}: ignored hook with invalid timeout (must be 1..60 seconds)`);
-                continue;
-              }
-              timeout = hookValue.timeout;
-            }
-            parsedHooks.push({type: 'command', command, ...(timeout !== undefined ? {timeout} : {})});
+            const parsed = parseHookHandlerDefinition(
+              hookValue,
+              {
+                event,
+                scope: 'user',
+                matcher,
+                maxCommandChars: 2000,
+                timeoutMode: 'reject',
+                labelPrefix: `hooks.${event}`,
+              },
+              diagnostics,
+            );
+            if (!parsed) continue;
+            parsedHooks.push(parsed.definition);
             totalHooks++;
           }
           if (parsedHooks.length) {
@@ -241,8 +236,11 @@ export function describeLoosening(file: SettingsFile): string[] {
     for (const entry of file.hooks[event] ?? []) {
       for (const hook of entry.hooks) {
         const target = entry.matcher ? `, matcher: ${entry.matcher}` : '';
-        const preview = hook.command.length > 120 ? hook.command.slice(0, 117) + '...' : hook.command;
-        lines.push(`hook (${event}${target}): ${preview}`);
+        const flags = describeHookFlags(hook);
+        const flagSuffix = flags.length ? `, ${flags.join(', ')}` : '';
+        const rawLabel = hook.type === 'mcp_tool' ? `${hook.server}/${hook.tool}` : hook.command;
+        const preview = rawLabel.length > 120 ? rawLabel.slice(0, 117) + '...' : rawLabel;
+        lines.push(`hook (${event}${target}${flagSuffix}): ${preview}`);
       }
     }
   }
@@ -352,13 +350,7 @@ export function mergeSettings(layers: readonly SettingsLayer[], home: string): E
       .flatMap(layer =>
         HOOK_EVENTS.flatMap(event =>
           (layer.file.hooks[event] ?? []).flatMap(entry =>
-            entry.hooks.map(hook => ({
-              scope: layer.scope,
-              event,
-              ...(entry.matcher ? {matcher: entry.matcher} : {}),
-              command: hook.command,
-              timeoutMs: Math.round((hook.timeout ?? 10) * 1000),
-            })),
+            entry.hooks.map(hook => hookDefinitionToConfigured(layer.scope, event, entry.matcher, hook)),
           ),
         ),
       ),
@@ -456,6 +448,32 @@ export function matchesHookMatcher(matcher: string | undefined, toolName: string
     for (const candidate of candidates) {
       if (branch.includes('*') ? matchWildcard(branch, candidate) : branch === candidate) return true;
     }
+  }
+  return false;
+}
+
+const HOOK_MATCHER_EVENT_SET = new Set<string>(HOOK_EVENTS_WITH_MATCHERS);
+
+/**
+ * Matches a hook `matcher` against the event-specific target (tool aliases for tool hooks,
+ * exact/wildcard `|` branches for session/compaction/subagent hooks, or wildcard for unmatched events).
+ */
+export function matchesHookEventMatcher(
+  event: HookEventName,
+  matcher: string | undefined,
+  target: string | undefined,
+): boolean {
+  if (event === 'PreToolUse' || event === 'PostToolUse') {
+    return matchesHookMatcher(matcher, target);
+  }
+  if (!HOOK_MATCHER_EVENT_SET.has(event)) return true;
+  if (!matcher || matcher === '*') return true;
+  if (!target) return false;
+  for (const rawBranch of matcher.split('|')) {
+    const branch = rawBranch.trim();
+    if (!branch) continue;
+    if (branch === '*') return true;
+    if (branch.includes('*') ? matchWildcard(branch, target) : branch === target) return true;
   }
   return false;
 }

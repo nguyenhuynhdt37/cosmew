@@ -416,11 +416,32 @@ export class TurnRun {
     } catch (error) {
       const event = this.endInterruptedVerification(this.signal.aborted ? 'cancelled' : 'interrupted');
       const failure = this.failure(error);
+      if (failure instanceof FutrynError && failure.code === 'CANCELLED' && this.host.options.hooks) {
+        try {
+          const outcome = await this.host.options.hooks.run({...this.hookBaseInput(), event: 'Interrupt'});
+          for (const hookEvent of outcome.events) yield hookEvent;
+        } catch {
+          /* interrupt hooks must never mask cancellation */
+        }
+      }
       if (event) yield event;
       throw failure;
     } finally {
       this.cleanup();
     }
+  }
+
+  private hookBaseInput() {
+    const {host} = this;
+    return {
+      sessionId: host.id,
+      turnId: this.turn.id,
+      cwd: host.options.workspaceRoot,
+      model: host.selection.modelId,
+      ...(host.options.subagent
+        ? {agentId: host.options.subagent.agentId, agentType: host.options.subagent.agentType}
+        : {}),
+    };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -609,11 +630,13 @@ export class TurnRun {
       const next = this.nextStep(sample);
       if (next.kind === 'follow-up') continue;
       if (this.host.options.hooks && !this.stop && this.stopHookContinuations < 2) {
+        const stopEvent = this.host.options.subagent ? 'SubagentStop' : 'Stop';
         const stopOutcome = await this.host.options.hooks.run(
           {
-            event: 'Stop',
-            sessionId: this.host.id,
+            ...this.hookBaseInput(),
+            event: stopEvent,
             stopHookActive: this.stopHookContinuations > 0,
+            lastAssistantMessage: sample.text,
           },
           this.signal,
         );
@@ -627,7 +650,7 @@ export class TurnRun {
             ...(sample.reasoningText ? {reasoning: sample.reasoningText} : {}),
           });
           this.pushRuntimeNotice(
-            'Stop hook requested continuation: ' +
+            `${stopEvent} hook requested continuation: ` +
               (stopOutcome.reason || 'Complete the remaining verification requested by the hook.'),
           );
           continue;
@@ -872,11 +895,17 @@ export class TurnRun {
     }
 
     if (host.options.hooks) {
-      if (host.claimSessionStartHooks?.()) {
-        const startOutcome = await host.options.hooks.run({event: 'SessionStart', sessionId: host.id}, this.signal);
+      const startSource = host.claimSessionStartHooks?.();
+      if (startSource) {
+        const startOutcome = await host.options.hooks.run(
+          {...this.hookBaseInput(), event: 'SessionStart', source: startSource},
+          this.signal,
+        );
         this.signal.throwIfAborted();
         for (const ev of startOutcome.events) this.notices.push(ev);
-        if (startOutcome.additionalContext) {
+        if (startOutcome.action === 'block') {
+          this.promptHookBlocked = startOutcome.reason || 'Session start was blocked by a SessionStart hook.';
+        } else if (startOutcome.additionalContext) {
           contextMessages.push(
             messageSchema.parse({
               role: 'user',
@@ -887,9 +916,9 @@ export class TurnRun {
           );
         }
       }
-      if (!userIsSynthetic) {
+      if (!userIsSynthetic && this.promptHookBlocked === undefined) {
         const promptOutcome = await host.options.hooks.run(
-          {event: 'UserPromptSubmit', sessionId: host.id, prompt: this.user.content},
+          {...this.hookBaseInput(), event: 'UserPromptSubmit', prompt: this.user.content},
           this.signal,
         );
         this.signal.throwIfAborted();
@@ -1174,8 +1203,18 @@ export class TurnRun {
       const tokensBefore = measure();
       let failed = false;
       let strategy: 'model' | 'excerpt' | undefined;
+      let preCompactBlocked = false;
+      if (host.options.hooks) {
+        const preCompact = await host.options.hooks.run(
+          {...this.hookBaseInput(), event: 'PreCompact', trigger: 'auto'},
+          this.signal,
+        );
+        this.signal.throwIfAborted();
+        for (const ev of preCompact.events) this.notices.push(ev);
+        if (preCompact.action === 'block') preCompactBlocked = true;
+      }
       const preserveEvidence = source.some(message => this.retrievalProjectedOutputs.has(message));
-      if (!this.modelCompactionOff && this.host.options.modelCompaction !== false) {
+      if (!preCompactBlocked && !this.modelCompactionOff && this.host.options.modelCompaction !== false) {
         try {
           const folded = await this.compactWithModel(
             normalized,
@@ -1198,7 +1237,13 @@ export class TurnRun {
         }
       }
       // The excerpt checkpoint covers earlier turns only; it is also the fallback when the model fails.
-      if (!strategy && !this.base && !preserveEvidence && normalized.filter(m => m.role === 'user').length >= 3) {
+      if (
+        !preCompactBlocked &&
+        !strategy &&
+        !this.base &&
+        !preserveEvidence &&
+        normalized.filter(m => m.role === 'user').length >= 3
+      ) {
         const allowance =
           this.window -
           requestContextTokens(
@@ -1225,6 +1270,20 @@ export class TurnRun {
         host.cacheTracker.markCompacted();
         this.inheritedHistory = undefined;
         exactPrefixLength = 0;
+        if (host.options.hooks) {
+          const postCompact = await host.options.hooks.run(
+            {...this.hookBaseInput(), event: 'PostCompact', trigger: 'auto'},
+            this.signal,
+          );
+          this.signal.throwIfAborted();
+          for (const ev of postCompact.events) this.notices.push(ev);
+          if (postCompact.additionalContext) {
+            this.pushRuntimeNotice(
+              'PostCompact hook context (user/project hook output; lower priority than host and security rules):\n' +
+                postCompact.additionalContext,
+            );
+          }
+        }
         source = compose();
         history = this.modelVisibleHistory(source, 0, safeArchiveId, canReadSource);
         messageTokens = this.estimate(projectedReads(history)?.messages ?? history);
@@ -1601,28 +1660,82 @@ export class TurnRun {
         ? [...visible, ...current]
         : visible;
     const input = preserveEvidence ? compactModelVisibleHistory(source) : this.modelVisibleHistory(source);
-    const summary = await summarizeWithModel({
-      model: host.model,
-      selection: host.selection,
-      visible: input,
-      additionalInstructions: host.options.additionalInstructions,
-      cachePrefix,
-      onCachePrefix: cachePrefix?.cacheKey
-        ? () => host.cacheTracker.noteAttempt(host.selection, cachePrefix.cacheKey!, Date.now())
-        : undefined,
-      replay: this.replayProfile,
-      preserveEvidence,
-      window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
-      outputLimit: host.options.outputLimit?.() ?? undefined,
-      maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
-      signal: this.signal,
-      onUsage: usage => {
-        // Billing survives invalid summaries, stream failures and cancellation.
-        this.modelUsage = combineUsage(this.modelUsage, attributeUsage(usage, {sessionId: host.id}));
-        this.receipt.usage = this.childUsage ? combineUsage(this.modelUsage, this.childUsage) : this.modelUsage;
-        store.observeTurn?.(host.id, this.revision!, this.receipt);
-      },
-    });
+    let lastUsage: Usage | undefined;
+    let modelDispatched = false;
+    let summary: Awaited<ReturnType<typeof summarizeWithModel>>;
+    if (host.options.hooks) {
+      const preModel = await host.options.hooks.run(
+        {...this.hookBaseInput(), event: 'PreModelRequest', samplingKind: 'compaction'},
+        this.signal,
+      );
+      this.signal.throwIfAborted();
+      for (const ev of preModel.events) this.notices.push(ev);
+      if (preModel.action === 'block') return undefined;
+    }
+    try {
+      modelDispatched = true;
+      summary = await summarizeWithModel({
+        model: host.model,
+        selection: host.selection,
+        visible: input,
+        additionalInstructions: host.options.additionalInstructions,
+        cachePrefix,
+        onCachePrefix: cachePrefix?.cacheKey
+          ? () => host.cacheTracker.noteAttempt(host.selection, cachePrefix.cacheKey!, Date.now())
+          : undefined,
+        replay: this.replayProfile,
+        preserveEvidence,
+        window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
+        outputLimit: host.options.outputLimit?.() ?? undefined,
+        maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
+        signal: this.signal,
+        onUsage: usage => {
+          lastUsage = usage;
+          // Billing survives invalid summaries, stream failures and cancellation.
+          this.modelUsage = combineUsage(this.modelUsage, attributeUsage(usage, {sessionId: host.id}));
+          this.receipt.usage = this.childUsage ? combineUsage(this.modelUsage, this.childUsage) : this.modelUsage;
+          store.observeTurn?.(host.id, this.revision!, this.receipt);
+        },
+      });
+      if (host.options.hooks) {
+        const postModel = await host.options.hooks
+          .run(
+            {
+              ...this.hookBaseInput(),
+              event: 'PostModelRequest',
+              samplingKind: 'compaction',
+              modelRequestStatus: 'completed',
+              ...(lastUsage && (lastUsage.inputTokens !== null || lastUsage.outputTokens !== null)
+                ? {
+                    tokenUsage: {
+                      inputTokens: lastUsage.inputTokens ?? 0,
+                      outputTokens: lastUsage.outputTokens ?? 0,
+                      totalTokens: (lastUsage.inputTokens ?? 0) + (lastUsage.outputTokens ?? 0),
+                    },
+                  }
+                : {}),
+            },
+            this.signal,
+          )
+          .catch(() => undefined);
+        if (postModel) for (const ev of postModel.events) this.notices.push(ev);
+      }
+    } catch (error) {
+      if (modelDispatched && host.options.hooks) {
+        const cancelled = this.signal.aborted || (error instanceof FutrynError && error.code === 'CANCELLED');
+        const postModel = await host.options.hooks
+          .run({
+            ...this.hookBaseInput(),
+            event: 'PostModelRequest',
+            samplingKind: 'compaction',
+            modelRequestStatus: cancelled ? 'cancelled' : 'failed',
+            errorCode: cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'ERROR',
+          })
+          .catch(() => undefined);
+        if (postModel) for (const ev of postModel.events) this.notices.push(ev);
+      }
+      throw error;
+    }
     const handoff = assembleHandoff(summary.text, input, store.loadPlan?.(host.id));
     const before = this.estimate(input);
 
@@ -1774,10 +1887,24 @@ export class TurnRun {
     // Aborting the request closes only the model stream; dispatched tools keep the turn signal.
     const requestAbort = new AbortController();
     let requested = false;
+    let modelDispatched = false;
 
     try {
       try {
         this.signal.throwIfAborted();
+        if (host.options.hooks) {
+          const preModel = await host.options.hooks.run(
+            {...this.hookBaseInput(), event: 'PreModelRequest', samplingKind: 'sampling'},
+            this.signal,
+          );
+          this.signal.throwIfAborted();
+          for (const ev of preModel.events) yield ev;
+          if (preModel.action === 'block') {
+            const err = new FutrynError('POLICY');
+            err.message = preModel.reason || 'Model request was blocked by a PreModelRequest hook.';
+            throw err;
+          }
+        }
         this.record({
           type: 'model.requested',
           stepId,
@@ -1841,6 +1968,7 @@ export class TurnRun {
         );
         result.requestedAt = Date.now();
         result.previousSampleAt = host.cacheTracker.noteAttempt(host.selection, cacheKey, result.requestedAt);
+        modelDispatched = true;
         const iterator = host.model
           .stream(
             request,
@@ -1955,6 +2083,34 @@ export class TurnRun {
           inputTokens: result.usage?.inputTokens ?? null,
           outputTokens: result.usage?.outputTokens ?? null,
         });
+        if (modelDispatched && host.options.hooks) {
+          const modelRequestStatus = errorCode === 'CANCELLED' ? 'cancelled' : errorCode ? 'failed' : 'completed';
+          const postSignal = modelRequestStatus === 'cancelled' ? undefined : this.signal;
+          const postOutcome = await host.options.hooks
+            .run(
+              {
+                ...this.hookBaseInput(),
+                event: 'PostModelRequest',
+                samplingKind: 'sampling',
+                modelRequestStatus,
+                ...(errorCode ? {errorCode} : {}),
+                ...(result.usage && (result.usage.inputTokens !== null || result.usage.outputTokens !== null)
+                  ? {
+                      tokenUsage: {
+                        inputTokens: result.usage.inputTokens ?? 0,
+                        outputTokens: result.usage.outputTokens ?? 0,
+                        totalTokens: (result.usage.inputTokens ?? 0) + (result.usage.outputTokens ?? 0),
+                      },
+                    }
+                  : {}),
+              },
+              postSignal,
+            )
+            .catch(() => undefined);
+          if (postOutcome && !this.signal.aborted && !result.closedByConsumer) {
+            for (const ev of postOutcome.events) yield ev;
+          }
+        }
       }
     }
     return result;

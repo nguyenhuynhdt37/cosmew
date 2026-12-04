@@ -297,6 +297,7 @@ export class ToolOrchestrator {
         content: `${detail ? detail + ' ' : ''}This check was declined (${probe.authorizationDenied}). Do not retry or work around it. Report it as not verified.`,
       });
     };
+    let effectiveInput: unknown = call.input;
     const probeKey = (prepared: PreparedTool | ToolOutput) => {
       if (!verification) return;
       if (!('kind' in prepared)) {
@@ -321,7 +322,7 @@ export class ToolOrchestrator {
           );
           return JSON.stringify([call.name, prepared.identity, session, context?.target]);
         }
-        return this.browser.targetKey(call.name, call.input, prepared.identity, session);
+        return this.browser.targetKey(call.name, effectiveInput, prepared.identity, session);
       }
     };
     let uiDenialReceipt: ReturnType<UiObservations['denialReceipt']>;
@@ -370,7 +371,7 @@ export class ToolOrchestrator {
       } else if (kind === 'mcp') {
         const session = this.options.sessionId?.();
         probe =
-          this.browser.denied(call.name, call.input, prepared.identity, session, this.options.redact, denial) ??
+          this.browser.denied(call.name, effectiveInput, prepared.identity, session, this.options.redact, denial) ??
           uiDenialReceipt?.(denial);
       }
       if (!probe) return;
@@ -516,14 +517,14 @@ export class ToolOrchestrator {
         }
         return {prepared: nextPrepared, lspRule: nextLspRule};
       };
-      const initialPrepare = await prepareEffective(call.input);
+      const initialPrepare = await prepareEffective(effectiveInput);
       if ('early' in initialPrepare) return initialPrepare.early;
-      const {prepared, lspRule} = initialPrepare;
+      let {prepared, lspRule} = initialPrepare;
       // Test auth values are scoped to the attested socket and must never reach hooks.
-      const hookInput =
-        prepared.kind === 'verification-http' && call.input && typeof call.input === 'object'
-          ? Object.fromEntries(Object.entries(call.input).filter(([key]) => key !== 'test_auth'))
-          : call.input;
+      let hookInput =
+        prepared.kind === 'verification-http' && effectiveInput && typeof effectiveInput === 'object'
+          ? Object.fromEntries(Object.entries(effectiveInput).filter(([key]) => key !== 'test_auth'))
+          : effectiveInput;
       let preHookContext: string | undefined;
       if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
@@ -531,8 +532,11 @@ export class ToolOrchestrator {
           {
             event: 'PreToolUse',
             sessionId: this.options.sessionId?.(),
+            turnId: this.options.turnId?.(),
             cwd: this.options.workspace.root,
+            permissionMode: sandboxConfig(this.options).permissionMode,
             toolName: call.name,
+            toolUseId: call.id,
             toolInput: hookInput,
           },
           signal,
@@ -551,6 +555,19 @@ export class ToolOrchestrator {
           );
         }
         preHookContext = preOutcome.additionalContext;
+        if (preOutcome.updatedInput) {
+          // Hooks must never inject test_auth or bypass handler validation/policy/approval.
+          const sanitizedUpdated = Object.fromEntries(
+            Object.entries(preOutcome.updatedInput).filter(([k]) => k !== 'test_auth'),
+          );
+          effectiveInput = sanitizedUpdated;
+          hookInput = sanitizedUpdated;
+          const updatedPrepare = await prepareEffective(effectiveInput);
+          if ('early' in updatedPrepare) return updatedPrepare.early;
+          prepared = updatedPrepare.prepared;
+          lspRule = updatedPrepare.lspRule;
+          if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
+        }
       }
       if (prepared.kind === 'web-fetch') {
         prepared.authorize = async (url, fetchSignal) => {
@@ -741,7 +758,7 @@ export class ToolOrchestrator {
       }
       if (observation && prepared.kind === 'command') {
         if (call.name === 'exec_command') {
-          const input = call.input as {
+          const input = effectiveInput as {
             shell?: unknown;
             login?: boolean;
             tty?: boolean;
@@ -894,7 +911,7 @@ export class ToolOrchestrator {
           ? this.browser.begin(
               call.name,
               call.id,
-              call.input,
+              effectiveInput,
               prepared.identity,
               this.options.sessionId?.(),
               this.options.redact,
@@ -1049,13 +1066,17 @@ export class ToolOrchestrator {
       const lspDeniedAfterExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
       if (lspDeniedAfterExecution) return finish(lspDeniedAfterExecution);
       let postHookContext: string | undefined;
+      let postBlockFeedback: string | undefined;
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const postOutcome = await this.options.hooks.run(
           {
             event: 'PostToolUse',
             sessionId: this.options.sessionId?.(),
+            turnId: this.options.turnId?.(),
             cwd: this.options.workspace.root,
+            permissionMode: sandboxConfig(this.options).permissionMode,
             toolName: call.name,
+            toolUseId: call.id,
             toolInput: hookInput,
             toolResult: {
               status: executedOutput.status,
@@ -1067,10 +1088,16 @@ export class ToolOrchestrator {
         );
         for (const ev of postOutcome.events) onEvent?.(ev);
         postHookContext = postOutcome.additionalContext;
+        if (postOutcome.action === 'block') {
+          postBlockFeedback = postOutcome.reason || `Tool ${call.name} flagged by a PostToolUse hook.`;
+        }
       }
       const lspDeniedBeforeResult = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
       if (lspDeniedBeforeResult) return finish(lspDeniedBeforeResult);
-      const extraHookContext = [preHookContext, postHookContext].filter(Boolean).join('\n\n');
+      const extraHookContext = [
+        ...(postBlockFeedback ? [`[PostToolUse hook feedback]\n${postBlockFeedback}`] : []),
+        ...[preHookContext, postHookContext].filter(Boolean),
+      ].join('\n\n');
       if (call.name === 'read' && prepared.kind === 'read' && executedOutput.readCursor) {
         const denied = this.revalidateRead(
           prepared.file,

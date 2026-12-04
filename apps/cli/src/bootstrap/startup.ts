@@ -27,6 +27,7 @@ import {
   type Account,
   type CredentialVault,
   type HookPort,
+  type HookSessionStartSource,
   type GoalView,
   type Message,
   type ModelInfo,
@@ -264,8 +265,10 @@ interface ConversationWiring {
   verification?: () => import('@cosmew/contracts').VerificationSettings | undefined;
   /** Plan/review modes cannot be turned into mutating artifact recovery. */
   analysisOnly?: () => boolean;
-  /** Trusted lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, ADR 0120). */
+  /** Trusted lifecycle hooks (ADR 0120, ADR 0164). */
   hooks?: HookPort;
+  sessionStartSource?: HookSessionStartSource;
+  subagent?: {agentId: string; agentType: string};
   modeInstructions?: () => string | undefined;
   observeModelStream?: () => ((failure: AccountVerificationFailure) => void) | undefined;
 }
@@ -382,6 +385,8 @@ export function startup(
   const sandboxProxies = new Set<SandboxProxy>();
   /** Background subagents are cancelled when the session closes (S5b): one hook per client. */
   const subagentShutdowns = new Set<() => Promise<void>>();
+  /** Lifecycle session-end and async hook teardown callbacks, run before command/MCP runtimes close. */
+  const sessionHookShutdowns = new Set<() => Promise<void>>();
   const conversations = new SqliteConversations(db, value => redactor.text(value));
   const goalStore = new SqliteGoalStore(db);
   const activeGoalRuns = new Map<string, Promise<GoalView>>();
@@ -711,6 +716,8 @@ export function startup(
         parallelSlots: () => hostLoaded.agents.maxThreads + 1,
         analysisOnly: wiring.analysisOnly ?? (() => false),
         hooks: wiring.hooks,
+        ...(wiring.sessionStartSource ? {sessionStartSource: wiring.sessionStartSource} : {}),
+        ...(wiring.subagent ? {subagent: wiring.subagent} : {}),
         autoCompact: () => appearanceStore.readPreferences().autoCompact,
         contextLimit: () => cachedModel(account, selection.modelId)?.contextLimit ?? null,
         outputLimit: () => cachedModel(account, selection.modelId)?.outputLimit ?? null,
@@ -1513,6 +1520,58 @@ export function startup(
       },
     };
 
+    const subagentConversationIds = new Set<string>();
+    const hookExecutor = new HookExecutor({
+      workspace: canonicalWorkspace,
+      stateDirectory: directory,
+      getSettings: () => permissionSettings.snapshot(),
+      getPermissionMode: () =>
+        ['plan', 'review'].includes(client?.mode() ?? 'chat') ? 'plan' : (client?.permissionMode() ?? 'default'),
+      redact: text => terminalText(redactor.text(text)),
+      commands: () => (commandRuntimes.closed ? undefined : commands()),
+      getSandboxConfig: sandboxConfigNow,
+      beforeCommand: untrackedEffect,
+      extraHooks: () => pluginManager.activeHooks(),
+      extraUntrustedHooksCount: () => pluginManager.untrustedHooksCount(),
+      isMcpToolDenied: qualified =>
+        permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: qualified}) === 'deny',
+      mcp: {
+        callTool: async (server, tool, input, signal) => {
+          if (!toolsEnabled()) {
+            const err = new FutrynError('POLICY');
+            err.message = 'Workspace tools are disabled.';
+            throw err;
+          }
+          const qualified = `mcp__${server}__${tool}`;
+          if (permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: qualified}) === 'deny') {
+            const err = new FutrynError('POLICY');
+            err.message = 'MCP hook tool is denied by permission rules.';
+            throw err;
+          }
+          const raw = await userMcp.call(qualified, input, signal);
+          if (typeof raw === 'string') return {text: raw};
+          return {
+            text: raw.report?.text ?? raw.text,
+            ...(raw.report?.structuredContent !== undefined ? {structuredContent: raw.report.structuredContent} : {}),
+            ...(raw.isError ? {isError: true} : {}),
+          };
+        },
+      },
+    });
+    const activeHooks: HookPort = {
+      snapshot: () => hookExecutor.snapshot(),
+      run: (input, signal) =>
+        toolsEnabled() ? hookExecutor.run(input, signal) : Promise.resolve({action: 'continue', events: []}),
+      shutdown: () => hookExecutor.shutdown(),
+    };
+    sessionHookShutdowns.add(async () => {
+      const rootConvs = [...activeConversations.values()].filter(conv => !subagentConversationIds.has(conv.id));
+      if (toolsEnabled() && rootConvs.length > 0) {
+        await Promise.allSettled(rootConvs.map(conv => conv.endSession('exit')));
+      }
+      await hookExecutor.shutdown();
+    });
+
     const createSubagentManager = (options: {
       depth: number;
       getParentConversation: () => Conversation | undefined;
@@ -1520,10 +1579,12 @@ export function startup(
       getParentSelection: () => Selection;
       getParentReasoningEffort: () => string | undefined;
       getParentAnalysisOnly: () => boolean;
+      hooks?: HookPort;
     }): SubagentManager =>
       new SubagentManager({
         depth: options.depth,
         scheduler: subagentScheduler,
+        hooks: options.hooks,
         getConfig: currentAgentsConfig,
         getParentState: () => {
           const conv = options.getParentConversation();
@@ -1604,6 +1665,7 @@ export function startup(
           const childGrants = grants.createChild();
           let childConv: Conversation | undefined;
           const parentIsAnalysisOnly = () => ['plan', 'review'].includes(client?.mode() ?? 'chat');
+          const childHooks: HookPort | undefined = runContext.profile.readOnly ? undefined : activeHooks;
           const nestedSubagents = createSubagentManager({
             depth: runContext.depth,
             getParentConversation: () => childConv,
@@ -1611,6 +1673,7 @@ export function startup(
             getParentSelection: () => runContext.selection,
             getParentReasoningEffort: () => runContext.reasoningEffort,
             getParentAnalysisOnly: () => runContext.profile.readOnly || parentIsAnalysisOnly(),
+            hooks: childHooks,
           });
           // An isolated child sees only its worktree: its own workspace root, command runtime and writable root.
           const worktree = runContext.worktree;
@@ -1692,6 +1755,7 @@ export function startup(
               canAskUser: () => false,
             },
             subagents: nestedSubagents,
+            hooks: childHooks,
             redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
             redactStream: () => redactor.scopedStream(),
             checkpoints: {
@@ -1762,6 +1826,8 @@ export function startup(
               tools: childToolPort,
               skills: childSkillPort,
               memories: undefined,
+              hooks: childHooks,
+              subagent: {agentId: runContext.agentId, agentType: runContext.profile.id},
               contextNotes: () => runContext.contextNotes,
               workspaceRoot: childWorkspace.root,
               projectContext,
@@ -1777,6 +1843,7 @@ export function startup(
             },
           );
           activeConversations.set(childConv.id, childConv);
+          subagentConversationIds.add(childConv.id);
           try {
             yield* childConv.send(
               runContext.prompt,
@@ -1787,6 +1854,7 @@ export function startup(
             );
           } finally {
             activeConversations.delete(childConv.id);
+            subagentConversationIds.delete(childConv.id);
             if (childCodeIntel) {
               languageServerManagers.delete(childCodeIntel);
               await childCodeIntel.shutdown().catch(() => undefined);
@@ -1807,20 +1875,9 @@ export function startup(
         router.resolve(workspaceRoot),
       getParentReasoningEffort: () => client?.status().reasoningEffort ?? undefined,
       getParentAnalysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
+      hooks: activeHooks,
     });
 
-    const hookExecutor = new HookExecutor({
-      workspace: canonicalWorkspace,
-      getSettings: () => permissionSettings.snapshot(),
-      getPermissionMode: () =>
-        ['plan', 'review'].includes(client?.mode() ?? 'chat') ? 'plan' : (client?.permissionMode() ?? 'default'),
-      redact: text => terminalText(redactor.text(text)),
-      commands: () => (commandRuntimes.closed ? undefined : commands()),
-      getSandboxConfig: sandboxConfigNow,
-      beforeCommand: untrackedEffect,
-      extraHooks: () => pluginManager.activeHooks(),
-      extraUntrustedHooksCount: () => pluginManager.untrustedHooksCount(),
-    });
     const batchRunner = new BatchRunner({
       subagents: rootSubagents,
       maxThreads: () => subagentScheduler.maxThreads(),
@@ -1928,11 +1985,6 @@ export function startup(
         [...activeGoalRuns].filter(([id]) => activeGoalRunners.get(id) === goalRunner).map(([, run]) => run),
       );
     });
-    const activeHooks: HookPort = {
-      snapshot: () => hookExecutor.snapshot(),
-      run: (input, signal) =>
-        toolsEnabled() ? hookExecutor.run(input, signal) : Promise.resolve({action: 'continue', events: []}),
-    };
 
     let fingerprint: ReturnType<typeof createWorkspaceFingerprint> | undefined;
     const workspaceFingerprint = () => (fingerprint ??= createWorkspaceFingerprint(workspaceTree().root));
@@ -2483,8 +2535,15 @@ export function startup(
         return [modePrompt, extra].filter(Boolean).join('\n\n');
       },
     };
-    const openConversation = (selection: Selection, existing?: {id: string; messages: Message[]}) => {
-      const conv = createConversationForSelection(selection, existing, wiring);
+    const openConversation = (
+      selection: Selection,
+      existing?: {id: string; messages: Message[]},
+      sessionStartSource?: HookSessionStartSource,
+    ) => {
+      const conv = createConversationForSelection(selection, existing, {
+        ...wiring,
+        ...(sessionStartSource ? {sessionStartSource} : {}),
+      });
       if (!existing) {
         conversations.bindWorkspace(conv.id, canonicalWorkspace);
         if (toolsEnabled())
@@ -3339,6 +3398,10 @@ export function startup(
       },
       deleteSession: id => {
         if (conversations.workspace(id) !== undefined) assertSessionWorkspace(id, canonicalWorkspace);
+        const existingConv = activeConversations.get(id);
+        if (existingConv && toolsEnabled()) {
+          void existingConv.endSession('close').catch(() => undefined);
+        }
         activeConversations.delete(id);
         return conversations.delete(id);
       },
@@ -3349,7 +3412,7 @@ export function startup(
         const record = conversations.fork(id, selection);
         conversations.bindWorkspace(record.id, canonicalWorkspace);
         const messages = committedMessages(record);
-        const conv = openConversation(selection, {id: record.id, messages});
+        const conv = openConversation(selection, {id: record.id, messages}, 'fork');
         return {id: conv.id, selection, messages};
       },
       setSessionSelection: (id, selection) => {
@@ -3636,6 +3699,8 @@ export function startup(
     pluginManager,
     connectMcp: (signal?: AbortSignal) => mcpManager.connect(signal),
     shutdownCommands: async () => {
+      await Promise.allSettled([...sessionHookShutdowns].map(shutdown => shutdown()));
+      sessionHookShutdowns.clear();
       metadataAbort.abort();
       runtimeWarmupAbort.abort();
       await Promise.allSettled(runtimeWarmups);

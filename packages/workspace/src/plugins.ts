@@ -14,6 +14,8 @@ import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
   HOOK_EVENTS,
   PLUGIN_ID_PATTERN,
+  describeHookFlags,
+  parseHookHandlerDefinition,
   type ConfiguredHook,
   type HookEventName,
   type PluginAssetCounts,
@@ -26,10 +28,7 @@ export const MAX_PLUGIN_TOTAL_BYTES = 4 * 1024 * 1024;
 export const MAX_PLUGIN_FILES = 256;
 export const MAX_INSTALLED_PLUGINS = 64;
 
-const MAX_HOOK_COMMAND_CHARS = 1024;
-const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
-const MIN_HOOK_TIMEOUT_MS = 1_000;
-const MAX_HOOK_TIMEOUT_MS = 60_000;
+const MAX_HOOK_COMMAND_CHARS = 2048;
 const MAX_PLUGIN_HOOKS = 64;
 const MAX_PLUGIN_MCP_SERVERS = 32;
 
@@ -70,7 +69,10 @@ function resolveInsidePlugin(pluginRoot: string, rawPath: string): string | unde
 }
 
 function expandPluginRoot(value: string, pluginRoot: string): string {
-  return value.replaceAll('${COSMEW_PLUGIN_ROOT}', pluginRoot).replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot);
+  return value
+    .replaceAll('${COSMEW_PLUGIN_ROOT}', pluginRoot)
+    .replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot)
+    .replaceAll('${PLUGIN_ROOT}', pluginRoot);
 }
 
 function expandPluginRootDeep(value: unknown, pluginRoot: string, depth = 0): unknown {
@@ -210,29 +212,23 @@ function parseHooksObject(raw: unknown, pluginId: string, pluginRoot: string, di
           diagnostics.push(`Plugin hooks truncated at ${MAX_PLUGIN_HOOKS} entries.`);
           return hooks;
         }
-        if (!isPlainObject(hookDef) || hookDef.type !== 'command' || typeof hookDef.command !== 'string') {
-          diagnostics.push(`Invalid hook command definition in "${eventName}" ignored.`);
-          continue;
-        }
-        const command = expandPluginRoot(hookDef.command.trim(), pluginRoot);
-        if (!command || command.length > MAX_HOOK_COMMAND_CHARS || command.includes('\0')) {
-          diagnostics.push(`Invalid or oversized hook command in "${eventName}" ignored.`);
-          continue;
-        }
-        const timeoutSeconds =
-          typeof hookDef.timeout === 'number' && Number.isFinite(hookDef.timeout) ? hookDef.timeout : undefined;
-        const timeoutMs =
-          timeoutSeconds === undefined
-            ? DEFAULT_HOOK_TIMEOUT_MS
-            : Math.min(MAX_HOOK_TIMEOUT_MS, Math.max(MIN_HOOK_TIMEOUT_MS, Math.round(timeoutSeconds * 1000)));
-        hooks.push({
-          scope: 'plugin',
-          pluginId,
-          event: eventName as HookEventName,
-          ...(matcher ? {matcher} : {}),
-          command,
-          timeoutMs,
-        });
+        const parsed = parseHookHandlerDefinition(
+          hookDef,
+          {
+            event: eventName as HookEventName,
+            scope: 'plugin',
+            pluginId,
+            pluginRoot,
+            matcher,
+            maxCommandChars: MAX_HOOK_COMMAND_CHARS,
+            timeoutMode: 'clamp',
+            labelPrefix: `Plugin hook "${eventName}"`,
+            transformString: value => expandPluginRoot(value, pluginRoot),
+          },
+          diagnostics,
+        );
+        if (!parsed) continue;
+        hooks.push(parsed.configured);
       }
     }
   }
@@ -509,10 +505,14 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
   }
 
   const grants: PluginGrantSummary[] = [
-    ...hooks.map(hook => ({
-      kind: 'hook' as const,
-      summary: `${hook.event}${hook.matcher ? `(${hook.matcher})` : ''}: ${hook.command}`,
-    })),
+    ...hooks.map(hook => {
+      const flags = describeHookFlags(hook);
+      const flagSuffix = flags.length ? ` [${flags.join(', ')}]` : '';
+      return {
+        kind: 'hook' as const,
+        summary: `${hook.event}${hook.matcher ? `(${hook.matcher})` : ''}${flagSuffix}: ${hook.command}`,
+      };
+    }),
     ...Object.entries(rawMcpServers).map(([serverName, spec]) => ({
       kind: 'mcp' as const,
       summary: summarizeMcpGrant(serverName, spec),

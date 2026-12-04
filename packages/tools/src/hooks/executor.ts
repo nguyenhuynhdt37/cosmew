@@ -1,8 +1,15 @@
+import {mkdirSync} from 'node:fs';
+import {join} from 'node:path';
 import {
   FutrynError,
+  HOOK_NO_MCP_EVENTS,
+  HOOK_SHORT_TIMEOUT_EVENTS,
+  HOOK_UNBLOCKABLE_EVENTS,
   type CommandRuntime,
   type ConfiguredHook,
+  type HookEventName,
   type HookInput,
+  type HookMcpPort,
   type HookOutcome,
   type HookPort,
   type HookRanEvent,
@@ -10,15 +17,26 @@ import {
   type PermissionMode,
   type PermissionSettingsSnapshot,
 } from '@cosmew/contracts';
-import {matchesHookMatcher} from '@cosmew/security';
+import {matchesHookEventMatcher} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, type SandboxConfig} from '../context';
 import {clipBytes} from '../limits';
 
 const MAX_HOOK_OUTPUT_BYTES = 32 * 1024;
-const MAX_HOOK_CONTEXT_BYTES = 8 * 1024;
+const MAX_HOOK_CONTEXT_BYTES = 16 * 1024;
+const DEFAULT_HOOK_CONTEXT_BYTES = 8 * 1024;
 const MAX_HOOK_REASON_BYTES = 4 * 1024;
 const MAX_HOOK_TOOL_RESULT_BYTES = 16 * 1024;
 const MAX_HOOK_SUMMARY_CHARS = 200;
+const MAX_CONCURRENT_ASYNC_HOOKS = 8;
+const MAX_SHORT_EVENT_TIMEOUT_MS = 5_000;
+const PLAIN_TEXT_CONTEXT_EVENTS = new Set<HookEventName>([
+  'UserPromptSubmit',
+  'SessionStart',
+  'PostToolUse',
+  'PreCompact',
+  'PostCompact',
+  'SubagentStart',
+]);
 
 const SAFE_ENV_EXACT = new Set([
   'PATH',
@@ -54,6 +72,7 @@ const SENSITIVE_ENV_PATTERN =
 
 export interface HookExecutorOptions {
   workspace: string;
+  stateDirectory?: string;
   getSettings(): PermissionSettingsSnapshot;
   getPermissionMode(): PermissionMode;
   redact(text: string): string;
@@ -67,6 +86,10 @@ export interface HookExecutorOptions {
   extraHooks?: () => readonly ConfiguredHook[];
   /** Number of plugin hooks currently ignored because their plugin is untrusted or modified. */
   extraUntrustedHooksCount?: () => number;
+  /** Trusted MCP execution port for `type: "mcp_tool"` hooks (ADR 0164). */
+  mcp?: HookMcpPort;
+  /** Returns true when `mcp__server__tool` is explicitly denied by permission rules. */
+  isMcpToolDenied?: (qualifiedToolName: string) => boolean;
 }
 
 interface RawHookRun {
@@ -81,9 +104,48 @@ function shellSingleQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
+function pluginDataDirectory(stateDirectory: string | undefined, pluginId: string | undefined): string | undefined {
+  if (!stateDirectory || !pluginId) return undefined;
+  return join(stateDirectory, 'plugin-data', pluginId);
+}
+
+function ensurePluginDataDirectory(dir: string | undefined): string | undefined {
+  if (!dir) return undefined;
+  try {
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+  } catch {
+    /* best effort directory creation */
+  }
+  return dir;
+}
+
+function expandPluginDataPlaceholders(text: string, pluginDataDir: string | undefined): string {
+  if (!pluginDataDir) return text;
+  return text
+    .replaceAll('${PLUGIN_DATA}', pluginDataDir)
+    .replaceAll('${CLAUDE_PLUGIN_DATA}', pluginDataDir)
+    .replaceAll('${COSMEW_PLUGIN_DATA}', pluginDataDir);
+}
+
+function expandPluginDataDeep(value: unknown, pluginDataDir: string | undefined, depth = 0): unknown {
+  if (!pluginDataDir || depth > 6) return value;
+  if (typeof value === 'string') return expandPluginDataPlaceholders(value, pluginDataDir);
+  if (Array.isArray(value)) return value.map(item => expandPluginDataDeep(item, pluginDataDir, depth + 1));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = expandPluginDataDeep(v, pluginDataDir, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function sanitizeHookEnv(
   workspace: string,
   input: HookInput,
+  hook: ConfiguredHook,
+  pluginDataDir: string | undefined,
   sourceEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const env: Record<string, string> = {};
@@ -98,6 +160,18 @@ function sanitizeHookEnv(
   env.COSMEW_PROJECT_DIR = workspace;
   env.CLAUDE_PROJECT_DIR = workspace;
   if (input.sessionId) env.COSMEW_SESSION_ID = input.sessionId;
+  if (input.turnId) env.COSMEW_TURN_ID = input.turnId;
+  if (input.agentId) env.COSMEW_AGENT_ID = input.agentId;
+  if (hook.scope === 'plugin' && hook.pluginRoot) {
+    env.PLUGIN_ROOT = hook.pluginRoot;
+    env.CLAUDE_PLUGIN_ROOT = hook.pluginRoot;
+    env.COSMEW_PLUGIN_ROOT = hook.pluginRoot;
+  }
+  if (hook.scope === 'plugin' && pluginDataDir) {
+    env.PLUGIN_DATA = pluginDataDir;
+    env.CLAUDE_PLUGIN_DATA = pluginDataDir;
+    env.COSMEW_PLUGIN_DATA = pluginDataDir;
+  }
   return env;
 }
 
@@ -120,8 +194,12 @@ function buildHookPayloadJson(workspace: string, input: HookInput, redact: (text
     hook_event_name: input.event,
     cwd: redact(input.cwd ?? workspace),
     ...(input.sessionId ? {session_id: input.sessionId} : {}),
+    ...(input.turnId ? {turn_id: input.turnId} : {}),
+    ...(input.model ? {model: redact(input.model)} : {}),
+    ...(input.permissionMode ? {permission_mode: input.permissionMode} : {}),
     ...(input.toolName ? {tool_name: input.toolName} : {}),
-    ...(input.toolInput ? {tool_input: redactPayloadValue(input.toolInput, redact)} : {}),
+    ...(input.toolUseId ? {tool_use_id: input.toolUseId} : {}),
+    ...(input.toolInput !== undefined ? {tool_input: redactPayloadValue(input.toolInput, redact)} : {}),
     ...(input.toolResult
       ? {
           tool_response: {
@@ -133,6 +211,18 @@ function buildHookPayloadJson(workspace: string, input: HookInput, redact: (text
       : {}),
     ...(input.prompt !== undefined ? {prompt: clipBytes(redact(input.prompt), MAX_HOOK_TOOL_RESULT_BYTES).text} : {}),
     ...(input.stopHookActive !== undefined ? {stop_hook_active: input.stopHookActive} : {}),
+    ...(input.agentId ? {agent_id: input.agentId} : {}),
+    ...(input.agentType ? {agent_type: redact(input.agentType)} : {}),
+    ...(input.source ? {source: input.source} : {}),
+    ...(input.reason ? {reason: input.reason} : {}),
+    ...(input.trigger ? {trigger: input.trigger} : {}),
+    ...(input.lastAssistantMessage !== undefined
+      ? {last_assistant_message: clipBytes(redact(input.lastAssistantMessage), MAX_HOOK_TOOL_RESULT_BYTES).text}
+      : {}),
+    ...(input.samplingKind ? {sampling_kind: input.samplingKind} : {}),
+    ...(input.modelRequestStatus ? {status: input.modelRequestStatus} : {}),
+    ...(input.errorCode ? {error_code: input.errorCode} : {}),
+    ...(input.tokenUsage ? {token_usage: input.tokenUsage} : {}),
   };
   return JSON.stringify(payload).replaceAll('\u0000', '');
 }
@@ -175,10 +265,31 @@ function summarize(text: string): string {
   return oneLine.length > MAX_HOOK_SUMMARY_CHARS ? oneLine.slice(0, MAX_HOOK_SUMMARY_CHARS - 3) + '...' : oneLine;
 }
 
+function matcherTargetForInput(input: HookInput): string | undefined {
+  switch (input.event) {
+    case 'PreToolUse':
+    case 'PostToolUse':
+      return input.toolName;
+    case 'SessionStart':
+      return input.source;
+    case 'SessionEnd':
+      return input.reason;
+    case 'PreCompact':
+    case 'PostCompact':
+      return input.trigger;
+    case 'SubagentStart':
+    case 'SubagentStop':
+      return input.agentType;
+    default:
+      return undefined;
+  }
+}
+
 function parseHookJsonOutput(rawStdout: string): {
   blocked: boolean;
   reason?: string;
   additionalContext?: string;
+  updatedInput?: Record<string, unknown>;
 } | null {
   const trimmed = rawStdout.trim();
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
@@ -194,7 +305,8 @@ function parseHookJsonOutput(rawStdout: string): {
     obj.hookSpecificOutput && typeof obj.hookSpecificOutput === 'object' && !Array.isArray(obj.hookSpecificOutput)
       ? (obj.hookSpecificOutput as Record<string, unknown>)
       : undefined;
-  // Security invariant: hooks may only block or add context; "allow" decisions are intentionally ignored.
+  // Security invariant: hooks may only block, add context, or suggest updatedInput (which is always
+  // re-prepared and re-authorized by ToolOrchestrator); "allow" decisions never grant permissions.
   const blocked = obj.decision === 'block' || obj.continue === false || specific?.permissionDecision === 'deny';
   const reason = [specific?.permissionDecisionReason, obj.reason, obj.stopReason].find(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
@@ -202,22 +314,53 @@ function parseHookJsonOutput(rawStdout: string): {
   const contextParts = [specific?.additionalContext, obj.additionalContext, obj.systemMessage].filter(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
   );
+  const updatedInput =
+    !blocked &&
+    specific?.updatedInput &&
+    typeof specific.updatedInput === 'object' &&
+    !Array.isArray(specific.updatedInput)
+      ? (specific.updatedInput as Record<string, unknown>)
+      : undefined;
   return {
     blocked,
     ...(reason ? {reason: reason.trim()} : {}),
     ...(contextParts.length ? {additionalContext: contextParts.join('\n')} : {}),
+    ...(updatedInput ? {updatedInput} : {}),
   };
 }
 
 /**
- * Executes trusted lifecycle command hooks (ADR 0120).
+ * Executes trusted lifecycle command and MCP hooks (ADR 0120, ADR 0164).
  * - Never runs hooks from untrusted repository settings (filtered upstream by `mergeSettings`).
  * - Disabled in `plan` mode (read-only invariant).
  * - Respects `sandbox.enabled` without ever silently falling back outside the sandbox.
  * - Never grants permissions or bypasses dispatcher policy/approval checks.
  */
 export class HookExecutor implements HookPort {
+  private readonly backgroundTasks = new Set<Promise<void>>();
+  private readonly backgroundAborts = new Set<AbortController>();
+  private shuttingDown = false;
+  private mcpCallDepth = 0;
+
   constructor(private readonly options: HookExecutorOptions) {}
+
+  private abortBackground(): void {
+    for (const controller of [...this.backgroundAborts]) {
+      try {
+        controller.abort();
+      } catch {
+        /* ignore abort errors */
+      }
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    this.abortBackground();
+    if (this.backgroundTasks.size > 0) {
+      await Promise.allSettled([...this.backgroundTasks]);
+    }
+  }
 
   snapshot(): HooksSnapshot {
     const settings = this.options.getSettings();
@@ -229,7 +372,11 @@ export class HookExecutor implements HookPort {
       ...(hook.pluginId ? {pluginId: hook.pluginId} : {}),
       event: hook.event,
       ...(hook.matcher ? {matcher: hook.matcher} : {}),
+      ...(hook.handlerType ? {handlerType: hook.handlerType} : {}),
       command: this.options.redact(hook.command),
+      ...(hook.async ? {async: true} : {}),
+      ...(hook.statusMessage ? {statusMessage: this.options.redact(hook.statusMessage)} : {}),
+      ...(hook.onFailure ? {onFailure: hook.onFailure} : {}),
       timeoutMs: hook.timeoutMs,
     }));
     return {
@@ -244,62 +391,236 @@ export class HookExecutor implements HookPort {
   async run(input: HookInput, signal?: AbortSignal): Promise<HookOutcome> {
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     if (this.options.getPermissionMode() === 'plan') {
+      this.abortBackground();
+      return {action: 'continue', events: []};
+    }
+    if (this.shuttingDown && input.event !== 'SessionEnd' && input.event !== 'Interrupt') {
       return {action: 'continue', events: []};
     }
     const settings = this.options.getSettings();
     const combinedHooks = [...(settings.hooks ?? []), ...(this.options.extraHooks?.() ?? [])];
-    const matched = combinedHooks.filter(hook => {
-      if (hook.event !== input.event) return false;
-      if (input.event === 'PreToolUse' || input.event === 'PostToolUse') {
-        return matchesHookMatcher(hook.matcher, input.toolName);
-      }
-      return !hook.matcher || hook.matcher === '*';
-    });
+    const matcherTarget = matcherTargetForInput(input);
+    const matched = combinedHooks.filter(
+      hook => hook.event === input.event && matchesHookEventMatcher(hook.event, hook.matcher, matcherTarget),
+    );
     if (!matched.length) return {action: 'continue', events: []};
 
-    const payloadJson = buildHookPayloadJson(this.options.workspace, input, this.options.redact);
+    let currentInput = input;
+    let payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
     const events: HookRanEvent[] = [];
     const contexts: string[] = [];
+    let latestUpdatedInput: Record<string, unknown> | undefined;
+    const canBlock = !HOOK_UNBLOCKABLE_EVENTS.has(input.event);
+    const combinedContext = () =>
+      contexts.length ? clipBytes(contexts.join('\n\n'), MAX_HOOK_CONTEXT_BYTES).text : undefined;
+
+    const handleFailure = (hook: ConfiguredHook, name: string, reasonText: string): HookOutcome | undefined => {
+      const clipped = clipBytes(this.options.redact(reasonText), MAX_HOOK_REASON_BYTES).text;
+      const shouldBlock = canBlock && hook.onFailure === 'block';
+      events.push({
+        type: 'hook.ran',
+        event: input.event,
+        name,
+        summary: summarize(shouldBlock ? `Blocked: ${clipped}` : clipped),
+        ...(shouldBlock ? {blocked: true} : {}),
+      });
+      if (!shouldBlock) return undefined;
+      const additionalContext = combinedContext();
+      return {
+        action: 'block',
+        reason: clipped,
+        ...(additionalContext ? {additionalContext} : {}),
+        events,
+      };
+    };
 
     for (const hook of matched) {
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       const name = this.options.redact(hookDisplayName(hook));
+      const effectiveTimeoutMs = HOOK_SHORT_TIMEOUT_EVENTS.has(input.event)
+        ? Math.min(hook.timeoutMs, MAX_SHORT_EVENT_TIMEOUT_MS)
+        : hook.timeoutMs;
+      const pluginDataDir =
+        hook.scope === 'plugin' ? pluginDataDirectory(this.options.stateDirectory, hook.pluginId) : undefined;
+      const handlerType = hook.handlerType ?? 'command';
+
+      if (handlerType === 'mcp_tool') {
+        if (HOOK_NO_MCP_EVENTS.has(input.event)) {
+          events.push({
+            type: 'hook.ran',
+            event: input.event,
+            name,
+            summary: `Skipped mcp_tool hook on ${input.event}.`,
+          });
+          continue;
+        }
+        const raw = await this.runMcpHook(hook, payloadJson, effectiveTimeoutMs, pluginDataDir, signal);
+        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        const outcome = this.processHookResult(
+          hook,
+          input,
+          name,
+          raw,
+          canBlock,
+          events,
+          contexts,
+          handleFailure,
+          combinedContext,
+        );
+        if (outcome.blockedOutcome) return outcome.blockedOutcome;
+        if (outcome.updatedInput && input.event === 'PreToolUse') {
+          latestUpdatedInput = outcome.updatedInput;
+          currentInput = {...currentInput, toolInput: latestUpdatedInput};
+          payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+        }
+        continue;
+      }
+
+      const rawCommand = process.platform === 'win32' && hook.commandWindows ? hook.commandWindows : hook.command;
+      const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
+      const effectiveCommand = expandPluginDataPlaceholders(rawCommand, preparedDataDir);
+      const effectiveHook =
+        effectiveCommand === hook.command && effectiveTimeoutMs === hook.timeoutMs
+          ? hook
+          : {...hook, command: effectiveCommand, timeoutMs: effectiveTimeoutMs};
+
+      if (effectiveHook.async) {
+        if (this.shuttingDown) continue;
+        if (this.backgroundTasks.size >= MAX_CONCURRENT_ASYNC_HOOKS) {
+          events.push({
+            type: 'hook.ran',
+            event: input.event,
+            name,
+            summary: 'Skipped async hook: concurrent background limit reached.',
+          });
+          continue;
+        }
+        this.options.beforeCommand?.();
+        const bgController = new AbortController();
+        this.backgroundAborts.add(bgController);
+        const taskPayload = payloadJson;
+        const taskInput = currentInput;
+        let bgTask!: Promise<void>;
+        bgTask = (async () => {
+          try {
+            if (settings.sandbox.enabled) {
+              await this.runSandboxed(effectiveHook, taskPayload, bgController.signal);
+            } else {
+              await this.runDirect(effectiveHook, taskInput, taskPayload, preparedDataDir, bgController.signal);
+            }
+          } catch {
+            /* background hook errors must not crash the host */
+          } finally {
+            this.backgroundAborts.delete(bgController);
+            this.backgroundTasks.delete(bgTask);
+          }
+        })();
+        this.backgroundTasks.add(bgTask);
+        events.push({
+          type: 'hook.ran',
+          event: input.event,
+          name,
+          summary: summarize(
+            effectiveHook.statusMessage ? this.options.redact(effectiveHook.statusMessage) : 'Running in background',
+          ),
+        });
+        continue;
+      }
+
       this.options.beforeCommand?.();
       const raw = settings.sandbox.enabled
-        ? await this.runSandboxed(hook, payloadJson, signal)
-        : await this.runDirect(hook, input, payloadJson, signal);
+        ? await this.runSandboxed(effectiveHook, payloadJson, signal)
+        : await this.runDirect(effectiveHook, currentInput, payloadJson, preparedDataDir, signal);
       if (signal?.aborted) throw new FutrynError('CANCELLED');
 
-      if (raw.errorSummary) {
+      const outcome = this.processHookResult(
+        effectiveHook,
+        input,
+        name,
+        raw,
+        canBlock,
+        events,
+        contexts,
+        handleFailure,
+        combinedContext,
+      );
+      if (outcome.blockedOutcome) return outcome.blockedOutcome;
+      if (outcome.updatedInput && input.event === 'PreToolUse') {
+        latestUpdatedInput = outcome.updatedInput;
+        currentInput = {...currentInput, toolInput: latestUpdatedInput};
+        payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+      }
+    }
+
+    const combined = combinedContext();
+    return {
+      action: 'continue',
+      ...(combined ? {additionalContext: combined} : {}),
+      ...(latestUpdatedInput ? {updatedInput: latestUpdatedInput} : {}),
+      events,
+    };
+  }
+
+  private processHookResult(
+    hook: ConfiguredHook,
+    input: HookInput,
+    name: string,
+    raw: RawHookRun,
+    canBlock: boolean,
+    events: HookRanEvent[],
+    contexts: string[],
+    handleFailure: (hook: ConfiguredHook, name: string, reasonText: string) => HookOutcome | undefined,
+    combinedContext: () => string | undefined,
+  ): {blockedOutcome?: HookOutcome; updatedInput?: Record<string, unknown>} {
+    if (raw.errorSummary) {
+      return {blockedOutcome: handleFailure(hook, name, raw.errorSummary)};
+    }
+
+    if (raw.timedOut) {
+      const seconds = Math.max(1, Math.round(hook.timeoutMs / 1000));
+      return {blockedOutcome: handleFailure(hook, name, `Timed out after ${seconds}s`)};
+    }
+
+    const safeStdout = this.options.redact(raw.stdout);
+    const safeStderr = this.options.redact(raw.stderr);
+
+    if (raw.exitCode === 2) {
+      const parsed = parseHookJsonOutput(safeStdout);
+      const reason = clipBytes(
+        parsed?.reason || safeStderr.trim() || safeStdout.trim() || `Blocked by ${input.event} hook.`,
+        MAX_HOOK_REASON_BYTES,
+      ).text;
+      if (!canBlock) {
         events.push({
           type: 'hook.ran',
           event: input.event,
           name,
-          summary: summarize(this.options.redact(raw.errorSummary)),
+          summary: summarize(reason),
         });
-        continue;
+        return {};
       }
+      events.push({
+        type: 'hook.ran',
+        event: input.event,
+        name,
+        summary: summarize(`Blocked: ${reason}`),
+        blocked: true,
+      });
+      const additionalContext = combinedContext();
+      return {
+        blockedOutcome: {
+          action: 'block',
+          reason,
+          ...(additionalContext ? {additionalContext} : {}),
+          events,
+        },
+      };
+    }
 
-      if (raw.timedOut) {
-        const seconds = Math.max(1, Math.round(hook.timeoutMs / 1000));
-        events.push({
-          type: 'hook.ran',
-          event: input.event,
-          name,
-          summary: `Timed out after ${seconds}s`,
-        });
-        continue;
-      }
-
-      const safeStdout = this.options.redact(raw.stdout);
-      const safeStderr = this.options.redact(raw.stderr);
-
-      if (raw.exitCode === 2) {
-        const parsed = parseHookJsonOutput(safeStdout);
-        const reason = clipBytes(
-          parsed?.reason || safeStderr.trim() || safeStdout.trim() || `Blocked by ${input.event} hook.`,
-          MAX_HOOK_REASON_BYTES,
-        ).text;
+    if (raw.exitCode === 0) {
+      const parsed = parseHookJsonOutput(safeStdout);
+      if (parsed?.blocked && canBlock) {
+        const reason = clipBytes(parsed.reason || `Blocked by ${input.event} hook.`, MAX_HOOK_REASON_BYTES).text;
         events.push({
           type: 'hook.ran',
           event: input.event,
@@ -307,68 +628,142 @@ export class HookExecutor implements HookPort {
           summary: summarize(`Blocked: ${reason}`),
           blocked: true,
         });
+        const additionalContext = combinedContext();
         return {
-          action: 'block',
-          reason,
-          ...(contexts.length
-            ? {additionalContext: clipBytes(contexts.join('\n\n'), MAX_HOOK_CONTEXT_BYTES).text}
-            : {}),
-          events,
-        };
-      }
-
-      if (raw.exitCode === 0) {
-        const parsed = parseHookJsonOutput(safeStdout);
-        if (parsed?.blocked) {
-          const reason = clipBytes(parsed.reason || `Blocked by ${input.event} hook.`, MAX_HOOK_REASON_BYTES).text;
-          events.push({
-            type: 'hook.ran',
-            event: input.event,
-            name,
-            summary: summarize(`Blocked: ${reason}`),
-            blocked: true,
-          });
-          return {
+          blockedOutcome: {
             action: 'block',
             reason,
-            ...(contexts.length
-              ? {additionalContext: clipBytes(contexts.join('\n\n'), MAX_HOOK_CONTEXT_BYTES).text}
-              : {}),
+            ...(additionalContext ? {additionalContext} : {}),
             events,
-          };
-        }
-        const added =
-          parsed?.additionalContext ??
-          (parsed === null &&
-          safeStdout.trim() &&
-          (input.event === 'UserPromptSubmit' || input.event === 'SessionStart' || input.event === 'PostToolUse')
-            ? safeStdout.trim()
-            : undefined);
-        if (added) contexts.push(added);
-        events.push({
-          type: 'hook.ran',
-          event: input.event,
-          name,
-          summary: added ? summarize(added) : 'ok',
-        });
-        continue;
+          },
+        };
       }
-
-      const detail = safeStderr.trim() || safeStdout.trim();
+      const rawAdded =
+        parsed?.additionalContext ??
+        (parsed === null && safeStdout.trim() && PLAIN_TEXT_CONTEXT_EVENTS.has(input.event)
+          ? safeStdout.trim()
+          : undefined);
+      const perHookLimit = Math.min(MAX_HOOK_CONTEXT_BYTES, hook.additionalContextLimit ?? DEFAULT_HOOK_CONTEXT_BYTES);
+      const added = rawAdded ? clipBytes(rawAdded, perHookLimit).text : undefined;
+      if (added) contexts.push(added);
+      const okSummary = added
+        ? summarize(added)
+        : hook.statusMessage
+          ? summarize(this.options.redact(hook.statusMessage))
+          : 'ok';
       events.push({
         type: 'hook.ran',
         event: input.event,
         name,
-        summary: summarize(`Exited with code ${raw.exitCode ?? 'unknown'}${detail ? `: ${detail}` : ''}`),
+        summary: okSummary,
       });
+      return parsed?.updatedInput ? {updatedInput: parsed.updatedInput} : {};
     }
 
-    const combined = contexts.length ? clipBytes(contexts.join('\n\n'), MAX_HOOK_CONTEXT_BYTES).text : undefined;
-    return {
-      action: 'continue',
-      ...(combined ? {additionalContext: combined} : {}),
-      events,
+    const detail = safeStderr.trim() || safeStdout.trim();
+    const failureMsg = `Exited with code ${raw.exitCode ?? 'unknown'}${detail ? `: ${detail}` : ''}`;
+    return {blockedOutcome: handleFailure(hook, name, failureMsg)};
+  }
+
+  private async runMcpHook(
+    hook: ConfiguredHook,
+    payloadJson: string,
+    timeoutMs: number,
+    pluginDataDir: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<RawHookRun> {
+    if (this.mcpCallDepth > 0) {
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        errorSummary: 'Skipped recursive MCP hook.',
+      };
+    }
+    if (!this.options.mcp || !hook.mcpServer || !hook.mcpTool) {
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        errorSummary: 'Skipped: MCP hook runtime is unavailable.',
+      };
+    }
+    const qualified = `mcp__${hook.mcpServer}__${hook.mcpTool}`;
+    if (this.options.isMcpToolDenied?.(qualified)) {
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        errorSummary: `Skipped: ${qualified} is denied by permission rules.`,
+      };
+    }
+    const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
+    const expandedInput = (expandPluginDataDeep(hook.mcpInput ?? {}, preparedDataDir) as Record<string, unknown>) ?? {};
+    let eventPayload: unknown = {};
+    try {
+      eventPayload = JSON.parse(payloadJson);
+    } catch {
+      /* fallback empty event payload */
+    }
+    const args: Record<string, unknown> = {
+      ...expandedInput,
+      hook_event: eventPayload,
     };
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, {once: true});
+
+    this.mcpCallDepth++;
+    try {
+      const result = await this.options.mcp.callTool(hook.mcpServer, hook.mcpTool, args, controller.signal);
+      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (timedOut) {
+        return {exitCode: null, stdout: '', stderr: '', timedOut: true};
+      }
+      if (result.isError) {
+        return {
+          exitCode: 1,
+          stdout: '',
+          stderr: clipBytes(result.text || 'MCP hook tool returned an error.', MAX_HOOK_OUTPUT_BYTES).text,
+          timedOut: false,
+        };
+      }
+      const stdoutRaw = result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : result.text;
+      return {
+        exitCode: 0,
+        stdout: clipBytes(stdoutRaw, MAX_HOOK_OUTPUT_BYTES).text,
+        stderr: '',
+        timedOut: false,
+      };
+    } catch (error) {
+      if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+        throw new FutrynError('CANCELLED');
+      }
+      if (timedOut) {
+        return {exitCode: null, stdout: '', stderr: '', timedOut: true};
+      }
+      const message = error instanceof Error && error.message ? error.message : 'MCP hook call failed.';
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        errorSummary: message,
+      };
+    } finally {
+      this.mcpCallDepth--;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   private async runSandboxed(hook: ConfiguredHook, payloadJson: string, signal?: AbortSignal): Promise<RawHookRun> {
@@ -468,6 +863,7 @@ export class HookExecutor implements HookPort {
     hook: ConfiguredHook,
     input: HookInput,
     payloadJson: string,
+    pluginDataDir: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
     const shell = this.options.shell ?? (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh');
@@ -480,7 +876,7 @@ export class HookExecutor implements HookPort {
         stdin: 'pipe',
         stdout: 'pipe',
         stderr: 'pipe',
-        env: sanitizeHookEnv(this.options.workspace, input),
+        env: sanitizeHookEnv(this.options.workspace, input, hook, pluginDataDir),
       });
     } catch {
       return {

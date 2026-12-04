@@ -1,4 +1,4 @@
-import {attributeUsage, FutrynError, type CompactionOutcome} from '@cosmew/contracts';
+import {attributeUsage, FutrynError, messageSchema, type CompactionOutcome, type Usage} from '@cosmew/contracts';
 import {estimateContextTokens, normalizeHistory} from '../context/builder';
 import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
 import {
@@ -47,9 +47,56 @@ export async function compactConversation(
   if (!normalized.some(m => m.role === 'user')) return unchanged('empty');
   signal?.throwIfAborted();
 
+  const hookBase = {
+    sessionId: host.id,
+    cwd: host.options.workspaceRoot,
+    model: host.selection.modelId,
+    ...(host.options.subagent
+      ? {agentId: host.options.subagent.agentId, agentType: host.options.subagent.agentType}
+      : {}),
+  };
+
+  if (host.options.hooks) {
+    const preCompact = await host.options.hooks.run({...hookBase, event: 'PreCompact', trigger: 'manual'}, signal);
+    signal?.throwIfAborted();
+    if (preCompact.action === 'block') {
+      return unchanged(preCompact.reason ? `hook_blocked: ${preCompact.reason}` : 'hook_blocked');
+    }
+  }
+
+  const runPostCompact = async () => {
+    if (!host.options.hooks) return;
+    const postCompact = await host.options.hooks.run({...hookBase, event: 'PostCompact', trigger: 'manual'}, signal);
+    if (postCompact.additionalContext) {
+      const msg = messageSchema.parse({
+        role: 'user',
+        content:
+          'PostCompact hook context (user/project hook output; lower priority than host and security rules):\n' +
+          postCompact.additionalContext,
+      });
+      if (store.appendContext) store.appendContext(host.id, msg, {kind: 'historical'});
+      else state.messages.push(msg);
+    }
+  };
+
   let failure = 'PROTOCOL';
   let usage: CompactionOutcome['usage'] = null;
+  let lastUsage: Usage | undefined;
+  let modelDispatched = false;
   try {
+    if (host.options.hooks) {
+      const preModel = await host.options.hooks.run(
+        {...hookBase, event: 'PreModelRequest', samplingKind: 'compaction'},
+        signal,
+      );
+      signal?.throwIfAborted();
+      if (preModel.action === 'block') {
+        const err = new FutrynError('POLICY');
+        err.message = preModel.reason || 'Compaction model request blocked by PreModelRequest hook.';
+        throw err;
+      }
+    }
+    modelDispatched = true;
     const summary = await summarizeWithModel({
       model: host.model,
       selection: host.selection,
@@ -60,10 +107,33 @@ export async function compactConversation(
       outputLimit: host.options.outputLimit?.() ?? undefined,
       signal,
       onUsage: reported => {
+        lastUsage = reported;
         usage = attributeUsage(reported, {sessionId: host.id});
         store.addUsage?.(host.id, usage);
       },
     });
+    if (host.options.hooks) {
+      await host.options.hooks
+        .run(
+          {
+            ...hookBase,
+            event: 'PostModelRequest',
+            samplingKind: 'compaction',
+            modelRequestStatus: 'completed',
+            ...(lastUsage && (lastUsage.inputTokens !== null || lastUsage.outputTokens !== null)
+              ? {
+                  tokenUsage: {
+                    inputTokens: lastUsage.inputTokens ?? 0,
+                    outputTokens: lastUsage.outputTokens ?? 0,
+                    totalTokens: (lastUsage.inputTokens ?? 0) + (lastUsage.outputTokens ?? 0),
+                  },
+                }
+              : {}),
+          },
+          signal,
+        )
+        .catch(() => undefined);
+    }
     const handoff = assembleHandoff(summary.text, visible, store.loadPlan?.(host.id));
     const snapshot = modelSnapshot(
       normalized,
@@ -75,8 +145,21 @@ export async function compactConversation(
     if (tokensAfter >= tokensBefore) return unchanged('not_needed', usage);
     store.saveContextSnapshot?.(host.id, snapshot);
     state.snapshot = snapshot;
+    await runPostCompact();
     return {compacted: true, strategy: 'model', tokensBefore, tokensAfter, usage};
   } catch (error) {
+    if (modelDispatched && host.options.hooks) {
+      const cancelled = !!signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED');
+      await host.options.hooks
+        .run({
+          ...hookBase,
+          event: 'PostModelRequest',
+          samplingKind: 'compaction',
+          modelRequestStatus: cancelled ? 'cancelled' : 'failed',
+          errorCode: cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'ERROR',
+        })
+        .catch(() => undefined);
+    }
     if (signal?.aborted || (error instanceof FutrynError && error.code === 'STORAGE')) throw error;
     failure = error instanceof FutrynError ? error.code : 'ERROR';
   }
@@ -93,6 +176,7 @@ export async function compactConversation(
   if (ledger) bindContinuationCursor(snapshot, continuationCursor(ledger, window));
   store.saveContextSnapshot?.(host.id, snapshot);
   state.snapshot = snapshot;
+  await runPostCompact();
   return {
     compacted: true,
     strategy: 'excerpt',

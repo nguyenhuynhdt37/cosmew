@@ -23,6 +23,8 @@ import {
   type SubagentToolOutcome,
   type ConversationStore,
   type HostAgentsConfig,
+  type HookPort,
+  type HookRanEvent,
   type Message,
   type ModelEvent,
   type ModelInfo,
@@ -156,6 +158,8 @@ export interface SubagentManagerDeps {
   runChildTurn(context: ChildRunContext, signal: AbortSignal): AsyncIterable<ModelEvent>;
   addParentUsage(usage: Usage): void;
   onSubagentEvent?(event: SubagentEvent): void;
+  hooks?: HookPort;
+  onHookEvent?(event: HookRanEvent): void;
   redact(text: string): string;
   /** S5b: discovered custom agent definitions (project and user files); untrusted data. */
   customAgents?: {report(): AgentDefinitionsReport; load(name: string): CustomAgentDefinition | undefined};
@@ -633,6 +637,41 @@ export class SubagentManager implements SubagentExecutionPort {
         finishedAt: null,
       };
       this.deps.store.saveSubagentSession?.(sessionRecord);
+      let startHookContext: string | undefined;
+      if (this.deps.hooks && !parent.analysisOnly) {
+        const startHook = await this.deps.hooks.run(
+          {
+            event: 'SubagentStart',
+            sessionId: parent.sessionId,
+            turnId: parent.turnId,
+            model: selection.modelId,
+            agentId,
+            agentType: profile.id,
+          },
+          signal,
+        );
+        for (const ev of startHook.events) {
+          try {
+            this.deps.onHookEvent?.(ev);
+          } catch {
+            /* observers cannot block spawning */
+          }
+        }
+        if (startHook.action === 'block') {
+          this.deps.store.updateSubagentSession?.(agentId, {
+            status: 'failed',
+            finishedAt: new Date().toISOString(),
+            errorCode: 'HOOK_BLOCKED',
+          });
+          return {
+            status: 'denied',
+            code: 'HOOK_BLOCKED',
+            target: description,
+            content: startHook.reason || `Subagent "${profile.id}" was blocked by a SubagentStart hook.`,
+          };
+        }
+        startHookContext = startHook.additionalContext;
+      }
       if (isolated) {
         const acquired = this.deps.worktrees!.acquire(agentId);
         if (!acquired.ok) {
@@ -691,7 +730,15 @@ export class SubagentManager implements SubagentExecutionPort {
         background,
       });
 
-      const contextNotes = profile.custom ? [this.deps.redact(profile.custom.guidance)] : [];
+      const contextNotes = [
+        ...(profile.custom ? [this.deps.redact(profile.custom.guidance)] : []),
+        ...(startHookContext
+          ? [
+              'SubagentStart hook context (user/project hook output; lower priority than host and security rules):\n' +
+                this.deps.redact(startHookContext),
+            ]
+          : []),
+      ];
       const effectivePrompt = forkedPromptPrefix
         ? [
             INHERITED_CONTEXT_PREAMBLE,
