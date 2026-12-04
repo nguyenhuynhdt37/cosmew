@@ -2,10 +2,79 @@ import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
+import {modelSchema, providerSchema} from '@cosmew/contracts';
 import {SqliteAccountVerifications} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli} from '../../apps/cli/src/exec';
+import {memoryVault} from '../fixtures';
+
+test.each([
+  {reasoning: 'supported', efforts: ['high', 'minimal', 'low'], expected: ['minimal']},
+  {reasoning: 'unsupported', efforts: ['high', 'minimal'], expected: [undefined]},
+  {reasoning: 'unknown', efforts: ['high', 'minimal'], expected: [undefined]},
+  {reasoning: 'supported', efforts: ['high', 'low'], rejectsEffort: true, expected: ['low', undefined]},
+] as const)('$reasoning Responses verification sends effort $expected', async fixture => {
+  const root = mkdtempSync(join(tmpdir(), 'cosmew-probe-'));
+  const bodies: {reasoning?: {effort?: string}; max_output_tokens?: number; stream?: boolean}[] = [];
+  const respond = (async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as (typeof bodies)[number];
+    bodies.push(body);
+    if ('rejectsEffort' in fixture && body.reasoning?.effort) {
+      return Response.json({error: {message: 'Unsupported reasoning effort'}}, {status: 400});
+    }
+    return Response.json({
+      id: 'resp_fixture',
+      created_at: 1,
+      model: 'fixture-model',
+      status: 'completed',
+      output: [
+        {
+          type: 'message',
+          id: 'msg_fixture',
+          role: 'assistant',
+          status: 'completed',
+          content: [{type: 'output_text', text: 'OK', annotations: []}],
+        },
+      ],
+      usage: {input_tokens: 5, output_tokens: 1},
+    });
+  }) as typeof fetch;
+  const app = startup(root, {vault: memoryVault(), fetch: respond, offline: true});
+  try {
+    app.registry.add(
+      providerSchema.parse({
+        id: 'probe',
+        name: 'Probe fixture',
+        protocol: 'responses',
+        baseURL: 'https://probe.invalid/v1',
+        auth: 'none',
+        catalog: 'manual',
+        models: ['fixture-model'],
+        metadataVersion: 1,
+      }),
+    );
+    await app.accounts.add('probe', 'probe', {kind: 'none'});
+    const client = app.createFutrynClient(root);
+    await client.discoverModels();
+    client.selectModel('fixture-model');
+    app.settings.update(state => {
+      const catalog = state.catalogs[0]!;
+      catalog.models[0] = modelSchema.parse({
+        ...catalog.models[0],
+        capabilities: {reasoning: fixture.reasoning},
+        reasoningEfforts: fixture.efforts,
+        defaultReasoningEffort: 'high',
+      });
+    });
+    expect(await client.verifyAccount()).toEqual({ok: true});
+    expect(bodies.map(body => body.reasoning?.effort)).toEqual([...fixture.expected]);
+    expect(bodies.every(body => body.max_output_tokens === 16 && !body.stream)).toBe(true);
+  } finally {
+    await app.shutdownCommands();
+    app.db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 async function withFixture(
   run: (fixture: {
@@ -307,3 +376,60 @@ test('the durable record contains only selection identity and a timestamp', asyn
     });
   });
 });
+
+test.each([
+  {baseURL: 'https://api.openai.com/v1', status: 200, expected: {ok: true}},
+  {baseURL: 'https://api.openai.com/v1', status: 401, expected: {ok: false, reason: 'auth'}},
+  {baseURL: 'https://probe.invalid/v1', status: 200, expected: {ok: false, reason: 'network'}},
+] as const)(
+  'verification probe to $baseURL with HTTP $status accepts early only for first-party success',
+  async fixture => {
+    const root = mkdtempSync(join(tmpdir(), 'cosmew-probe-early-'));
+    let aborted = 0;
+    const respond = (async (_input, init) => {
+      if (fixture.status !== 200) return Response.json({error: {message: 'bad key'}}, {status: fixture.status});
+      const signal = init?.signal;
+      // One body chunk, then the reply never finishes unless the request is aborted.
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"id":"resp_fixture",'));
+          signal?.addEventListener('abort', () => {
+            aborted++;
+            controller.error(signal.reason);
+          });
+        },
+      });
+      return new Response(body, {status: 200, headers: {'content-type': 'application/json'}});
+    }) as typeof fetch;
+    const app = startup(root, {vault: memoryVault(), fetch: respond, offline: true});
+    try {
+      app.registry.add(
+        providerSchema.parse({
+          id: 'probe',
+          name: 'Probe fixture',
+          protocol: 'responses',
+          baseURL: fixture.baseURL,
+          auth: 'none',
+          catalog: 'manual',
+          models: ['fixture-model'],
+          metadataVersion: 1,
+        }),
+      );
+      await app.accounts.add('probe', 'probe', {kind: 'none'});
+      const client = app.createFutrynClient(root);
+      await client.discoverModels();
+      client.selectModel('fixture-model');
+      const started = performance.now();
+      // A third-party gateway must finish its reply; the caller's deadline ends the hanging fixture.
+      expect(await client.verifyAccount(AbortSignal.timeout(1500))).toEqual(fixture.expected);
+      if (fixture.baseURL.includes('openai') && fixture.status === 200) {
+        expect(performance.now() - started).toBeLessThan(1000);
+        expect(aborted).toBe(1);
+      }
+    } finally {
+      await app.shutdownCommands();
+      app.db.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);

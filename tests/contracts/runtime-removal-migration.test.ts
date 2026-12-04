@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openPrivateDatabase} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {adoptLegacyStateDirectory} from '../../apps/cli/src/bootstrap/paths';
+import {adoptLegacyStateDirectory, takeStateMigrationNotices} from '../../apps/cli/src/bootstrap/paths';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void)[] = [];
@@ -95,13 +95,35 @@ function seededVault() {
   return vault;
 }
 
+function moveLegacyDirectory() {
+  const parent = mkdtempSync(join(tmpdir(), 'cosmew-migration-notice-'));
+  cleanups.push(() => rmSync(parent, {recursive: true, force: true}));
+  mkdirSync(join(parent, '.futryn'));
+  expect(adoptLegacyStateDirectory(parent)).toBe(join(parent, '.cosmew'));
+  expect(existsSync(join(parent, '.cosmew'))).toBe(true);
+  expect(existsSync(join(parent, '.futryn'))).toBe(false);
+}
+
+test('each legacy move is reported when the previous move notice was drained', () => {
+  takeStateMigrationNotices();
+  moveLegacyDirectory();
+  expect(takeStateMigrationNotices()).toEqual(['Moved .futryn to .cosmew.']);
+  moveLegacyDirectory();
+  expect(takeStateMigrationNotices()).toEqual(['Moved .futryn to .cosmew.']);
+});
+
+test('identical legacy move notices are deduplicated while pending', () => {
+  takeStateMigrationNotices();
+  moveLegacyDirectory();
+  moveLegacyDirectory();
+  expect(takeStateMigrationNotices()).toEqual(['Moved .futryn to .cosmew.']);
+  expect(takeStateMigrationNotices()).toEqual([]);
+});
+
 test('migrations v7 + v8 delete every runtime account and credential (Codex included), keep API accounts and re-select one', async () => {
   const dir = legacyHome();
   // A prior startup action can legitimately enqueue a notice in the shared channel.
-  const priorHome = mkdtempSync(join(tmpdir(), 'cosmew-migration-notice-'));
-  cleanups.push(() => rmSync(priorHome, {recursive: true, force: true}));
-  mkdirSync(join(priorHome, '.futryn'));
-  adoptLegacyStateDirectory(priorHome);
+  moveLegacyDirectory();
   const vault = seededVault();
   const app = startup(dir, {vault});
   try {

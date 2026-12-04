@@ -4,6 +4,7 @@ import {emptySettings} from '@cosmew/contracts';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {waitForCondition} from '../../apps/tui/src/testing/wait';
 
 for (const failure of ['newer database', 'invalid settings'] as const) {
   test.skipIf(process.platform === 'win32')(
@@ -37,9 +38,8 @@ for (const failure of ['newer database', 'invalid settings'] as const) {
       });
       try {
         expect(await child.exited).toBe(1);
-        // Keep the terminal open after the CLI exits. Send no input and include any
-        // bytes the PTY delivers after its child-exit event in the assertions.
-        await Bun.sleep(500);
+        // The PTY can deliver the final diagnostic after the child's exit event.
+        await waitForCondition(() => /Error code STORAGE\r?\n$/.test(output) || undefined, 1500);
         expect(output).toMatch(/\r?\nCosmew could not open state at /);
         expect(output).toContain(state);
         if (failure === 'newer database') {

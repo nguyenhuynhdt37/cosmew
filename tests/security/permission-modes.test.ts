@@ -21,6 +21,7 @@ import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
 import {sandboxConfigFromSettings} from '../../apps/cli/src/bootstrap/permission-settings';
 import {ensureShellParser} from '../../packages/tools/src/exec/shell-parse';
 import {memoryVault} from '../fixtures';
+import {collectSession} from '../process-fixtures/collect-session';
 
 /**
  * ADR 0061 through the production chain: ToolDispatcher -> toolPermissionRequest ->
@@ -174,6 +175,7 @@ async function chain(
       prompts,
       prompt,
       content: result.content,
+      toolResult: result,
     };
   }
   return {app, home, client, dispatcher, root, ran, launches, audits, memories, attempt};
@@ -1200,7 +1202,7 @@ describe('external cwd audit matrix', () => {
       const input = {
         cmd: 'npm test --offline --no-audit --no-fund --update-notifier=false',
         workdir,
-        yield_time_ms: 1000,
+        yield_time_ms: 250,
       };
       const denied = await c.attempt('exec_command', input);
       expect({
@@ -1210,11 +1212,14 @@ describe('external cwd audit matrix', () => {
       }).toEqual({status: 'denied', prompts: 1, canary: false});
       const approved = await c.attempt('exec_command', input, 'once');
       expect(approved.outcome).toBe('prompt');
+      const {result} = await collectSession(approved.toolResult, input =>
+        c.dispatcher.invoke({id: crypto.randomUUID(), name: 'write_stdin', input}),
+      );
       if (enabled) {
-        expect(approved).toMatchObject({status: 'error', code: 'SANDBOX_DENIED'});
+        expect(result).toMatchObject({status: 'error', code: 'SANDBOX_DENIED'});
         expect(existsSync(join(workdir, 'cwd-audit-canary.txt'))).toBe(false);
       } else {
-        expect(approved.status).toBe('ok');
+        expect(result.status).toBe('ok');
         expect(readFileSync(join(workdir, 'cwd-audit-canary.txt'), 'utf8')).toBe('RAN');
       }
     });

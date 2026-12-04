@@ -1008,28 +1008,74 @@ export function startup(
 
   /** A minimal, possibly billable generation that proves the account can use the model. */
   const generateProbe = async (account: Account, modelId: string, signal?: AbortSignal) => {
-    const adapter = new ProviderAdapter(transport(account), modelId);
-    const request = {
+    const maxOutputTokens = 16;
+    // First-party endpoints report auth, billing and unknown-model failures as HTTP status codes, so a
+    // 2xx response with its first body bytes already proves access. Stop there instead of waiting for
+    // the generated text. Other gateways may send errors inside a 200 body and must finish the reply.
+    const provider = registry.get(account.providerId);
+    const firstParty =
+      provider.source !== 'config' &&
+      providerPresets.some(
+        preset =>
+          preset.protocol === provider.protocol &&
+          preset.baseURL === provider.baseURL &&
+          new URL(preset.baseURL).protocol === 'https:',
+      );
+    const early = new AbortController();
+    let accepted = false;
+    const probeSignal = signal ? AbortSignal.any([signal, early.signal]) : early.signal;
+    const observe = firstParty
+      ? () => () => {
+          accepted = true;
+          early.abort();
+        }
+      : undefined;
+    const {adapter, effort} = ProviderAdapter.forProbe(
+      transport(account, observe),
+      modelId,
+      cachedModel(account, modelId),
+      maxOutputTokens,
+    );
+    const request: ModelRequest = {
       requestId: crypto.randomUUID(),
       modelId,
-      messages: [{role: 'user' as const, content: 'Reply with OK.'}],
-      maxOutputTokens: 16,
+      messages: [{role: 'user', content: 'Reply with OK.'}],
+      maxOutputTokens,
       tools: [],
     };
-    try {
-      await adapter.generate(request, signal);
-    } catch (error) {
-      // Gateways such as 9Router may always respond with SSE even for non-streaming requests.
-      if (
-        !(error instanceof FutrynError && ['PROTOCOL', 'INVALID_INPUT', 'UNSUPPORTED'].includes(error.code)) ||
-        signal?.aborted
-      )
-        throw error;
-      let completed = false;
-      for await (const event of adapter.stream(request, signal)) {
-        if (event.type === 'completed') completed = true;
+    const generate = async (probe: ModelRequest) => {
+      try {
+        await adapter.generate(probe, probeSignal);
+      } catch (error) {
+        if (accepted && !signal?.aborted) return;
+        // Gateways such as 9Router may always respond with SSE even for non-streaming requests.
+        if (
+          !(error instanceof FutrynError) ||
+          !(
+            error.code === 'PROTOCOL' ||
+            error.code === 'UNSUPPORTED' ||
+            (error.code === 'INVALID_INPUT' && !probe.reasoningEffort)
+          ) ||
+          signal?.aborted
+        )
+          throw error;
+        let completed = false;
+        try {
+          for await (const event of adapter.stream(probe, probeSignal)) {
+            if (event.type === 'completed') completed = true;
+          }
+        } catch (streamError) {
+          if (accepted && !signal?.aborted) return;
+          throw streamError;
+        }
+        if (!completed && !(accepted && !signal?.aborted)) throw new FutrynError('PROTOCOL');
       }
-      if (!completed) throw new FutrynError('PROTOCOL');
+    };
+    try {
+      await generate(effort ? {...request, reasoningEffort: effort} : request);
+    } catch (error) {
+      if (!effort || !(error instanceof FutrynError && error.code === 'INVALID_INPUT') || signal?.aborted) throw error;
+      await generate(request);
     }
   };
 

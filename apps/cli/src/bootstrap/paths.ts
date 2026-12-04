@@ -5,17 +5,16 @@ import {join} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
 
 const LEGACY_DIRECTORIES = ['.futryn', '.hannes'] as const;
-const notices: string[] = [];
-const noted = new Set<string>();
+const notices = new Set<string>();
 
 function note(text: string): void {
-  if (noted.has(text)) return;
-  noted.add(text);
-  notices.push(text);
+  notices.add(text);
 }
 
 export function takeStateMigrationNotices(): string[] {
-  return notices.splice(0);
+  const pending = [...notices];
+  notices.clear();
+  return pending;
 }
 
 /** Another live Cosmew process holding the database must exit before the directory can move. */

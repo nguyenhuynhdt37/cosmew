@@ -271,6 +271,24 @@ const budgetFixtures = [
   {protocol: 'gemini', id: 'gemini-2.5-flash'},
 ] as const;
 
+test.each([
+  {id: 'gemini-2.5-flash', expected: {thinkingBudget: 3, includeThoughts: true}},
+  {id: 'gemini-2.5-pro', expected: undefined},
+])('the $id probe uses the minimum budget only if it fits the output cap', async ({id, expected}) => {
+  const x = fixture('gemini', id);
+  x.provider.reasoning = {efforts: ['minimal'], budgets: {minimal: 3000}};
+  const catalog = new ModelCatalog(x.store, x.transport);
+  await catalog.discover();
+  catalog.enrichModelsDev({
+    custom: {models: {[id]: {reasoning_options: [{type: 'budget_tokens', min: 3}], limit: {output: 10000}}}},
+  });
+  const {adapter, effort} = ProviderAdapter.forProbe(x.transport, id, catalog.cached()[0], 16);
+  await adapter.generate({...x.request, maxOutputTokens: 16, ...(effort ? {reasoningEffort: effort} : {})});
+  const config = x.bodies[0]?.generationConfig as {maxOutputTokens: number; thinkingConfig?: unknown};
+  expect(config.maxOutputTokens).toBe(16);
+  expect(config.thinkingConfig).toEqual(expected);
+});
+
 test('Gemini without an evidenced output limit needs an explicit request cap for budget thinking', async () => {
   const id = 'gemini-2.5-flash';
   const x = fixture('gemini', id);

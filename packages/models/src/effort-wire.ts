@@ -39,6 +39,7 @@ export function resolveThinkingWire(
   info: ModelInfo | undefined,
   effort: string,
   requestedCap?: number,
+  budgetMode: 'configured' | 'minimum' = 'configured',
 ): Wire {
   const fail = (reason: NonNullable<ConstructorParameters<typeof FutrynError>[4]>) =>
     new FutrynError('UNSUPPORTED', false, null, protocol, reason);
@@ -135,7 +136,8 @@ export function resolveThinkingWire(
 
   const configuredBudget = modelDeclaration?.budgets?.[effort] ?? provider.reasoning?.budgets?.[effort];
   const defaultBudget = Math.floor((Number.isFinite(modelCap) ? modelCap : maxOutputTokens) * budgetFractions[effort]);
-  const budget = Math.max(minimum, Math.min(configuredBudget ?? defaultBudget, maximum));
+  const budget =
+    budgetMode === 'minimum' ? minimum : Math.max(minimum, Math.min(configuredBudget ?? defaultBudget, maximum));
   return claude
     ? {
         providerOptions: {anthropic: {thinking: {type: 'enabled', budgetTokens: budget}}},

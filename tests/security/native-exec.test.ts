@@ -23,6 +23,7 @@ import {sandboxConfig} from '../sandbox-config';
 import {SessionGrants} from '@cosmew/security';
 import type {ToolResult} from '@cosmew/contracts';
 import {observe, current, waitFor, dispose} from '../process-fixtures/observe';
+import {collectSession} from '../process-fixtures/collect-session';
 
 const nativeTest = test.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'));
 const clean: (() => void | Promise<void>)[] = [];
@@ -80,6 +81,7 @@ function harness(
   });
   const call = (name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> =>
     dispatcher.invoke({id: crypto.randomUUID(), name, input}, signal);
+  const stdin = (input: Record<string, unknown>) => call('write_stdin', input);
   return {
     root,
     outside,
@@ -92,18 +94,12 @@ function harness(
       answer = a;
     },
     exec: (input: Record<string, unknown>, signal?: AbortSignal) => call('exec_command', input, signal),
-    stdin: (input: Record<string, unknown>) => call('write_stdin', input),
+    stdin,
+    collect: (initial: ToolResult, ready?: (output: string) => boolean) => collectSession(initial, stdin, ready),
     call,
   };
 }
 const sessionOf = (r: ToolResult) => /Running session: ([a-f0-9-]{36})/.exec(r.content)?.[1];
-async function until(h: ReturnType<typeof harness>, id: string, predicate: (r: ToolResult) => boolean) {
-  for (let i = 0; i < 40; i++) {
-    const r = await h.stdin({session_id: id, yield_time_ms: 500});
-    if (predicate(r)) return r;
-  }
-  throw new Error('session never reached the expected state');
-}
 
 nativeTest(
   'A 1-6: bash writes reach the real workspace; read, bash, apply_patch and git observe the same files; .git is read-only',
@@ -258,25 +254,26 @@ nativeTest(
     const running = await h.exec({cmd: 'sleep 1; echo DONE', yield_time_ms: 250});
     const id = sessionOf(running)!;
     expect(id).toBeDefined();
-    // Each poll returns only new output: collect until the process has really exited.
-    let seen = '';
-    const done = await until(h, id, r => {
-      seen += r.content;
-      return r.exitCode !== undefined;
-    });
+    const {result: done, output: seen} = await h.collect(running);
     expect(done.exitCode).toBe(0);
     expect(seen).toContain('DONE');
     expect((await h.stdin({session_id: id})).code).toBe('SESSION_NOT_FOUND');
     const reader = await h.exec({cmd: 'read v; echo "got:$v"', yield_time_ms: 250});
-    const answered = await h.stdin({session_id: sessionOf(reader)!, chars: 'hello\n', yield_time_ms: 2000});
-    expect(answered.content).toContain('got:hello');
+    const answered = await h.collect(
+      await h.stdin({session_id: sessionOf(reader)!, chars: 'hello\n', yield_time_ms: 250}),
+    );
+    expect(answered.output).toContain('got:hello');
     const trap = await h.exec({
       cmd: "trap 'echo TRAPPED; exit 3' INT; echo READY; while true; do sleep 0.1; done",
-      yield_time_ms: 500,
+      yield_time_ms: 250,
     });
-    const interrupted = await h.stdin({session_id: sessionOf(trap)!, signal: 'SIGINT', yield_time_ms: 2000});
-    expect(interrupted.content).toContain('TRAPPED');
-    expect(interrupted.exitCode).toBe(3);
+    const ready = await h.collect(trap, output => output.includes('READY'));
+    expect(ready.output).toContain('READY');
+    const interrupted = await h.collect(
+      await h.stdin({session_id: sessionOf(ready.result)!, signal: 'SIGINT', yield_time_ms: 250}),
+    );
+    expect(interrupted.output).toContain('TRAPPED');
+    expect(interrupted.result.exitCode).toBe(3);
   },
   60000,
 );
@@ -306,7 +303,8 @@ nativeTest('retained cancellation kills a TERM-ignoring ordinary child after the
   const id = sessionOf(running)!;
   expect(id).toBeDefined();
   await waitFor(() => existsSync(join(h.root, 'ready')) || undefined);
-  const pid = Number(/CHILD:(\d+)/.exec(running.content)?.[1]);
+  const {output} = await h.collect(running, text => /CHILD:\d+\n/.test(text));
+  const pid = Number(/CHILD:(\d+)/.exec(output)?.[1]);
   const child = observe().find(p => p.pid === pid)!;
   expect(child).toBeDefined();
   clean.push(() => dispose([child]));
@@ -360,8 +358,9 @@ nativeTest(
       cmd: 'echo session-start LEADER:$$; sleep 60 & echo CHILD:$!; wait; echo unexpected-finish',
       yield_time_ms: 250,
     });
-    const leaderPid = Number(/LEADER:(\d+)/.exec(running.content)?.[1]);
-    const childPid = Number(/CHILD:(\d+)/.exec(running.content)?.[1]);
+    const {output} = await h.collect(running, text => /LEADER:\d+\nCHILD:\d+\n/.test(text));
+    const leaderPid = Number(/LEADER:(\d+)/.exec(output)?.[1]);
+    const childPid = Number(/CHILD:(\d+)/.exec(output)?.[1]);
     const records = observe().filter(p => p.pid === leaderPid || p.pid === childPid);
     expect(records.length).toBe(2);
     expect(records.every(p => p.group === leaderPid)).toBe(true);
@@ -383,7 +382,8 @@ nativeTest('retained cancellation keeps escaped setsid descendants explicitly un
     yield_time_ms: 250,
   });
   await waitFor(() => existsSync(join(h.root, 'detached-ready')) || undefined);
-  const pid = Number(/CHILD:(\d+)/.exec(running.content)?.[1]);
+  const {output} = await h.collect(running, text => /CHILD:\d+\n/.test(text));
+  const pid = Number(/CHILD:(\d+)/.exec(output)?.[1]);
   const escaped = observe().find(p => p.pid === pid)!;
   expect(escaped).toBeDefined();
   expect(escaped.group).toBe(pid);
@@ -399,26 +399,49 @@ nativeTest(
   async () => {
     const h = harness();
     expect(h.runtime.availability().ok).toBe(true);
-    const sized = await h.exec({cmd: 'tty; stty size; read a; stty size; sleep 30', tty: true, yield_time_ms: 1000});
-    const id = sessionOf(sized)!;
-    expect(sized.content).toContain('/dev/ttys');
-    expect(sized.content).toContain('40 120');
-    h.runtime.resize(id, 100, 30);
-    expect((await h.stdin({session_id: id, chars: 'x\n', yield_time_ms: 800})).content).toContain('30 100');
-    expect((await h.stdin({session_id: id, signal: 'SIGTERM', yield_time_ms: 2000})).status).toBe('ok');
-    const shell = await h.exec({cmd: 'PS1="fyn$ " bash --norc --noprofile -i', tty: true, yield_time_ms: 1000});
-    const sid = sessionOf(shell)!;
-    await h.stdin({session_id: sid, chars: 'sleep 30\n', yield_time_ms: 500});
-    const ctrlc = await h.stdin({session_id: sid, chars: '\u0003', yield_time_ms: 800});
-    expect(ctrlc.content).toContain('^C');
-    expect((await h.stdin({session_id: sid, chars: 'echo "AFTER:$((6*7))"\n', yield_time_ms: 800})).content).toContain(
-      'AFTER:42',
+    const sized = await h.collect(
+      await h.exec({cmd: 'tty; stty size; read a; stty size; sleep 30', tty: true, yield_time_ms: 250}),
+      output => output.includes('/dev/ttys') && output.includes('40 120'),
     );
-    expect((await h.stdin({session_id: sid, chars: 'exit 5\n', yield_time_ms: 2000})).exitCode).toBe(5);
+    const id = sessionOf(sized.result)!;
+    expect(sized.output).toContain('/dev/ttys');
+    expect(sized.output).toContain('40 120');
+    h.runtime.resize(id, 100, 30);
+    const resized = await h.collect(await h.stdin({session_id: id, chars: 'x\n', yield_time_ms: 250}), output =>
+      output.includes('30 100'),
+    );
+    expect(resized.output).toContain('30 100');
+    expect((await h.stdin({session_id: id, signal: 'SIGTERM', yield_time_ms: 2000})).status).toBe('ok');
+    const shell = await h.collect(
+      await h.exec({cmd: 'PS1="fyn$ " bash --norc --noprofile -i', tty: true, yield_time_ms: 250}),
+      output => output.includes('fyn$'),
+    );
+    expect(shell.output).toContain('fyn$');
+    const sid = sessionOf(shell.result)!;
+    const job = await h.collect(
+      await h.stdin({
+        session_id: sid,
+        chars: "bash -c 'echo SLEEP:$$; exec sleep 30'\n",
+        yield_time_ms: 250,
+      }),
+      output => /SLEEP:\d+/.test(output),
+    );
+    expect(job.output).toMatch(/SLEEP:\d+/);
+    const ctrlc = await h.collect(await h.stdin({session_id: sid, chars: '\u0003', yield_time_ms: 250}), output =>
+      /\^C[\s\S]*fyn\$/.test(output),
+    );
+    expect(ctrlc.output).toMatch(/\^C[\s\S]*fyn\$/);
+    const after = await h.collect(
+      await h.stdin({session_id: sid, chars: 'echo "AFTER:$((6*7))"\n', yield_time_ms: 250}),
+      output => output.includes('AFTER:42'),
+    );
+    expect(after.output).toContain('AFTER:42');
+    const exited = await h.collect(await h.stdin({session_id: sid, chars: 'exit 5\n', yield_time_ms: 250}));
+    expect(exited.result.exitCode).toBe(5);
     const abandoned = await h.exec({cmd: 'sleep 60', tty: true, timeout_ms: 1500, yield_time_ms: 250});
     const aid = sessionOf(abandoned)!;
-    await Bun.sleep(2500);
-    expect((await h.stdin({session_id: aid})).code).toBe('TIMEOUT');
+    expect(aid).toBeDefined();
+    expect((await h.collect(abandoned)).result.code).toBe('TIMEOUT');
   },
   60000,
 );
@@ -438,10 +461,12 @@ nativeTest(
       join(h.root, 'server.ts'),
       'const s=Bun.serve({port:0,hostname:"127.0.0.1",fetch:()=>new Response("SERVED")});console.log("LISTENING",s.port);process.on("SIGINT",()=>{console.log("SHUTDOWN");process.exit(0);});',
     );
-    const started = await h.exec({cmd: 'bun server.ts', yield_time_ms: 2000});
-    const sid = sessionOf(started)!;
-    expect(started.content).toContain('LISTENING');
-    const port = Number(/LISTENING (\d+)/.exec(started.content)![1]);
+    const started = await h.collect(await h.exec({cmd: 'bun server.ts', yield_time_ms: 250}), output =>
+      /LISTENING \d+\n/.test(output),
+    );
+    const sid = sessionOf(started.result)!;
+    expect(started.output).toMatch(/LISTENING \d+\n/);
+    const port = Number(/LISTENING (\d+)/.exec(started.output)![1]);
     expect(await (await fetch(`http://127.0.0.1:${port}`)).text()).toBe('SERVED');
     const stopped = await h.stdin({session_id: sid, signal: 'SIGINT', yield_time_ms: 3000});
     expect(stopped.content).toContain('SHUTDOWN');

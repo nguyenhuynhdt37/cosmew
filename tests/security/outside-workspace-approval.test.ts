@@ -15,6 +15,7 @@ import {ToolDispatcher, DEFAULT_SANDBOX_CONFIG, NativeCommandRuntime} from '@cos
 import {SessionGrants} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import type {ApprovalRequest, ToolDispatcherOptions} from '../../packages/tools/src/context';
+import {collectSession} from '../process-fixtures/collect-session';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -51,6 +52,15 @@ function fixture(extra: Partial<ToolDispatcherOptions> = {}) {
   const dispatcher = new ToolDispatcher(options);
   const invoke = (name: string, input: unknown) => dispatcher.invoke({id: crypto.randomUUID(), name, input});
   return {base, project, outside, state, approvals, grants, invoke, options, dispatcher};
+}
+
+async function runToExit(dispatcher: ToolDispatcher, cmd: string, workdir: string) {
+  const initial = await dispatcher.invoke({
+    id: crypto.randomUUID(),
+    name: 'exec_command',
+    input: {cmd, workdir, yield_time_ms: 250},
+  });
+  return collectSession(initial, input => dispatcher.invoke({id: crypto.randomUUID(), name: 'write_stdin', input}));
 }
 
 test('external reads ask instead of hard denial, then edit/write/apply_patch use the same approval path', async () => {
@@ -150,11 +160,7 @@ test('an approved unsandboxed command can start in an external cwd and write the
   const runtime = new NativeCommandRuntime({workspaceRoot: f.project, stateDirectory: f.state});
   cleanup.push(() => runtime.shutdown());
   const dispatcher = new ToolDispatcher({...f.options, commands: runtime});
-  const result = await dispatcher.invoke({
-    id: crypto.randomUUID(),
-    name: 'exec_command',
-    input: {cmd: 'printf APPROVED > native.txt', workdir: f.outside, yield_time_ms: 1000},
-  });
+  const {result} = await runToExit(dispatcher, 'printf APPROVED > native.txt', f.outside);
   expect(result.status).toBe('ok');
   expect(result.exitCode).toBe(0);
   expect(readFileSync(join(f.outside, 'native.txt'), 'utf8')).toBe('APPROVED');
@@ -212,13 +218,9 @@ test.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'
     const runtime = new NativeCommandRuntime({workspaceRoot: f.project, stateDirectory: f.state});
     cleanup.push(() => runtime.shutdown());
     const dispatcher = new ToolDispatcher({...f.options, commands: runtime});
-    const result = await dispatcher.invoke({
-      id: crypto.randomUUID(),
-      name: 'exec_command',
-      input: {cmd: 'printf NO > shell.txt', workdir: f.outside, yield_time_ms: 1000},
-    });
+    const {result, output} = await runToExit(dispatcher, 'printf NO > shell.txt', f.outside);
     expect(result).toMatchObject({status: 'error', exitCode: 1});
-    expect(result.content).toContain('Operation not permitted');
+    expect(output).toContain('Operation not permitted');
     expect(existsSync(join(f.outside, 'shell.txt'))).toBe(false);
     expect(readFileSync(file, 'utf8')).toBe('APPROVED_FILE');
   },

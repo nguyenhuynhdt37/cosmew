@@ -23,6 +23,7 @@ import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
 import {
   FutrynError,
   SAMPLED_PROMPT,
+  budgetEfforts,
   estimateAssistantInput,
   estimateMediaTokens,
   estimateUtf8Tokens,
@@ -689,7 +690,41 @@ export class ProviderAdapter implements ModelPort {
     private readonly modelId: string,
     private readonly info?: ModelInfo,
     private readonly forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
+    private readonly thinkingBudgetMode: 'configured' | 'minimum' = 'configured',
   ) {}
+
+  static forProbe(transport: ProviderTransport, modelId: string, info: ModelInfo | undefined, maxOutputTokens: number) {
+    const adapter = new ProviderAdapter(transport, modelId, info, undefined, 'minimum');
+    const levels = info?.reasoningEfforts ?? info?.reasoningOptions?.efforts;
+    const effort =
+      info?.capabilities.reasoning === 'supported'
+        ? (['none', ...budgetEfforts] as const).find(level => levels?.includes(level))
+        : undefined;
+    if (!effort) return {adapter};
+
+    const provider = transport.provider;
+    const protocol = thinkingProtocolFor(provider.protocol);
+    if (protocol) {
+      try {
+        resolveThinkingWire(provider, protocol, info, effort, maxOutputTokens, 'minimum');
+      } catch (error) {
+        // A budget model may have no room for thinking under the probe's small output cap.
+        if (error instanceof FutrynError && error.code === 'UNSUPPORTED') return {adapter};
+        throw error;
+      }
+    } else if (
+      provider.protocol === 'bedrock' &&
+      effort !== 'none' &&
+      (effort === 'minimal' ||
+        (provider.reasoning?.models?.[modelId]?.budgets?.[effort] ?? provider.reasoning?.budgets?.[effort]) !==
+          undefined)
+    ) {
+      // Bedrock's configured budgets do not describe a provider minimum.
+      return {adapter};
+    }
+    return {adapter, effort};
+  }
+
   private attributedUsage(value: Usage): Usage {
     return attributeUsage(value, {
       accountId: this.transport.account.id,
@@ -794,7 +829,7 @@ export class ProviderAdapter implements ModelPort {
     const thinkingProtocol = thinkingProtocolFor(p.protocol);
     const thinking =
       effort && thinkingProtocol
-        ? resolveThinkingWire(p, thinkingProtocol, this.info, effort, request.maxOutputTokens)
+        ? resolveThinkingWire(p, thinkingProtocol, this.info, effort, request.maxOutputTokens, this.thinkingBudgetMode)
         : undefined;
     const maxOutputTokens = thinking?.maxOutputTokens ?? this.outputCap(request);
     const bedrockOutputCap = maxOutputTokens ?? this.info?.outputLimit ?? undefined;

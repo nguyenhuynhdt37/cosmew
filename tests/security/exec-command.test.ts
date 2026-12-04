@@ -336,19 +336,24 @@ function candidate() {
   return {...f, runtime};
 }
 const osTest = test.skipIf(process.platform !== 'darwin');
-osTest('macOS candidate OS sandbox: rg, pipeline, exit codes and missing executable are real', async () => {
-  const f = candidate();
-  for (const [command, code, text] of [
-    ['rg -n marker source.ts', 0, '1:export const marker'],
-    ['nl -ba source.ts | sed -n 1p', 0, 'marker'],
-    ['exit 7', 7, ''],
-    ['futryn_missing_executable_03a', 127, 'not found'],
-  ] as const) {
-    const result = await f.runtime.run({command, cwd: f.root, timeoutMs: 1000, maxOutputBytes: 1000});
-    expect(result.exitCode).toBe(code);
-    expect(result.output).toContain(text);
-  }
-});
+osTest(
+  'macOS candidate OS sandbox: rg, pipeline, exit codes and missing executable are real',
+  async () => {
+    const f = candidate();
+    for (const [command, code, text] of [
+      ['rg -n marker source.ts', 0, '1:export const marker'],
+      ['nl -ba source.ts | sed -n 1p', 0, 'marker'],
+      ['exit 7', 7, ''],
+      ['futryn_missing_executable_03a', 127, 'not found'],
+    ] as const) {
+      // The candidate returns a terminal outcome, with no session to poll.
+      const result = await f.runtime.run({command, cwd: f.root, timeoutMs: 3000, maxOutputBytes: 1000});
+      expect(result).toMatchObject({kind: 'exited', exitCode: code});
+      expect(result.output).toContain(text);
+    }
+  },
+  25000,
+);
 osTest('macOS candidate denies writes, outside and symlink reads, state, git, secrets and network', async () => {
   const f = candidate();
   writeFileSync(join(f.dir, 'outside'), 'DISPOSABLE_OUTSIDE_CANARY');

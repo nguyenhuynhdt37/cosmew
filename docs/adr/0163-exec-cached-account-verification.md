@@ -37,3 +37,25 @@ wait happens after those marks.
 
 Fresh databases and upgrades from schema 13 or the additive schemas 14 and 15 use schema 16.
 Contract 1.104 adds opt-in reuse to the SDK account verification method. [SDK and provider contract](../contracts/model-provider.md)
+
+## Probe cost
+
+The verification probe keeps its 16-token output cap and requests the cheapest recognized effort
+in the selected model's resolved list, starting with `none` when available. Unknown or unsupported
+controls leave effort unset. For budget-based thinking, the adapter uses the applicable provider and
+model minimum from [ADR 0090](0090-anthropic-and-gemini-reasoning-efforts.md) if it fits under the cap.
+If the minimum is unknown or leaves no room for output, the probe omits effort.
+
+An `INVALID_INPUT` with effort set triggers one retry with effort unset. The streaming fallback
+still handles gateways that require streaming. Fixture tests cover the serialized requests and retry.
+For a first-party endpoint (a host-registry provider whose protocol and HTTPS base URL equal a
+built-in preset and that is not declared in `config.toml`), a 2xx response plus its first body bytes
+proves access: those providers report auth, billing and unknown-model failures as HTTP status codes.
+The probe then aborts instead of waiting for the generated text. Other gateways may return errors
+inside a 200 body, so their probe still reads the full reply.
+
+Live measurement on 2026-12-04 (`gpt-6.2-sol`, ChatGPT API account, fresh isolated home): before
+these changes a cold `exec` verification took 3.7 s median in the benchmark, with 3.8 s and 7.9 s seen
+in single runs. After them three traced cold verifications took 2.0, 2.4 and 3.0 s. The probe sent
+`reasoning.effort: "low"`. The response headers and the first body chunk arrived about 1.1–1.3 s in, and a
+models.dev catalog request took 0.3–0.5 s before it.
