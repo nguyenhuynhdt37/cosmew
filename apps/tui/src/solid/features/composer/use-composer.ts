@@ -1,5 +1,5 @@
 import {callClient, isRemoteClient} from '../../hooks/client-call';
-import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
+import type {PromptHistoryEntry, PromptHistoryScope, RemoteCosmewClient} from '@cosmew/sdk';
 import {createEffect, createMemo, createResource, createSignal, on, onCleanup} from 'solid-js';
 import {usePaste} from '@opentui/solid';
 import {FutrynError, isSyntheticSystemNotification} from '@cosmew/contracts';
@@ -124,6 +124,8 @@ export function useComposer(options: ComposerOptions) {
   };
   const [tick, setTick] = createSignal(0);
   const rerender = () => setTick(n => n + 1);
+  const [taskRevision, setTaskRevision] = createSignal(0);
+  const refreshTasks = () => setTaskRevision(n => n + 1);
   /** Text removed by Ctrl+K/U/W/Alt+D, Ctrl+C and Esc Esc, newest first; Ctrl+Y pastes the newest, Alt+Y cycles. */
   let killRing: string[] = [];
   let yank: {start: number; length: number; index: number} | null = null;
@@ -204,16 +206,28 @@ export function useComposer(options: ComposerOptions) {
     busy();
     return client.context();
   });
-  onCleanup(client.onBackgroundTaskEvent(() => rerender()));
+  const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged'>>;
+  if (remote.onSnapshotChanged)
+    onCleanup(
+      remote.onSnapshotChanged(fields => {
+        if (fields.has('backgroundTasks') || fields.has('subagents')) refreshTasks();
+      }),
+    );
   onCleanup(() => {
     mounted = false;
     clearTimeout(slotTimer);
     shellAbort?.abort();
   });
   useClientEvents({
-    subagent: () => rerender(),
+    background: event => {
+      if (!remote.onSnapshotChanged && event.type !== 'task.updated') refreshTasks();
+    },
+    subagent: () => {
+      if (!remote.onSnapshotChanged) refreshTasks();
+    },
     reactive: event => {
-      if (event.kind.startsWith('subagent.')) rerender();
+      if (!remote.onSnapshotChanged && (event.kind === 'subagent.started' || event.kind === 'subagent.finished'))
+        refreshTasks();
       // Session changes emit idle. Do not clone the full SDK session for token events.
       if (event.kind !== 'idle') return;
       const id = client.status().activeSessionId ?? undefined;
@@ -918,11 +932,26 @@ export function useComposer(options: ComposerOptions) {
       );
     }
   };
-  const activeTasks = createMemo(() => {
-    tick();
-    reactiveRevision();
-    return sessionTasks(client as FutrynClient).filter(task => task.status === 'running');
-  });
+  const taskSession = createMemo(() => status().activeSessionId);
+  const taskToolsEnabled = createMemo(() => status().toolsEnabled);
+  const activeTasks = createMemo(
+    () => {
+      taskRevision();
+      taskSession();
+      taskToolsEnabled();
+      return sessionTasks(client, {runningOnly: true});
+    },
+    [],
+    {
+      // Output chunks can change the remote task snapshot without changing any composer row.
+      equals: (previous, next) =>
+        previous.length === next.length &&
+        previous.every((task, index) => {
+          const updated = next[index]!;
+          return task.id === updated.id && task.kind === updated.kind && task.description === updated.description;
+        }),
+    },
+  );
   const runningTasks = () => activeTasks();
   const runningAgents = runningTasks;
   const footerAgent = () => {
@@ -1481,7 +1510,7 @@ export function useComposer(options: ComposerOptions) {
       const at = footer();
       const agent = footerAgent();
       return at !== null && agent
-        ? `${agent.kind} ${Math.min(at, runningAgents().length - 1) + 1}/${runningAgents().length}: ${safeText(agent.description).slice(0, 40)} · enter to open · x to stop · esc to leave`
+        ? `${agent.kind} ${Math.min(at, runningAgents().length - 1) + 1}/${runningAgents().length} · enter to open · x to stop · esc to leave`
         : notice();
     },
     get busy() {

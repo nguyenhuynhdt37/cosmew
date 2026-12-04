@@ -59,6 +59,13 @@ The model retains the full bounded redacted description. The transcript and
 verification ledger recognize stored headlines up to 2,048 characters, and the
 transcript displays a normalized summary of at most 240 characters.
 
+The composer labels running shell jobs by position. Open a job to view its
+command and output. The composer reads the running-task projection when the
+session or task state changes and leaves child transcript formatting to inspection.
+Transient UI notices above the composer expire after eight seconds, with at most
+three visible. The composer uses a short bypass warning and `/permissions` shows
+the full explanation.
+
 ## Terminal còn chạy khi `cosmew exec` kết thúc
 
 Ngày 2026-12-03, contract 1.102. Sau khi xử lý hết inbox và các tác vụ nền có

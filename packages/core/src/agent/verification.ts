@@ -385,7 +385,28 @@ function totalUsage(steps: number, toolCalls: number, startedAt: number, usage: 
   };
 }
 
-function reserve(turn: TurnBudget, configured: TurnBudget, window: number, qaMode?: VerificationQaMode): TurnBudget {
+function reserve(
+  turn: TurnBudget,
+  configured: TurnBudget,
+  window: number,
+  qaMode?: VerificationQaMode,
+  explicitInteractive = false,
+): TurnBudget {
+  if (explicitInteractive) {
+    const limit = (key: keyof TurnBudget) => Math.min(configured[key] ?? Infinity, turn[key] ?? Infinity);
+    const maxSteps = limit('maxSteps');
+    const maxToolCalls = limit('maxToolCalls');
+    const maxCostUSD = limit('maxCostUSD');
+    const maxDurationMs = limit('maxDurationMs');
+    const maxTokens = limit('maxTokens');
+    return {
+      ...(Number.isFinite(maxSteps) ? {maxSteps} : {}),
+      ...(Number.isFinite(maxToolCalls) ? {maxToolCalls} : {}),
+      ...(Number.isFinite(maxCostUSD) ? {maxCostUSD} : {}),
+      ...(Number.isFinite(maxTokens) ? {maxTokens} : {}),
+      ...(Number.isFinite(maxDurationMs) ? {maxDurationMs} : {}),
+    };
+  }
   const share = (cap: number | undefined, limit: number) =>
     cap === undefined ? limit : Math.min(limit, Math.ceil(cap * RESERVE_FRACTION));
   const durationLimit = qaMode === 'interactive' ? 180_000 : qaMode === 'readonly' ? 90_000 : LIMITS.maxDurationMs;
@@ -471,11 +492,19 @@ export class VerificationTurn {
     const rounds = settings.maxCorrectionRounds ?? 2;
     this.maxCorrectionRounds = Number.isFinite(rounds) ? Math.max(0, Math.min(3, Math.trunc(rounds))) : 2;
     this.dispatch = {
-      runQa: async (input, signal) => {
-        if (!this.qaRunner || !this.canRunProactiveQa())
-          return {status: 'error', code: 'TOOL_UNAVAILABLE', content: 'QA subagent is not enabled for this turn.'};
-        return this.qaRunner(input, signal);
-      },
+      ...(reviewer
+        ? {
+            runQa: async (input, signal) => {
+              if (!this.qaRunner || !this.canRunProactiveQa())
+                return {
+                  status: 'error',
+                  code: 'TOOL_UNAVAILABLE',
+                  content: 'QA subagent is not enabled for this turn.',
+                };
+              return this.qaRunner(input, signal);
+            },
+          }
+        : {}),
       ...(port?.verificationWorkspace && recordWorkspace
         ? {
             workspace: {
@@ -1481,7 +1510,13 @@ export class VerificationTurn {
 
   private reservedBudget(): TurnBudget {
     const qaMode = this.settings.qaSubagent ?? (this.hasAutoInteractiveQaCapability() ? 'interactive' : undefined);
-    const limits = reserve(this.turnLimits, this.configured, this.window, qaMode);
+    const limits = reserve(
+      this.turnLimits,
+      this.configured,
+      this.window,
+      qaMode,
+      this.settings.qaSubagent === 'interactive',
+    );
     if (!Number.isFinite(limits.maxCostUSD)) delete limits.maxCostUSD;
     return limits;
   }
@@ -1640,7 +1675,9 @@ export class VerificationTurn {
           ? 'Fix all blocking findings, re-run the required checks, and call verify_qa again.'
           : qa?.status === 'pass'
             ? 'No blocking defects were found for this generation. You may finish without re-running verify_qa unless files change again.'
-            : '',
+            : qa?.status === 'unknown'
+              ? 'Report the unchecked steps and treat QA as incomplete.'
+              : '',
         "In your reply to the user, clearly summarize the QA outcome and every remaining defect or limitation (with file, line, and scenario) in the user's language.",
       ]
         .filter(Boolean)
@@ -1808,19 +1845,21 @@ export class VerificationTurn {
     if (!this.baseline) this.reserveRemainingTurn();
     const preparingAt = Date.now();
     const used = this.used();
-    const remainingSteps = Math.max(1, (this.limits.maxSteps ?? LIMITS.maxSteps) - used.steps);
-    const remainingCalls = Math.max(0, (this.limits.maxToolCalls ?? LIMITS.maxToolCalls) - used.toolCalls);
-    const maxSteps = exploratory ? Math.min(qaMode === 'interactive' ? 8 : 5, remainingSteps) : 1;
-    const maxToolCalls = exploratory ? Math.min(qaMode === 'interactive' ? 16 : 12, remainingCalls) : 0;
-    const tokens = Math.min(window, (this.limits.maxTokens ?? LIMITS.maxTokens) - used.tokens);
-    const timeAvailable = (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - used.durationMs;
+    const interactive = qaMode === 'interactive';
+    const explicitInteractive = interactive && this.settings.qaSubagent === 'interactive';
+    const remainingSteps = Math.max(1, (this.limits.maxSteps ?? Infinity) - used.steps);
+    const remainingCalls = Math.max(0, (this.limits.maxToolCalls ?? Infinity) - used.toolCalls);
+    const maxSteps = exploratory ? Math.min(interactive ? Infinity : 5, remainingSteps) : 1;
+    const maxToolCalls = exploratory ? Math.min(interactive ? Infinity : 12, remainingCalls) : 0;
+    const tokens = Math.min(explicitInteractive ? Infinity : window, (this.limits.maxTokens ?? Infinity) - used.tokens);
+    const timeAvailable = (this.limits.maxDurationMs ?? Infinity) - used.durationMs;
     const cost = Math.min((this.limits.maxCostUSD ?? Infinity) - used.knownCostUSD, maxEstimatedCostUSD ?? Infinity);
     if (this.exhausted() || cost <= 0 || timeAvailable <= 0 || (maxOutputTokens ?? Infinity) < 32) return;
     const packet = reviewPacket(
       criteria,
       verdict.evidence,
       this.redact,
-      Math.min(3_000, Math.floor((tokens - 800) / 2)),
+      Math.min(3_000, Math.floor((Math.min(tokens, window) - 800) / 2)),
       hasQaScope,
     );
     const duration = timeAvailable - (Date.now() - preparingAt);
@@ -1851,7 +1890,9 @@ export class VerificationTurn {
       this.lastQaTargetKey = targetKey;
     }
     this.baseline ??= {...this.total};
-    const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(duration)]);
+    const signal = Number.isFinite(duration)
+      ? AbortSignal.any([parentSignal, AbortSignal.timeout(duration)])
+      : parentSignal;
     let response: Awaited<ReturnType<VerificationReviewerPort['review']>> | undefined;
     let active = true;
     try {
@@ -1868,6 +1909,7 @@ export class VerificationTurn {
                 maxDurationMs: duration,
                 ...(Number.isFinite(cost) ? {maxCostUSD: Math.min(cost, 1000)} : {}),
               },
+              ...(explicitInteractive ? {contextWindowTokens: window} : {}),
               maxOutputTokens,
               ...(this.settings.exploratory !== undefined ? {exploratory} : {}),
               ...(qaMode
@@ -2158,7 +2200,7 @@ export function verificationStatusLine(verdict: VerificationVerdict, redact = (t
   const {exploratory} = verdict;
   const qaBlocked = isBlockingVerificationQaFailure(exploratory);
   const findings = exploratory?.findings ?? [];
-  const incomplete = !!exploratory?.mode && exploratory.status === 'unknown' && exploratory.scenariosRun === 0;
+  const incomplete = !!exploratory?.mode && exploratory.status === 'unknown';
   const clean = (text: string, limit: number) =>
     redact(text)
       .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
@@ -2199,9 +2241,11 @@ export function verificationStatusLine(verdict: VerificationVerdict, redact = (t
     qaBlocked
       ? `QA Subagent blocked — ${summary}`
       : verdict.status === 'pass'
-        ? authorizedPasses.length
-          ? authorizedTestPassLabel(authorizedPasses)
-          : `✔ Verified: ${verdict.passed}/${verdict.required} criteria`
+        ? incomplete
+          ? `${verdict.passed}/${verdict.required} binding criteria passed.`
+          : authorizedPasses.length
+            ? authorizedTestPassLabel(authorizedPasses)
+            : `✔ Verified: ${verdict.passed}/${verdict.required} criteria`
         : verdict.required
           ? `⚠ Not verified: ${unmet} unmet (${verdict.passed}/${verdict.required} criteria).`
           : '⚠ Not verified: no binding criteria available',

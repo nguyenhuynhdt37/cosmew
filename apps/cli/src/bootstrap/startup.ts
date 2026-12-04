@@ -1,12 +1,4 @@
-import {applyVerificationBrowserConfig, listVerificationBrowserServers} from './verification-browser-config';
-import {
-  createExploratoryVerifier,
-  isAllowedQaBrowserNavigateUrl,
-  isAllowedQaTerminalCommand,
-  isExplorerToolAllowed,
-  type QaInvocationPolicy,
-} from './verification-explorer';
-import {captureVerificationChangedPaths, captureVerificationDiff} from './verification-qa-diff';
+import {captureVerificationChangedPaths} from './verification-qa-diff';
 import {createVerificationSessionChecks, sessionVerification} from './verification-session';
 import {providerAccessPolicy} from './provider-access';
 import {sandboxDependencies} from '@cosmew/tools';
@@ -28,7 +20,6 @@ import {
   GOAL_LIMITS,
   readOptimizationFlags,
   attributeUsage,
-  browserProbeTool,
   normalizeVerificationQaPath,
   goalStartSpecSchema,
   isCodingModel,
@@ -56,8 +47,6 @@ import {
   type ToolPort,
   type ToolResult,
   type TurnBudget,
-  type VerificationQaModel,
-  type VerificationReviewRequest,
   type Usage,
   analysisCapability,
   permissionRuleDecision,
@@ -272,7 +261,6 @@ interface ConversationWiring {
   /** Lower-trust context messages (custom agent catalog / definition), never ModelRequest.instructions. */
   contextNotes?: () => string[];
   budget?: () => TurnBudget | undefined;
-  verificationReadAllowed?: (path: string) => boolean;
   verification?: () => import('@cosmew/contracts').VerificationSettings | undefined;
   /** Plan/review modes cannot be turned into mutating artifact recovery. */
   analysisOnly?: () => boolean;
@@ -624,7 +612,6 @@ export function startup(
       verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
       verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
       verificationPlan: () => tools.verificationPlan?.(),
-      verificationQa: () => tools.verificationQa?.(),
       verificationProbes: () => tools.verificationProbes?.() ?? [],
       verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
       verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
@@ -686,183 +673,6 @@ export function startup(
     if (!info) throw new FutrynError('NOT_FOUND');
     return {account, info};
   };
-  const resolveQaSelection = (currentSelection: Selection, qaModel?: VerificationQaModel): Selection => {
-    if (!qaModel) return currentSelection;
-    const targetAccountId = qaModel.accountId ?? currentSelection.accountId;
-    try {
-      const account = accounts.get(targetAccountId);
-      if (account.status !== 'logged-out') {
-        const model = cachedModel(account, qaModel.modelId);
-        if (model && model.capabilities.text !== 'unsupported' && model.capabilities.streaming !== 'unsupported')
-          return {accountId: account.id, modelId: qaModel.modelId};
-      }
-    } catch {
-      // A removed account or provider cannot serve the requested QA model.
-    }
-    return currentSelection;
-  };
-
-  const reviewForConversation = (wiring: ConversationWiring, conversationTools: ToolPort | undefined) => {
-    const createReviewer = (qa?: ModelInfo, policy?: QaInvocationPolicy) =>
-      createExploratoryVerifier({
-        stream: (request, signal, currentSelection) => {
-          const {account, info} = requireSessionSelection(currentSelection);
-          const adapter = new ProviderAdapter(transport(account), currentSelection.modelId, info);
-          return redactModel(
-            {
-              stream: (request, signal) => adapter.streamOnce(request, signal),
-              generate: (request, signal) => adapter.generate(request, signal),
-            },
-            redactor,
-          ).stream(request, signal);
-        },
-        ...(conversationTools
-          ? {
-              tools: {
-                descriptors: () =>
-                  qa?.capabilities.tools === 'unsupported'
-                    ? []
-                    : [
-                        ...(qa
-                          ? (wiring.tools?.descriptors() ?? []).filter(
-                              tool =>
-                                tool.name === 'read' ||
-                                tool.name === 'grep' ||
-                                tool.name === 'glob' ||
-                                tool.name === 'list_directory',
-                            )
-                          : conversationTools.descriptors()),
-                        ...(conversationTools.verificationProbes?.() ?? []).filter(
-                          tool => !qa || tool.name !== 'verify_terminal' || !!policy?.allowedTerminalCommands?.length,
-                        ),
-                        ...(qa ? (conversationTools.verificationMcpDescriptors?.() ?? []) : []),
-                      ],
-                async invoke(call, signal, mode) {
-                  if (!isExplorerToolAllowed(call.name, mode)) {
-                    return {status: 'denied', content: 'That tool is forbidden during QA verification.'};
-                  }
-                  if (
-                    call.name === 'verify_terminal' &&
-                    !isAllowedQaTerminalCommand(call.input, policy?.allowedTerminalCommands)
-                  ) {
-                    return {
-                      status: 'denied',
-                      content: 'verify_terminal is restricted to commands declared in binding terminal criteria.',
-                    };
-                  }
-                  const browser = browserProbeTool(call.name);
-                  if (browser && policy?.browserServer && browser.server !== policy.browserServer)
-                    return {status: 'denied', content: 'This browser server is outside the QA configuration.'};
-                  if (
-                    browser?.action === 'navigate' &&
-                    !isAllowedQaBrowserNavigateUrl(call.input, policy?.allowedBrowserOrigins)
-                  ) {
-                    return {
-                      status: 'denied',
-                      content:
-                        'Browser navigation is restricted to loopback addresses and origins declared in binding browser criteria.',
-                    };
-                  }
-                  const result = await conversationTools.invoke(call, signal, undefined, undefined, {
-                    propose: async () => false,
-                    ...(qa ? {qaReadPaths: true} : {}),
-                  });
-                  const probe = result.verification?.probe;
-                  if (result.status !== 'ok')
-                    return {
-                      status: result.status,
-                      content: result.content,
-                      ...(qa && probe && (result.status === 'error' || probe.authorizationDenied || probe.policyDenied)
-                        ? {probe}
-                        : {}),
-                    };
-                  const images =
-                    qa?.capabilities.vision === 'supported' &&
-                    probe &&
-                    (probe.kind === 'browser' || probe.kind === 'desktop' || probe.kind === 'mobile') &&
-                    probe.observation.action === 'screenshot'
-                      ? result.attachments?.filter(image => image.mime.startsWith('image/')).slice(0, 1)
-                      : undefined;
-                  return {
-                    status: result.status,
-                    content: result.content,
-                    evidenceId: probe?.digest ?? result.evidenceDigest,
-                    probe,
-                    ...(qa ? {verifiedFiles: result.verification?.readPaths, attachments: images} : {}),
-                  };
-                },
-              },
-            }
-          : {}),
-        redact: text => redactor.text(text),
-      });
-
-    const passiveAndLegacy = createReviewer();
-    return {
-      async review(input: VerificationReviewRequest, signal: AbortSignal) {
-        if (!input.qaMode) return passiveAndLegacy.review(input, signal);
-        signal.throwIfAborted();
-        const selection = resolveQaSelection(input.selection, input.qaModel);
-        const {info} = requireSessionSelection(selection);
-        const fallback =
-          !!input.qaModel &&
-          (input.qaModel.modelId !== selection.modelId ||
-            (input.qaModel.accountId !== undefined && input.qaModel.accountId !== selection.accountId));
-        const notice = 'The configured QA model was unavailable. Used the coding model.';
-        const startedAt = Date.now();
-        input.onProgress?.({
-          phase: 'planning',
-          step: 0,
-          maxSteps: input.budget.maxSteps,
-          detail: fallback ? notice : 'Preparing QA observations.',
-        });
-        const readAllowed = wiring.verificationReadAllowed ?? (() => false);
-        const changedPaths = input.changedPaths?.flatMap(raw => {
-          const path = normalizeVerificationQaPath(raw);
-          return path && readAllowed(path) && redactor.text(path) === path ? [path] : [];
-        });
-        let diffExcerpt = input.diffExcerpt;
-        if (changedPaths?.length && wiring.workspaceRoot) {
-          diffExcerpt = await captureVerificationDiff(
-            wiring.workspaceRoot,
-            changedPaths,
-            readAllowed,
-            text => redactor.text(text),
-            Math.min(12_000, Math.floor(input.budget.maxTokens / 4)),
-            signal,
-          );
-        }
-        const maxDurationMs = input.budget.maxDurationMs - (Date.now() - startedAt);
-        if (maxDurationMs <= 0 || signal.aborted)
-          return {started: false as const, usage: {inputTokens: 0, outputTokens: 0, costUSD: 0}};
-        const budget = {
-          ...input.budget,
-          maxDurationMs,
-          maxTokens: Math.min(input.budget.maxTokens, info.contextLimit ?? Infinity),
-        };
-        const policy: QaInvocationPolicy = {
-          allowedTerminalCommands: input.allowedTerminalCommands,
-          allowedBrowserOrigins: input.allowedBrowserOrigins,
-          browserServer: input.qaBrowser?.server === 'auto' ? undefined : input.qaBrowser?.server,
-        };
-        const outcome = await createReviewer(info, policy).review(
-          {
-            ...input,
-            selection,
-            budget,
-            maxOutputTokens: Math.min(input.maxOutputTokens ?? Infinity, info.outputLimit ?? Infinity),
-            diffExcerpt,
-            changedPaths,
-          },
-          signal,
-        );
-        if (fallback && outcome.exploratory)
-          outcome.exploratory.summary = (notice + ' ' + outcome.exploratory.summary).slice(0, 480);
-        return {...outcome, selection};
-      },
-    };
-  };
-
   const createConversationForSelection = (
     selection: Selection,
     existingSession?: {id: string; messages: Message[]},
@@ -893,11 +703,6 @@ export function startup(
         lessons: wiring.lessons,
         verification: wiring.verification,
         redactVerification: text => redactor.text(text),
-        ...(wiring.verification
-          ? {
-              verificationReviewer: reviewForConversation(wiring, conversationTools),
-            }
-          : {}),
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),
@@ -2390,7 +2195,6 @@ export function startup(
       verificationOracle: (path, signal) =>
         toolsEnabled() ? tools().verificationOracle(path, signal) : Promise.resolve(undefined),
       verificationPlan: () => (toolsEnabled() ? tools().verificationPlan() : undefined),
-      verificationQa: () => (toolsEnabled() ? tools().verificationQa() : undefined),
       verificationProbes: () => (toolsEnabled() ? tools().verificationProbes() : []),
       verificationHasBackgroundTask: () => toolsEnabled() && tools().verificationHasBackgroundTask(),
       verificationBrowserTools: () => (toolsEnabled() ? tools().verificationBrowserTools() : []),
@@ -2403,12 +2207,10 @@ export function startup(
           const descriptor =
             verification && call.name === 'verification_plan'
               ? tools().verificationPlan()
-              : verification && call.name === 'verify_qa'
-                ? tools().verificationQa()
-                : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
-                    item => item.name === call.name,
-                  );
-          if (analysis && (call.name === 'verify_qa' || !analysisCapability(descriptor?.capability)))
+              : [...tools().descriptors(), ...(verification ? tools().verificationProbes() : [])].find(
+                  item => item.name === call.name,
+                );
+          if (analysis && !analysisCapability(descriptor?.capability))
             return {
               callId: call.id,
               name: call.name,
@@ -2654,18 +2456,18 @@ export function startup(
         return catalog ? [catalog] : [];
       },
       budget: () => client?.turnBudget(),
-      verificationReadAllowed,
       verification: () => {
         const settings = appearanceStore.readVerification();
         const snapshot = client?.verification();
-        if (!snapshot) return settings;
-        const {qaModel, qaBrowser, ...restOptions} = snapshot.options ?? {};
+        const maxCorrectionRounds = snapshot ? snapshot.options?.maxCorrectionRounds : settings.maxCorrectionRounds;
         return {
+          mode: snapshot?.mode ?? settings.mode,
           ...(settings.budget ? {budget: settings.budget} : {}),
-          ...restOptions,
-          ...(qaModel ? {qaModel} : {}),
-          ...(qaBrowser ? {qaBrowser} : {}),
-          mode: snapshot.mode,
+          ...(maxCorrectionRounds !== undefined ? {maxCorrectionRounds} : {}),
+          // Existing settings and journals can contain QA data. New turns use the mechanical verifier only.
+          qaSubagent: 'off',
+          exploratory: false,
+          independentReview: false,
         };
       },
       analysisOnly: () => ['plan', 'review'].includes(client?.mode() ?? 'chat'),
@@ -2759,6 +2561,7 @@ export function startup(
     });
 
     client = new FutrynClient({
+      mechanicalVerificationOnly: true,
       redactText: text => redactor.text(text),
       prepareImage: async input => {
         if (
@@ -3091,9 +2894,6 @@ export function startup(
           }
         : {}),
       mcpStatus: () => mcpHub.snapshot(),
-      listVerificationBrowserServers: () => listVerificationBrowserServers(mcpManager),
-      applyVerificationBrowserConfig: (config, server) =>
-        applyVerificationBrowserConfig(mcpManager, directory, config, server),
       mcpManagerSnapshot: () => mcpManager.snapshot(),
       manageMcp: (action, signal) => mcpManager.perform(action, signal, canonicalWorkspace),
       searchMcpStatus: () => webSearch.status(),

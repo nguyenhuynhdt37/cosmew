@@ -245,18 +245,22 @@ test('IPC v6 forwards all desktop notifications and invokes background delivery 
       close: () => replies.clear(),
     });
     remote.onDesktopNotification(notification => ui.push(notification));
+    await turn('unknown-focus');
+    remote.reportFocus(true);
     await turn('focused');
     remote.reportFocus(false);
     await turn('blurred');
     remote.reportFocus(true);
     await turn('refocused');
     expect(ui.map(notification => notification.id)).toEqual([
+      'turn:unknown-focus:completed',
       'turn:focused:completed',
       'turn:blurred:completed',
       'turn:refocused:completed',
     ]);
     expect(background.map(notification => notification.id)).toEqual([
       'turn:detached:completed',
+      'turn:unknown-focus:completed',
       'turn:blurred:completed',
     ]);
     await remote.shutdown();

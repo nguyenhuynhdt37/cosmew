@@ -10,7 +10,6 @@ import {
 } from '@cosmew/contracts';
 import {CosmewIpcHost, RemoteCosmewClient, type RemoteClientMessage, type RemoteBackendMessage} from '@cosmew/sdk';
 import type {McpServerSpec} from '@cosmew/mcp';
-import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
 import {
   buildVerificationBrowserArgs,
   verificationBrowserKind,
@@ -203,7 +202,7 @@ test('adapter argv replaces managed flags and uses the dedicated profile directo
   }
 });
 
-test('IPC v6 persists QA options and applies only an explicitly selected user MCP configuration', async () => {
+test('IPC v6 rejects retired QA options without altering user or repository MCP configuration', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-qa-ipc-')));
   const state = join(root, 'state');
   const project = join(root, 'project');
@@ -255,55 +254,14 @@ test('IPC v6 persists QA options and applies only an explicitly selected user MC
   };
   try {
     const initial = readFileSync(stateMcp, 'utf8');
-    await remote.setVerificationOptions({qaSubagent: 'interactive', qaBrowser: browser});
-    expect(remote.verification().options?.qaBrowser).toEqual(browser);
-    expect(readFileSync(stateMcp, 'utf8')).toBe(initial);
-    expect(await remote.listVerificationBrowserServers()).toEqual([
-      {name: 'playwright', kind: 'playwright', connected: false, toolCount: 0},
-    ]);
-    expect((await remote.applyVerificationBrowserConfig('playwright-repo')).applied).toBe(false);
-    expect(readFileSync(stateMcp, 'utf8')).toBe(initial);
-    await app.connectMcp();
-    const priorIdentity = app.mcpManager.hub.servers()[0]?.identity;
-    const result = await remote.applyVerificationBrowserConfig();
-    expect(result).toMatchObject({applied: true, server: 'playwright', snapshot: {options: {qaBrowser: browser}}});
-    expect(await remote.listVerificationBrowserServers()).toEqual([
-      {name: 'playwright', kind: 'playwright', connected: true, toolCount: 1},
-    ]);
-    expect(app.mcpManager.hub.servers()[0]?.identity).not.toBe(priorIdentity);
-    expect(JSON.parse(readFileSync(stateMcp, 'utf8'))).toEqual({
-      other: true,
-      mcpServers: {
-        playwright: {
-          ...userAdapter,
-          args: [
-            userAdapter.args[0],
-            '--caps',
-            'vision',
-            '--browser',
-            'chromium',
-            '--isolated',
-            '--viewport-size',
-            '1280x800',
-          ],
-        },
-        other,
-      },
+    await expect(remote.setVerificationOptions({qaSubagent: 'interactive', qaBrowser: browser})).rejects.toMatchObject({
+      code: 'UNSUPPORTED',
     });
+    expect(remote.verification().options?.qaBrowser).toBeUndefined();
+    expect((await remote.applyVerificationBrowserConfig('playwright')).applied).toBe(false);
+    expect(readFileSync(stateMcp, 'utf8')).toBe(initial);
     expect(await Bun.file(bad.env.FIXTURE_PROBE).exists()).toBe(false);
     expect(readFileSync(repositoryMcp, 'utf8')).toBe(JSON.stringify({mcpServers: {'playwright-repo': bad}}));
-    await remote.call('setVerificationMode', 'strict', 'user');
-    expect(new FileAppearanceStore({stateDirectory: state}).readVerification()).toEqual({
-      mode: 'strict',
-      qaSubagent: 'interactive',
-      qaBrowser: browser,
-    });
-    expect((await remote.setVerificationOptions({qaBrowser: null})).options?.qaBrowser).toBeUndefined();
-    expect(new FileAppearanceStore({stateDirectory: state}).readVerification().qaBrowser).toEqual(browser);
-    await remote.setVerificationOptions({qaBrowser: null, qaBlocking: false}, 'user');
-    const saved = new FileAppearanceStore({stateDirectory: state}).readVerification();
-    expect(saved).toEqual({mode: 'strict', qaSubagent: 'interactive', qaBlocking: false});
-    expect(remote.verification().options?.qaBrowser).toBeUndefined();
   } finally {
     remote.detach();
     await host.dispose();

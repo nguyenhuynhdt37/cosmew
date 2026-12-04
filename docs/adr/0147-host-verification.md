@@ -1,5 +1,8 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
+QA subagent và reviewer tự động đã ngừng trong Cosmew ở contract 1.103. Các mục
+QA bên dưới ghi lại lịch sử triển khai. [ADR 0161](0161-retire-automated-verification-qa.md)
+
 Ngày 2026-12-01. Áp dụng cho R01 giai đoạn 1–8 và bản vá lượt live từ `18fc6221`. Contract 1.86 đưa vào bộ điều khiển, 1.87 thêm probe runtime, 1.88 thêm Adaptive, 1.89 bổ sung đường dẫn oracle đa nền tảng, 1.90 theo dõi ghi qua shell, 1.91 bổ sung phát hiện bề mặt sản phẩm cùng bằng chứng CLI/HTTP, 1.92 mở rộng kiểm chứng TUI, 1.93 mở rộng kiểm chứng trình duyệt, 1.94 thêm adapter UI desktop/mobile qua MCP, 1.95 thêm gói chẩn đoán, nhiều vòng sửa cùng kiểm tra hồi quy, 1.96 thêm độ mới khi mở lại và kiểm tra lưu bền, 1.97 thêm QA subagent tương tác và 1.98 thêm cấu hình trình duyệt QA. Host và UI hiện dùng [IPC v6](../contracts/remote-ipc.md). R01 giữ schema SQLite hiện tại.
 
 Nguồn thiết kế và điểm tích hợp: [R01 design](../research/R01/design.md), [R01 survey](../research/R01/survey.md)
@@ -474,6 +477,19 @@ khi chạy QA. QA có thể tự thu bằng chứng cho tiêu chí runtime đư�
   lưu để core kiểm tra tiêu chí. Biên nhận từ chối giữ tiêu chí ở `blocked`, không tạo ID
   trích dẫn và kết thúc việc gọi probe của QA trong lượt. IPC dùng v6 và SQLite giữ schema cũ. Host
   verification Off giữ JSONL 1.85 và không thu Git diff QA.
+- Sau thao tác trên trình duyệt, kết quả QA đạt cần trích biên nhận snapshot hoặc
+  ảnh chụp được thu sau thao tác cuối. Khi kết luận đạt còn thiếu bằng chứng và
+  còn có thể dùng công cụ, QA tiếp tục kiểm tra. Kết quả còn thiếu khi chạy xong
+  được ghi là chưa hoàn tất và hiển thị riêng với kiểm tra binding.
+- Interactive QA được chọn tường minh dùng các giới hạn người dùng đặt cho QA và
+  phần ngân sách còn lại của lượt. Khi không đặt giới hạn bước, lần gọi công cụ
+  hoặc thời gian, QA không tự áp một trần cho các mục đó. Giới hạn token theo cửa
+  sổ model và quy tắc hủy phiên vẫn áp dụng. `qaActivity.maxSteps` bằng 0 khi
+  không đặt trần bước. QA tự kích hoạt giữ phần dự trữ và các trần hiện có.
+- Lượt QA giữ biên nhận riêng cho từng probe. Khi văn bản hoặc ảnh lặp nguyên
+  nội dung, yêu cầu model tham chiếu lần xuất hiện trước. Văn bản chỉ đổi ở giữa
+  có thể gửi đoạn thay đổi cùng số dòng đầu/cuối giữ nguyên, tham chiếu trực tiếp
+  một bản đầy đủ. Nội dung mới và kết quả kiểm tra vẫn có trong ngữ cảnh QA.
 
 Bản kiểm tra Red-Team khóa tám điểm trên luồng QA
 

@@ -1,5 +1,11 @@
 # Agent events và commands
 
+## Kiểm chứng cơ học và dữ liệu QA lịch sử (contract 1.103)
+
+Cosmew gỡ QA subagent và reviewer tự động. `/verify` vẫn mở kiểm chứng host
+và `/verify check` vẫn chạy phép kiểm cơ học. SDK từ chối đặt tùy chọn QA trên
+host Cosmew. Dữ liệu QA lịch sử vẫn giải mã được. [ADR 0161](../adr/0161-retire-automated-verification-qa.md)
+
 ## Dọn terminal nền trong `cosmew exec` (contract 1.102)
 
 `BackgroundTask.tty?: true` đánh dấu shell chạy trong PTY. SDK, snapshot IPC và
@@ -14,6 +20,14 @@ JSONL, schema SQLite và cách dừng mặc định của TUI giữ nguyên. [AD
 The `read` schema adds an optional `column` for paging within one line of a plain-text file.
 Line offsets and event payloads keep their existing shapes. See the
 [tool contract](tools-and-permissions.md) and [ADR 0160](../adr/0160-read-column-continuation.md).
+
+## Explicit Interactive QA budgets (contract 1.100)
+
+Explicit Interactive QA uses configured verification and remaining turn limits.
+`VerificationReviewRequest.contextWindowTokens` carries the per-request model
+context limit independently from the total QA token budget. Progress uses
+`qaActivity.maxSteps: 0` when no step limit applies. IPC and JSONL envelope
+versions stay unchanged. [ADR 0147](../adr/0147-host-verification.md)
 
 ## Live cache diagnostics (contract 1.99)
 
@@ -612,6 +626,7 @@ không được cấp quyền. Completion shell `<task-notification>` vào cùng
 đường với background subagent trước khi event có delivery xuất hiện. Task execution là live-only;
 inbox đã lưu tồn tại qua restart. Không thêm SQLite migration.
 
+
 ## P3 SDK (introduced in 1.39, current contract 1.40; ADR 0074)
 
 `WorkspaceDiffReport` thêm effective `base` và `capabilities` theo nguồn; SDK nhận optional base.
@@ -672,6 +687,7 @@ No new lifecycle event, permission grant or storage schema is introduced.
 Headless envelopes use 1.49. See the tools contract and ADR 0097 for conflict and
 unsupported-file behavior; unresolved worktrees remain available for review.
 
+
 ### Standalone summary billing (contract 1.50, ADR 0098)
 
 `SessionRecord.additionalUsage` optionally carries billed requests without an
@@ -680,6 +696,7 @@ turns or copying historical charges into a fork. SQLite schema 12 stores it
 separately; future schema versions fail closed. `knownCostUSD` exposes a lower
 bound for budget guards when aggregate pricing is unknown. Headless envelopes use
 1.50; event payloads are unchanged.
+
 
 ## MCP management (contract1.54)
 

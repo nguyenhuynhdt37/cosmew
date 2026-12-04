@@ -14,12 +14,7 @@ import {
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
 import {basename} from 'node:path';
-import {
-  BYPASS_PERMISSIONS_WARNING,
-  formatResumeVerificationNotice,
-  type ToolCall,
-  type VerificationFreshness,
-} from '@cosmew/contracts';
+import {formatResumeVerificationNotice, type ToolCall, type VerificationFreshness} from '@cosmew/contracts';
 import {parseMemoryCitations, parseSlashCommand, type RemoteCosmewClient} from '@cosmew/sdk';
 import {useStatus, useClientState, useClientEvents, type CosmewClient} from './contexts/client';
 import {InputScope} from './contexts/input-scope';
@@ -304,7 +299,7 @@ export function SolidShell(props: SolidShellProps) {
     });
   });
   const detail = useDetailedTranscript(false);
-  const notices = useNotices(16, {subscribeSubagents: false});
+  const notices = useNotices(3, {subscribeSubagents: false, durationMs: 8000});
   const notifications = new TaskNotifications();
   const plan = usePlan();
   const permissions = usePermissions();
@@ -1058,7 +1053,7 @@ export function SolidShell(props: SolidShellProps) {
   const warning = () =>
     [
       textSelection() ? selectionMessage() : undefined,
-      status().permissionMode === 'bypassPermissions' ? BYPASS_PERMISSIONS_WARNING : undefined,
+      status().permissionMode === 'bypassPermissions' ? 'Bypass active · review with /permissions' : undefined,
       ready() && status().activeModel && !status().toolsEnabled
         ? 'Chat only: project tools are unavailable for this model. Choose /model or refresh model metadata.'
         : undefined,

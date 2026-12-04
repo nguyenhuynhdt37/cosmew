@@ -98,7 +98,8 @@ export function verificationQaActivityLine(verdict: VerificationVerdict | null |
   if (!activity) return undefined;
   const tool = activity.tool ? single(activity.tool, 40) : '';
   const detail = activity.detail ? single(activity.detail, 160) : '';
-  return `QA Subagent: ${activity.phase} step ${activity.step}/${activity.maxSteps}${tool ? ` · ${tool}` : ''}${detail ? ` — ${detail}` : ''}`;
+  const step = activity.maxSteps ? `${activity.step}/${activity.maxSteps}` : String(activity.step);
+  return `QA Subagent: ${activity.phase} step ${step}${tool ? ` · ${tool}` : ''}${detail ? ` — ${detail}` : ''}`;
 }
 
 /** `src/cart.ts:42 · evidence ev-3` for a QA finding; empty when the finding cites neither. */
@@ -182,15 +183,7 @@ export function verificationRerunPrompt(
       : verdict && status.state === 'unmet'
         ? ` ${verdict.passed}/${verdict.required} criteria passed.`
         : '';
-  const qa = verdict?.exploratory;
-  const incompleteQa =
-    qa?.status === 'unknown' ||
-    qa?.scenariosRun === 0 ||
-    (verdict && ['budget', 'unavailable', 'interrupted', 'cancelled'].includes(verdict.stopReason));
-  const qaInstructions = [
-    'Run verify_qa when available. For web apps, start a loopback dev/preview server if needed.',
-    "Clearly explain the verification and QA results and any findings in the user's language, using the original request or conversation as a guide.",
-  ];
+  const incomplete = verdict && ['budget', 'unavailable', 'interrupted', 'cancelled'].includes(verdict.stopReason);
   const lines = targets
     .slice(0, RERUN_CRITERIA_LIMIT)
     .map(criterion => `- [${safeCriterionId(criterion.id) || 'criterion'}] (last status: ${criterion.status})`);
@@ -200,17 +193,15 @@ export function verificationRerunPrompt(
       targets.length
         ? `Re-verify the previous request in this session.${reason}`
         : 'Re-verify the current changes in this session.',
-      ...(incompleteQa
-        ? [
-            'The previous verification or QA run was incomplete or encountered an error. Retry QA with fresh observations.',
-          ]
+      ...(incomplete
+        ? ['The previous verification was incomplete. Gather fresh evidence for the pending checks.']
         : []),
       targets.length
         ? 'Re-check these binding acceptance criteria with fresh evidence against the current codebase and fix any issues found:'
         : 'Verify the current changes with fresh evidence and fix any real issues found.',
       ...lines,
       ...more,
-      ...qaInstructions,
+      "Report the checks run, their results and any remaining gaps in the user's language.",
     ].join('\n'),
   };
 }

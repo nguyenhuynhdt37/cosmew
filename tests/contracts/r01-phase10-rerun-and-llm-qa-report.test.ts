@@ -136,14 +136,15 @@ test.each(['budget', 'unavailable', 'interrupted', 'cancelled'] as const)(
   stopReason => {
     const prompt = rerun(snapshot({...passing, stopReason}));
     expect(prompt).toContain('incomplete');
-    expect(prompt).toContain('verify_qa');
+    expect(prompt).not.toContain('verify_qa');
   },
 );
 
-test('rerun can retry inconclusive or zero-scenario QA without echoing its summary', () => {
+test('rerun uses mechanical criteria when historical QA was inconclusive', () => {
   for (const result of [{status: 'unknown' as const}, {scenariosRun: 0}]) {
     const prompt = rerun(snapshot({...passing, exploratory: {...advisory.exploratory, ...result}}));
-    expect(prompt).toContain('incomplete');
+    expect(prompt).toContain('binding acceptance criteria');
+    expect(prompt).not.toContain('verify_qa');
   }
   const qa = {
     ...advisory.exploratory,
@@ -167,7 +168,7 @@ test.each(['light', 'strict', 'adaptive'] as const)(
       expect(prompt).toStartWith(currentChanges);
       expect(isVerificationRerunPrompt(prompt)).toBe(true);
       expect(prompt).toContain('fresh evidence');
-      expect(prompt).toContain('loopback dev/preview server');
+      expect(prompt).toContain('Report the checks run');
       expect(prompt).toContain("user's language");
     }
   },

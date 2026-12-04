@@ -107,9 +107,9 @@ export type HeadlessEvent = {
     | '1.95'
     | '1.96'
     | '1.98'
-    | '1.99'
     | '1.100'
     | '1.101'
+    | '1.102'
     | typeof import('./models').CONTRACT_VERSION;
   seq: number;
 } & (

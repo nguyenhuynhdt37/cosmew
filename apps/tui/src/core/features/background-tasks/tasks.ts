@@ -13,12 +13,13 @@ export function taskStatusLabel(task: VisibleTask): string {
 }
 
 /** UI projection only. Foreground children stay foreground and retain their SDK stop path. */
-export function sessionTasks(client: CosmewClient): VisibleTask[] {
+export function sessionTasks(client: CosmewClient, {runningOnly = false} = {}): VisibleTask[] {
   if (!client.toolsEnabled()) return [];
-  const background = client.backgroundTasks();
+  const background = client.backgroundTasks().filter(task => !runningOnly || task.status === 'running');
+  const backgroundIds = new Set(background.map(task => task.id));
   const foreground: VisibleTask[] = client
     .subagents()
-    .filter(agent => !background.some(task => task.id === agent.id))
+    .filter(agent => (!runningOnly || agent.status === 'running') && !backgroundIds.has(agent.id))
     .map(agent => ({
       id: agent.id,
       kind: 'agent',
@@ -33,8 +34,11 @@ export function sessionTasks(client: CosmewClient): VisibleTask[] {
               ? 'running'
               : 'stopped',
       startedAt: agent.createdAt,
-      outputTail: (agent.summary || agent.steps.map(step => step.text ?? step.output ?? '').join('\n')).slice(-8192),
+      outputTail: runningOnly
+        ? ''
+        : (agent.summary || agent.steps.map(step => step.text ?? step.output ?? '').join('\n')).slice(-8192),
     }));
+  if (runningOnly) return [...background, ...foreground];
   const waiting = new Set(
     client
       .listPendingPermissions()

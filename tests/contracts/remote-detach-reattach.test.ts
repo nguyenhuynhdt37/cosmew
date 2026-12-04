@@ -154,6 +154,7 @@ test('reattach replays flushed deltas and tool results once, then broadcasts liv
     expect(second.activeStreamId()).toBe(id);
     expect(second.activeStreamPrompt()).toBe('test prompt');
     second.reportFocus(false);
+    third.reportFocus(true);
     const secondStream = collect(second.attachActiveStream());
     const thirdStream = collect(third.attachActiveStream());
     end.resolve();

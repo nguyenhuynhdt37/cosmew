@@ -3,6 +3,41 @@ import type {ModelEvent, SubagentSummaryView} from '@cosmew/contracts';
 import {child, dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {openSolid} from './solid-session';
 
+test('shell task controls keep command arguments out of the composer even at wide widths', async () => {
+  let taskReads = 0;
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => {
+      taskReads++;
+      return [
+        {
+          id: 'shell-task',
+          kind: 'shell',
+          status: 'running',
+          description: 'export FIXTURE=COMMAND_ARGUMENT_MARKER && bun test',
+          outputTail: '',
+          startedAt: '',
+        },
+      ];
+    },
+  });
+  client.createSession();
+  const ui = await openSolid(client, {width: 160});
+  try {
+    expect(ui.frame()).toContain('Tasks');
+    expect(ui.frame()).not.toContain('COMMAND_ARGUMENT_MARKER');
+    const initialReads = taskReads;
+    client.emitReactiveEvent('streaming');
+    await Bun.sleep(75);
+    expect(taskReads).toBe(initialReads);
+    await ui.handleKey('ArrowDown');
+    expect(ui.frame()).toContain('enter to open');
+    expect(ui.frame()).not.toContain('export FIXTURE');
+  } finally {
+    await ui.close();
+  }
+});
+
 test('short narrow task area keeps the selected child visible and opens that child', async () => {
   const children = Array.from({length: 4}, (_, i) => ({
     ...child,
@@ -69,7 +104,7 @@ test('Down discovers a foreground child while chatting, opens its output and sto
     await ui.waitFor('Main response continues.');
     expect(ui.frame()).toContain('Inspect live module');
     expect(ui.frame().match(/Inspect live module/g)).toHaveLength(1);
-    expect(ui.frame()).toContain('↓ to manage');
+    expect(ui.frame()).toContain('Tasks · ↓/ctrl+n to manage');
     expect(ui.frame()).not.toContain('PRIVATE_CHILD_OUTPUT');
     await ui.handleKey('ArrowDown');
     expect(ui.frame()).toContain('agent 1/1');

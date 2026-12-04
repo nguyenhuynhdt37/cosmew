@@ -125,15 +125,16 @@ test('external editor and suspend callbacks run through the runtime suspension h
   }
 });
 
-test('shell shows the required bypass warning and updates it when permission mode changes', async () => {
+test('shell keeps a short bypass warning while the mode is active', async () => {
   const {BYPASS_PERMISSIONS_WARNING} = await import('@cosmew/contracts');
   const {client} = dialogFixture({permissionMode: 'bypassPermissions'});
   const view = await renderSolid(() => <SolidShell />, {client, width: 160, rows: 30});
   try {
-    expect(view.frame()).toContain(BYPASS_PERMISSIONS_WARNING.split('.')[0]!);
+    expect(view.frame()).toContain('Bypass active');
+    expect(view.frame()).not.toContain(BYPASS_PERMISSIONS_WARNING.split('.')[0]!);
     client.setPermissionMode('default');
     await view.flush();
-    expect(view.frame()).not.toContain(BYPASS_PERMISSIONS_WARNING.split('.')[0]!);
+    expect(view.frame()).not.toContain('Bypass active');
   } finally {
     await view.unmount();
   }

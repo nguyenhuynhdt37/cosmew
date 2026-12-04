@@ -361,6 +361,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
   };
 
   host = new CosmewIpcHost(client, transport, {
+    onBackgroundNotification: notification => void sendOsDesktopNotification(notification),
     onShutdown: async () => {
       await flushAndClose();
       if (!shuttingDown) {

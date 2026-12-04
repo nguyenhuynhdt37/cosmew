@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createSignal} from 'solid-js';
+import {createSignal, onCleanup} from 'solid-js';
 import {Box, Text} from './primitives';
 import {useEvents} from '../contexts/client';
 import {useTheme} from '../contexts/theme';
@@ -41,24 +41,45 @@ export function Notices(props: NoticesProps) {
     </Box>
   );
 }
-export function useNotices(limit = 16, {subscribeSubagents = true}: {subscribeSubagents?: boolean} = {}) {
+export function useNotices(limit = 16, {subscribeSubagents = true, durationMs = 0} = {}) {
   const [notices, setNotices] = createSignal<TranscriptNotice[]>([]);
-  const addNotice = (notice: string | Omit<TranscriptNotice, 'id'>) =>
-    setNotices(previous =>
-      [
-        ...previous,
-        {
-          id: crypto.randomUUID(),
-          ...(typeof notice === 'string' ? {text: notice} : notice),
-          text: safeText(typeof notice === 'string' ? notice : notice.text),
-        },
-      ].slice(-Math.max(1, limit)),
-    );
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const clearTimer = (id: string) => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  };
+  const clearTimers = () => timers.forEach((_timer, id) => clearTimer(id));
+  onCleanup(clearTimers);
+  const addNotice = (notice: string | Omit<TranscriptNotice, 'id'>) => {
+    const input = typeof notice === 'string' ? {text: notice} : notice;
+    const item = {...input, id: crypto.randomUUID(), text: safeText(input.text)};
+    setNotices(previous => {
+      const items = [...previous, item];
+      const keep = Math.max(1, limit);
+      items.slice(0, Math.max(0, items.length - keep)).forEach(dropped => clearTimer(dropped.id));
+      return items.slice(-keep);
+    });
+    if (durationMs > 0)
+      timers.set(
+        item.id,
+        setTimeout(() => {
+          timers.delete(item.id);
+          setNotices(items => items.filter(other => other.id !== item.id));
+        }, durationMs),
+      );
+  };
   useEvents({
     subagent: notice => {
       if (subscribeSubagents)
         addNotice({text: subagentNotice(notice), kind: 'event', ok: notice.status === 'completed'});
     },
   });
-  return {notices, addNotice, clearNotices: () => setNotices([])};
+  return {
+    notices,
+    addNotice,
+    clearNotices: () => {
+      clearTimers();
+      setNotices([]);
+    },
+  };
 }

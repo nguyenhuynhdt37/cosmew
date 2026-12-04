@@ -1,23 +1,12 @@
 import {callClient, isRemoteClient} from '../../client-call';
 import {themeSelection} from '../../theme/theme';
 import {
-  DEFAULT_QA_VIEWPORTS,
   FutrynError,
   PERMISSION_MODES,
   formatDurationMs,
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
-  validMcpServerName,
-  verificationBrowserEngineSchema,
-  verificationBrowserProfileSchema,
-  verificationLoopbackUrlSchema,
   verificationModeSchema,
-  verificationQaBrowserSchema,
-  verificationQaModeSchema,
-  verificationQaModelSchema,
-  type VerificationBrowserViewport,
-  type VerificationQaBrowser,
-  type VerificationQaModel,
   parseBatchCommand,
   parseGoalCommand,
   parseLoopCommand,
@@ -25,12 +14,7 @@ import {
   type PermissionMode,
 } from '@cosmew/contracts';
 import {parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
-import {
-  verificationBrowserSummary,
-  verificationRerunPrompt,
-  verificationReport,
-  verificationStatusNotice,
-} from './verification/logic';
+import {verificationRerunPrompt, verificationReport, verificationStatusNotice} from './verification/logic';
 
 export interface CommandHost {
   client: CosmewClient;
@@ -810,195 +794,8 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
   }
 }
 
-const VERIFY_BROWSER_USAGE =
-  '/verify browser [server|engine|executable|headless|profile|cdp|url|viewports|https-errors|device|apply|default]';
 export const VERIFY_USAGE =
-  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify exploratory|review <on|off> · /verify qa <off|readonly|interactive> · /verify qa-blocking <on|off> · /verify qa-model <modelId|accountId:modelId|default> · /verify isolate-probes <on|off> · /verify report [md|json] · ' +
-  VERIFY_BROWSER_USAGE;
-
-const [desktop, mobile] = DEFAULT_QA_VIEWPORTS;
-const BROWSER_VIEWPORTS = {
-  desktop: [desktop],
-  mobile: [mobile],
-  tablet: [{name: 'tablet', width: 768, height: 1024}],
-  both: [desktop, mobile],
-} satisfies Record<string, VerificationBrowserViewport[]>;
-
-function parseBrowserViewports(value: string): VerificationBrowserViewport[] | undefined {
-  if (Object.hasOwn(BROWSER_VIEWPORTS, value)) return BROWSER_VIEWPORTS[value as keyof typeof BROWSER_VIEWPORTS];
-  const sizes = value.split(',', 5);
-  if (sizes.length > 4) return;
-  const viewports: VerificationBrowserViewport[] = [];
-  for (const size of sizes) {
-    const match = /^(\d{1,4})x(\d{1,4})$/.exec(size.trim());
-    if (!match) return;
-    viewports.push({width: Number(match[1]), height: Number(match[2])});
-  }
-  return viewports;
-}
-
-function hasLoopbackPort(value: string, cdp: boolean): boolean {
-  const match = /^(http|ws):\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(?=[/?#]|$)/i.exec(value);
-  return !!match && Number(match[2]) > 0 && (cdp || match[1]!.toLowerCase() === 'http');
-}
-
-async function verifyBrowserCommand(host: CommandHost, args: string): Promise<void> {
-  const {client} = host;
-  const rawAction = args.split(/\s/, 1)[0]!;
-  const action = rawAction.toLowerCase();
-  const value = args.slice(rawAction.length).trim();
-  const token = value.toLowerCase();
-  const current = client.verification().options?.qaBrowser;
-  const usage = (syntax: string) => host.notice(`Usage: /verify browser ${syntax}`);
-  if (/[\p{Cc}\p{Cf}]/u.test(value)) return host.notice('Invalid QA browser argument. Remove control characters.');
-  if (!action) {
-    const servers = await callClient(client, 'listVerificationBrowserServers');
-    const lines: string[] = [
-      current
-        ? `QA browser · ${verificationBrowserSummary(current)}`
-        : `QA browser defaults · auto engine · desktop ${desktop.width}x${desktop.height} · mobile ${mobile.width}x${mobile.height}`,
-    ];
-    if (!servers.length) lines.push('No browser MCP servers configured. See /mcp.');
-    for (const {name, kind, connected, toolCount} of servers)
-      lines.push(
-        `${name} (${kind}) · ${connected ? 'connected' : 'disconnected'} · ${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`,
-      );
-    if (current && servers.some(({kind}) => kind === 'playwright' || kind === 'chrome-devtools'))
-      lines.push('Use /verify browser apply [server] to update a supported user MCP adapter.');
-    host.notice(lines.join('\n'));
-    return;
-  }
-  if (action === 'apply') {
-    if (value && !validMcpServerName(value)) return usage('apply [server]');
-    const result = value
-      ? await callClient(client, 'applyVerificationBrowserConfig', value)
-      : await callClient(client, 'applyVerificationBrowserConfig');
-    const outcome = result.applied ? 'QA browser settings applied' : 'QA browser settings not applied';
-    host.notice(`${outcome}${result.server ? ` (${result.server})` : ''} · ${result.message}`);
-    return;
-  }
-  if (action === 'default') {
-    if (value) return usage('default');
-    await callClient(client, 'setVerificationOptions', {qaBrowser: null});
-    host.notice('QA browser reset to defaults for this session.');
-    return;
-  }
-  const reset = token === 'default';
-  const next: VerificationQaBrowser = {...current};
-  switch (action) {
-    case 'server':
-      if (!validMcpServerName(value)) return usage('server <name|auto>');
-      next.server = token === 'auto' ? 'auto' : value;
-      break;
-    case 'engine': {
-      const engine = verificationBrowserEngineSchema.safeParse(token);
-      if (!engine.success) return usage(`engine <${verificationBrowserEngineSchema.options.join('|')}>`);
-      next.engine = engine.data;
-      break;
-    }
-    case 'executable':
-      if (reset) delete next.executablePath;
-      else next.executablePath = value;
-      break;
-    case 'headless':
-    case 'https-errors':
-      if (token !== 'on' && token !== 'off') return usage(`${action} <on|off>`);
-      next[action === 'headless' ? 'headless' : 'ignoreHttpsErrors'] = token === 'on';
-      break;
-    case 'profile':
-      if (reset) delete next.profileMode;
-      else {
-        const profile = verificationBrowserProfileSchema.safeParse(token);
-        if (!profile.success) return usage('profile <isolated|persistent|default>');
-        next.profileMode = profile.data;
-      }
-      break;
-    case 'cdp':
-    case 'url': {
-      const field = action === 'cdp' ? 'cdpEndpoint' : 'baseUrl';
-      if (reset) delete next[field];
-      else {
-        if (
-          !hasLoopbackPort(value, action === 'cdp') ||
-          (action === 'url' && !verificationLoopbackUrlSchema.safeParse(value).success)
-        )
-          return host.notice(
-            `Invalid QA browser ${action}. Use a loopback ${action === 'cdp' ? 'HTTP or WebSocket' : 'HTTP'} URL with an explicit port, or default.`,
-          );
-        next[field] = value;
-      }
-      break;
-    }
-    case 'viewports':
-      if (reset) delete next.viewports;
-      else {
-        const viewports = parseBrowserViewports(token);
-        if (!viewports) return usage('viewports <desktop|mobile|tablet|both|WxH[,WxH]|default>');
-        next.viewports = viewports;
-      }
-      break;
-    case 'device':
-      if (reset) delete next.device;
-      else next.device = value;
-      break;
-    default:
-      return host.notice(`Usage: ${VERIFY_BROWSER_USAGE}`);
-  }
-  const parsed = verificationQaBrowserSchema.safeParse(next);
-  if (!parsed.success) {
-    const details: Partial<Record<string, string>> = {
-      executable: 'Use an absolute path or default.',
-      viewports: 'Use up to four sizes between 240x240 and 3840x2160, a preset, or default.',
-      device: 'Use a device name up to 80 characters or default.',
-      cdp: 'Use a valid loopback HTTP or WebSocket URL or default.',
-    };
-    const detail = details[action];
-    return host.notice(`Invalid QA browser ${action}.${detail ? ` ${detail}` : ''}`);
-  }
-  const qaBrowser = Object.keys(parsed.data).length ? parsed.data : null;
-  await callClient(client, 'setVerificationOptions', {qaBrowser});
-  host.notice(
-    qaBrowser
-      ? `QA browser updated for this session · ${verificationBrowserSummary(qaBrowser)}`
-      : 'QA browser reset to defaults for this session.',
-  );
-}
-
-const QA_MODE_NOTICES = {
-  off: 'QA Subagent off for this session.',
-  readonly: 'QA Subagent readonly for this session · it reads the workspace and collects read-only evidence.',
-  interactive:
-    'QA Subagent interactive for this session · it drives MCP, PTY and HTTP probes through the ToolDispatcher and may not edit code.',
-} as const;
-
-/**
- * `/verify qa-model` argument. Like the CLI, a model ID keeps its exact spelling, including case,
- * slashes and colons; `accountId:modelId` is split only when the prefix names a configured account,
- * so colon-bearing model IDs such as `llama3:8b` stay intact.
- */
-export function parseVerificationQaModel(
-  raw: string,
-  accountIds: readonly string[],
-): VerificationQaModel | null | undefined {
-  if (!raw || /[\s\p{Cc}\p{Cf}]/u.test(raw) || raw.startsWith('-')) return undefined;
-  if (raw.toLowerCase() === 'default') return null;
-  const colon = raw.indexOf(':');
-  const accountId = colon > 0 ? raw.slice(0, colon) : undefined;
-  const candidate =
-    accountId !== undefined && accountIds.includes(accountId)
-      ? {accountId, modelId: raw.slice(colon + 1)}
-      : {modelId: raw};
-  const parsed = verificationQaModelSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : undefined;
-}
-
-function configuredAccountIds(client: CosmewClient): string[] {
-  try {
-    return client.listAccounts().map(account => account.id);
-  } catch {
-    return [];
-  }
-}
+  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify report [md|json]';
 
 function recheckFailure(error: unknown): string {
   const code = error instanceof FutrynError ? error.code : 'ERROR';
@@ -1016,8 +813,6 @@ async function verifyCommand(host: CommandHost, args: string): Promise<boolean |
   const target = rest.join(' ').trim();
   const toggle = target.toLowerCase();
   switch (sub) {
-    case 'browser':
-      return await verifyBrowserCommand(host, args.trim().slice(rawSub.length).trim());
     case 'check': {
       await host.beforeWork?.();
       let result;
@@ -1070,57 +865,14 @@ async function verifyCommand(host: CommandHost, args: string): Promise<boolean |
       return;
     }
     case 'exploratory':
-    case 'review': {
-      if (toggle !== 'on' && toggle !== 'off') break;
-      const value = toggle === 'on';
-      await callClient(
-        client,
-        'setVerificationOptions',
-        sub === 'review' ? {independentReview: value} : {exploratory: value},
-      );
-      host.notice(
-        `${sub === 'review' ? 'Independent review' : 'Exploratory verification'} ${toggle} for this session.`,
-      );
-      return;
-    }
-    case 'qa': {
-      const qaMode = verificationQaModeSchema.safeParse(toggle);
-      if (!qaMode.success) break;
-      await callClient(client, 'setVerificationOptions', {qaSubagent: qaMode.data});
-      host.notice(QA_MODE_NOTICES[qaMode.data]);
-      return;
-    }
+    case 'review':
+    case 'qa':
     case 'qa-blocking':
-    case 'isolate-probes': {
-      if (toggle !== 'on' && toggle !== 'off') break;
-      const value = toggle === 'on';
-      await callClient(
-        client,
-        'setVerificationOptions',
-        sub === 'qa-blocking' ? {qaBlocking: value} : {isolateProbesToQa: value},
-      );
-      host.notice(
-        sub === 'qa-blocking'
-          ? value
-            ? 'QA blocking on for this session · blocking QA findings fail verification.'
-            : 'QA blocking off for this session · QA findings are advisory.'
-          : value
-            ? 'Probe isolation on for this session · runtime probes run only inside the QA Subagent.'
-            : 'Probe isolation off for this session · the main agent may run runtime probes.',
-      );
+    case 'qa-model':
+    case 'isolate-probes':
+    case 'browser':
+      host.notice('Automated QA has been removed. Use /verify check for mechanical checks.');
       return;
-    }
-    case 'qa-model': {
-      const qaModel = parseVerificationQaModel(target, configuredAccountIds(client));
-      if (qaModel === undefined) break;
-      await callClient(client, 'setVerificationOptions', {qaModel});
-      host.notice(
-        qaModel
-          ? `QA model set to ${qaModel.modelId}${qaModel.accountId ? ` on account ${qaModel.accountId}` : ''} for this session.`
-          : 'QA model reset to the coding model for this session.',
-      );
-      return;
-    }
     case 'report': {
       const format =
         !toggle || toggle === 'md' || toggle === 'markdown' ? 'md' : toggle === 'json' ? 'json' : undefined;

@@ -2,8 +2,6 @@
 import {
   VERIFICATION_MODE_DESCRIPTIONS,
   projectVerificationCheckStatus,
-  verificationQaModeSchema,
-  type VerificationBrowserEngine,
   type VerificationCriterion,
   type VerificationMode,
   type VerificationQaFinding,
@@ -62,16 +60,6 @@ type Row =
 const LIST_ROWS = 4;
 
 const modes = verificationModes.map(mode => ({kind: 'mode', mode}) as const);
-const browserEngines: readonly VerificationBrowserEngine[] = [
-  'auto',
-  'chromium',
-  'chrome',
-  'firefox',
-  'webkit',
-  'msedge',
-  'brave',
-  'arc',
-];
 function choiceId(choice: Choice): string {
   switch (choice.kind) {
     case 'mode':
@@ -263,8 +251,6 @@ export function VerificationDialog(props: VerificationDialogProps) {
   const nextKey = useBindingLabel('Verification', 'verification:next');
   const acceptKey = useBindingLabel('Verification', 'verification:accept');
   const defaultKey = useBindingLabel('Verification', 'verification:saveDefault');
-  const qaKey = useBindingLabel('Verification', 'verification:cycleQa');
-  const browserKey = useBindingLabel('Verification', 'verification:cycleBrowserEngine');
   const recheckKey = useBindingLabel('Verification', 'verification:recheck');
   const backKey = useBindingLabel('Verification', 'verification:back');
   const footer = createMemo(() => {
@@ -275,20 +261,6 @@ export function VerificationDialog(props: VerificationDialogProps) {
     const items = expanded()
       ? [`${move} scroll`, recheck, `${esc} collapse`]
       : [`${move} move`, `${enter} apply/expand`, recheck, `${defaultKey()} save default`, `${esc} close`];
-    const options = snapshot().options;
-    if (
-      size.width >= 100 ||
-      options?.qaSubagent !== undefined ||
-      options?.qaBrowser ||
-      options?.qaBlocking !== undefined ||
-      options?.qaModel ||
-      options?.isolateProbesToQa !== undefined
-    ) {
-      const qa = qaKey();
-      const browser = browserKey();
-      const qaHints = [qa && `${qa} QA`, browser && `${browser} browser`].filter(Boolean).join(' · ');
-      if (qaHints) items.push(qaHints);
-    }
     // Pack whole hints per line so a narrow panel never splits `Esc close` across lines.
     const lines: string[] = [];
     for (const item of items.filter(Boolean)) {
@@ -354,23 +326,6 @@ export function VerificationDialog(props: VerificationDialogProps) {
         // The SDK persists the active session options together with the selected mode.
         if (choice.kind === 'mode') apply(choice.mode, 'user');
       },
-      'verification:cycleQa': () =>
-        void task.run(async () => {
-          const qaModes = verificationQaModeSchema.options;
-          // Cycle the session override independently of any auto-activated QA on the turn.
-          const current = snapshot().options?.qaSubagent ?? 'off';
-          await callClient(state.client, 'setVerificationOptions', {
-            qaSubagent: qaModes[(qaModes.indexOf(current) + 1) % qaModes.length]!,
-          });
-        }),
-      'verification:cycleBrowserEngine': () =>
-        void task.run(async () => {
-          const {engine = 'auto', ...browser} = snapshot().options?.qaBrowser ?? {};
-          const next = browserEngines[(browserEngines.indexOf(engine) + 1) % browserEngines.length]!;
-          await callClient(state.client, 'setVerificationOptions', {
-            qaBrowser: next === 'auto' && !Object.keys(browser).length ? null : {...browser, engine: next},
-          });
-        }),
       'verification:recheck': recheck,
       'verification:back': () => {
         if (expanded()) select(selected());

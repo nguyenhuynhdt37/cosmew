@@ -52,6 +52,27 @@ test('bounded notices sanitize controls, clear and enforce at least one slot', a
     await view.unmount();
   }
 });
+
+test('transient notices expire while the same session stays open', async () => {
+  let state!: ReturnType<typeof useNotices>;
+  const view = await renderSolid(
+    () => {
+      state = useNotices(3, {durationMs: 100});
+      return <Notices notices={state.notices()} />;
+    },
+    {client: createClientFixture().client},
+  );
+  try {
+    state.addNotice({text: 'Temporary warning', severity: 'warning'});
+    expect(state.notices()).toHaveLength(1);
+    await Bun.sleep(125);
+    await view.flush();
+    expect(view.frame()).not.toContain('Temporary warning');
+    expect(state.notices()).toEqual([]);
+  } finally {
+    await view.unmount();
+  }
+});
 test('background completion, failure and hanging hook connectors keep exact text', async () => {
   const done = backgroundCommandNotice('Sleep for 40 seconds', 0),
     failed = backgroundCommandNotice('Run tests', 2);

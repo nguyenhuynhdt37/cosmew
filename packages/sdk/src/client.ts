@@ -355,6 +355,8 @@ export interface GoalTurnExecutionResult {
 export interface FutrynBackendPorts {
   /** User-only preferences; embeddings without a store apply changes in memory. */
   userPreferencesStore?: UserPreferencesStore;
+  /** The Cosmew host accepts mechanical verification options and reads historical QA verdicts. */
+  mechanicalVerificationOnly?: true;
   checkVerificationFreshness?(
     input: {
       workspaceDigest: string;
@@ -4219,7 +4221,11 @@ export class FutrynClient {
       ...verificationOptionsSchema.strip().parse(settings ?? {}),
       ...this.verificationOptions.get(id),
     };
-    const options = this.verificationSettingsOptions(merged);
+    const options = this.ports.mechanicalVerificationOnly
+      ? merged.maxCorrectionRounds === undefined
+        ? {}
+        : {maxCorrectionRounds: merged.maxCorrectionRounds}
+      : this.verificationSettingsOptions(merged);
     return {
       mode,
       settingsMode,
@@ -4277,6 +4283,8 @@ export class FutrynClient {
   ): Promise<VerificationSnapshot> {
     const parsed = verificationOptionsSchema.safeParse(patch);
     if (!parsed.success || !['session', 'user'].includes(scope)) throw new FutrynError('INVALID_INPUT');
+    if (this.ports.mechanicalVerificationOnly && Object.keys(patch).some(key => key !== 'maxCorrectionRounds'))
+      throw new FutrynError('UNSUPPORTED');
     const id = this.currentSession?.id;
     const changes = parsed.data;
     for (const key of ['qaModel', 'qaBrowser'] as const) {

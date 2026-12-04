@@ -236,7 +236,7 @@ describe('/verify subcommands', () => {
       await routeCommand(host, '/verify rerun');
       expect(submitted[3]!.text).toContain('[c1] (last status: pass)');
       expect(submitted[3]!.text).toContain('[c2] (last status: pass)');
-      expect(submitted[3]!.text).toContain('verify_qa');
+      expect(submitted[3]!.text).not.toContain('verify_qa');
       spy.mockReturnValue(snap({verdict: null}));
       await routeCommand(host, '/verify rerun');
       expect(submitted[4]!.text).toStartWith('Re-verify the current changes in this session.');
@@ -326,31 +326,15 @@ describe('/verify subcommands', () => {
     }
   });
 
-  test('/verify rounds, exploratory and review set session options', async () => {
+  test('/verify rounds changes only the mechanical correction budget', async () => {
     const fixture = dialogFixture();
     const {host, notices} = commandHost(fixture.client);
     await routeCommand(host, '/verify rounds 2');
-    await routeCommand(host, '/verify exploratory on');
-    await routeCommand(host, '/verify review off');
-    expect(fixture.client.verification().options).toEqual({
-      maxCorrectionRounds: 2,
-      exploratory: true,
-      independentReview: false,
-    });
-    expect(notices).toEqual([
-      'Verification correction rounds set to 2 for this session.',
-      'Exploratory verification on for this session.',
-      'Independent review off for this session.',
-    ]);
-    for (const raw of [
-      '/verify rounds 4',
-      '/verify rounds',
-      '/verify review maybe',
-      '/verify bogus',
-      '/verify strict now',
-    ])
+    expect(fixture.client.verification().options).toEqual({maxCorrectionRounds: 2});
+    expect(notices.at(-1)).toBe('Verification correction rounds set to 2 for this session.');
+    for (const raw of ['/verify rounds 4', '/verify rounds', '/verify bogus', '/verify strict now'])
       await routeCommand(host, raw);
-    expect(notices.slice(3)).toEqual(Array(5).fill(VERIFY_USAGE));
+    expect(notices.slice(1)).toEqual(Array(4).fill(VERIFY_USAGE));
     expect(fixture.client.verification().options?.maxCorrectionRounds).toBe(2);
   });
 

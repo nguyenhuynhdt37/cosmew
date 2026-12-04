@@ -423,9 +423,17 @@ export function ComposerView(props: ComposerViewProps) {
                 {`Tasks · ${manageKey()} to manage`}
               </Text>
               <For each={props.controller.tasks.slice(taskStart(), taskStart() + taskRows())}>
-                {task => (
-                  <Text wrap="truncate-end" inverse={task.id === props.controller.selectedTask} color={ui.color('dim')}>
-                    {`${task.id === props.controller.selectedTask ? '❯' : '●'} ${task.kind} · ${safeText(task.description).replace(/\s+/g, ' ')}${task.foreground ? '' : ' · background'}`}
+                {(task, index) => (
+                  <Text
+                    wrap="truncate-end"
+                    inverse={task.id === props.controller.selectedTask}
+                    color={theme.color('foreground')}
+                  >
+                    {`${task.id === props.controller.selectedTask ? '❯' : '·'} ${
+                      task.kind === 'shell'
+                        ? `Shell task ${taskStart() + index() + 1}`
+                        : truncateText(safeText(task.description).replace(/\s+/g, ' '), 54)
+                    }`}
                   </Text>
                 )}
               </For>
@@ -447,8 +455,8 @@ export function ComposerView(props: ComposerViewProps) {
             fastMode={props.controller.status.fastMode}
             costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
             showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
-            agents={props.controller.agents}
-            shells={props.controller.backgroundShells}
+            agents={0}
+            shells={props.controller.tasks.length ? 0 : props.controller.backgroundShells}
             width={outerWidth()}
             shortcuts={props.controller.shortcuts ? props.controller.shortcutColumns : undefined}
             exitKey={props.controller.exitKey}

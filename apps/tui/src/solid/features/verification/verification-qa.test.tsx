@@ -4,13 +4,11 @@ import type {
   VerificationExploratory,
   VerificationQaBrowser,
   VerificationQaFinding,
-  VerificationSettings,
   VerificationSnapshot,
   VerificationVerdict,
 } from '@cosmew/contracts';
-import {CosmewIpcHost, RemoteCosmewClient, type RemoteBackendMessage, type RemoteClientMessage} from '@cosmew/sdk';
-import {account, dialogFixture} from '../../../core/features/picker/test-fixture';
-import {parseVerificationQaModel, routeCommand, VERIFY_USAGE, type CommandHost} from '../../../core/features/commands';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {routeCommand, VERIFY_USAGE, type CommandHost} from '../../../core/features/commands';
 import {verificationChipLabel} from '../../../core/features/status/verification';
 import {verificationOptionsLine, verificationReport} from '../../../core/features/verification/logic';
 import {renderSolid} from '../../testing/render-solid';
@@ -98,52 +96,24 @@ function commandHost(client: CommandHost['client'], over: Partial<CommandHost> =
   return {host, notices};
 }
 
-async function jsonRemote(client: ReturnType<typeof dialogFixture>['client']) {
-  const requests = new Set<(message: RemoteClientMessage) => void>();
-  const responses = new Set<(message: RemoteBackendMessage) => void>();
-  const ipcHost = new CosmewIpcHost(client, {
-    send: message => {
-      const wire = JSON.parse(JSON.stringify(message)) as RemoteBackendMessage;
-      responses.forEach(listener => listener(wire));
-    },
-    onMessage(listener) {
-      requests.add(listener);
-      return () => requests.delete(listener);
-    },
-  });
-  const remote = await RemoteCosmewClient.connect({
-    send: message => {
-      const wire = JSON.parse(JSON.stringify(message)) as RemoteClientMessage;
-      requests.forEach(listener => listener(wire));
-    },
-    onMessage(listener) {
-      responses.add(listener);
-      return () => responses.delete(listener);
-    },
-    onExit: () => () => {},
-    close: () => responses.clear(),
-  });
-  return {remote, ipcHost};
-}
-
-const readPreferences = () => ({
-  autoCompact: true,
-  autoFormat: true,
-  verbose: false,
-  showTurnDuration: true,
-  desktopNotifications: true,
-});
-
 const flat = (frame: string) => frame.replace(/\s+/g, ' ');
 const HINT = 'Enter apply/expand';
 const RECHECK_HINT = 'c re-check · d save default · Esc close';
 
 describe('QA footer chip', () => {
+  test('shows incomplete interactive QA even when all binding checks passed', () => {
+    const exploratory = blockedExploratory({status: 'unknown', scenariosRun: 2, findings: []});
+    expect(verificationChipLabel(snap({verdict: verdict({exploratory})}))).toBe('verify: adaptive ⚠ QA incomplete');
+  });
+
   test('shows live QA progress while the QA Subagent runs', () => {
     expect(verificationChipLabel(snap({verdict: liveVerdict()}))).toBe('verify: adaptive … QA 2/6 browser_click');
     expect(verificationChipLabel(snap({mode: 'strict', verdict: liveVerdict()}))).toBe(
       'verify: strict … QA 2/6 browser_click',
     );
+    const live = liveVerdict();
+    const unlimited = {...live, qaActivity: {...live.qaActivity!, maxSteps: 0}};
+    expect(verificationChipLabel(snap({verdict: unlimited}))).toBe('verify: adaptive … QA 2 browser_click');
   });
 
   test('drops tool names that are too long and flattens control characters', () => {
@@ -188,335 +158,23 @@ describe('QA footer chip', () => {
   });
 });
 
-describe('/verify QA subcommands', () => {
-  test('/verify qa off|readonly|interactive sets the QA Subagent mode', async () => {
-    const fixture = dialogFixture();
-    fixture.client.setVerificationMode('adaptive');
-    const {host, notices} = commandHost(fixture.client);
-    await routeCommand(host, '/verify qa interactive');
-    expect(fixture.client.verification().options?.qaSubagent).toBe('interactive');
-    await routeCommand(host, '/verify qa READONLY');
-    expect(fixture.client.verification().options?.qaSubagent).toBe('readonly');
-    await routeCommand(host, '/verify qa off');
-    expect(fixture.client.verification().options?.qaSubagent).toBe('off');
-    expect(notices).toEqual([
-      'QA Subagent interactive for this session · it drives MCP, PTY and HTTP probes through the ToolDispatcher and may not edit code.',
-      'QA Subagent readonly for this session · it reads the workspace and collects read-only evidence.',
-      'QA Subagent off for this session.',
-    ]);
-  });
-
-  test('/verify qa-blocking and isolate-probes toggle their options', async () => {
-    const fixture = dialogFixture();
-    const {host, notices} = commandHost(fixture.client);
-    await routeCommand(host, '/verify qa-blocking on');
-    await routeCommand(host, '/verify isolate-probes on');
-    expect(fixture.client.verification().options).toMatchObject({qaBlocking: true, isolateProbesToQa: true});
-    await routeCommand(host, '/verify qa-blocking OFF');
-    await routeCommand(host, '/verify isolate-probes off');
-    expect(fixture.client.verification().options).toMatchObject({qaBlocking: false, isolateProbesToQa: false});
-    expect(notices).toEqual([
-      'QA blocking on for this session · blocking QA findings fail verification.',
-      'Probe isolation on for this session · runtime probes run only inside the QA Subagent.',
-      'QA blocking off for this session · QA findings are advisory.',
-      'Probe isolation off for this session · the main agent may run runtime probes.',
-    ]);
-  });
-
-  test('/verify qa-model keeps model and account spelling and resets with default', async () => {
-    const fixture = dialogFixture({listAccounts: () => [account, {...account, id: 'acc-1'}]});
-    const setOptions = spyOn(fixture.client, 'setVerificationOptions');
-    const {host, notices} = commandHost(fixture.client);
-    try {
-      await routeCommand(host, '/verify qa-model GPT-5.4');
-      expect(fixture.client.verification().options?.qaModel).toEqual({modelId: 'GPT-5.4'});
-      await routeCommand(host, '/verify qa-model acc-1:Claude-Opus-4-6');
-      expect(fixture.client.verification().options?.qaModel).toEqual({
-        accountId: 'acc-1',
-        modelId: 'Claude-Opus-4-6',
-      });
-      // A colon-bearing model ID without a configured account prefix stays whole, like the CLI.
-      await routeCommand(host, '/verify qa-model llama3:8B');
-      expect(fixture.client.verification().options?.qaModel).toEqual({modelId: 'llama3:8B'});
-      await routeCommand(host, '/verify qa-model DEFAULT');
-      expect(setOptions).toHaveBeenLastCalledWith({qaModel: null});
-      expect(fixture.client.verification().options?.qaModel).toBeUndefined();
-      expect(notices).toEqual([
-        'QA model set to GPT-5.4 for this session.',
-        'QA model set to Claude-Opus-4-6 on account acc-1 for this session.',
-        'QA model set to llama3:8B for this session.',
-        'QA model reset to the coding model for this session.',
-      ]);
-    } finally {
-      setOptions.mockRestore();
-    }
-  });
-
-  test('parseVerificationQaModel mirrors the CLI model ID rules', () => {
-    expect(parseVerificationQaModel('gpt-5.4', [])).toEqual({modelId: 'gpt-5.4'});
-    expect(parseVerificationQaModel('acc-1:claude-opus-4-6', ['acc-1'])).toEqual({
-      accountId: 'acc-1',
-      modelId: 'claude-opus-4-6',
-    });
-    expect(parseVerificationQaModel('acc-1:claude-opus-4-6', [])).toEqual({modelId: 'acc-1:claude-opus-4-6'});
-    expect(parseVerificationQaModel('openrouter/anthropic/claude', [])).toEqual({
-      modelId: 'openrouter/anthropic/claude',
-    });
-    expect(parseVerificationQaModel('Default', [])).toBeNull();
-    for (const bad of ['', '-x', 'a b', 'tab\tmodel', 'bell\u0007', 'zero​width', 'x'.repeat(201), 'acc-1:'])
-      expect(parseVerificationQaModel(bad, ['acc-1'])).toBeUndefined();
-  });
-
-  test('invalid QA arguments show the usage and leave options untouched', async () => {
-    const fixture = dialogFixture();
-    const setOptions = spyOn(fixture.client, 'setVerificationOptions');
-    const {host, notices} = commandHost(fixture.client);
-    try {
-      for (const raw of [
-        '/verify qa',
-        '/verify qa full',
-        '/verify qa interactive now',
-        '/verify qa-blocking',
-        '/verify qa-blocking yes',
-        '/verify isolate-probes maybe',
-        '/verify qa-model',
-        '/verify qa-model gpt 5',
-        '/verify qa-model -gpt',
-      ])
-        await routeCommand(host, raw);
-      expect(notices).toEqual(Array(9).fill(VERIFY_USAGE));
-      expect(setOptions).not.toHaveBeenCalled();
-      expect(fixture.client.verification().options).toBeUndefined();
-    } finally {
-      setOptions.mockRestore();
-    }
-  });
-
-  test('/verify qa-model default clears qaModel across real JSON Remote IPC and overrides stored settings', async () => {
-    const fixture = dialogFixture({
-      listAccounts: () => [account, {...account, id: 'acc-1'}],
-      userPreferencesStore: {
-        readPreferences,
-        writePreferences() {},
-        readVerification: () => ({mode: 'adaptive', qaModel: {modelId: 'persisted-qa'}}),
-      },
-    });
-    const {remote, ipcHost} = await jsonRemote(fixture.client);
-    try {
-      const {host} = commandHost(remote);
-      expect(remote.verification().options?.qaModel).toEqual({modelId: 'persisted-qa'});
-      await routeCommand(host, '/verify qa-model acc-1:Claude-Opus-4-6');
-      expect(remote.verification().options?.qaModel).toEqual({
-        accountId: 'acc-1',
-        modelId: 'Claude-Opus-4-6',
-      });
-      await routeCommand(host, '/verify qa-model default');
-      expect(remote.verification().options?.qaModel).toBeUndefined();
-      expect(fixture.client.verification().options?.qaModel).toBeUndefined();
-    } finally {
-      await ipcHost.dispose();
-    }
-  });
-
-  test('the usage line lists every QA subcommand', () => {
-    for (const part of [
-      '/verify qa <off|readonly|interactive>',
-      '/verify qa-blocking <on|off>',
-      '/verify qa-model <modelId|accountId:modelId|default>',
-      '/verify isolate-probes <on|off>',
-      '/verify report [md|json]',
-      '/verify browser [server|engine|executable|headless|profile|cdp|url|viewports|https-errors|device|apply|default]',
-    ])
-      expect(VERIFY_USAGE).toContain(part);
-  });
-});
-
-describe('/verify browser', () => {
-  test('shows the auto engine, default viewports, and connected adapters in one notice', async () => {
-    const {client} = dialogFixture({
-      listVerificationBrowserServers: () => [{name: 'Playwright', kind: 'playwright', connected: true, toolCount: 12}],
-    });
-    const {host, notices} = commandHost(client);
-    await routeCommand(host, '/verify browser');
-    expect(notices).toHaveLength(1);
-    for (const text of ['auto engine', 'desktop 1280x800', 'mobile 390x844', 'Playwright (playwright) · connected'])
-      expect(notices[0]).toContain(text);
-    expect(client.verification().options?.qaBrowser).toBeUndefined();
-  });
-
-  test('lists settings and connected or configured adapters and applies over JSON IPC', async () => {
-    const expected = {server: 'Playwright', engine: 'chrome', baseUrl: 'http://127.0.0.1:3000'} as const;
-    const applications: Array<[VerificationQaBrowser, string | undefined]> = [];
-    const fixture = dialogFixture({
-      listVerificationBrowserServers: () => [
-        {name: 'Playwright', kind: 'playwright', connected: true, toolCount: 12},
-        {name: 'DevTools', kind: 'chrome-devtools', connected: false, toolCount: 0},
-      ],
-      async applyVerificationBrowserConfig(config, server) {
-        applications.push([config, server]);
-        return {applied: true, server: server ?? config.server, message: 'Browser settings saved and reconnected.'};
-      },
-      userPreferencesStore: {
-        readPreferences,
-        writePreferences() {},
-        readVerification: () => ({mode: 'adaptive', qaBrowser: expected}),
-      },
-    });
-    const {remote, ipcHost} = await jsonRemote(fixture.client);
-    const setOptions = spyOn(fixture.client, 'setVerificationOptions');
-    try {
-      const {host, notices} = commandHost(remote);
-      await routeCommand(host, '/verify browser');
-      expect(notices).toHaveLength(1);
-      expect(notices.join(' ')).toContain('browser=Playwright/chrome');
-      expect(notices.join(' ')).toContain('Playwright (playwright) · connected · 12 tools');
-      expect(notices.join(' ')).toContain('DevTools (chrome-devtools) · disconnected · 0 tools');
-      expect(notices.join(' ')).toContain('/verify browser apply');
-      await routeCommand(host, '/verify browser apply');
-      await routeCommand(host, '/verify browser apply DevTools');
-      expect(applications).toEqual([
-        [expected, undefined],
-        [expected, 'DevTools'],
-      ]);
-      expect(notices.at(-1)).toContain('Browser settings saved and reconnected.');
-      expect(notices.at(-1)).toContain('DevTools');
-      await routeCommand(host, '/verify browser default');
-      expect(setOptions).toHaveBeenLastCalledWith({qaBrowser: null});
-      expect(remote.verification().options?.qaBrowser).toBeUndefined();
-      expect(fixture.client.verification().options?.qaBrowser).toBeUndefined();
-      await routeCommand(host, '/verify browser apply');
-      expect(notices.at(-1)).toContain('Configure a QA browser first.');
-      expect(applications).toHaveLength(2);
-    } finally {
-      setOptions.mockRestore();
-      await ipcHost.dispose();
-    }
-  });
-
-  test('updates each browser field, preserves spelling and other settings, and clears individual defaults', async () => {
-    const {client} = dialogFixture();
-    const {host} = commandHost(client);
-    const browser = () => client.verification().options?.qaBrowser;
-    const run = (args: string) => routeCommand(host, `/verify browser ${args}`);
-    await routeCommand(host, '/verify qa readonly');
-    for (const engine of [
-      'auto',
-      'chromium',
-      'chrome',
-      'chrome-beta',
-      'chrome-canary',
-      'firefox',
-      'webkit',
-      'msedge',
-      'brave',
-      'arc',
-    ] as const) {
-      await run(`engine ${engine.toUpperCase()}`);
-      expect(browser()?.engine).toBe(engine);
-    }
-    const pairs = [
-      ['server auto', {server: 'auto'}],
-      ['server Playwright', {server: 'Playwright'}],
-      ['executable /Applications/QA  Browser/bin', {executablePath: '/Applications/QA  Browser/bin'}],
-      ['headless on', {headless: true}],
-      ['headless off', {headless: false}],
-      ['profile isolated', {profileMode: 'isolated'}],
-      ['profile persistent', {profileMode: 'persistent'}],
-      ['cdp http://127.0.0.1:9222', {cdpEndpoint: 'http://127.0.0.1:9222'}],
-      ['cdp ws://127.0.0.1:9222/devtools/browser/ID', {cdpEndpoint: 'ws://127.0.0.1:9222/devtools/browser/ID'}],
-      ['url http://127.0.0.1:3000', {baseUrl: 'http://127.0.0.1:3000'}],
-      ['https-errors on', {ignoreHttpsErrors: true}],
-      ['https-errors off', {ignoreHttpsErrors: false}],
-      ['device Pixel 9', {device: 'Pixel 9'}],
-    ] satisfies Array<[string, Partial<VerificationQaBrowser>]>;
-    let expected: VerificationQaBrowser = {engine: 'arc'};
-    for (const [args, patch] of pairs) {
-      await run(args);
-      expected = {...expected, ...patch};
-      expect(browser()).toEqual(expected);
-    }
-    const desktop = {name: 'desktop', width: 1280, height: 800};
-    const mobile = {name: 'mobile', width: 390, height: 844};
-    for (const [value, viewports] of [
-      ['desktop', [desktop]],
-      ['mobile', [mobile]],
-      ['tablet', [{name: 'tablet', width: 768, height: 1024}]],
-      ['both', [desktop, mobile]],
-      [
-        '240x240,3840X2160,800x600,390x844',
-        [
-          {width: 240, height: 240},
-          {width: 3840, height: 2160},
-          {width: 800, height: 600},
-          {width: 390, height: 844},
-        ],
-      ],
-    ] as const) {
-      await run(`viewports ${value}`);
-      expect(browser()?.viewports).toEqual([...viewports]);
-    }
-    for (const [command, field] of [
-      ['executable', 'executablePath'],
-      ['profile', 'profileMode'],
-      ['cdp', 'cdpEndpoint'],
-      ['url', 'baseUrl'],
-      ['viewports', 'viewports'],
-      ['device', 'device'],
-    ] as const) {
-      const previous = {...browser()};
-      delete previous[field];
-      await run(`${command} default`);
-      expect(browser()).toEqual(previous);
-    }
-    await run('default');
-    expect(client.verification().options).toEqual({qaSubagent: 'readonly'});
-  });
-
-  test('rejects bad arguments before setting options or applying MCP changes', async () => {
-    const {client} = dialogFixture();
-    const {host, notices} = commandHost(client);
-    await routeCommand(host, '/verify browser engine chrome');
-    const before = client.verification().options;
-    const setOptions = spyOn(client, 'setVerificationOptions');
-    const apply = spyOn(client, 'applyVerificationBrowserConfig');
-    try {
-      for (const args of [
-        'unknown',
-        'default extra',
-        'apply a b',
-        'apply ../pw',
-        'server',
-        'server a__b',
-        'engine safari',
-        'engine chrome extra',
-        'executable relative/path',
-        'executable /opt/qa\u0007browser',
-        'headless yes',
-        'profile temporary',
-        'cdp ws://example.test:9222',
-        'cdp ws://127.0.0.1',
-        'cdp http://user@127.0.0.1:9222',
-        'url http://example.test:3000',
-        'url ws://127.0.0.1:3000',
-        'url http://127.1:3000',
-        'viewports 239x800',
-        'viewports 800x2161',
-        'viewports 800x800,',
-        'viewports 800x800,800x800,800x800,800x800,800x800',
-        'https-errors yes',
-        'device Pixel; shell',
-      ]) {
-        await routeCommand(host, `/verify browser ${args}`);
-        expect(notices.at(-1)).toMatch(/^(Usage:|Invalid QA browser)/);
-        expect(client.verification().options).toEqual(before);
-      }
-      expect(setOptions).not.toHaveBeenCalled();
-      expect(apply).not.toHaveBeenCalled();
-    } finally {
-      setOptions.mockRestore();
-      apply.mockRestore();
-    }
-  });
+test('retired QA commands do not change verification options', async () => {
+  const {client} = dialogFixture();
+  const {host, notices} = commandHost(client);
+  for (const command of [
+    '/verify qa interactive',
+    '/verify qa-model example',
+    '/verify qa-blocking on',
+    '/verify isolate-probes on',
+    '/verify browser apply',
+    '/verify exploratory on',
+    '/verify review on',
+  ]) {
+    await routeCommand(host, command);
+    expect(notices.at(-1)).toContain('Automated QA has been removed.');
+  }
+  expect(client.verification().options).toBeUndefined();
+  expect(VERIFY_USAGE).not.toContain('/verify qa');
 });
 
 describe('/verify report with QA', () => {
@@ -612,83 +270,18 @@ describe('/verify report with QA', () => {
 });
 
 describe('VerificationDialog QA', () => {
-  test.each(['adaptive', 'strict'] as const)('q stores explicit QA overrides in %s mode', async mode => {
-    const {client} = dialogFixture();
-    client.setVerificationMode(mode);
-    const view = await renderSolid(() => <VerificationDialog />, {client, width: 80, rows: 24});
-    try {
-      expect(client.verification().options?.qaSubagent).toBeUndefined();
-      for (const qaSubagent of ['readonly', 'interactive', 'off'] as const) {
-        await view.press('q');
-        expect(client.verification()).toMatchObject({mode, options: {qaSubagent}});
-      }
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  test('q and b cycle session options, and d saves the highlighted mode with active QA/browser settings', async () => {
-    let saved: VerificationSettings = {mode: 'off'};
-    const {client} = dialogFixture({
-      userPreferencesStore: {
-        readPreferences,
-        writePreferences() {},
-        readVerification: () => saved,
-        writeVerification: settings => {
-          saved = settings;
-        },
-      },
-    });
-    const view = await renderSolid(() => <VerificationDialog />, {client, width: 80, rows: 24});
-    const options = () => client.verification().options;
-    try {
-      expect(options()).toBeUndefined();
-      expect(view.frame()).not.toContain('q QA');
-      await view.press('b');
-      expect(options()?.qaBrowser).toEqual({engine: 'chromium'});
-      expect(flat(view.frame())).toContain('q QA · b browser');
-      for (const engine of ['chrome', 'firefox', 'webkit', 'msedge', 'brave', 'arc'] as const) {
-        await view.press('b');
-        expect(options()?.qaBrowser?.engine).toBe(engine);
-      }
-      await view.press('b');
-      expect(options()?.qaBrowser).toBeUndefined();
-      for (const mode of ['readonly', 'interactive', 'off'] as const) {
-        await view.press('q');
-        expect(options()?.qaSubagent).toBe(mode);
-      }
-      await client.setVerificationOptions({
-        qaBrowser: {engine: 'arc', headless: false},
-        qaBlocking: false,
-        qaModel: {modelId: 'qa-model'},
-        isolateProbesToQa: true,
-      });
-      await view.press('b');
-      expect(options()?.qaBrowser).toEqual({engine: 'auto', headless: false});
-      await view.press('b');
-      await view.press('q');
-      await view.press('q');
-      await view.press('\x1b[B');
-      expect(client.verification().mode).toBe('off');
-      await view.press('d');
-      expect(saved).toEqual({
-        mode: 'light',
-        qaSubagent: 'interactive',
-        qaBrowser: {engine: 'chromium', headless: false},
-        qaBlocking: false,
-        qaModel: {modelId: 'qa-model'},
-        isolateProbesToQa: true,
-      });
-      expect(client.verification()).toMatchObject({mode: 'light', settingsMode: 'light'});
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  test('shows the QA and browser bindings in a wide panel before configuring QA', async () => {
+  test('no longer offers keys to activate QA or configure its browser', async () => {
     const {client} = dialogFixture();
     const view = await renderSolid(() => <VerificationDialog />, {client, width: 100, rows: 24});
-    expect(flat(view.frame())).toContain('q QA · b browser');
+    try {
+      await view.press('q');
+      await view.press('b');
+      expect(client.verification().options).toBeUndefined();
+      expect(flat(view.frame())).not.toContain('q QA');
+      expect(flat(view.frame())).not.toContain('b browser');
+    } finally {
+      await view.unmount();
+    }
   });
 
   test('shows QA options, at most four labelled findings and keeps the hint line', async () => {

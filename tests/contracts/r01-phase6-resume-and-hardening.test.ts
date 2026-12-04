@@ -85,12 +85,13 @@ async function fixture(run: (fixture: Fixture) => Promise<void>) {
   let app: ReturnType<typeof startup> | undefined;
   let modelRequests = 0;
   let commandRuns = 0;
+  const requestTools: string[][] = [];
   const replies: Parameters<typeof chatReply>[0][] = [];
   const fetchFixture: typeof fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.method === 'GET') return Response.json({data: [{id: model}]});
-      const body = (await request.json()) as {stream?: boolean};
+      const body = (await request.json()) as {stream?: boolean; tools?: {function?: {name: string}}[]};
       if (!body.stream)
         return Response.json({
           id: 'fixture',
@@ -99,6 +100,7 @@ async function fixture(run: (fixture: Fixture) => Promise<void>) {
           choices: [{index: 0, message: {role: 'assistant', content: 'ready'}, finish_reason: 'stop'}],
         });
       modelRequests++;
+      requestTools.push(body.tools?.flatMap(tool => (tool.function ? [tool.function.name] : [])) ?? []);
       return chatReply(replies.shift() ?? reply);
     },
     {preconnect: () => {}},
@@ -181,6 +183,7 @@ async function fixture(run: (fixture: Fixture) => Promise<void>) {
       makeClient,
       send,
       replies,
+      requestTools,
       get modelRequests() {
         return modelRequests;
       },
@@ -195,7 +198,7 @@ async function fixture(run: (fixture: Fixture) => Promise<void>) {
         const client = makeClient();
         const id = client.createSession().id;
         client.setVerificationMode('strict', persistMode ? 'session' : 'run');
-        await client.setVerificationOptions({maxCorrectionRounds: 0, exploratory: false, independentReview: false});
+        await client.setVerificationOptions({maxCorrectionRounds: 0});
         await send(client, requirement, check(), reply);
         expect(client.verification().verdict).toMatchObject({status: 'pass', maxCorrectionRounds: 0});
         return {id, client};
@@ -219,11 +222,49 @@ interface Fixture {
     ...script: Parameters<typeof chatReply>[0][]
   ): Promise<ModelEvent[]>;
   replies: Parameters<typeof chatReply>[0][];
+  requestTools: string[][];
   modelRequests: number;
   commandRuns: number;
   restart(deny?: boolean): Promise<void>;
   seed(persistMode?: boolean): Promise<{id: string; client: ReturnType<Fixture['makeClient']>}>;
 }
+
+test('legacy interactive QA settings cannot advertise or run QA, and mechanical verification still passes', async () => {
+  await fixture(async f => {
+    const store = new FileAppearanceStore({stateDirectory: join(f.workspace, '..', 'state')});
+    store.writeVerification({
+      mode: 'strict',
+      maxCorrectionRounds: 0,
+      independentReview: true,
+      exploratory: true,
+      qaSubagent: 'interactive',
+      qaBlocking: true,
+      qaBrowser: {baseUrl: 'http://localhost:4173'},
+      isolateProbesToQa: true,
+    });
+    const client = f.makeClient();
+    client.createSession();
+    expect(client.verification()).toMatchObject({mode: 'strict', options: {maxCorrectionRounds: 0}});
+    expect(client.verification().options?.qaSubagent).toBeUndefined();
+    await expect(client.setVerificationOptions({qaSubagent: 'interactive'})).rejects.toMatchObject({
+      code: 'UNSUPPORTED',
+    });
+    const events = await f.send(client, requirement, check(), {id: 'retired-qa', name: 'verify_qa', input: {}}, reply);
+    expect(f.requestTools.flat()).toContain('exec_command');
+    expect(f.requestTools.flat()).not.toContain('verify_qa');
+    expect(f.modelRequests).toBe(3);
+    expect(f.commandRuns).toBe(1);
+    expect(client.verification().verdict).toMatchObject({status: 'pass'});
+    expect(client.verification().verdict?.exploratory).toBeUndefined();
+    expect(events.some(event => event.type === 'verification.updated' && !!event.verdict.qaActivity)).toBe(false);
+    expect(events.find(event => event.type === 'toolResult' && event.result.callId === 'retired-qa')).toMatchObject({
+      result: {status: 'error', code: 'UNKNOWN_TOOL'},
+    });
+    expect(store.readVerification().qaSubagent).toBe('interactive');
+    expect(await client.recheckVerification()).toMatchObject({verdict: {status: 'pass'}, recheck: {ran: 1}});
+    expect(f.modelRequests).toBe(3);
+  });
+}, 25_000);
 
 test('restart preserves a passed criterion, detects source drift and accepts fresh evidence from an unchanged oracle', async () => {
   await fixture(async f => {
@@ -424,15 +465,13 @@ test('IPC v6 carries verification options, freshness and a zero-token recheck', 
       close: () => responses.clear(),
     });
     try {
-      expect(
-        await remote.setVerificationOptions({maxCorrectionRounds: 3, qaModel: {modelId: 'qa-fixture'}}),
-      ).toMatchObject({
-        options: {maxCorrectionRounds: 3, qaModel: {modelId: 'qa-fixture'}},
+      expect(await remote.setVerificationOptions({maxCorrectionRounds: 3})).toMatchObject({
+        options: {maxCorrectionRounds: 3},
       });
-      const reset = await remote.setVerificationOptions({qaModel: null});
-      expect(reset.options).toMatchObject({maxCorrectionRounds: 3});
-      expect(reset.options?.qaModel).toBeUndefined();
-      expect(remote.verification().options?.qaModel).toBeUndefined();
+      await expect(remote.setVerificationOptions({qaModel: {modelId: 'qa-fixture'}})).rejects.toMatchObject({
+        code: 'UNSUPPORTED',
+      });
+      expect(remote.verification().options).toEqual({maxCorrectionRounds: 3});
       expect(await remote.checkVerificationFreshness()).toMatchObject({freshness: 'current'});
       const modelRequests = f.modelRequests;
       const runs = f.commandRuns;
@@ -559,7 +598,7 @@ test('recheckVerification persists updated verdict and workspaceDigest across SQ
     const client = f.makeClient();
     const id = client.createSession().id;
     client.setVerificationMode('strict');
-    await client.setVerificationOptions({maxCorrectionRounds: 0, exploratory: false, independentReview: false});
+    await client.setVerificationOptions({maxCorrectionRounds: 0});
     await f.send(client, requirement, reply);
     expect(client.verification().verdict?.status).toBe('unknown');
 
@@ -610,7 +649,7 @@ test('binding verification criteria redact secrets pasted in the user prompt', a
     const client = f.makeClient();
     client.createSession();
     client.setVerificationMode('strict');
-    await client.setVerificationOptions({maxCorrectionRounds: 0, exploratory: false, independentReview: false});
+    await client.setVerificationOptions({maxCorrectionRounds: 0});
     await f.send(client, `Using key ${secret}, run \`${command}\` and verify.`, check(), reply);
     const criterion = client.verification().verdict?.criteria[0];
     expect(criterion?.binding).toBe(true);

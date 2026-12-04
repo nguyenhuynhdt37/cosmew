@@ -189,7 +189,7 @@ interface ClientConnection {
   transport: RemoteHostTransport;
   handshakeDone: boolean;
   lastState?: RemoteStateSnapshot;
-  focused: boolean;
+  focused?: boolean;
   uiHandlers: UiHandlers;
   attachedStreams: Set<string>;
 }
@@ -318,7 +318,6 @@ export class CosmewIpcHost {
       id: ++this.connectionSeq,
       transport,
       handshakeDone: false,
-      focused: true,
       uiHandlers: {permission: false, question: false, plan: false},
       attachedStreams: new Set(),
     };

@@ -886,6 +886,8 @@ export interface VerificationReviewRequest {
   /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
   observationPacket: string;
   budget: TurnBudget & {maxSteps: number; maxToolCalls: number; maxTokens: number; maxDurationMs: number};
+  /** Context limit for each model request, independent of the session's cumulative token budget. */
+  contextWindowTokens?: number;
   maxOutputTokens?: number;
   exploratory?: boolean;
   surface?: ProductSurfaceProfile;
@@ -987,7 +989,7 @@ export function projectVerificationCheckStatus(snapshot: VerificationSnapshot): 
       const tool = activity.tool && activity.tool.length <= 18 ? ` ${activity.tool}` : '';
       return {
         state: 'checking',
-        shortLabel: `… QA ${activity.step}/${activity.maxSteps}${tool}`,
+        shortLabel: `… QA ${activity.step}${activity.maxSteps ? `/${activity.maxSteps}` : ''}${tool}`,
         detail: activity.detail || 'QA verification is in progress.',
         needsAction: false,
       };
@@ -1015,6 +1017,12 @@ export function projectVerificationCheckStatus(snapshot: VerificationSnapshot): 
     return recheck('⏸ interrupted', 'The previous verification was interrupted.');
   if (freshness === 'unavailable')
     return recheck('↻ re-check', 'Could not confirm the freshness of the previous verification.');
+  if (
+    (verdict.status === 'pass' || verdict.status === 'unknown') &&
+    verdict.exploratory?.mode === 'interactive' &&
+    verdict.exploratory.status === 'unknown'
+  )
+    return recheck('⚠ QA incomplete', verdict.exploratory.summary);
   if (verdict.status === 'pass') {
     if (freshness === 'pending')
       return recheck('… checking drift', 'Checking whether the previous passing result still applies.');

@@ -23,6 +23,11 @@ callback and CLI OS notifier are available for detached-run composition. The CLI
 fixed AppleScript or `notify-send` with argument vectors and a two-second timeout. The JSONL
 headless envelope retains its existing versions.
 
+Both CLI backends attempt OS delivery whenever no attached terminal reports
+having focus. An explicit focus report suppresses OS delivery until the terminal
+reports blur or detaches. This gives terminals that omit focus reports a native
+delivery path and keeps OSC 9 tied to an explicit blur.
+
 ## Verification
 
 OpenTUI 0.9.9, `@opentui/core/chunk-bun-qkerj9a2.js` focus handler and

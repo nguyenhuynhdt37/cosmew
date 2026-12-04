@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {ModelRequest, ToolCall, VerificationReviewRequest} from '@cosmew/contracts';
 import * as workspaceTools from '@cosmew/workspace';
+import {estimateRequestInputTokens} from '@cosmew/models';
 import {createExploratoryVerifier, type ExploratoryToolHost} from '../../apps/cli/src/bootstrap/verification-explorer';
 import {
   captureVerificationChangedPaths,
@@ -150,24 +151,23 @@ test('browser scratch keeps the Git fingerprint and fresh QA result until a real
 }, 20_000);
 
 test.each([
-  {mode: 'interactive', expected: 180_000, steps: 8, calls: 16},
+  {mode: 'interactive', expected: undefined, steps: undefined, calls: undefined},
   {mode: 'readonly', expected: 90_000, steps: 5, calls: 12},
   {mode: undefined, expected: 60_000, steps: 4, calls: 8},
 ] as const)('verification reserves $expected ms, $steps steps, and $calls calls', async row => {
   await withHarness({verification: {mode: 'strict', qaSubagent: row.mode}}, async h => {
     await h.send(task, [write, answer]);
-    expect(h.verification()?.budget.limits).toMatchObject({
-      maxDurationMs: row.expected,
-      maxSteps: row.steps,
-      maxToolCalls: row.calls,
-    });
+    const limits = h.verification()?.budget.limits;
+    expect(limits?.maxDurationMs).toBe(row.expected);
+    expect(limits?.maxSteps).toBe(row.steps);
+    expect(limits?.maxToolCalls).toBe(row.calls);
   });
 });
 
 test.each([
   {configured: 120_000, turn: 640_000, expected: 120_000},
-  {configured: 150_000, turn: 320_000, expected: 80_000},
-])('interactive QA respects the configured duration and turn reserve ($expected ms)', async row => {
+  {configured: 150_000, turn: 320_000, expected: 150_000},
+])('explicit interactive QA respects configured and remaining turn duration ($expected ms)', async row => {
   await withHarness(
     {
       verification: {mode: 'strict', qaSubagent: 'interactive', budget: {maxDurationMs: row.configured}},
@@ -180,12 +180,40 @@ test.each([
   );
 });
 
+test('explicit QA forwards larger configured limits and constrains them to the remaining turn', async () => {
+  const requests: VerificationReviewRequest[] = [];
+  await withHarness(
+    {
+      verification: {mode: 'strict', qaSubagent: 'interactive', budget: {maxSteps: 20, maxToolCalls: 48}},
+      budget: {maxSteps: 30, maxToolCalls: 40},
+      reviewer: {
+        async review(input) {
+          requests.push(input);
+          return {usage};
+        },
+      },
+    },
+    async h => {
+      await h.send(task, [write, answer]);
+      expect(requests[0]?.budget).toMatchObject({maxSteps: 20, maxToolCalls: 39, maxTokens: Infinity});
+      expect(requests[0]?.contextWindowTokens).toBeGreaterThan(0);
+    },
+  );
+});
+
 const read = (id: string, name = 'read'): ToolCall => ({id, name, input: {path: 'app.ts'}});
 const navigate: ToolCall = {id: 'navigate', name: browser, input: {url}};
+const fill: ToolCall = {id: 'fill', name: 'mcp__playwright__browser_fill_form', input: {fields: []}};
+const snapshot: ToolCall = {id: 'snapshot', name: 'mcp__playwright__browser_snapshot', input: {}};
 const readTools = ['read', 'grep', 'glob', 'list_directory'];
 const descriptors: ExploratoryToolHost['descriptors'] = () => [
   ...readTools.map(name => ({name, capability: 'fs.read' as const, description: name, inputSchema: {type: 'object'}})),
-  {name: browser, capability: 'network.fetch', description: 'Navigate', inputSchema: {type: 'object'}},
+  ...[navigate, fill, snapshot].map(({name}) => ({
+    name,
+    capability: 'network.fetch' as const,
+    description: name,
+    inputSchema: {type: 'object'},
+  })),
 ];
 const reviewInput: VerificationReviewRequest = {
   selection: {accountId: 'fixture', modelId: 'fixture'},
@@ -225,6 +253,136 @@ function explore(
       verifier.review({...reviewInput, ...input}, new AbortController().signal),
   };
 }
+
+const browserReceipts = {
+  navigate: {action: 'navigate', digest: 'a'.repeat(64)},
+  fill: {action: 'interact', digest: 'b'.repeat(64)},
+  snapshot: {action: 'snapshot', digest: 'c'.repeat(64)},
+} as const;
+
+const observeBrowser: ExploratoryToolHost['invoke'] = async call => {
+  const original = [navigate, fill, snapshot].find(action => action.name === call.name)!;
+  const {action, digest} = browserReceipts[original.id as keyof typeof browserReceipts];
+  return {
+    status: 'ok',
+    content: 'Browser action returned.',
+    probe: {
+      kind: 'browser',
+      target: {server: 'playwright', tool: call.name, url},
+      observation: {action, observed: true, urlConfirmed: true},
+      digest,
+      excerpt: 'Browser action returned.',
+    },
+  };
+};
+
+test.each([
+  {calls: [navigate, fill], cited: 'fill', scenariosRun: 1, status: 'unknown'},
+  {calls: [navigate, snapshot, fill], cited: 'snapshot', scenariosRun: 1, status: 'unknown'},
+  {calls: [navigate, fill, snapshot], cited: 'snapshot', scenariosRun: 0, status: 'unknown'},
+  {calls: [navigate, fill, snapshot], cited: 'snapshot', scenariosRun: 1, status: 'pass'},
+] as const)('browser QA with $cited evidence and $scenariosRun scenarios settles as $status', async row => {
+  const {review} = explore(
+    [
+      row.calls,
+      JSON.stringify({
+        ...passing,
+        scenariosPlanned: 1,
+        scenariosRun: row.scenariosRun,
+        evidenceIds: [browserReceipts[row.cited].digest],
+      }),
+    ],
+    observeBrowser,
+  );
+  const result = await review({
+    budget: {...reviewInput.budget, maxSteps: 2},
+    requestedScenarios: ['Create a password, sign in and confirm the signed-in page.'],
+  });
+  expect(result.exploratory?.status).toBe(row.status);
+  if (row.status === 'unknown') expect(result.exploratory?.summary).toContain('incomplete');
+});
+
+test('explicit interactive browser QA continues past repeated premature verdicts and old step and call caps', async () => {
+  const resultFor = (receipt: typeof browserReceipts.fill | typeof browserReceipts.snapshot) =>
+    JSON.stringify({...passing, scenariosPlanned: 1, scenariosRun: 1, evidenceIds: [receipt.digest]});
+  const unfinished = resultFor(browserReceipts.fill);
+  const earlierSteps = Array.from({length: 7}, (_, index) => [
+    {...fill, id: `fill-${index}-a`},
+    {...fill, id: `fill-${index}-b`},
+  ]);
+  const {review, requests} = explore(
+    [[navigate, fill], unfinished, ...earlierSteps, unfinished, [snapshot], resultFor(browserReceipts.snapshot)],
+    observeBrowser,
+  );
+  const result = await review({
+    budget: {...reviewInput.budget, maxSteps: Infinity, maxToolCalls: Infinity, maxDurationMs: Infinity},
+  });
+  expect(result.exploratory?.status).toBe('pass');
+  expect(result.toolCallsUsed).toBe(17);
+  expect(requests[2]?.messages.at(-1)?.content).toContain('Continue the unfinished scenarios');
+  expect(requests[10]?.messages.at(-1)?.content).toContain('Continue the unfinished scenarios');
+  expect(requests).toHaveLength(12);
+});
+
+test.each([false, true])('QA preserves fresh browser evidence while reusing output (line delta: %s)', async delta => {
+  const repeated = Array.from({length: 48}, (_, i) => `- row "Order ${i} awaiting fulfillment"`).join('\n');
+  const changed = delta
+    ? repeated.replace('- row "Order 17 awaiting fulfillment"', 'Order 17 shipped.')
+    : 'Order 17 shipped.';
+  const screenshot = {
+    mime: 'image/png' as const,
+    name: 'orders.png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRXcAAAAASUVORK5CYII=',
+  };
+  const snapshots = Array.from({length: 5}, (_, i) => ({...snapshot, id: `orders-${i}`}));
+  const receipts = ['c', 'd', 'e', 'f', '0'].map(digit => digit.repeat(64));
+  let observed = 0;
+  const {review, requests} = explore(
+    [
+      [navigate, fill],
+      ...snapshots.map(call => [call]),
+      JSON.stringify({...passing, scenariosPlanned: 1, scenariosRun: 1, evidenceIds: [receipts[4]]}),
+    ],
+    async (call, signal, mode) => {
+      const result = await observeBrowser(call, signal, mode);
+      if (call.name !== snapshot.name || result.probe?.kind !== 'browser') return result;
+      const i = observed++;
+      return {
+        ...result,
+        content: i === 3 ? changed : repeated,
+        probe: {...result.probe, digest: receipts[i]!},
+        ...(delta ? {evidenceId: receipts[i]} : {}),
+        attachments: [i === 3 ? {...screenshot, data: screenshot.data.replace('P8/', 'P9/')} : screenshot],
+      };
+    },
+  );
+  const result = await review();
+  if (process.env.COSMEW_BENCH_QA === '1' && !delta) {
+    console.log(
+      'QA fixture estimated input tokens:',
+      requests.reduce((total, request) => total + estimateRequestInputTokens(request), 0),
+    );
+  }
+  expect(result.exploratory).toMatchObject({status: 'pass', evidenceIds: [receipts[4]]});
+  expect(observed).toBe(5);
+  const tools = requests.at(-1)?.messages.filter(message => message.toolName === snapshot.name) ?? [];
+  expect(tools).toHaveLength(5);
+  receipts.forEach((receipt, i) => expect(tools[i]?.content?.split('\n')[1]).toBe(`evidenceId: ${receipt}`));
+  expect(tools.filter(message => message.content?.includes(repeated))).toHaveLength(1);
+  expect(tools[3]?.content).toContain('Order 17 shipped.');
+  if (delta) {
+    expect(tools[3]?.content).toContain(`From receipt ${receipts[0]}`);
+    const edit = /keep first (\d+) and last (\d+) lines, replace the middle with 1 lines:\n([^\n]+)/.exec(
+      tools[3]?.content ?? '',
+    );
+    expect(edit).not.toBeNull();
+    const original = repeated.split('\n');
+    expect([...original.slice(0, Number(edit![1])), edit![3], ...original.slice(-Number(edit![2]))].join('\n')).toBe(
+      changed,
+    );
+  }
+  expect(tools.flatMap(message => message.attachments ?? [])).toHaveLength(2);
+});
 
 test.each([
   {mode: 'interactive', duration: 180_000, elapsed: 165_000},

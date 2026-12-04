@@ -1,6 +1,5 @@
 import {
   recoveredVerification,
-  isBlockingVerificationQaFailure,
   type RecoveredConversation,
   type SessionSummary,
   type ToolPort,
@@ -45,7 +44,6 @@ export function createVerificationSessionChecks(
 
     async recheck({verdict: prior, criterionId}, signal = new AbortController().signal) {
       const verdict = structuredClone(prior);
-      const qaBlocked = isBlockingVerificationQaFailure(prior.exploratory);
       const candidates = verdict.criteria.filter(
         c =>
           c.binding &&
@@ -189,16 +187,7 @@ export function createVerificationSessionChecks(
           : verdict.required > 0 && verdict.passed === verdict.required
             ? 'pass'
             : 'unknown';
-      if (qaBlocked && !invalidate) {
-        verdict.status = 'fail';
-        skippedReason ??= 'An unresolved QA finding requires a full review. Use /verify rerun.';
-      } else {
-        if (qaBlocked && verdict.status === 'pass') {
-          verdict.status = 'unknown';
-          skippedReason ??= 'The workspace changed since QA reported a failure. Use /verify rerun.';
-        }
-        delete verdict.exploratory;
-      }
+      delete verdict.exploratory;
       verdict.stopReason = verdict.status === 'pass' ? 'verified' : 'reported';
       delete verdict.diagnostic;
       delete verdict.reviewer;

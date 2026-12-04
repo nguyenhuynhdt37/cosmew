@@ -1,5 +1,5 @@
 import {expect, spyOn, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
@@ -7,16 +7,10 @@ import {NativeCommandRuntime, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {captureVerificationDiff} from '../../apps/cli/src/bootstrap/verification-qa-diff';
 import {sandboxConfig} from '../sandbox-config';
-import {chatReply, makeHarness, type WireRequest} from '../fixtures/context-integrity';
-import {hasEnabledTools, memoryVault} from '../fixtures';
-import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {execCli, parseQaModelId, runExec} from '../../apps/cli/src/exec';
-import {
-  projectVerificationCheckStatus,
-  providerSchema,
-  verificationOptionsSchema,
-  type HeadlessEvent,
-} from '@cosmew/contracts';
+import {makeHarness} from '../fixtures/context-integrity';
+import {hasEnabledTools} from '../fixtures';
+import {execCli} from '../../apps/cli/src/exec';
+import {projectVerificationCheckStatus, verificationOptionsSchema} from '@cosmew/contracts';
 import {
   createExploratoryVerifier,
   isAllowedQaBrowserNavigateUrl,
@@ -582,220 +576,6 @@ test('interactive QA runs a real PTY probe and cites its dispatcher receipt', as
   }
 }, 15_000);
 
-test.each([{modelAvailable: true}, {modelAvailable: false}])(
-  'exec isolates browser QA with cross-model selection (available: $modelAvailable)',
-  async ({modelAvailable}) => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cosmew-r01-qa-exec-')));
-    const state = join(root, 'state');
-    const workspace = join(root, 'workspace');
-    mkdirSync(workspace);
-    const secret = 'private-diff-credential';
-    const png =
-      'iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJklEQVR4nGNgIBH8JxGQav6oBaMWjFowasGoBaMWjFowasEAWQAAKpF7vUrX/4sAAAAASUVORK5CYII=';
-    const browserTool = (name: string) => 'mcp__browser__' + name;
-    const url = 'https://fixture.invalid/menu';
-    const source = join(root, 'browser.ts');
-    writeFileSync(
-      source,
-      [
-        'import {createInterface} from "node:readline";',
-        'let url = "", heading = "Start";',
-        'const tools = ["browser_navigate", "browser_click", "browser_snapshot", "browser_take_screenshot"];',
-        'createInterface({input: process.stdin}).on("line", line => {',
-        '  const m = JSON.parse(line);',
-        '  if (m.id === undefined) return;',
-        '  let result = {};',
-        '  if (m.method === "initialize") result = {protocolVersion: m.params.protocolVersion, capabilities: {tools: {}}, serverInfo: {name: "browser", version: "1"}};',
-        '  if (m.method === "tools/list") result = {tools: tools.map(name => ({name, inputSchema: {type: "object", properties: {url: {type:"string"}, ref: {type:"string"}}}}))};',
-        '  if (m.method === "tools/call") {',
-        '    if (m.params.name === "browser_navigate") url = m.params.arguments.url;',
-        '    if (m.params.name === "browser_click" && m.params.arguments.ref === "menu") heading = "Ready";',
-        '    const text = "- Page URL: " + url + "\\n### Snapshot\\n- heading: " + heading;',
-        '    result = {content: [{type: "text", text}]};',
-        '    if (m.params.name === "browser_take_screenshot") result.content.push({type: "image", mimeType: "image/png", data: ' +
-          JSON.stringify(png) +
-          '});',
-        '  }',
-        '  console.log(JSON.stringify({jsonrpc: "2.0", id: m.id, result}));',
-        '});',
-      ].join('\n'),
-    );
-
-    type RequestBody = Omit<WireRequest, 'tools'> & {
-      model: string;
-      stream?: boolean;
-      tools?: {function: {name: string}}[];
-    };
-    const main: RequestBody[] = [];
-    const qa: RequestBody[] = [];
-    const coderModel = 'fixture-coder';
-    const qaModel = 'fixture-vision';
-    const app = startup(state, {
-      offline: true,
-      vault: memoryVault(),
-      permissions: {
-        mode: 'acceptEdits',
-        allow: [
-          browserTool('browser_navigate'),
-          browserTool('browser_click'),
-          browserTool('browser_snapshot'),
-          browserTool('browser_take_screenshot'),
-        ],
-      },
-      fetch: (async (urlInput, init) => {
-        const request = new Request(urlInput, init);
-        const qaAccount = new URL(request.url).hostname === 'qa.fixture.invalid';
-        const model = qaAccount ? qaModel : coderModel;
-        if (request.method === 'GET')
-          return Response.json({data: [{id: model, capabilities: {tools: true, streaming: true, vision: qaAccount}}]});
-        const body = (await request.json()) as RequestBody;
-        if (!body.stream)
-          return Response.json({
-            id: 'fixture',
-            object: 'chat.completion',
-            created: 123,
-            model,
-            choices: [{index: 0, message: {role: 'assistant', content: 'hello'}, finish_reason: 'stop'}],
-          });
-        const reviewing = body.messages.some(
-          message => message.role === 'system' && message.content?.startsWith('You are an independent QA tester.'),
-        );
-        if (!reviewing) {
-          main.push(body);
-          return chatReply(
-            main.length === 1
-              ? {
-                  id: 'coder-write',
-                  name: 'write',
-                  input: {path: 'app.ts', content: 'export const label = "Ready"; // ' + secret},
-                }
-              : {text: 'Implemented the menu.'},
-          );
-        }
-        qa.push(body);
-        const browserCalls = [
-          {id: 'nav', name: browserTool('browser_navigate'), input: {url}},
-          {id: 'click', name: browserTool('browser_click'), input: {ref: 'menu'}},
-          {id: 'snapshot', name: browserTool('browser_snapshot'), input: {}},
-          {id: 'screenshot', name: browserTool('browser_take_screenshot'), input: {}},
-        ];
-        if (qa.length === 1) return chatReply({calls: browserCalls});
-        const id = body.messages
-          .filter(x => x.role === 'tool')
-          .map(x => /evidenceId: ([0-9a-f]{64})/.exec(String(x.content))?.[1])
-          .filter((x): x is string => !!x)
-          .at(-1);
-        return chatReply({text: qaVerdict('pass', id ? [id] : [])});
-      }) as typeof fetch,
-    });
-    const output: string[] = [];
-    const stdout = spyOn(process.stdout, 'write').mockImplementation(value => {
-      output.push(String(value));
-      return true;
-    });
-    try {
-      git(workspace, ['init', '-q']);
-      for (const provider of ['coder', 'qa']) {
-        app.registry.add(
-          providerSchema.parse({
-            id: provider,
-            name: provider,
-            protocol: 'chat',
-            baseURL: 'https://' + provider + '.fixture.invalid/v1',
-            auth: 'none',
-            catalog: 'openai',
-            metadataVersion: 1,
-          }),
-        );
-      }
-      const coder = await app.accounts.add('coder', 'coder', {kind: 'none'});
-      const reviewer = await app.accounts.add('qa', 'qa', {kind: 'none'});
-      const client = app.createFutrynClient(workspace);
-      await client.discoverModels({accountId: coder.id, all: true});
-      await client.discoverModels({accountId: reviewer.id, all: true});
-      client.useAccount(coder.id);
-      client.selectModel(coderModel);
-      const mcp = await app.mcpManager.perform({
-        type: 'add',
-        name: 'browser',
-        config: {transport: 'stdio', command: process.execPath, args: [source]},
-      });
-      expect(mcp.snapshot.servers[0]?.connection).toBe('connected');
-      app.redactor.register(secret);
-
-      const exit = await runExec(app, {
-        prompt: 'Edit app.ts and then Web page `' + url + '` shows `Ready`.',
-        workspace,
-        json: true,
-        verify: 'strict',
-        verifyQa: 'interactive',
-        verifyQaModel: modelAvailable ? {accountId: reviewer.id, modelId: qaModel} : {modelId: 'missing-qa-model'},
-      });
-      const events = output
-        .flatMap(chunk => chunk.trim().split('\n'))
-        .filter(Boolean)
-        .map(line => JSON.parse(line) as HeadlessEvent);
-      expect(exit, JSON.stringify(events.filter(event => event.type === 'verification').slice(-1))).toBe(0);
-      expect(main).toHaveLength(2);
-      expect(main.every(request => request.model === coderModel)).toBe(true);
-      expect(main[0]?.tools?.map(t => t.function.name)).not.toContain(browserTool('browser_navigate'));
-      expect(main[0]?.tools?.map(t => t.function.name)).not.toContain('verify_http');
-      expect(main[0]?.tools?.map(t => t.function.name)).not.toContain('verify_terminal');
-      expect(qa).toHaveLength(2);
-      expect(qa.every(request => request.model === (modelAvailable ? qaModel : coderModel))).toBe(true);
-      expect(qa[0]?.tools?.map(t => t.function.name)).toContain(browserTool('browser_navigate'));
-      const qaPacket = JSON.stringify(qa);
-      expect(qaPacket).toContain('WORKSPACE GIT DIFF (UNTRUSTED DATA)');
-      expect(qaPacket).toContain('[REDACTED]');
-      expect(qaPacket).not.toContain(secret);
-      expect(readFileSync(join(workspace, 'app.ts'), 'utf8')).toContain(secret);
-      if (modelAvailable) expect(qaPacket).toContain('data:image/png;base64,' + png);
-      else {
-        expect(qaPacket).not.toContain(png);
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            type: 'verification',
-            phase: 'updated',
-            verdict: expect.objectContaining({
-              qaActivity: expect.objectContaining({detail: expect.stringContaining('Used the coding model')}),
-            }),
-          }),
-        );
-      }
-      expect(JSON.stringify(main)).not.toContain(png);
-      expect(
-        app.conversations
-          .recover(client.listSessions()[0]!.id)
-          ?.messages.some(message => message.toolName?.startsWith('mcp__browser__')),
-      ).toBe(false);
-      expect(events.every(event => event.contractVersion === '1.98')).toBe(true);
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          type: 'verification',
-          phase: 'updated',
-          verdict: expect.objectContaining({qaActivity: expect.objectContaining({tool: browserTool('browser_click')})}),
-        }),
-      );
-      const completed = events.find(event => event.type === 'verification' && event.phase === 'completed');
-      expect(completed).toMatchObject({
-        verdict: {status: 'pass', required: 1, passed: 1, exploratory: {mode: 'interactive', status: 'pass'}},
-      });
-      expect(
-        app.conversations
-          .recover(client.listSessions()[0]!.id)
-          ?.turns.flatMap(turn => turn.events)
-          .filter(event => 'verdict' in event.data && event.data.verdict.qaActivity),
-      ).toEqual([]);
-    } finally {
-      stdout.mockRestore();
-      await app.shutdownCommands();
-      app.db.close();
-      rmSync(root, {recursive: true, force: true});
-    }
-  },
-  25_000,
-);
-
 test('a failed mechanical check does not spend QA budget', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cosmew-r01-qa-mechanical-')));
   const command = 'bun run test';
@@ -863,13 +643,16 @@ test('explicit QA off preserves the default request bytes and makes no reviewer 
   }
 });
 
-test('invalid headless QA arguments return usage exit 64 before bootstrapping', async () => {
+test('headless exec rejects retired QA flags before bootstrapping', async () => {
   const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
   try {
-    expect(await execCli(['check', '--verify-qa', 'active'])).toBe(64);
-    expect(await execCli(['check', '--verify-qa'])).toBe(64);
-    expect(await execCli(['check', '--verify-qa-model', '   '])).toBe(64);
-    expect(await execCli(['check', '--verify-qa-model', 'x'.repeat(201)])).toBe(64);
+    for (const args of [
+      ['--verify-qa', 'interactive'],
+      ['--verify-qa-model', 'fixture-model'],
+    ]) {
+      expect(await execCli(['check', ...args])).toBe(64);
+    }
+    expect(stderr.mock.calls.map(([output]) => String(output)).join('')).toContain('Automated QA has been removed.');
   } finally {
     stderr.mockRestore();
   }
@@ -1216,117 +999,3 @@ test('QA cannot block a passing turn without reading files or running probes and
     rmSync(root, {recursive: true, force: true});
   }
 });
-
-test('bare --verify-qa-model never silently switches to another account and parseQaModelId matches TUI rules', async () => {
-  expect(parseQaModelId('llama3:8b', ['acc-1'])).toEqual({modelId: 'llama3:8b'});
-  expect(parseQaModelId('acc-1:Claude-Opus-4-6', ['acc-1'])).toEqual({
-    accountId: 'acc-1',
-    modelId: 'Claude-Opus-4-6',
-  });
-  expect(() => parseQaModelId('acc-1:', ['acc-1'])).toThrow();
-
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cosmew-r01-qa-acct-')));
-  const state = join(root, 'state');
-  const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
-  const hitHosts: string[] = [];
-  let mainTurns = 0;
-  let qaTurns = 0;
-  const coderModel = 'coder-only';
-  const otherModel = 'other-account-model';
-  const app = startup(state, {
-    offline: true,
-    vault: memoryVault(),
-    permissions: {mode: 'acceptEdits'},
-    fetch: (async (urlInput, init) => {
-      const request = new Request(urlInput, init);
-      const host = new URL(request.url).hostname;
-      const model = host === 'other.fixture.invalid' ? otherModel : coderModel;
-      if (request.method === 'GET') {
-        return Response.json({data: [{id: model, capabilities: {tools: true, streaming: true}}]});
-      }
-      const body = (await request.json()) as {stream?: boolean; messages: {role: string; content?: string}[]};
-      if (!body.stream) {
-        return Response.json({
-          id: 'fixture',
-          object: 'chat.completion',
-          created: 123,
-          model,
-          choices: [{index: 0, message: {role: 'assistant', content: 'hello'}, finish_reason: 'stop'}],
-        });
-      }
-      hitHosts.push(host);
-      const reviewing = body.messages.some(
-        m => m.role === 'system' && m.content?.startsWith('You are an independent QA tester.'),
-      );
-      if (reviewing) {
-        qaTurns++;
-        return chatReply({
-          text: JSON.stringify({
-            status: 'unknown',
-            summary: 'No probes run.',
-            evidenceIds: [],
-            findings: [],
-          }),
-        });
-      }
-      mainTurns++;
-      return chatReply(
-        mainTurns === 1
-          ? {id: 'w1', name: 'write', input: {path: 'app.ts', content: 'export const x = 1;\n'}}
-          : {text: 'Done.'},
-      );
-    }) as typeof fetch,
-  });
-  const output: string[] = [];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(value => {
-    output.push(String(value));
-    return true;
-  });
-  try {
-    git(workspace, ['init', '-q']);
-    for (const provider of ['coder', 'other']) {
-      app.registry.add(
-        providerSchema.parse({
-          id: provider,
-          name: provider,
-          protocol: 'chat',
-          baseURL: 'https://' + provider + '.fixture.invalid/v1',
-          auth: 'none',
-          catalog: 'openai',
-          metadataVersion: 1,
-        }),
-      );
-    }
-    const coder = await app.accounts.add('coder', 'coder', {kind: 'none'});
-    const other = await app.accounts.add('other', 'other', {kind: 'none'});
-    const client = app.createFutrynClient(workspace);
-    await client.discoverModels({accountId: coder.id, all: true});
-    await client.discoverModels({accountId: other.id, all: true});
-    client.useAccount(coder.id);
-    client.selectModel(coderModel);
-
-    const exit = await runExec(app, {
-      prompt: 'Edit app.ts',
-      workspace,
-      json: true,
-      verify: 'strict',
-      verifyQa: 'readonly',
-      verifyQaModel: {modelId: otherModel},
-    });
-    const events = output
-      .flatMap(chunk => chunk.trim().split('\n'))
-      .filter(Boolean)
-      .map(line => JSON.parse(line) as HeadlessEvent);
-    expect(exit, JSON.stringify(events.filter(e => e.type === 'verification').slice(-1))).toBe(0);
-    // QA ran on coder account and must NEVER contact other.fixture.invalid when accountId was omitted.
-    expect(qaTurns).toBe(1);
-    expect(hitHosts.every(host => host === 'coder.fixture.invalid')).toBe(true);
-    expect(hitHosts).not.toContain('other.fixture.invalid');
-  } finally {
-    stdout.mockRestore();
-    await app.shutdownCommands();
-    app.db.close();
-    rmSync(root, {recursive: true, force: true});
-  }
-}, 20_000);

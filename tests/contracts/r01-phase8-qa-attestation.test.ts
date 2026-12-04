@@ -374,7 +374,7 @@ test.each(['blocking', 'advisory', 'incomplete', 'pass'] as const)(
         expect(lines[6]).toBe('- [advisory] Scenario 4 (dashboard.ts:1): Polish the button.');
       } else if (outcome === 'incomplete') {
         expect(lines).toEqual([
-          '✔ Verified: 1/1 criteria',
+          '1/1 binding criteria passed.',
           'QA Subagent (not run / incomplete): No server was available.',
         ]);
       } else {

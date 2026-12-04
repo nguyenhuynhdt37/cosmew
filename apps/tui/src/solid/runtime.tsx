@@ -66,7 +66,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   // OSC is a terminal command. Write to the sink without OpenTUI's external text interception.
   const writeTerminal = stdout.write.bind(stdout);
   const remote = isRemoteClient(options.client) ? (options.client as RemoteCosmewClient) : undefined;
-  let terminalFocused = true;
+  let terminalFocused: boolean | undefined;
   let terminalSuspended = false;
   const engine = options.themeEngine ?? new ThemeEngine({client: options.client, env: options.env});
   let renderer = prepared?.renderer;
@@ -290,7 +290,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         if (
           !stopping &&
           !terminalSuspended &&
-          !terminalFocused &&
+          terminalFocused === false &&
           options.client.userPreferences().desktopNotifications
         ) {
           writeTerminal(formatOsc9Notification(title, body));
