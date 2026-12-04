@@ -65,3 +65,6 @@ data frame. HTTP errors and a failure frame received before acceptance use the p
 error mapping. When the model is pinned, the probe uses the model information already available
 and runs alongside catalog refresh. Discovery stays sequential when the model must be selected
 from the catalog. A stale catalog still fails verification, and cancellation stops pending work.
+Five forced live verifications after this change (same account and model, `COSMEW_EXEC_VERIFY_ACCOUNT=always`)
+took 2.1, 2.3, 2.3 and 3.1 s, plus 6.6 s for the first run in a fresh home. Forced runs before the change took
+3.8–5.8 s. The remaining time is mostly the provider's time to the first SSE frame.
