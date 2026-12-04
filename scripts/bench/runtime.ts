@@ -216,9 +216,13 @@ export async function runAgent(
   signal?.removeEventListener('abort', cancel);
   const wallMs = Math.round(performance.now() - started);
   if (!dropping && !timedOut) decode(pending);
-  const metrics = collector.finish(prices, timedOut || cancelled || parseErrors ? null : exit.exitCode);
+  const {providerError, ...metrics} = collector.finish(
+    prices,
+    timedOut || cancelled || parseErrors ? null : exit.exitCode,
+  );
   if (exit.exitCode !== null && exit.exitCode !== 0 && !errors.length) errors.push('agent-nonzero-exit');
   if (metrics.errorEvents) errors.push('agent-error-event');
+  if (providerError) errors.push(providerError);
   if (parseErrors) errors.push('invalid-or-oversize-jsonl');
   if (exit.signal && !timedOut && !cancelled) errors.push('agent-signalled');
   if (timedOut) errors.push('wall-timeout');

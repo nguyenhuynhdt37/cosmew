@@ -1,11 +1,12 @@
 import {ok} from 'node:assert/strict';
-import {mkdir, mkdtemp, open, readFile, rm, stat, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {lstat, mkdir, mkdtemp, open, readFile, realpath, rm, stat, writeFile} from 'node:fs/promises';
+import {homedir, tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {
   agents,
   buildLaunch,
+  cosmewAblations,
   codexProviderId,
   DEFAULT_PRICES,
   effort,
@@ -14,8 +15,9 @@ import {
   schedule,
   serviceTier,
   type Agent,
+  type CosmewAblation,
 } from './bench/launch';
-import {completionClaim} from './bench/events';
+import {completionClaim, execTimingMetrics} from './bench/events';
 import {buildSummary, summaryMarkdown, type SummaryRow} from './bench/report';
 import {runAgent, sampleIntervalMs} from './bench/runtime';
 import {tasks} from './bench/tasks';
@@ -23,9 +25,11 @@ import {auditWorkspace, gradeWork, prepareWorkspace, verifyFixture} from './benc
 
 const help = `bun scripts/agent-compare-bench.ts [--agents cosmew,codex,opencode] [--tasks <ids>]
     [--repeats N] [--out <dir>] [--timeout-ms N] [--prices <json-file>]
-    [--cosmew-home <prepared-copy>] [--fixtures-only | --dry-run]
+    [--cosmew-home <prepared-copy>] [--cosmew-disable <${Object.keys(cosmewAblations).join('|')}>]
+    [--allow-real-cosmew-home] [--allow-cosmew-mcp]
+    [--fixtures-only | --dry-run]
 
-Default runs all agents and all 18 tasks once, with a 600000 ms wall timeout.
+Default runs all agents and all ${tasks.length} tasks once, with a 600000 ms wall timeout.
 --fixtures-only validates fixtures offline. --dry-run prints launch specifications.
 Without either option the selected agents will make billable requests.
 Task IDs: ${tasks.map(task => task.id).join(', ')}
@@ -51,6 +55,33 @@ function positiveInteger(value: string, flag: string, max = Number.MAX_SAFE_INTE
   return number;
 }
 
+async function benchmarkCosmewHome(path: string | undefined, allowReal: boolean, allowMcp: boolean) {
+  const prepare = 'Run bun scripts/bench/prepare-cosmew-home.ts --to <new dir>, then pass --cosmew-home <new dir>.';
+  ok(path || allowReal, 'Cosmew requires --cosmew-home for benchmarks. ' + prepare);
+  const userHome = await realpath(homedir());
+  const directory = await realpath(path ?? join(userHome, '.cosmew')).catch(() => undefined);
+  ok(directory && (await stat(directory)).isDirectory(), 'Cosmew home must be an existing directory. ' + prepare);
+  const realHomes = await Promise.all(
+    ['.cosmew', '.futryn', '.hannes'].map(name => realpath(join(userHome, name)).catch(() => join(userHome, name))),
+  );
+  if (path === undefined || realHomes.includes(directory)) {
+    ok(allowReal, 'The real Cosmew home requires --allow-real-cosmew-home. ' + prepare);
+    console.error('Warning: the benchmark can modify real Cosmew state and interfere with concurrent tests.');
+  }
+  if (!allowMcp) {
+    for (const name of ['mcp.json', 'plugins', 'plugins.json']) {
+      try {
+        await lstat(join(directory, name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+      ok(false, `Cosmew home contains ${name}, which can configure MCP. ${prepare} Override with --allow-cosmew-mcp.`);
+    }
+  }
+  return directory;
+}
+
 type Run = SummaryRow & {
   repeat: number;
   launch: ReturnType<typeof buildLaunch>;
@@ -61,7 +92,8 @@ type Run = SummaryRow & {
   publicStatus: string | null;
   regressionPass: boolean | null;
   toolCalls: number | null;
-  usageComplete: boolean;
+  observedRetrievalCalls: Awaited<ReturnType<typeof runAgent>>['observedRetrievalCalls'];
+  execTimings: Awaited<ReturnType<typeof runAgent>>['execTimings'];
   costIsEstimate: boolean;
   exitCode: number | null;
   signal: string | null;
@@ -89,12 +121,13 @@ function missingRun(agent: Agent, task: string, repeat: number, launch: Run['lau
     diff: null,
     hiddenPass: null,
     publicPass: null,
-    passed: false,
+    passed: null,
     falseCompletion: null,
     claimedCompleted: null,
     scopeViolation: null,
     inputTokens: null,
     cachedInputTokens: null,
+    uncachedInputTokens: null,
     outputTokens: null,
     reasoningTokens: null,
     totalTokens: null,
@@ -104,6 +137,7 @@ function missingRun(agent: Agent, task: string, repeat: number, launch: Run['lau
     estimatedUSD: null,
     wallMs: null,
     firstModelOutputMs: null,
+    ...execTimingMetrics(),
     peakRssKiB: null,
     cpuMs: null,
     errors: [],
@@ -111,6 +145,7 @@ function missingRun(agent: Agent, task: string, repeat: number, launch: Run['lau
     publicStatus: null,
     regressionPass: null,
     toolCalls: null,
+    observedRetrievalCalls: null,
     usageComplete: false,
     costIsEstimate: true,
     exitCode: null,
@@ -141,6 +176,9 @@ export async function main(args: string[]) {
       'timeout-ms': {type: 'string', default: '600000'},
       prices: {type: 'string'},
       'cosmew-home': {type: 'string'},
+      'allow-real-cosmew-home': {type: 'boolean'},
+      'allow-cosmew-mcp': {type: 'boolean'},
+      'cosmew-disable': {type: 'string'},
       'fixtures-only': {type: 'boolean'},
       'dry-run': {type: 'boolean'},
       help: {type: 'boolean', short: 'h'},
@@ -152,6 +190,13 @@ export async function main(args: string[]) {
   }
   ok(!(values['dry-run'] && values['fixtures-only']), 'Choose one offline mode.');
   const selectedAgents = selection(values.agents, agents, '--agents');
+  const cosmewDisable = values['cosmew-disable'] as CosmewAblation | undefined;
+  ok(
+    cosmewDisable === undefined ||
+      (Object.hasOwn(cosmewAblations, cosmewDisable) && selectedAgents.length === 1 && selectedAgents[0] === 'cosmew'),
+    '--cosmew-disable requires one supported optimization and --agents cosmew.',
+  );
+  ok(cosmewDisable === undefined || !values['fixtures-only'], 'Ablation applies to agent launches.');
   const ids = selection(
     values.tasks,
     tasks.map(task => task.id),
@@ -162,7 +207,6 @@ export async function main(args: string[]) {
   const timeoutMs = positiveInteger(values['timeout-ms'], '--timeout-ms', 2_147_483_647);
   const prices =
     values.prices === undefined ? DEFAULT_PRICES : parsePrices(JSON.parse(await readFile(values.prices, 'utf8')));
-  const cosmewHome = values['cosmew-home'] === undefined ? undefined : resolve(values['cosmew-home']);
   const metadata = {
     model,
     effort,
@@ -175,6 +219,7 @@ export async function main(args: string[]) {
     agents: selectedAgents,
     tasks: ids,
     repeats,
+    cosmewDisable: cosmewDisable ?? null,
   };
   const git = Bun.which('git');
   if (values['fixtures-only']) {
@@ -191,6 +236,9 @@ export async function main(args: string[]) {
     console.log('Validated ' + selectedTasks.length + ' fixtures offline.');
     return;
   }
+  const cosmewHome = selectedAgents.includes('cosmew')
+    ? await benchmarkCosmewHome(values['cosmew-home'], !!values['allow-real-cosmew-home'], !!values['allow-cosmew-mcp'])
+    : undefined;
   const codexProvider = selectedAgents.includes('codex') ? await codexProviderId() : null;
   if (values['dry-run']) {
     console.log(JSON.stringify({mode: 'dry-run', ...metadata}));
@@ -202,7 +250,7 @@ export async function main(args: string[]) {
           agent,
           task: task.id,
           repeat,
-          launch: buildLaunch(agent, task, join(root, 'workspace'), root, codexProvider, cosmewHome),
+          launch: buildLaunch(agent, task, join(root, 'workspace'), root, codexProvider, cosmewHome, cosmewDisable),
         }),
       );
     }
@@ -213,8 +261,6 @@ export async function main(args: string[]) {
   for (const agent of selectedAgents) {
     if (agent !== 'cosmew') ok(Bun.which(agent), 'Benchmark executable missing: ' + agent);
   }
-  if (cosmewHome && selectedAgents.includes('cosmew'))
-    ok((await stat(cosmewHome)).isDirectory(), '--cosmew-home must point to a prepared copy.');
   const out =
     values.out === undefined ? await mkdtemp(join(tmpdir(), 'cosmew-agent-compare-results-')) : resolve(values.out);
   await mkdir(out, {recursive: true});
@@ -230,7 +276,7 @@ export async function main(args: string[]) {
       if (controller.signal.aborted) break;
       const root = await mkdtemp(join(tmpdir(), 'cosmew-agent-compare-'));
       const workspace = join(root, 'workspace');
-      const launch = buildLaunch(agent, task, workspace, root, codexProvider, cosmewHome);
+      const launch = buildLaunch(agent, task, workspace, root, codexProvider, cosmewHome, cosmewDisable);
       const row = missingRun(agent, task.id, repeat, launch);
       console.error(`Running ${agent} / ${task.id} / repeat ${repeat}`);
       let phase = 'fixture-setup';
@@ -240,14 +286,22 @@ export async function main(args: string[]) {
           await writeFile(launch.config.path, JSON.stringify(launch.config.value), {mode: 0o600, flag: 'wx'});
         if (controller.signal.aborted) break;
         phase = 'agent-run';
-        const {answer, ...metrics} = await runAgent(agent, launch, timeoutMs, prices, controller.signal);
+        const {answer, observedModelActivity, ...metrics} = await runAgent(
+          agent,
+          launch,
+          timeoutMs,
+          prices,
+          controller.signal,
+        );
         Object.assign(row, metrics);
         row.claimedCompleted = completionClaim(answer);
         phase = 'workspace-audit';
         const audit = await auditWorkspace(root, workspace, git, task);
         Object.assign(row, audit);
-        phase = 'grading';
-        Object.assign(row, await gradeWork(root, workspace, task, audit, answer));
+        if (!metrics.errors.length || observedModelActivity || audit.diff.filesChanged > 0) {
+          phase = 'grading';
+          Object.assign(row, await gradeWork(root, workspace, task, audit, answer));
+        }
       } catch {
         row.errors.push(phase + '-failed');
       } finally {

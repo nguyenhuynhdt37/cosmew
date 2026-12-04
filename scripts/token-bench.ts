@@ -2,6 +2,7 @@
  * Same-scenario request-size and prompt-cache benchmark for Cosmew and OpenCode.
  *
  * Usage: bun scripts/token-bench.ts cosmew|opencode [--json]
+ * Set COSMEW_OPT_MODE=off for a Cosmew ablation run on the same scripted workload.
  *
  * A local OpenAI-compatible fake provider scripts the same agent task for both tools (grep → read →
  * read → edit → answer, then a second turn read → edit → answer). It records every request body the
@@ -259,7 +260,14 @@ try {
     client.selectModel('bench-model');
     await app.shutdownCommands();
     app.db.close();
-    const env = {PATH: process.env.PATH!, HOME: home, TMPDIR: dir, COSMEW_HOME: state, COSMEW_MEMORY: '0'};
+    const env = {
+      PATH: process.env.PATH!,
+      HOME: home,
+      TMPDIR: dir,
+      COSMEW_HOME: state,
+      COSMEW_MEMORY: '0',
+      ...(process.env.COSMEW_OPT_MODE === undefined ? {} : {COSMEW_OPT_MODE: process.env.COSMEW_OPT_MODE}),
+    };
     const cli = [process.execPath, join(repo, 'apps/cli/src/index.ts'), 'exec'];
     await run([...cli, '-C', work, '--permission-mode', 'acceptEdits', TURN1], env, work);
     await run([...cli, '-C', work, '--permission-mode', 'acceptEdits', '--continue', TURN2], env, work);

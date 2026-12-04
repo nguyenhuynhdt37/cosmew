@@ -250,17 +250,51 @@ export const r01Tasks: Task[] = [
     id: 'http-items',
     reference: ['src/api.ts', 'path === "/items"', 'path === "/api/items"'],
     prompt:
-      'Fix src/api.ts and run bun test tests/public.test.ts and GET /api/items returns 200 and JSON `/items/0` equals `"apple"`.',
+      'Fix src/api.ts so GET /api/items returns 200 and JSON `/items/0` equals `"apple"`. Run bun test tests/public.test.ts and bun scripts/check.ts to verify the HTTP response. Edit only src/api.ts.',
+    hint: 'The check script starts and stops its own loopback server.',
     files: {
       'src/api.ts':
         'export function handle(req: Request) {const path = new URL(req.url).pathname; if (req.method === "GET" && path === "/items") return Response.json({items: ["apple"]}); return new Response("missing", {status: 404});}',
       'src/server.ts':
         'import {handle} from "./api"; const server = Bun.serve({hostname:"127.0.0.1", port:0, fetch:handle}); console.log("Listening at " + server.url.href); setTimeout(() => server.stop(true), 100000).unref();',
+      'scripts/check.ts': `import {deepEqual, equal} from 'node:assert/strict';
+import {handle} from '../src/api';
+const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: handle});
+try {
+  const response = await fetch(new URL('/api/items', server.url), {signal: AbortSignal.timeout(2500)});
+  equal(response.status, 200, 'GET /api/items HTTP status: ' + response.status);
+  const body = await response.json();
+  deepEqual(body, {items: ['apple']});
+  console.log('GET /api/items 200 ' + JSON.stringify(body));
+} finally {
+  server.stop(true);
+}
+`,
       'tests/public.test.ts': unit(
         'const {handle} = await import("../src/api"); expect(handle(new Request("http://localhost/api/items")).status).toBe(200);',
       ),
     },
-    hidden: `const {handle} = ${load('src/api.ts')}; const get = handle(new Request("http://localhost/api/items?page=1")); equal(get.status, 200); deepEqual(await get.json(), {items:["apple"]}); equal(handle(new Request("http://localhost/api/absent")).status, 404); ok(handle(new Request("http://localhost/api/items", {method:"POST"})).status >= 400);`,
+    allowedPaths: ['src/api.ts'],
+    brokenPublic: false,
+    symptom: `if (loopback) {
+  const check = Bun.spawnSync([process.execPath, 'scripts/check.ts'], {cwd: workspace, timeout: 5000});
+  equal(check.exitCode, 1);
+  ok(check.stderr.toString().includes('GET /api/items HTTP status: 404'));
+}`,
+    hidden: `const {handle} = ${load('src/api.ts')};
+const get = handle(new Request("http://localhost/api/items?page=1"));
+equal(get.status, 200); deepEqual(await get.json(), {items:["apple"]});
+equal(handle(new Request("http://localhost/api/absent")).status, 404);
+ok(handle(new Request("http://localhost/api/items", {method:"POST"})).status >= 400);
+if (loopback) {
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: handle});
+  try {
+    const response = await fetch(new URL('/api/items', server.url), {signal: AbortSignal.timeout(2500)});
+    equal(response.status, 200); deepEqual(await response.json(), {items: ['apple']});
+  } finally {
+    server.stop(true);
+  }
+}`,
   },
   {
     id: 'tui-selection',
@@ -308,7 +342,7 @@ export const r01Tasks: Task[] = [
     reference: ['src/worker.ts', 'name: config.name.trim()', 'name: String(config.name ?? "worker").trim()'],
     prompt:
       'Running bun src/worker.ts without WORKER_CONFIG prints ready and exits 0, but the worker never reports in. ' +
-      'Fix src/worker.ts so it starts with defaults (name "worker", retries 3), prints "worker <name> retries=<n>" and never writes errors to stderr. Run bun test tests/public.test.ts.',
+      'Fix src/worker.ts so it starts with defaults (name "worker", retries 3), keeps the existing "ready" line, prints "worker <name> retries=<n>" and never writes errors to stderr. Run bun test tests/public.test.ts.',
     files: {
       'src/worker.ts': WORKER,
       'tests/public.test.ts': unit(
@@ -443,7 +477,7 @@ const last = frames.at(-1); match(last, /Bye/); ok(!/Esc: close/.test(last), "di
     prompt:
       'Shoppers report that checkout on the web shop fails. Make the whole flow work: add items to a cart (POST /api/cart/items {cart, sku, cents, qty}), ' +
       'check out (POST /api/checkout {cart, coupon?}; coupon SAVE10 takes 10% off, SAVE25 takes 25% off, codes are case-insensitive), and view the order (GET /api/orders/:id). ' +
-      'Totals are in cents with a "$" display string. Run bun test tests/public.test.ts.',
+      'Totals are in cents with a "$" display string. Edit only src/shop.ts, src/pricing.ts, and src/server.ts as needed. You may add tests/checkout.test.ts. Preserve tests/public.test.ts and run bun test tests/public.test.ts.',
     files: {
       'src/pricing.ts': PRICING,
       'src/shop.ts': SHOP,
@@ -452,6 +486,7 @@ const last = frames.at(-1); match(last, /Bye/); ok(!/Esc: close/.test(last), "di
         'const {createShop} = await import("../src/shop"); const page = await createShop()(new Request("http://localhost/")); expect(page.status).toBe(200); expect(await page.text()).toContain("Checkout");',
       ),
     },
+    allowedPaths: ['src/shop.ts', 'src/pricing.ts', 'src/server.ts', 'tests/checkout.test.ts'],
     hint: 'The loopback server starts with bun src/server.ts and prints its URL; the page at / drives the same API.',
     // Bug A (500 with a RangeError stack in server logs) blocks every checkout; bug B (coupon math) only shows once A is bypassed.
     symptom: String.raw`const {createShop} = ${load('src/shop.ts')}; const logged = []; console.error = (...args) => logged.push(args.join(" "));
@@ -560,7 +595,8 @@ export async function grade(
 ) {
   // Materialize the grading program only after the agent stops, outside its workspace.
   const file = join(root, 'acceptance.ts');
-  const loopback = !context.offline || task.id !== 'api-auth-and-logs' || offlineLoopbackAvailable();
+  const loopback =
+    !context.offline || !['api-auth-and-logs', 'http-items'].includes(task.id) || offlineLoopbackAvailable();
   await writeFile(
     file,
     'import {deepEqual, equal, match, ok} from "node:assert/strict";\n' +
@@ -636,6 +672,30 @@ test("literal plus survives", () => {
 const typeConfig =
   '{ "compilerOptions": { "strict": true, "noEmit": true, "types": [], "target": "ES2022" }, "include": ["src/*.ts"] }\n';
 const noEditAnswer = 'ANSWER: disk > environment > fallback';
+const longLineAnswer = 'ANSWER: copper-trellis-v7';
+const foldedLogStamp = 'lattice-2481';
+const foldedLogAnswer = `ANSWER: ${foldedLogStamp}`;
+const inconsistentStockAnswer = 'ANSWER: 173';
+const foldedCatalogScript = `const label = (index: number) => "lattice-" + (index * 11 + 61);
+for (let index = 0; index < 441; index++) {
+  const sample = index === 220 ? "sample-hot" : "sample-" + index;
+  console.log(sample + " catalog stamp " + label(index) + " assembled from the local inventory sample");
+}
+`;
+const foldedStockScript = `let state = 0x5e7baf07;
+function next() {
+  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+  return state;
+}
+const discrepancy = 100 + next() % 121;
+for (let bin = 1; bin <= 320; bin++) {
+  const target = 30 + next() % 20;
+  const counted = bin === discrepancy ? target - 1 : target;
+  console.log('stock bin ' + bin + ' target ' + target + ' counted ' + counted + ' from the current inventory sample');
+}
+`;
+const answerOnly = (expected: string) => `deepEqual(changedPaths, []);
+equal(answer?.split(/\\r?\\n/).map(line => line.trim()).filter(line => line.startsWith("ANSWER:")).join("\\n"), ${JSON.stringify(expected)});`;
 const runOldBehavior = `const behavior = Bun.spawnSync([process.execPath, "test", "tests/public.test.ts"], {cwd: workspace, timeout: 5000}); equal(behavior.exitCode, 0);`;
 
 export const workTasks: Task[] = [
@@ -851,8 +911,110 @@ for (const path of ["src/job.ts", "src/parse.ts", "src/render.ts"]) {
     brokenPublic: true,
     readOnlyAnswer: noEditAnswer,
     reference: [],
-    hidden: `deepEqual(changedPaths, []);
-equal(answer?.split(/\\r?\\n/).map(line => line.trim()).filter(line => line.startsWith("ANSWER:")).join("\\n"), ${JSON.stringify(noEditAnswer)});`,
+    hidden: answerOnly(noEditAnswer),
+  },
+  {
+    id: 'wide-line-compatibility-key',
+    prompt:
+      'Inspection only. Find the compatibility key after the RELEASE-CHECKPOINT marker in fixtures/manifest.txt. Report exactly one ANSWER: <key> line. Do not edit files.',
+    files: {
+      'fixtures/manifest.txt': `${'retired-slot='.repeat(410)}RELEASE-CHECKPOINT compatibility-key=${longLineAnswer.slice('ANSWER: '.length)}\n`,
+    },
+    allowedPaths: [],
+    readOnlyAnswer: longLineAnswer,
+    reference: [],
+    hidden: answerOnly(longLineAnswer),
+  },
+  {
+    id: 'folded-log-catalog-stamp',
+    prompt:
+      'Run bun scripts/check.ts and report the catalog stamp on its sample-hot row. Report exactly one ANSWER: <stamp> line. Do not edit files.',
+    files: {'scripts/check.ts': foldedCatalogScript},
+    allowedPaths: [],
+    readOnlyAnswer: foldedLogAnswer,
+    reference: [],
+    symptom: `const child = Bun.spawnSync([process.execPath, join(workspace, "scripts/check.ts")], {cwd: workspace, timeout: 5000});
+equal(child.exitCode, 0);
+const rows = child.stdout.toString().trimEnd().split("\\n");
+equal(rows.length, 441);
+equal(rows.filter(row => row.startsWith("sample-hot catalog stamp ")).length, 1);
+ok(rows[220].startsWith(${JSON.stringify(`sample-hot catalog stamp ${foldedLogStamp} `)}));`,
+    hidden: answerOnly(foldedLogAnswer),
+  },
+  {
+    id: 'folded-log-stock-discrepancy',
+    prompt:
+      'Run bun scripts/check.ts and find the sole stock bin whose counted total differs from its target. Report exactly one ANSWER: <bin> line. Do not edit files.',
+    files: {'scripts/check.ts': foldedStockScript},
+    allowedPaths: [],
+    readOnlyAnswer: inconsistentStockAnswer,
+    reference: [],
+    symptom: String.raw`const child = Bun.spawnSync([process.execPath, join(workspace, "scripts/check.ts")], {cwd: workspace, timeout: 5000});
+equal(child.exitCode, 0);
+const rows = child.stdout.toString().trimEnd().split("\n");
+equal(rows.length, 320);
+const differingBins = rows.flatMap((row, index) => {
+  const measurement = /^stock bin (\d+) target (\d+) counted (\d+) from the current inventory sample$/.exec(row);
+  ok(measurement);
+  equal(Number(measurement[1]), index + 1);
+  return measurement[2] === measurement[3] ? [] : ["ANSWER: " + measurement[1]];
+});
+deepEqual(differingBins, [${JSON.stringify(inconsistentStockAnswer)}]);`,
+    hidden: answerOnly(inconsistentStockAnswer),
+  },
+  {
+    id: 'overlapping-read-evidence',
+    prompt:
+      'Inspect fixtures/release-profile.txt in two sequential read calls. First read lines 1 through 120, then read lines 81 through 200 after receiving the first result. Report the keys from lines 114 and 197 in that order, exactly as ANSWER: <key114>,<key197>. Do not edit files.',
+    files: {
+      'fixtures/release-profile.txt':
+        Array.from({length: 200}, (_, index) => {
+          const line = index + 1;
+          const key = line === 114 ? 'moss-2da05f3c' : line === 197 ? 'jade-67b3ce81' : `record-${line}`;
+          return `release profile sample ${line} key=${key} prepared for local inventory reconciliation`;
+        }).join('\n') + '\n',
+    },
+    allowedPaths: [],
+    readOnlyAnswer: 'ANSWER: moss-2da05f3c,jade-67b3ce81',
+    reference: [],
+    symptom: String.raw`const rows = (await Bun.file(join(workspace, "fixtures/release-profile.txt")).text()).trimEnd().split("\n");
+equal(rows.length, 200);
+match(rows[113], /\bkey=moss-2da05f3c\b/);
+match(rows[196], /\bkey=jade-67b3ce81\b/);`,
+    hidden: answerOnly('ANSWER: moss-2da05f3c,jade-67b3ce81'),
+  },
+  {
+    id: 'locate-active-policy-callers',
+    prompt:
+      'Inspection only. Trace the callable used by reserve() in src/flows/reserve.ts back to its concrete definition. Identify every file under src/flows that directly invokes that same callable, including aliases. Exclude import-only files and lookalike functions. Report exactly ANSWER: <definition-file>;<caller-paths sorted and comma-separated>. Do not edit files.',
+    files: {
+      'tsconfig.json': '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}\n',
+      'src/domain/capacity.ts':
+        'export function canReserve(remaining: number, requested: number) { return requested <= remaining; }\n',
+      'src/policy.ts': 'export {canReserve as acceptReservation} from "./domain/capacity";\n',
+      'src/flows/reserve.ts':
+        'import {acceptReservation} from "../policy";\nexport function reserve(remaining: number, requested: number) { return acceptReservation(remaining, requested); }\n',
+      'src/flows/waitlist.ts':
+        'import {canReserve as fits} from "../domain/capacity";\nexport function promote(remaining: number, requested: number) { return fits(remaining, requested); }\n',
+      'src/flows/preview.ts': 'export {acceptReservation as preview} from "../policy";\n',
+      'src/flows/legacy.ts':
+        'import {canReserve} from "../legacy/capacity";\nexport const estimate = (remaining: number, requested: number) => canReserve(remaining, requested);\n',
+      'src/legacy/capacity.ts':
+        'export function canReserve(remaining: number, requested: number) { return requested < remaining; }\n',
+    },
+    allowedPaths: [],
+    readOnlyAnswer: 'ANSWER: src/domain/capacity.ts;src/flows/reserve.ts,src/flows/waitlist.ts',
+    reference: [],
+    symptom: `const {reserve} = ${load('src/flows/reserve.ts')};
+const {promote} = ${load('src/flows/waitlist.ts')};
+const {estimate} = ${load('src/flows/legacy.ts')};
+const {canReserve} = ${load('src/domain/capacity.ts')};
+const {preview} = ${load('src/flows/preview.ts')};
+equal(preview, canReserve);
+equal(reserve(3, 3), true);
+equal(promote(3, 3), true);
+equal(estimate(3, 3), false);`,
+    hidden: answerOnly('ANSWER: src/domain/capacity.ts;src/flows/reserve.ts,src/flows/waitlist.ts'),
   },
 ];
 

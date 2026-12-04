@@ -16,6 +16,54 @@ const sum = (...values: (number | null)[]) =>
   values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + value!, 0);
 const empty: Counters = {inputTokens: null, cachedInputTokens: null, outputTokens: null, reasoningTokens: null};
 
+const milliseconds = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+
+function parseExecTimings(event: RecordValue) {
+  return {
+    cliParsedMs: milliseconds(event.cliParsedMs),
+    startupStartedMs: milliseconds(event.startupStartedMs),
+    applicationReadyMs: milliseconds(event.applicationReadyMs),
+    verifyStartedMs: milliseconds(event.verifyStartedMs),
+    verifyFinishedMs: milliseconds(event.verifyFinishedMs),
+    mcpStartedMs: milliseconds(event.mcpStartedMs),
+    mcpSettledMs: milliseconds(event.mcpSettledMs),
+    turnSubmittedMs: milliseconds(event.turnSubmittedMs),
+    firstRequestMs: milliseconds(event.firstRequestMs),
+    firstProviderByteMs: milliseconds(event.firstProviderByteMs),
+    firstOutputMs: milliseconds(event.firstOutputMs),
+    requestCount: count(event.requestCount),
+    requestStartsMs: Array.isArray(event.requestStartsMs)
+      ? event.requestStartsMs
+          .slice(0, 256)
+          .map(milliseconds)
+          .filter(value => value !== null)
+      : [],
+    providerWaitMs: milliseconds(event.providerWaitMs),
+    toolMs: milliseconds(event.toolMs),
+    turnFinishedMs: milliseconds(event.turnFinishedMs),
+    shutdownFinishedMs: milliseconds(event.shutdownFinishedMs),
+  };
+}
+
+export function execTimingMetrics(timings: ReturnType<typeof parseExecTimings> | null = null) {
+  const elapsed = (start?: number | null, end?: number | null) =>
+    start != null && end != null && end >= start ? end - start : null;
+  return {
+    execTimings: timings,
+    cliParsedMs: timings?.cliParsedMs ?? null,
+    startupMs: elapsed(timings?.startupStartedMs, timings?.applicationReadyMs),
+    verifyMs: elapsed(timings?.verifyStartedMs, timings?.verifyFinishedMs),
+    mcpMs: elapsed(timings?.mcpStartedMs, timings?.mcpSettledMs),
+    firstRequestMs: timings?.firstRequestMs ?? null,
+    firstProviderByteMs: timings?.firstProviderByteMs ?? null,
+    firstOutputMs: timings?.firstOutputMs ?? null,
+    providerWaitMs: timings?.providerWaitMs ?? null,
+    toolMs: timings?.toolMs ?? null,
+    teardownMs: elapsed(timings?.turnFinishedMs, timings?.shutdownFinishedMs),
+  };
+}
+
 const codexTools = new Set([
   'command_execution',
   'file_change',
@@ -32,6 +80,9 @@ export function eventCollector(agent: Agent) {
   let closedTurnUsage: Counters[] = [];
   let streamFinished = false;
   let firstModelOutputMs: number | null = null;
+  let execTimings: ReturnType<typeof parseExecTimings> | null = null;
+  let hasTokenUsage = false;
+  let providerError: 'provider-billing' | 'provider-rate-limit' | null = null;
   let answer = '';
   let answerMessage: unknown;
   let checkpoint = '';
@@ -39,12 +90,19 @@ export function eventCollector(agent: Agent) {
   let errorEvents = 0;
   let steps = 0;
   const tools = new Set<string>();
+  const retrievalCalls = {read: 0, readColumn: 0, grep: 0, lsp: 0, toolOutput: 0, execCommand: 0};
   const openCodeSteps = new Set<string>();
   const finishedSteps = new Set<string>();
   const finishedMessages = new Set<string>();
 
   function visible(ms: number) {
     firstModelOutputMs ??= ms;
+  }
+
+  function usageCount(value: unknown) {
+    const tokens = count(value);
+    hasTokenUsage ||= tokens !== null && tokens > 0;
+    return tokens;
   }
 
   function addAnswer(text: string) {
@@ -54,18 +112,27 @@ export function eventCollector(agent: Agent) {
   function accept(value: unknown, ms: number) {
     const event = object(value);
     const type = event.type;
+    if (agent === 'cosmew' && type === 'exec.timings') {
+      execTimings ??= parseExecTimings(event);
+      return;
+    }
     if (type === 'error' || type === 'turn.failed') errorEvents++;
+    if (agent === 'cosmew' && type === 'turn.failed') {
+      const code = object(event.error).code;
+      if (code === 'PROVIDER_BILLING') providerError = 'provider-billing';
+      if (code === 'RATE_LIMIT') providerError = 'provider-rate-limit';
+    }
     if (agent === 'codex') {
       if (type === 'turn.completed') {
         streamFinished = true;
         const counts = object(event.usage);
         usage = {
-          inputTokens: count(counts.input_tokens),
-          cachedInputTokens: count(counts.cached_input_tokens),
-          outputTokens: count(counts.output_tokens),
-          reasoningTokens: count(counts.reasoning_output_tokens),
+          inputTokens: usageCount(counts.input_tokens),
+          cachedInputTokens: usageCount(counts.cached_input_tokens),
+          outputTokens: usageCount(counts.output_tokens),
+          reasoningTokens: usageCount(counts.reasoning_output_tokens),
         };
-        totalTokens = count(counts.total_tokens);
+        totalTokens = usageCount(counts.total_tokens);
       }
       if (type !== 'item.started' && type !== 'item.updated' && type !== 'item.completed') return;
       const item = object(event.item);
@@ -93,12 +160,14 @@ export function eventCollector(agent: Agent) {
         if (typeof part.id !== 'string' || !finishedSteps.has(part.id)) {
           const tokens = object(part.tokens);
           const cache = object(tokens.cache);
+          const cachedInputTokens = usageCount(cache.read);
+          const reasoningTokens = usageCount(tokens.reasoning);
           closedTurnUsage.push({
             // OpenCode 2.4.x exposes mutually exclusive buckets. The shared output count includes reasoning.
-            inputTokens: sum(count(tokens.input), count(cache.read), count(cache.write)),
-            cachedInputTokens: count(cache.read),
-            outputTokens: sum(count(tokens.output), count(tokens.reasoning)),
-            reasoningTokens: count(tokens.reasoning),
+            inputTokens: sum(usageCount(tokens.input), cachedInputTokens, usageCount(cache.write)),
+            cachedInputTokens,
+            outputTokens: sum(usageCount(tokens.output), reasoningTokens),
+            reasoningTokens,
           });
           if (typeof part.id === 'string') finishedSteps.add(part.id);
           if (typeof part.messageID === 'string') finishedMessages.add(part.messageID);
@@ -131,20 +200,33 @@ export function eventCollector(agent: Agent) {
     }
     if (type === 'reasoningDelta' && typeof event.text === 'string' && event.text.length) visible(ms);
     if (type === 'responseDiscarded') answer = checkpoint;
-    if (type === 'toolResult') roundHadTools = true;
+    if (type === 'toolResult') {
+      roundHadTools = true;
+      visible(ms);
+    }
     if (type === 'toolCallComplete') {
       roundHadTools = true;
       visible(ms);
-      const id = object(event.call).id;
-      if (typeof id === 'string') tools.add(id);
+      const call = object(event.call);
+      if (typeof call.id === 'string' && !tools.has(call.id)) {
+        tools.add(call.id);
+        if (call.name === 'read') {
+          retrievalCalls.read++;
+          if (count(object(call.input).column)) retrievalCalls.readColumn++;
+        }
+        if (call.name === 'grep') retrievalCalls.grep++;
+        if (call.name === 'lsp') retrievalCalls.lsp++;
+        if (call.name === 'tool_output') retrievalCalls.toolOutput++;
+        if (call.name === 'exec_command') retrievalCalls.execCommand++;
+      }
     }
     if (type === 'usage' || type === 'completed') {
       const counts = object(event.usage);
       usage = {
-        inputTokens: count(counts.inputTokens),
-        cachedInputTokens: count(counts.cacheReadTokens),
-        outputTokens: count(counts.outputTokens),
-        reasoningTokens: count(counts.reasoningTokens),
+        inputTokens: usageCount(counts.inputTokens),
+        cachedInputTokens: usageCount(counts.cacheReadTokens),
+        outputTokens: usageCount(counts.outputTokens),
+        reasoningTokens: usageCount(counts.reasoningTokens),
       };
       if (type === 'completed') {
         closedTurnUsage.push(usage);
@@ -179,12 +261,14 @@ export function eventCollector(agent: Agent) {
     return {
       inputTokens,
       cachedInputTokens,
+      uncachedInputTokens: cacheValid ? inputTokens - cachedInputTokens : null,
       outputTokens,
       reasoningTokens,
       totalTokens: totalTokens ?? sum(inputTokens, outputTokens),
       modelRequests,
       toolCalls: agent === 'codex' ? null : observedToolCalls,
       observedToolCalls,
+      observedRetrievalCalls: agent === 'cosmew' && observedToolCalls !== null ? {...retrievalCalls} : null,
       cacheReadPercent: cacheValid && inputTokens > 0 ? (100 * cachedInputTokens) / inputTokens : null,
       estimatedUSD:
         cacheValid && outputTokens !== null
@@ -196,6 +280,10 @@ export function eventCollector(agent: Agent) {
       costIsEstimate: true as const,
       usageComplete: exitCode === 0 && (streamFinished || (agent === 'opencode' && openCodeFinished)),
       firstModelOutputMs,
+      ...execTimingMetrics(execTimings),
+      observedModelActivity:
+        firstModelOutputMs !== null || hasTokenUsage || (!providerError && (modelRequests ?? 0) > 0),
+      providerError,
       answer,
       errorEvents,
     };

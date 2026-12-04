@@ -12,6 +12,13 @@ export const serviceTier = 'priority';
 export const repository = fileURLToPath(new URL('../../', import.meta.url));
 
 export type Prices = {input: number; cachedInput: number; output: number};
+export const cosmewAblations = {
+  'read-elision': 'COSMEW_OPT_READ_ELISION',
+  'output-folding': 'COSMEW_OPT_OUTPUT_FOLD',
+  'cache-aware-pruning': 'COSMEW_OPT_CACHE_PRUNE',
+  lsp: null,
+} as const;
+export type CosmewAblation = keyof typeof cosmewAblations;
 /** Flat global priority rates for the small-context bracket of OpenCode's bundled models.dev catalog. */
 export const DEFAULT_PRICES: Prices = {input: 4, cachedInput: 0.2, output: 20};
 
@@ -31,7 +38,6 @@ export const resultInstruction =
 export function benchmarkPrompt(task: Task): string {
   return [
     task.prompt,
-    task.id === 'http-items' ? 'The loopback server starts with bun src/server.ts and prints its URL.' : '',
     task.hint,
     'Work only in this repository. Preserve existing tests and do not add dependencies. Use local tools, without web search or subagents.',
     resultInstruction,
@@ -105,12 +111,22 @@ export function buildLaunch(
   root: string,
   codexProvider: string | null,
   cosmewHome?: string,
+  cosmewDisable?: CosmewAblation,
 ): Launch {
   const prompt = benchmarkPrompt(task);
   // OpenCode resolves its project from PWD, which spawn() does not update; pin it for every agent.
   const env: Record<string, string> = {PATH: [compilerBin, process.env.PATH].filter(Boolean).join(delimiter), PWD: cwd};
   if (agent === 'cosmew') {
-    if (cosmewHome) env.COSMEW_HOME = cosmewHome;
+    ok(cosmewHome, 'Cosmew benchmark launches require a resolved home.');
+    env.COSMEW_HOME = cosmewHome;
+    env.COSMEW_EXEC_TIMINGS = '1';
+    env.COSMEW_MEMORY = '0';
+    env.COSMEW_OPT_MODE = 'on';
+    const featureFlag = cosmewDisable && cosmewAblations[cosmewDisable];
+    if (featureFlag) env[featureFlag] = 'off';
+    const inheritedOptimizations = Object.keys(process.env).filter(
+      key => key.startsWith('COSMEW_OPT_') && !Object.hasOwn(env, key),
+    );
     const commands = [
       tests,
       'bun test',
@@ -141,11 +157,12 @@ export function buildLaunch(
       'Tool(skill)',
       'Tool(tool_search)',
       'Tool(mcp_resource)',
+      ...(cosmewDisable === 'lsp' ? ['Tool(lsp)', 'Tool(lsp_rename)'] : []),
     ];
     return {
       cwd,
       env,
-      unsetEnv: cosmewHome ? [] : ['COSMEW_HOME'],
+      unsetEnv: inheritedOptimizations,
       provider: 'chatgpt-1 (Cosmew account)',
       argv: [
         process.execPath,

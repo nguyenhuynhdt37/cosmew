@@ -291,7 +291,7 @@ export async function verifyFixture(root: string, workspace: string, git: string
     );
   if (task.typecheck) ok(broken.tscStatus === 'fail', 'Broken typecheck lacked a compiler failure: ' + task.id);
   if (task.readOnlyAnswer) {
-    ok(!(await grader('ANSWER: fallback > disk > environment')).hiddenPass, 'Wrong answer passed: ' + task.id);
+    ok(!(await grader(task.readOnlyAnswer + ' wrong')).hiddenPass, 'Wrong answer passed: ' + task.id);
     const tampered = Object.keys(task.files)[0]!;
     await writeFile(join(workspace, tampered), task.files[tampered]! + '\n');
     ok(!(await grader(task.readOnlyAnswer)).hiddenPass, 'Answer passed with a changed tree: ' + task.id);

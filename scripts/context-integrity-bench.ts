@@ -42,11 +42,17 @@ for (const scenario of contextIntegrityScenarios) {
   console.log(JSON.stringify(row));
 }
 
-const sum = (field: (row: ScenarioMetrics) => number) => rows.reduce((total, row) => total + field(row), 0);
+const sum = (field: (row: ScenarioMetrics) => number, source: readonly ScenarioMetrics[] = rows) =>
+  source.reduce((total, row) => total + field(row), 0);
 const requirements = sum(row => row.requirements.required);
 const retained = sum(row => row.requirements.present);
 const evidence = sum(row => row.evidence.required);
 const correct = sum(row => row.evidence.correct);
+const sent = rows.filter(row => row.finalOutcome === 'sent');
+const sentRequirements = sum(row => row.requirements.required, sent);
+const sentRetained = sum(row => row.requirements.present, sent);
+const sentEvidence = sum(row => row.evidence.required, sent);
+const sentCorrect = sum(row => row.evidence.correct, sent);
 console.log(
   JSON.stringify({
     totals: {
@@ -56,6 +62,14 @@ console.log(
       evidenceCorrectnessRate: correct / evidence,
       requirements: {required: requirements, present: retained},
       evidence: {required: evidence, correct},
+      sent: {
+        scenarios: sent.length,
+        requirementRetentionRate: sentRequirements ? sentRetained / sentRequirements : null,
+        evidenceCorrectnessRate: sentEvidence ? sentCorrect / sentEvidence : null,
+        requirements: {required: sentRequirements, present: sentRetained},
+        evidence: {required: sentEvidence, correct: sentCorrect},
+      },
+      contextLimitScenarios: rows.filter(row => row.finalOutcome === 'CONTEXT_LIMIT').length,
       inputTokens: sum(row => row.inputTokens),
       serializedLedgerTokens: sum(row => row.serializedLedgerTokens),
       compactions: sum(row => row.compactions),
