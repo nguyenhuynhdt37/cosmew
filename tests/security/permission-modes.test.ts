@@ -141,6 +141,7 @@ async function chain(
     commands: runtime,
     stateDirectory: options.stateDirectory ?? join(home, 'state-not-in-ws'),
     ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
+    toolPolicy: name => permissionRuleDecision(client.permissionRules(), {tool: 'Tool', target: name}),
     readPolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Read', target: relative}),
     writePolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Edit', target: relative}),
     commandPolicy: request => permissionRuleDecision(client.permissionRules(), request),
@@ -763,11 +764,12 @@ function outsideDirs() {
   return {granted, third, state};
 }
 
-function fakeLsp(outsideFile: string): LspManager {
+function fakeLsp(outsideFile: string, onRequest?: (method: string) => void): LspManager {
   return {
     available: () => true,
     status: () => ({ok: true, message: ''}),
     request: async (file: {absolute: string}, method: string, params: (uri: string, text: string) => unknown) => {
+      onRequest?.(method);
       const text = readFileSync(file.absolute, 'utf8');
       const uri = pathToFileURL(file.absolute).href;
       if (method === 'textDocument/hover') return {result: {contents: {value: 'hover-ok'}}, text};
@@ -954,6 +956,74 @@ describe('trusted additional directories and sandbox off', () => {
     const outsider = join(third, 'nope.txt');
     expect((await c.attempt('write', {path: outsider, content: 'x\n'})).outcome).toBe('ran');
     expect(readFileSync(outsider, 'utf8')).toBe('x\n');
+  });
+
+  test('named LSP denials take priority over path allows and stop the language server request', async () => {
+    const requests: string[] = [];
+    const c = await chain({
+      mode: 'bypassPermissions',
+      launch: {allow: ['Read(./a.ts)', 'Edit(./a.ts)'], deny: ['Tool(lsp)', 'Tool(lsp_rename)']},
+      codeIntel: fakeLsp('', method => requests.push(method)),
+    });
+    const path = join(c.root, 'a.ts');
+    writeFileSync(path, 'value\n');
+    const tools = c.dispatcher.descriptors().map(descriptor => descriptor.name);
+    expect(tools).not.toContain('lsp');
+    expect(tools).not.toContain('lsp_rename');
+    const position = {path, line: 1, character: 1};
+    expect(await c.attempt('lsp', {...position, operation: 'hover'})).toMatchObject({code: 'DENIED', prompts: 0});
+    expect(await c.attempt('lsp_rename', {...position, newName: 'Renamed'})).toMatchObject({
+      code: 'DENIED',
+      prompts: 0,
+    });
+    expect(requests).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe('value\n');
+    for (const tool of ['lsp', 'lsp_rename']) {
+      expect(c.audits.filter(event => event.tool === tool)).toEqual([
+        expect.objectContaining({phase: 'requested'}),
+        expect.objectContaining({phase: 'decided', decision: 'deny'}),
+        expect.objectContaining({phase: 'completed', outcome: 'denied'}),
+      ]);
+    }
+  });
+
+  test('a named LSP ask requires approval even when Read is allowed', async () => {
+    const c = await chain({
+      mode: 'bypassPermissions',
+      codeIntel: fakeLsp(''),
+      user: {permissions: {allow: ['Read(./a.ts)'], ask: ['Tool(lsp)']}},
+    });
+    writeFileSync(join(c.root, 'a.ts'), 'value\n');
+    const hover = {path: 'a.ts', line: 1, character: 1, operation: 'hover'};
+    expect(await c.attempt('lsp', hover)).toMatchObject({code: 'DENIED', prompts: 1});
+    expect(await c.attempt('lsp', hover, 'once')).toMatchObject({status: 'ok', prompts: 1, content: 'hover-ok'});
+    c.client.addPermissionRule('deny', 'Read(./a.ts)');
+    expect(await c.attempt('lsp', hover)).toMatchObject({code: 'DENIED', prompts: 0});
+  });
+
+  test('a named deny added while awaiting a hover result keeps the result private', async () => {
+    const c = await chain({
+      mode: 'acceptEdits',
+      codeIntel: fakeLsp('', () => c.client.addPermissionRule('deny', 'Tool(lsp)')),
+    });
+    writeFileSync(join(c.root, 'a.ts'), 'value\n');
+    const result = await c.attempt('lsp', {path: 'a.ts', line: 1, character: 1, operation: 'hover'});
+    expect(result).toMatchObject({code: 'DENIED', prompts: 0});
+    expect(result.content).not.toContain('hover-ok');
+  });
+
+  test('a rule change during LSP rename prevents applying the returned edit', async () => {
+    const c = await chain({
+      mode: 'acceptEdits',
+      codeIntel: fakeLsp('', () => c.client.addPermissionRule('deny', 'Tool(lsp_rename)')),
+    });
+    const path = join(c.root, 'a.ts');
+    writeFileSync(path, 'value\n');
+    expect(await c.attempt('lsp_rename', {path, line: 1, character: 1, newName: 'Renamed'})).toMatchObject({
+      code: 'DENIED',
+      prompts: 0,
+    });
+    expect(readFileSync(path, 'utf8')).toBe('value\n');
   });
 
   test('lsp hover and rename ask before changing external targets', async () => {

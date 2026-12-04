@@ -25,6 +25,11 @@ Core orchestrates ToolPort only. Tools dispatcher validates, resolves via worksp
 
 Execution approval uses a distinct process.execute capability, bound to exact command, canonical cwd and effective sandbox ID (fixed one-shot execution mode). SDK prompt caching includes that binding; fs.read never authorizes execution. Session revocation clears both dispatcher and SDK approval stores. Output is control-stripped, redacted and bounded; no raw environment is inherited. Ephemeral command results preserve IDs through existing stored messages; optional structured metadata is additive, not required to read old sessions.
 
+The incremental redactor keeps matching state across chunks. It retains a viable prefix for each
+registered literal and masks supported Bearer and `sk-` values as soon as their payload starts.
+It consumes the rest of such a value up to its delimiter without retaining the payload. At the
+end of the stream it releases text that could no longer complete a match.
+
 ## Contract and migration
 
 Contract 1.8 adds process.execute to tool capabilities, optional exitCode/durationMs on ToolResult and an injected CommandRuntime port. Consumers migrate together; no DB schema changes. Existing tool messages remain valid. Resume reconstructs command exit codes from a host-generated header. Older strict consumers cannot accept the new capability/result fields; downgrade is unsupported. No historical result is invented. Command strings are limited to 1024 characters to fit the existing permission target contract. Unsupported arguments are rejected rather than ignored.

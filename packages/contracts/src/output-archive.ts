@@ -22,4 +22,6 @@ export interface ArchivedToolOutput {
 export interface ToolOutputArchive {
   put(scope: OutputArchiveScope, output: Omit<ArchivedToolOutput, 'outputId'>): string;
   get(scope: OutputArchiveScope, outputId: string): ArchivedToolOutput | undefined;
+  /** Metadata-only check for context projection. Actual retrieval must still authorize the caller. */
+  has?(scope: OutputArchiveScope, outputId: string, permissionContext: string): boolean;
 }

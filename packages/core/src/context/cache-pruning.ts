@@ -2,7 +2,9 @@ import type {Message, PromptCacheEconomics} from '@cosmew/contracts';
 import {pruneOldToolOutputs, type PruneToolOutputsResult} from './builder';
 
 const PRUNE_PRESSURE = 0.73;
-const MINIMUM_ECONOMICS_SAVINGS = 512;
+const ECONOMICS_MIN_PRESSURE = 0.5;
+const ECONOMICS_PROTECT_TOKENS = 20_000;
+const MINIMUM_ECONOMICS_SAVINGS = 4_096;
 
 export type PruneTrigger = 'legacy' | 'window_pressure' | 'cache_expired' | 'cache_savings';
 
@@ -22,15 +24,34 @@ export function planCachePrune(
   messages: readonly Message[],
   policy?: CachePrunePolicy,
   isPinned?: (message: Message) => boolean,
+  archiveId?: CachePrunePolicy['archiveId'],
 ): (PruneToolOutputsResult & {trigger: PruneTrigger}) | undefined {
-  const candidate = policy
-    ? pruneOldToolOutputs(messages, {protectTokens: 0, minimumSavingsTokens: 1, archiveId: policy.archiveId, isPinned})
-    : pruneOldToolOutputs(messages, {isPinned});
-  if (!candidate.pruned.size) return;
-  if (!policy) return {...candidate, trigger: 'legacy'};
-  if (policy.inputTokens >= policy.usableWindow * PRUNE_PRESSURE) return {...candidate, trigger: 'window_pressure'};
+  if (!policy) {
+    const candidate = pruneOldToolOutputs(messages, {isPinned, archiveId});
+    if (!candidate.pruned.size) return;
+    return {...candidate, trigger: 'legacy'};
+  }
+  const windowPressure = policy.inputTokens >= policy.usableWindow * PRUNE_PRESSURE;
   const {readRate, writeRate, ttlMs} = policy.economics;
-  if (ttlMs !== undefined && policy.elapsedMs >= ttlMs) return {...candidate, trigger: 'cache_expired'};
+  const cacheExpired = ttlMs !== undefined && policy.elapsedMs >= ttlMs;
+  if (windowPressure || cacheExpired) {
+    const candidate = pruneOldToolOutputs(messages, {
+      protectTokens: 0,
+      minimumSavingsTokens: 1,
+      archiveId: policy.archiveId,
+      isPinned,
+    });
+    if (!candidate.pruned.size) return;
+    return {...candidate, trigger: windowPressure ? 'window_pressure' : 'cache_expired'};
+  }
+  if (policy.inputTokens < policy.usableWindow * ECONOMICS_MIN_PRESSURE) return;
+  const candidate = pruneOldToolOutputs(messages, {
+    protectTokens: ECONOMICS_PROTECT_TOKENS,
+    minimumSavingsTokens: MINIMUM_ECONOMICS_SAVINGS,
+    archiveId: policy.archiveId,
+    isPinned,
+  });
+  if (!candidate.pruned.size) return;
   // Treat the previously sampled suffix as warm. Omitting saved tokens from the penalty would
   // assume they all came from that sampled suffix, which need not hold across turns.
   const firstChanged = [...candidate.pruned.keys()].at(-1)!;

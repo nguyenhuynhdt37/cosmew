@@ -113,6 +113,8 @@ export function markNonPreemptivePending(entry: object): void {
  */
 const TEXT_DELTA_FLUSH_INTERVAL_MS = 250;
 const TEXT_DELTA_FLUSH_CHARS = 32 * 1024;
+type ArchiveLookup = (message: Message) => string | undefined;
+type ToolOutputProjection = {content: string; archiveId?: string; requiresSourceRead?: true};
 
 const artifactNotice = (task: NonNullable<TurnHost['state']['task']>) => {
   const missing = task.artifactTargets.filter(path => !artifactEvidence(task, path));
@@ -151,6 +153,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal) =>
 interface PreparedRequest {
   presentedReads?: readonly string[];
   readInvocation?: (callId: string) => ReadInvocation;
+  archiveOutputIds: readonly string[];
   cacheKey: string;
   history: Message[];
   /** Tools offered in this request (none once a budget or the context window stopped tool use). */
@@ -219,6 +222,7 @@ export class TurnRun {
   private projectMessages: Message[] = [];
   private forked?: ForkedPromptPrefix;
   private inheritedHistory?: readonly Message[];
+  private forkArchiveUnavailable = false;
   /** The latest sampled header with executable tools, retained for a tool-free final response. */
   private toolHeader?: Pick<PreparedRequest, 'tools' | 'instructions' | 'additionalInstructions'>;
   /** Usable context window in tokens (model window minus the output reservation). */
@@ -277,9 +281,11 @@ export class TurnRun {
   private readonly deliveredSteering = new Set<string>();
   private readonly integrityFrames: LedgerFrame[] = [];
   /** Model-only replacements kept stable after each pruning pass. */
-  private readonly prunedToolOutputs = new WeakMap<Message, string>();
+  private readonly prunedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
   /** Model-only overrides for tool results that were cut under context pressure. */
-  private readonly truncatedToolOutputs = new WeakMap<Message, string>();
+  private readonly truncatedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
+  /** Compaction needs the original result even after a retrieval-dependent projection is discarded. */
+  private readonly retrievalProjectedOutputs = new WeakSet<Message>();
   private pendingText = '';
   private readonly lessons?: LessonTurn;
   private readonly verification?: VerificationTurn;
@@ -797,7 +803,9 @@ export class TurnRun {
     this.turn.accepting = true;
 
     this.signal.throwIfAborted();
-    this.forked = host.options.forkedPromptPrefix?.();
+    const fork = host.options.forkedPromptPrefix?.();
+    this.forked = fork && this.forkArchivesAvailable(fork) ? fork : undefined;
+    this.forkArchiveUnavailable = !!fork && !this.forked;
     if (this.forked) {
       this.projectMessages = this.forked.projectMessages.map(message => messageSchema.parse(message));
       this.inheritedHistory = this.forked.messages;
@@ -955,11 +963,6 @@ export class TurnRun {
   ): Promise<PreparedRequest> {
     const {host} = this;
     const {state} = host;
-    const cacheKey = host.options.cacheKey?.() || host.id;
-    const previousSample = host.cacheTracker.lastSample(host.selection, cacheKey);
-    if (this.flags.cacheAwarePrune)
-      this.replayProfile = previousSample?.replay ?? {...host.selection, replayReasoning: false};
-
     const recovery = host.store.recover?.(host.id);
     const ledger =
       recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, !!this.verification);
@@ -971,6 +974,13 @@ export class TurnRun {
     if (verification && !disableTools && (round > 0 || this.deliveredSteering.size))
       await verification.sync(ledger, this.signal);
     const withdrawTools = Boolean(this.stop || reportAuthorizationBlock || disableTools);
+    if (this.forked && this.inheritedHistory && !this.forkArchivesAvailable(this.forked, !withdrawTools)) {
+      await this.restoreForkHistory();
+    }
+    let cacheKey = this.forkArchiveUnavailable ? host.id : host.options.cacheKey?.() || host.id;
+    const previousSample = host.cacheTracker.lastSample(host.selection, cacheKey);
+    if (this.flags.cacheAwarePrune)
+      this.replayProfile = previousSample?.replay ?? {...host.selection, replayReasoning: false};
     const cachedHeader = withdrawTools && this.flags.providerCache ? this.toolHeader : undefined;
     const collectOffers = !withdrawTools || (this.flags.providerCache && !cachedHeader);
     const forked = collectOffers ? this.forked : undefined;
@@ -1001,6 +1011,13 @@ export class TurnRun {
     const schemaDescriptors =
       this.flags.toolSchema && !withdrawTools ? this.tools.orderToolSchemas(offered, retainVerification) : offered;
     const liveNames = new Set(offered.map(tool => tool.name));
+    const safeArchiveId = this.flags.cacheAwarePrune
+      ? this.pruningArchiveLookup(recovery, !withdrawTools && liveNames.has('tool_output'))
+      : undefined;
+    let sourceReadOffered: boolean | undefined;
+    const canReadSource = () =>
+      (sourceReadOffered ??=
+        !withdrawTools && liveNames.has('read') && !!host.tools?.descriptors().some(tool => tool.name === 'read'));
     const retainedNames = schemaDescriptors.filter(tool => !liveNames.has(tool.name)).map(tool => tool.name);
     if (this.lastWithdrawnVerificationNotice || retainedNames.length) {
       const activeNames = offered.filter(tool => isVerificationTool(tool.name)).map(tool => tool.name);
@@ -1036,7 +1053,7 @@ export class TurnRun {
       ];
     };
     let source = compose();
-    let history = this.modelVisibleHistory(source, exactPrefixLength);
+    let history = this.modelVisibleHistory(source, exactPrefixLength, safeArchiveId, canReadSource);
     const readVisibility = this.flags.readElision ? host.readVisibility : undefined;
     const projectedReads = (messages: Message[]) => readVisibility?.project(messages, exactPrefixLength);
     const firstProjection = projectedReads(history);
@@ -1054,17 +1071,24 @@ export class TurnRun {
     const isReadPinned = (message: Message) => !!message.toolCallId && !!readPins?.has(message.toolCallId);
     const pinned =
       basePinned || readPins?.size ? (message: Message) => !!basePinned?.(message) || isReadPinned(message) : undefined;
-    const safeArchiveId = economics
-      ? this.pruningArchiveLookup(
-          recovery,
-          offered.some(tool => tool.name === 'tool_output'),
-        )
-      : undefined;
-    const canTruncate = (message: Message) => !basePinned?.(message) && (!safeArchiveId || !!safeArchiveId(message));
+    const canTruncate = (message: Message) => {
+      if (basePinned?.(message)) return false;
+      if (!safeArchiveId || safeArchiveId(message)) return true;
+      // Without cache economics, keep the existing pressure fallback for fresh, repeatable reads.
+      // An output that pointed to a missing archive cannot rely on that fallback for its evidence.
+      if (economics || message.toolName !== 'read' || !message.toolCallId || !canReadSource()) return false;
+      const result = this.tools.outcomes.get(message.toolCallId);
+      return (
+        result?.status === 'ok' &&
+        !result.truncated &&
+        !result.evidenceOutputId &&
+        !result.content.includes('[tool_output')
+      );
+    };
     const canTruncateWithReadPins = pinned
       ? (message: Message) => !isReadPinned(message) && canTruncate(message)
       : undefined;
-    const pruning = planCachePrune(
+    let pruning = planCachePrune(
       history.slice(exactPrefixLength),
       economics && safeArchiveId
         ? {
@@ -1090,11 +1114,16 @@ export class TurnRun {
           }
         : undefined,
       pinned,
+      safeArchiveId,
     );
     if (pruning) {
       for (const [index, content] of pruning.pruned) {
         const message = source[index + exactPrefixLength]!;
-        if (!this.truncatedToolOutputs.has(message)) this.prunedToolOutputs.set(message, content);
+        if (!this.truncatedToolOutputs.has(message)) {
+          const archiveId = safeArchiveId?.(message);
+          if (archiveId) this.retrievalProjectedOutputs.add(message);
+          this.prunedToolOutputs.set(message, {content, archiveId});
+        }
       }
       history = exactPrefixLength ? [...history.slice(0, exactPrefixLength), ...pruning.messages] : pruning.messages;
       messageTokens = this.estimate(projectedReads(history)?.messages ?? history);
@@ -1145,6 +1174,7 @@ export class TurnRun {
       const tokensBefore = measure();
       let failed = false;
       let strategy: 'model' | 'excerpt' | undefined;
+      const preserveEvidence = source.some(message => this.retrievalProjectedOutputs.has(message));
       if (!this.modelCompactionOff && this.host.options.modelCompaction !== false) {
         try {
           const folded = await this.compactWithModel(
@@ -1152,9 +1182,10 @@ export class TurnRun {
             visible.messages,
             current,
             ledger,
-            this.flags.providerCache && previousSample?.cache && !recoveringOverflow && !pruning
+            this.flags.providerCache && previousSample?.cache && !recoveringOverflow && !pruning && !preserveEvidence
               ? {cacheKey, messages: history, instructions: measuredInstructions, tools: offeredSchemas}
               : undefined,
+            preserveEvidence,
           );
           if (folded) {
             visible = checkpoint();
@@ -1167,7 +1198,7 @@ export class TurnRun {
         }
       }
       // The excerpt checkpoint covers earlier turns only; it is also the fallback when the model fails.
-      if (!strategy && !this.base && normalized.filter(m => m.role === 'user').length >= 3) {
+      if (!strategy && !this.base && !preserveEvidence && normalized.filter(m => m.role === 'user').length >= 3) {
         const allowance =
           this.window -
           requestContextTokens(
@@ -1195,7 +1226,7 @@ export class TurnRun {
         this.inheritedHistory = undefined;
         exactPrefixLength = 0;
         source = compose();
-        history = this.modelVisibleHistory(source);
+        history = this.modelVisibleHistory(source, 0, safeArchiveId, canReadSource);
         messageTokens = this.estimate(projectedReads(history)?.messages ?? history);
         this.lastInput = this.lastOutput = undefined;
         this.receipt.responseContext = null;
@@ -1256,8 +1287,13 @@ export class TurnRun {
       if (reduced < messageTokens) {
         for (const [index, message] of truncated.entries()) {
           const offset = exactPrefixLength + index;
-          if (message.content !== history[offset]!.content)
-            this.truncatedToolOutputs.set(source[offset]!, message.content);
+          if (message.content !== history[offset]!.content) {
+            const original = source[offset]!;
+            const archiveId = safeArchiveId?.(original);
+            const requiresSourceRead = safeArchiveId && !archiveId ? true : undefined;
+            if (archiveId || requiresSourceRead) this.retrievalProjectedOutputs.add(original);
+            this.truncatedToolOutputs.set(original, {content: message.content, archiveId, requiresSourceRead});
+          }
         }
         history = combined;
         messageTokens = reduced;
@@ -1265,7 +1301,7 @@ export class TurnRun {
         this.lastInput = this.lastOutput = undefined;
       }
     }
-    const finalReads = projectedReads(history);
+    let finalReads = projectedReads(history);
     history = finalReads?.messages ?? history;
     const used = measure();
     // Preparation may itself spend the work budget on a successful or failed summary.
@@ -1277,6 +1313,22 @@ export class TurnRun {
     if (!this.stop && used >= this.window * SAFETY_LIMITS.contextReserve && round > 0) this.stop = 'context_window';
 
     const toolsWithdrawn = withdrawTools || this.stop !== undefined;
+    if (toolsWithdrawn) {
+      const restoreInherited = this.inheritedHistory && this.forked?.archiveOutputIds?.length;
+      if (restoreInherited) {
+        await this.restoreForkHistory();
+        cacheKey = host.id;
+        visible = checkpoint();
+        exactPrefixLength = 0;
+        source = compose();
+      }
+      if (restoreInherited || source.some(message => this.retrievalProjectedOutputs.has(message))) {
+        history = this.modelVisibleHistory(source, exactPrefixLength);
+        finalReads = projectedReads(history);
+        history = finalReads?.messages ?? history;
+        pruning = undefined;
+      }
+    }
     const available = toolsWithdrawn ? [] : schemaDescriptors.filter(tool => liveNames.has(tool.name));
     const retainedHeader = toolsWithdrawn && this.flags.providerCache ? this.toolHeader : undefined;
     const retainedSchemas = retainedHeader?.tools ?? offeredSchemas;
@@ -1297,9 +1349,16 @@ export class TurnRun {
     let estimate = calculateSize(history);
     const runtimeNotices = new Set<number>();
     const prunedHistory = new Set<number>();
+    const archiveOutputIds = new Set(exactPrefixLength ? this.forked?.archiveOutputIds : undefined);
     for (const [index, message] of source.entries()) {
       if (ephemeral.has(message)) runtimeNotices.add(index);
-      if (this.prunedToolOutputs.has(message) || this.truncatedToolOutputs.has(message)) prunedHistory.add(index);
+      const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+      if (projection) {
+        prunedHistory.add(index);
+        if (projection.archiveId && history[index]?.content === projection.content) {
+          archiveOutputIds.add(projection.archiveId);
+        }
+      }
     }
     let integrity: ContextIntegrityCounts | undefined;
     if (ledger) {
@@ -1359,6 +1418,7 @@ export class TurnRun {
     return {
       cacheKey,
       history,
+      archiveOutputIds: [...archiveOutputIds],
       ...(readVisibility
         ? {presentedReads: finalReads?.presented, readInvocation: readVisibility.request(history)}
         : {}),
@@ -1400,7 +1460,12 @@ export class TurnRun {
     };
   }
 
-  private modelVisibleHistory(messages: Message[], exactPrefixLength = 0): Message[] {
+  private modelVisibleHistory(
+    messages: Message[],
+    exactPrefixLength = 0,
+    archiveLookup?: ArchiveLookup,
+    canReadSource?: () => boolean,
+  ): Message[] {
     const history = exactPrefixLength
       ? [
           ...messages.slice(0, exactPrefixLength).map(message => ({...message})),
@@ -1411,10 +1476,42 @@ export class TurnRun {
     // so equal content or reused call IDs from other rounds cannot inherit an unrelated cut.
     for (let index = exactPrefixLength; index < messages.length; index++) {
       const message = messages[index]!;
-      const content = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
-      if (content !== undefined) history[index]!.content = content;
+      const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+      if (!projection) continue;
+      if (
+        (projection.archiveId && archiveLookup?.(message) !== projection.archiveId) ||
+        (projection.requiresSourceRead && !canReadSource?.())
+      ) {
+        this.prunedToolOutputs.delete(message);
+        this.truncatedToolOutputs.delete(message);
+        continue;
+      }
+      history[index]!.content = projection.content;
     }
     return history;
+  }
+
+  private forkArchivesAvailable(fork: ForkedPromptPrefix, canRetrieve = true): boolean {
+    if (!fork.archiveOutputIds?.length) return true;
+    const tools = this.host.tools;
+    if (!canRetrieve || !tools?.outputArchiveAvailable) return false;
+    try {
+      return (
+        tools.descriptors().some(tool => tool.name === 'tool_output') &&
+        fork.archiveOutputIds.every(id => tools.outputArchiveAvailable?.(id) === true)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async restoreForkHistory(): Promise<void> {
+    this.forked = undefined;
+    this.inheritedHistory = undefined;
+    this.forkArchiveUnavailable = true;
+    this.toolHeader = undefined;
+    this.lastInput = this.lastOutput = undefined;
+    await this.loadProjectMessages();
   }
 
   private estimate(value: unknown): number {
@@ -1437,29 +1534,46 @@ export class TurnRun {
     };
   }
 
-  private pruningArchiveLookup(
-    recovery: RecoveredConversation | undefined,
-    canRetrieve: boolean,
-  ): (message: Message) => string | undefined {
-    if (!canRetrieve) return () => undefined;
-    const archives = new Map<string, Set<string>>();
-    const collect = (result: ToolResult) => {
-      const id = result.evidenceOutputId;
-      if (result.status !== 'ok' || !id || result.verification?.probe || result.verification?.rootCommand) return;
-      const ids = archives.get(result.callId) ?? new Set<string>();
-      ids.add(id);
-      archives.set(result.callId, ids);
+  private pruningArchiveLookup(recovery: RecoveredConversation | undefined, canRetrieve: boolean): ArchiveLookup {
+    const tools = this.host.tools;
+    if (!canRetrieve || !tools?.outputArchiveAvailable) return () => undefined;
+    const collectArchives = () => {
+      const entries = new Map<string, Set<string>>();
+      const collect = (result: ToolResult) => {
+        const id = result.evidenceOutputId;
+        if (result.status !== 'ok' || !id || result.verification?.probe || result.verification?.rootCommand) return;
+        const ids = entries.get(result.callId) ?? new Set<string>();
+        ids.add(id);
+        entries.set(result.callId, ids);
+      };
+      for (const turn of recovery?.turns ?? [])
+        for (const {data} of turn.events) if (data.type === 'tool.result') collect(data.result);
+      for (const result of this.tools.outcomes.values()) collect(result);
+      return entries;
     };
-    for (const turn of recovery?.turns ?? [])
-      for (const {data} of turn.events) if (data.type === 'tool.result') collect(data.result);
-    for (const result of this.tools.outcomes.values()) collect(result);
 
+    let archives: ReturnType<typeof collectArchives> | undefined;
+    let archiveOffered: boolean | undefined;
+    const available = new Map<string, boolean>();
     return message => {
       const {toolCallId, content} = message;
-      if (!toolCallId) return;
-      return [...(archives.get(toolCallId) ?? [])].find(id =>
+      if (!toolCallId || !content.endsWith('; use tool_output to retrieve archived evidence]')) return;
+      archives ??= collectArchives();
+      const id = [...(archives.get(toolCallId) ?? [])].find(id =>
         content.endsWith(`\n\n[tool_output output_id=${id}; use tool_output to retrieve archived evidence]`),
       );
+      if (!id) return;
+      // Built-in descriptors may be cached for prefix stability. Require a current offer too.
+      archiveOffered ??= tools.descriptors().some(tool => tool.name === 'tool_output');
+      if (!archiveOffered) return;
+      if (!available.has(id)) {
+        try {
+          available.set(id, tools.outputArchiveAvailable?.(id) === true);
+        } catch {
+          available.set(id, false);
+        }
+      }
+      return available.get(id) ? id : undefined;
     };
   }
 
@@ -1474,6 +1588,7 @@ export class TurnRun {
     current: Message[],
     ledger?: Ledger,
     cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>,
+    preserveEvidence = false,
   ): Promise<{visible: Message[]} | undefined> {
     const {host} = this;
     const {state, store} = host;
@@ -1485,7 +1600,7 @@ export class TurnRun {
       : inTurn
         ? [...visible, ...current]
         : visible;
-    const input = this.modelVisibleHistory(source);
+    const input = preserveEvidence ? compactModelVisibleHistory(source) : this.modelVisibleHistory(source);
     const summary = await summarizeWithModel({
       model: host.model,
       selection: host.selection,
@@ -1496,6 +1611,7 @@ export class TurnRun {
         ? () => host.cacheTracker.noteAttempt(host.selection, cachePrefix.cacheKey!, Date.now())
         : undefined,
       replay: this.replayProfile,
+      preserveEvidence,
       window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
       outputLimit: host.options.outputLimit?.() ?? undefined,
       maxEstimatedCostUSD: this.request.maxEstimatedCostUSD,
@@ -1688,6 +1804,7 @@ export class TurnRun {
             tools: prepared.available,
             projectMessages: prepared.history.slice(0, this.projectMessages.length),
             messages: prepared.history,
+            ...(prepared.archiveOutputIds.length ? {archiveOutputIds: prepared.archiveOutputIds} : {}),
           });
         const request: ModelRequest = {
           requestId: requests === 0 ? this.receipt.requestId : crypto.randomUUID(),

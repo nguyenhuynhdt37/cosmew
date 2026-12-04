@@ -201,6 +201,12 @@ export class OutputPresentation {
     const header = /^.*\n(?:[^\n]*\n)*?Output(?: \([^\n]*\))?:\n/.exec(original)?.[0];
     if (!header) return result;
     const omission = output.commandCapture?.omittedBytes;
+    const runtimeOmitted = /Output \(\d+ bytes omitted from the middle\):\n$/.test(header);
+    const defaultPreviewBytes = EXEC_LIMITS.defaultOutputTokens * EXEC_LIMITS.bytesPerToken;
+    const foldBudget =
+      runtimeOmitted && current.previewBudget <= defaultPreviewBytes
+        ? Math.min(current.previewBudget, 1800)
+        : current.previewBudget;
     // A producer ceiling can leave the archive with only a prefix. Keep the producer's head/tail
     // in that case so observed final diagnostics and summaries still reach the model.
     const {body, summary} = omission
@@ -208,7 +214,7 @@ export class OutputPresentation {
       : foldCommandOutput(
           artifact.content,
           current.command ?? '',
-          current.previewBudget,
+          foldBudget,
           result.status !== 'ok' || (result.exitCode !== undefined && result.exitCode !== 0),
         );
     const folded = summary.length > 0;

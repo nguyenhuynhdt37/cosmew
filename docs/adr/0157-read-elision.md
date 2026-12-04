@@ -13,11 +13,11 @@ journal, and model-message contracts keep their existing schema versions.
 
 Keep edit freshness separate from model visibility. The existing edit ledger requires
 the current whole-file hash from a real disk read or a successful tool write. A
-streamed page that lacks a whole-file snapshot, an elision, an overlap response, and
-a delta cannot establish freshness. Small files still use one buffered read. For
-editable files the default unbounded request and `force:true` capture a whole-file
-snapshot. A narrow read of a larger editable file can require a forced read before
-a subsequent edit. Workspace policy, revalidation, audit, redaction and R01 QA
+streamed page that lacks a whole-file snapshot, an elision, and an overlap response
+cannot establish freshness. Text files up to the editable limit (`MAX_PATCH_FILE_BYTES`,
+1 MiB) capture a whole-file snapshot on normal non-column reads, including `offset`/`limit`
+pages, so ranged exploration can proceed directly to `edit`. Streamed reads past 1 MiB
+still save disk I/O and cannot authorize edits. Workspace policy, revalidation, audit, redaction and R01 QA
 read attestations stay on the existing dispatcher route. QA reads use the legacy
 reader, preserving their full page and structured citation.
 
@@ -36,18 +36,20 @@ inode, size, nanosecond mtime and ctime). Whole-file snapshots also supply a con
 hash. Every projected range is read from the verified descriptor and the requested
 lines are compared by hash. Metadata on its own grants no elision. An exact or
 covered range references the visible producer calls and their output IDs when
-available. Partial results include the missing numbered lines and the normal page
-continuation. Only numbered lines supplied by that response can become new direct
-evidence. For one successful current-session edit with confirmed whole-file hashes,
-unchanged line count, and a visible base covering the range, a shorter update of
-at most five numbered replacements can reference that base. Delta dependencies
-do not seed later coverage. Other changes, missing attestations, redacted bodies,
-and clipped lines use the regular page.
+available, provided the anchor read remains within the recent attention window (at
+most 6 intervening assistant tool rounds and 72,000 intervening UTF-8 bytes); once a
+prior read drifts past that window, a new reread returns the full page while already
+presented elisions stay unchanged in place to preserve prompt cache prefixes. Partial
+results include the missing numbered lines and the normal page continuation. Only
+numbered lines supplied by that response can become new direct evidence. After a
+file change, rereading returns the full updated page rather than a patch delta.
+Other changes, missing attestations, redacted bodies, and clipped lines use the
+regular page.
 
-`ReadLedger.readCounters()` reports enabled reads, elided and partial pages, delta
-pages, positive result-body bytes saved, and disk bytes avoided relative to the
-legacy small-file data read. The disk counter excludes metadata, binary checks
-and the legacy sniff overhead. These are local counters and are not usage telemetry.
+`ReadLedger.readCounters()` reports enabled reads, elided and partial pages, retained
+counter fields (`delta: 0`), positive result-body bytes saved, and disk bytes avoided
+relative to the legacy small-file data read. The disk counter excludes metadata, binary
+checks and the legacy sniff overhead. These are local counters and are not usage telemetry.
 
 ## Host wiring
 

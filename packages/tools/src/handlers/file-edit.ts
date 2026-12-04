@@ -172,7 +172,10 @@ export function applyMultiEdit(before: string, edits: readonly EditStep[]): stri
 function requireCurrentRead(ledger: ReadLedger, path: string, before: string): void {
   const state = ledger.check(path, contentHash(before));
   if (state === 'unread')
-    throw new PatchError('READ_REQUIRED', `Read ${path} before changing it; existing files are not edited blind.`);
+    throw new PatchError(
+      'READ_REQUIRED',
+      `Read ${path} before changing it; existing files are not edited blind.${ledger.readElision ? ' If an earlier read was elided or column-only, call read with force: true.' : ''}`,
+    );
   if (state === 'stale')
     throw new PatchError(
       'FILE_CHANGED_SINCE_READ',

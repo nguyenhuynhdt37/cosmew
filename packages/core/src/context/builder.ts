@@ -131,6 +131,7 @@ const PROTECTED_PRUNE_TOOLS: ReadonlySet<string> = new Set([
 export const canPruneToolOutput = (name: string): boolean => !PROTECTED_PRUNE_TOOLS.has(name);
 const PRUNED_TOOL_OUTPUT_PREFIX = '[pruned earlier ';
 const TOOL_TRUNCATION_MARKER = '\n[Cosmew context truncation: sha256 ';
+const NESTED_INSTRUCTIONS_MARKER = '\n\n[Nested and path-scoped project instructions for files under these directories';
 
 export interface PruneToolOutputsOptions {
   /** Recent tool-output tokens to keep verbatim (default 40,000). */
@@ -201,13 +202,20 @@ export function pruneOldToolOutputs(
     const archive = archiveId?.(message);
     if (archiveId && !archive) continue;
     const tokens = estimateTextTokens(message.content);
-    const [reference, id] = [...message.content.matchAll(TOOL_OUTPUT_REFERENCE_RE)].at(-1) ?? [];
+    const nestedIndex = message.content.indexOf(NESTED_INSTRUCTIONS_MARKER);
+    const bodyContent = nestedIndex >= 0 ? message.content.slice(0, nestedIndex) : message.content;
+    const nestedSuffix = nestedIndex >= 0 ? message.content.slice(nestedIndex) : '';
+    const [reference, id] =
+      [...bodyContent.matchAll(TOOL_OUTPUT_REFERENCE_RE)].at(-1) ??
+      [...message.content.matchAll(TOOL_OUTPUT_REFERENCE_RE)].at(-1) ??
+      [];
     const header = `${PRUNED_TOOL_OUTPUT_PREFIX}${message.toolName ?? 'tool'} output (~${tokens} tokens); `;
-    const replacement = archive
+    const baseReplacement = archive
       ? `${header}call tool_output with {"output_id":"${archive}","offset":0}; follow next_offset for more evidence]\n${reference}`
       : reference
         ? `${header}full output archived under ref ${id} — call tool_output to retrieve if needed]\n${reference}`
         : `${header}re-read or re-run if still needed]`;
+    const replacement = baseReplacement + nestedSuffix;
     const savings = tokens - estimateTextTokens(replacement);
     if (savings <= 0) continue;
     pruned.set(index, replacement);

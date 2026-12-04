@@ -14,6 +14,8 @@ export interface ForkedPromptPrefix {
   readonly projectMessages: readonly Message[];
   /** The exact model-visible history, already including the leading project messages. */
   readonly messages: readonly Message[];
+  /** Archive dependencies of model-only cuts in the exact history. */
+  readonly archiveOutputIds?: readonly string[];
 }
 
 /** Codex `DEFAULT_AGENT_MAX_THREADS` (`codex-rs/core/src/config/mod.rs:277`, pinned 090be4df). */

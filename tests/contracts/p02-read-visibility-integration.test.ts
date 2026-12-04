@@ -2,8 +2,11 @@ import {expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {prepareForkedParentMessages} from '@cosmew/agents';
 import {
   SAMPLED_PROMPT,
+  type ForkedPromptPrefix,
+  type Message,
   type ModelEvent,
   type ModelPort,
   type ModelRequest,
@@ -63,6 +66,7 @@ function setup(root: string) {
   // Main and child hosts forward the existing call object across ToolPort wrappers.
   const tools: ToolPort = {
     descriptors: () => dispatcher.descriptors(),
+    outputArchiveAvailable: outputId => dispatcher.outputArchiveAvailable(outputId),
     invoke: (call, signal, output, event, verification) => dispatcher.invoke(call, signal, output, event, verification),
   };
   const requests: ModelRequest[] = [];
@@ -117,6 +121,12 @@ function setup(root: string) {
     measuredInput,
     descriptors: () => tools.descriptors(),
     newId: () => store.create(selection),
+    copyFork: (messages: readonly Message[]) => {
+      const id = store.create(selection);
+      const copied = prepareForkedParentMessages(messages);
+      for (const message of copied) store.append(id, message, 'committed');
+      return {id, messages: copied};
+    },
   };
 }
 
@@ -285,6 +295,57 @@ test('reopened conversations and live forks receive fresh scopes and can establi
   });
 });
 
+test.each(['pruning', 'pressure'])('fork restores inherited evidence after a parent %s cut', async mode => {
+  await fixture('on', async ({root, db, open, requests, scripts, measuredInput, copyFork}) => {
+    const needle = 'unique evidence from the parent source';
+    writeFileSync(
+      join(root, 'text.txt'),
+      Array.from({length: 140}, (_, line) => marker + line + (line === 40 ? needle : '')).join('\n'),
+    );
+    const parent = open(undefined, {contextLimit: () => 30_000, autoCompact: () => false});
+    let prefix: ForkedPromptPrefix | undefined;
+    let parentHistory: Message[] = [];
+    if (mode === 'pruning') {
+      writeFileSync(join(root, 'a.txt'), 'first unrelated source');
+      writeFileSync(join(root, 'b.txt'), 'second unrelated source');
+      scripts.push([read('parent-large')], [read('parent-a', {path: 'a.txt'})], [read('parent-b', {path: 'b.txt'})]);
+      measuredInput.push(23_000, 23_000, 23_000);
+    } else {
+      scripts.push([read('parent-large')]);
+      measuredInput.push(26_000);
+    }
+    await send(parent, 'Inspect the source as parent', event => {
+      if (event.type !== 'textDelta') return;
+      prefix = parent.promptPrefix();
+      parentHistory = parent.forkableHistory();
+    });
+    const parentCut = prefix?.messages.find(message => message.toolCallId === 'parent-large')?.content ?? '';
+    const cutMarker = mode === 'pruning' ? '[pruned earlier read output' : '[Cosmew context truncation:';
+    expect(parentCut).toContain(cutMarker);
+    expect(parentCut).not.toContain(needle);
+    const outputId = /\[tool_output output_id=([\w-]+);/.exec(parentCut)?.[1];
+    expect(outputId).toBeDefined();
+    expect(db.query('SELECT session FROM tool_output_archive WHERE id = ?').get(outputId!)).toEqual({
+      session: parent.id,
+    });
+    const inherited = copyFork(parentHistory);
+    expect(inherited.messages.find(message => message.toolCallId === 'parent-large')?.content).toContain(needle);
+
+    const child = open(inherited, {
+      cacheKey: () => prefix!.cacheKey,
+      forkedPromptPrefix: () => prefix,
+      contextLimit: () => 60_000,
+      autoCompact: () => false,
+    });
+    const firstChildRequest = requests.length;
+    scripts.push([{id: 'parent-archive', name: 'tool_output', input: {output_id: outputId}}]);
+    await send(child, 'Inspect inherited evidence as child');
+    expect(result(requests.at(-1)!, 'parent-archive')).toContain('OUTPUT_UNAVAILABLE');
+    expect(result(requests[firstChildRequest]!, 'parent-large')?.includes(needle)).toBe(true);
+    expect(requests[firstChildRequest]?.cacheKey).toBe(child.id);
+  });
+});
+
 test('two reads produced by one request have no sibling evidence, and flag off restores suppression', async () => {
   for (const mode of ['on', 'off'] as const) {
     await fixture(mode, async ({open, requests, scripts}) => {
@@ -295,4 +356,44 @@ test('two reads produced by one request have no sibling evidence, and flag off r
       else expect(result(requests[1]!, 'sibling')).toContain('unchanged');
     });
   }
+});
+
+test('rereads beyond the recency window return full pages while earlier elisions stay stable', async () => {
+  await fixture('on', async ({root, open, requests, scripts}) => {
+    writeFileSync(join(root, 'other.txt'), 'helper line\n');
+    const conversation = open();
+    scripts.push(
+      [read('first')],
+      [read('near-elide')],
+      [read('hop-1', {path: 'other.txt'})],
+      [read('hop-2', {path: 'other.txt', force: true})],
+      [read('hop-3', {path: 'other.txt', force: true})],
+      [read('hop-4', {path: 'other.txt', force: true})],
+      [read('hop-5', {path: 'other.txt', force: true})],
+      [read('hop-6', {path: 'other.txt', force: true})],
+      [read('after-far')],
+    );
+    await send(conversation, 'Inspect across many rounds');
+    const finalRequest = requests.at(-1)!;
+    expect(result(finalRequest, 'first')).toContain(marker);
+    expect(result(finalRequest, 'near-elide')).toContain('[unchanged]');
+    expect(result(finalRequest, 'after-far')).toContain(marker);
+    expect(result(finalRequest, 'after-far')).not.toContain('[unchanged]');
+  });
+
+  await fixture('on', async ({root, open, requests, scripts}) => {
+    const bulkContent = Array.from({length: 400}, (_, index) => `row-${index}-${'b'.repeat(100)}`).join('\n');
+    writeFileSync(join(root, 'bulk-1.txt'), bulkContent);
+    writeFileSync(join(root, 'bulk-2.txt'), bulkContent);
+    const conversation = open();
+    scripts.push(
+      [read('first')],
+      [read('bulk-1', {path: 'bulk-1.txt'}), read('bulk-2', {path: 'bulk-2.txt'})],
+      [read('after-bulk')],
+    );
+    await send(conversation, 'Inspect across large intervening output');
+    const finalRequest = requests.at(-1)!;
+    expect(result(finalRequest, 'after-bulk')).toContain(marker);
+    expect(result(finalRequest, 'after-bulk')).not.toContain('[unchanged]');
+  });
 });

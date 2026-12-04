@@ -89,6 +89,8 @@ export async function summarizeWithModel(input: {
   cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>;
   onCachePrefix?: () => void;
   replay?: PromptReplayProfile;
+  /** Keep every prior tool result in the summary request or defer compaction. */
+  preserveEvidence?: boolean;
   /** Model context window, including the summarizer's own output reservation. */
   window: number;
   outputLimit?: number;
@@ -111,6 +113,10 @@ export async function summarizeWithModel(input: {
     .join('\n');
   const fits = (candidate: Message[], headerTokens = 0) =>
     estimateContextTokens(candidate, input.replay) + headerTokens + maxOutputTokens <= window * 0.95;
+  const full: Message[] | undefined = input.preserveEvidence
+    ? [...visible, {role: 'user', content: prompt}]
+    : undefined;
+  if (full && !fits(full)) throw new FutrynError('CONTEXT_LIMIT');
   const selectFitting = (source: readonly Message[]): Message[] | undefined => {
     const full: Message[] = [...source, {role: 'user', content: prompt}];
     if (fits(full)) return full;
@@ -120,13 +126,13 @@ export async function summarizeWithModel(input: {
     }
     return undefined;
   };
-  const prefix = input.cachePrefix;
+  const prefix = input.preserveEvidence ? undefined : input.cachePrefix;
   const cachedMessages = prefix && [...prefix.messages, {role: 'user' as const, content: prompt}];
   const useCachedPrefix = !!(
     cachedMessages &&
     fits(cachedMessages, estimateContextTokens(prefix.tools) + estimateContextTokens(prefix.instructions))
   );
-  let messages = useCachedPrefix ? cachedMessages : selectFitting(visible);
+  let messages = useCachedPrefix ? cachedMessages : (full ?? selectFitting(visible));
   if (!messages) {
     // Media tokens can dominate history even after text truncation.
     const withoutMedia = stripAttachmentsForCompaction(visible);

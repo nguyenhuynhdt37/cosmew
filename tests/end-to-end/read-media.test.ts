@@ -120,8 +120,10 @@ test('image media and nested AGENTS.md survive a restart; nested instructions lo
   expect(secondTurn.toolCalls![0]!.input).toMatchObject({path: 'pkg/sub/x.ts', offset: 1});
   const again = secondTurn.toolResults!.at(-1)!;
   expect(again.content).not.toContain('NESTED-PKG-RULE');
-  // The next turn's project context carries the nested source.
-  expect(bodyText(first.server.requests.at(-1)!.body)).toContain('NESTED-PKG-RULE');
+  // The nested rule remains visible once (inside the tool result) without duplicating into the opening prefix.
+  const againBody = bodyText(first.server.requests.at(-1)!.body);
+  expect(againBody).toContain('NESTED-PKG-RULE');
+  expect(againBody.split('NESTED-PKG-RULE')).toHaveLength(2);
   await first.close();
 
   const second = await open(dirs, 'chat', () => ({text: 'RESUMED'}), first.server);
@@ -130,6 +132,12 @@ test('image media and nested AGENTS.md survive a restart; nested instructions lo
   const body = bodyText(second.server.requests.at(-1)!.body);
   expect(body).toContain(`data:image/png;base64,${PNG}`);
   expect(body).toContain('NESTED-PKG-RULE');
+  expect(body.split('NESTED-PKG-RULE')).toHaveLength(2);
+
+  // Updating nested AGENTS.md on disk refreshes the project context on the next turn.
+  writeFileSync(join(dirs.root, 'pkg', 'AGENTS.md'), 'NESTED-PKG-RULE-V2: updated.\n');
+  await second.tui.submitPrompt('after rule edit');
+  expect(bodyText(second.server.requests.at(-1)!.body)).toContain('NESTED-PKG-RULE-V2');
 });
 
 test('nested AGENTS.md is never loaded from dependencies or ignored directories', async () => {

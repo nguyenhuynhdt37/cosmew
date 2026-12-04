@@ -14,8 +14,9 @@ The redacted capture retains terminal redraw frames for paging. The preview reso
 returns to the final frame and keeps diagnostic frames, folds consecutive identical lines or blocks,
 and recognizes routine progress, package installation, passing tests and compiler statistics.
 Diagnostics, location-bearing lines, nearby context and final summaries receive priority over the
-requested preview budget. Unknown output and unrecognized failures use a head and tail with explicit
-middle ranges. If even the protected evidence exceeds the tool-result ceiling, the preview reports
+requested preview budget. Unknown output and unrecognized failures keep a minimum head and tail
+and expand inward from both ends up to the requested preview budget, with explicit middle fold
+markers for remaining omitted ranges. If even the protected evidence exceeds the tool-result ceiling, the preview reports
 the size of the additional middle cut. Successful archival is required to introduce a fold.
 A complete Read page needs no second copy or archive pointer when the dispatcher
 can deliver it in full and core has staged no projection. Truncated pages and
@@ -32,7 +33,9 @@ view. A page can start at a 1-based archive line to retrieve a folded range dire
 literal by default. With `regex:true` it is a Unicode multiline regular expression.
 Each match provides a continuation offset. Regex searches are isolated in bounded Bun workers with
 a deadline and cancellation. Authority and the redacted view are rechecked before releasing an
-asynchronous search result. There is no new dependency or schema version.
+asynchronous search result. Retention is checked again after authorization and after a regex
+worker finishes. If the archive expired or was evicted during either wait, retrieval returns
+`OUTPUT_UNAVAILABLE`. There is no new dependency or schema version.
 
 The archive remains bounded to 1 MiB per item and 8 MiB per session. An oversized producer can
 exceed capture capacity, and incomplete secret fragments may be withheld. The result explicitly

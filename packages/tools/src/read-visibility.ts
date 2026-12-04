@@ -16,16 +16,10 @@ export interface ReadEvidence {
   lineHashes: ReadonlyMap<number, string>;
 }
 
-export interface OwnReadEdit {
-  sessionId: string;
-  beforeHash: string;
-  afterHash: string;
-}
-
 type VisibleEvidence = ReadEvidence & {id: string; reference: string};
 
 export interface ReadProjection {
-  kind: 'elided' | 'partial' | 'delta';
+  kind: 'elided' | 'partial';
   content: string;
   lines: ReadLine[];
   dependencies: string[];
@@ -62,7 +56,6 @@ export function projectRead(
   absolute: string,
   path: string,
   sessionId: string,
-  edit: OwnReadEdit | undefined,
 ): ReadProjection | undefined {
   const visible = visibleEvidence(evidence, snapshot, absolute, sessionId);
   if (visible.length === 0) return;
@@ -106,22 +99,6 @@ export function projectRead(
       dependencies: [...new Set(covered.map(({base}) => base.id))],
     };
   }
-
-  if (edit?.sessionId !== sessionId || !page.fileHash || edit.afterHash !== page.fileHash) return;
-  const base = visible.find(
-    entry =>
-      entry.fileHash === edit.beforeHash &&
-      entry.totalLines === page.totalLines &&
-      page.lines.every(line => entry.lineHashes.has(line.number)),
-  );
-  if (!base) return;
-  const replacements = page.lines.filter(line => base.lineHashes.get(line.number) !== hashes.get(line.number));
-  if (!replacements.length || replacements.length > 5) return;
-  const header = `[${JSON.stringify(path)} lines ${requested} after edit. Apply these line replacements to ${base.reference}. ${recover}]`;
-  const content = [header, ...replacements.map(line => `+ ${line.rendered}`)].join('\n') + page.footer;
-  if (Buffer.byteLength(content) >= Buffer.byteLength(page.outcome.content)) return;
-  // A delta depends on an earlier result. Keep only direct, self-contained numbered lines as evidence.
-  return {kind: 'delta', content, lines: [], dependencies: [base.id]};
 }
 
 export function readEvidence(

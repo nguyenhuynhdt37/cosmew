@@ -131,6 +131,8 @@ export interface ToolDispatcherOptions {
   approve(request: ApprovalRequest, signal?: AbortSignal, onPromptUnavailable?: () => void): Promise<ApprovalDecision>;
   /** Redact all outputs; incomplete prefixes must withhold any partial registered secret suffix. */
   redact(text: string, incomplete?: boolean): string;
+  /** Stateful redaction for Read cursors that preserves source line breaks. Registrations invalidate it. */
+  redactStream?(): {push(chunk: string): string; finish(): string; isCurrent(): boolean};
   audit?(record: ToolAuditRecord): void;
   stateDirectory?: string;
   /** Pure current project read-rule decision; hard builtin deny/secret gates always remain. */
@@ -304,6 +306,8 @@ export function commandGrantTarget(
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
   /** Core may replace the full read page with a notice if the archive write succeeds. */
   archiveReadProjection?: true;
+  /** Native Read only. Verification and cursor publication happen at the final result boundary. */
+  readCursor?: import('./read-cursor').ReadCursorReceipt;
   readPaths?: string[];
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];

@@ -2,6 +2,8 @@ import {createHash} from 'node:crypto';
 import type {Message, ReadVisibilitySnapshot, ToolResult} from '@cosmew/contracts';
 
 const MAX_PROJECTIONS = 64;
+const MAX_ELISION_ROUNDS = 6;
+const MAX_ELISION_BYTES = 72_000;
 const ARCHIVE_SUFFIX = /\n\n\[tool_output output_id=([\da-f-]{36}); use tool_output to retrieve archived evidence\]$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -12,7 +14,7 @@ function matchesBody(content: string, expected: string): boolean {
   );
 }
 
-function readsById(messages: readonly Message[]) {
+function allReadsById(messages: readonly Message[]) {
   const reads = new Map<string, Message | undefined>();
   for (const message of messages) {
     if (message.role !== 'tool' || !message.toolCallId) continue;
@@ -20,6 +22,30 @@ function readsById(messages: readonly Message[]) {
     reads.set(id, !reads.has(id) && message.toolName === 'read' && !message.attachments?.length ? message : undefined);
   }
   return reads;
+}
+
+/**
+ * Only recent reads within the attention recency window can anchor a new elision; older ones are
+ * returned in full on an explicit reread so the model sees exact surrounding context before editing.
+ */
+function recentReadsById(messages: readonly Message[]) {
+  const all = allReadsById(messages);
+  const recent = new Map<string, Message | undefined>();
+  let roundsAfter = 0;
+  let bytesAfter = 0;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.role === 'tool' && message.toolCallId) {
+      if (roundsAfter <= MAX_ELISION_ROUNDS && bytesAfter <= MAX_ELISION_BYTES) {
+        const valid = all.get(message.toolCallId);
+        recent.set(message.toolCallId, valid === message ? message : undefined);
+      }
+    }
+    bytesAfter += Buffer.byteLength(message.content, 'utf8');
+    if (message.role === 'assistant' && message.toolCalls?.length) roundsAfter++;
+    if (roundsAfter > MAX_ELISION_ROUNDS || bytesAfter > MAX_ELISION_BYTES) break;
+  }
+  return recent;
 }
 
 interface Projection {
@@ -39,9 +65,9 @@ export class ReadVisibility {
   private readonly projections = new Map<string, Projection>();
 
   request(messages: readonly Message[]): (callId: string) => ReadInvocation {
-    let reads: ReturnType<typeof readsById> | undefined;
+    let reads: ReturnType<typeof recentReadsById> | undefined;
     return callId => {
-      const visible = (reads ??= readsById(messages));
+      const visible = (reads ??= recentReadsById(messages));
       const matched = new Map<string, string>();
       let staged: Projection | undefined;
       const retain = (dependencies: readonly string[]) =>
@@ -90,7 +116,7 @@ export class ReadVisibility {
     const pinned = new Set<string>();
     const presented: string[] = [];
     if (!this.projections.size) return {messages: history, pinned, presented};
-    const reads = readsById(history);
+    const reads = allReadsById(history);
     const earlier = new Map<string, Message>();
     const messages = history.map((message, index) => {
       const id = message.toolCallId;

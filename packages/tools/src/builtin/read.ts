@@ -14,6 +14,7 @@ import {
   validMedia,
 } from './read-media';
 import {renderNotebook} from './read-notebook';
+import type {ReadCursorReceipt} from '../read-cursor';
 
 export const readInput = z.strictObject({
   path: z.string().min(1).max(1024),
@@ -24,18 +25,22 @@ export const readInput = z.strictObject({
     .refine(n => n !== 0)
     .optional(),
   limit: z.number().int().min(1).max(LIMITS.readLines).optional(),
+  column: z.number().int().min(1).optional(),
+  cursor: z.string().uuid().optional(),
 });
 
 export const readDescriptor = {
   name: 'read',
   description:
-    'Read file/dir (external paths prompt). Text: numbered lines, max 50 KiB; offset 1-based, -N returns last N lines. Dirs end in /. PNG/JPEG/GIF/WebP/PDF attach up to 20 MiB; .ipynb shows cells/outputs.',
+    'Read file/dir (external paths prompt). Text: max 50 KiB, offset 1-based, -N reads last N lines. Clipped line: use its positive offset and column:1. Follow a Read cursor with only path and cursor, even if the page has no text. If unavailable, restart the read. PNG/JPEG/GIF/WebP/PDF attach up to 20 MiB; .ipynb shows cells.',
   inputSchema: {
     type: 'object',
     properties: {
       path: {type: 'string'},
       offset: {type: 'integer'},
       limit: {type: 'integer', minimum: 1, maximum: LIMITS.readLines},
+      column: {type: 'integer', minimum: 1},
+      cursor: {type: 'string'},
     },
     required: ['path'],
     additionalProperties: false,
@@ -45,8 +50,19 @@ export const readDescriptor = {
 };
 
 export type ReadOutcome =
-  | {ok: true; content: string; truncated: boolean; bytes?: Uint8Array; attachments?: Attachment[]}
-  | {ok: false; code: 'BINARY_FILE' | 'FILE_TOO_LARGE' | 'INVALID_INPUT' | 'SECRET_IN_MEDIA'; message?: string};
+  | {
+      ok: true;
+      content: string;
+      truncated: boolean;
+      bytes?: Uint8Array;
+      attachments?: Attachment[];
+      readCursor?: ReadCursorReceipt;
+    }
+  | {
+      ok: false;
+      code: 'BINARY_FILE' | 'FILE_TOO_LARGE' | 'INVALID_INPUT' | 'SECRET_IN_MEDIA' | 'READ_CURSOR_UNAVAILABLE';
+      message?: string;
+    };
 
 type ReadInput = z.infer<typeof readInput>;
 

@@ -75,6 +75,7 @@ test('guidance and agent tool description stay within prompt size budgets', () =
   const fullGuidance = explorationGuidance(allTools);
   expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(4800);
   expect(fullGuidance).toContain('agent_message');
+  expect(fullGuidance).toContain('never spend a final tool-only round');
 
   const agentDesc = buildAgentToolDescription();
   expect(Buffer.byteLength(agentDesc)).toBeLessThanOrEqual(1050);

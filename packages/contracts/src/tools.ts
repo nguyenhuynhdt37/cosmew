@@ -226,6 +226,8 @@ export function readVisibilityFor(call: ToolCall) {
 /** What `core` sees: descriptors to offer and one call to run. */
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
+  /** Whether a retained archive can be referenced in this context. Does not grant retrieval. */
+  outputArchiveAvailable?(outputId: string): boolean;
   verificationPlan?(): ToolDescriptor | undefined;
   verificationQa?(): ToolDescriptor | undefined;
   verificationProbes?(): ToolDescriptor[];

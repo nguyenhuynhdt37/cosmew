@@ -1,7 +1,8 @@
 import {afterEach, expect, spyOn, test} from 'bun:test';
+import {spawn} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {providerSchema, type CommandRuntime, type CommandSandbox, type ModelEvent} from '@cosmew/contracts';
 import {FileMemories} from '@cosmew/persistence';
 import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
@@ -29,6 +30,7 @@ interface SetupOptions {
   config?: string;
   files?: Record<string, string>;
   models?: {id: string; context_length?: number}[];
+  spawnService?: CommandRuntime['spawnService'];
   script: (
     view: ExtendedScriptedView,
     rawBody: any,
@@ -86,6 +88,7 @@ async function setup(options: SetupOptions) {
     id: 'test-sandbox',
     label: 'Test Sandbox',
     availability: () => ({ok: true}),
+    ...(options.spawnService ? {spawnService: options.spawnService} : {}),
     capabilities: () => ({
       modes: ['read-only', 'workspace-write', 'danger-full-access'],
       network: true,
@@ -1014,4 +1017,111 @@ test('S5c: cosmew exec waits for a background child and gives its result to the 
   }
   expect(lines.join('')).toContain('FINAL: child said CHILD-RESULT-42');
   expect(h.client.subagents().every(s => s.status !== 'running')).toBe(true);
+});
+
+test('S5c: isolated worktree subagents run their own LSP, report edit diagnostics, and shut down on exit', async () => {
+  const fixtureLsp = resolve('tests/process-fixtures/fake-lsp.ts');
+  const launched: {cwd: string; killed: boolean}[] = [];
+  let workerTools: string[] = [];
+  let lspResult = '';
+  let editResult = '';
+  const h = await setup({
+    git: true,
+    files: {'src/target.ts': 'function target() {}\nfunction caller() { target(); }\n'},
+    config: [
+      '[lsp.typescript]',
+      'extensions = [".ts"]',
+      `command = ${JSON.stringify(process.execPath)}`,
+      `args = [${JSON.stringify(fixtureLsp)}]`,
+      'language_id = "typescript"',
+    ].join('\n'),
+    spawnService: (argv, cwd) => {
+      const child = spawn(argv[0]!, argv.slice(1), {cwd, env: process.env, stdio: 'pipe'});
+      child.stderr.on('data', () => {});
+      child.stdin.on('error', () => {});
+      const entry = {cwd, killed: false};
+      launched.push(entry);
+      cleanup.push(() => {
+        child.kill('SIGKILL');
+      });
+      return {
+        pid: child.pid,
+        write: data => {
+          child.stdin.write(data);
+        },
+        onData: fn => {
+          child.stdout.on('data', fn);
+        },
+        onExit: fn => {
+          child.once('exit', fn);
+        },
+        kill: () => {
+          entry.killed = true;
+          child.kill('SIGKILL');
+        },
+      };
+    },
+    script: (view, rawBody) => {
+      const isWorker = view.system.includes('You are a worker subagent');
+      if (!isWorker) {
+        if (!view.results.length) {
+          return {
+            calls: [
+              {
+                id: 'w-lsp',
+                name: 'agent',
+                input: {
+                  agent_type: 'worker',
+                  description: 'inspect and edit',
+                  prompt: 'use lsp',
+                  isolation: 'worktree',
+                },
+              },
+            ],
+          };
+        }
+        return {text: 'parent:' + view.results.map(r => r.content).join('\n')};
+      }
+      workerTools = (rawBody.tools ?? []).map((t: any) => t.function?.name ?? t.name);
+      if (!view.results.length) {
+        return {
+          calls: [
+            {id: 'r', name: 'read', input: {path: 'src/target.ts'}},
+            {id: 'l', name: 'lsp', input: {operation: 'goToDefinition', path: 'src/target.ts', line: 1, character: 10}},
+          ],
+        };
+      }
+      if (view.results.length === 2) {
+        lspResult = view.results[1]!.content;
+        return {
+          calls: [
+            {
+              id: 'e',
+              name: 'edit',
+              input: {path: 'src/target.ts', old_string: 'function caller() { target(); }', new_string: 'ERR: broken'},
+            },
+          ],
+        };
+      }
+      editResult = view.results.at(-1)!.content;
+      return {text: 'done'};
+    },
+  });
+  for await (const _ of h.client.sendMessage('Run worktree worker with LSP')) {
+  }
+  const parentFinal = h.requests.at(-1)!.view.results[0]!.content;
+  const match = /Worktree kept with changes: (\S+) \(branch (\S+)\)/.exec(parentFinal);
+  expect(match).not.toBeNull();
+  const [, worktreePath, branch] = match!;
+  cleanup.push(() => {
+    Bun.spawnSync(['git', '-C', h.project, 'worktree', 'remove', '--force', worktreePath!]);
+    Bun.spawnSync(['git', '-C', h.project, 'branch', '-D', branch!]);
+  });
+  expect(workerTools).toContain('lsp');
+  expect(workerTools).toContain('lsp_rename');
+  expect(lspResult).toContain('src/target.ts:1:');
+  expect(editResult).toContain('bad broken');
+  expect(launched).toHaveLength(1);
+  expect(launched[0]!.cwd).toBe(worktreePath!);
+  expect(launched[0]!.killed).toBe(true);
 });

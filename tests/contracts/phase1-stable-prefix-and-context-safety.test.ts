@@ -296,10 +296,26 @@ test('a steering prompt includes its resolved blocks in the next request of the 
 test('an exact fork prefix survives recutting a large child tool result above 85% pressure', async () => {
   const parentBody = 'Parent byte-exact evidence 🐱. '.repeat(1600);
   const childBody = 'Child pageable evidence 🐱. '.repeat(2400);
+  const archiveId = crypto.randomUUID();
+  const pointer = `\n\n[tool_output output_id=${archiveId}; use tool_output to retrieve archived evidence]`;
   const tools: ToolPort = {
-    descriptors: () => [read],
+    descriptors: () => [
+      read,
+      {
+        name: 'tool_output',
+        capability: 'agent.state',
+        description: 'Read archived evidence',
+        inputSchema: {type: 'object'},
+      },
+    ],
+    outputArchiveAvailable: outputId => outputId === archiveId,
     async invoke(tool) {
-      return {callId: tool.id, name: tool.name, status: 'ok', content: tool.id === 'parent' ? parentBody : childBody};
+      return {
+        callId: tool.id,
+        name: tool.name,
+        status: 'ok',
+        ...(tool.id === 'parent' ? {content: parentBody} : {content: childBody + pointer, evidenceOutputId: archiveId}),
+      };
     },
   };
   const parent = harness(round => (round === 0 ? toolRound(call('parent')) : answer('Parent finished.')), {}, tools);

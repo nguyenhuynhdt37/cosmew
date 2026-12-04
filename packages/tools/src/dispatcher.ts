@@ -22,11 +22,11 @@ import {mcpResourceHandler} from './handlers/mcp-resource';
 import {toolSearchHandler} from './handlers/tool-search';
 import {ToolRegistry} from './registry';
 import {ToolRouter} from './router';
-import {ToolOrchestrator} from './orchestrator';
+import {isLspTool, ToolOrchestrator} from './orchestrator';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
 import {verificationLiveServerUrls} from './exec/verification-browser';
-import {OutputPresentation} from './output-archive';
+import {OutputPresentation, outputPermissionContext} from './output-archive';
 export {
   commandGrantTarget,
   type ApprovalDecision,
@@ -81,9 +81,30 @@ export class ToolDispatcher implements ToolPort {
     // Exposure is separate from invocation: explicit slash/mentions still use the dispatcher.
     const builtin = this.registry
       .descriptors()
-      .filter(d => d.name !== 'restore_checkpoint' && (d.name !== 'skill' || !!this.options.skills?.instructions()));
+      .filter(
+        d =>
+          d.name !== 'restore_checkpoint' &&
+          (d.name !== 'skill' || !!this.options.skills?.instructions()) &&
+          (!isLspTool(d.name) || this.options.toolPolicy?.(d.name) !== 'deny'),
+      );
     const remote = this.mcpTools.descriptors().filter(tool => !builtin.some(existing => existing.name === tool.name));
     return [...builtin, ...remote];
+  }
+
+  outputArchiveAvailable(outputId: string): boolean {
+    const archive = this.options.outputArchive;
+    if (!archive?.store.has) return false;
+    try {
+      const scope = archive.scope();
+      return (
+        !!scope.session &&
+        archive.policy?.() !== 'deny' &&
+        this.options.toolPolicy?.('tool_output') !== 'deny' &&
+        archive.store.has(scope, outputId, outputPermissionContext(this.options))
+      );
+    } catch {
+      return false;
+    }
   }
   verificationPlan() {
     return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;

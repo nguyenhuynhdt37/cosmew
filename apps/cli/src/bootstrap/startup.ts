@@ -125,6 +125,7 @@ import {
   GitWorktrees,
   WorktreeError,
   type WorktreeInfo,
+  extractAtImports,
   nestedLabel,
   ruleLabel,
 } from '@cosmew/workspace';
@@ -616,6 +617,7 @@ export function startup(
         timings?.inTurn
           ? timings.tool(() => tools.invoke(call, signal, onOutput, onEvent, verification))
           : tools.invoke(call, signal, onOutput, onEvent, verification),
+      outputArchiveAvailable: outputId => tools.outputArchiveAvailable?.(outputId) === true,
       verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
       verificationChangedPaths: () => tools.verificationChangedPaths?.() ?? [],
       verificationLiveServerUrls: () => tools.verificationLiveServerUrls?.() ?? [],
@@ -1551,11 +1553,9 @@ export function startup(
     // Workspace tools (ADR 0017+): offered only while the client allows them, i.e. after the TUI
     // obtained folder consent; approvals go through the client's permission dialog.
     // Language servers run only inside the command sandbox (ADR 0043); no sandbox → unavailable.
-    let codeIntel: LspManager | undefined;
-    const languageServers = () => {
-      if (codeIntel) return codeIntel;
-      codeIntel = new LspManager({
-        workspace: workspaceTree(),
+    const createLanguageServers = (workspace: WorkspaceRoot, runtimeProvider: () => CommandRuntime) => {
+      const manager = new LspManager({
+        workspace,
         servers: buildServerSpecs(hostLoaded.lspServers),
         canRead: file =>
           evaluateRead(file.relative, file.absolute, {stateDirectory}).effect === 'allow' &&
@@ -1566,19 +1566,29 @@ export function startup(
             permissionRuleDecision(client?.permissionRules(), {tool: 'Tool', target: 'lsp'}) ?? '',
           ),
         launch: (argv, cwd) => {
-          const runtime = commands();
+          const runtime = runtimeProvider();
           if (!runtime.spawnService) throw new FutrynError('UNSUPPORTED');
           return runtime.spawnService(argv, cwd);
         },
         available: () => {
           if (commandRuntimes.closed) return false;
-          const runtime = commands();
+          const runtime = runtimeProvider();
           return !!runtime.spawnService && runtime.availability().ok;
         },
       });
-      languageServerManagers.add(codeIntel);
-      return codeIntel;
+      languageServerManagers.add(manager);
+      return manager;
     };
+    const languageServerDiscoverable =
+      (runtimeProvider: () => CommandRuntime, managerProvider: () => LspManager) => () => {
+        if (commandRuntimes.closed) return false;
+        const runtime = runtimeProvider();
+        return runtime instanceof NativeCommandRuntime
+          ? !!runtime.spawnService && (runtime.knownAvailability()?.ok ?? true)
+          : managerProvider().available();
+      };
+    let codeIntel: LspManager | undefined;
+    const languageServers = () => (codeIntel ??= createLanguageServers(workspaceTree(), commands));
 
     const currentAgentsConfig = () => {
       const fresh = hostConfig.load();
@@ -1830,6 +1840,11 @@ export function startup(
           const childToolAllowed = (tool: string) =>
             !(forkedPromptPrefix && tool === 'skill') &&
             isToolAllowedForProfile(tool, runContext.profile, childToolPolicy());
+          let childCodeIntel: LspManager | undefined;
+          const childLanguageServers = () =>
+            worktree
+              ? (childCodeIntel ??= createLanguageServers(childWorkspace, () => childCommands))
+              : languageServers();
           const childDispatcher = new ToolDispatcher({
             workspace: childWorkspace,
             outputArchive: {
@@ -1858,7 +1873,8 @@ export function startup(
             proxy: {ensure: () => sandboxProxy.start(), ensureUnix: () => sandboxProxy.startUnix()},
             sessionId: () => runContext.agentId,
             turnId: () => childConv?.activeTurnId() ?? runContext.parentTurnId ?? client?.currentTurnId(),
-            codeIntel: worktree ? undefined : languageServers(),
+            codeIntel: childLanguageServers(),
+            codeIntelDiscoverable: languageServerDiscoverable(() => childCommands, childLanguageServers),
             web: {
               search: (query, count, signal) => webSearch.search(query, count, signal),
               searchEndpoint: webSearch.endpoint,
@@ -1872,6 +1888,7 @@ export function startup(
             },
             subagents: nestedSubagents,
             redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
+            redactStream: () => redactor.scopedStream(),
             checkpoints: {
               capture: untrackedEffect,
               restore: () => {
@@ -1891,6 +1908,7 @@ export function startup(
               if (!toolsEnabled()) return [];
               return filterSubagentTools(childDispatcher.descriptors(), runContext.profile, childToolPolicy());
             },
+            outputArchiveAvailable: outputId => toolsEnabled() && childDispatcher.outputArchiveAvailable(outputId),
             invoke: async (call, signal, onOutput, onEvent): Promise<ToolResult> => {
               if (!toolsEnabled()) {
                 return {
@@ -1964,6 +1982,10 @@ export function startup(
             );
           } finally {
             activeConversations.delete(childConv.id);
+            if (childCodeIntel) {
+              languageServerManagers.delete(childCodeIntel);
+              await childCodeIntel.shutdown().catch(() => undefined);
+            }
             if (worktree) await Promise.resolve(childCommands.shutdown?.()).catch(() => undefined);
             stopChildTaskEvents?.();
           }
@@ -2219,13 +2241,7 @@ export function startup(
         sessionId: () => client?.activeSession()?.id ?? resolveRootConversation()?.id,
         turnId: () => client?.currentTurnId(),
         codeIntel: languageServers(),
-        codeIntelDiscoverable: () => {
-          if (commandRuntimes.closed) return false;
-          const runtime = commands();
-          return runtime instanceof NativeCommandRuntime
-            ? !!runtime.spawnService && (runtime.knownAvailability()?.ok ?? true)
-            : languageServers().available();
-        },
+        codeIntelDiscoverable: languageServerDiscoverable(commands, languageServers),
         web: {
           search: (query, count, signal) => webSearch.search(query, count, signal),
           searchEndpoint: webSearch.endpoint,
@@ -2255,6 +2271,7 @@ export function startup(
         subagents: rootSubagents,
         hooks: activeHooks,
         redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
+        redactStream: () => redactor.scopedStream(),
         audit: record => toolAudit.append(record),
         approve: (request, signal, onPromptUnavailable) => {
           if (client) return client.requestPermission(toolPermissionRequest(request), signal, onPromptUnavailable);
@@ -2357,6 +2374,7 @@ export function startup(
 
     const toolPort: ToolPort = {
       descriptors: () => (toolsEnabled() ? tools().descriptors() : []),
+      outputArchiveAvailable: outputId => toolsEnabled() && tools().outputArchiveAvailable(outputId),
       verificationSurface: () => (toolsEnabled() ? tools().verificationSurface() : Promise.resolve(undefined)),
       verificationChangedPaths: () => (toolsEnabled() ? tools().verificationChangedPaths() : []),
       verificationLiveServerUrls: () => (toolsEnabled() ? tools().verificationLiveServerUrls() : []),
@@ -2433,8 +2451,85 @@ export function startup(
       load: async signal => {
         if (!toolsEnabled()) return null;
         const id = client?.activeSession()?.id;
-        const activeFiles = id ? [...(sessionActiveRuleFiles.get(id) ?? [])] : [];
-        const snapshot = await loader().load(signal, sessionInstructionDirectories(), activeFiles);
+        const allScopes = sessionInstructionDirectories();
+        const allActiveFiles = id ? [...(sessionActiveRuleFiles.get(id) ?? [])] : [];
+        let scopes = allScopes;
+        let activeFiles = allActiveFiles;
+        if (id && readOptimizationFlags().stablePrefix && (allScopes.length > 0 || allActiveFiles.length > 0)) {
+          let recovered;
+          try {
+            recovered = conversations.recover(id);
+          } catch {
+            recovered = undefined;
+          }
+          const through = recovered?.compaction?.throughRevision ?? 0;
+          const visibleMessages = recovered
+            ? recovered.messages.slice(Math.max(0, Math.min(through, recovered.messages.length)))
+            : [];
+          const visibleNested = visibleMessages
+            .filter(
+              m =>
+                m.role === 'tool' &&
+                m.content.includes(
+                  '\n\n[Nested and path-scoped project instructions for files under these directories',
+                ),
+            )
+            .map(m => m.content)
+            .join('\n');
+          if (visibleNested) {
+            const maxRead = Math.min(contextBudget.maxFileBytes ?? 16384, contextBudget.maxBytes ?? 32768);
+            if (allScopes.length > 0) {
+              const pendingScopes: string[] = [];
+              for (const scope of allScopes) {
+                let covered = true;
+                let foundAny = false;
+                for (const name of ['CLAUDE.md', 'AGENTS.override.md', 'AGENTS.md']) {
+                  const path = `${scope}/${name}`;
+                  const read = await tools().readInstruction(path, maxRead, signal);
+                  signal?.throwIfAborted();
+                  if (read.status === 'missing') continue;
+                  if (read.status !== 'ok' || !read.content.trim()) {
+                    if (read.status !== 'ok') covered = false;
+                    if (name !== 'CLAUDE.md') break;
+                    continue;
+                  }
+                  foundAny = true;
+                  if (extractAtImports(read.content).length > 0) {
+                    covered = false;
+                    break;
+                  }
+                  const expected = `--- ${nestedLabel(path)}${read.truncated ? ' (truncated)' : ''} ---\n${read.content}`;
+                  if (!visibleNested.includes(expected)) {
+                    covered = false;
+                    break;
+                  }
+                  if (name !== 'CLAUDE.md') break;
+                }
+                if (foundAny && !covered) pendingScopes.push(scope);
+              }
+              scopes = pendingScopes;
+            }
+            if (allActiveFiles.length > 0) {
+              const seenRules = new Set<string>();
+              let rulesCovered = true;
+              for (const file of allActiveFiles) {
+                const matched = await loader().matchingRules(file, seenRules, signal);
+                signal?.throwIfAborted();
+                for (const rule of matched) {
+                  seenRules.add(rule.path);
+                  const expected = `--- ${ruleLabel(rule.path, rule.paths)}${rule.truncated ? ' (truncated)' : ''} ---\n${rule.content}`;
+                  if (!visibleNested.includes(expected)) {
+                    rulesCovered = false;
+                    break;
+                  }
+                }
+                if (!rulesCovered) break;
+              }
+              if (rulesCovered) activeFiles = [];
+            }
+          }
+        }
+        const snapshot = await loader().load(signal, scopes, activeFiles);
         if (!toolsEnabled()) return null;
         const {content: _content, ...report} = snapshot;
         projectReport = report;

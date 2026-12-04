@@ -5,6 +5,7 @@ import type {z} from 'zod';
 import type {readInput, ReadOutcome} from './builtin/read';
 import {sniffMedia} from './builtin/read-media';
 import {LIMITS} from './limits';
+import {summarizeRemainingSymbols} from './read-outline';
 
 export type TextReadInput = z.infer<typeof readInput> & {force?: boolean};
 export type ReadLine = {number: number; text: string; rendered: string};
@@ -56,6 +57,7 @@ export function readTextPage(
   workspace: WorkspaceRoot,
   file: ResolvedPath,
   input: TextReadInput,
+  redact: (text: string) => string,
   signal?: AbortSignal,
 ): TextReadPage | ReadOutcome | undefined {
   if (file.kind !== 'file' || extname(file.relative).toLowerCase() === '.ipynb') return;
@@ -80,14 +82,15 @@ export function readTextPage(
 
     const snapshot = stamp(opened);
     let page: TextReadPage | ReadOutcome;
-    const editSnapshot =
-      size <= MAX_PATCH_FILE_BYTES && (input.force || (input.offset === undefined && input.limit === undefined));
-    if (size <= CHUNK || editSnapshot || offset < 0) {
+    const editSnapshot = size <= MAX_PATCH_FILE_BYTES;
+    if (input.column !== undefined) {
+      page = streamPage(head, read, size, offset, 1, snapshot, {start: input.column, redact});
+    } else if (size <= CHUNK || editSnapshot || offset < 0) {
       const bytes =
         size <= CHUNK
           ? head
           : Buffer.concat([head, read(Buffer.allocUnsafe(size - head.length), size - head.length, head.length)]);
-      page = bufferedPage(bytes, input, snapshot);
+      page = bufferedPage(bytes, input, snapshot, file.relative, redact);
     } else {
       page = streamPage(head, read, size, offset, input.limit ?? LIMITS.readLines, snapshot);
     }
@@ -99,7 +102,13 @@ export function readTextPage(
   });
 }
 
-function bufferedPage(bytes: Buffer, input: TextReadInput, snapshot: string): TextReadPage {
+function bufferedPage(
+  bytes: Buffer,
+  input: TextReadInput,
+  snapshot: string,
+  path: string,
+  redact: (text: string) => string,
+): TextReadPage {
   const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
   const raw = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   if (raw.at(-1) === '') raw.pop();
@@ -113,14 +122,15 @@ function bufferedPage(bytes: Buffer, input: TextReadInput, snapshot: string): Te
   const lines = renderRows(rows, start);
   const next = start + lines.length;
   const more = next <= raw.length;
-  const footer = more ? `\n\n[${raw.length} lines total; continue with offset ${next}]` : '';
+  const outline = start === 1 && more ? summarizeRemainingSymbols(path, raw, next, redact) : '';
+  const footer = more ? `\n\n[${raw.length} lines total; continue with offset ${next}${outline}]` : '';
   return {
     outcome: {
       ok: true,
       content:
         start > raw.length ? pastEnd(raw.length, start).content : lines.map(line => line.rendered).join('\n') + footer,
       truncated: more || clipped,
-      bytes,
+      ...(start <= raw.length || raw.length === 0 ? {bytes} : {}),
     },
     lines,
     footer,
@@ -153,6 +163,7 @@ function streamPage(
   offset: number,
   limit: number,
   snapshot: string,
+  column?: {start: number; redact: (text: string) => string},
 ): TextReadPage | ReadOutcome {
   const scanEnd = Math.min(size, MAX_SCAN);
   const buffer = Buffer.allocUnsafe(CHUNK);
@@ -170,31 +181,33 @@ function streamPage(
     return chunk.length > 0;
   };
   const scanLimited = () => position === scanEnd && scanEnd < size && cursor === chunk.length;
-  const takeLine = (keep: boolean, first: boolean) => {
+  const takeLine = (target: Buffer | undefined, first = false) => {
     let length = 0;
     let newline = false;
     let clipped = false;
     while (hasByte()) {
       const lf = chunk.indexOf(0x0a, cursor);
       const end = lf < 0 ? chunk.length : lf;
-      if (keep) {
-        const copied = Math.min(prefix.length - length, end - cursor);
-        chunk.copy(prefix, length, cursor, cursor + copied);
+      if (target) {
+        const copied = Math.min(target.length - length, end - cursor);
+        chunk.copy(target, length, cursor, cursor + copied);
         length += copied;
         clipped ||= copied < end - cursor;
       }
       newline = lf >= 0;
       cursor = end + Number(newline);
-      if (newline) break;
+      if (newline || (column && target && clipped)) break;
     }
-    if (!keep) return '';
-    if (newline && !clipped && prefix[length - 1] === 0x0d) length--;
-    const text = decoder.decode(prefix.subarray(0, length), {stream: !newline && !clipped && scanLimited()});
+    if (!target) return;
+    if (newline && !clipped && target[length - 1] === 0x0d) length--;
+    const limited = !newline && scanLimited();
+    if (column && (clipped || limited || length > LIMITS.readFileBytes)) return;
+    const text = decoder.decode(target.subarray(0, length), {stream: !clipped && limited});
     return first ? text.replace(/^\uFEFF/, '') : text;
   };
   let number = 1;
   while (number < offset && hasByte()) {
-    takeLine(false, false);
+    takeLine(undefined);
     number++;
   }
   if (!hasByte()) {
@@ -204,14 +217,36 @@ function streamPage(
           code: 'FILE_TOO_LARGE',
           message: `Offset ${offset} exceeds the 128 MiB streaming scan limit. Use a negative offset or grep to locate lines.`,
         }
-      : pastEnd(number - 1, offset);
+      : column
+        ? {ok: false, code: 'INVALID_INPUT', message: `Line ${offset} is past the end of the file.`}
+        : pastEnd(number - 1, offset);
+  }
+
+  if (column) {
+    // Redact the whole bounded line before slicing so a credential spanning pages stays masked.
+    const text = takeLine(Buffer.allocUnsafe(Math.min(size, LIMITS.readFileBytes + 1)), number === 1);
+    if (text === undefined)
+      return {
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        message: 'The line exceeds the 8 MiB column-read limit or crosses the 128 MiB scan boundary.',
+      };
+    const visible = column.redact(text);
+    const start = column.start - 1;
+    if (start >= Math.max(1, visible.length) || /^[\uDC00-\uDFFF]/.test(visible.slice(start, start + 1)))
+      return {ok: false, code: 'INVALID_INPUT', message: 'Column is outside the line or splits a Unicode character.'};
+    const section = visible.slice(start, start + LIMITS.lineChars).replace(/[\uD800-\uDBFF]$/, '');
+    const next = start + section.length + 1;
+    const more = next <= visible.length;
+    const footer = more ? `\n\n[continue this line with offset ${offset}, column ${next}]` : '';
+    return {ok: true, content: `${offset}\t${section}${footer}`, truncated: more};
   }
 
   const rows: string[] = [];
   let clipped = false;
   let payloadBytes = 0;
   while (rows.length < limit && hasByte()) {
-    const line = takeLine(true, number === 1);
+    const line = takeLine(prefix, number === 1) ?? '';
     number++;
     const text = clipLine(line);
     clipped ||= text !== line;

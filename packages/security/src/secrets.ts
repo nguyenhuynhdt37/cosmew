@@ -1,4 +1,5 @@
 import {FutrynError, credentialRefSchema, type CredentialRef, type CredentialVault} from '@cosmew/contracts';
+import {streamRedaction} from './stream-redaction';
 
 const AUTH_SCHEME_VALUE = /^(?:Bearer|Basic|Digest|Token|ApiKey)\s+(.+)$/i;
 const URL_USER_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]+)@/i;
@@ -86,47 +87,11 @@ export class Redactor {
     return result.replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]').replace(/\bsk-[\w-]+/g, '[REDACTED]');
   }
   stream() {
-    let pending = '';
-    const dynamicReserve = (text: string): number => {
-      // Withhold trailing incomplete dynamic-secret tokens so chunk boundaries cannot leak Bearer/sk- values.
-      const tail = text.slice(-256);
-      const patterns = [
-        /(?:^|[\s"'=:(])(Bearer\s+[^\s"']*)$/i,
-        /(?:^|[\s"'=:(])(Bearer\s*)$/i,
-        /(?:^|[\s"'=:(])(B|Be|Bea|Bear|Beare)$/i,
-        /\b(sk-[\w-]*)$/,
-        /\b(sk)$/,
-      ];
-      let best = 0;
-      for (const pattern of patterns) {
-        const match = pattern.exec(tail);
-        if (match?.[1] && match[1].length > best) best = match[1].length;
-      }
-      return best;
-    };
-    return {
-      push: (chunk: string) => {
-        let safe = pending + chunk;
-        for (const secret of [...this.secrets].sort((a, b) => b.length - a.length))
-          safe = safe.split(secret).join('[REDACTED]');
-        let reserve = dynamicReserve(safe);
-        for (const secret of this.secrets) {
-          for (let length = Math.min(secret.length - 1, safe.length); length > reserve; length--) {
-            if (safe.endsWith(secret.slice(0, length))) {
-              reserve = length;
-              break;
-            }
-          }
-        }
-        pending = reserve ? safe.slice(-reserve) : '';
-        return this.text(reserve ? safe.slice(0, -reserve) : safe);
-      },
-      finish: () => {
-        const result = this.text(pending);
-        pending = '';
-        return result;
-      },
-    };
+    return streamRedaction(this.secrets);
+  }
+  scopedStream() {
+    const generation = this.secrets.size;
+    return {...streamRedaction(this.secrets, true), isCurrent: () => this.secrets.size === generation};
   }
 }
 

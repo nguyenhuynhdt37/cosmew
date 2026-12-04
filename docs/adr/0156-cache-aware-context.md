@@ -7,11 +7,13 @@ Date 2026-12-03. Status accepted. Follows ADR 0155 and the F02, F04, F05 and F06
 
 `COSMEW_OPT_CACHE_PRUNE` switches to provider-aware pruning after a sample supplies cache economics
 for the same session key, account and model. The turn first plans the replacement of older tool
-results while keeping the two most recent tool rounds. It applies the plan at 73% of the usable
-window, after a known cache TTL elapses, or when estimated discounted reads saved across the
-remaining rounds exceed the incremental cost of rewriting the affected sampled suffix. The
-round estimate uses observed progress, caps the forecast at eight rounds and respects the remaining
-step and tool-call budgets. The economic path requires at least 512 estimated tokens of savings.
+results while keeping the two most recent tool rounds. It applies the deep-cut plan (`protectTokens: 0`)
+at 73% of the usable window or after a known cache TTL elapses. Otherwise, the economic `cache_savings`
+path activates only when `inputTokens` reaches at least 50% of the usable window, protects the most
+recent 20,000 tokens of tool results, and requires at least 4,096 estimated tokens of savings where
+discounted reads saved across the remaining rounds exceed the incremental cost of rewriting the
+affected sampled suffix. The round estimate uses observed progress, caps the forecast at eight
+rounds and respects the remaining step and tool-call budgets.
 
 Anthropic Messages uses a 0.1× read rate and a 1.25× write rate for five-minute entries. The
 one-hour write rate is 2×. Direct OpenAI uses the catalog's cached-input discount when available,
@@ -22,12 +24,28 @@ interrupted sample can have reached the provider. Cold starts, recovery before t
 sample and unsupported protocols use the prior 40k/20k thresholds. Turning the flag off restores
 the legacy projection.
 
-An adaptive cut requires a host-issued output ID from the current turn or recovered result, the
-matching archive reference in the message and a live `tool_output` offer. The replacement gives
-the ID, starting offset and pagination instruction. Archive availability keeps its existing scope,
-redaction, permission, eviction and expiry rules. Active check evidence, verification probes,
-attachments, plan and user-input results, protected receipts and the inherited fork prefix stay
-outside these cuts. The journal keeps the full recorded result.
+A cut in cache-aware mode requires a host-issued output ID from the current turn or recovered
+result, an exact archive reference in the message, a live `tool_output` offer and a positive
+metadata check. This also applies when the mode uses the legacy thresholds. The dispatcher binds
+the check to the current workspace, session and permission context. The archive checks the row's
+retention period by ID and returns a boolean. Each preparation checks a candidate ID once, so an
+expired or evicted capture or a withdrawn tool offer restores the original recorded message on the
+next request. If a host lacks this check, the recorded evidence stays in the request when it fits.
+The replacement gives the ID, starting offset and pagination instruction. Retrieval still runs
+through `tool_output` and its current policy, source checks and redaction. Active check evidence,
+verification probes, attachments, plan and user-input results, protected receipts and the inherited
+fork prefix stay outside these cuts. The journal keeps the recorded result.
+
+When provider cache economics are unavailable, pressure handling may still shorten a successful
+plain-source `read` from the current turn if it has a complete result with no archive and the
+request can still call `read`. The result explicitly marks the omitted text. A fresh range read
+can recover the current source under current permissions. Prior command and MCP results and reads
+that reference an unavailable archive require a live archive before pressure handling can cut them.
+
+A model compaction request with previously projected archive evidence uses the original retained
+messages. If they exceed the summarizer's window, this compaction is deferred. This protection
+covers evidence already present in the recorded result. A producer's folded or truncated content
+may have details available only through the retained capture.
 
 ## Verification tools and provider requests
 

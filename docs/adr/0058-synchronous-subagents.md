@@ -38,6 +38,13 @@ workspace. Snapshot này nằm trong bộ nhớ. Prompt của con nối hướng
 context của agent tuỳ chỉnh và nhiệm vụ sau prefix. Context window và ngân sách
 vẫn có thể buộc compaction hoặc thu hồi tool.
 
+Prefix đã lấy mẫu mang ID archive của các kết quả mà cơ chế rút gọn đã thay hoặc
+cắt dưới áp lực context. Nếu phiên con không thể truy xuất một trong các ID đó,
+con dựng request từ lịch sử gốc đã được sao chép vào phiên con và dùng cache key
+của mình. Các prefix không phụ thuộc vào archive giữ được nội dung byte-for-byte.
+Phiên con phải gọi `tool_output` qua dispatcher để đọc archive thuộc phạm vi của
+mình. [ADR 0156](0156-cache-aware-context.md)
+
 Schema cha chỉ dùng để tạo request. Child ToolDispatcher tiếp tục áp dụng quyền
 theo profile, depth, sandbox và read grants. Fork chỉ đọc từ chối ghi và shell,
 còn `skill` tiếp tục ẩn với con. Các lượt `agent_message` mở lại con dùng key và

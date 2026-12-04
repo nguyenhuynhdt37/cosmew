@@ -1,12 +1,6 @@
 import {contentHash} from '@cosmew/workspace';
 import type {TextReadPage} from '../read-text-page';
-import {
-  projectRead,
-  readEvidence,
-  type OwnReadEdit,
-  type ReadEvidence,
-  type ReadVisibilitySnapshot,
-} from '../read-visibility';
+import {projectRead, readEvidence, type ReadEvidence, type ReadVisibilitySnapshot} from '../read-visibility';
 
 export interface ReadCounters {
   reads: number;
@@ -29,7 +23,6 @@ const MAX_EVIDENCE = 64;
 export class ReadLedger {
   private readonly seen = new Map<string, string>();
   private readonly visible = new WeakMap<object, Map<string, ReadEvidence>>();
-  private readonly edits = new Map<string, OwnReadEdit>();
   private readonly counters: ReadCounters = {
     reads: 0,
     elided: 0,
@@ -39,7 +32,7 @@ export class ReadLedger {
     diskBytesSaved: 0,
   };
 
-  constructor(private readonly readElision = false) {}
+  constructor(readonly readElision = false) {}
 
   readCounters(): Readonly<ReadCounters> {
     return {...this.counters};
@@ -66,10 +59,9 @@ export class ReadLedger {
     if (!entries) this.visible.set(snapshot.scope, (entries = new Map()));
     // A reused call ID cannot unambiguously refer back to its previous result.
     entries.delete(callId);
-    const priorEdit = this.edits.get(file.relative);
     const projection = force
       ? undefined
-      : projectRead(page, entries, snapshot, file.absolute, file.relative, sessionId, priorEdit);
+      : projectRead(page, entries, snapshot, file.absolute, file.relative, sessionId);
     const projected =
       projection && redact(projection.content) === projection.content && accept(snapshot, original.content, projection)
         ? projection
@@ -95,24 +87,18 @@ export class ReadLedger {
 
   recordHash(path: string, hash: string): void {
     this.seen.set(path, hash);
-    if (this.edits.get(path)?.afterHash !== hash) this.edits.delete(path);
   }
 
   record(path: string, content: string): void {
     this.seen.set(path, contentHash(content));
-    this.edits.delete(path);
   }
 
-  recordEdit(path: string, after: string, beforeHash: string | null, sessionId: string | undefined): void {
+  recordEdit(path: string, after: string, _beforeHash?: string | null, _sessionId?: string): void {
     this.record(path, after);
-    if (!this.readElision || !sessionId || !beforeHash) return;
-    this.edits.set(path, {sessionId, beforeHash, afterHash: this.seen.get(path)!});
-    if (this.edits.size > MAX_EVIDENCE) this.edits.delete(this.edits.keys().next().value!);
   }
 
   forget(path: string): void {
     this.seen.delete(path);
-    this.edits.delete(path);
   }
 
   /** `unread` when never seen, `stale` when the file changed since the model last saw it. */

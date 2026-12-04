@@ -17,6 +17,64 @@ const schema = z.strictObject({
   query: z.string().min(1).max(500).optional(),
 });
 const MAX_PAGE_BYTES = 48 * 1024;
+const MAX_QUERY_LEAD_BYTES = 512;
+const MAX_LONG_LINE_LEAD_BYTES = 256;
+
+function displayWidth(code: number, showRewrites: boolean): number {
+  const displayCode = showRewrites && code === 13 ? 0x240d : code;
+  return displayCode < 0x80 ? 1 : displayCode < 0x800 ? 2 : displayCode <= 0xffff ? 3 : 4;
+}
+
+function sliceDisplayBytes(text: string, start: number, end: number, showRewrites: boolean): number {
+  let bytes = 0;
+  for (let i = start; i < end;) {
+    const code = text.codePointAt(i)!;
+    bytes += displayWidth(code, showRewrites);
+    i += code > 0xffff ? 2 : 1;
+  }
+  return bytes;
+}
+
+/**
+ * Include leading context on the matched line when the page budget comfortably holds both the
+ * prefix and the match itself, without backing up past the caller's search start `from`.
+ */
+function queryPageStart(
+  text: string,
+  match: {start: number; end: number},
+  from: number,
+  limitBytes: number,
+  showRewrites: boolean,
+): number {
+  const matchBytes = sliceDisplayBytes(text, match.start, match.end, showRewrites);
+  if (limitBytes < matchBytes + 64) return match.start;
+  const maxLeadBytes = Math.min(MAX_QUERY_LEAD_BYTES, Math.floor((limitBytes - matchBytes) / 2));
+  if (maxLeadBytes <= 0) return match.start;
+  const lineBreak = match.start > 0 ? text.lastIndexOf('\n', match.start - 1) : -1;
+  const candidateFloor = Math.max(from, lineBreak + 1);
+  if (candidateFloor >= match.start) return match.start;
+  if (sliceDisplayBytes(text, candidateFloor, match.start, showRewrites) <= maxLeadBytes) return candidateFloor;
+  const cap = Math.min(MAX_LONG_LINE_LEAD_BYTES, maxLeadBytes);
+  let cursor = match.start;
+  let used = 0;
+  while (cursor > candidateFloor) {
+    const prevUnit = cursor - 1;
+    const stepStart =
+      prevUnit > candidateFloor &&
+      text.charCodeAt(prevUnit) >= 0xdc00 &&
+      text.charCodeAt(prevUnit) <= 0xdfff &&
+      text.charCodeAt(prevUnit - 1) >= 0xd800 &&
+      text.charCodeAt(prevUnit - 1) <= 0xdbff
+        ? prevUnit - 1
+        : prevUnit;
+    const code = text.codePointAt(stepStart)!;
+    const width = displayWidth(code, showRewrites);
+    if (used + width > cap) break;
+    used += width;
+    cursor = stepStart;
+  }
+  return cursor;
+}
 const extendedSchema = schema
   .extend({
     offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
@@ -67,23 +125,19 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
         };
       const config = options.outputArchive!,
         scope = config.scope();
-      let artifact;
-      try {
-        artifact = config.store.get(scope, parsed.data.output_id);
-      } catch {
-        return {
-          status: 'error',
-          code: 'OUTPUT_UNAVAILABLE',
-          content: 'Archived output storage is unavailable. The original operation was not repeated.',
-        };
-      }
-
-      if (!artifact)
-        return {
-          status: 'error',
-          code: 'OUTPUT_UNAVAILABLE',
-          content: 'Output is missing, expired, evicted or belongs to another session/workspace.',
-        };
+      const unavailable = (content: string) => ({status: 'error', code: 'OUTPUT_UNAVAILABLE', content}) as const;
+      const lookup = () => {
+        try {
+          return (
+            config.store.get(scope, parsed.data.output_id) ??
+            unavailable('Output is missing, expired, evicted or belongs to another session/workspace.')
+          );
+        } catch {
+          return unavailable('Archived output storage is unavailable. The original operation was not repeated.');
+        }
+      };
+      const artifact = lookup();
+      if ('status' in artifact) return artifact;
       const valid = () =>
         artifact.permissionContext === outputPermissionContext(options) &&
         JSON.stringify(config.scope()) === JSON.stringify(scope);
@@ -101,6 +155,9 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
               'Output access was invalidated by changed permissions, revoked grants or session/workspace identity.',
           };
           if (!valid()) return denied;
+          // Approval may outlive a stored record or allow another capture to evict it.
+          const current = lookup();
+          if ('status' in current) return current;
           // New secrets may have been registered since capture. Offsets refer to the current redacted view.
           const text = options.redact(artifact.content);
           const data = parsed.data;
@@ -146,6 +203,8 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
             const search = await searchOutputRegex(text, data.query, from, signal);
             signal?.throwIfAborted();
             if (!valid() || options.toolPolicy?.('tool_output') === 'deny' || sourceState() !== before) return denied;
+            const retained = lookup();
+            if ('status' in retained) return retained;
             if (options.redact(artifact.content) !== text)
               return {
                 status: 'error',
@@ -172,11 +231,19 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
           }
 
           const total = countCodePoints(text);
-          const index = data.query ? (match?.start ?? text.length) : from;
-          const start =
-            index === from && line === undefined ? Math.min(data.offset, total) : countCodePoints(text, index);
           // Command artifacts written while the flag was on can outlive the setting.
           const showRewrites = enabled || source.kind === 'command';
+          const budget = enabled ? 56000 : 12288;
+          const effectiveLimit = Math.min(data.limit, Math.max(1, budget - 512));
+          const index = data.query
+            ? match
+              ? enabled
+                ? queryPageStart(text, match, from, effectiveLimit, showRewrites)
+                : match.start
+              : text.length
+            : from;
+          const start =
+            index === from && line === undefined ? Math.min(data.offset, total) : countCodePoints(text, index);
           let page = pageOutput(text, index, data.limit, enabled, showRewrites);
           if (!page && index < text.length)
             return {
@@ -185,7 +252,8 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
               content: 'The byte limit cannot hold the next Unicode character. Retry with limit at least 4.',
             };
           const end = start + countCodePoints(page);
-          const searchEnd = match ? Math.max(start + 1, countCodePoints(text, match.end)) : total;
+          const matchStartCp = match ? countCodePoints(text, match.start) : total;
+          const searchEnd = match ? Math.max(matchStartCp + 1, countCodePoints(text, match.end)) : total;
           const metadata = {
             output_id: artifact.outputId,
             source,
@@ -207,7 +275,6 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
               ? 'Captured output is truncated; omitted producer/process bytes are unavailable.'
               : 'Coverage describes captured output, not a fresh source read.',
           };
-          const budget = enabled ? 56000 : 12288;
           let header = JSON.stringify(metadata);
           while (Buffer.byteLength(header) + 1 + Buffer.byteLength(page) > budget && page.length) {
             page = pageOutput(text, index, Math.max(0, budget - Buffer.byteLength(header) - 1), enabled, showRewrites);

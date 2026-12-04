@@ -167,6 +167,7 @@ test('dispatcher archives redacted producer output and retrieves middle evidence
     const result = await dispatcher.invoke({id: 'read-1', name: 'read', input: {path: 'evidence.txt', limit: 2000}});
     const id = result.content.match(/output_id=([\w-]+)/)?.[1];
     expect(id).toBeDefined();
+    expect(dispatcher.outputArchiveAvailable(id!)).toBe(true);
     const page = await dispatcher.invoke({
       id: 'page',
       name: 'tool_output',
@@ -176,11 +177,13 @@ test('dispatcher archives redacted producer output and retrieves middle evidence
     expect(page.content).toContain('MIDDLE_NEEDLE [REDACTED]');
     expect(page.content).not.toContain('SECRET');
     grants.clear();
+    expect(dispatcher.outputArchiveAvailable(id!)).toBe(false);
     expect((await dispatcher.invoke({id: 'revoked', name: 'tool_output', input: {output_id: id}})).status).toBe(
       'denied',
     );
     policy = 'changed';
     session = 'session-b';
+    expect(dispatcher.outputArchiveAvailable(id!)).toBe(false);
     expect((await dispatcher.invoke({id: 'cross', name: 'tool_output', input: {output_id: id}})).code).toBe(
       'OUTPUT_UNAVAILABLE',
     );
@@ -209,15 +212,82 @@ test('archive retention, UTF-8 cap, session budget and scoped missing handles', 
     expect(artifact.sourceTruncated).toBe(true);
     expect(store.get({...scope, session: 'b'}, first)).toBeUndefined();
     expect(store.get({...scope, workspace: 'other'}, first)).toBeUndefined();
+    expect(store.has(scope, first, output.permissionContext)).toBe(true);
+    expect(store.has(scope, first, 'changed')).toBe(false);
+    expect(store.has({...scope, session: 'b'}, first, output.permissionContext)).toBe(false);
+    expect(store.has({...scope, workspace: 'other'}, first, output.permissionContext)).toBe(false);
     for (let i = 0; i < 8; i++) store.put(scope, output);
     expect(store.get(scope, first)).toBeUndefined();
+    expect(store.has(scope, first, output.permissionContext)).toBe(false);
     const fresh = store.put(scope, {...output, content: 'fresh'});
     now += 7 * 24 * 60 * 60 * 1000 + 1;
     expect(store.get(scope, fresh)).toBeUndefined();
+    expect(store.has(scope, fresh, output.permissionContext)).toBe(false);
   } finally {
     db.close();
   }
 });
+
+test.each(readOptimizationFlags().outputFolding ? ['retrieval approval', 'regex search'] : ['retrieval approval'])(
+  'an archive that expires during %s cannot be released',
+  async phase => {
+    const dir = mkdtempSync(join(tmpdir(), 'cosmew-expiring-output-'));
+    const db = new Database(':memory:');
+    let now = 1_000_000_000;
+    try {
+      writeFileSync(join(dir, 'evidence.txt'), 'retained evidence\n'.repeat(2_001));
+      const store = new SqliteToolOutputArchive(db, () => now);
+      const scope = {workspace: dir, session: 'retrieval-window'};
+      const expire = () => {
+        now += 7 * 24 * 60 * 60 * 1000 + 1;
+      };
+      let approvals = 0;
+      let lookups = 0;
+      const dispatcher = new ToolDispatcher({
+        workspace: new WorkspaceRoot(dir),
+        grants: new SessionGrants(),
+        async approve(request) {
+          expect(request.tool).toBe('tool_output');
+          approvals++;
+          if (phase === 'retrieval approval') expire();
+          return 'once';
+        },
+        redact: text => text,
+        outputArchive: {
+          scope: () => scope,
+          permissionContext: () => 'rules',
+          policy: () => 'ask',
+          store: {
+            put: store.put.bind(store),
+            get(scope, id) {
+              const artifact = store.get(scope, id);
+              // Advance the clock between the post-approval lookup and release of the regex result.
+              if (++lookups === 2 && phase === 'regex search') expire();
+              return artifact;
+            },
+          },
+        },
+      });
+      const read = await dispatcher.invoke({id: 'read', name: 'read', input: {path: 'evidence.txt'}});
+      expect(store.get(scope, read.evidenceOutputId!)?.content).toContain('retained evidence');
+      const output = await dispatcher.invoke({
+        id: 'page',
+        name: 'tool_output',
+        input: {
+          output_id: read.evidenceOutputId,
+          limit: 64,
+          ...(phase === 'regex search' ? {query: 'retained evidence', regex: true} : {}),
+        },
+      });
+      expect(approvals).toBe(1);
+      expect({status: output.status, code: output.code}).toEqual({status: 'error', code: 'OUTPUT_UNAVAILABLE'});
+      expect(output.content).not.toContain('retained evidence');
+    } finally {
+      db.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  },
+);
 
 test('command retrieval pages/searches redacted capture, audits and never re-executes; storage failure preserves success', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyn-output-command-'));

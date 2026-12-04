@@ -73,4 +73,12 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
       .get(outputId, scope.workspace, scope.session, this.now() - RETENTION_MS) as {data: string} | null;
     return row ? {...JSON.parse(row.data), outputId} : undefined;
   }
+
+  has(scope: OutputArchiveScope, outputId: string, permissionContext: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM tool_output_archive WHERE id=? AND workspace=? AND session=? AND created>=? AND json_extract(data, '$.permissionContext')=?",
+      )
+      .get(outputId, scope.workspace, scope.session, this.now() - RETENTION_MS, permissionContext);
+  }
 }

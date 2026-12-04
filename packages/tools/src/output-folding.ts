@@ -125,15 +125,80 @@ export function foldCommandOutput(text: string, command: string, budget: number,
   let body = render();
   let middle = 0;
   if (Buffer.byteLength(body) > budget) {
-    // Keep the diagnostics, final summaries, and both edges. A caller can set a small preview
-    // budget; important lines may use the larger tool-result ceiling.
-    const edge = Math.min(8, Math.max(1, Math.floor(lines.length / 4)));
-    for (let index = edge; index < lines.length - edge; index++) {
+    // Keep the diagnostics, final summaries, and both edges; expand inward to fill `budget`
+    // before collapsing remaining middle lines.
+    const minEdge = Math.min(8, Math.max(1, Math.floor(lines.length / 4)));
+    for (let index = minEdge; index < lines.length - minEdge; index++) {
       if (omitted[index] || protectedLines[index]) continue;
       omitted[index] = 3;
       middle++;
     }
     body = render();
+    const baseBytes = Buffer.byteLength(body);
+    const margin = budget - 64;
+    if (middle > 0 && baseBytes < margin) {
+      let estimatedBytes = baseBytes;
+      let left = minEdge;
+      let right = lines.length - minEdge - 1;
+      let leftOpen = true;
+      let rightOpen = true;
+      let takeHead = true;
+      const restored: number[] = [];
+      while (left <= right && (leftOpen || rightOpen)) {
+        const fromHead = takeHead ? leftOpen : !rightOpen;
+        takeHead = !takeHead;
+        if (fromHead) {
+          while (left <= right && omitted[left] !== 3) left++;
+          if (left > right) {
+            leftOpen = false;
+            continue;
+          }
+          const cost = Buffer.byteLength(lines[left]!) + 1;
+          if (estimatedBytes + cost > margin) {
+            leftOpen = false;
+            continue;
+          }
+          omitted[left] = 0;
+          restored.push(left);
+          estimatedBytes += cost;
+          middle--;
+          left++;
+        } else {
+          while (left <= right && omitted[right] !== 3) right--;
+          if (left > right) {
+            rightOpen = false;
+            continue;
+          }
+          const cost = Buffer.byteLength(lines[right]!) + 1;
+          if (estimatedBytes + cost > margin) {
+            rightOpen = false;
+            continue;
+          }
+          omitted[right] = 0;
+          restored.push(right);
+          estimatedBytes += cost;
+          middle--;
+          right--;
+        }
+      }
+      if (restored.length > 0) {
+        body = render();
+        let rollbacks = 0;
+        while (restored.length > 0 && Buffer.byteLength(body) > budget) {
+          if (++rollbacks > 8) {
+            while (restored.length > 0) {
+              omitted[restored.pop()!] = 3;
+              middle++;
+            }
+            body = render();
+            break;
+          }
+          omitted[restored.pop()!] = 3;
+          middle++;
+          body = render();
+        }
+      }
+    }
   }
   const summary = [
     rewrites && `${rewrites} carriage-return rewrites`,

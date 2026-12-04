@@ -124,6 +124,8 @@ export function makeHarness(
       | ((request: WireRequest, signal?: AbortSignal | null) => WireReply | Promise<WireReply>);
     budget?: import('@cosmew/contracts').TurnBudget;
     archive?: boolean;
+    archiveNow?: () => number;
+    directOpenAICache?: boolean;
   },
 ) {
   const workspace = join(root, 'workspace');
@@ -183,11 +185,12 @@ export function makeHarness(
   const serializedReviews: string[] = [];
   const outputEstimate: number[] = [];
   let artifactReplies = 0;
+  const openAI = options.fastMode !== undefined || options.directOpenAICache;
   const provider = providerSchema.parse({
-    id: options.fastMode === undefined ? 'context-fixture' : 'openai',
+    id: openAI ? 'openai' : 'context-fixture',
     name: 'Context fixture',
     protocol: 'chat',
-    baseURL: 'https://context-fixture.example/v1',
+    baseURL: options.directOpenAICache ? 'https://api.openai.com/v1' : 'https://context-fixture.example/v1',
     auth: 'none',
     catalog: 'openai',
     metadataVersion: 1,
@@ -237,7 +240,7 @@ export function makeHarness(
     outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(output)) / 3));
     return chatReply(output);
   }) as typeof fetch;
-  const selection = {accountId: account.id, modelId: options.fastMode === undefined ? 'context-fixture' : 'gpt-5.4'};
+  const selection = {accountId: account.id, modelId: openAI ? 'gpt-5.4' : 'context-fixture'};
   const model = new ProviderAdapter(
     new ProviderTransport(provider, account, memoryVault(), new ConfiguredNetworkPolicy(), fakeFetch),
     selection.modelId,
@@ -268,7 +271,7 @@ export function makeHarness(
   };
   const commandRuntime = options.commandRuntime?.(workspace);
   let permissionContext = 'original-rules';
-  let archive = options.archive ? new SqliteToolOutputArchive(db) : undefined;
+  let archive = options.archive ? new SqliteToolOutputArchive(db, options.archiveNow) : undefined;
   const dispatcher = options.tools
     ? new ToolDispatcher({
         workspace: tree,
@@ -306,6 +309,7 @@ export function makeHarness(
   const toolPort = dispatcher && {
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
     invoke: dispatcher.invoke.bind(dispatcher),
+    outputArchiveAvailable: dispatcher.outputArchiveAvailable.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
     verificationQa: dispatcher.verificationQa.bind(dispatcher),
     verificationSurface: () => dispatcher.verificationSurface(),
@@ -472,7 +476,7 @@ export function makeHarness(
       db.close();
       db = openPrivateDatabase(join(root, 'state'));
       store = makeStore();
-      if (archive) archive = new SqliteToolOutputArchive(db);
+      if (archive) archive = new SqliteToolOutputArchive(db, options.archiveNow);
       requireFixture(
         store.recover(id).compaction?.sourceHash === checkpoint.sourceHash,
         'checkpoint missing after SQLite reopen',

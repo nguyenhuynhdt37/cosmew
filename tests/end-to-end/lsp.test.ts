@@ -8,6 +8,7 @@ import type {ServiceProcess} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, NativeCommandRuntime, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {tasks, writeFixture} from '../../scripts/bench/tasks';
 
 const clean: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -264,14 +265,19 @@ test.skipIf(process.platform !== 'darwin')(
 );
 
 test.skipIf(process.env.FUTRYN_TEST_REAL_LSP !== '1')(
-  'real installed TypeScript LSP handshakes, resolves a definition and applies rename in native sandbox',
+  'real TypeScript LSP resolves aliases and references across files and applies rename in native sandbox',
   async () => {
     const repository = process.cwd();
     const root = realpathSync(mkdtempSync(join(repository, '.fyn-live-lsp-')));
     clean.push(() => rmSync(root, {recursive: true, force: true}));
+    const policy = tasks.find(task => task.id === 'locate-active-policy-callers')!;
+    await writeFixture(root, policy.files);
     writeFileSync(
       join(root, 'tsconfig.json'),
-      JSON.stringify({compilerOptions: {target: 'ES2022', module: 'ESNext'}, include: ['a.ts']}),
+      JSON.stringify({
+        compilerOptions: {target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler'},
+        include: ['a.ts', 'src'],
+      }),
     );
     writeFileSync(join(root, 'a.ts'), 'export const target = 1;\ntarget;\n');
     const candidates = SERVERS[0]!.commands(repository, repository);
@@ -302,6 +308,23 @@ test.skipIf(process.env.FUTRYN_TEST_REAL_LSP !== '1')(
     });
     expect(definition.status).toBe('ok');
     expect(definition.content).toContain('a.ts:1:');
+    const reserve = 'src/flows/reserve.ts';
+    const capacity = 'src/domain/capacity.ts';
+    const lookup = (operation: string, path: string, line: number, term: string) =>
+      tools.invoke({
+        id: crypto.randomUUID(),
+        name: 'lsp',
+        input: {operation, path, line, character: policy.files[path]!.split('\n')[line - 1]!.indexOf(term) + 1},
+      });
+    const aliased = await lookup('goToDefinition', reserve, 2, 'acceptReservation');
+    expect(aliased.status).toBe('ok');
+    expect(aliased.content).toContain(capacity + ':1:');
+    const callers = await lookup('findReferences', capacity, 1, 'canReserve');
+    expect(callers.status).toBe('ok');
+    expect(callers.content).toContain(reserve + ':2:');
+    expect(callers.content).toContain('src/flows/waitlist.ts:2:');
+    expect(callers.content).not.toContain('src/flows/legacy.ts:');
+    expect(callers.content).not.toContain('src/legacy/capacity.ts:');
     const renamed = await tools.invoke({
       id: crypto.randomUUID(),
       name: 'lsp_rename',

@@ -105,3 +105,52 @@ test('registerConfigSecrets catches compound secret names while ignoring benign 
   expect(combined).not.toContain('sk-proj-abcdef1234567890abcdef1234567890');
   expect(combined).toContain('done');
 });
+
+function streamRedacted(redactor: Redactor, chunks: readonly string[]) {
+  const stream = redactor.stream();
+  const body = chunks.map(chunk => stream.push(chunk)).join('');
+  return body + stream.finish();
+}
+
+test.each(['Authorization: Bearer ', 'key=sk-'])(
+  'stream redaction consumes a long synthetic credential after the first chunk ends (%s)',
+  prefix => {
+    const redactor = new Redactor();
+    const chunks = [prefix + 'fixture'.repeat(60), 'continuation-fragment', '-final-fragment\r', '\nkeep this text'];
+    const expected = redactor.text(chunks.join(''));
+    const actual = streamRedacted(redactor, chunks);
+    expect(actual.includes('continuation-fragment')).toBe(false);
+    expect(actual).toBe(expected);
+  },
+);
+
+test('stream redaction preserves the longest registered value across chunk boundaries', () => {
+  const redactor = new Redactor();
+  redactor.register('fixture-overlap');
+  redactor.register('fixture-overlap-longer');
+  const chunks = ['before \u{1F4C1} fixture-overlap', '-longer\r', '\nafter \u{1F4C4}'];
+  expect(streamRedacted(redactor, chunks)).toBe(redactor.text(chunks.join('')));
+});
+
+test('stream redaction uses current registrations for pending prefixes', () => {
+  const redactor = new Redactor();
+  redactor.register('fixture-overlap');
+  const stream = redactor.stream();
+  expect(stream.push('before fixture-')).toBe('before ');
+  redactor.register('fixture-overlap-longer');
+  expect(stream.push('overlap-longer after') + stream.finish()).toBe('[REDACTED] after');
+});
+
+test('stream redaction preserves surrounding UTF-8 and CRLF across every byte boundary', () => {
+  const redactor = new Redactor();
+  redactor.register('dữ-liệu-🔑-giả');
+  const source = 'trước\r\nxBearER fixture_token\r\n"Bearer " xsk-preserved sk-fixture\ndữ-liệu-🔑-giả\nsau 📄 sk-';
+  const bytes = new TextEncoder().encode(source);
+  const expected = redactor.text(source);
+  for (let boundary = 1; boundary < bytes.length; boundary++) {
+    const decoder = new TextDecoder();
+    const first = decoder.decode(bytes.subarray(0, boundary), {stream: true});
+    const second = decoder.decode(bytes.subarray(boundary));
+    expect(streamRedacted(redactor, [first, second])).toBe(expected);
+  }
+});

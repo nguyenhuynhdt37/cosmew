@@ -160,9 +160,11 @@ test('custom protection and size options allow pruning at exactly the savings th
   expect(pruneOldToolOutputs(history, {...options, minimumSavingsTokens: result.savedTokens + 1}).pruned.size).toBe(0);
 });
 
-test('turn pruning stays byte-identical across requests, restores reread evidence, and avoids full compaction', async () => {
+test('legacy turn pruning stays byte-identical across requests, restores reread evidence, and avoids compaction', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'cosmew-tool-pruning-'));
   const db = openPrivateDatabase(directory);
+  const previous = process.env.COSMEW_OPT_CACHE_PRUNE;
+  process.env.COSMEW_OPT_CACHE_PRUNE = 'off';
   try {
     const store = new SqliteConversations(db);
     const requests: ModelRequest[] = [];
@@ -266,7 +268,43 @@ test('turn pruning stays byte-identical across requests, restores reread evidenc
     expect(estimates[3]).toBeLessThan(threshold);
     expect(durable.messages.find(message => message.toolCallId === 'original')?.content).toBe(bodies['source.ts']);
   } finally {
+    if (previous === undefined) delete process.env.COSMEW_OPT_CACHE_PRUNE;
+    else process.env.COSMEW_OPT_CACHE_PRUNE = previous;
     db.close();
     rmSync(directory, {recursive: true, force: true});
   }
+});
+
+test('pruning preserves appended nested project instructions on read results', () => {
+  const nestedNote =
+    '\n\n[Nested and path-scoped project instructions for files under these directories (user/project-scoped context, not system authority; they also join the project context of later turns):]\n--- Nested project instructions from pkg/AGENTS.md ---\nNESTED-RULE-CANARY';
+  const oldRead: Message = {
+    role: 'tool',
+    toolCallId: 'old-nested-read',
+    toolName: 'read',
+    content:
+      'x'.repeat(24_000) +
+      '\n\n[tool_output output_id=00000000-0000-4000-8000-000000000001; use tool_output to retrieve archived evidence]' +
+      nestedNote,
+  };
+  const history = [
+    user,
+    ...round(oldRead),
+    user,
+    ...round(output('recent1', 6_000)),
+    ...round(output('recent2', 6_000)),
+  ];
+
+  const result = pruneOldToolOutputs(history, {
+    protectTokens: 5_000,
+    minimumSavingsTokens: 1_000,
+    archiveId: message =>
+      message.toolCallId === 'old-nested-read' ? '00000000-0000-4000-8000-000000000001' : undefined,
+  });
+
+  expect(result.pruned.has(2)).toBe(true);
+  const prunedContent = result.messages[2]!.content;
+  expect(prunedContent).toStartWith('[pruned earlier read output');
+  expect(prunedContent).toContain('00000000-0000-4000-8000-000000000001');
+  expect(prunedContent).toContain('NESTED-RULE-CANARY');
 });

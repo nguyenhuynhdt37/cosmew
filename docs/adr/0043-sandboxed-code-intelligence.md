@@ -86,6 +86,20 @@ rechecks returned hits. Project rules are not a per-file OS sandbox for a
 malicious language server: helper sandbox, no network, secret masking and output
 redaction remain separate defenses.
 
+## Named tool rules (2026-12-04)
+
+`Tool(lsp)` and `Tool(lsp_rename)` deny rules remove the corresponding model tool
+and block explicit calls before contacting the language server. An ask rule
+requires approval for the named tool and source file. Source Read policy and
+rename patch policy still apply. The dispatcher rechecks the named permission
+before contacting the server, before applying a returned rename and before
+releasing a read result. A rule change while waiting for a server response can
+withhold returned evidence or prevent a pending rename write.
+
+[`permission-modes.test.ts`](../../tests/security/permission-modes.test.ts)
+checks launch denies, precedence with path rules and in-flight rule changes
+with a local fake language server.
+
 ## Evidence and limits
 
 Read 2026-11-17, behavior ported without source copying:

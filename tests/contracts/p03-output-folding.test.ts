@@ -311,6 +311,19 @@ test('P03 recognizes command noise and retains unknown middle evidence through t
   } finally {
     unavailable.dispose();
   }
+
+  const defaultBudget = fixture(runtime);
+  try {
+    const result = await defaultBudget.dispatcher(true).invoke(call('exec_command', {cmd: 'opaque-tool'}));
+    expect(result.exitCode).toBe(0);
+    expect(Buffer.byteLength(result.content)).toBeGreaterThan(12_000);
+    expect(result.content).toContain('output from custom command with details 25');
+    expect(result.content).toContain('output from custom command with details 420');
+    expect(result.content).toContain('middle lines');
+    expect(result.evidenceOutputId).toBeDefined();
+  } finally {
+    defaultBudget.dispose();
+  }
 });
 
 test.skipIf(process.platform === 'win32')('P03 reports capture overflow and keeps the observed exit tail', async () => {
@@ -338,6 +351,54 @@ test.skipIf(process.platform === 'win32')('P03 reports capture overflow and keep
     expect(page.content).not.toContain('PRIVATE_OVERFLOW_VALUE');
   } finally {
     await runtime.shutdown();
+    f.dispose();
+  }
+});
+
+test('P03 tool_output query includes the matched line prefix while preserving next_search_offset', async () => {
+  const f = fixture();
+  try {
+    const d = f.dispatcher(true);
+    writeFileSync(join(f.dir, 'audit.log'), '🙂alpha\n'.repeat(2500));
+    const readRes = await d.invoke(call('read', {path: 'audit.log'}));
+    const baseId = readRes.evidenceOutputId!;
+    expect(baseId).toBeDefined();
+    const row = f.store.get(f.scope, baseId)!;
+    const lines = [
+      ...Array.from({length: 200}, (_, i) => `row ${String(i + 1).padStart(3, '0')} status=balanced`),
+      'reconcile row 247 account=acct-amber-9 expected=1470 actual=1415 delta=-55 status=drift',
+      ...Array.from({length: 400}, (_, i) => `row ${String(i + 248).padStart(3, '0')} status=balanced`),
+      'reconcile row 648 account=acct-coral-20 expected=1200 actual=1190 delta=-10 status=drift',
+      'longprefix-' + 'a'.repeat(600) + 'TARGET_MARKER\n',
+    ];
+    const id = f.store.put(f.scope, {...row, content: lines.join('\n') + '\n'});
+
+    const first = await d.invoke(call('tool_output', {output_id: id, query: 'status=drift', limit: 2000}));
+    expect(first.status).toBe('ok');
+    const sep1 = first.content.indexOf('\n');
+    const meta1 = JSON.parse(first.content.slice(0, sep1));
+    const body1 = first.content.slice(sep1 + 1);
+    expect(body1).toStartWith(
+      'reconcile row 247 account=acct-amber-9 expected=1470 actual=1415 delta=-55 status=drift',
+    );
+    expect(typeof meta1.next_search_offset).toBe('number');
+
+    const second = await d.invoke(
+      call('tool_output', {output_id: id, query: 'status=drift', offset: meta1.next_search_offset, limit: 2000}),
+    );
+    expect(second.status).toBe('ok');
+    const sep2 = second.content.indexOf('\n');
+    const body2 = second.content.slice(sep2 + 1);
+    expect(body2).toStartWith('reconcile row 648 account=acct-coral-20');
+
+    const longLine = await d.invoke(call('tool_output', {output_id: id, query: 'TARGET_MARKER', limit: 2000}));
+    expect(longLine.status).toBe('ok');
+    const sep3 = longLine.content.indexOf('\n');
+    const body3 = longLine.content.slice(sep3 + 1);
+    expect(body3).toContain('TARGET_MARKER');
+    expect(body3.indexOf('TARGET_MARKER')).toBeLessThanOrEqual(256);
+    expect(body3.startsWith('longprefix-')).toBe(false);
+  } finally {
     f.dispose();
   }
 });

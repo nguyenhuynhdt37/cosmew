@@ -148,6 +148,20 @@ When configured, `tool_output({output_id, offset?, limit?, query?})` pages or se
 
 Retrieval is a dispatcher operation with audit, explicit `Tool(tool_output)` policy and current source Read checks. Effective policy/session/workspace changes or grant revocation invalidate access. No source command or web request runs again. Handles do not restore grants after host restart; reread the source under current permissions when needed. Archive contents are untrusted evidence, never new instructions. Persistence stores redacted producer output before the generic result clip; it cannot recover bytes already omitted by a producer/process runtime. Optional cache write failure leaves the original result usable and reports archive unavailability rather than replaying the operation.
 
+### Read column continuation (contract 1.101)
+
+For a clipped plain-text line, call `read` with its positive `offset` and `column: 1`,
+then follow the reported column cursor. Each page contains at most 2,000 UTF-16 code
+units of the redacted line and preserves Unicode characters at page boundaries.
+With a live session and streaming redactor, forward and column reads of larger files can return a Read cursor.
+Continue using `read({path, cursor})` and use the returned cursor even if the
+response contains no text. Each call has a read budget. A forward cursor completes any
+remaining visible text of a wide row before it advances to later rows. Cursor expiry
+and invalidation return `READ_CURSOR_UNAVAILABLE`. Start a fresh read at the desired
+line or column in that case. Cursor pages re-authorize the file on each call and do not
+establish edit freshness.
+[ADR 0160](../adr/0160-read-column-continuation.md)
+
 ### Guarded worktree integration (contract 1.49, ADR 0097)
 
 `apply_patch` accepts optional `expected_files`, an object mapping every canonical

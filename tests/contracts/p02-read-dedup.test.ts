@@ -123,20 +123,17 @@ test('requires exact visible evidence from the same session and agent context', 
   );
 });
 
-test('a changed file after a successful edit can use numbered replacements when the base is visible', async () => {
+test('a changed file after a successful edit always returns a contiguous full page', async () => {
   const f = fixture();
   f.write(story());
   const before = await f.read();
   f.show(before);
   expect((await f.call('edit', {path: 'story.txt', old_string: line(5), new_string: 'replacement'})).status).toBe('ok');
-  const delta = await f.read();
-  expect(delta.content).toContain(before.callId);
-  expect(delta.content).toMatch(/\+ +5\treplacement/);
-  expect(delta.content).not.toContain(line(4));
-  f.clear();
-  const full = await f.read();
-  expect(full.content).toContain(line(4));
-  expect(full.content).toContain('5\treplacement');
+  const reread = await f.read();
+  expect(reread.content).toContain(line(4));
+  expect(reread.content).toContain('5\treplacement');
+  expect(reread.content).not.toContain(before.callId);
+  expect(reread.content).not.toMatch(/^\+ +5\treplacement/m);
 });
 
 test('an external same-size rewrite with restored mtime still returns fresh content and establishes freshness', async () => {
@@ -155,7 +152,7 @@ test('an external same-size rewrite with restored mtime still returns fresh cont
   expect((await f.call('edit', {path: 'story.txt', old_string: 'row  5', new_string: 'new  5'})).status).toBe('ok');
 });
 
-test('reads a small page with bounded disk I/O and does not authorize edits from a partial disk snapshot', async () => {
+test('reads a page with bounded disk I/O past 1 MiB and authorizes edits for ranged reads up to 1 MiB', async () => {
   const f = fixture({withVisibility: false});
   f.write(story(45_000));
   const runtime = new FileSystemRuntime(f.options);
@@ -164,12 +161,12 @@ test('reads a small page with bounded disk I/O and does not authorize edits from
   expect(outcome).toMatchObject({ok: true, content: expect.stringContaining(line(7))});
   expect(runtime.ledger.readCounters()).toMatchObject({reads: 1, elided: 0, partial: 0});
   expect(runtime.ledger.readCounters().diskBytesSaved).toBeGreaterThan(7_000_000);
+  expect(outcome.ok && outcome.bytes).toBeUndefined();
+  expect(runtime.ledger.check(target.relative, contentHash(story(45_000)))).toBe('unread');
 
   f.write(story(4000));
   await f.read({offset: 7, limit: 3});
   const edit = {path: 'story.txt', old_string: line(7), new_string: 'replacement'};
-  expect((await f.call('edit', edit)).code).toBe('READ_REQUIRED');
-  expect((await f.read({offset: 7, limit: 3, force: true})).status).toBe('ok');
   expect((await f.call('edit', edit)).status).toBe('ok');
 });
 
@@ -185,6 +182,7 @@ test('the master toggle preserves legacy read results and argument validation', 
     f.show(first);
     expect((await f.read({limit: 2})).content).toBe(first.content);
     expect((await f.read({force: true})).code).toBe('INVALID_INPUT');
+    expect((await f.read({offset: 2, column: 6})).content).toBe(`2\t2 ${'abcdef'.repeat(26)}`);
     expect(f.dispatcher.descriptors().find(d => d.name === 'read')?.inputSchema.properties).not.toHaveProperty('force');
   } finally {
     if (previous === undefined) delete process.env.COSMEW_OPT_MODE;
@@ -280,10 +278,51 @@ test('approved evidence cannot bypass a later read denial or an abort', async ()
 
 test('a streamed range preserves UTF-8, CRLF and a wide line without skipping the next row', async () => {
   const f = fixture();
-  f.write('x'.repeat(8_185) + '\n' + 'café\r\n' + '🌍\n' + 'padding\n'.repeat(25_000));
+  f.write('x'.repeat(8_185) + '\n' + 'café\r\n' + '🌍\n' + 'padding\n'.repeat(135_000));
   const result = await f.read({offset: 2, limit: 2});
   expect(result.content).toBe('2\tcafé\n3\t🌍\n\n[continue with offset 4]');
   expect((await f.read({offset: 1, limit: 2})).content).toContain('… [line truncated]\n2\tcafé');
+});
+
+test('read pages within a clipped line through the dispatcher without granting edit freshness', async () => {
+  const f = fixture({redact: text => text.replaceAll('private-fixture-value', '[REDACTED]')});
+  const prefix = 'é'.repeat(1999);
+  const content = `header\n${prefix}🌍private-fixture-value tail\r\n${'padding\n'.repeat(25_000)}`;
+  f.write(content);
+  const preview = await f.read({offset: 2, limit: 1});
+  expect(preview.content).toContain('line truncated');
+  f.write(content, 'clipped.txt');
+  const first = await f.read({path: 'clipped.txt', offset: 2, column: 1});
+  expect(first).toMatchObject({status: 'ok', truncated: true});
+  expect(first.content).toContain(`2\t${prefix}\n\n[continue this line with offset 2, column 2000]`);
+  const second = await f.read({path: 'clipped.txt', offset: 2, column: 2000});
+  expect(second).toMatchObject({status: 'ok', content: '2\t🌍[REDACTED] tail'});
+  expect(second.content).not.toContain('private-fixture-value');
+  expect((await f.read({path: 'clipped.txt', offset: 2, column: 2001})).code).toBe('INVALID_INPUT');
+  expect((await f.call('edit', {path: 'clipped.txt', old_string: 'header', new_string: 'changed'})).code).toBe(
+    'READ_REQUIRED',
+  );
+});
+
+test('column reads reject oversized lines and honor the read policy', async () => {
+  const f = fixture();
+  f.write('x'.repeat(8 * 1024 * 1024 + 1));
+  expect(await f.read({column: 1})).toMatchObject({status: 'error', code: 'FILE_TOO_LARGE'});
+  const denied = new ToolDispatcher({...f.options, readPolicy: () => 'deny'});
+  expect(await denied.invoke({id: 'denied-column', name: 'read', input: {path: 'story.txt', column: 1}})).toMatchObject(
+    {status: 'denied'},
+  );
+});
+
+test('column reads redact before splitting a long line across output pages', async () => {
+  const f = fixture({redact: text => text.replaceAll('private-fixture-value', '[REDACTED]')});
+  const prefix = 'x'.repeat(1_995);
+  f.write(`${prefix}private-fixture-value${'y'.repeat(70_000)}last evidence`);
+  const first = await f.read({column: 1});
+  const second = await f.read({column: 2_001});
+  expect(first.content).toContain(`${prefix}[REDA\n\n[continue this line with offset 1, column 2001]`);
+  expect(second.content).toStartWith(`1\tCTED]${'y'.repeat(1_995)}`);
+  expect(await f.read({column: 72_006})).toMatchObject({status: 'ok', content: '1\tlast evidence'});
 });
 
 test('requires a guarantee that the cited page survives into the request containing the notice', async () => {
@@ -300,4 +339,40 @@ test('requires a guarantee that the cited page survives into the request contain
   const fresh = await f.read();
   expect(dependencies).toEqual([[first.callId]]);
   expect(fresh.content).toBe(first.content);
+});
+
+test('summarizes exported and referenced symbols in truncated source pages while skipping non-source and redacted names', async () => {
+  const f = fixture({redact: text => text.replaceAll('secretMethod', '[REDACTED]')});
+  f.write('export const ok = 1;\n', 'small.ts');
+  expect((await f.read({path: 'small.ts'})).content).toBe('1\texport const ok = 1;');
+
+  f.write(story(3000), 'notes.txt');
+  const txtPage = await f.read({path: 'notes.txt'});
+  expect(txtPage.content).toContain('[3000 lines total; continue with offset');
+  expect(txtPage.content).not.toContain('symbols in lines');
+
+  const largePolicy =
+    Array.from({length: 3000}, (_, index) =>
+      index === 2317
+        ? 'const recordWindow = (candidate: number, ceiling: number) => candidate < ceiling;'
+        : `const ${['acceptWindow', 'capacity', 'maxRecords', 'admit', 'recordLimit'][index % 5]}${index} = (n: number) => Math.max(0, n - ${index % 11});`,
+    ).join('\n') +
+    '\nexport const canReserve = (used: number, requested: number, limit: number) => recordWindow(used + requested, limit);\n';
+  f.write(largePolicy, 'policy.ts');
+  const policyPage = await f.read({path: 'policy.ts'});
+  const policyFooter = policyPage.content.split('\n').at(-1)!;
+  expect(policyFooter).toContain('[3001 lines total; continue with offset');
+  expect(policyFooter).toContain('symbols in lines ');
+  expect(policyFooter).toContain('L2318 recordWindow');
+  expect(policyFooter).toContain('L3001 export canReserve');
+  expect(policyFooter).not.toContain('acceptWindow');
+
+  const secretTail =
+    Array.from({length: 2050}, (_, index) => `const filler${index} = ${index};`).join('\n') +
+    '\nexport function secretMethod() { return 1; }\n';
+  f.write(secretTail, 'secret.ts');
+  const secretPage = await f.read({path: 'secret.ts'});
+  expect(secretPage.content.split('\n').at(-1)).toMatch(/^\[2051 lines total; continue with offset \d+\]$/);
+  expect(secretPage.content).not.toContain('symbols in lines');
+  expect(secretPage.content).not.toContain('secretMethod');
 });

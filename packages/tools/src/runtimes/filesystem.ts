@@ -9,25 +9,17 @@ import {LIMITS} from '../limits';
 import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {ReadLedger} from './read-ledger';
 import {readTextPage, type TextReadInput} from '../read-text-page';
+import {ReadCursor, readCursorUnavailable} from '../read-cursor';
 
 /** Filesystem operations on workspace-checked targets; invoked after orchestration. */
 export class FileSystemRuntime {
   /** File versions the model has seen; edit/write require it (ADR 0038). */
   readonly readElision = readOptimizationFlags().readElision;
   readonly ledger = new ReadLedger(this.readElision);
-  constructor(
-    private readonly options: Pick<
-      ToolDispatcherOptions,
-      | 'workspace'
-      | 'stateDirectory'
-      | 'searchDeadlineMs'
-      | 'ripgrep'
-      | 'redact'
-      | 'readPolicy'
-      | 'sessionId'
-      | 'readVisibility'
-    >,
-  ) {}
+  private readonly cursor: ReadCursor;
+  constructor(private readonly options: ToolDispatcherOptions) {
+    this.cursor = new ReadCursor(options);
+  }
   read(
     file: ResolvedPath,
     input: TextReadInput,
@@ -37,9 +29,24 @@ export class FileSystemRuntime {
     binding?: ReturnType<typeof readVisibilityFor>,
   ): ReadOutcome & {archiveReadProjection?: true} {
     signal?.throwIfAborted();
+    const redact = (text: string) => this.options.redact(text);
+    if (input.cursor)
+      return qaReadPaths ? readCursorUnavailable() : this.cursor.resume(file, input.path, input.cursor, signal);
+    const offset = input.offset ?? 1;
+    if (!qaReadPaths && offset > 0) {
+      const selection = input.column === undefined ? {limit: input.limit ?? LIMITS.readLines} : {column: input.column};
+      const continued = this.cursor.start(file, input.path, offset, selection, signal);
+      if (continued) return continued;
+    }
+    if (input.column !== undefined) {
+      const page = readTextPage(this.options.workspace, file, input, redact, signal);
+      return page && !('outcome' in page)
+        ? page
+        : {ok: false, code: 'INVALID_INPUT', message: 'Column reads require a plain-text file.'};
+    }
     if (this.readElision && !qaReadPaths) {
       this.ledger.countRead();
-      const page = readTextPage(this.options.workspace, file, input, signal);
+      const page = readTextPage(this.options.workspace, file, input, redact, signal);
       if (page && !('outcome' in page)) return page;
       if (page) {
         const sessionId = this.options.sessionId?.();
@@ -55,7 +62,7 @@ export class FileSystemRuntime {
         const result = this.ledger.renderRead(
           page,
           file,
-          text => this.options.redact(text),
+          redact,
           snapshot && callId && sessionId ? {snapshot, sessionId, callId, force: input.force} : undefined,
         );
         if (result.bytes && page.fileHash) this.ledger.recordHash(file.relative, page.fileHash);
@@ -67,7 +74,7 @@ export class FileSystemRuntime {
       file,
       input,
       this.options.stateDirectory,
-      text => this.options.redact(text),
+      redact,
       this.options.readPolicy,
     );
     signal?.throwIfAborted();

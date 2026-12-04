@@ -49,7 +49,7 @@ export function explorationGuidance(
     ...(has('memory') ? [MEMORY_READ_GUIDANCE] : []),
     ...(has('update_plan')
       ? [
-          'Use update_plan only for 3+ step tasks (at most one in_progress), batching it with other calls in the same response.',
+          'Use update_plan only for 3+ step tasks (at most one in_progress), batching it with other calls in the same response; never spend a final tool-only round just to mark steps completed before answering.',
         ]
       : []),
     ...(has('request_user_input')

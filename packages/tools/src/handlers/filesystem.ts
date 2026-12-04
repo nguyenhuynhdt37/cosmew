@@ -9,9 +9,7 @@ import type {ToolHandler} from './types';
 const rangedReadInput = readInput.extend({force: z.boolean().optional()});
 const rangedReadDescriptor = {
   ...readDescriptor,
-  description:
-    readDescriptor.description +
-    ' Set force:true to show the requested lines again and refresh edit freshness for editable text files.',
+  description: readDescriptor.description + ' force:true rereads lines and refreshes edit freshness for editable text.',
   inputSchema: {
     ...readDescriptor.inputSchema,
     properties: {...readDescriptor.inputSchema.properties, force: {type: 'boolean'}},
@@ -32,6 +30,16 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
       prepare(args) {
         const parsed = (runtime.readElision ? rangedReadInput : readInput).safeParse(args);
         if (!parsed.success) return invalid('read');
+        if (
+          parsed.data.cursor &&
+          (parsed.data.offset !== undefined ||
+            parsed.data.limit !== undefined ||
+            parsed.data.column !== undefined ||
+            ('force' in parsed.data && parsed.data.force !== undefined))
+        )
+          return invalid('read');
+        if (parsed.data.column !== undefined && ((parsed.data.offset ?? 1) < 1 || (parsed.data.limit ?? 1) !== 1))
+          return invalid('read');
         let file;
         try {
           file = resolveWorkspacePath(options, parsed.data.path);
@@ -84,6 +92,7 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
               target: file.relative,
               truncated: outcome.truncated || undefined,
               archiveReadProjection: outcome.archiveReadProjection,
+              ...(outcome.readCursor ? {readCursor: outcome.readCursor} : {}),
               ...(outcome.attachments ? {attachments: outcome.attachments} : {}),
             };
           },

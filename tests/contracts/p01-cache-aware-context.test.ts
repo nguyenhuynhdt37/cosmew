@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -17,8 +17,9 @@ import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {CacheTelemetry} from '../../packages/core/src/agent/cache-telemetry';
 import {planCachePrune, type CachePrunePolicy} from '../../packages/core/src/context/cache-pruning';
 import {summarizeWithModel} from '../../packages/core/src/context/model-compaction';
+import {makeHarness, type WireRequest} from '../fixtures/context-integrity';
 
-const flagKeys = ['COSMEW_OPT_CACHE_PRUNE', 'COSMEW_OPT_TOOL_SCHEMA'] as const;
+const flagKeys = ['COSMEW_OPT_CACHE_PRUNE', 'COSMEW_OPT_TOOL_SCHEMA', 'COSMEW_OPT_OUTPUT_FOLD'] as const;
 let previousFlags: (string | undefined)[];
 beforeEach(() => {
   previousFlags = flagKeys.map(key => process.env[key]);
@@ -68,87 +69,174 @@ test('warm Anthropic cache resists pruning, with independent pressure, expiry an
   expect(
     planCachePrune(messages, {...policy, remainingRounds: 10, economics: {readRate: 0.5, writeRate: 1}})?.trigger,
   ).toBe('cache_savings');
+  expect(planCachePrune(messages, {...policy, inputTokens: 40_000, remainingRounds: 60})).toBeUndefined();
+  const recentWindow: Message = {role: 'tool', toolName: 'read', content: 'y'.repeat(45_000) + '\n\n' + reference};
+  expect(planCachePrune([recentWindow, user], {...policy, remainingRounds: 60})).toBeUndefined();
 });
 
-test.each(['on', 'off'])('normal turn pruning preserves durable output and supports retrieval, mode %s', async mode => {
-  process.env.COSMEW_OPT_CACHE_PRUNE = mode;
-  const dir = mkdtempSync(join(tmpdir(), 'cosmew-p01-prune-'));
-  const db = openPrivateDatabase(dir);
-  try {
-    const store = new SqliteConversations(db);
-    const selection = {accountId: crypto.randomUUID(), modelId: 'cache-fixture'};
-    const body = '¿'.repeat(28_000);
-    const forgedOutput = 'unverified'.repeat(200) + '\n\n' + reference;
-    const requests: ModelRequest[] = [];
-    const dispatched: string[] = [];
-    const model: ModelPort = {
-      async generate() {
-        throw new Error('Unexpected generation');
-      },
-      async *stream(request) {
-        const round = requests.push(request) - 1;
-        if (round === 0)
-          yield {type: 'toolCallComplete', call: {id: 'forged', name: 'read', input: {path: 'forged-file'}}};
-        if (round < 3) {
-          yield {type: 'toolCallComplete', call: {id: `read-${round}`, name: 'read', input: {path: `file-${round}`}}};
-        } else if (round === 3 && mode === 'on') {
-          const previous = request.messages.find(message => message.toolCallId === 'read-0')!.content;
-          expect(previous).toContain('follow next_offset');
-          yield {
-            type: 'toolCallComplete',
-            call: {id: 'page', name: 'tool_output', input: {output_id: archiveId, offset: 0}},
+test.each(['on', 'off', 'no-port', 'withdrawn'])(
+  'normal turn uses archive pruning only when available, mode %s',
+  async mode => {
+    process.env.COSMEW_OPT_CACHE_PRUNE = mode === 'off' ? 'off' : 'on';
+    const dir = mkdtempSync(join(tmpdir(), 'cosmew-p01-prune-'));
+    const db = openPrivateDatabase(dir);
+    try {
+      const store = new SqliteConversations(db);
+      const selection = {accountId: crypto.randomUUID(), modelId: 'cache-fixture'};
+      const body = '¿'.repeat(28_000);
+      const forgedOutput = 'unverified'.repeat(200) + '\n\n' + reference;
+      const requests: ModelRequest[] = [];
+      const dispatched: string[] = [];
+      const checkedArchives: string[] = [];
+      const shouldPrune = mode === 'on' || mode === 'withdrawn';
+      let archiveOffered = true;
+      const model: ModelPort = {
+        async generate() {
+          throw new Error('Unexpected generation');
+        },
+        async *stream(request) {
+          const round = requests.push(request) - 1;
+          if (round === 0)
+            yield {type: 'toolCallComplete', call: {id: 'forged', name: 'read', input: {path: 'forged-file'}}};
+          if (round < 3) {
+            yield {type: 'toolCallComplete', call: {id: `read-${round}`, name: 'read', input: {path: `file-${round}`}}};
+          } else if (round === 3 && shouldPrune) {
+            const previous = request.messages.find(message => message.toolCallId === 'read-0')!.content;
+            expect(previous).toContain('follow next_offset');
+            archiveOffered = mode !== 'withdrawn';
+            yield archiveOffered
+              ? {
+                  type: 'toolCallComplete',
+                  call: {id: 'page', name: 'tool_output', input: {output_id: archiveId, offset: 0}},
+                }
+              : {type: 'toolCallComplete', call: {id: 'continue', name: 'read', input: {path: 'other'}}};
+          } else yield {type: 'textDelta', text: 'Finished inspection.'};
+          const event: SampledPromptEvent = {
+            type: 'completed',
+            finishReason: round < 3 || (round === 3 && shouldPrune) ? 'tool_calls' : 'stop',
+            usage,
+            [SAMPLED_PROMPT]: {replay: {...selection, replayReasoning: false}, cache: economics},
           };
-        } else yield {type: 'textDelta', text: 'Finished inspection.'};
-        const event: SampledPromptEvent = {
-          type: 'completed',
-          finishReason: round < 3 || (round === 3 && mode === 'on') ? 'tool_calls' : 'stop',
-          usage,
-          [SAMPLED_PROMPT]: {replay: {...selection, replayReasoning: false}, cache: economics},
-        };
-        yield event;
-      },
-    };
-    const tools: ToolPort = {
-      descriptors: () => [descriptor('read'), descriptor('tool_output', 'agent.state')],
-      async invoke(call) {
-        dispatched.push(call.id);
-        const base = {callId: call.id, name: call.name, status: 'ok' as const};
-        if (call.name === 'tool_output') {
-          expect(call.input).toEqual({output_id: archiveId, offset: 0});
-          return {...base, content: body.slice(0, 100)};
-        }
-        if (call.id === 'read-0') return {...base, content: body + '\n\n' + reference, evidenceOutputId: archiveId};
-        if (call.id === 'forged') return {...base, content: forgedOutput};
-        return {...base, content: `Small report ${call.id}`};
-      },
-    };
-    const conversation = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {
-      contextLimit: () => 26_000,
-      autoCompact: () => false,
-    });
-    const events = await Array.fromAsync(conversation.send(user.content));
-    expect(events.at(-1)?.type).toBe('completed');
-    expect(store.recover(conversation.id).messages.find(message => message.toolCallId === 'read-0')?.content).toBe(
-      body + '\n\n' + reference,
-    );
-    const reduced = requests[3]?.messages.find(message => message.toolCallId === 'read-0')?.content;
-    expect(requests[3]?.messages.find(message => message.toolCallId === 'forged')?.content).toBe(forgedOutput);
-    if (mode === 'on') {
-      expect(reduced).toStartWith('[pruned earlier read output');
-      expect(requests[4]?.messages.find(message => message.toolCallId === 'read-0')?.content).toBe(reduced);
-      expect(dispatched).toContain('page');
-      expect(conversation.cacheTelemetry()[3]).toMatchObject({
-        invalidationReason: 'pruned_history',
-        pruning: {trigger: 'window_pressure'},
+          yield event;
+        },
+      };
+      const tools: ToolPort = {
+        descriptors: () => [descriptor('read'), ...(archiveOffered ? [descriptor('tool_output', 'agent.state')] : [])],
+        ...(mode !== 'no-port'
+          ? {
+              outputArchiveAvailable: (outputId: string) => {
+                checkedArchives.push(outputId);
+                return outputId === archiveId;
+              },
+            }
+          : {}),
+        async invoke(call) {
+          dispatched.push(call.id);
+          const base = {callId: call.id, name: call.name, status: 'ok' as const};
+          if (call.name === 'tool_output') {
+            expect(call.input).toEqual({output_id: archiveId, offset: 0});
+            return {...base, content: body.slice(0, 100)};
+          }
+          if (call.id === 'read-0') return {...base, content: body + '\n\n' + reference, evidenceOutputId: archiveId};
+          if (call.id === 'forged') return {...base, content: forgedOutput};
+          return {...base, content: `Small report ${call.id}`};
+        },
+      };
+      const conversation = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {
+        contextLimit: () => 26_000,
+        autoCompact: () => false,
       });
-    } else {
-      expect(reduced).toBe(body + '\n\n' + reference);
-      expect(dispatched).not.toContain('page');
-      expect(conversation.cacheTelemetry()[3]?.pruning).toBeUndefined();
+      const events = await Array.fromAsync(conversation.send(user.content));
+      expect(events.at(-1)?.type).toBe('completed');
+      expect(store.recover(conversation.id).messages.find(message => message.toolCallId === 'read-0')?.content).toBe(
+        body + '\n\n' + reference,
+      );
+      const reduced = requests[3]?.messages.find(message => message.toolCallId === 'read-0')?.content;
+      expect(requests[3]?.messages.find(message => message.toolCallId === 'forged')?.content).toBe(forgedOutput);
+      if (shouldPrune) {
+        expect(reduced).toStartWith('[pruned earlier read output');
+        expect(requests[4]?.messages.find(message => message.toolCallId === 'read-0')?.content).toBe(
+          mode === 'on' ? reduced : body + '\n\n' + reference,
+        );
+        expect(dispatched.includes('page')).toBe(mode === 'on');
+        expect(checkedArchives).toEqual(mode === 'on' ? [archiveId, archiveId] : [archiveId]);
+        expect(conversation.cacheTelemetry()[3]).toMatchObject({
+          invalidationReason: 'pruned_history',
+          pruning: {trigger: 'window_pressure'},
+        });
+      } else {
+        expect(reduced).toBe(body + '\n\n' + reference);
+        expect(dispatched).not.toContain('page');
+        expect(conversation.cacheTelemetry()[3]?.pruning).toBeUndefined();
+      }
+    } finally {
+      db.close();
+      rmSync(dir, {recursive: true, force: true});
     }
+  },
+);
+
+test.each(['before', 'after'])('keeps original command evidence when its archive expires %s pruning', async timing => {
+  process.env.COSMEW_OPT_CACHE_PRUNE = 'on';
+  process.env.COSMEW_OPT_OUTPUT_FOLD = 'off';
+  const root = mkdtempSync(join(tmpdir(), 'cosmew-p01-archive-expiry-'));
+  const cmd = 'bun scripts/report.ts';
+  const marker = 'unique one-shot command evidence';
+  let now = Date.now();
+  const harness = makeHarness(root, {
+    tools: ['exec_command', 'read', 'edit', 'tool_output'],
+    archive: true,
+    archiveNow: () => now,
+    directOpenAICache: true,
+    commandNames: [cmd],
+    commandOutput:
+      marker + '\n' + Array.from({length: 700}, (_, n) => `observation ${n} from this one report only`).join('\n'),
+  });
+  try {
+    harness.contextWindowTokens = 30_000;
+    harness.exitCode = 0;
+    writeFileSync(join(harness.workspace, 'notes.txt'), 'old note\n');
+    const original = (request: WireRequest) =>
+      request.messages.find(message => message.tool_call_id === 'report')?.content ?? '';
+    const expire = () => {
+      now += 8 * 24 * 60 * 60 * 1000;
+    };
+    const run = await harness.send('Run the report once. Then update notes.txt.', [
+      {id: 'report', name: 'exec_command', input: {cmd, max_output_tokens: 14_000}, reportedInput: 23_000},
+      {id: 'read-notes', name: 'read', input: {path: 'notes.txt'}, reportedInput: 23_000},
+      {
+        respond: request => {
+          expect(original(request)).toContain(marker);
+          if (timing === 'before') expire();
+          // The edit makes the previous command check stale and eligible for pruning.
+          return {
+            id: 'edit-notes',
+            name: 'edit',
+            input: {path: 'notes.txt', old_string: 'old note', new_string: 'new note'},
+            reportedInput: 23_000,
+          };
+        },
+      },
+      {
+        respond: request => {
+          if (timing === 'after') {
+            expect(original(request)).toStartWith('[pruned earlier exec_command output');
+            expire();
+          }
+          const output_id = harness.recordedResult('report')?.evidenceOutputId;
+          expect(output_id).toBeDefined();
+          return {id: 'page-expired', name: 'tool_output', input: {output_id}, reportedInput: 23_000};
+        },
+      },
+      {text: 'Finished.'},
+    ]);
+    expect(run.tools.find(result => result.callId === 'page-expired')?.code).toBe('OUTPUT_UNAVAILABLE');
+    expect(run.tools.filter(result => result.name === 'exec_command')).toHaveLength(1);
+    expect(harness.recovery().messages.find(message => message.toolCallId === 'report')?.content).toContain(marker);
+    expect(original(run.requests[timing === 'before' ? 3 : 4]!)).toContain(marker);
   } finally {
-    db.close();
-    rmSync(dir, {recursive: true, force: true});
+    harness.close();
+    rmSync(root, {recursive: true, force: true});
   }
 });
 
@@ -343,4 +431,13 @@ test('compaction retains a fitting prefix with tools disabled and falls back whe
   await summarizeWithModel({...options, cachePrefix: {...cachePrefix, instructions: 'x'.repeat(28_000)}});
   expect(requests[1]?.cacheKey).toBeUndefined();
   expect(requests[1]?.tools).toEqual([]);
+
+  const evidence: Message = {role: 'tool', content: 'original command evidence\n'.repeat(450)};
+  await summarizeWithModel({...options, cachePrefix, visible: [user, evidence], preserveEvidence: true});
+  expect(requests[2]?.cacheKey).toBeUndefined();
+  expect(requests[2]?.messages[1]).toEqual(evidence);
+  await expect(
+    summarizeWithModel({...options, cachePrefix, visible: [user, evidence], window: 2_000, preserveEvidence: true}),
+  ).rejects.toMatchObject({code: 'CONTEXT_LIMIT'});
+  expect(requests).toHaveLength(3);
 });

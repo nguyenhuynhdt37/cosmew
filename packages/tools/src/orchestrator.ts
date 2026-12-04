@@ -90,6 +90,7 @@ const ARCHIVE_TAIL_LIMIT = 8192;
 const ARCHIVE_SESSION_LIMIT = 128;
 const APPROVED_PROGRAM_SESSION_LIMIT = 128;
 const FORMAT_TOOLS = new Set(['edit', 'multiedit', 'write', 'apply_patch']);
+export const isLspTool = (name: string): boolean => name === 'lsp' || name === 'lsp_rename';
 type ArchiveTail = {text: string; skipLine: boolean};
 type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
 
@@ -168,22 +169,41 @@ export class ToolOrchestrator {
     const observation: ToolResult['verification'] = verification ? {} : undefined;
     let shellWorkspace: VerificationWorkspaceObservation | undefined;
     const learn = this.options.lessonsEnabled?.() === true;
-    const finish = ({
-      archiveReadProjection,
-      commandCapture,
-      commandObservation: _commandObservation,
-      mcpReport: _mcpReport,
-      verificationProbe,
-      readPaths: _readPaths,
-      lessonPaths: earlyPaths,
-      lessonEvidence: _producerEvidence,
-      verification: _producerVerification,
-      ...result
-    }: ToolOutput): ToolResult => {
+    const finish = (
+      {
+        archiveReadProjection,
+        commandCapture,
+        commandObservation: _commandObservation,
+        mcpReport: _mcpReport,
+        verificationProbe,
+        readPaths: _readPaths,
+        readCursor,
+        lessonPaths: earlyPaths,
+        lessonEvidence: _producerEvidence,
+        verification: _producerVerification,
+        ...result
+      }: ToolOutput,
+      hookContext?: string,
+    ): ToolResult => {
       if (observation && verificationProbe && this.probes.has(call.name)) {
         observation.probe = verificationProbeSchema.parse(verificationProbe);
       }
-      let content = this.options.redact(result.content);
+      // Native Read is the only producer of this private receipt. Its page was redacted
+      // before slicing, including matches that cross this page's boundaries.
+      const cursorPage = call.name === 'read' ? readCursor : undefined;
+      if (cursorPage) signal?.throwIfAborted();
+      if (cursorPage && !cursorPage.publish())
+        return finish({
+          status: 'error',
+          code: 'READ_CURSOR_UNAVAILABLE',
+          target: result.target,
+          content: 'Read cursor unavailable. Start a fresh read at the desired line or column.',
+        });
+      let content = cursorPage ? result.content : this.options.redact(result.content);
+      const cursorFooter = cursorPage?.next
+        ? '\n\n[continue line ' + cursorPage.line + ' with read cursor ' + cursorPage.next + ']'
+        : '';
+      if (hookContext) content += this.options.redact('\n\n[Hook context]\n' + hookContext);
       let pointer = '';
       let evidenceOutputId: string | undefined;
       const attachments = result.attachments?.map(a => ({
@@ -218,6 +238,7 @@ export class ToolOrchestrator {
         (call.name === 'exec_command' || call.name === 'write_stdin') && result.exitCode !== undefined;
       if (
         archiveSource &&
+        !cursorPage &&
         archiveScope?.session &&
         archiveContext &&
         result.status !== 'denied' &&
@@ -238,8 +259,8 @@ export class ToolOrchestrator {
             pointer = '\n\n[tool_output unavailable: archive storage failed; captured evidence cannot be retrieved.]';
         }
       }
-      const clipped = clipBytes(content, budget - Buffer.byteLength(pointer));
-      content = clipped.text + pointer;
+      const clipped = clipBytes(content, budget - Buffer.byteLength(pointer + cursorFooter));
+      content = clipped.text + pointer + cursorFooter;
       const final = toolResultSchema.parse({
         ...result,
         ...(learn && (learnedTarget || earlyPaths || changedPaths)
@@ -404,57 +425,100 @@ export class ToolOrchestrator {
       };
       const resolved = resolve();
       if (!('handler' in resolved)) return finish(resolved);
-      let prepared = resolved.handler.prepare(call.input, userSkill);
-      const key = probeKey(prepared);
-      if (key !== undefined && 'kind' in prepared && prepared.kind === 'mcp' && uiProbeTool(call.name)) {
-        uiDenialKey = key;
-        uiDenialReceipt = this.ui.denialReceipt(
-          call.name,
-          prepared.uiInput,
-          prepared.identity,
-          this.options.sessionId?.(),
-          this.options.redact,
-        );
-      }
-      const blocked = verification && key !== undefined ? this.blockedProbes.get(verification)?.get(key) : undefined;
-      if (blocked) return finishProbeBlock(blocked);
-      if (verification && 'kind' in prepared) {
-        const rule = this.probeDenyRule(call.name, prepared);
-        const denied = rule && blockProbe(prepared, 'denied by current policy', rule);
-        if (denied) return denied;
-      }
-      if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
-        audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
-        const denied = {
-          status: 'denied',
-          code: 'DENIED',
-          content: 'This runtime probe is restricted by current permissions.',
-        } as const;
-        return 'kind' in prepared
-          ? (blockProbe(prepared, 'denied by the current permission mode') ?? finish(denied))
-          : finish(denied);
-      }
-      // A tool that must ask a helper (language server) before it knows its effect resolves first;
-      // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
-      if ('kind' in prepared && prepared.kind === 'deferred') {
-        const read = await this.authorizeRead(call.name, prepared.file, audit, signal);
-        if (read.gate) return finish(read.gate);
+      const prepareEffective = async (
+        rawInput: unknown,
+      ): Promise<
+        | {early: ToolResult}
+        | {
+            prepared: Exclude<PreparedTool, {kind: 'deferred'}>;
+            lspRule: Awaited<ReturnType<ToolOrchestrator['authorizeLspRule']>> | undefined;
+          }
+      > => {
+        let nextPrepared = resolved.handler.prepare(rawInput, userSkill);
+        const nextLspRule =
+          isLspTool(call.name) &&
+          'kind' in nextPrepared &&
+          (nextPrepared.kind === 'read' || nextPrepared.kind === 'deferred')
+            ? await this.authorizeLspRule(call.name, nextPrepared.file, audit, signal)
+            : undefined;
+        if (nextLspRule?.gate) return {early: finish(nextLspRule.gate)};
+        const key = probeKey(nextPrepared);
+        uiDenialKey = undefined;
+        uiDenialReceipt = undefined;
+        if (key !== undefined && 'kind' in nextPrepared && nextPrepared.kind === 'mcp' && uiProbeTool(call.name)) {
+          uiDenialKey = key;
+          uiDenialReceipt = this.ui.denialReceipt(
+            call.name,
+            nextPrepared.uiInput,
+            nextPrepared.identity,
+            this.options.sessionId?.(),
+            this.options.redact,
+          );
+        }
+        const blocked = verification && key !== undefined ? this.blockedProbes.get(verification)?.get(key) : undefined;
+        if (blocked) return {early: finishProbeBlock(blocked)};
+        if (verification && 'kind' in nextPrepared) {
+          const rule = this.probeDenyRule(call.name, nextPrepared);
+          const denied = rule && blockProbe(nextPrepared, 'denied by current policy', rule);
+          if (denied) return {early: denied};
+        }
+        if (this.probes.has(call.name) && this.verificationRestriction(call.name)) {
+          audit({target: call.name, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
+          const denied = {
+            status: 'denied',
+            code: 'DENIED',
+            content: 'This runtime probe is restricted by current permissions.',
+          } as const;
+          return {
+            early:
+              'kind' in nextPrepared
+                ? (blockProbe(nextPrepared, 'denied by the current permission mode') ?? finish(denied))
+                : finish(denied),
+          };
+        }
+        // A tool that must ask a helper (language server) before it knows its effect resolves first;
+        // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
+        if ('kind' in nextPrepared && nextPrepared.kind === 'deferred') {
+          const read = await this.authorizeRead(call.name, nextPrepared.file, audit, signal);
+          if (read.gate) return {early: finish(read.gate)};
+          signal?.throwIfAborted();
+          const denied = this.revalidateRead(
+            nextPrepared.file,
+            read.viaSession,
+            audit,
+            true,
+            undefined,
+            read.readDecision,
+          );
+          if (denied) return {early: finish(denied)};
+          const lspDenied = nextLspRule?.revalidate();
+          if (lspDenied) return {early: finish(lspDenied)};
+          const current = resolve();
+          if (!('handler' in current) || current.handler !== resolved.handler)
+            return {
+              early: finish({
+                status: 'denied',
+                code: 'DENIED',
+                content: 'The tool registration changed before execution.',
+              }),
+            };
+          nextPrepared = await nextPrepared.resolve(signal);
+        }
         signal?.throwIfAborted();
-        const denied = this.revalidateRead(prepared.file, read.viaSession, audit, true, undefined, read.readDecision);
-        if (denied) return finish(denied);
-        const current = resolve();
-        if (!('handler' in current) || current.handler !== resolved.handler)
-          return finish({status: 'denied', code: 'DENIED', content: 'The tool registration changed before execution.'});
-        prepared = await prepared.resolve(signal);
-      }
-      signal?.throwIfAborted();
-      if (!('kind' in prepared) || prepared.kind === 'deferred') {
-        if (!('kind' in prepared) && prepared.status === 'denied')
-          audit({target: null, phase: 'decided', decision: 'deny', reason: 'write-boundary'});
-        if ('kind' in prepared)
-          return finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'});
-        return finish(prepared);
-      }
+        const changedLspRule = nextLspRule?.revalidate();
+        if (changedLspRule) return {early: finish(changedLspRule)};
+        if (!('kind' in nextPrepared) || nextPrepared.kind === 'deferred') {
+          if (!('kind' in nextPrepared) && nextPrepared.status === 'denied')
+            audit({target: null, phase: 'decided', decision: 'deny', reason: 'write-boundary'});
+          if ('kind' in nextPrepared)
+            return {early: finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'})};
+          return {early: finish(nextPrepared)};
+        }
+        return {prepared: nextPrepared, lspRule: nextLspRule};
+      };
+      const initialPrepare = await prepareEffective(call.input);
+      if ('early' in initialPrepare) return initialPrepare.early;
+      const {prepared, lspRule} = initialPrepare;
       // Test auth values are scoped to the attested socket and must never reach hooks.
       const hookInput =
         prepared.kind === 'verification-http' && call.input && typeof call.input === 'object'
@@ -736,6 +800,8 @@ export class ToolOrchestrator {
           await this.workspace.observe(verification);
           signal?.throwIfAborted();
         }
+        const lspDenied = lspRule?.revalidate();
+        if (lspDenied) return finish(lspDenied);
         const mode = sandboxConfig(this.options);
         if (mode.readOnly || mode.permissionMode === 'plan' || this.options.analysisOnly?.())
           return finish({
@@ -850,6 +916,8 @@ export class ToolOrchestrator {
           : undefined;
       const shell = call.name === 'exec_command' || call.name === 'write_stdin';
       if (verification && shell) endObservation = this.workspace.beginTool(verification);
+      const lspDeniedBeforeExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+      if (lspDeniedBeforeExecution) return finish(lspDeniedBeforeExecution);
       let output: ToolOutput | undefined;
       try {
         output = await prepared.execute(
@@ -978,6 +1046,8 @@ export class ToolOrchestrator {
       }
       const executedOutput =
         prepared.kind === 'patch' && before ? await this.withDiagnostics(output, before, signal, observation) : output;
+      const lspDeniedAfterExecution = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+      if (lspDeniedAfterExecution) return finish(lspDeniedAfterExecution);
       let postHookContext: string | undefined;
       if (this.options.hooks && !userSkill && checkpointRestore !== 'one-step') {
         const postOutcome = await this.options.hooks.run(
@@ -998,7 +1068,21 @@ export class ToolOrchestrator {
         for (const ev of postOutcome.events) onEvent?.(ev);
         postHookContext = postOutcome.additionalContext;
       }
+      const lspDeniedBeforeResult = prepared.kind === 'read' ? lspRule?.revalidate() : undefined;
+      if (lspDeniedBeforeResult) return finish(lspDeniedBeforeResult);
       const extraHookContext = [preHookContext, postHookContext].filter(Boolean).join('\n\n');
+      if (call.name === 'read' && prepared.kind === 'read' && executedOutput.readCursor) {
+        const denied = this.revalidateRead(
+          prepared.file,
+          authorization.viaSession,
+          audit,
+          true,
+          undefined,
+          authorization.readDecision,
+        );
+        if (denied) return finish(denied);
+        return finish(executedOutput, extraHookContext);
+      }
       const finalOutput = extraHookContext
         ? {
             ...executedOutput,
@@ -1329,6 +1413,44 @@ export class ToolOrchestrator {
       allowPrompt,
     );
     return {...result, readDecision: decision};
+  }
+
+  private async authorizeLspRule(tool: string, file: ResolvedPath, audit: Audit, signal?: AbortSignal) {
+    const initial = this.options.toolPolicy?.(tool);
+    const generation = this.options.grants.generationFor('fs.read');
+    // The named approval is scoped separately from ordinary Read and the later rename patch.
+    const grant = `Tool(${tool}) ${file.absolute}`;
+    let viaSession = false;
+    const revalidate = (): ToolOutput | null => {
+      const current = this.options.toolPolicy?.(tool);
+      if (
+        current !== 'deny' &&
+        (current !== 'ask' || initial === 'ask') &&
+        generation === this.options.grants.generationFor('fs.read') &&
+        (!viaSession || this.options.grants.has('fs.read', grant))
+      )
+        return null;
+      audit({target: file.relative, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+      return {status: 'denied', code: 'DENIED', content: 'Language server permission changed.', target: file.relative};
+    };
+    if (initial !== 'ask' && initial !== 'deny') return {gate: null, revalidate};
+    if (initial === 'ask' && readTargetDecision(this.options, file).effect === 'deny') {
+      const {gate} = await this.authorizeRead(tool, file, audit, signal);
+      return {gate, revalidate};
+    }
+    const reason = 'lsp-tool-rule';
+    const result = await this.permission(
+      {effect: initial, reason},
+      {tool, capability: 'fs.read', target: file.relative, reason, scopeKey: grant},
+      grant,
+      file.relative,
+      audit,
+      'Language server access denied by policy.',
+      'The user denied language server access.',
+      signal,
+    );
+    viaSession = result.viaSession;
+    return {gate: result.gate, revalidate};
   }
 
   private readDenialMessage(reason: string): string {

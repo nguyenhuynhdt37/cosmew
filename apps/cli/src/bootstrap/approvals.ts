@@ -97,6 +97,21 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       reason: 'Retrieves captured evidence without repeating execution.',
       riskLevel: 'low',
     });
+  if (request.reason === 'lsp-tool-rule')
+    return withSubagent({
+      capability: 'fs.read',
+      kind: 'read',
+      ruleTool: 'Tool',
+      ruleTarget: request.tool,
+      requiresApproval: true,
+      ignoreAllowRules: true,
+      action: request.tool === 'lsp_rename' ? 'Request a symbol rename plan' : 'Query the language server',
+      target: request.target,
+      reason: 'A named tool rule requires approval before this language server request.',
+      riskLevel: 'medium',
+      scopeKey: request.scopeKey,
+      ...offer(null),
+    });
   if (request.tool === 'agent_message')
     return withSubagent({
       capability: 'agent.spawn',
