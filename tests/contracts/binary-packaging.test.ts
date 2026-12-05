@@ -1,0 +1,215 @@
+import {describe, expect, test} from 'bun:test';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
+import {BINARY_TARGETS} from '../../scripts/build-binary';
+import {
+  generateWrapperBinSource,
+  MAIN_NPM_PACKAGE,
+  resolvePlatformTarget,
+  stageNpmPackages,
+} from '../../scripts/stage-npm-packages';
+import {inferDistTag, publishStagedPackages} from '../../scripts/publish-npm';
+
+function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-pkg-test-'));
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => rmSync(dir, {recursive: true, force: true}));
+}
+
+describe('compiled binary backend spawn arguments', () => {
+  test('omits cliEntryPath and bun flags when running inside a compiled /$bunfs/ binary', () => {
+    const args = buildBackendSpawnArgs({
+      execPath: '/usr/local/bin/cosmew',
+      modulePath: '/$bunfs/root/apps/cli/src/backend-host.ts',
+      workspace: '/tmp/project',
+      connectMcp: true,
+      permissionArgs: ['--permission-mode', 'acceptEdits'],
+    });
+    expect(args).toEqual([
+      '/usr/local/bin/cosmew',
+      '__backend',
+      '--workspace',
+      '/tmp/project',
+      '--connect-mcp',
+      '--permission-mode',
+      'acceptEdits',
+    ]);
+  });
+
+  test('includes --config=/dev/null, --no-env-file and cliEntryPath when running from source', () => {
+    const args = buildBackendSpawnArgs({
+      execPath: '/opt/bun/bin/bun',
+      cliEntryPath: '/repo/apps/cli/src/index.ts',
+      modulePath: '/repo/apps/cli/src/backend-host.ts',
+      workspace: '/tmp/project',
+    });
+    expect(args).toEqual([
+      '/opt/bun/bin/bun',
+      '--config=/dev/null',
+      '--no-env-file',
+      '/repo/apps/cli/src/index.ts',
+      '__backend',
+      '--workspace',
+      '/tmp/project',
+    ]);
+  });
+});
+
+describe('npm multi-platform staging and wrapper execution', () => {
+  test('stages main wrapper and all 5 platform packages with pinned optionalDependencies', async () => {
+    await withTempDir(dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      for (const spec of Object.values(BINARY_TARGETS)) {
+        writeFileSync(join(binDir, spec.filename), `fake-binary-${spec.key}\n`, 'utf8');
+      }
+
+      const result = stageNpmPackages({binDir, outDir, version: '0.3.0'});
+      expect(result.mainPackage.name).toBe(MAIN_NPM_PACKAGE);
+      expect(result.platformPackages).toHaveLength(5);
+
+      const mainPkg = JSON.parse(readFileSync(join(result.mainPackage.dir, 'package.json'), 'utf8')) as {
+        name: string;
+        version: string;
+        bin: Record<string, string>;
+        optionalDependencies: Record<string, string>;
+        scripts?: Record<string, string>;
+      };
+      expect(mainPkg.name).toBe('cosmew');
+      expect(mainPkg.version).toBe('0.3.0');
+      expect(mainPkg.bin).toEqual({cosmew: './bin/cosmew.cjs'});
+      expect(mainPkg.scripts).toBeUndefined();
+      expect(mainPkg.optionalDependencies).toEqual({
+        'cosmew-darwin-arm64': '0.3.0',
+        'cosmew-darwin-x64': '0.3.0',
+        'cosmew-linux-x64': '0.3.0',
+        'cosmew-linux-arm64': '0.3.0',
+        'cosmew-windows-x64': '0.3.0',
+      });
+
+      for (const spec of Object.values(BINARY_TARGETS)) {
+        const platDir = join(outDir, spec.npmPackage);
+        const platPkg = JSON.parse(readFileSync(join(platDir, 'package.json'), 'utf8')) as {
+          name: string;
+          version: string;
+          os: string[];
+          cpu: string[];
+          preferUnplugged: boolean;
+        };
+        expect(platPkg.name).toBe(spec.npmPackage);
+        expect(platPkg.version).toBe('0.3.0');
+        expect(platPkg.os).toEqual([spec.platform]);
+        expect(platPkg.cpu).toEqual([spec.arch]);
+        expect(platPkg.preferUnplugged).toBe(true);
+        expect(existsSync(join(platDir, 'bin', spec.filename))).toBe(true);
+        expect(existsSync(join(platDir, 'skills', 'skill-creator', 'SKILL.md'))).toBe(true);
+      }
+    });
+  });
+
+  test('fails fast on missing platform binaries unless allowPartial is set', async () => {
+    await withTempDir(dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      writeFileSync(join(binDir, 'cosmew-darwin-arm64'), 'fake', 'utf8');
+
+      expect(() => stageNpmPackages({binDir, outDir, version: '0.3.0'})).toThrow(/Missing compiled binaries/);
+      const partial = stageNpmPackages({binDir, outDir, version: '0.3.0', allowPartial: true});
+      expect(partial.platformPackages).toHaveLength(1);
+    });
+  });
+
+  test('Node.js wrapper forwards args, exit code, and COSMEW_WRAPPER_PATH', async () => {
+    if (process.platform === 'win32') return;
+    await withTempDir(dir => {
+      const wrapperPath = join(dir, 'cosmew.cjs');
+      const fakeBin = join(dir, 'fake-cosmew');
+      writeFileSync(wrapperPath, generateWrapperBinSource(), 'utf8');
+      chmodSync(wrapperPath, 0o755);
+      writeFileSync(fakeBin, `#!/bin/sh\nprintf 'ARGS=%s|WRAPPER=%s\\n' "$*" "$COSMEW_WRAPPER_PATH"\nexit 7\n`, 'utf8');
+      chmodSync(fakeBin, 0o755);
+
+      const run = spawnSync('node', [wrapperPath, 'update', '--check'], {
+        encoding: 'utf8',
+        env: {...process.env, COSMEW_BINARY_PATH: fakeBin},
+      });
+      expect(run.status).toBe(7);
+      expect(run.stdout).toContain('ARGS=update --check|');
+      expect(run.stdout).toContain(`WRAPPER=${realpathSync(wrapperPath)}`);
+    });
+  });
+
+  test('resolves platform target specs and infers npm dist-tags correctly', () => {
+    expect(resolvePlatformTarget('darwin', 'arm64')?.npmPackage).toBe('cosmew-darwin-arm64');
+    expect(resolvePlatformTarget('win32', 'x64')?.filename).toBe('cosmew-windows-x64.exe');
+    expect(resolvePlatformTarget('freebsd', 'x64')).toBeUndefined();
+
+    expect(inferDistTag('0.3.0')).toBe('latest');
+    expect(inferDistTag('0.3.0-beta.2')).toBe('beta');
+    expect(inferDistTag('0.3.0-rc.1')).toBe('rc');
+    expect(inferDistTag('0.3.0-1')).toBe('next');
+  });
+
+  test('publishStagedPackages publishes platform packages and verifies registry visibility before wrapper', async () => {
+    await withTempDir(async dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      for (const spec of Object.values(BINARY_TARGETS)) {
+        writeFileSync(join(binDir, spec.filename), `bin-${spec.key}`, 'utf8');
+      }
+      stageNpmPackages({binDir, outDir, version: '0.4.0'});
+
+      const published = new Set<string>();
+      const order: string[] = [];
+      const results = await publishStagedPackages({
+        dir: outDir,
+        provenance: true,
+        registry: 'https://registry.npmjs.org',
+        pollIntervalMs: 5,
+        pollTimeoutMs: 500,
+        fetcher: async (input: string | URL | Request) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const match = /\/([^/]+)\/0\.4\.0$/.exec(url);
+          const name = match ? decodeURIComponent(match[1]!) : '';
+          return new Response(published.has(name) ? '{"version":"0.4.0"}' : '{}', {
+            status: published.has(name) ? 200 : 404,
+          });
+        },
+        execNpm: (args, cwd) => {
+          const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as {name: string};
+          order.push(pkg.name);
+          expect(args).toContain('--provenance');
+          expect(args).toContain('--access');
+          expect(args).toContain('public');
+          published.add(pkg.name);
+          return {status: 0, stdout: 'ok', stderr: ''};
+        },
+      });
+
+      expect(results).toHaveLength(6);
+      expect(results.every(r => r.status === 'published')).toBe(true);
+      expect(order[order.length - 1]).toBe('cosmew');
+      expect(order.slice(0, 5).sort()).toEqual(
+        Object.values(BINARY_TARGETS)
+          .map(t => t.npmPackage)
+          .sort(),
+      );
+    });
+  });
+});

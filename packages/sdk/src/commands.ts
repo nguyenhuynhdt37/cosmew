@@ -31,6 +31,7 @@ export type CommandHandler =
   | 'resume'
   | 'fork'
   | 'doctor'
+  | 'update'
   | 'login'
   | 'logout'
   | 'accounts'
@@ -148,7 +149,7 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/remote-control', ['/rc']),
   unavailableClaudeCommand('/remote-env'),
   unavailableClaudeCommand('/release-notes'),
-  unavailableClaudeCommand('/restart', ['/update']),
+  unavailableClaudeCommand('/restart'),
   unavailableClaudeCommand('/run', [], 'optional'),
   unavailableClaudeCommand('/scroll-speed'),
   unavailableClaudeCommand('/security-review'),
@@ -165,7 +166,6 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/tui', [], 'optional'),
   unavailableClaudeCommand('/ultrareview', [], 'optional'),
   unavailableClaudeCommand('/update-config', [], 'optional'),
-  unavailableClaudeCommand('/upgrade'),
   unavailableClaudeCommand('/usage-credits'),
   unavailableClaudeCommand('/verify', [], 'optional'),
   unavailableClaudeCommand('/voice', [], 'optional'),
@@ -271,6 +271,18 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: ['/checkup'],
     title: 'Diagnose Connection',
     description: 'Validate active provider connectivity and runtime configuration',
+    category: 'Providers & Models',
+  },
+  {
+    command: '/update',
+    handler: 'update',
+    aliases: ['/upgrade'],
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
+    requires: 'independent',
+    title: 'Update Cosmew',
+    description: 'Check for or install a newer Cosmew release (/update [check|<version>])',
     category: 'Providers & Models',
   },
   {

@@ -6,7 +6,23 @@ import {WorkspaceDenied, WorkspaceRoot, type ResolvedPath} from './paths';
 import {ignoredDirectories, VENDORED_DIRECTORIES} from './files';
 import {parseCommandDocument, parseSkillDocument, SKILL_FILE_BYTES, SKILL_NAME} from './skill-parser';
 
-const systemRoot = resolve(import.meta.dir, '../skills');
+function resolveSystemRoot(): string {
+  const localRoot = resolve(import.meta.dir, '../skills');
+  if (existsSync(localRoot)) return localRoot;
+  if (import.meta.path.startsWith('/$bunfs/')) {
+    try {
+      const execDir = dirname(realpathSync(process.execPath));
+      for (const candidate of [resolve(execDir, 'skills'), resolve(execDir, '../skills')]) {
+        if (existsSync(candidate)) return candidate;
+      }
+    } catch {
+      /* Missing bundled skills directory does not block startup. */
+    }
+  }
+  return localRoot;
+}
+
+const systemRoot = resolveSystemRoot();
 interface Entry {
   metadata: SkillMetadata;
   file: ResolvedPath;

@@ -3,6 +3,7 @@ import {CosmewError, readOptimizationFlags, type VerificationMode} from '@cosmew
 import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
+import {checkForUpdateQuietly, runSelfUpdate} from './updater';
 
 const BACKEND_SHUTDOWN_MS = 500;
 
@@ -73,6 +74,14 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
       initialCommand,
       signal: controller.signal,
       detachOnExit: 'detached' in connected && connected.detached,
+      checkForUpdate: (opts?: {force?: boolean; signal?: AbortSignal}) =>
+        checkForUpdateQuietly({force: opts?.force, signal: opts?.signal}),
+      runUpdate: (opts?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) =>
+        runSelfUpdate({
+          targetVersion: opts?.targetVersion,
+          force: opts?.force,
+          signal: opts?.signal,
+        }),
     };
   };
   const runtime = readOptimizationFlags().runtime;

@@ -37,6 +37,7 @@ import {
   type BackendTuiOptions,
 } from './interactive-entry';
 import {reportCliFailure} from './startup-error';
+import {checkForUpdateQuietly, runSelfUpdate} from './updater';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
@@ -80,6 +81,7 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
+  cosmew update | upgrade [--check] [--version <semver>] [--channel <tag>] [--method <m>] [--force] [--json]
   cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
     [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account] [--verify off|light|strict|adaptive]
@@ -91,7 +93,7 @@ COSMEW_HOME overrides storage.
 Canonical TUI commands follow Claude Code: /login, /logout, /model, /status,
   /config [key=value ...], /permissions, /mcp, /theme, /resume,
   /usage (/cost /stats), /context [all], /effort <level|auto|status>,
-  /clear [name], /compact [focus], /code-review (/review), /help, /doctor (/checkup), /exit.
+  /clear [name], /compact [focus], /code-review (/review), /help, /doctor (/checkup), /update (/upgrade), /exit.
   Commands unavailable in this build stay parseable and report an explicit diagnostic.
 Start Cosmew in any project: cosmew. From source: bun run cosmew. Existing administration commands remain supported.
 Sign in via /login: one row per vendor, then subscription or API key. Account names
@@ -283,7 +285,17 @@ async function runTuiWithBackgroundMcp(
     if (options.verify !== undefined)
       initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     const {runInteractiveTui} = await import('@cosmew/tui');
-    await runInteractiveTui({client, initialCommand});
+    await runInteractiveTui({
+      client,
+      initialCommand,
+      checkForUpdate: opts => checkForUpdateQuietly({force: opts?.force, signal: opts?.signal}),
+      runUpdate: opts =>
+        runSelfUpdate({
+          targetVersion: opts?.targetVersion,
+          force: opts?.force,
+          signal: opts?.signal,
+        }),
+    });
   } finally {
     mcpAbort.abort();
     signal.removeEventListener('abort', abortMcp);

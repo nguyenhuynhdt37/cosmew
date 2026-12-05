@@ -214,6 +214,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
           shellShutdown = shutdown;
         }}
         onSuspend={suspendProcess}
+        checkForUpdate={options.checkForUpdate}
+        runUpdate={options.runUpdate}
       />
     );
     if (!interactive) {

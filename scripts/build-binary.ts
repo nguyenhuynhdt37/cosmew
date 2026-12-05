@@ -1,8 +1,11 @@
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {spawnSync} from 'node:child_process';
+import type {BunPlugin} from 'bun';
+import {solidPlugin} from '../apps/tui/src/solid/plugin.ts';
 
 export type BinaryTargetKey = 'darwin-arm64' | 'darwin-x64' | 'linux-x64' | 'linux-arm64' | 'windows-x64';
 
@@ -12,6 +15,7 @@ export type BunCompileTarget =
 export interface BinaryTargetSpec {
   key: BinaryTargetKey;
   bunTarget: BunCompileTarget;
+  npmPackage: string;
   filename: string;
   platform: NodeJS.Platform;
   arch: string;
@@ -21,6 +25,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
   'darwin-arm64': {
     key: 'darwin-arm64',
     bunTarget: 'bun-darwin-arm64',
+    npmPackage: 'cosmew-darwin-arm64',
     filename: 'cosmew-darwin-arm64',
     platform: 'darwin',
     arch: 'arm64',
@@ -28,6 +33,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
   'darwin-x64': {
     key: 'darwin-x64',
     bunTarget: 'bun-darwin-x64',
+    npmPackage: 'cosmew-darwin-x64',
     filename: 'cosmew-darwin-x64',
     platform: 'darwin',
     arch: 'x64',
@@ -35,6 +41,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
   'linux-x64': {
     key: 'linux-x64',
     bunTarget: 'bun-linux-x64',
+    npmPackage: 'cosmew-linux-x64',
     filename: 'cosmew-linux-x64',
     platform: 'linux',
     arch: 'x64',
@@ -42,6 +49,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
   'linux-arm64': {
     key: 'linux-arm64',
     bunTarget: 'bun-linux-arm64',
+    npmPackage: 'cosmew-linux-arm64',
     filename: 'cosmew-linux-arm64',
     platform: 'linux',
     arch: 'arm64',
@@ -49,6 +57,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
   'windows-x64': {
     key: 'windows-x64',
     bunTarget: 'bun-windows-x64',
+    npmPackage: 'cosmew-windows-x64',
     filename: 'cosmew-windows-x64.exe',
     platform: 'win32',
     arch: 'x64',
@@ -107,8 +116,41 @@ const REPO_ROOT = resolve(dirname(import.meta.path), '..');
 const CLI_ENTRY = join(REPO_ROOT, 'apps', 'cli', 'src', 'index.ts');
 
 /**
+ * Compiled binaries already pre-transform every Solid `.tsx` module at build time.
+ * Stub the runtime Babel/preload plugin so compiled executables do not bundle `@babel/core`
+ * or read `bun.lock` from disk.
+ */
+const stubRuntimeSolidPreload: BunPlugin = {
+  name: 'stub-runtime-solid-preload',
+  setup(build) {
+    build.onResolve({filter: /^\.\/solid\/plugin(?:\.ts)?$/}, ({importer}) => {
+      if (!/[/\\]apps[/\\]tui[/\\]src[/\\]/.test(importer)) return undefined;
+      return {path: 'cosmew-solid-preload-stub', namespace: 'cosmew-stub'};
+    });
+    build.onLoad({filter: /^cosmew-solid-preload-stub$/, namespace: 'cosmew-stub'}, () => ({
+      contents: 'export {};',
+      loader: 'js',
+    }));
+  },
+};
+
+const stubOptionalDevtools: BunPlugin = {
+  name: 'stub-optional-devtools',
+  setup(build) {
+    build.onResolve({filter: /^react-devtools-core$/}, () => ({
+      path: 'react-devtools-core',
+      namespace: 'cosmew-stub',
+    }));
+    build.onLoad({filter: /^react-devtools-core$/, namespace: 'cosmew-stub'}, () => ({
+      contents: 'export default { connectToDevTools() {} };',
+      loader: 'js',
+    }));
+  },
+};
+
+/**
  * Compile one standalone Cosmew CLI binary using `Bun.build(..., {compile})`.
- * Optional dev-only `react-devtools-core` imports from Ink are stubbed safely at bundle time.
+ * SolidJS TUI modules are pre-transformed at compile time; dev-only Babel preloads are stubbed.
  */
 export async function buildBinary(options: {
   target: BinaryTargetSpec;
@@ -129,21 +171,7 @@ export async function buildBinary(options: {
     },
     minify: options.minify ?? true,
     sourcemap: 'none',
-    plugins: [
-      {
-        name: 'stub-optional-devtools',
-        setup(build) {
-          build.onResolve({filter: /^react-devtools-core$/}, () => ({
-            path: 'react-devtools-core',
-            namespace: 'cosmew-stub',
-          }));
-          build.onLoad({filter: /.*/, namespace: 'cosmew-stub'}, () => ({
-            contents: 'export default { connectToDevTools() {} };',
-            loader: 'js',
-          }));
-        },
-      },
-    ],
+    plugins: [stubRuntimeSolidPreload, solidPlugin, stubOptionalDevtools],
   });
 
   if (!built.success) {
@@ -156,14 +184,34 @@ export async function buildBinary(options: {
   let smokePassed: boolean | undefined;
 
   if (options.smoke && !crossCompiled) {
-    const ver = spawnSync(outfile, ['--version'], {encoding: 'utf8', timeout: 10_000});
-    const help = spawnSync(outfile, ['--help'], {encoding: 'utf8', timeout: 10_000});
-    if (ver.status !== 0 || help.status !== 0 || !help.stdout.includes('Cosmew')) {
-      throw new Error(
-        `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}): ${ver.stderr || help.stderr}`,
-      );
+    const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'apps', 'cli', 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const smokeHome = mkdtempSync(join(tmpdir(), 'cosmew-bin-smoke-'));
+    try {
+      const smokeEnv = {...process.env, COSMEW_HOME: smokeHome, COSMEW_NO_UPDATE_CHECK: '1'};
+      const ver = spawnSync(outfile, ['--version'], {encoding: 'utf8', timeout: 10_000, env: smokeEnv});
+      const help = spawnSync(outfile, ['--help'], {encoding: 'utf8', timeout: 10_000, env: smokeEnv});
+      const themes = spawnSync(outfile, ['themes', 'list', '--json'], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: smokeEnv,
+      });
+      if (
+        ver.status !== 0 ||
+        !ver.stdout.includes(`cosmew ${cliPkg.version}`) ||
+        help.status !== 0 ||
+        !help.stdout.includes('Cosmew') ||
+        themes.status !== 0
+      ) {
+        throw new Error(
+          `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}, themes=${themes.status}): ${ver.stderr || help.stderr || themes.stderr}`,
+        );
+      }
+      smokePassed = true;
+    } finally {
+      rmSync(smokeHome, {recursive: true, force: true});
     }
-    smokePassed = true;
   }
 
   return {target: options.target, outfile, bytes: stat.size, sha256, crossCompiled, smokePassed};

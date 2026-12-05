@@ -18,6 +18,8 @@ TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` l�
 
 Desktop notifications and terminal focus reporting. [ADR 0150](adr/0150-desktop-notifications.md) · [IPC contract](contracts/remote-ipc.md)
 
+npm distribution (wrapper + native platform packages) and built-in self-update (`cosmew update`, `/update`). [ADR 0171](adr/0171-npm-distribution-and-self-update.md)
+
 Interactive workspace trust and Claude-compatible user keybindings: [ADR 0075](adr/0075-persistent-workspace-consent-and-claude-keybindings.md).
 
 Provider sign-in, the unified `/model` picker, and custom provider configuration. [ADR 0135](adr/0135-opencode-style-login-and-model-picker.md) · [User guide](subsystems/providers-and-auth.md)

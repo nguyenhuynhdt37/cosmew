@@ -1,0 +1,40 @@
+export {
+  compareSemver,
+  detectInstallMethod,
+  hostReleaseAssetName,
+  isNewerVersion,
+  parseSemver,
+  type DetectedInstall,
+  type DetectInstallOptions,
+  type InstallMethod,
+  type ParsedSemver,
+} from './detect';
+export {
+  buildReleaseUrl,
+  checkForUpdate,
+  checkForUpdateQuietly,
+  COSMEW_NPM_PACKAGE,
+  DEFAULT_CHECK_TTL_MS,
+  DEFAULT_NPM_REGISTRY,
+  fetchRegistryDistTagVersion,
+  isAllowedRegistryUrl,
+  readUpdateCache,
+  readUserUpdatePreferences,
+  updateCachePath,
+  writeUpdateCache,
+  type CheckForUpdateOptions,
+  type UpdateCacheRecord,
+  type UpdateCheckResult,
+  type UserUpdatePreferences,
+} from './check';
+export {
+  packageManagerUpgradeCommand,
+  parseSha256Sums,
+  replaceStandaloneBinary,
+  retireIdleDetachedBackends,
+  runSelfUpdate,
+  type CommandRunner,
+  type RunSelfUpdateOptions,
+  type RunSelfUpdateResult,
+} from './install';
+export {UPDATE_HELP, updateCli} from './cli';

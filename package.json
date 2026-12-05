@@ -32,6 +32,8 @@
     "build:tui": "bun --config=/dev/null --no-env-file apps/tui/src/solid/build-tui.ts",
     "build:binary": "bun scripts/build-binary.ts",
     "build:binary:all": "bun scripts/build-binary.ts --all",
+    "stage:npm": "bun scripts/stage-npm-packages.ts",
+    "publish:npm:dry": "bun scripts/publish-npm.ts --dry-run",
     "quality": "bun run typecheck && bun run lint && bun run test",
     "test:native": "bun scripts/test.ts native",
     "test:pty": "bun scripts/test.ts pty",

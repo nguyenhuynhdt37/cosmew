@@ -1,0 +1,374 @@
+import {describe, expect, test} from 'bun:test';
+import {createHash} from 'node:crypto';
+import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {parseSlashCommand} from '@cosmew/sdk';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
+import {
+  checkForUpdate,
+  checkForUpdateQuietly,
+  compareSemver,
+  detectInstallMethod,
+  hostReleaseAssetName,
+  isAllowedRegistryUrl,
+  isNewerVersion,
+  packageManagerUpgradeCommand,
+  parseSemver,
+  parseSha256Sums,
+  readUpdateCache,
+  readUserUpdatePreferences,
+  runSelfUpdate,
+} from '../../apps/cli/src/updater';
+
+function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-update-test-'));
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => rmSync(dir, {recursive: true, force: true}));
+}
+
+describe('SemVer parsing and install method detection', () => {
+  test('compares stable and prerelease SemVer strings accurately', () => {
+    expect(parseSemver('v1.2.3-beta.1')).toEqual({major: 1, minor: 2, patch: 3, prerelease: ['beta', '1']});
+    expect(parseSemver('not-a-version')).toBeNull();
+    expect(compareSemver('0.2.0', '0.2.0')).toBe(0);
+    expect(compareSemver('0.3.0', '0.2.9')).toBe(1);
+    expect(compareSemver('0.3.0-beta.1', '0.3.0-beta.2')).toBe(-1);
+    expect(compareSemver('0.3.0-beta.2', '0.3.0')).toBe(-1);
+    expect(isNewerVersion('0.3.0', '0.2.0')).toBe(true);
+    expect(isNewerVersion('0.2.0', '0.2.0')).toBe(false);
+    expect(isNewerVersion('0.2.0-beta.1', '0.2.0')).toBe(false);
+  });
+
+  test('detects npm, bun, pnpm, yarn, homebrew, standalone, and source installations', () => {
+    const id = (p: string) => p;
+    expect(
+      detectInstallMethod({
+        execPath: '/usr/local/lib/node_modules/cosmew-darwin-arm64/bin/cosmew-darwin-arm64',
+        wrapperPath: '/usr/local/lib/node_modules/cosmew/bin/cosmew.cjs',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('npm');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/Users/dev/.bun/install/global/node_modules/cosmew-darwin-arm64/bin/cosmew-darwin-arm64',
+        wrapperPath: '/Users/dev/.bun/install/global/node_modules/cosmew/bin/cosmew.cjs',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('bun');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/Users/dev/Library/pnpm/global/5/node_modules/cosmew-darwin-arm64/bin/cosmew-darwin-arm64',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('pnpm');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/Users/dev/.config/yarn/global/node_modules/cosmew-darwin-arm64/bin/cosmew-darwin-arm64',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('yarn');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/opt/homebrew/Cellar/cosmew/0.2.0/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('homebrew');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('standalone');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('bun');
+
+    expect(
+      detectInstallMethod({
+        execPath: '/opt/bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }).method,
+    ).toBe('source');
+  });
+
+  test('validates registry URLs (HTTPS or loopback HTTP only)', () => {
+    expect(isAllowedRegistryUrl('https://registry.npmjs.org')).toBe(true);
+    expect(isAllowedRegistryUrl('http://127.0.0.1:4873')).toBe(true);
+    expect(isAllowedRegistryUrl('http://localhost:4873')).toBe(true);
+    expect(isAllowedRegistryUrl('http://evil.example.com')).toBe(false);
+    expect(isAllowedRegistryUrl('file:///etc/passwd')).toBe(false);
+  });
+});
+
+describe('update check caching and user preferences', () => {
+  test('queries loopback registry, caches with 0600, and serves cached result within TTL', async () => {
+    await withTempDir(async dir => {
+      let hits = 0;
+      const server = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch(req) {
+          hits++;
+          const url = new URL(req.url);
+          if (url.pathname === '/cosmew/latest') {
+            return Response.json({name: 'cosmew', version: '0.3.0'});
+          }
+          return new Response('not found', {status: 404});
+        },
+      });
+      try {
+        const registry = `http://127.0.0.1:${server.port}`;
+        const first = await checkForUpdate({
+          currentVersion: '0.2.0',
+          stateDirectory: dir,
+          registry,
+          now: () => 1_000_000,
+          installMethod: 'npm',
+        });
+        expect(first.updateAvailable).toBe(true);
+        expect(first.latestVersion).toBe('0.3.0');
+        expect(first.fromCache).toBe(false);
+        expect(hits).toBe(1);
+
+        const cache = readUpdateCache(dir);
+        expect(cache?.latestVersion).toBe('0.3.0');
+        if (process.platform !== 'win32') {
+          expect(lstatSync(join(dir, 'update-check.json')).mode & 0o777).toBe(0o600);
+        }
+
+        const second = await checkForUpdate({
+          currentVersion: '0.2.0',
+          stateDirectory: dir,
+          registry,
+          now: () => 1_000_500,
+          installMethod: 'npm',
+        });
+        expect(second.fromCache).toBe(true);
+        expect(second.latestVersion).toBe('0.3.0');
+        expect(hits).toBe(1);
+      } finally {
+        server.stop(true);
+      }
+    });
+  });
+
+  test('respects COSMEW_NO_UPDATE_CHECK, CI, user settings.json, and swallows network errors quietly', async () => {
+    await withTempDir(async dir => {
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({updates: {autoCheck: false, channel: 'beta'}}), 'utf8');
+      const prefs = readUserUpdatePreferences(dir, {});
+      expect(prefs.autoCheck).toBe(false);
+      expect(prefs.channel).toBe('beta');
+
+      let called = false;
+      const skipped = await checkForUpdateQuietly({
+        stateDirectory: dir,
+        env: {},
+        fetcher: async () => {
+          called = true;
+          return Response.json({version: '9.9.9'});
+        },
+      });
+      expect(skipped).toBeNull();
+      expect(called).toBe(false);
+
+      const envDisabled = await checkForUpdateQuietly({
+        stateDirectory: join(dir, 'clean'),
+        env: {COSMEW_NO_UPDATE_CHECK: '1'},
+      });
+      expect(envDisabled).toBeNull();
+
+      const quietError = await checkForUpdateQuietly({
+        stateDirectory: join(dir, 'clean2'),
+        env: {},
+        fetcher: async () => {
+          throw new Error('network unreachable');
+        },
+      });
+      expect(quietError).toBeNull();
+    });
+  });
+});
+
+describe('self-update execution (package managers, source, and SHA-256 standalone)', () => {
+  test('builds exact upgrade commands per package manager and executes via runner', async () => {
+    expect(packageManagerUpgradeCommand('npm', '0.3.0')).toEqual({
+      command: 'npm',
+      args: ['install', '-g', 'cosmew@0.3.0'],
+    });
+    expect(packageManagerUpgradeCommand('bun', '0.3.0')).toEqual({command: 'bun', args: ['add', '-g', 'cosmew@0.3.0']});
+    expect(packageManagerUpgradeCommand('pnpm', '0.3.0')).toEqual({
+      command: 'pnpm',
+      args: ['add', '-g', 'cosmew@0.3.0'],
+    });
+    expect(packageManagerUpgradeCommand('yarn', '0.3.0')).toEqual({
+      command: 'yarn',
+      args: ['global', 'add', 'cosmew@0.3.0'],
+    });
+    expect(packageManagerUpgradeCommand('homebrew', '0.3.0')).toEqual({command: 'brew', args: ['upgrade', 'cosmew']});
+
+    await withTempDir(async dir => {
+      const invoked: Array<{command: string; args: string[]}> = [];
+      const result = await runSelfUpdate({
+        currentVersion: '0.2.0',
+        targetVersion: '0.3.0',
+        method: 'npm',
+        stateDirectory: dir,
+        retireBackends: false,
+        runner: async req => {
+          invoked.push({command: req.command, args: req.args});
+          return {exitCode: 0, stdout: 'added 1 package', stderr: ''};
+        },
+      });
+      expect(result.status).toBe('updated');
+      expect(result.restartRequired).toBe(true);
+      expect(invoked).toEqual([{command: 'npm', args: ['install', '-g', 'cosmew@0.3.0']}]);
+    });
+  });
+
+  test('never overwrites a source checkout and instructs git pull', async () => {
+    await withTempDir(async dir => {
+      const result = await runSelfUpdate({
+        currentVersion: '0.2.0',
+        targetVersion: '0.3.0',
+        method: 'source',
+        stateDirectory: dir,
+        retireBackends: false,
+      });
+      expect(result.status).toBe('manual');
+      expect(result.message).toContain('git pull');
+    });
+  });
+
+  test('standalone update verifies SHA-256 against SHA256SUMS.txt and rejects tampered binaries', async () => {
+    await withTempDir(async dir => {
+      const asset = hostReleaseAssetName('darwin', 'arm64')!;
+      const goodBytes = Buffer.from('#!/bin/sh\necho cosmew 0.3.0\n', 'utf8');
+      const goodSha = createHash('sha256').update(goodBytes).digest('hex');
+      const badSha = '0'.repeat(64);
+      let serveTampered = false;
+
+      expect(parseSha256Sums(`${goodSha}  ${asset}\n`).get(asset)).toBe(goodSha);
+
+      const server = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch(req) {
+          const url = new URL(req.url);
+          if (url.pathname === `/v0.3.0/SHA256SUMS.txt`) {
+            return new Response(`${serveTampered ? badSha : goodSha}  ${asset}\n`);
+          }
+          if (url.pathname === `/v0.3.0/${asset}`) {
+            return new Response(goodBytes);
+          }
+          return new Response('not found', {status: 404});
+        },
+      });
+
+      try {
+        const binDir = join(dir, 'bin');
+        mkdirSync(binDir, {recursive: true});
+        const exePath = join(binDir, 'cosmew');
+        writeFileSync(exePath, 'old-binary-v0.2.0', 'utf8');
+        if (process.platform !== 'win32') chmodSync(exePath, 0o755);
+
+        serveTampered = true;
+        const failed = await runSelfUpdate({
+          currentVersion: '0.2.0',
+          targetVersion: '0.3.0',
+          method: 'standalone',
+          execPath: exePath,
+          platform: 'darwin',
+          arch: 'arm64',
+          stateDirectory: dir,
+          releaseBaseUrl: `http://127.0.0.1:${server.port}`,
+          retireBackends: false,
+        });
+        expect(failed.status).toBe('failed');
+        expect(failed.message).toContain('SHA-256 verification failed');
+        expect(readFileSync(exePath, 'utf8')).toBe('old-binary-v0.2.0');
+
+        serveTampered = false;
+        const updated = await runSelfUpdate({
+          currentVersion: '0.2.0',
+          targetVersion: '0.3.0',
+          method: 'standalone',
+          execPath: exePath,
+          platform: 'darwin',
+          arch: 'arm64',
+          stateDirectory: dir,
+          releaseBaseUrl: `http://127.0.0.1:${server.port}`,
+          retireBackends: false,
+        });
+        expect(updated.status).toBe('updated');
+        expect(readFileSync(exePath)).toEqual(goodBytes);
+        expect(existsSync(join(binDir, 'cosmew.old'))).toBe(false);
+      } finally {
+        server.stop(true);
+      }
+    });
+  });
+});
+
+describe('TUI /update and /upgrade slash commands', () => {
+  test('parses /update and /upgrade as active SDK commands and dispatches to CommandHost', async () => {
+    const parsedUpdate = parseSlashCommand('/update check');
+    expect(parsedUpdate.error).toBeUndefined();
+    expect(parsedUpdate.definition?.handler).toBe('update');
+    expect(parsedUpdate.args).toBe('check');
+
+    const parsedUpgrade = parseSlashCommand('/upgrade 0.3.0');
+    expect(parsedUpgrade.error).toBeUndefined();
+    expect(parsedUpgrade.definition?.handler).toBe('update');
+    expect(parsedUpgrade.args).toBe('0.3.0');
+
+    const notices: string[] = [];
+    const host: CommandHost = {
+      client: {} as CommandHost['client'],
+      busy: () => false,
+      open: () => {},
+      notice: text => notices.push(text),
+      reset: () => {},
+      submit: () => false,
+      exit: () => {},
+      checkForUpdate: async () => ({
+        currentVersion: '0.2.0',
+        latestVersion: '0.3.0',
+        updateAvailable: true,
+        installMethod: 'npm',
+      }),
+      runUpdate: async opts => ({
+        status: 'updated',
+        currentVersion: '0.2.0',
+        targetVersion: opts?.targetVersion ?? '0.3.0',
+        installMethod: 'npm',
+        restartRequired: true,
+        message: `Updated Cosmew to v${opts?.targetVersion ?? '0.3.0'} via npm.`,
+      }),
+    };
+
+    await routeCommand(host, '/update check');
+    expect(notices[0]).toContain('Update available: Cosmew v0.3.0');
+
+    await routeCommand(host, '/upgrade 0.3.0');
+    expect(notices[1]).toContain('Updated Cosmew to v0.3.0 via npm.');
+  });
+});

@@ -422,26 +422,54 @@ export interface BackendProcessHandle {
   close(timeoutMs?: number): Promise<void>;
 }
 
+/** Build launcher arguments for spawning `__backend` from either source or a compiled Bun binary. */
+export function buildBackendSpawnArgs(options: {
+  execPath?: string;
+  cliEntryPath?: string;
+  modulePath?: string;
+  profileDirectory?: string;
+  workspace: string;
+  connectMcp?: boolean;
+  permissionArgs?: readonly string[];
+}): string[] {
+  const execPath = options.execPath ?? process.execPath;
+  const modulePath = options.modulePath ?? import.meta.path;
+  const isCompiledBinary = !options.cliEntryPath && modulePath.startsWith('/$bunfs/');
+  const cliEntryPath = options.cliEntryPath ?? resolve(import.meta.dir, 'index.ts');
+  return [
+    execPath,
+    ...(isCompiledBinary
+      ? []
+      : [
+          ...(options.profileDirectory ? ['--cpu-prof', `--cpu-prof-dir=${options.profileDirectory}`] : []),
+          '--config=/dev/null',
+          '--no-env-file',
+          cliEntryPath,
+        ]),
+    '__backend',
+    '--workspace',
+    resolve(options.workspace),
+    ...(options.connectMcp ? ['--connect-mcp'] : []),
+    ...(options.permissionArgs ?? []),
+  ];
+}
+
 /**
  * Spawns the Cosmew backend in a separate Bun child process over Bun IPC
  * and returns a connected `RemoteCosmewClient`.
  */
 export async function spawnBackendProcess(options: SpawnBackendProcessOptions): Promise<BackendProcessHandle> {
   const workspace = resolve(options.workspace);
-  const cliEntryPath = options.cliEntryPath ?? resolve(import.meta.dir, 'index.ts');
   const env = options.env ?? process.env;
   const profileDirectory = env.COSMEW_BACKEND_CPU_PROF && resolve(workspace, env.COSMEW_BACKEND_CPU_PROF);
   if (profileDirectory) await mkdir(profileDirectory, {recursive: true, mode: 0o700});
-  const args = [
-    process.execPath,
-    ...(profileDirectory ? ['--cpu-prof', `--cpu-prof-dir=${profileDirectory}`] : []),
-    cliEntryPath,
-    '__backend',
-    '--workspace',
+  const args = buildBackendSpawnArgs({
+    cliEntryPath: options.cliEntryPath,
+    profileDirectory: profileDirectory || undefined,
     workspace,
-    ...(options.connectMcp ? ['--connect-mcp'] : []),
-    ...(options.permissionArgs ?? []),
-  ];
+    connectMcp: options.connectMcp,
+    permissionArgs: options.permissionArgs,
+  });
 
   const messageListeners = new Set<(message: RemoteBackendMessage) => void>();
   const exitListeners = new Set<(event: BackendExitedEvent) => void>();

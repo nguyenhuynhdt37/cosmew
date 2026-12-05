@@ -24,9 +24,28 @@ Cosmew is a coding agent built with TypeScript and Bun. It connects directly to 
 
 ## Get started
 
-Requires **Bun 1.4.4** and Git. Bun runs the TypeScript source directly; no application build is needed.
+### 1. Install via npm or Bun (prebuilt native binary)
 
-### 1. Install from source
+```sh
+npm install -g cosmew
+# or
+bun add -g cosmew
+```
+
+The `cosmew` package automatically installs the prebuilt native binary for your platform (`cosmew-darwin-arm64`, `cosmew-darwin-x64`, `cosmew-linux-x64`, `cosmew-linux-arm64`, or `cosmew-windows-x64`) without requiring Bun on your machine.
+
+To check for or install updates directly:
+
+```sh
+cosmew update --check
+cosmew update        # alias: cosmew upgrade (or /update inside the TUI)
+```
+
+Disable automatic background update checks with `COSMEW_NO_UPDATE_CHECK=1` or `"updates": {"autoCheck": false}` in `~/.cosmew/settings.json`.
+
+### 2. Install from source
+
+Requires **Bun 1.4.4** and Git. Bun runs the TypeScript source directly; no application build is needed.
 
 ```sh
 git clone https://github.com/nguyenhuynhdt37/cosmew.git
@@ -37,7 +56,7 @@ bun run link:cli
 
 Bun registers `cosmew` in its global bin directory, normally `~/.bun/bin`. Add that directory to your `PATH` if the command is unavailable.
 
-### 2. Open your project
+### 3. Open your project
 
 ```sh
 cd /path/to/your-project
@@ -46,7 +65,7 @@ cosmew
 
 On first launch, choose a theme, optionally sign in, and review folder trust. You can also start from this checkout with `bun run cosmew`.
 
-### 3. Connect and start coding
+### 4. Connect and start coding
 
 ```text
 /login
@@ -89,7 +108,7 @@ Start with a request, review the proposed actions, and approve access when neede
 | `/usage`, `/context` | Inspect usage and context capacity. |
 | `/permissions`, `/sandbox` | Review access rules and sandbox settings. |
 | `/config`, `/theme` | Adjust behavior and appearance. |
-| `/status`, `/doctor`, `/help` | Check the active setup and available commands. |
+| `/status`, `/doctor`, `/update`, `/help` | Check setup, diagnose connectivity, update Cosmew, or browse commands. |
 
 ### Keyboard essentials
 

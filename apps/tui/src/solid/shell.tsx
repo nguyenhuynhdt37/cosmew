@@ -60,6 +60,7 @@ import {onSelectionCopied} from './selection-copy';
 import {installRemotePrompts} from './hooks/remote-prompts';
 import {verificationChipLabel} from '../core/features/status/verification';
 import {verificationDriftNotice} from '../core/features/verification/logic';
+import type {TuiUpdateCheck, TuiUpdateResult} from '../types';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -83,6 +84,8 @@ export interface SolidShellProps {
   setTerminalTitle?: (title: string) => void;
   detachOnExit?: boolean;
   registerShutdown?: (shutdown: () => Promise<void>) => void;
+  checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
+  runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
 }
 
 const SHELL_SHUTDOWN_TIMEOUT_MS = 300;
@@ -306,6 +309,28 @@ export function SolidShell(props: SolidShellProps) {
   const remote = props.detachOnExit && isRemoteClient(client) ? (client as RemoteCosmewClient) : undefined;
   const hostReady = props.client === undefined || (!!remote && remote.workspaceTrusted() && remote.toolsEnabled());
   const [ready, setReady] = createSignal(hostReady);
+  let startupUpdateChecked = false;
+  createEffect(() => {
+    if (!ready() || startupUpdateChecked || !props.checkForUpdate) return;
+    startupUpdateChecked = true;
+    const check = props.checkForUpdate;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      void check({force: false, signal: abort.signal})
+        .then(result => {
+          if (!mounted || closing || !result?.updateAvailable) return;
+          notices.addNotice(
+            `Cosmew v${result.latestVersion} available (current v${result.currentVersion}) — run /update or cosmew update.`,
+          );
+        })
+        .catch(() => {});
+    }, 1500);
+    timer.unref?.();
+    onCleanup(() => {
+      clearTimeout(timer);
+      abort.abort();
+    });
+  });
   const showHero = createMemo(() => fullscreen() && !detail.detailed && transcript.items.length === 0);
   const heroRows = () => Math.max(1, terminal().rows - 6 - (status().sessionTitle ? 1 : 0));
   const heroContext = createMemo(
@@ -518,6 +543,8 @@ export function SolidShell(props: SolidShellProps) {
         resetToHero = showHero() && parseSlashCommand(value).definition?.handler === 'clear';
       },
       setTheme: id => theme.engine.setTheme(id),
+      checkForUpdate: props.checkForUpdate,
+      runUpdate: props.runUpdate,
       submit: submission.submit,
       exit: requestExit,
       exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.snapshot())).content),

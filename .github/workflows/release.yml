@@ -1,0 +1,167 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to package (defaults to apps/cli/package.json)'
+        required: false
+        type: string
+      publish_npm:
+        description: 'Publish packages to npm (leave unchecked for dry-run)'
+        required: false
+        default: false
+        type: boolean
+      npm_tag:
+        description: 'Optional npm dist-tag override (e.g. latest, beta)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Resolve and validate version
+        id: meta
+        shell: bash
+        run: |
+          CLI_VER=$(bun -e "const p = await Bun.file('apps/cli/package.json').json(); console.log(p.version);")
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VER="${TAG_NAME#v}"
+            if [[ "$TAG_VER" != "$CLI_VER" ]]; then
+              echo "Tag version ($TAG_VER) does not match apps/cli/package.json ($CLI_VER)." >&2
+              exit 1
+            fi
+            echo "version=$TAG_VER" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          else
+            VER="${{ inputs.version }}"
+            VER="${VER:-$CLI_VER}"
+            echo "version=$VER" >> "$GITHUB_OUTPUT"
+            echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Typecheck and lint
+        run: bun run typecheck && bun run lint
+
+  build:
+    name: Build binary (${{ matrix.target }})
+    needs: verify
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: macos-14
+            filename: cosmew-darwin-arm64
+          - target: darwin-x64
+            os: macos-15-intel
+            filename: cosmew-darwin-x64
+          - target: linux-x64
+            os: ubuntu-latest
+            filename: cosmew-linux-x64
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            filename: cosmew-linux-arm64
+          - target: windows-x64
+            os: windows-latest
+            filename: cosmew-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Compile native binary with smoke test
+        run: bun scripts/build-binary.ts --target ${{ matrix.target }} --outdir dist/bin --smoke --no-checksum
+      - name: Upload compiled binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmew-bin-${{ matrix.target }}
+          path: dist/bin/${{ matrix.filename }}
+          retention-days: 7
+
+  release:
+    name: Stage npm, GitHub Release & Publish
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Download all platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cosmew-bin-*
+          path: dist/bin
+          merge-multiple: true
+      - name: Ensure Unix executable bits and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          chmod +x dist/bin/cosmew-darwin-arm64 dist/bin/cosmew-darwin-x64 dist/bin/cosmew-linux-x64 dist/bin/cosmew-linux-arm64
+          (cd dist/bin && sha256sum cosmew-darwin-arm64 cosmew-darwin-x64 cosmew-linux-x64 cosmew-linux-arm64 cosmew-windows-x64.exe > SHA256SUMS.txt)
+          cat dist/bin/SHA256SUMS.txt
+      - name: Stage npm packages
+        run: bun scripts/stage-npm-packages.ts --bin-dir dist/bin --out-dir dist/npm --version ${{ needs.verify.outputs.version }}
+      - name: Verify npm pack dry-run
+        run: bun scripts/publish-npm.ts --dir dist/npm --dry-run
+      - name: Create GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ needs.verify.outputs.tag }}" \
+            dist/bin/cosmew-darwin-arm64 \
+            dist/bin/cosmew-darwin-x64 \
+            dist/bin/cosmew-linux-x64 \
+            dist/bin/cosmew-linux-arm64 \
+            dist/bin/cosmew-windows-x64.exe \
+            dist/bin/SHA256SUMS.txt \
+            --title "Cosmew ${{ needs.verify.outputs.tag }}" \
+            --generate-notes \
+            --verify-tag
+      - name: Publish to npm (OIDC Trusted Publishing with provenance)
+        if: github.event_name == 'push' || inputs.publish_npm == true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ -n "${{ inputs.npm_tag }}" ]]; then
+            EXTRA_ARGS+=(--tag "${{ inputs.npm_tag }}")
+          fi
+          bun scripts/publish-npm.ts --dir dist/npm --provenance "${EXTRA_ARGS[@]}"

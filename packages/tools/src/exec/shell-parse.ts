@@ -1,5 +1,8 @@
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import type {ShellParsers} from '@cosmew/security';
+import runtimeWasmAsset from 'web-tree-sitter/web-tree-sitter.wasm' with {type: 'file'};
+import bashWasmAsset from 'tree-sitter-bash/tree-sitter-bash.wasm' with {type: 'file'};
 
 /**
  * Bash parsing with tree-sitter, ported from Codex `shell-command/src/bash.rs` (openai/codex
@@ -32,18 +35,37 @@ type Parser = {parse(source: string): {rootNode: Node; delete(): void} | null};
 let parser: Parser | null = null;
 let loading: Promise<boolean> | null = null;
 
+async function readWasmBytes(assetPath: string, fallbackSpec: string): Promise<Uint8Array> {
+  try {
+    if (typeof Bun !== 'undefined') {
+      const file = Bun.file(assetPath);
+      if (await file.exists()) return new Uint8Array(await file.arrayBuffer());
+    }
+    return new Uint8Array(readFileSync(assetPath));
+  } catch {
+    const require = createRequire(import.meta.url);
+    return new Uint8Array(readFileSync(require.resolve(fallbackSpec)));
+  }
+}
+
 /** Load the parser once; resolves false (and stays unavailable) when the WASM cannot be loaded. */
 export function ensureShellParser(): Promise<boolean> {
   if (parser) return Promise.resolve(true);
   return (loading ??= (async () => {
     try {
-      const require = createRequire(import.meta.url);
       const {Parser, Language} = (await import('web-tree-sitter')) as unknown as {
-        Parser: {init(): Promise<void>; new (): Parser & {setLanguage(language: unknown): void}};
-        Language: {load(path: string): Promise<unknown>};
+        Parser: {
+          init(moduleOptions?: {wasmBinary?: Uint8Array}): Promise<void>;
+          new (): Parser & {setLanguage(language: unknown): void};
+        };
+        Language: {load(input: string | Uint8Array): Promise<unknown>};
       };
-      await Parser.init();
-      const language = await Language.load(require.resolve('tree-sitter-bash/tree-sitter-bash.wasm'));
+      const [runtimeWasm, bashWasm] = await Promise.all([
+        readWasmBytes(runtimeWasmAsset, 'web-tree-sitter/web-tree-sitter.wasm'),
+        readWasmBytes(bashWasmAsset, 'tree-sitter-bash/tree-sitter-bash.wasm'),
+      ]);
+      await Parser.init({wasmBinary: runtimeWasm});
+      const language = await Language.load(bashWasm);
       const instance = new Parser();
       instance.setLanguage(language);
       parser = instance;

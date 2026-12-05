@@ -6,6 +6,9 @@ try {
   if (process.argv[2] === '__backend') {
     const {runBackendHost} = await import('./backend-host');
     await runBackendHost(process.argv.slice(3));
+  } else if (process.argv[2] === 'update' || process.argv[2] === 'upgrade') {
+    const {updateCli} = await import('./updater/cli');
+    process.exitCode = await updateCli(process.argv.slice(3));
   } else if (process.argv.length === 3 && ['--version', '-v', '-V', 'version'].includes(process.argv[2]!)) {
     const {version} = await import('../package.json');
     process.stdout.write(`cosmew ${version}\n`);

@@ -15,6 +15,7 @@ import {
 } from '@cosmew/contracts';
 import {parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
 import {verificationRerunPrompt, verificationReport, verificationStatusNotice} from './verification/logic';
+import type {TuiUpdateCheck, TuiUpdateResult} from '../../types';
 
 export interface CommandHost {
   client: CosmewClient;
@@ -25,6 +26,8 @@ export interface CommandHost {
   notice(text: string): void;
   reset(): void;
   setTheme?(id: string): Promise<unknown>;
+  checkForUpdate?(options?: {force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateCheck | null>;
+  runUpdate?(options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateResult>;
   copyText?(text: string): Promise<boolean>;
   responseText?(index: number): string | undefined;
   choose?(
@@ -483,6 +486,50 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
         await host.beforeWork?.();
         host.notice(await client.diagnose(host.signal));
         break;
+      case 'update': {
+        const trimmed = (args ?? '').trim();
+        const tokens = trimmed ? trimmed.split(/\s+/) : [];
+        const checkOnly = tokens.includes('check') || tokens.includes('--check');
+        const force = tokens.includes('--force');
+        const versionToken = tokens.find(t => !t.startsWith('-') && t !== 'check');
+        await host.beforeWork?.();
+        if (checkOnly) {
+          if (!host.checkForUpdate) {
+            host.notice('Update check is unavailable in this host. Run `cosmew update --check` from your terminal.');
+            break;
+          }
+          try {
+            const check = await host.checkForUpdate({force: true, signal: host.signal});
+            if (!check) {
+              host.notice('Could not check for updates. Run `cosmew update --check` from your terminal.');
+            } else if (check.updateAvailable) {
+              host.notice(
+                `Update available: Cosmew v${check.latestVersion} (current v${check.currentVersion}, install: ${check.installMethod}). Run /update to upgrade.`,
+              );
+            } else {
+              host.notice(`Cosmew is up to date (v${check.currentVersion}, install: ${check.installMethod}).`);
+            }
+          } catch (error) {
+            host.notice(`Update check failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+          break;
+        }
+        if (!host.runUpdate) {
+          host.notice('Self-update is unavailable in this host. Run `cosmew update` from your terminal.');
+          break;
+        }
+        try {
+          const result = await host.runUpdate({
+            ...(versionToken ? {targetVersion: versionToken} : {}),
+            force,
+            signal: host.signal,
+          });
+          host.notice(result.message);
+        } catch (error) {
+          host.notice(`Update failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        break;
+      }
       case 'backend': {
         const backend = client.status().executionBackend;
         host.notice(
