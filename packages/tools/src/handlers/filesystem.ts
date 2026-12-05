@@ -9,7 +9,7 @@ import type {ToolHandler} from './types';
 const rangedReadInput = readInput.extend({force: z.boolean().optional()});
 const rangedReadDescriptor = {
   ...readDescriptor,
-  description: readDescriptor.description + ' force:true rereads lines and refreshes edit freshness for editable text.',
+  description: readDescriptor.description + ' force:true rereads lines and refreshes edit freshness.',
   inputSchema: {
     ...readDescriptor.inputSchema,
     properties: {...readDescriptor.inputSchema.properties, force: {type: 'boolean'}},

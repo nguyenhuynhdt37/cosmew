@@ -53,7 +53,7 @@ test('Overrides changes fallback and Config displays saved exclusions/domains', 
     expect(fixture.client.permissionSettings().sandbox.allowUnsandboxedCommands).toBe(false);
     await view.press('\t');
     expect(view.frame()).toContain('npm test');
-    expect(view.frame()).toContain('network.allowedDomains');
+    expect(view.frame()).toContain('Allowed network domains');
   } finally {
     await view.unmount();
   }

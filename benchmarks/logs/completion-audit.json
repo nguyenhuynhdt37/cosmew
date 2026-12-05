@@ -1,0 +1,42 @@
+{
+  "status": "PARTIAL",
+  "formal_comparison_verified": false,
+  "protocol_ids_checked": 94,
+  "groups_checked": 9,
+  "verified_fixtures": 13,
+  "registered_task_groups": 40,
+  "pty_runs_current_batch": 15,
+  "pty_raw_runs_preserved": 30,
+  "formal_model_runs": 0,
+  "word_pages_checked_by_extraction": 34,
+  "gates": [
+    {
+      "requirement": "Native harness versions and diagnostic wire trace",
+      "status": "PARTIAL"
+    },
+    {
+      "requirement": "Common live model/provider/effort and budget",
+      "status": "NOT_RUN"
+    },
+    {
+      "requirement": "All 40 scenario groups executable",
+      "status": "PARTIAL"
+    },
+    {
+      "requirement": "Dictionary and formal status slots",
+      "status": "DERIVED"
+    },
+    {
+      "requirement": "Raw task/token/context data and paired formal statistics",
+      "status": "NOT_RUN"
+    },
+    {
+      "requirement": "Cosmew mechanism changes measured in ablation",
+      "status": "NOT_RUN"
+    },
+    {
+      "requirement": "Vietnamese Word report and reproducible pilot",
+      "status": "PARTIAL"
+    }
+  ]
+}

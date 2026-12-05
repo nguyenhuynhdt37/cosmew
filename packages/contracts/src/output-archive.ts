@@ -2,6 +2,7 @@
 export interface OutputArchiveScope {
   workspace: string;
   session: string;
+  inheritedSessions?: readonly string[];
 }
 export interface OutputArchiveSource {
   tool: string;

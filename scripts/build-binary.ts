@@ -149,6 +149,25 @@ const stubOptionalDevtools: BunPlugin = {
 };
 
 /**
+ * Cosmew renders code fences using bundled highlight.js grammars and parses bash commands using
+ * `packages/tools/src/exec/shell-parse.ts`. OpenTUI's default tree-sitter grammars (~4.9 MiB of
+ * zig/tsx/ts/md/js WASM and query assets) are unused and can be safely stubbed out of compiled binaries.
+ */
+const stubUnusedOpentuiParserAssets: BunPlugin = {
+  name: 'stub-unused-opentui-parser-assets',
+  setup(build) {
+    build.onResolve({filter: /^(?:\.\/assets\/.*\.(?:wasm|scm)|web-tree-sitter\/tree-sitter\.wasm)$/}, ({importer}) => {
+      if (!importer.includes('@opentui')) return undefined;
+      return {path: 'cosmew-opentui-unused-asset', namespace: 'cosmew-stub'};
+    });
+    build.onLoad({filter: /^cosmew-opentui-unused-asset$/, namespace: 'cosmew-stub'}, () => ({
+      contents: 'export default "";',
+      loader: 'js',
+    }));
+  },
+};
+
+/**
  * Compile one standalone Cosmew CLI binary using `Bun.build(..., {compile})`.
  * SolidJS TUI modules are pre-transformed at compile time; dev-only Babel preloads are stubbed.
  */
@@ -171,7 +190,7 @@ export async function buildBinary(options: {
     },
     minify: options.minify ?? true,
     sourcemap: 'none',
-    plugins: [stubRuntimeSolidPreload, solidPlugin, stubOptionalDevtools],
+    plugins: [stubRuntimeSolidPreload, solidPlugin, stubOptionalDevtools, stubUnusedOpentuiParserAssets],
   });
 
   if (!built.success) {
@@ -190,22 +209,28 @@ export async function buildBinary(options: {
     const smokeHome = mkdtempSync(join(tmpdir(), 'cosmew-bin-smoke-'));
     try {
       const smokeEnv = {...process.env, COSMEW_HOME: smokeHome, COSMEW_NO_UPDATE_CHECK: '1'};
-      const ver = spawnSync(outfile, ['--version'], {encoding: 'utf8', timeout: 10_000, env: smokeEnv});
-      const help = spawnSync(outfile, ['--help'], {encoding: 'utf8', timeout: 10_000, env: smokeEnv});
-      const themes = spawnSync(outfile, ['themes', 'list', '--json'], {
-        encoding: 'utf8',
-        timeout: 10_000,
-        env: smokeEnv,
-      });
+      const runSmoke = (args: string[]) =>
+        spawnSync(outfile, args, {
+          cwd: smokeHome,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          encoding: 'utf8',
+          timeout: 10_000,
+          env: smokeEnv,
+        });
+      const ver = runSmoke(['--version']);
+      const help = runSmoke(['--help']);
+      const themes = runSmoke(['themes', 'list', '--json']);
+      const nonTtyTui = runSmoke([]);
       if (
         ver.status !== 0 ||
         !ver.stdout.includes(`cosmew ${cliPkg.version}`) ||
         help.status !== 0 ||
         !help.stdout.includes('Cosmew') ||
-        themes.status !== 0
+        themes.status !== 0 ||
+        nonTtyTui.status !== 0
       ) {
         throw new Error(
-          `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}, themes=${themes.status}): ${ver.stderr || help.stderr || themes.stderr}`,
+          `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}, themes=${themes.status}, nonTtyTui=${nonTtyTui.status}): ${ver.stderr || help.stderr || themes.stderr || nonTtyTui.stderr}`,
         );
       }
       smokePassed = true;
@@ -228,13 +253,14 @@ if (import.meta.main) {
       smoke: {type: 'boolean', default: false},
       checksum: {type: 'boolean', default: true},
       minify: {type: 'boolean', default: true},
+      'allow-broken-cross-compile': {type: 'boolean', default: false},
       help: {type: 'boolean', default: false},
     },
   });
 
   if (values.help) {
     process.stdout.write(
-      `Usage: bun scripts/build-binary.ts [--target host|${Object.keys(BINARY_TARGETS).join('|')}] [--all] [--outdir dist/bin] [--smoke] [--no-checksum]\n`,
+      `Usage: bun scripts/build-binary.ts [--target host|${Object.keys(BINARY_TARGETS).join('|')}] [--all] [--outdir dist/bin] [--smoke] [--no-checksum] [--allow-broken-cross-compile]\n`,
     );
     process.exit(0);
   }
@@ -243,8 +269,13 @@ if (import.meta.main) {
   const results: BuildBinaryResult[] = [];
   for (const target of targets) {
     if (hostTargetKey() !== target.key) {
+      if (!values['allow-broken-cross-compile']) {
+        throw new Error(
+          `Refusing to cross-compile ${target.key} from ${process.platform}-${process.arch}: @opentui/core and @napi-rs/keyring ship platform-specific native bindings that must be built on the target OS/arch (or pass --allow-broken-cross-compile explicitly).`,
+        );
+      }
       process.stderr.write(
-        `Notice: cross-compiling ${target.key} from ${process.platform}-${process.arch}; native @napi-rs/keyring binaries require building on the target OS/arch for OS keyring access (env-var credentials still work).\n`,
+        `Notice: cross-compiling ${target.key} from ${process.platform}-${process.arch}; native @opentui/core and @napi-rs/keyring binaries require building on the target OS/arch.\n`,
       );
     }
     const result = await buildBinary({

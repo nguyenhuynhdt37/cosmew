@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {
+  isToolUnconditionallyDenied,
   permissionRuleDecision,
   type CommandRequest,
   type CommandRuntime,
@@ -142,6 +143,7 @@ async function chain(
     stateDirectory: options.stateDirectory ?? join(home, 'state-not-in-ws'),
     ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
     toolPolicy: name => permissionRuleDecision(client.permissionRules(), {tool: 'Tool', target: name}),
+    permissionRules: () => client.permissionRules(),
     readPolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Read', target: relative}),
     writePolicy: relative => permissionRuleDecision(client.permissionRules(), {tool: 'Edit', target: relative}),
     commandPolicy: request => permissionRuleDecision(client.permissionRules(), request),
@@ -1353,4 +1355,90 @@ test('sandboxed cwd audit always cannot be resolved or saved even in bypass', as
   }
   expect((await pending).status).toBe('denied');
   expect(c.ran).toEqual([]);
+});
+
+test('blanket deny rules hide unconditionally denied tools from discovery while preserving scoped rules and DENIED audit invocation', async () => {
+  const deniedSet = {
+    allow: [],
+    ask: [],
+    deny: ['Bash', 'WebSearch', 'WebFetch', 'Edit', 'Read', 'Tool(agent)', 'mcp__srv__*'],
+  };
+  for (const name of [
+    'exec_command',
+    'write_stdin',
+    'verify_terminal',
+    'web_search',
+    'web_fetch',
+    'edit',
+    'multiedit',
+    'write',
+    'apply_patch',
+    'lsp_rename',
+    'read',
+    'glob',
+    'grep',
+    'lsp',
+    'agent',
+    'agent_message',
+    'agent_wait',
+    'agent_close',
+    'mcp__srv__run',
+  ]) {
+    expect(isToolUnconditionallyDenied(deniedSet, name)).toBe(true);
+  }
+  const writeSet = {allow: [], ask: [], deny: ['Write', 'Bash(*)']};
+  for (const name of ['edit', 'multiedit', 'write', 'apply_patch', 'exec_command', 'write_stdin']) {
+    expect(isToolUnconditionallyDenied(writeSet, name)).toBe(true);
+  }
+
+  const scopedSet = {
+    allow: [],
+    ask: [],
+    deny: ['Bash(printf:*)', 'WebFetch(domain:example.com)', 'Edit(secrets/**)', 'Read(.env)'],
+  };
+  for (const name of ['exec_command', 'write_stdin', 'web_fetch', 'edit', 'write', 'apply_patch', 'read', 'glob']) {
+    expect(isToolUnconditionallyDenied(scopedSet, name)).toBe(false);
+  }
+
+  const scopedChain = await chain({
+    mode: 'acceptEdits',
+    launch: {deny: ['Bash(printf:*)', 'WebFetch(domain:example.com)', 'Edit(secrets/**)', 'Read(.env)']},
+  });
+  const scopedNames = scopedChain.dispatcher.descriptors().map(d => d.name);
+  for (const expectedVisible of ['exec_command', 'write_stdin', 'web_fetch', 'edit', 'write', 'read']) {
+    expect(scopedNames).toContain(expectedVisible);
+  }
+
+  const c = await chain({
+    mode: 'acceptEdits',
+    launch: {deny: ['Bash', 'Tool(agent)', 'WebSearch', 'Tool(web_fetch)', 'Tool(inspect_settings)']},
+  });
+  const offered = c.dispatcher.descriptors().map(d => d.name);
+  for (const hidden of [
+    'exec_command',
+    'write_stdin',
+    'agent',
+    'agent_message',
+    'agent_wait',
+    'agent_close',
+    'web_search',
+    'web_fetch',
+    'inspect_settings',
+  ]) {
+    expect(offered).not.toContain(hidden);
+  }
+  expect(offered).toContain('read');
+  expect(offered).toContain('edit');
+
+  const execAttempt = await c.attempt('exec_command', {cmd: 'echo blocked'});
+  expect(execAttempt).toMatchObject({status: 'denied', code: 'DENIED', prompts: 0});
+  expect(c.ran).toEqual([]);
+  expect(c.audits.filter(a => a.tool === 'exec_command')).toEqual([
+    expect.objectContaining({phase: 'requested'}),
+    expect.objectContaining({phase: 'decided', decision: 'deny'}),
+    expect.objectContaining({phase: 'completed', outcome: 'denied', code: 'DENIED'}),
+  ]);
+
+  const stdinAttempt = await c.attempt('write_stdin', {session_id: SHELL_SESSION, chars: 'ls\n'});
+  expect(stdinAttempt).toMatchObject({status: 'denied', code: 'DENIED', prompts: 0});
 });

@@ -1,0 +1,131 @@
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+  --sl-font: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sl-color-accent-low: #2b1a14;
+  --sl-color-accent: #d77757;
+  --sl-color-accent-high: #f2bba6;
+  --sl-color-white: #f3f4f6;
+  --sl-color-gray-1: #e4e6eb;
+  --sl-color-gray-2: #b4bac5;
+  --sl-color-gray-3: #8a919e;
+  --sl-color-gray-4: #545b68;
+  --sl-color-gray-5: #232732;
+  --sl-color-gray-6: #111318;
+  --sl-color-black: #0a0b0e;
+  --sl-color-bg: #0a0b0e;
+  --sl-color-bg-nav: rgba(10, 11, 14, 0.88);
+  --sl-color-bg-sidebar: #0e1015;
+  --sl-color-hairline-light: rgba(255, 255, 255, 0.08);
+  --sl-color-hairline-shade: rgba(255, 255, 255, 0.13);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #f9ebe5;
+  --sl-color-accent: #b85636;
+  --sl-color-accent-high: #682b18;
+  --sl-color-white: #14161a;
+  --sl-color-gray-1: #1f2329;
+  --sl-color-gray-2: #4b525e;
+  --sl-color-gray-3: #646c7a;
+  --sl-color-gray-4: #949ba7;
+  --sl-color-gray-5: #e5e5df;
+  --sl-color-gray-6: #f0f0ec;
+  --sl-color-black: #f7f7f5;
+  --sl-color-bg: #f7f7f5;
+  --sl-color-bg-nav: rgba(247, 247, 245, 0.9);
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-hairline-light: rgba(20, 22, 26, 0.08);
+  --sl-color-hairline-shade: rgba(20, 22, 26, 0.12);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.12);
+}
+
+.header {
+  backdrop-filter: blur(12px);
+}
+
+.content-panel {
+  padding-inline: clamp(1.25rem, 3vw, 2.75rem);
+  padding-block: 1.75rem 2.5rem;
+}
+
+h1#_top,
+h1[data-page-title],
+.site-title,
+.sl-markdown-content :is(h1, h2, h3, h4) {
+  font-family: 'Space Grotesk Variable', var(--sl-font);
+  letter-spacing: -0.025em;
+}
+
+/* Crisp Rounded Surfaces & Restrained Elevation across Docs */
+.expressive-code .frame,
+.sl-markdown-content pre {
+  border-radius: 16px !important;
+  overflow: hidden;
+  box-shadow: none !important;
+  border: 1px solid var(--sl-color-hairline-shade);
+}
+
+.sl-markdown-content :not(pre) > code {
+  border-radius: 8px !important;
+  padding: 0.18rem 0.48rem;
+}
+
+.card,
+.starlight-aside,
+.pagination-links a {
+  border-radius: 16px !important;
+  padding: 1.25rem 1.5rem !important;
+  box-shadow: none !important;
+}
+
+.sl-link-button,
+site-search button[data-open-modal] {
+  border-radius: 9999px !important;
+  padding-inline: 1rem !important;
+}
+
+nav.sidebar a,
+starlight-toc a {
+  border-radius: 10px !important;
+  padding: 0.45rem 0.75rem;
+}
+
+.sl-markdown-content table {
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.sl-markdown-content th,
+.sl-markdown-content td {
+  padding: 0.75rem 1rem;
+}
+
+.site-title img {
+  height: 1.55rem;
+  width: auto;
+}
+
+starlight-lang-select label {
+  --sl-select-width: 8.75em !important;
+}
+
+starlight-theme-select label {
+  --sl-select-width: 6.75em !important;
+}
+
+starlight-lang-select select,
+starlight-theme-select select {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+  white-space: nowrap;
+}

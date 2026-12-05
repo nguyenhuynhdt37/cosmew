@@ -74,7 +74,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'explore',
     name: 'Explore',
     aliases: ['explorer'],
-    description: 'Read-only codebase search.',
+    description: 'Read-only search.',
     developerInstructions: [
       'You are an explore subagent (strictly read-only).',
       '- Use targeted grep, glob, and lsp calls in parallel; stop and answer once you have sufficient evidence.',
@@ -103,7 +103,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'worker',
     name: 'Worker',
     aliases: [],
-    description: 'Scoped edits. Assign files and preserve others’ changes.',
+    description: 'Scoped edits; assign files and preserve others’ changes.',
     developerInstructions: [
       'You are a worker subagent executing a bounded engineering task.',
       'Rules:',
@@ -122,7 +122,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'general',
     name: 'General',
     aliases: ['default'],
-    description: 'Independent multi-step research and execution.',
+    description: 'Multi-step research and execution.',
     developerInstructions: [
       'You are a general-purpose subagent executing a delegated task end-to-end.',
       'Rules:',
@@ -141,7 +141,7 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     id: 'plan',
     name: 'Plan',
     aliases: [],
-    description: 'Read-only: steps, files, risks, checks.',
+    description: 'Read-only plan: steps, files, risks, checks.',
     developerInstructions: [
       'You are a read-only planning subagent (Plan mode).',
       '- Batch targeted grep, glob, and lsp calls; stop inspecting once you have sufficient evidence.',
@@ -412,9 +412,9 @@ export function buildAgentToolDescription(roleOverrides: Record<string, HostAgen
     })
     .join('\n');
   const text = [
-    'Delegate scoped tasks in isolated contexts. Batch independent calls up to max_threads. Reuse workers via agent_message.',
-    'fork_context: true inherits the parent context. With the same account and model and no worktree isolation, it reuses the parent prompt cache so children can use already-loaded evidence.',
-    'Set model/reasoning_effort only if requested. Custom agent_type names are in project context:',
+    'Delegate scoped tasks in isolated contexts; batch <=max_threads. Reuse via agent_message.',
+    'fork_context:true inherits parent history (only if needed; shares cache on same model/account without worktree).',
+    'Set model/reasoning_effort only if asked. Roles (custom in project context):',
     roles,
   ].join('\n');
   return text.slice(0, 1950);

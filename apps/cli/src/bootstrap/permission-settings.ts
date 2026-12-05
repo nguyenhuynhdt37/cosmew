@@ -25,6 +25,7 @@ import {
   emptySettingsFile,
   mergeSettings,
   parseSettings,
+  parseStandaloneHooksFile,
   sandboxPathGlobs,
   settingsHash,
   type SettingsFile,
@@ -78,9 +79,10 @@ const SCOPE_NAMES: Record<PermissionSettingsScope, string> = {user: 'user', proj
 export class FilePermissionSettings implements PermissionSettingsPort {
   private readonly home: string;
   private readonly paths: Record<PermissionSettingsScope, string>;
+  private readonly hooksPaths: {user: string; project: string};
   private readonly cache = new Map<string, {key: string; loaded: Loaded}>();
   private snapshotCache?: {key: string; value: PermissionSettingsSnapshot};
-  private observedFileStates?: Record<PermissionSettingsScope, string>;
+  private observedFileStates?: Record<string, string>;
   /** Content approved for this session only (`session` answer); never persisted. */
   private readonly sessionTrusted = new Set<string>();
   /** Directories explicitly added via `/add-dir` for this session. */
@@ -95,6 +97,10 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       user: join(options.stateDirectory, 'settings.json'),
       project: join(projectDirectory, 'settings.json'),
       local: join(projectDirectory, 'settings.local.json'),
+    };
+    this.hooksPaths = {
+      user: join(options.stateDirectory, 'hooks.json'),
+      project: join(projectDirectory, 'hooks.json'),
     };
     if (options.migrateLegacyRules !== false) this.migrateLegacyRules();
   }
@@ -120,7 +126,26 @@ export class FilePermissionSettings implements PermissionSettingsPort {
   }
 
   private load(scope: PermissionSettingsScope): Loaded {
-    const path = this.paths[scope];
+    return this.loadWithParser(scope, this.paths[scope], text => {
+      const parsed = parseSettings(text);
+      return {file: parsed.settings, diagnostics: parsed.diagnostics};
+    });
+  }
+
+  private loadHooks(scope: 'user' | 'project'): Loaded {
+    return this.loadWithParser(scope, this.hooksPaths[scope], text => {
+      const parsed = parseStandaloneHooksFile(text);
+      const file = emptySettingsFile();
+      file.hooks = parsed.hooks;
+      return {file, diagnostics: parsed.diagnostics};
+    });
+  }
+
+  private loadWithParser(
+    scope: PermissionSettingsScope,
+    path: string,
+    parser: (text: string) => {file: SettingsFile; diagnostics: string[]},
+  ): Loaded {
     let key = 'missing';
     let stat;
     try {
@@ -131,12 +156,17 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     }
     const cached = this.cache.get(path);
     if (cached && cached.key === key) return cached.loaded;
-    const loaded = this.read(scope, path, stat);
+    const loaded = this.readWithParser(scope, path, stat, parser);
     this.cache.set(path, {key, loaded});
     return loaded;
   }
 
-  private read(scope: PermissionSettingsScope, path: string, stat: ReturnType<typeof lstatSync> | undefined): Loaded {
+  private readWithParser(
+    scope: PermissionSettingsScope,
+    path: string,
+    stat: ReturnType<typeof lstatSync> | undefined,
+    parser: (text: string) => {file: SettingsFile; diagnostics: string[]},
+  ): Loaded {
     const empty = (diagnostic?: string): Loaded => ({
       scope,
       path,
@@ -157,14 +187,14 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     } catch {
       return empty('could not be read; ignored');
     }
-    const parsed = parseSettings(text);
+    const parsed = parser(text);
     return {
       scope,
       path,
       exists: true,
       text,
       hash: settingsHash(text),
-      file: parsed.settings,
+      file: parsed.file,
       diagnostics: parsed.diagnostics,
     };
   }
@@ -193,21 +223,61 @@ export class FilePermissionSettings implements PermissionSettingsPort {
 
   snapshot(): PermissionSettingsSnapshot {
     const loaded = (['user', 'project', 'local'] as const).map(scope => this.load(scope));
+    const loadedHooks = (['user', 'project'] as const).map(scope => this.loadHooks(scope));
     const trustFlags = loaded.map(item => this.isTrusted(item));
+    const hooksTrustFlags = loadedHooks.map(item => this.isTrusted(item));
     const snapshotKey = [
       ...loaded.map(
         (item, index) => `${this.cache.get(item.path)?.key ?? 'missing'}:${item.hash}:${trustFlags[index] ? '1' : '0'}`,
+      ),
+      ...loadedHooks.map(
+        (item, index) =>
+          `${this.cache.get(item.path)?.key ?? 'missing'}:${item.hash}:${hooksTrustFlags[index] ? '1' : '0'}`,
       ),
       this.sessionAdditionalDirectories.join('\0'),
       String(this.migration.length),
     ].join('|');
     if (this.snapshotCache && this.snapshotCache.key === snapshotKey) return this.snapshotCache.value;
-    const layers: SettingsLayer[] = loaded.map((item, index) => ({
-      scope: item.scope,
-      file: item.file,
-      trusted: trustFlags[index]!,
-      baseDir: item.scope === 'user' ? this.home : this.options.workspace,
-    }));
+    const layers: SettingsLayer[] = [
+      ...(loadedHooks[0]!.exists
+        ? [
+            {
+              scope: 'user' as const,
+              file: loadedHooks[0]!.file,
+              trusted: true,
+              baseDir: this.home,
+            },
+          ]
+        : []),
+      {
+        scope: 'user' as const,
+        file: loaded[0]!.file,
+        trusted: trustFlags[0]!,
+        baseDir: this.home,
+      },
+      ...(loadedHooks[1]!.exists
+        ? [
+            {
+              scope: 'project' as const,
+              file: loadedHooks[1]!.file,
+              trusted: hooksTrustFlags[1]!,
+              baseDir: this.options.workspace,
+            },
+          ]
+        : []),
+      {
+        scope: 'project' as const,
+        file: loaded[1]!.file,
+        trusted: trustFlags[1]!,
+        baseDir: this.options.workspace,
+      },
+      {
+        scope: 'local' as const,
+        file: loaded[2]!.file,
+        trusted: trustFlags[2]!,
+        baseDir: this.options.workspace,
+      },
+    ];
     const launch = this.options.launch;
     if (launch || this.legacyOverlay) {
       const file = emptySettingsFile();
@@ -220,7 +290,7 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     const pendingTrust: PendingSettingsTrust[] = [];
     let untrustedHooksCount = 0;
     const files: PermissionSettingsFileInfo[] = loaded.map((item, index) => {
-      const trusted = layers[index]!.trusted;
+      const trusted = trustFlags[index]!;
       if (!trusted && item.scope !== 'user') {
         untrustedHooksCount += countSettingsHooks(item.file);
         pendingTrust.push({
@@ -245,6 +315,19 @@ export class FilePermissionSettings implements PermissionSettingsPort {
         diagnostics: item.diagnostics,
       };
     });
+    const projectHooks = loadedHooks[1]!;
+    if (projectHooks.exists && !hooksTrustFlags[1]!) {
+      const grants = describeLoosening(projectHooks.file);
+      if (grants.length > 0) {
+        untrustedHooksCount += countSettingsHooks(projectHooks.file);
+        pendingTrust.push({
+          scope: 'project',
+          path: projectHooks.path,
+          hash: projectHooks.hash,
+          grants,
+        });
+      }
+    }
     const additionalDirectories = [...new Set([...merged.additionalDirectories, ...this.sessionAdditionalDirectories])];
     const value: PermissionSettingsSnapshot = {
       rules: merged.rules,
@@ -257,24 +340,34 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       pendingTrust,
       diagnostics: [
         ...loaded.flatMap(item => item.diagnostics.map(line => `${SCOPE_NAMES[item.scope]} settings: ${line}`)),
+        ...loadedHooks.flatMap(item => item.diagnostics.map(line => `${SCOPE_NAMES[item.scope]} hooks: ${line}`)),
         ...this.migration,
       ],
     };
     this.snapshotCache = {key: snapshotKey, value};
-    const nextStates: Record<PermissionSettingsScope, string> = {
+    const nextStates: Record<string, string> = {
       user: `${loaded[0]!.exists ? loaded[0]!.hash : 'missing'}:${trustFlags[0] ? '1' : '0'}`,
       project: `${loaded[1]!.exists ? loaded[1]!.hash : 'missing'}:${trustFlags[1] ? '1' : '0'}`,
       local: `${loaded[2]!.exists ? loaded[2]!.hash : 'missing'}:${trustFlags[2] ? '1' : '0'}`,
+      user_hooks: `${loadedHooks[0]!.exists ? loadedHooks[0]!.hash : 'missing'}:1`,
+      project_hooks: `${loadedHooks[1]!.exists ? loadedHooks[1]!.hash : 'missing'}:${hooksTrustFlags[1] ? '1' : '0'}`,
     };
     const prevStates = this.observedFileStates;
     this.observedFileStates = nextStates;
     if (prevStates && this.options.onConfigChange) {
-      for (const item of loaded) {
-        if (prevStates[item.scope] !== nextStates[item.scope]) {
+      const checks: Array<{key: string; source: HookConfigChangeSource; path: string}> = [
+        {key: 'user', source: 'user_settings', path: loaded[0]!.path},
+        {key: 'project', source: 'project_settings', path: loaded[1]!.path},
+        {key: 'local', source: 'local_settings', path: loaded[2]!.path},
+        {key: 'user_hooks', source: 'user_settings', path: loadedHooks[0]!.path},
+        {key: 'project_hooks', source: 'project_settings', path: loadedHooks[1]!.path},
+      ];
+      for (const check of checks) {
+        if (prevStates[check.key] !== nextStates[check.key]) {
           try {
             this.options.onConfigChange({
-              source: `${item.scope}_settings`,
-              filePath: item.path,
+              source: check.source,
+              filePath: check.path,
             });
           } catch {
             /* config-change observers must never disrupt settings loading */
@@ -287,9 +380,11 @@ export class FilePermissionSettings implements PermissionSettingsPort {
 
   trust(path: string, hash: string, persist: boolean): void {
     const scope = (['project', 'local'] as const).find(name => this.paths[name] === path);
-    if (!scope) throw new FutrynError('INVALID_INPUT');
+    const isProjectHooks = this.hooksPaths.project === path;
+    if (!scope && !isProjectHooks) throw new FutrynError('INVALID_INPUT');
     // The approval is for the content the user saw; a file changed since then stays untrusted.
-    if (this.load(scope).hash !== hash) throw new FutrynError('POLICY');
+    const currentHash = isProjectHooks ? this.loadHooks('project').hash : this.load(scope!).hash;
+    if (currentHash !== hash) throw new FutrynError('POLICY');
     this.snapshotCache = undefined;
     if (!persist) {
       this.sessionTrusted.add(`${path}\0${hash}`);

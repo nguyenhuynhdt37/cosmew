@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {EXEC_LIMITS, ToolDispatcher, execDescriptor} from '@cosmew/tools';
+import {explorationGuidance} from '@cosmew/core';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
@@ -73,15 +74,155 @@ test('built-in tool descriptors stay within wire byte budgets', () => {
   const byName = new Map(descriptors.map(d => [d.name, wireBytes(d)]));
   const totalBytes = descriptors.reduce((sum, d) => sum + wireBytes(d), 0);
 
-  expect(totalBytes).toBeLessThanOrEqual(14_500);
-  expect(byName.get('exec_command')).toBeLessThanOrEqual(1_750);
-  expect(Buffer.byteLength(execDescriptor.description, 'utf8')).toBeLessThanOrEqual(380);
-  expect(byName.get('read')).toBeLessThanOrEqual(650);
-  expect(byName.get('glob')).toBeLessThanOrEqual(420);
-  expect(byName.get('grep')).toBeLessThanOrEqual(1_200);
-  expect(byName.get('memory')).toBeLessThanOrEqual(850);
-  expect(byName.get('request_user_input')).toBeLessThanOrEqual(950);
-  expect(byName.get('update_plan')).toBeLessThanOrEqual(600);
+  expect(totalBytes).toBeLessThanOrEqual(11_150);
+  expect(byName.get('exec_command')).toBeLessThanOrEqual(1_230);
+  expect(Buffer.byteLength(execDescriptor.description, 'utf8')).toBeLessThanOrEqual(255);
+  expect(byName.get('read')).toBeLessThanOrEqual(645);
+  expect(byName.get('glob')).toBeLessThanOrEqual(280);
+  expect(byName.get('grep')).toBeLessThanOrEqual(835);
+  expect(byName.get('memory')).toBeLessThanOrEqual(580);
+  expect(byName.get('request_user_input')).toBeLessThanOrEqual(825);
+  expect(byName.get('update_plan')).toBeLessThanOrEqual(545);
+
+  const planDispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(process.cwd()),
+    grants: new SessionGrants(),
+    approve: async () => 'deny',
+    redact: text => text,
+    skills: {instructions: () => 'catalog'} as never,
+    memories: {} as never,
+    outputArchive: {
+      store: {} as never,
+      scope: () => ({workspace: '.', session: 'budget-check-23'}),
+      permissionContext: () => '',
+    },
+    commands: {
+      id: 'stub',
+      label: 'Stub',
+      availability: () => ({ok: true}),
+      capabilities: () => ({
+        modes: [],
+        network: false,
+        tty: true,
+        unsandboxed: true,
+        shells: ['bash'],
+        tools: [],
+      }),
+      run: async () => ({kind: 'exited', exitCode: 0, signal: null, output: '', omittedBytes: 0, durationMs: 0}),
+      writeStdin: async () => ({kind: 'exited', exitCode: 0, signal: null, output: '', omittedBytes: 0, durationMs: 0}),
+    } as never,
+    codeIntel: {available: () => true} as never,
+    web: {search: async () => []} as never,
+    agentState: {
+      updatePlan: () => {},
+      askUser: async () => ({kind: 'dismissed'}),
+      canAskUser: () => true,
+      canEnterPlanMode: () => true,
+      enterPlanMode: () => ({mode: 'plan'}),
+      canWritePlan: () => true,
+      savePlanDraft: () => ({revision: 1}),
+      canProposePlan: () => true,
+      proposePlan: async () => ({kind: 'approved'}),
+    } as never,
+    subagents: {
+      spawn: async () => ({}) as never,
+      sendMessage: async () => ({}) as never,
+      wait: async () => ({}) as never,
+      close: async () => ({}) as never,
+    } as never,
+  });
+  const full23 = planDispatcher.descriptors();
+  expect(full23).toHaveLength(23);
+  const full23Bytes = full23.reduce((sum, d) => sum + wireBytes(d), 0);
+  const full23GuidanceBytes = Buffer.byteLength(explorationGuidance(full23.map(d => d.name)), 'utf8');
+  expect(full23Bytes).toBeLessThanOrEqual(11_960);
+  expect(full23GuidanceBytes).toBeLessThanOrEqual(3_220);
+  expect(full23Bytes + full23GuidanceBytes).toBeLessThanOrEqual(15_150);
+
+  const restrictedRules = {
+    allow: [],
+    ask: [],
+    deny: [
+      'Bash',
+      'Tool(agent)',
+      'WebSearch',
+      'Tool(web_fetch)',
+      'Tool(memory)',
+      'Tool(skill)',
+      'Tool(inspect_settings)',
+    ],
+  };
+  const restrictedDispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(process.cwd()),
+    grants: new SessionGrants(),
+    approve: async () => 'deny',
+    redact: text => text,
+    skills: {instructions: () => 'catalog'} as never,
+    memories: {} as never,
+    outputArchive: {
+      store: {} as never,
+      scope: () => ({workspace: '.', session: 'budget-check-restricted'}),
+      permissionContext: () => '',
+    },
+    permissionRules: () => restrictedRules,
+    commands: {
+      id: 'stub',
+      label: 'Stub',
+      availability: () => ({ok: true}),
+      capabilities: () => ({
+        modes: [],
+        network: false,
+        tty: true,
+        unsandboxed: true,
+        shells: ['bash'],
+        tools: [],
+      }),
+      run: async () => ({kind: 'exited', exitCode: 0, signal: null, output: '', omittedBytes: 0, durationMs: 0}),
+      writeStdin: async () => ({kind: 'exited', exitCode: 0, signal: null, output: '', omittedBytes: 0, durationMs: 0}),
+    } as never,
+    codeIntel: {available: () => true} as never,
+    web: {search: async () => []} as never,
+    agentState: {
+      updatePlan: () => {},
+      askUser: async () => ({kind: 'dismissed'}),
+      canAskUser: () => true,
+      canEnterPlanMode: () => true,
+      enterPlanMode: () => ({mode: 'plan'}),
+      canWritePlan: () => true,
+      savePlanDraft: () => ({revision: 1}),
+      canProposePlan: () => true,
+      proposePlan: async () => ({kind: 'approved'}),
+    } as never,
+    subagents: {
+      spawn: async () => ({}) as never,
+      sendMessage: async () => ({}) as never,
+      wait: async () => ({}) as never,
+      close: async () => ({}) as never,
+    } as never,
+  });
+  const restricted = restrictedDispatcher.descriptors();
+  const restrictedNames = restricted.map(d => d.name);
+  for (const hidden of [
+    'exec_command',
+    'write_stdin',
+    'agent',
+    'agent_message',
+    'agent_wait',
+    'agent_close',
+    'web_search',
+    'web_fetch',
+    'memory',
+    'skill',
+    'inspect_settings',
+  ]) {
+    expect(restrictedNames).not.toContain(hidden);
+  }
+  const restrictedGuidance = explorationGuidance(restrictedNames);
+  expect(restrictedGuidance).toContain('No command tool.');
+  expect(restrictedGuidance).toContain('trust applied change receipts without re-reading unchanged edits');
+  const restrictedWireBytes =
+    restricted.reduce((sum, d) => sum + wireBytes(d), 0) + Buffer.byteLength(restrictedGuidance, 'utf8');
+  expect(full23Bytes + full23GuidanceBytes - restrictedWireBytes).toBeGreaterThanOrEqual(5_500);
 });
 
 test('subagents omit the full skill catalog and skill tool while still loading explicitly mentioned skills', async () => {

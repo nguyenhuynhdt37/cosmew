@@ -1,5 +1,6 @@
-import {FutrynError, readOptimizationFlags, type readVisibilityFor} from '@cosmew/contracts';
-import type {ResolvedPath} from '@cosmew/workspace';
+import {fstatSync, readSync} from 'node:fs';
+import {FutrynError, readOptimizationFlags, type Message, type readVisibilityFor} from '@cosmew/contracts';
+import {contentHash, looksBinary, MAX_PATCH_FILE_BYTES, type ResolvedPath} from '@cosmew/workspace';
 import type {z} from 'zod';
 import {runRead, type ReadOutcome} from '../builtin/read';
 import {candidateFiles, compilePattern, formatGrep, grepQuery, runGlob, globInput, grepInput} from '../builtin/search';
@@ -7,7 +8,8 @@ import {locateRipgrep, ripgrepSearch, visibleHits, type FileHits} from '../built
 import type {GrepWorkerRequest} from '../builtin/grep-worker';
 import {LIMITS} from '../limits';
 import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../context';
-import {ReadLedger} from './read-ledger';
+import {readTargetDecision, resolveWorkspacePath} from '../working-roots';
+import {ReadLedger, type HydratedWorkspaceFile} from './read-ledger';
 import {readTextPage, type TextReadInput} from '../read-text-page';
 import {ReadCursor, readCursorUnavailable} from '../read-cursor';
 
@@ -19,6 +21,75 @@ export class FileSystemRuntime {
   private readonly cursor: ReadCursor;
   constructor(private readonly options: ToolDispatcherOptions) {
     this.cursor = new ReadCursor(options);
+  }
+
+  hydrateSessionMessages(messages: readonly Message[], options?: {clear?: boolean}): void {
+    if (options?.clear) this.ledger.clear();
+    if (!messages.length) return;
+    const byRawPath = new Map<string, HydratedWorkspaceFile | null>();
+    // Cache disk reads and hashes per canonical ledger key so repeated reads in long histories hash once.
+    const byKey = new Map<string, HydratedWorkspaceFile>();
+    const resolveWorkspaceFile = (rawPath: string): HydratedWorkspaceFile | undefined => {
+      if (byRawPath.has(rawPath)) return byRawPath.get(rawPath) ?? undefined;
+      const resolved = this.resolveHydratedFile(rawPath, byKey);
+      byRawPath.set(rawPath, resolved ?? null);
+      return resolved;
+    };
+    this.ledger.hydrateFromMessages(messages, resolveWorkspaceFile);
+  }
+
+  private resolveHydratedFile(
+    rawPath: string,
+    byKey: Map<string, HydratedWorkspaceFile>,
+  ): HydratedWorkspaceFile | undefined {
+    if (!rawPath || rawPath.length > 1024 || rawPath.includes('\0')) return undefined;
+    let file: ResolvedPath;
+    try {
+      file = resolveWorkspacePath(this.options, rawPath);
+    } catch {
+      return undefined;
+    }
+    if (file.kind !== 'file') return undefined;
+    // Never bypass readPolicy, secret-file protections, or working-directory boundaries during hydration.
+    if (readTargetDecision(this.options, file).effect !== 'allow') return undefined;
+    const cached = byKey.get(file.relative);
+    if (cached) return cached;
+    const inspected = this.inspectHydratedFile(file);
+    byKey.set(file.relative, inspected);
+    return inspected;
+  }
+
+  private inspectHydratedFile(file: ResolvedPath): HydratedWorkspaceFile {
+    try {
+      return this.options.workspace.openReadVerified(file, (fd, stat) => {
+        if (stat.size > MAX_PATCH_FILE_BYTES) return {key: file.relative, currentHash: null};
+        const length = stat.size;
+        const buffer = Buffer.allocUnsafe(length);
+        let filled = 0;
+        while (filled < length) {
+          const count = readSync(fd, buffer, filled, length - filled, filled);
+          if (count === 0) break;
+          filled += count;
+        }
+        const after = fstatSync(fd);
+        if (filled !== length || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) {
+          return {key: file.relative, currentHash: null};
+        }
+        const bytes = buffer.subarray(0, filled);
+        if (looksBinary(bytes) || bytes.includes(0)) return {key: file.relative, currentHash: null};
+        let text: string;
+        try {
+          text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+        } catch {
+          return {key: file.relative, currentHash: null};
+        }
+        const currentLines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+        if (currentLines.at(-1) === '') currentLines.pop();
+        return {key: file.relative, currentHash: contentHash(text), currentLines};
+      });
+    } catch {
+      return {key: file.relative, currentHash: null};
+    }
   }
   read(
     file: ResolvedPath,

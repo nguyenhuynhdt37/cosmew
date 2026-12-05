@@ -248,3 +248,31 @@ Nguồn: `apps/tui/package.json`, package.json/README của các package đã c�
   thống từ đường dẫn tuyệt đối để kiểm tra nhóm tiến trình sở hữu socket TCP, không đóng
   gói binary. Linux với `/usr/sbin/lsof` hoặc `/usr/bin/lsof`: **Needs verification**.
   [Giấy phép lsof](https://spdx.org/licenses/lsof.html)
+
+## Public Website & Bilingual Docs (`@cosmew/web`, ADR 0172, 2026-12-05)
+
+Direct dependencies declared in `apps/web/package.json` (static site build only; never imported by CLI, TUI, core, or security packages):
+
+| Package | Version range | License | Role / source |
+| --- | --- | --- | --- |
+| `astro` | `^7.4.14` | MIT | Static site generator (`output: 'static'`) for landing pages and Astro components; <https://github.com/withastro/astro> |
+| `@astrojs/starlight` | `^0.43.2` | MIT | Documentation framework with built-in Shiki, Expressive Code, MDX, Sitemap, i18next, and Pagefind offline search; <https://github.com/withastro/starlight> |
+| `@astrojs/react` | `^7.1.9` | MIT | React islands integration for shadcn/ui and Magic UI landing components; <https://github.com/withastro/astro> |
+| `react`, `react-dom` | `^19.3.1` | MIT | Component runtime for interactive landing islands (`apps/web` only); <https://github.com/facebook/react> |
+| `tailwindcss`, `@tailwindcss/vite` | `^4.3.5` | MIT | Utility CSS v4 engine scoped to landing pages; <https://github.com/tailwindlabs/tailwindcss> |
+| `tw-animate-css` | `^1.4.0` | MIT | CSS animation utilities for shadcn/ui v4 primitives; <https://github.com/Wombosvideo/tw-animate-css> |
+| `radix-ui`, `@radix-ui/react-icons` | `^1.8.2` / `^1.3.2` | MIT | Accessible UI primitives and icons used by shadcn/ui and Magic UI BentoCard; <https://github.com/radix-ui/primitives> |
+| `class-variance-authority`, `clsx`, `tailwind-merge` | `^0.7.1` / `^2.1.1` / `^3.7.3` | Apache-2.0 / MIT | Variant class merging helpers for shadcn/ui components |
+| `lucide-react` | `^1.87.0` | ISC | Vector iconography for React landing islands; <https://github.com/lucide-icons/lucide> |
+| `motion` | `^15.0.1` | MIT | Hardware-accelerated animations for Magic UI components and split-shutter boot intro; <https://github.com/motiondivision/motion> |
+| `cobe` | `^2.1.0` | MIT | Lightweight WebGL dotted globe visualization for multi-platform global release targets; <https://github.com/shuding/cobe> |
+| `three`, `@types/three` | `^0.187.0` | MIT | Interactive 3D WebGL execution graph visualizing long-running task lifecycle and ToolDispatcher guardrails; <https://github.com/mrdoob/three.js> |
+| `sonner` | `^2.0.8` | MIT | Toast notifications for interactive clipboard copy, permission mode changes, and demo test feedback; <https://github.com/emilkowalski/sonner> |
+| `cmdk` | `^1.1.1` | MIT | Accessible Command+K palette powering `CommandDialog` search across docs and actions; <https://github.com/pacocoursey/cmdk> |
+| `canvas-confetti` | `^1.9.4` | ISC | Hardware-accelerated confetti celebration for interactive TUI test approvals; <https://github.com/catdad/canvas-confetti> |
+| `@fontsource-variable/space-grotesk` | `^5.3.0` | OFL-1.1 | Self-hosted variable display font with full Vietnamese diacritics; <https://github.com/fontsource/font-files> |
+| `@fontsource-variable/inter` | `^5.3.0` | OFL-1.1 | Self-hosted variable UI sans-serif font with Vietnamese support; <https://github.com/fontsource/font-files> |
+| `@fontsource-variable/jetbrains-mono` | `^5.3.0` | OFL-1.1 | Self-hosted variable monospace font for terminal UI and code; <https://github.com/fontsource/font-files> |
+| `@fontsource/silkscreen` | `^5.3.0` | OFL-1.1 | Self-hosted pixel accent font matching the Cosmew pixel mascot; <https://github.com/fontsource/font-files> |
+
+- **Install:** `bun install --ignore-scripts`; all build tooling executes at build time for static HTML/CSS/JS output (`apps/web/dist/`) with zero backend runtime secrets or OS privileges.

@@ -14,8 +14,7 @@ export function exitPlanHandler(options: ToolDispatcherOptions): ToolHandler {
       name: 'exit_plan_mode',
       capability: 'agent.state',
       parallel: false,
-      description:
-        'Submit the completed Markdown plan for user approval (pass plan or omit to submit the latest write_plan draft). Only in Plan mode.',
+      description: 'Submit Markdown plan for approval (pass plan or use write_plan draft). Plan mode.',
       inputSchema: {
         type: 'object',
         properties: {plan: {type: 'string'}, title: {type: 'string'}},

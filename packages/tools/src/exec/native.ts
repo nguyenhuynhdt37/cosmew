@@ -171,6 +171,8 @@ interface NativeSession {
   lease?: ReturnType<typeof setTimeout>;
   releaseAbort?: () => void;
   background?: boolean;
+  /** True while writeStdin owns the session and will return any terminal outcome inline. */
+  consumingForeground?: boolean;
   yieldForeground?: () => void;
   taskTail: string;
   taskChanged?: () => void;
@@ -234,7 +236,12 @@ export class NativeCommandRuntime implements CommandRuntime {
     if (previous && previous.status !== 'running') return;
     for (const listener of [...this.taskListeners]) {
       try {
-        listener({type, task: {...task}, parentSessionId: session.request.taskSessionId});
+        listener({
+          type,
+          task: {...task},
+          parentSessionId: session.request.taskSessionId,
+          ...(type === 'task.finished' && session.consumingForeground ? {foregroundConsumed: true as const} : {}),
+        });
       } catch {
         /* observers never affect execution */
       }
@@ -960,11 +967,18 @@ export class NativeCommandRuntime implements CommandRuntime {
     let resolveBackgroundAbort: (() => void) | undefined;
     const abort = () => {
       if (!session.background) void this.stop(session, 'cancelled');
-      else resolveBackgroundAbort?.();
+      else {
+        // An aborted write_stdin never returns the exit outcome, so background exit must notify.
+        session.consumingForeground = false;
+        resolveBackgroundAbort?.();
+      }
     };
     if (signal?.aborted) {
       if (!session.background) await this.stop(session, 'cancelled');
-      else throw new FutrynError('CANCELLED');
+      else {
+        session.consumingForeground = false;
+        throw new FutrynError('CANCELLED');
+      }
     } else {
       signal?.addEventListener('abort', abort, {once: true});
     }
@@ -993,7 +1007,10 @@ export class NativeCommandRuntime implements CommandRuntime {
       }
       if (signal?.aborted) {
         if (!session.background) await this.stop(session, 'cancelled');
-        else throw new FutrynError('CANCELLED');
+        else {
+          session.consumingForeground = false;
+          throw new FutrynError('CANCELLED');
+        }
       }
 
       if (session.ended) await session.done;
@@ -1112,6 +1129,7 @@ export class NativeCommandRuntime implements CommandRuntime {
 
     session.busy = true;
     session.observer = onOutput;
+    session.consumingForeground = true;
     try {
       signal?.throwIfAborted();
       if (interrupt === 'SIGTERM') await this.stop(session, 'signalled');
@@ -1119,6 +1137,7 @@ export class NativeCommandRuntime implements CommandRuntime {
       else if (chars && !session.ended) sendInput(session, chars);
       return await this.collect(session, yieldTimeMs, signal);
     } finally {
+      session.consumingForeground = false;
       session.busy = false;
     }
   }

@@ -1,3 +1,5 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {spawn} from 'node:child_process';
 import {lookup} from 'node:dns/promises';
 import {mkdirSync} from 'node:fs';
 import {request as httpRequest} from 'node:http';
@@ -40,11 +42,13 @@ const MAX_HOOK_TOOL_RESULT_BYTES = 16 * 1024;
 const MAX_HOOK_SUMMARY_CHARS = 200;
 const MAX_CONCURRENT_ASYNC_HOOKS = 8;
 const MAX_SHORT_EVENT_TIMEOUT_MS = 5_000;
+const HOOK_OUTPUT_DRAIN_MS = 500;
 const PLAIN_TEXT_CONTEXT_EVENTS = new Set<HookEventName>([
   'UserPromptSubmit',
   'SessionStart',
   'PostToolUse',
   'PostToolUseFailure',
+  'PostToolBatch',
   'PreCompact',
   'PostCompact',
   'SubagentStart',
@@ -98,6 +102,10 @@ export interface HookExecutorOptions {
   extraHooks?: () => readonly ConfiguredHook[];
   /** Number of plugin hooks currently ignored because their plugin is untrusted or modified. */
   extraUntrustedHooksCount?: () => number;
+  /** Installed plugin hook counts grouped by lifecycle event (including disabled/untrusted entries). */
+  extraInstalledHooksByEvent?: () => Partial<Record<HookEventName, number>>;
+  /** Diagnostics collected while parsing or validating plugin hooks. */
+  extraDiagnostics?: () => readonly string[];
   /** Trusted MCP execution port for `type: "mcp_tool"` hooks (ADR 0164). */
   mcp?: HookMcpPort;
   /** Returns true when `mcp__server__tool` is explicitly denied by permission rules. */
@@ -144,6 +152,7 @@ function expandPluginDataPlaceholders(text: string, pluginDataDir: string | unde
   return text
     .replaceAll('${PLUGIN_DATA}', pluginDataDir)
     .replaceAll('${CLAUDE_PLUGIN_DATA}', pluginDataDir)
+    .replaceAll('${CODEX_PLUGIN_DATA}', pluginDataDir)
     .replaceAll('${COSMEW_PLUGIN_DATA}', pluginDataDir);
 }
 
@@ -179,17 +188,20 @@ function sanitizeHookEnv(
   env.COSMEW_HOOK_EVENT = input.event;
   env.COSMEW_PROJECT_DIR = workspace;
   env.CLAUDE_PROJECT_DIR = workspace;
+  env.CODEX_PROJECT_DIR = workspace;
   if (input.sessionId) env.COSMEW_SESSION_ID = input.sessionId;
   if (input.turnId) env.COSMEW_TURN_ID = input.turnId;
   if (input.agentId) env.COSMEW_AGENT_ID = input.agentId;
   if (hook.scope === 'plugin' && hook.pluginRoot) {
     env.PLUGIN_ROOT = hook.pluginRoot;
     env.CLAUDE_PLUGIN_ROOT = hook.pluginRoot;
+    env.CODEX_PLUGIN_ROOT = hook.pluginRoot;
     env.COSMEW_PLUGIN_ROOT = hook.pluginRoot;
   }
   if (hook.scope === 'plugin' && pluginDataDir) {
     env.PLUGIN_DATA = pluginDataDir;
     env.CLAUDE_PLUGIN_DATA = pluginDataDir;
+    env.CODEX_PLUGIN_DATA = pluginDataDir;
     env.COSMEW_PLUGIN_DATA = pluginDataDir;
   }
   return env;
@@ -257,35 +269,17 @@ function buildHookPayloadJson(workspace: string, input: HookInput, redact: (text
     ...(input.configFilePath ? {file_path: redact(input.configFilePath)} : {}),
     ...(input.worktreePath ? {worktree_path: redact(input.worktreePath)} : {}),
     ...(input.worktreeBranch ? {worktree_branch: redact(input.worktreeBranch)} : {}),
+    ...(input.toolBatch
+      ? {
+          tool_batch: {
+            count: input.toolBatch.count,
+            tool_names: input.toolBatch.toolNames.slice(0, 50).map(name => redact(name)),
+            failed_count: input.toolBatch.failedCount,
+          },
+        }
+      : {}),
   };
   return JSON.stringify(payload).replaceAll('\u0000', '');
-}
-
-async function readBoundedStream(
-  stream: ReadableStream<Uint8Array> | null | undefined,
-  maxBytes: number,
-): Promise<string> {
-  if (!stream) return '';
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      if (total < maxBytes) {
-        const remaining = maxBytes - total;
-        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-        chunks.push(slice);
-        total += slice.byteLength;
-      }
-    }
-  } catch {
-    /* stream closed on kill/cancel */
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 function hookDisplayName(hook: ConfiguredHook): string {
@@ -481,12 +475,12 @@ export class HookExecutor implements HookPort {
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly backgroundAborts = new Set<AbortController>();
   private shuttingDown = false;
-  private mcpCallDepth = 0;
-  private evalDepth = 0;
+  private readonly causalDepth = new AsyncLocalStorage<{mcpDepth: number; evalDepth: number}>();
 
   constructor(private readonly options: HookExecutorOptions) {}
 
   private abortBackground(): void {
+    if (this.backgroundAborts.size === 0) return;
     for (const controller of [...this.backgroundAborts]) {
       try {
         controller.abort();
@@ -521,12 +515,38 @@ export class HookExecutor implements HookPort {
       ...(hook.onFailure ? {onFailure: hook.onFailure} : {}),
       timeoutMs: hook.timeoutMs,
     }));
+    const untrustedRepoCount = settings.untrustedHooksCount ?? 0;
+    const untrustedPluginCount = this.options.extraUntrustedHooksCount?.() ?? 0;
+    const installedCounts: Partial<Record<HookEventName, number>> = {};
+    for (const hook of settings.hooks ?? []) {
+      installedCounts[hook.event] = (installedCounts[hook.event] ?? 0) + 1;
+    }
+    const extraCounts = this.options.extraInstalledHooksByEvent?.();
+    if (extraCounts) {
+      for (const [ev, count] of Object.entries(extraCounts) as [HookEventName, number][]) {
+        if (count > 0) installedCounts[ev] = (installedCounts[ev] ?? 0) + count;
+      }
+    } else {
+      for (const hook of this.options.extraHooks?.() ?? []) {
+        installedCounts[hook.event] = (installedCounts[hook.event] ?? 0) + 1;
+      }
+    }
+    const settingsHookDiags = (settings.diagnostics ?? [])
+      .filter(line => /hook/i.test(line))
+      .map(line => this.options.redact(line));
+    const extraDiags = (this.options.extraDiagnostics?.() ?? []).map(line => this.options.redact(line));
+    const diagnostics = [...new Set([...settingsHookDiags, ...extraDiags])].slice(0, 16);
+
     return {
       supported: true,
       enabled,
       ...(!enabled ? {disabledReason: 'Hooks are disabled in plan mode (read-only).'} : {}),
       hooks,
-      untrustedPendingCount: (settings.untrustedHooksCount ?? 0) + (this.options.extraUntrustedHooksCount?.() ?? 0),
+      untrustedPendingCount: untrustedRepoCount + untrustedPluginCount,
+      ...(Object.keys(installedCounts).length ? {installedCounts} : {}),
+      ...(untrustedRepoCount > 0 ? {untrustedRepoCount} : {}),
+      ...(untrustedPluginCount > 0 ? {untrustedPluginCount} : {}),
+      ...(diagnostics.length ? {diagnostics} : {}),
     };
   }
 
@@ -540,15 +560,35 @@ export class HookExecutor implements HookPort {
       return {action: 'continue', events: []};
     }
     const settings = this.options.getSettings();
-    const combinedHooks = [...(settings.hooks ?? []), ...(this.options.extraHooks?.() ?? [])];
-    const matcherTarget = matcherTargetForInput(input);
-    const matched = combinedHooks.filter(
-      hook => hook.event === input.event && matchesHookEventMatcher(hook.event, hook.matcher, matcherTarget),
-    );
-    if (!matched.length) return {action: 'continue', events: []};
+    const settingsHooks = settings.hooks;
+    const extraHooks = this.options.extraHooks?.();
+    if (!settingsHooks?.length && !extraHooks?.length) return {action: 'continue', events: []};
+
+    let matcherTarget: string | undefined;
+    let hasMatcherTarget = false;
+    let matched: ConfiguredHook[] | undefined;
+    const collectMatches = (hooks: readonly ConfiguredHook[] | undefined) => {
+      if (!hooks?.length) return;
+      for (let i = 0; i < hooks.length; i++) {
+        const hook = hooks[i]!;
+        if (hook.event !== input.event) continue;
+        if (!hasMatcherTarget) {
+          matcherTarget = matcherTargetForInput(input);
+          hasMatcherTarget = true;
+        }
+        if (matchesHookEventMatcher(hook.event, hook.matcher, matcherTarget)) {
+          (matched ??= []).push(hook);
+        }
+      }
+    };
+    collectMatches(settingsHooks);
+    collectMatches(extraHooks);
+    if (!matched) return {action: 'continue', events: []};
 
     let currentInput = input;
-    let payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+    let payloadJson: string | undefined;
+    const getPayloadJson = () =>
+      (payloadJson ??= buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact));
     const events: HookRanEvent[] = [];
     const contexts: string[] = [];
     let latestUpdatedInput: Record<string, unknown> | undefined;
@@ -596,7 +636,7 @@ export class HookExecutor implements HookPort {
           });
           continue;
         }
-        const raw = await this.runMcpHook(hook, payloadJson, effectiveTimeoutMs, pluginDataDir, signal);
+        const raw = await this.runMcpHook(hook, getPayloadJson, effectiveTimeoutMs, pluginDataDir, signal);
         if (signal?.aborted) throw new FutrynError('CANCELLED');
         const outcome = this.processHookResult(
           hook,
@@ -613,7 +653,7 @@ export class HookExecutor implements HookPort {
         if (outcome.updatedInput && input.event === 'PreToolUse') {
           latestUpdatedInput = outcome.updatedInput;
           currentInput = {...currentInput, toolInput: latestUpdatedInput};
-          payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+          payloadJson = undefined;
         }
         continue;
       }
@@ -633,13 +673,13 @@ export class HookExecutor implements HookPort {
           }
           const bgController = new AbortController();
           this.backgroundAborts.add(bgController);
-          const taskPayload = payloadJson;
+          const taskPayload = getPayloadJson();
           let bgTask!: Promise<void>;
           bgTask = (async () => {
             try {
               await this.runHttpHook(
                 effectiveHook,
-                taskPayload,
+                () => taskPayload,
                 effectiveTimeoutMs,
                 pluginDataDir,
                 settings.sandbox,
@@ -665,7 +705,7 @@ export class HookExecutor implements HookPort {
         }
         const raw = await this.runHttpHook(
           effectiveHook,
-          payloadJson,
+          getPayloadJson,
           effectiveTimeoutMs,
           pluginDataDir,
           settings.sandbox,
@@ -687,7 +727,7 @@ export class HookExecutor implements HookPort {
         if (outcome.updatedInput && input.event === 'PreToolUse') {
           latestUpdatedInput = outcome.updatedInput;
           currentInput = {...currentInput, toolInput: latestUpdatedInput};
-          payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+          payloadJson = undefined;
         }
         continue;
       }
@@ -706,7 +746,7 @@ export class HookExecutor implements HookPort {
         const raw = await this.runModelEvalHook(
           handlerType,
           effectiveHook,
-          payloadJson,
+          getPayloadJson,
           effectiveTimeoutMs,
           pluginDataDir,
           signal,
@@ -749,13 +789,13 @@ export class HookExecutor implements HookPort {
         this.options.beforeCommand?.();
         const bgController = new AbortController();
         this.backgroundAborts.add(bgController);
-        const taskPayload = payloadJson;
+        const taskPayload = getPayloadJson();
         const taskInput = currentInput;
         let bgTask!: Promise<void>;
         bgTask = (async () => {
           try {
             if (settings.sandbox.enabled) {
-              await this.runSandboxed(effectiveHook, taskPayload, bgController.signal);
+              await this.runSandboxed(effectiveHook, () => taskPayload, bgController.signal);
             } else {
               await this.runDirect(effectiveHook, taskInput, taskPayload, preparedDataDir, bgController.signal);
             }
@@ -780,8 +820,8 @@ export class HookExecutor implements HookPort {
 
       this.options.beforeCommand?.();
       const raw = settings.sandbox.enabled
-        ? await this.runSandboxed(effectiveHook, payloadJson, signal)
-        : await this.runDirect(effectiveHook, currentInput, payloadJson, preparedDataDir, signal);
+        ? await this.runSandboxed(effectiveHook, getPayloadJson, signal)
+        : await this.runDirect(effectiveHook, currentInput, getPayloadJson(), preparedDataDir, signal);
       if (signal?.aborted) throw new FutrynError('CANCELLED');
 
       const outcome = this.processHookResult(
@@ -799,7 +839,7 @@ export class HookExecutor implements HookPort {
       if (outcome.updatedInput && input.event === 'PreToolUse') {
         latestUpdatedInput = outcome.updatedInput;
         currentInput = {...currentInput, toolInput: latestUpdatedInput};
-        payloadJson = buildHookPayloadJson(this.options.workspace, currentInput, this.options.redact);
+        payloadJson = undefined;
       }
     }
 
@@ -920,12 +960,13 @@ export class HookExecutor implements HookPort {
 
   private async runMcpHook(
     hook: ConfiguredHook,
-    payloadJson: string,
+    getPayloadJson: () => string,
     timeoutMs: number,
     pluginDataDir: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
-    if (this.mcpCallDepth > 0) {
+    const depthState = this.causalDepth.getStore() ?? {mcpDepth: 0, evalDepth: 0};
+    if (depthState.mcpDepth > 0) {
       return {
         exitCode: null,
         stdout: '',
@@ -957,7 +998,7 @@ export class HookExecutor implements HookPort {
     const expandedInput = (expandPluginDataDeep(hook.mcpInput ?? {}, preparedDataDir) as Record<string, unknown>) ?? {};
     let eventPayload: unknown = {};
     try {
-      eventPayload = JSON.parse(payloadJson);
+      eventPayload = JSON.parse(getPayloadJson());
     } catch {
       /* fallback empty event payload */
     }
@@ -975,9 +1016,10 @@ export class HookExecutor implements HookPort {
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});
 
-    this.mcpCallDepth++;
     try {
-      const result = await this.options.mcp.callTool(hook.mcpServer, hook.mcpTool, args, controller.signal);
+      const result = await this.causalDepth.run({...depthState, mcpDepth: depthState.mcpDepth + 1}, () =>
+        this.options.mcp!.callTool(hook.mcpServer!, hook.mcpTool!, args, controller.signal),
+      );
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       if (timedOut) {
         return {exitCode: null, stdout: '', stderr: '', timedOut: true};
@@ -1013,7 +1055,6 @@ export class HookExecutor implements HookPort {
         errorSummary: message,
       };
     } finally {
-      this.mcpCallDepth--;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
@@ -1021,7 +1062,7 @@ export class HookExecutor implements HookPort {
 
   private async runHttpHook(
     hook: ConfiguredHook,
-    payloadJson: string,
+    getPayloadJson: () => string,
     timeoutMs: number,
     pluginDataDir: string | undefined,
     sandbox: {enabled: boolean; allowedDomains: readonly string[]},
@@ -1054,107 +1095,6 @@ export class HookExecutor implements HookPort {
       };
     }
 
-    const resolveHost = this.options.resolveHost ?? (host => lookup(host, {all: true, verbatim: true}));
-    let addresses: ResolvedAddress[];
-    if (loopback) {
-      if (cleanHost === '127.0.0.1') {
-        addresses = [{address: '127.0.0.1', family: 4}];
-      } else if (cleanHost === '::1') {
-        addresses = [{address: '::1', family: 6}];
-      } else {
-        try {
-          const resolved = await resolveHost(cleanHost);
-          if (resolved.some(addr => addr.address !== '127.0.0.1' && addr.address !== '::1')) {
-            return {
-              exitCode: null,
-              stdout: '',
-              stderr: '',
-              timedOut: false,
-              errorSummary: 'Blocked HTTP hook SSRF policy (localhost resolved to non-loopback address).',
-            };
-          }
-          addresses = resolved.length
-            ? resolved
-            : [
-                {address: '127.0.0.1', family: 4},
-                {address: '::1', family: 6},
-              ];
-        } catch {
-          addresses = [
-            {address: '127.0.0.1', family: 4},
-            {address: '::1', family: 6},
-          ];
-        }
-      }
-    } else if (isIP(cleanHost) !== 0) {
-      if (!isPublicAddress(cleanHost)) {
-        return {
-          exitCode: null,
-          stdout: '',
-          stderr: '',
-          timedOut: false,
-          errorSummary: 'Blocked HTTP hook SSRF policy (non-public IP).',
-        };
-      }
-      addresses = [{address: cleanHost, family: isIP(cleanHost)}];
-    } else {
-      let resolved: ResolvedAddress[];
-      try {
-        resolved = await resolveHost(cleanHost);
-      } catch {
-        return {
-          exitCode: null,
-          stdout: '',
-          stderr: '',
-          timedOut: false,
-          errorSummary: `HTTP hook DNS resolution failed for "${cleanHost}".`,
-        };
-      }
-      if (
-        !resolved.length ||
-        resolved.some(
-          addr =>
-            isIP(addr.address) !== addr.family || (!isPublicAddress(addr.address) && !isPublicNat64Synthesized(addr)),
-        )
-      ) {
-        return {
-          exitCode: null,
-          stdout: '',
-          stderr: '',
-          timedOut: false,
-          errorSummary: 'Blocked HTTP hook SSRF policy (private or non-public address).',
-        };
-      }
-      addresses = resolved.filter(addr => isPublicAddress(addr.address));
-      if (!addresses.length) {
-        return {
-          exitCode: null,
-          stdout: '',
-          stderr: '',
-          timedOut: false,
-          errorSummary: 'Blocked HTTP hook SSRF policy (no public IP address).',
-        };
-      }
-    }
-
-    const allowSet = new Set(hook.allowedEnvVars ?? []);
-    const sourceEnv = this.options.env ?? process.env;
-    const headers: Record<string, string> = {};
-    for (const [key, rawTemplate] of Object.entries(hook.httpHeaders ?? {})) {
-      const lower = key.toLowerCase();
-      if (
-        lower === 'host' ||
-        lower === 'content-length' ||
-        lower === 'transfer-encoding' ||
-        lower === 'connection' ||
-        lower === 'accept-encoding'
-      ) {
-        continue;
-      }
-      const withPluginData = expandPluginDataPlaceholders(rawTemplate, preparedDataDir);
-      headers[key] = expandHttpHeaderEnvVars(withPluginData, allowSet, sourceEnv);
-    }
-
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -1165,7 +1105,139 @@ export class HookExecutor implements HookPort {
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});
 
+    const resolveHost = this.options.resolveHost ?? (host => lookup(host, {all: true, verbatim: true}));
+    const resolveWithSignal = async (host: string): Promise<ResolvedAddress[]> => {
+      if (controller.signal.aborted) {
+        throw signal?.aborted ? new FutrynError('CANCELLED') : new Error('DNS resolution timed out.');
+      }
+      return await new Promise<ResolvedAddress[]>((resolveDns, rejectDns) => {
+        const onCancel = () => {
+          rejectDns(signal?.aborted ? new FutrynError('CANCELLED') : new Error('DNS resolution timed out.'));
+        };
+        controller.signal.addEventListener('abort', onCancel, {once: true});
+        resolveHost(host).then(
+          res => {
+            controller.signal.removeEventListener('abort', onCancel);
+            resolveDns(res);
+          },
+          err => {
+            controller.signal.removeEventListener('abort', onCancel);
+            rejectDns(err);
+          },
+        );
+      });
+    };
+
     try {
+      let addresses: ResolvedAddress[];
+      if (loopback) {
+        if (cleanHost === '127.0.0.1') {
+          addresses = [{address: '127.0.0.1', family: 4}];
+        } else if (cleanHost === '::1') {
+          addresses = [{address: '::1', family: 6}];
+        } else {
+          try {
+            const resolved = await resolveWithSignal(cleanHost);
+            if (resolved.some(addr => addr.address !== '127.0.0.1' && addr.address !== '::1')) {
+              return {
+                exitCode: null,
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                errorSummary: 'Blocked HTTP hook SSRF policy (localhost resolved to non-loopback address).',
+              };
+            }
+            addresses = resolved.length
+              ? resolved
+              : [
+                  {address: '127.0.0.1', family: 4},
+                  {address: '::1', family: 6},
+                ];
+          } catch (error) {
+            if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+              throw new FutrynError('CANCELLED');
+            }
+            if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
+            addresses = [
+              {address: '127.0.0.1', family: 4},
+              {address: '::1', family: 6},
+            ];
+          }
+        }
+      } else if (isIP(cleanHost) !== 0) {
+        if (!isPublicAddress(cleanHost)) {
+          return {
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            errorSummary: 'Blocked HTTP hook SSRF policy (non-public IP).',
+          };
+        }
+        addresses = [{address: cleanHost, family: isIP(cleanHost)}];
+      } else {
+        let resolved: ResolvedAddress[];
+        try {
+          resolved = await resolveWithSignal(cleanHost);
+        } catch (error) {
+          if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
+            throw new FutrynError('CANCELLED');
+          }
+          if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
+          return {
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            errorSummary: `HTTP hook DNS resolution failed for "${cleanHost}".`,
+          };
+        }
+        if (
+          !resolved.length ||
+          resolved.some(
+            addr =>
+              isIP(addr.address) !== addr.family || (!isPublicAddress(addr.address) && !isPublicNat64Synthesized(addr)),
+          )
+        ) {
+          return {
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            errorSummary: 'Blocked HTTP hook SSRF policy (private or non-public address).',
+          };
+        }
+        addresses = resolved.filter(addr => isPublicAddress(addr.address));
+        if (!addresses.length) {
+          return {
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            errorSummary: 'Blocked HTTP hook SSRF policy (no public IP address).',
+          };
+        }
+      }
+
+      const allowSet = new Set(hook.allowedEnvVars ?? []);
+      const sourceEnv = this.options.env ?? process.env;
+      const headers: Record<string, string> = {};
+      for (const [key, rawTemplate] of Object.entries(hook.httpHeaders ?? {})) {
+        const lower = key.toLowerCase();
+        if (
+          lower === 'host' ||
+          lower === 'content-length' ||
+          lower === 'transfer-encoding' ||
+          lower === 'connection' ||
+          lower === 'accept-encoding'
+        ) {
+          continue;
+        }
+        const withPluginData = expandPluginDataPlaceholders(rawTemplate, preparedDataDir);
+        headers[key] = expandHttpHeaderEnvVars(withPluginData, allowSet, sourceEnv);
+      }
+
+      const payloadJson = getPayloadJson();
       let lastError: unknown;
       for (const addr of addresses) {
         if (signal?.aborted) throw new FutrynError('CANCELLED');
@@ -1222,12 +1294,13 @@ export class HookExecutor implements HookPort {
   private async runModelEvalHook(
     kind: 'prompt' | 'agent',
     hook: ConfiguredHook,
-    payloadJson: string,
+    getPayloadJson: () => string,
     timeoutMs: number,
     pluginDataDir: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
-    if (this.evalDepth > 0) {
+    const depthState = this.causalDepth.getStore() ?? {mcpDepth: 0, evalDepth: 0};
+    if (depthState.evalDepth > 0) {
       return {
         exitCode: null,
         stdout: '',
@@ -1246,6 +1319,7 @@ export class HookExecutor implements HookPort {
         errorSummary: `Skipped: ${kind} hook evaluator is unavailable.`,
       };
     }
+    const payloadJson = getPayloadJson();
     const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
     const basePrompt = expandPluginDataPlaceholders(hook.promptTemplate ?? hook.command, preparedDataDir);
     const interpolatedPrompt = basePrompt.includes('$ARGUMENTS')
@@ -1262,15 +1336,16 @@ export class HookExecutor implements HookPort {
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});
 
-    this.evalDepth++;
     try {
-      const evaluation = await evaluator.evaluate(
-        {
-          prompt: interpolatedPrompt,
-          eventPayloadJson: payloadJson,
-          ...(hook.hookModel ? {model: hook.hookModel} : {}),
-        },
-        controller.signal,
+      const evaluation = await this.causalDepth.run({...depthState, evalDepth: depthState.evalDepth + 1}, () =>
+        evaluator.evaluate(
+          {
+            prompt: interpolatedPrompt,
+            eventPayloadJson: payloadJson,
+            ...(hook.hookModel ? {model: hook.hookModel} : {}),
+          },
+          controller.signal,
+        ),
       );
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
@@ -1305,13 +1380,16 @@ export class HookExecutor implements HookPort {
         errorSummary: message,
       };
     } finally {
-      this.evalDepth--;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
   }
 
-  private async runSandboxed(hook: ConfiguredHook, payloadJson: string, signal?: AbortSignal): Promise<RawHookRun> {
+  private async runSandboxed(
+    hook: ConfiguredHook,
+    getPayloadJson: () => string,
+    signal?: AbortSignal,
+  ): Promise<RawHookRun> {
     const runtime = typeof this.options.commands === 'function' ? this.options.commands() : this.options.commands;
     if (!runtime) {
       return {
@@ -1347,7 +1425,7 @@ export class HookExecutor implements HookPort {
     }
     let stdout = '';
     let stderr = '';
-    const wrappedCommand = `printf '%s' ${shellSingleQuote(payloadJson)} | sh -c ${shellSingleQuote(hook.command)}`;
+    const wrappedCommand = `printf '%s' ${shellSingleQuote(getPayloadJson())} | sh -c ${shellSingleQuote(hook.command)}`;
     try {
       const outcome = await runtime.run(
         {
@@ -1414,64 +1492,174 @@ export class HookExecutor implements HookPort {
     const shell = this.options.shell ?? (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh');
     const argv =
       process.platform === 'win32' && !this.options.shell ? [shell, '/c', hook.command] : [shell, '-c', hook.command];
-    let proc: ReturnType<typeof Bun.spawn>;
-    try {
-      proc = Bun.spawn(argv, {
-        cwd: this.options.workspace,
-        stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: sanitizeHookEnv(this.options.workspace, input, hook, pluginDataDir),
-      });
-    } catch {
-      return {
-        exitCode: null,
-        stdout: '',
-        stderr: '',
-        timedOut: false,
-        errorSummary: 'Failed to start hook shell process.',
-      };
-    }
-
-    let timedOut = false;
-    const terminate = () => {
+    const posix = process.platform !== 'win32';
+    return await new Promise<RawHookRun>(resolveRun => {
+      let proc: ReturnType<typeof spawn>;
       try {
-        proc.kill('SIGKILL');
+        proc = spawn(argv[0]!, argv.slice(1), {
+          cwd: this.options.workspace,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: sanitizeHookEnv(this.options.workspace, input, hook, pluginDataDir),
+          detached: posix,
+        });
       } catch {
-        /* already exited */
+        resolveRun({
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+          errorSummary: 'Failed to start hook shell process.',
+        });
+        return;
       }
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      terminate();
-    }, hook.timeoutMs);
-    const onAbort = () => terminate();
-    signal?.addEventListener('abort', onAbort, {once: true});
 
-    try {
-      if (proc.stdin && typeof proc.stdin !== 'number') {
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      let stdoutEnded = !proc.stdout;
+      let stderrEnded = !proc.stderr;
+      let exited = false;
+      let exitCode: number | null = null;
+      let timedOut = false;
+      let settled = false;
+      let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const collect = (chunks: Buffer[], totalRef: 'out' | 'err', chunk: Buffer) => {
+        const current = totalRef === 'out' ? stdoutBytes : stderrBytes;
+        if (current >= MAX_HOOK_OUTPUT_BYTES) return;
+        const remaining = MAX_HOOK_OUTPUT_BYTES - current;
+        const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+        chunks.push(slice);
+        if (totalRef === 'out') stdoutBytes += slice.byteLength;
+        else stderrBytes += slice.byteLength;
+      };
+
+      const killProcessTree = (sig: NodeJS.Signals) => {
+        if (posix && proc.pid) {
+          try {
+            process.kill(-proc.pid, sig);
+            return;
+          } catch {
+            /* fall back to direct pid */
+          }
+        }
         try {
-          proc.stdin.write(payloadJson);
-          await proc.stdin.end();
+          proc.kill(sig);
+        } catch {
+          /* already exited */
+        }
+      };
+
+      const finish = (override?: RawHookRun) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(forceKillTimer);
+        clearTimeout(drainTimer);
+        signal?.removeEventListener('abort', onAbort);
+        proc.stdout?.destroy();
+        proc.stderr?.destroy();
+        if (override) {
+          resolveRun(override);
+          return;
+        }
+        if (signal?.aborted) {
+          resolveRun({exitCode: null, stdout: '', stderr: '', timedOut: false, errorSummary: '__CANCELLED__'});
+          return;
+        }
+        resolveRun({
+          exitCode,
+          stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+          stderr: Buffer.concat(stderrChunks).toString('utf8'),
+          timedOut,
+        });
+      };
+
+      const maybeFinish = () => {
+        if (exited && stdoutEnded && stderrEnded) finish();
+      };
+
+      const terminate = () => {
+        killProcessTree('SIGTERM');
+        if (!forceKillTimer) {
+          forceKillTimer = setTimeout(() => {
+            killProcessTree('SIGKILL');
+            finish();
+          }, 250);
+          forceKillTimer.unref?.();
+        }
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        terminate();
+      }, hook.timeoutMs);
+      timer.unref?.();
+
+      const onAbort = () => terminate();
+      if (signal?.aborted) {
+        onAbort();
+      } else {
+        signal?.addEventListener('abort', onAbort, {once: true});
+      }
+
+      proc.stdout?.on('data', (chunk: Buffer) => collect(stdoutChunks, 'out', chunk));
+      proc.stderr?.on('data', (chunk: Buffer) => collect(stderrChunks, 'err', chunk));
+      proc.stdout?.once('end', () => {
+        stdoutEnded = true;
+        maybeFinish();
+      });
+      proc.stderr?.once('end', () => {
+        stderrEnded = true;
+        maybeFinish();
+      });
+      proc.stdout?.once('error', () => {
+        stdoutEnded = true;
+        maybeFinish();
+      });
+      proc.stderr?.once('error', () => {
+        stderrEnded = true;
+        maybeFinish();
+      });
+
+      proc.once('error', () => {
+        finish({
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+          errorSummary: 'Failed to start hook shell process.',
+        });
+      });
+
+      proc.once('exit', code => {
+        exited = true;
+        exitCode = code;
+        maybeFinish();
+        if (!settled && !drainTimer) {
+          // Bound orphan pipe inheritance after the shell leader exits.
+          drainTimer = setTimeout(() => finish(), HOOK_OUTPUT_DRAIN_MS);
+          drainTimer.unref?.();
+        }
+      });
+
+      if (proc.stdin) {
+        proc.stdin.on('error', () => {
+          /* hook closed stdin early */
+        });
+        try {
+          proc.stdin.end(payloadJson);
         } catch {
           /* hook closed stdin early */
         }
       }
-      const stdoutPromise = readBoundedStream(
-        typeof proc.stdout === 'number' ? null : proc.stdout,
-        MAX_HOOK_OUTPUT_BYTES,
-      );
-      const stderrPromise = readBoundedStream(
-        typeof proc.stderr === 'number' ? null : proc.stderr,
-        MAX_HOOK_OUTPUT_BYTES,
-      );
-      const exitCode = await proc.exited;
-      const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
-      return {exitCode, stdout, stderr, timedOut};
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    }
+    }).then(res => {
+      if (res.errorSummary === '__CANCELLED__' || signal?.aborted) {
+        throw new FutrynError('CANCELLED');
+      }
+      return res;
+    });
   }
 }

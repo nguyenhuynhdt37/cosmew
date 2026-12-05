@@ -5,11 +5,11 @@
  ▀██▄██▀
 
 
+
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
+  Ext MCP Plug Hook [Skill] Agent
   ⌕ Filter skills…
     Project
   ❯ /review [Enabled]
     Review changes for regressions
-  Space/Enter change visibility
-  Esc save and close · ↑/↓ · t sort
+  Space toggle · Esc save and close

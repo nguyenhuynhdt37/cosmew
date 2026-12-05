@@ -2,12 +2,18 @@ import {createHash} from 'node:crypto';
 import {
   FILE_CHANGE_TOOLS,
   FutrynError,
+  auditTokenOptimization,
+  compactCommandResultForModel,
+  compactFileChangeReceiptForModel,
+  compactModelVisibleHistory,
+  compactSubagentResultForModel,
+  compactTaskNotificationForModel,
   estimateAssistantInput,
   estimateMediaTokens,
   estimateTextTokens,
   estimateUtf8Tokens,
   isFileChangeTool,
-  parseSyntheticSystemNotification,
+  utf8Slice,
   type Message,
   type PromptReplayProfile,
 } from '@cosmew/contracts';
@@ -58,6 +64,19 @@ export const estimateContextTokens = (value: unknown, replay?: PromptReplayProfi
   const {bytes, media} = contextSize(value, replay);
   return estimateUtf8Tokens(bytes) + media;
 };
+
+/** Exact byte/media delta when appending one message to an already-measured message array. */
+export function appendMessageContextSize(
+  base: {bytes: number; media: number},
+  baseCount: number,
+  appended: Message,
+  replay?: PromptReplayProfile,
+): {bytes: number; media: number} {
+  const delta = contextSize([appended], replay);
+  if (baseCount === 0) return delta;
+  // JSON array layout: `[m0,...,mk]` + `,` + `appended` drops `[` and `]` around `appended` (-2) and adds `,` (+1).
+  return {bytes: base.bytes + delta.bytes - 1, media: base.media + delta.media};
+}
 
 /** Repair only the protocol envelope, never execution. Missing results explicitly mean unknown. */
 export function normalizeHistory(messages: readonly Message[], preserveIdentity?: ReadonlySet<Message>): Message[] {
@@ -235,264 +254,14 @@ export function pruneOldToolOutputs(
   };
 }
 
-/** UTF-8 byte slice with complete code points at both boundaries. */
-function utf8Slice(bytes: Buffer, start: number, end: number): string {
-  while (start < end && (bytes[start]! & 0xc0) === 0x80) start++;
-  while (end < bytes.length && end > start && (bytes[end]! & 0xc0) === 0x80) end--;
-  return bytes.subarray(start, end).toString('utf8');
-}
-
-const COMPACT_RECEIPT_KEYS = new Set([
-  'status',
-  'failureCode',
-  'changes',
-  'createdDirectories',
-  'remaining',
-  'diffsOmitted',
-  'format',
-  'diagnostics',
-  'diagnosticsOmitted',
-]);
-const RECEIPT_DIAGNOSTIC_LIMIT = 24;
-const RECEIPT_DIAGNOSTIC_BYTES = 768;
-
-function countDiffLines(diff: string): {additions: number; deletions: number} {
-  let additions = 0;
-  let deletions = 0;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) additions++;
-    else if (line.startsWith('-') && !line.startsWith('---')) deletions++;
-  }
-  return {additions, deletions};
-}
-
-/**
- * Compact a file-change tool receipt for model requests. Strips large unified diffs and file
- * hash/mode metadata while keeping deterministic per-file summary stats (`path`, `action`,
- * `additions`, `deletions`) and bounded LSP diagnostics. Plain-text refusals/errors are returned verbatim.
- */
-export function compactFileChangeReceiptForModel(content: string): string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    return content;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return content;
-  const receipt = parsed as Record<string, unknown>;
-  if (!Array.isArray(receipt.changes)) return content;
-
-  if (receipt.changes.length === 0 && receipt.diagnostics === undefined && receipt.diagnosticsOmitted === undefined) {
-    const hasRedundantKeys =
-      Object.keys(receipt).some(key => !COMPACT_RECEIPT_KEYS.has(key)) ||
-      (Array.isArray(receipt.createdDirectories) && receipt.createdDirectories.length === 0) ||
-      (Array.isArray(receipt.remaining) && receipt.remaining.length === 0) ||
-      receipt.diffsOmitted === false;
-    if (!hasRedundantKeys) return content;
-  }
-
-  let omittedDiff = false;
-  const changes = receipt.changes.map(item => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-    const change = item as Record<string, unknown>;
-    const compactChange: Record<string, unknown> = {};
-    if (change.path !== undefined) compactChange.path = change.path;
-    else if (change.file !== undefined) compactChange.file = change.file;
-    if (change.action !== undefined) compactChange.action = change.action;
-    if (change.kind !== undefined) compactChange.kind = change.kind;
-    if (change.status !== undefined) compactChange.status = change.status;
-
-    const hasDiff = typeof change.diff === 'string';
-    if (hasDiff) omittedDiff = true;
-    const hasAdditions = typeof change.additions === 'number' && Number.isFinite(change.additions);
-    const hasDeletions = typeof change.deletions === 'number' && Number.isFinite(change.deletions);
-    const diffCounts = hasDiff && (!hasAdditions || !hasDeletions) ? countDiffLines(change.diff as string) : undefined;
-    if (hasAdditions) compactChange.additions = change.additions;
-    else if (diffCounts) compactChange.additions = diffCounts.additions;
-    if (hasDeletions) compactChange.deletions = change.deletions;
-    else if (diffCounts) compactChange.deletions = diffCounts.deletions;
-    return compactChange;
-  });
-
-  const compact: Record<string, unknown> = {};
-  if (receipt.status !== undefined) compact.status = receipt.status;
-  if (receipt.failureCode !== undefined) compact.failureCode = receipt.failureCode;
-  compact.changes = changes;
-  if (typeof receipt.format === 'string') compact.format = receipt.format;
-  if (Array.isArray(receipt.createdDirectories) && receipt.createdDirectories.length > 0) {
-    compact.createdDirectories = receipt.createdDirectories;
-  }
-  if (Array.isArray(receipt.remaining) && receipt.remaining.length > 0) {
-    compact.remaining = receipt.remaining;
-  }
-  if (omittedDiff || receipt.diffsOmitted === true) {
-    compact.diffsOmitted = true;
-  }
-  const diagnostics: string[] = [];
-  let omitted = Number.isSafeInteger(receipt.diagnosticsOmitted)
-    ? Math.max(0, receipt.diagnosticsOmitted as number)
-    : 0;
-  if (Array.isArray(receipt.diagnostics)) {
-    for (const line of receipt.diagnostics) {
-      if (typeof line !== 'string' || !line) continue;
-      if (diagnostics.length >= RECEIPT_DIAGNOSTIC_LIMIT) {
-        omitted++;
-        continue;
-      }
-      const shortened = Buffer.from(line.slice(0, RECEIPT_DIAGNOSTIC_BYTES + 1));
-      diagnostics.push(
-        shortened.length <= RECEIPT_DIAGNOSTIC_BYTES
-          ? line
-          : utf8Slice(shortened, 0, RECEIPT_DIAGNOSTIC_BYTES - 3) + '…',
-      );
-    }
-  }
-  if (diagnostics.length > 0) compact.diagnostics = diagnostics;
-  if (omitted > 0) compact.diagnosticsOmitted = Math.min(omitted, Number.MAX_SAFE_INTEGER);
-  return JSON.stringify(compact);
-}
-
-const SUBAGENT_RESULT_HEADER_RE = /^Subagent \[[^\]]+\] "[^\n]*" \(agent_id: [^\n]+\)$/;
-const SUBAGENT_RESULT_MAX_CHARS = 12_000;
-const SUBAGENT_RESULT_HEAD_CHARS = 9_500;
-const SUBAGENT_RESULT_TAIL_CHARS = 2_000;
-const SUBAGENT_RESULT_TRUNCATION_MARKER = '\n\n[... subagent result truncated for model context ...]\n\n';
-const SUBAGENT_OUTPUT_REFERENCE_RE = /\[tool_output output_id=[^\s;\]]+(?:;[^\]\r\n]*)?\]/g;
-const TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS = 4_000;
-
-/**
- * Compact a foreground subagent tool result for model requests. Strips the noisy `Activity:`
- * step list (already visible in TUI/SQLite) and bounds huge `Result:` payloads while keeping
- * header and plain-text errors verbatim.
- */
-export function compactSubagentResultForModel(content: string): string {
-  const firstBreak = content.indexOf('\n\n');
-  if (firstBreak < 0) return content;
-  const header = content.slice(0, firstBreak);
-  if (!SUBAGENT_RESULT_HEADER_RE.test(header)) return content;
-
-  const resultMarker = '\n\nResult:\n';
-  const activityMarker = '\n\nActivity:\n';
-  let resultIndex = -1;
-  let hadActivity = false;
-
-  if (content.startsWith(resultMarker, firstBreak)) {
-    resultIndex = firstBreak;
-  } else if (content.startsWith(activityMarker, firstBreak)) {
-    resultIndex = content.indexOf(resultMarker, firstBreak + activityMarker.length);
-    hadActivity = true;
-  }
-  if (resultIndex < 0) return content;
-
-  const resultBody = content.slice(resultIndex + resultMarker.length);
-  const needsTruncation = resultBody.length > SUBAGENT_RESULT_MAX_CHARS;
-  if (!hadActivity && !needsTruncation) return content;
-
-  if (!needsTruncation) return header + resultMarker + resultBody;
-  const references = new Set<string>();
-  const prose = resultBody.replace(SUBAGENT_OUTPUT_REFERENCE_RE, reference => {
-    references.add(reference);
-    return '';
-  });
-  const archive = references.size ? '\n\n' + [...references].join('\n') : '';
-  const proseBudget = Math.max(
-    0,
-    SUBAGENT_RESULT_MAX_CHARS - SUBAGENT_RESULT_TRUNCATION_MARKER.length - archive.length,
-  );
-  const tail = Math.min(SUBAGENT_RESULT_TAIL_CHARS, Math.floor(proseBudget / 2));
-  const head = Math.min(SUBAGENT_RESULT_HEAD_CHARS, proseBudget - tail, Math.max(0, prose.length - tail));
-  const compactedBody =
-    prose.slice(0, head) +
-    SUBAGENT_RESULT_TRUNCATION_MARKER +
-    prose.slice(Math.max(head, prose.length - tail)) +
-    archive;
-  return header + resultMarker + compactedBody;
-}
-
-/**
- * Compact a background shell `<task-notification>` for model requests by replacing its
- * double-escaped `JSON.stringify(task)` payload with a plain metadata + bounded `output_tail`
- * block. Non-matching or non-JSON notifications stay verbatim.
- */
-export function compactTaskNotificationForModel(content: string): string {
-  const parsed = parseSyntheticSystemNotification(content);
-  if (!parsed || parsed.kind !== 'task-notification') return content;
-
-  const body = parsed.body.endsWith('\n') ? parsed.body.slice(0, -1) : parsed.body;
-  const lastNewline = body.lastIndexOf('\n');
-  const prefix = lastNewline >= 0 ? body.slice(0, lastNewline) : '';
-  // Guard idempotency: an already-compacted notification with `output_tail:` must not re-parse a JSON tail line.
-  if (prefix === 'output_tail:' || prefix.startsWith('output_tail:\n') || prefix.includes('\noutput_tail:')) {
-    return content;
-  }
-
-  const jsonLine = (lastNewline >= 0 ? body.slice(lastNewline + 1) : body).trim();
-  if (!jsonLine.startsWith('{') || !jsonLine.endsWith('}')) return content;
-
-  let taskValue: unknown;
-  try {
-    taskValue = JSON.parse(jsonLine);
-  } catch {
-    return content;
-  }
-  if (!taskValue || typeof taskValue !== 'object' || Array.isArray(taskValue)) return content;
-
-  const task = taskValue as Record<string, unknown>;
-  const id = typeof task.id === 'string' && task.id.length > 0 ? task.id : undefined;
-  const status = typeof task.status === 'string' && task.status.length > 0 ? task.status : undefined;
-  const exitCode = typeof task.exitCode === 'number' && Number.isFinite(task.exitCode) ? task.exitCode : undefined;
-  const outputTail = typeof task.outputTail === 'string' ? task.outputTail : undefined;
-
-  if (id === undefined && status === undefined && outputTail === undefined) return content;
-
-  const metaParts: string[] = [];
-  if (id !== undefined) metaParts.push(`task_id: ${id}`);
-  if (status !== undefined) metaParts.push(`status: ${status}`);
-  if (exitCode !== undefined) metaParts.push(`exit_code: ${exitCode}`);
-
-  const lines: string[] = ['<task-notification>', parsed.summary];
-  if (prefix) lines.push(prefix);
-  if (metaParts.length > 0) lines.push(metaParts.join(' · '));
-  if (typeof task.description === 'string' && parsed.summary.startsWith('Background command ')) {
-    const description = JSON.stringify(task.description.slice(0, 1024));
-    if (!parsed.summary.startsWith(`Background command ${description} `)) lines.push(`command: ${description}`);
-  }
-  if (outputTail) {
-    const boundedTail =
-      outputTail.length > TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS
-        ? `[... truncated ...]\n${outputTail.slice(-TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS)}`
-        : outputTail;
-    lines.push(`output_tail:\n${boundedTail}`);
-  }
-  lines.push('</task-notification>');
-  return lines.join('\n');
-}
-
-/**
- * Compact heavy tool receipts, foreground subagent activity logs, and background shell task
- * notifications in model-visible history without mutating durable messages, TUI tool results,
- * or journal records. Deterministic so prompt prefixes stay cache-identical.
- */
-export function compactModelVisibleHistory(messages: readonly Message[]): Message[] {
-  return messages.map(message => {
-    if (message.role === 'tool') {
-      if (isFileChangeTool(message.toolName ?? '')) {
-        const content = compactFileChangeReceiptForModel(message.content);
-        return content === message.content ? {...message} : {...message, content};
-      }
-      if (message.toolName === 'agent' || message.content.startsWith('Subagent [')) {
-        const content = compactSubagentResultForModel(message.content);
-        return content === message.content ? {...message} : {...message, content};
-      }
-      return {...message};
-    }
-    if (message.role === 'user' && message.content.startsWith('<task-notification>\n')) {
-      const content = compactTaskNotificationForModel(message.content);
-      return content === message.content ? {...message} : {...message, content};
-    }
-    return {...message};
-  });
-}
+export {
+  auditTokenOptimization,
+  compactCommandResultForModel,
+  compactFileChangeReceiptForModel,
+  compactModelVisibleHistory,
+  compactSubagentResultForModel,
+  compactTaskNotificationForModel,
+};
 
 /** Shrink only model-visible read output. Durable receipts and the original transcript stay intact. */
 export function truncateToolResults(

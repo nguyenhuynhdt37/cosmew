@@ -1,0 +1,13 @@
+arm,mechanism,config,evidence,status
+AB00,Tắt các flag có hiệu lực,COSMEW_OPT_MODE=off,packages/contracts/src/optimization.ts,NOT_RUN
+AB01,Mặc định đã khóa,COSMEW_OPT_MODE=on,packages/contracts/src/optimization.ts,NOT_RUN
+AB02,Pruning xét cache,COSMEW_OPT_CACHE_PRUNE=off,packages/core/src/agent/turn.ts:1023,NOT_RUN
+AB03,Output folding,COSMEW_OPT_OUTPUT_FOLD=off,packages/tools/src/dispatcher.ts:50,NOT_RUN
+AB04,"Prefix, schema và provider cache",COSMEW_OPT_STABLE_PREFIX=off | COSMEW_OPT_TOOL_SCHEMA=off | COSMEW_OPT_PROVIDER_CACHE=off,"packages/core/src/agent/turn.ts:896,1053; packages/models/src/adapter.ts:864",NOT_RUN
+AB05,Context selection tổng quát,,packages/core/src/context/builder.ts,UNOBSERVABLE
+AB06,Xác minh cơ học R01,So sánh --verify light với --verify off,docs/adr/0161-retire-automated-verification-qa.md,NOT_RUN
+AB07,Khôi phục lỗi bổ sung,,packages/core/src/agent/turn.ts,UNOBSERVABLE
+AB08,Điều phối tool bổ sung,,packages/core/src/agent/turn-tools.ts,UNOBSERVABLE
+AB09,Read elision và đọc tiếp,COSMEW_OPT_READ_ELISION=off,docs/adr/0157-read-elision.md; docs/adr/0160-read-column-continuation.md,NOT_RUN
+AB10,Runtime nhẹ và flag P-series,COSMEW_OPT_RUNTIME=off; tách từng flag còn lại,docs/adr/0159-lightweight-runtime.md; packages/contracts/src/optimization.ts,NOT_RUN
+AB11,R01 cơ học và tương tác pruning,2 × 2 với --verify light|off và COSMEW_OPT_CACHE_PRUNE=on|off,docs/adr/0161-retire-automated-verification-qa.md,NOT_RUN

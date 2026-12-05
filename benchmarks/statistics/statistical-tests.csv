@@ -1,0 +1,2 @@
+metric_id,comparison,test,n_tasks,effect_size,ci95_low,ci95_high,p_value,p_value_holm,status
+A02,paired by task,McNemar,0,,,,,,NOT_RUN

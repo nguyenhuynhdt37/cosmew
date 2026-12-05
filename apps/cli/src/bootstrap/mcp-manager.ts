@@ -23,6 +23,11 @@ import {
   mcpValueLooksSecret,
   resolveMcpValues,
   recommendedMcpRecipes,
+  type McpElicitationRequest,
+  type McpElicitationResult,
+  type McpRoot,
+  type McpSamplingRequest,
+  type McpSamplingResult,
   type McpServerSpec,
 } from '@cosmew/mcp';
 import {createManagedMcpInstaller, type ManagedMcpInstallerOptions} from './mcp-install';
@@ -102,6 +107,10 @@ export interface McpManagerOptions {
   onStatusChange?(): void;
   /** Additional MCP server specs from enabled, SHA-256 trusted user plugins (ADR 0125). User mcp.json always wins on clash. */
   extraSpecs?: () => readonly McpServerSpec[];
+  roots?: () => readonly McpRoot[];
+  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
+  onElicitationComplete?: (serverName: string, elicitationId: string) => void;
 }
 /** One user-managed lifecycle for manual/catalog servers; never exposed as a model tool. */
 export class McpManager {
@@ -150,6 +159,10 @@ export class McpManager {
       fetch: options.fetch,
       onStatusChange: options.onStatusChange,
       onToolsChanged: options.onChange,
+      roots: options.roots,
+      onSampling: options.onSampling,
+      onElicitation: options.onElicitation,
+      onElicitationComplete: options.onElicitationComplete,
       resolveSpec: spec => this.resolveSpec(spec),
       authProvider: spec => {
         if (usesGitHubPat(spec)) return undefined;
@@ -189,6 +202,10 @@ export class McpManager {
   }
   userSpecs(): McpServerSpec[] {
     return this.read().servers.filter(spec => spec.configurationOrigin !== 'plugin');
+  }
+
+  notifyRootsChanged(): Promise<void> {
+    return this.hub.notifyRootsChanged();
   }
 
   /** Change argv only. Compare the selected user spec and atomically update its revision. */

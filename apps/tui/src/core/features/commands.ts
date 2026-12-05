@@ -552,20 +552,27 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           host.open('plugins');
           break;
         }
-        const [sub, ...rest] = args.split(/\s+/);
-        const verb = sub?.toLowerCase() ?? '';
-        const target = rest.join(' ').trim();
+        const tokens = args.trim().split(/\s+/);
+        const verb = (tokens[0] ?? '').toLowerCase();
+        const restTokens = tokens.slice(1);
+        const target = restTokens.join(' ').trim();
         if (verb === 'list') {
           const snap = client.plugins();
           if (!snap.supported) {
             host.notice('Not implemented: plugin host.');
             break;
           }
+          const mktNote = snap.marketplaces?.length
+            ? ` | Marketplaces: ${snap.marketplaces.map(m => `${m.name}(${m.plugins.length})`).join(', ')}`
+            : '';
           if (snap.plugins.length === 0) {
-            host.notice(`No plugins installed in ${snap.directory}. Use /plugin install <path>.`);
+            host.notice(
+              `No plugins installed in ${snap.directory}. Use /plugin install <path|owner/repo|plugin@marketplace>.${mktNote}`,
+            );
           } else {
             host.notice(
-              snap.plugins.map(p => `${p.id}@${p.version} [${p.enabled ? 'on' : 'off'}·${p.trustState}]`).join(' · '),
+              snap.plugins.map(p => `${p.id}@${p.version} [${p.enabled ? 'on' : 'off'}·${p.trustState}]`).join(' · ') +
+                mktNote,
             );
           }
           break;
@@ -577,9 +584,85 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           );
           break;
         }
-        if (!target || !['install', 'uninstall', 'remove', 'enable', 'disable', 'trust', 'revoke'].includes(verb)) {
+        if (verb === 'update') {
+          const res = await client.managePlugin({type: 'update', ...(target ? {id: target} : {})}, host.signal);
+          host.notice(res.message);
+          break;
+        }
+        if (verb === 'marketplace' || verb === 'marketplaces') {
+          const sub = (restTokens[0] ?? 'list').toLowerCase();
+          const mktArg = restTokens.slice(1).join(' ').trim();
+          if (sub === 'list') {
+            const list = client.plugins().marketplaces ?? [];
+            host.notice(
+              list.length === 0
+                ? 'No marketplaces registered. Use /plugin marketplace add <owner/repo|path>.'
+                : list
+                    .map(
+                      m =>
+                        `${m.name} [${m.format}] (${m.plugins
+                          .map(p => p.name)
+                          .slice(0, 6)
+                          .join(', ')}${m.plugins.length > 6 ? ', …' : ''})`,
+                    )
+                    .join(' · '),
+            );
+            break;
+          }
+          if (sub === 'add' && mktArg) {
+            const res = await client.managePlugin({type: 'marketplace_add', source: mktArg}, host.signal);
+            host.notice(res.message);
+            break;
+          }
+          if ((sub === 'remove' || sub === 'rm') && mktArg) {
+            const res = await client.managePlugin({type: 'marketplace_remove', name: mktArg}, host.signal);
+            host.notice(res.message);
+            break;
+          }
+          if (sub === 'refresh' || sub === 'update') {
+            const res = await client.managePlugin(
+              {type: 'marketplace_refresh', ...(mktArg ? {name: mktArg} : {})},
+              host.signal,
+            );
+            host.notice(res.message);
+            break;
+          }
           host.notice(
-            'Usage: /plugin · /plugin list · /plugin install <path> · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload',
+            'Usage: /plugin marketplace list | /plugin marketplace add <owner/repo|path> | /plugin marketplace remove <name> | /plugin marketplace refresh [name]',
+          );
+          break;
+        }
+        if (verb === 'install' || verb === 'add') {
+          let sourcePath = '';
+          let ref: string | undefined;
+          let subpath: string | undefined;
+          for (let i = 0; i < restTokens.length; i++) {
+            const tok = restTokens[i]!;
+            if ((tok === '--ref' || tok === '--branch') && restTokens[i + 1]) {
+              ref = restTokens[++i];
+            } else if ((tok === '--subpath' || tok === '--path') && restTokens[i + 1]) {
+              subpath = restTokens[++i];
+            } else if (!sourcePath) {
+              sourcePath = tok;
+            }
+          }
+          if (!sourcePath) {
+            host.notice('Usage: /plugin install <path|owner/repo|plugin@marketplace> [--ref REF] [--subpath DIR]');
+            break;
+          }
+          const res = await client.managePlugin(
+            {type: 'install', sourcePath, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})},
+            host.signal,
+          );
+          host.notice(res.message);
+          break;
+        }
+        if (
+          !target ||
+          !['uninstall', 'remove', 'rm', 'enable', 'disable', 'trust', 'revoke', 'untrust'].includes(verb)
+        ) {
+          host.notice(
+            'Usage: /plugin · /plugin list · /plugin install <spec> · /plugin update [id] · /plugin marketplace <list|add|remove|refresh> · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload',
           );
           break;
         }
@@ -595,15 +678,13 @@ export async function routeCommand(host: CommandHost, raw: string): Promise<bool
           break;
         }
         const action =
-          verb === 'install'
-            ? ({type: 'install', sourcePath: target} as const)
-            : verb === 'uninstall' || verb === 'remove'
-              ? ({type: 'uninstall', id: target} as const)
-              : verb === 'enable'
-                ? ({type: 'enable', id: target} as const)
-                : verb === 'disable'
-                  ? ({type: 'disable', id: target} as const)
-                  : ({type: 'revoke', id: target} as const);
+          verb === 'uninstall' || verb === 'remove' || verb === 'rm'
+            ? ({type: 'uninstall', id: target} as const)
+            : verb === 'enable'
+              ? ({type: 'enable', id: target} as const)
+              : verb === 'disable'
+                ? ({type: 'disable', id: target} as const)
+                : ({type: 'revoke', id: target} as const);
         const res = await client.managePlugin(action, host.signal);
         host.notice(res.message);
         break;

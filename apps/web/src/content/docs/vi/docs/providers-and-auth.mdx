@@ -1,0 +1,65 @@
+---
+title: Model, Provider & Keyring
+description: Kết nối trực tiếp tới API các model, khai báo custom gateway trong config.toml, quản lý đa tài khoản và bảo vệ key bằng OS keyring.
+---
+
+Cosmew không bao giờ gọi hay bọc các CLI coding agent bên ngoài. Mọi lượt hội thoại giao tiếp trực tiếp với API của nhà cung cấp do bạn chọn, trong khi Cosmew tự vận hành toàn bộ bộ điều phối tool, kiểm soát quyền và quản lý ngữ cảnh ngay trên máy bạn.
+
+## Giao thức & Provider được hỗ trợ
+
+Qua lệnh `/login` trong TUI hoặc `cosmew providers add` trên terminal, Cosmew hỗ trợ:
+
+- Preset tích hợp sẵn cho **OpenAI** (Responses & Chat Completions), **Anthropic** (Messages), **Google Gemini**, **OpenRouter**, **Amazon Bedrock**, **Google Vertex AI**, **Azure OpenAI**, **DeepSeek** và **Ollama** chạy cục bộ (`http://127.0.0.1:11434/v1`).
+- Danh mục **More providers (models.dev)** ngay trong `/login`, hiển thị số lượng model, địa chỉ API đích và biến môi trường gợi ý trước khi bạn nhập key.
+- Mọi gateway tương thích **OpenAI Chat/Responses, Anthropic Messages hoặc Gemini** lưu trong file cấp người dùng `~/.cosmew/config.toml` dưới mục `[model_providers.<id>]`.
+
+## Quy tắc an toàn thông tin xác thực
+
+- API key nhập trực tiếp được che ký tự và lưu vào **OS keyring** của hệ điều hành — tuyệt đối không ghi dạng chữ thường ra file config hay cơ sở dữ liệu SQLite.
+- Khi dùng cho script hoặc CI/CD, hãy tham chiếu theo tên biến môi trường thay vì truyền giá trị key:
+
+```sh
+cosmew auth login --provider openrouter --alias ci-main --env OPENROUTER_API_KEY
+cosmew models list --account ci-main
+```
+
+- Bạn cũng có thể truyền key qua ống dẫn (stdin) từ trình quản lý mật khẩu để tránh lưu vết trong lịch sử shell:
+
+```sh
+secret-tool lookup api openai | cosmew auth login --provider openai --alias work --key-stdin
+```
+
+- Mọi endpoint từ xa bắt buộc sử dụng **HTTPS**. Giao thức HTTP thường chỉ được phép trên địa chỉ loopback tường minh (`localhost`, `127.0.0.1`, `[::1]`). URL chứa sẵn thông tin xác thực hoặc tự chuyển hướng khi discovery đều bị từ chối.
+
+## Thêm Custom Gateway
+
+Chọn `/login` &rarr; **Custom provider** trong giao diện TUI, hoặc cấu hình nhanh từ dòng lệnh:
+
+```sh
+cosmew providers add my-gateway \
+  --url https://your-gateway.example/v1 \
+  --protocol responses \
+  --catalog manual
+
+cosmew auth login --provider my-gateway --alias gateway-main --model your-model-id
+cosmew model doctor --generate --account gateway-main
+```
+
+Các giá trị `--protocol` hợp lệ:
+
+`chat` · `responses` · `anthropic` · `gemini` · `azure` · `bedrock` · `vertex` · `vertex-anthropic`
+
+> Lưu ý: Kiểm tra kết nối khi khởi động và lệnh `cosmew model doctor --generate` sẽ gửi một yêu cầu tạo văn bản nhỏ (có thể phát sinh chi phí token với nhà cung cấp). Việc lấy danh sách model (`GET /models`) tách biệt hoàn toàn với quyền gọi API sinh nội dung.
+
+## Đa tài khoản & cấu hình theo dự án
+
+Quản lý nhiều tài khoản song song mà không làm xáo trộn phiên đang mở:
+
+```sh
+cosmew accounts list
+cosmew accounts use work
+cosmew accounts rename work --alias enterprise
+cosmew models select claude-sonnet --project
+```
+
+Tuỳ chọn `--project` lưu sở thích model gắn với đường dẫn tuyệt đối của thư mục dự án vào vùng state riêng của người dùng (không ghi vào file của repository), giúp `cosmew --project` tự chọn lại đúng model khi bạn mở lại thư mục đó.

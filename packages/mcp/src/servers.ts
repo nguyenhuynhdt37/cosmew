@@ -3,19 +3,17 @@ import {basename} from 'node:path';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import type {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {
-  PromptListChangedNotificationSchema,
-  ResourceListChangedNotificationSchema,
-  ToolListChangedNotificationSchema,
-} from '@modelcontextprotocol/sdk/types.js';
 import {FutrynError, readOptimizationFlags, uiProbeTool, type Attachment} from '@cosmew/contracts';
 import {
   McpClient,
   abortable,
+  buildMcpClientCapabilities,
   McpHttpFailure,
   MCP_TIMEOUT_MS,
   clip,
   MAX_MCP_OUTPUT_BYTES,
+  registerMcpClientHandlers,
+  type McpRoot,
   type McpPromptGetResult,
   type McpResourceReadResult,
   type McpTextResult,
@@ -29,6 +27,12 @@ import {
   readRemoteResource,
   normalizeResult,
 } from './client';
+import type {
+  McpElicitationRequest,
+  McpElicitationResult,
+  McpSamplingRequest,
+  McpSamplingResult,
+} from './sampling-elicitation';
 import {ProcessGroupStdioTransport, killMcpProcessGroups} from './stdio-process-group';
 import {MissingMcpValue} from './config-values';
 import {qualifiedMcpName, type McpServerSpec} from './config';
@@ -103,6 +107,10 @@ export interface McpHubOptions {
   onStatusChange?(): void;
   /** Called when a server's tool catalog changes dynamically via `notifications/tools/list_changed`. */
   onToolsChanged?(): void;
+  roots?: () => readonly McpRoot[];
+  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
+  onElicitationComplete?: (serverName: string, elicitationId: string) => void;
   warnings?: string[];
 }
 
@@ -123,6 +131,7 @@ interface LiveServer {
   getPrompt(name: string, args: Record<string, string>, signal?: AbortSignal): Promise<McpPromptGetResult>;
   refreshTools(signal?: AbortSignal): Promise<McpToolRecord[]>;
   refreshPrompts(signal?: AbortSignal): Promise<McpPromptRecord[]>;
+  notifyRootsChanged(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -145,13 +154,22 @@ interface ServerEntry {
   autoReconnectAfter?: number;
   refreshingTools?: boolean;
   pendingToolsRefresh?: boolean;
+  toolsRefreshTimer?: ReturnType<typeof setTimeout>;
   refreshingPrompts?: boolean;
   pendingPromptsRefresh?: boolean;
+  promptsRefreshTimer?: ReturnType<typeof setTimeout>;
   warnings: string[];
 }
 
 const AUTO_RECONNECT_COOLDOWN_MS = 30_000;
 const MAX_DISCOVERIES = 4;
+const LIST_CHANGED_DEBOUNCE_MS = 75;
+const MAX_SERVER_WARNINGS = 64;
+
+function pushUniqueServerWarning(warnings: string[], message: string): void {
+  if (warnings.length >= MAX_SERVER_WARNINGS || warnings.includes(message)) return;
+  warnings.push(message);
+}
 
 export class McpHub {
   private readonly runtime = readOptimizationFlags().runtime;
@@ -335,6 +353,15 @@ export class McpHub {
     throw new FutrynError('NOT_FOUND');
   }
 
+  async notifyRootsChanged(): Promise<void> {
+    if (this.closed) return;
+    const connected = [...this.entries.values()].filter(
+      entry => entry.status.state === 'connected' && Boolean(entry.live),
+    );
+    if (!connected.length) return;
+    await Promise.allSettled(connected.map(entry => entry.live!.notifyRootsChanged()));
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     await Promise.all([...this.entries.values()].map(entry => this.stop(entry)));
@@ -486,30 +513,40 @@ export class McpHub {
       entry.pendingToolsRefresh = true;
       return;
     }
-    entry.refreshingTools = true;
-    void (async () => {
-      try {
-        do {
-          entry.pendingToolsRefresh = false;
-          if (!isCurrent() || !entry.live) break;
-          const previousSignature = JSON.stringify(entry.live.tools);
-          const nextTools = await entry.live.refreshTools(entry.lifetime?.signal);
-          if (!isCurrent() || !entry.live) break;
-          entry.live.tools = nextTools;
-          entry.status = {...entry.status, tools: nextTools.length};
-          if (JSON.stringify(nextTools) !== previousSignature) {
-            // Bump toolsEpoch so any in-flight approval bound to the previous tool catalog is invalidated (TOCTOU guard).
-            entry.toolsEpoch++;
-            this.options.onToolsChanged?.();
-          }
-          this.options.onStatusChange?.();
-        } while (entry.pendingToolsRefresh && isCurrent());
-      } catch {
-        /* Dynamic refresh failures keep the existing connected session intact until reconnect. */
-      } finally {
-        entry.refreshingTools = false;
+    if (entry.toolsRefreshTimer) return;
+    entry.toolsRefreshTimer = setTimeout(() => {
+      entry.toolsRefreshTimer = undefined;
+      if (!isCurrent() || !entry.live) return;
+      if (entry.refreshingTools) {
+        entry.pendingToolsRefresh = true;
+        return;
       }
-    })();
+      entry.refreshingTools = true;
+      void (async () => {
+        try {
+          do {
+            entry.pendingToolsRefresh = false;
+            if (!isCurrent() || !entry.live) break;
+            const previousSignature = JSON.stringify(entry.live.tools);
+            const nextTools = await entry.live.refreshTools(entry.lifetime?.signal);
+            if (!isCurrent() || !entry.live) break;
+            entry.live.tools = nextTools;
+            entry.status = {...entry.status, tools: nextTools.length};
+            if (JSON.stringify(nextTools) !== previousSignature) {
+              // Bump toolsEpoch so any in-flight approval bound to the previous tool catalog is invalidated (TOCTOU guard).
+              entry.toolsEpoch++;
+              this.options.onToolsChanged?.();
+            }
+            this.options.onStatusChange?.();
+          } while (entry.pendingToolsRefresh && isCurrent());
+        } catch {
+          /* Dynamic refresh failures keep the existing connected session intact until reconnect. */
+        } finally {
+          entry.refreshingTools = false;
+        }
+      })();
+    }, LIST_CHANGED_DEBOUNCE_MS);
+    entry.toolsRefreshTimer.unref?.();
   }
 
   private schedulePromptsRefresh(entry: ServerEntry, generation: number): void {
@@ -520,24 +557,34 @@ export class McpHub {
       entry.pendingPromptsRefresh = true;
       return;
     }
-    entry.refreshingPrompts = true;
-    void (async () => {
-      try {
-        do {
-          entry.pendingPromptsRefresh = false;
-          if (!isCurrent() || !entry.live) break;
-          const nextPrompts = await entry.live.refreshPrompts(entry.lifetime?.signal);
-          if (!isCurrent() || !entry.live) break;
-          entry.live.prompts = nextPrompts;
-          entry.status = {...entry.status, prompts: nextPrompts.length};
-          this.options.onStatusChange?.();
-        } while (entry.pendingPromptsRefresh && isCurrent());
-      } catch {
-        /* Ignore transient prompt refresh errors. */
-      } finally {
-        entry.refreshingPrompts = false;
+    if (entry.promptsRefreshTimer) return;
+    entry.promptsRefreshTimer = setTimeout(() => {
+      entry.promptsRefreshTimer = undefined;
+      if (!isCurrent() || !entry.live) return;
+      if (entry.refreshingPrompts) {
+        entry.pendingPromptsRefresh = true;
+        return;
       }
-    })();
+      entry.refreshingPrompts = true;
+      void (async () => {
+        try {
+          do {
+            entry.pendingPromptsRefresh = false;
+            if (!isCurrent() || !entry.live) break;
+            const nextPrompts = await entry.live.refreshPrompts(entry.lifetime?.signal);
+            if (!isCurrent() || !entry.live) break;
+            entry.live.prompts = nextPrompts;
+            entry.status = {...entry.status, prompts: nextPrompts.length};
+            this.options.onStatusChange?.();
+          } while (entry.pendingPromptsRefresh && isCurrent());
+        } catch {
+          /* Ignore transient prompt refresh errors. */
+        } finally {
+          entry.refreshingPrompts = false;
+        }
+      })();
+    }, LIST_CHANGED_DEBOUNCE_MS);
+    entry.promptsRefreshTimer.unref?.();
   }
 }
 
@@ -549,6 +596,7 @@ async function connectHttp(
 ): Promise<LiveServer> {
   const client = new McpClient({
     endpoint: new URL(spec.url),
+    serverName: spec.name,
     headers: spec.headers,
     redact: options.redact,
     timeoutMs: options.timeoutMs,
@@ -558,13 +606,19 @@ async function connectHttp(
     onToolsListChanged: options.onToolsListChanged,
     onPromptsListChanged: options.onPromptsListChanged,
     onResourcesListChanged: options.onResourcesListChanged,
+    roots: options.roots,
+    onSampling: options.onSampling,
+    onElicitation: options.onElicitation,
+    onElicitationComplete: options.onElicitationComplete,
   });
   try {
     const onAbort = () => void client.close();
     ownedSignal?.addEventListener('abort', onAbort, {once: true});
     const listed = await client.listTools(signal);
     const listedPrompts = await client.listPrompts(signal).catch(() => [] as RemotePrompt[]);
-    options.warnings?.push(...client.warnings);
+    for (const warning of client.warnings) {
+      if (options.warnings) pushUniqueServerWarning(options.warnings, warning);
+    }
     const tools = expose(spec.name, listed, options.redact, options.warnings);
     const prompts = exposePrompts(spec.name, listedPrompts, options.redact);
     return {
@@ -592,6 +646,7 @@ async function connectHttp(
           await client.listPrompts(callSignal).catch(() => [] as RemotePrompt[]),
           options.redact,
         ),
+      notifyRootsChanged: () => client.notifyRootsChanged(),
       close: () => client.close(),
     };
   } catch (error) {
@@ -687,16 +742,8 @@ async function connectStdio(
       throw error;
     }
   };
-  const client = new Client({name: 'cosmew', version: '0.1.0'}, {capabilities: {}});
-  client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-    options.onToolsListChanged?.();
-  });
-  client.setNotificationHandler(PromptListChangedNotificationSchema, () => {
-    options.onPromptsListChanged?.();
-  });
-  client.setNotificationHandler(ResourceListChangedNotificationSchema, () => {
-    options.onResourcesListChanged?.();
-  });
+  const client = new Client({name: 'cosmew', version: '0.1.0'}, {capabilities: buildMcpClientCapabilities(options)});
+  registerMcpClientHandlers(client, {...options, serverName: spec.name}, lifetime.signal);
   const connectDeadline = AbortSignal.timeout(timeout);
   try {
     const connectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), connectDeadline]);
@@ -787,6 +834,10 @@ async function connectStdio(
             options.redact,
           ),
         ),
+      notifyRootsChanged: () =>
+        options.roots && !lifetime.signal.aborted
+          ? client.sendRootsListChanged().catch(() => undefined)
+          : Promise.resolve(),
       close: async () => {
         lifetime.abort();
         ownedSignal?.removeEventListener('abort', onAbort);
@@ -865,8 +916,7 @@ function expose(
     try {
       inputSchema = schemaOf(tool.inputSchema);
     } catch {
-      if (!warnings.includes('A tool was skipped: invalid or oversized input schema.'))
-        warnings.push('A tool was skipped: invalid or oversized input schema.');
+      pushUniqueServerWarning(warnings, 'A tool was skipped: invalid or oversized input schema.');
       continue;
     }
     records.push({

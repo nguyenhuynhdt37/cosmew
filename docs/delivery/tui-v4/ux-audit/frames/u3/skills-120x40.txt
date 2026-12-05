@@ -29,12 +29,12 @@
 
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
+  Extensions  MCP   Plugins   Hooks   Skills   Agents
+  Source: .cosmew/skills/review/SKILL.md
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter skills…                                                                                                 │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     Project
   ❯ /review [Enabled]  Review changes for regressions
 
-  Space/Enter change visibility
-  Esc save and close · ↑/↓ · t sort
+  Space/Enter visibility · t sort · Esc save and close

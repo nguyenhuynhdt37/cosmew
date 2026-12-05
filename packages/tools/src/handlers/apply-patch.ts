@@ -8,7 +8,7 @@ import type {ToolHandler, PreparedTool} from './types';
 export const applyPatchDescriptor = {
   name: 'apply_patch',
   description:
-    'Approved UTF-8 edits. Send *** Begin Patch through *** End Patch: Add File, Update File (@@ context, optional Move to), Delete File. Refuses protected/stale targets; reports changes and partial failures. No shell or native command runtime writes.',
+    'Approved UTF-8 edits: *** Begin Patch ... *** End Patch (Add File, Update File with @@/optional Move to, Delete File). Refuses protected/stale targets; reports changes/partial failures. No shell writes.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
@@ -17,12 +17,12 @@ export const applyPatchDescriptor = {
       expected_files: {
         type: 'object',
         description:
-          'Guard all source/destination canonical paths with UTF-8 SHA-256 or null (absent). Any conflict refuses the patch before approval.',
+          'Guard all source/destination canonical paths with UTF-8 SHA-256 or null (absent); any mismatch refuses patch.',
         additionalProperties: {anyOf: [{type: 'string', pattern: '^[a-f0-9]{64}$'}, {type: 'null'}]},
       },
       expected_modes: {
         type: 'object',
-        description: 'Permission bits or null (absent). Requires the same keys as expected_files.',
+        description: 'Modes or null; same keys.',
         additionalProperties: {anyOf: [{type: 'integer', minimum: 0, maximum: 511}, {type: 'null'}]},
       },
     },

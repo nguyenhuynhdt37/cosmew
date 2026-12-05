@@ -1,0 +1,64 @@
+---
+title: Lệnh & Phím tắt TUI
+description: Tài liệu tra cứu đầy đủ các lệnh slash, tiền tố khung nhập liệu, phím tắt bàn phím và trình kiểm tra subagents của Cosmew.
+---
+
+Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao. Bạn luôn bắt đầu ở chế độ `default` để kiểm duyệt từng sửa đổi, nhấn `Shift+Tab` để xoay chế độ quyền, hoặc gọi nhanh mọi chức năng qua lệnh `/`.
+
+## Tiền tố trong khung soạn thảo
+
+- `/` — Mở danh sách lệnh slash kèm gợi ý và mô tả.
+- `@` — Tìm kiếm và đính kèm đường dẫn file trong repository vào ngữ cảnh.
+- `$` — Duyệt và kích hoạt các agent skill sẵn có.
+
+## Các lệnh slash thường dùng
+
+| Lệnh | Bí danh | Chức năng |
+| --- | --- | --- |
+| `/login` | `/connect` | Kết nối tài khoản, custom gateway hoặc đổi thông tin xác thực provider. |
+| `/logout` | — | Xoá thông tin xác thực cục bộ của tài khoản đang chọn. |
+| `/model` | — | Tìm kiếm model theo tài khoản; `Ctrl+R` làm mới danh mục, `Ctrl+A` thêm ID thủ công. |
+| `/effort` | — | Điều chỉnh mức độ suy luận (`<level>`, `auto` hoặc `status`). |
+| `/plan` | — | Chuyển sang chế độ chỉ đọc (chặn sửa file, chạy shell và gọi mạng). |
+| `/chat` | — | Quay lại chế độ lập trình tương tác từ chế độ chỉ đọc. |
+| `/review` | `/code-review` | Review các thay đổi chưa commit hoặc diff trên nhánh làm việc. |
+| `/diff` | — | Kiểm tra chi tiết diff Git hiện tại trong repository. |
+| `/tasks` | — | Quản lý shell chạy nền và xem chi tiết hội thoại từng subagent. |
+| `/agents` | — | Xem danh sách agent con đang chạy hoặc đã xong và chuyển qua lại giữa các nhánh con. |
+| `/resume` | — | Khôi phục phiên làm việc SQLite đã lưu mà không chạy lại các tác dụng phụ cũ. |
+| `/fork` | — | Rẽ nhánh hội thoại hiện tại thành một luồng độc lập mới. |
+| `/compact` | — | Tóm tắt ngữ cảnh cũ kèm trọng tâm tuỳ chọn (`/compact [trọng tâm]`). |
+| `/clear` | — | Làm mới cuộc trò chuyện hiện tại và đặt tên cho luồng mới (tuỳ chọn). |
+| `/memory` | — | Xem các ghi nhớ dự án thuộc phạm vi người dùng. |
+| `/skills` | — | Kiểm tra các skill phát hiện được và bật/tắt mức hiển thị. |
+| `/mcp` | — | Mở trình quản lý MCP để xem danh sách tool, trạng thái OAuth và chẩn đoán kết nối. |
+| `/usage` | `/cost`, `/stats` | Thống kê lượng token theo lượt/phiên, nguồn provider và hạn mức báo cáo. |
+| `/context` | — | Soi kích thước prompt nền, sức chứa ngữ cảnh và báo cáo kiểm toán tối ưu token. |
+| `/permissions` | — | Kiểm tra các luật `allow`, `ask`, `deny` và thư mục làm việc đang hiệu lực. |
+| `/sandbox` | — | Bật/tắt cô lập OS (macOS Seatbelt / Linux Bubblewrap) và xem luật mạng. |
+| `/config` | — | Đọc hoặc chỉnh cấu hình hành vi và hiển thị (`/config key=value`). |
+| `/theme` | — | Đổi bảng màu, kiểu viền và hiệu ứng cảnh nền ASCII động. |
+| `/update` | `/upgrade` | Kiểm tra phiên bản mới của Cosmew và thực hiện cập nhật an toàn. |
+| `/doctor` | `/checkup` | Chạy kiểm tra sức khoẻ kết nối, keyring, MCP và hiệu quả tối ưu token. |
+| `/help` | — | Hiển thị tổng quan các lệnh và phím tắt đang khả dụng. |
+
+## Phím tắt thiết yếu
+
+| Phím tắt | Tác dụng |
+| --- | --- |
+| `Tab` | Tự hoàn thành lệnh `/`, đường dẫn `@` hoặc skill `$` đang chọn. |
+| `Shift+Tab` | Xoay vòng chế độ quyền: `default` &rarr; `acceptEdits` &rarr; `plan`. |
+| `Ctrl+O` | Bật/tắt chế độ xem chi tiết payload đầu vào và kết quả đầy đủ của từng tool. |
+| `Ctrl+Q` | Bật/tắt chế độ bôi đen văn bản gốc của terminal để copy bằng chuột. |
+| `Ctrl+B` | Chuyển lệnh shell đang chạy xuống nền vào hàng đợi `/tasks`. |
+| `PgUp` / `PgDn` | Cuộn lên/xuống trong lịch sử hội thoại ảo hoá. |
+| `Up` / `Down` | Gọi lại các câu lệnh cũ khi ô nhập trống hoặc di chuyển trong danh sách chọn. |
+| `Esc` | Ngắt lượt suy luận đang chạy hoặc đóng hộp thoại đang mở. |
+
+## Tiến trình nền & Trình soi Subagents
+
+Khi một lệnh test hoặc build kéo dài, nhấn `Ctrl+B` để đẩy xuống chạy nền rồi mở `/tasks` (hoặc nhấn phím tắt ở thanh footer):
+
+- Chọn một tiến trình shell để xem buffer stdout/stderr trực tiếp; nhấn `x` để dừng.
+- Chọn một subagent để mở toàn bộ hội thoại bằng chính trình render chính (`Ctrl+O` mở rộng chi tiết tool, `←` / `→` chuyển giữa các agent con ngang hàng, `i` soạn chỉ thị gửi tiếp cho agent con).
+- Lịch sử tác vụ đã hoàn tất vẫn xem lại được sau khi khởi động lại; tiến trình đang chạy sẽ dừng gọn khi thoát Cosmew và không tự khởi động lại ngầm.

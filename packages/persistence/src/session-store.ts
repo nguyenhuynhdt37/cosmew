@@ -47,13 +47,13 @@ import {
 } from '@cosmew/contracts';
 
 import {inheritedContinuationSchema, type InheritedContinuation} from '@cosmew/contracts';
-import {ExecutionJournal, isProcessAlive} from './event-store';
+import {ExecutionJournal, getSharedDbRevisions, isProcessAlive, type SharedDbRevisions} from './event-store';
 
 /** Media kept per conversation (ADR 0041); older results lose their media first. */
 export const MAX_SESSION_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 /** Nested AGENTS.md directories remembered per session (matches the workspace loader bound). */
 export const MAX_SESSION_INSTRUCTION_DIRECTORIES = 64;
-const MAX_SESSION_CACHE_ENTRIES = 16;
+const MAX_SESSION_CACHE_ENTRIES = 64;
 
 function slugifyPlanTitle(title: string | undefined): string | undefined {
   if (!title) return undefined;
@@ -73,7 +73,15 @@ function cloneRecoveredConversation(
 ): import('@cosmew/contracts').RecoveredConversation {
   return {
     messages: [...recovered.messages],
-    ...(recovered.messageSources ? {messageSources: structuredClone(recovered.messageSources)} : {}),
+    ...(recovered.messageSources
+      ? {
+          messageSources: recovered.messageSources.map(source =>
+            'seq' in source
+              ? {index: source.index, seq: source.seq}
+              : {index: source.index, inherited: structuredClone(source.inherited)},
+          ),
+        }
+      : {}),
     turns: recovered.turns.map(turn => ({...turn, events: [...turn.events]})),
     ...(recovered.pendingInput ? {pendingInput: [...recovered.pendingInput]} : {}),
     ...(recovered.task ? {task: structuredClone(recovered.task)} : {}),
@@ -171,6 +179,7 @@ export class SqliteConversations implements ConversationStore {
   private readonly journal: ExecutionJournal;
   private cachedMediaSession?: string;
   private verificationVersion?: number;
+  private readonly shared: SharedDbRevisions;
   private readonly verificationSummaries = new Map<
     string,
     {revision: number; eventSeq: number; summary: SessionSummary['verification']}
@@ -196,14 +205,19 @@ export class SqliteConversations implements ConversationStore {
     private readonly redact: (value: string) => string = value => value,
     private readonly historyWorkspace?: string,
   ) {
+    this.shared = getSharedDbRevisions(db);
     this.journal = new ExecutionJournal(db, redact);
   }
-  private dbVersion(): string {
+  private dbVersion(id: string): string {
     const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
-    const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
-    return `${dataVersion}:${totalChanges}`;
+    return `${dataVersion}:${this.shared.revisions.get(id) ?? 0}`;
+  }
+  private subagentListVersion(): string {
+    const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
+    return `${dataVersion}:${this.shared.listRevision}`;
   }
   private invalidate(id: string): void {
+    this.shared.revisions.set(id, (this.shared.revisions.get(id) ?? 0) + 1);
     this.verificationSummaries.delete(id);
     this.recoverCache.delete(id);
     this.sessionCache.delete(id);
@@ -237,6 +251,7 @@ export class SqliteConversations implements ConversationStore {
       this.db
         .query('INSERT INTO next_turn_input(conversation,id,content) VALUES(?,?,?)')
         .run(id, input.id, input.content);
+      this.invalidate(id);
       return input;
     } catch (error) {
       if (error instanceof FutrynError) throw error;
@@ -308,6 +323,7 @@ export class SqliteConversations implements ConversationStore {
             .run(id, item.steerId, new Date().toISOString());
         for (const item of unique)
           this.db.query('DELETE FROM next_turn_input WHERE conversation=? AND id=?').run(id, item.steerId);
+        if (unique.length) this.invalidate(id);
         return unique.map(p => ({...p, content: this.redact(p.content)}));
       })
       .immediate();
@@ -379,7 +395,7 @@ export class SqliteConversations implements ConversationStore {
 
   recover(id: string): import('@cosmew/contracts').RecoveredConversation {
     const cached = this.recoverCache.get(id);
-    const versionBefore = this.dbVersion();
+    const versionBefore = this.dbVersion(id);
     if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === versionBefore) {
       return cloneRecoveredConversation(cached.value);
     }
@@ -398,7 +414,7 @@ export class SqliteConversations implements ConversationStore {
       this.recoverCache,
       id,
       {
-        dbVersion: this.dbVersion(),
+        dbVersion: this.dbVersion(id),
         hasLiveForeignOwner: this.journal.hasLiveForeignOwner(id),
         value: withMedia,
       },
@@ -430,6 +446,7 @@ export class SqliteConversations implements ConversationStore {
           }
         })
         .immediate();
+      this.invalidate(id);
     } catch {
       throw new FutrynError('STORAGE');
     }
@@ -504,6 +521,7 @@ export class SqliteConversations implements ConversationStore {
           'INSERT INTO session_plan_approval(conversation,data) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET data=excluded.data',
         )
         .run(id, JSON.stringify(parsed));
+      this.invalidate(id);
       return parsed;
     } catch {
       if (createdPath) {
@@ -533,6 +551,7 @@ export class SqliteConversations implements ConversationStore {
           'INSERT INTO session_plan(conversation,data) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET data=excluded.data',
         )
         .run(id, JSON.stringify(planStateSchema.parse(plan)));
+      this.invalidate(id);
     } catch {
       throw new FutrynError('STORAGE');
     }
@@ -577,6 +596,8 @@ export class SqliteConversations implements ConversationStore {
           parsed.errorCode ?? null,
           parsed.isolation ?? null,
         );
+      this.shared.listRevision++;
+      this.shared.revisions.set(parsed.id, (this.shared.revisions.get(parsed.id) ?? 0) + 1);
       this.subagentSessionCache.delete(parsed.id);
       this.subagentListCache.delete(parsed.parentConversationId);
     } catch {
@@ -602,6 +623,8 @@ export class SqliteConversations implements ConversationStore {
       }
       params.push(id);
       this.db.query(`UPDATE subagent_sessions SET ${sets.join(', ')} WHERE id=?`).run(...params);
+      this.shared.listRevision++;
+      this.shared.revisions.set(id, (this.shared.revisions.get(id) ?? 0) + 1);
       this.subagentSessionCache.delete(id);
       this.subagentListCache.clear();
     } catch {
@@ -610,7 +633,7 @@ export class SqliteConversations implements ConversationStore {
   }
   getSubagentSession(id: string): SubagentSessionRecord | undefined {
     try {
-      const version = this.dbVersion();
+      const version = this.dbVersion(id);
       const cached = this.subagentSessionCache.get(id);
       if (cached && cached.dbVersion === version) {
         return cached.value ? cloneSubagentSessionRecord(cached.value) : undefined;
@@ -690,7 +713,7 @@ export class SqliteConversations implements ConversationStore {
         setBoundedCache(
           this.subagentSessionCache,
           id,
-          {dbVersion: this.dbVersion(), value: parsed},
+          {dbVersion: this.dbVersion(id), value: parsed},
           MAX_SESSION_CACHE_ENTRIES,
         );
       }
@@ -701,7 +724,7 @@ export class SqliteConversations implements ConversationStore {
   }
   listSubagentSessions(parentConversationId: string): SubagentSessionRecord[] {
     try {
-      const version = this.dbVersion();
+      const version = this.subagentListVersion();
       const cached = this.subagentListCache.get(parentConversationId);
       if (cached && cached.dbVersion === version && !cached.hasRunning) {
         return cached.value.map(cloneSubagentSessionRecord);
@@ -716,7 +739,7 @@ export class SqliteConversations implements ConversationStore {
         this.subagentListCache,
         parentConversationId,
         {
-          dbVersion: this.dbVersion(),
+          dbVersion: this.subagentListVersion(),
           hasRunning: records.some(r => r.status === 'running'),
           value: records,
         },
@@ -786,6 +809,8 @@ export class SqliteConversations implements ConversationStore {
         .query('INSERT INTO conversations(id,selection) VALUES(?,?)')
         .run(id, JSON.stringify(selectionSchema.parse(selection)));
       if (this.historyWorkspace) this.bindWorkspace(id, this.historyWorkspace);
+      else this.invalidate(id);
+      this.shared.listRevision++;
       return id;
     } catch {
       throw new FutrynError('STORAGE');
@@ -809,6 +834,7 @@ export class SqliteConversations implements ConversationStore {
           this.db.query('UPDATE conversations SET selection=? WHERE id=?').run(JSON.stringify(parsed.data), id);
         })
         .immediate();
+      this.invalidate(id);
     } catch (error) {
       if (error instanceof FutrynError) throw error;
       throw new FutrynError('STORAGE');
@@ -922,6 +948,7 @@ export class SqliteConversations implements ConversationStore {
             )
             .run(JSON.stringify(inheritedContinuationSchema.parse(this.clean(source))), id, revision);
         this.db.query('DELETE FROM prompt_history WHERE conversation=? AND id=?').run(id, `message:${revision}`);
+        this.invalidate(id);
         return revision;
       })
       .immediate();
@@ -1036,11 +1063,14 @@ export class SqliteConversations implements ConversationStore {
         .immediate();
     } catch {
       throw new FutrynError('STORAGE');
+    } finally {
+      this.invalidate(id);
     }
   }
   observeTurn(id: string, revision: number, receipt: TurnReceipt): void {
     try {
       this.writeReceipt(id, revision, receipt);
+      this.invalidate(id);
     } catch {
       throw new FutrynError('STORAGE');
     }
@@ -1077,6 +1107,7 @@ export class SqliteConversations implements ConversationStore {
   /** Immutable workspace identity; resuming elsewhere never relabels old prompts. */
   bindWorkspace(id: string, workspace: string): void {
     this.db.query('UPDATE conversations SET workspace=? WHERE id=? AND workspace IS NULL').run(workspace, id);
+    this.invalidate(id);
   }
   /** Read identity without triggering conversation recovery or loading its history. */
   workspace(id: string): string | null | undefined {
@@ -1313,7 +1344,10 @@ export class SqliteConversations implements ConversationStore {
         .replace(/[\x00-\x1f\x7f]+/g, ' ')
         .trim()
         .slice(0, 200);
-      return this.db.query('UPDATE conversations SET title=? WHERE id=?').run(cleaned || null, id).changes === 1;
+      const updated =
+        this.db.query('UPDATE conversations SET title=? WHERE id=?').run(cleaned || null, id).changes === 1;
+      if (updated) this.invalidate(id);
+      return updated;
     } catch {
       throw new FutrynError('STORAGE');
     }
@@ -1321,7 +1355,7 @@ export class SqliteConversations implements ConversationStore {
   get(id: string): SessionRecord | undefined {
     try {
       const cached = this.sessionCache.get(id);
-      const versionBefore = this.dbVersion();
+      const versionBefore = this.dbVersion(id);
       if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === versionBefore) {
         return cloneSessionRecord(cached.value);
       }
@@ -1344,7 +1378,7 @@ export class SqliteConversations implements ConversationStore {
           .all(row.id) as StoredRow[]
       ).map(decodeRow);
       const rawRecovery = this.journal.recover(id, messages);
-      if (this.dbVersion() !== versionBefore) {
+      if (this.dbVersion(id) !== versionBefore) {
         messages = (
           this.db
             .query(
@@ -1386,7 +1420,7 @@ export class SqliteConversations implements ConversationStore {
           return turnReceiptSchema.parse(JSON.parse(row.data));
         }),
       };
-      const versionAfter = this.dbVersion();
+      const versionAfter = this.dbVersion(id);
       const hasLiveForeignOwner = this.journal.hasLiveForeignOwner(id);
       setBoundedCache(
         this.recoverCache,
@@ -1438,6 +1472,7 @@ export class SqliteConversations implements ConversationStore {
             this.db.query('DELETE FROM turn_receipts WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM messages WHERE conversation=?').run(targetId);
             const res = this.db.query('DELETE FROM conversations WHERE id=?').run(targetId);
+            this.shared.listRevision++;
             this.invalidate(targetId);
             this.journal.invalidate(targetId);
             return res.changes > 0;

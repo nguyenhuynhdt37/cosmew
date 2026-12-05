@@ -3,19 +3,18 @@
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
-  1 active hook · active
+  1 active hook on 1/20 events ·
+  active
   ❯ [user] PreToolUse (Bash) · 10s
-    echo check
-  ↑/↓ to navigate · Esc to close"
+  Target: echo check
+  v events · Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence PluginsDialog matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Plugins
   Not implemented
-  ↑/↓ navigate · e/Space toggle · t
-  trust/revoke · x uninstall · r
-  reload · Esc close"
+  Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 40 columns 1`] = `
@@ -33,18 +32,17 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 40 colum
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
-  1 active hook · active
+  1 active hook on 1/20 events · active
   ❯ [user] PreToolUse (Bash) · 10s
-    echo check
-  ↑/↓ to navigate · Esc to close"
+  Target: echo check
+  v events · / filter · Esc to close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence PluginsDialog matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Plugins
   Not implemented
-  ↑/↓ navigate · e/Space toggle · t trust/revoke · x uninstall · r reload ·
-  Esc close"
+  ↑/↓ navigate · Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 80 columns 1`] = `
@@ -60,17 +58,17 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 80 colum
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
-  1 active hook · active
+  1 active hook on 1/20 events · active
   ❯ [user] PreToolUse (Bash) · 10s
-    echo check
-  ↑/↓ to navigate · Esc to close"
+  Target: echo check
+  v events · / filter · Esc to close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence PluginsDialog matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Plugins
   Not implemented
-  ↑/↓ navigate · e/Space toggle · t trust/revoke · x uninstall · r reload · Esc close"
+  ↑/↓ navigate · Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 120 columns 1`] = `

@@ -93,7 +93,9 @@ export class BackgroundTasks {
     this.options.history?.save(parentSessionId, task);
     // Never expose a completion notice until its input is durable or accepted by the running turn.
     const delivery =
-      event.type === 'task.finished' && !(task.status === 'stopped' && this.silentStops.has(task.id))
+      event.type === 'task.finished' &&
+      !event.foregroundConsumed &&
+      !(task.status === 'stopped' && this.silentStops.has(task.id))
         ? this.options.deliver(
             parentSessionId,
             `<task-notification>\nBackground command ${JSON.stringify(summarizeCommandDescription(task.description))} ${task.status === 'done' ? 'completed' : task.status}${task.exitCode === undefined ? '' : ` (exit code ${task.exitCode})`}\nThis background command has already exited; do not call write_stdin on this session if the output below is sufficient.\n${JSON.stringify(task)}\n</task-notification>`,

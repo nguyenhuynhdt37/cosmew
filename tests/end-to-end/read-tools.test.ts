@@ -184,7 +184,7 @@ test('"Allow for session" reads the secret once approved and is remembered until
   await c.tui.submitPrompt('again'); // no second prompt
   expect(c.client.listPermissions().filter(p => p.status === 'pending')).toHaveLength(0);
   await c.tui.executeSlashCommand('/permissions');
-  for (let tab = 0; tab < 3; tab++) await c.tui.handleKey('ArrowRight'); // Allow -> Ask -> Deny -> Mode
+  for (let tab = 0; tab < 1; tab++) await c.tui.handleKey('ArrowRight'); // Rules -> Mode & Trust
   expect(c.tui.frame()).toContain('session grants 1');
   await c.tui.handleKey('Ctrl+X');
   expect(c.client.listToolGrants()).toEqual([]);

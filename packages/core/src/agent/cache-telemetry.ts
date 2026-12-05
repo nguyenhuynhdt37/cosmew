@@ -52,23 +52,72 @@ export interface CacheProjection {
   replayTokens?: number;
 }
 
+interface PlainMessageSnapshot {
+  role: string;
+  content: string;
+  toolCallId: string | undefined;
+  toolName: string | undefined;
+  reasoning: string | undefined;
+  json: string;
+}
+
 interface PrefixSnapshot extends CacheProjection {
   toolsSerialized: string;
   instructions: string;
   projectPrefix: string;
   messagesSerialized: string;
   messageEnds: number[];
+  plainCache?: (PlainMessageSnapshot | undefined)[];
   compactionRevision: number;
 }
 
 const MAX_ENTRIES = 256;
 
+function isSortedKeys(keys: string[]): boolean {
+  for (let i = 1; i < keys.length; i++) {
+    if (keys[i - 1]! > keys[i]!) return false;
+  }
+  return true;
+}
+
+function canonicalReplacer(_key: string, item: unknown): unknown {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return item;
+  const obj = item as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length <= 1 || isSortedKeys(keys)) return item;
+  keys.sort();
+  const sorted: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    sorted[k] = obj[k];
+  }
+  return sorted;
+}
+
 function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    item !== null && typeof item === 'object' && !Array.isArray(item)
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : item,
-  );
+  return JSON.stringify(value, canonicalReplacer);
+}
+
+function isPlainStringMessage(message: unknown): message is {
+  role: string;
+  content: string;
+  toolCallId?: string;
+  toolName?: string;
+  reasoning?: string;
+} {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  if ('toJSON' in (message as Record<string, unknown>)) return false;
+  const record = message as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const val = record[key];
+    if (val === undefined) continue;
+    if (typeof val !== 'string') return false;
+    if (key !== 'role' && key !== 'content' && key !== 'toolCallId' && key !== 'toolName' && key !== 'reasoning') {
+      return false;
+    }
+  }
+  return typeof record.role === 'string' && typeof record.content === 'string';
 }
 
 function commonChars(left: string, right: string, limit = Math.min(left.length, right.length)): number {
@@ -156,18 +205,61 @@ export class CacheTelemetry {
   ): CacheRequestPrefix | undefined {
     const requestIndex = this.requestIndex++;
     try {
-      const messages = request.messages.map(canonicalJson);
+      const previous = this.previous;
+      const prevPlain = previous?.plainCache;
+      const messages = new Array<string>(request.messages.length);
+      const plainCache = new Array<PlainMessageSnapshot | undefined>(request.messages.length);
       let end = 0;
+      const messageEnds = new Array<number>(request.messages.length);
+      for (let i = 0; i < request.messages.length; i++) {
+        const m = request.messages[i]!;
+        let serialized: string;
+        if (isPlainStringMessage(m)) {
+          const cached = prevPlain?.[i];
+          if (
+            cached &&
+            cached.role === m.role &&
+            cached.content === m.content &&
+            cached.toolCallId === m.toolCallId &&
+            cached.toolName === m.toolName &&
+            cached.reasoning === m.reasoning
+          ) {
+            serialized = cached.json;
+            plainCache[i] = cached;
+          } else {
+            serialized = canonicalJson(m);
+            plainCache[i] = {
+              role: m.role,
+              content: m.content,
+              toolCallId: m.toolCallId,
+              toolName: m.toolName,
+              reasoning: m.reasoning,
+              json: serialized,
+            };
+          }
+        } else {
+          serialized = canonicalJson(m);
+        }
+        messages[i] = serialized;
+        messageEnds[i] = end += serialized.length + 1;
+      }
+      const clampedProjectCount = Math.min(projectCount, messages.length);
+      let projectPrefix = '[';
+      for (let i = 0; i < clampedProjectCount; i++) {
+        if (i > 0) projectPrefix += ',';
+        projectPrefix += messages[i]!;
+      }
+      projectPrefix += ']';
       const current: PrefixSnapshot = {
         toolsSerialized: canonicalJson(request.tools),
         instructions: request.instructions ?? '',
-        projectPrefix: '[' + messages.slice(0, projectCount).join(',') + ']',
+        projectPrefix,
         messagesSerialized: '[' + messages.join(',') + ']',
-        messageEnds: messages.map(message => (end += message.length + 1)),
+        messageEnds,
+        plainCache,
         compactionRevision: this.compactionRevision,
         ...projection,
       };
-      const previous = this.previous;
       this.previous = current;
       if (previous) return {requestIndex, round, ...diff(previous, current)};
       return {

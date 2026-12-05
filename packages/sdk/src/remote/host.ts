@@ -92,6 +92,7 @@ export function buildRemoteSnapshot(
   client: FutrynClient,
   metadata: (sessionId?: string) => SnapshotMetadata = () => readSnapshotMetadata(client),
   runtime = readOptimizationFlags().runtime,
+  resolveContext: (sessionId?: string) => RemoteStateSnapshot['context'] = () => client.context(''),
 ): RemoteStateSnapshot {
   const accounts = safeCall(() => client.listAccounts(), []);
   const cachedModelsByAccount: Record<string, ModelInfo[]> = {};
@@ -104,10 +105,12 @@ export function buildRemoteSnapshot(
   }
   const workspace = client.workspace();
   const activeSession = client.activeSession();
+  const statusDefault = client.status(false);
+  const subagents = client.subagents();
   return {
     ...metadata(activeSession?.id),
     workspace,
-    statusDefault: client.status(false),
+    statusDefault,
     statusProject: client.status(true),
     appearanceProject: client.getAppearance(true),
     appearanceGlobal: client.getAppearance(false),
@@ -145,7 +148,7 @@ export function buildRemoteSnapshot(
     canProposePlan: client.canProposePlan(),
     userInputReady: client.userInputReady(),
     pendingQuestions: client.listPendingQuestions(),
-    subagents: client.subagents(),
+    subagents,
     agentTypes: client.agentTypes(),
     backgroundTasks: client.backgroundTasks(),
     // Never call `client.backgroundCurrentTask()` here: it is a mutator (Ctrl+B) that moves the
@@ -165,8 +168,43 @@ export function buildRemoteSnapshot(
     recentModels: safeCall(() => client.recentModels(), []),
     cachedModelsByAccount,
     defaultCachedModels: safeCall(() => client.cachedModels(), []),
-    usage: client.usage(),
-    context: client.context(''),
+    usage: statusDefault.usage,
+    context: resolveContext(activeSession?.id),
+  };
+}
+
+const STREAM_CONTEXT_CACHE_MS = 250;
+const IPC_ATTACHMENT_STRIP_THRESHOLD_BYTES = 8 * 1024 * 1024;
+const SESSION_WIRE_METHODS = new Set(['resumeSession', 'forkSession', 'createSession', 'getSession']);
+
+function stripLargeAttachmentsFromMessages(messages: readonly Message[]): Message[] | undefined {
+  let estimatedBytes = 0;
+  for (const msg of messages) {
+    if (!msg.attachments?.length) continue;
+    for (const att of msg.attachments) estimatedBytes += att.data.length;
+    if (estimatedBytes > IPC_ATTACHMENT_STRIP_THRESHOLD_BYTES) break;
+  }
+  if (estimatedBytes <= IPC_ATTACHMENT_STRIP_THRESHOLD_BYTES) return undefined;
+  return messages.map(msg =>
+    msg.attachments?.length ? {...msg, attachments: attachmentLabels(msg.attachments)} : msg,
+  );
+}
+
+function wireSafeSessionResult(method: string, result: unknown): unknown {
+  if (!SESSION_WIRE_METHODS.has(method) || !result || typeof result !== 'object') return result;
+  const record = result as {messages?: Message[]; recovery?: {messages?: Message[]}};
+  const strippedMessages = Array.isArray(record.messages)
+    ? stripLargeAttachmentsFromMessages(record.messages)
+    : undefined;
+  const strippedRecovery =
+    record.recovery && Array.isArray(record.recovery.messages)
+      ? stripLargeAttachmentsFromMessages(record.recovery.messages)
+      : undefined;
+  if (!strippedMessages && !strippedRecovery) return result;
+  return {
+    ...record,
+    ...(strippedMessages ? {messages: strippedMessages} : {}),
+    ...(strippedRecovery ? {recovery: {...record.recovery, messages: strippedRecovery}} : {}),
   };
 }
 
@@ -271,6 +309,7 @@ export class CosmewIpcHost {
   private connectionSeq = 0;
   private readonly runtime = readOptimizationFlags().runtime;
   private snapshotMetadata?: {sessionId?: string; expires: number; value: SnapshotMetadata};
+  private cachedStreamContext?: {sessionId?: string; expires: number; value: RemoteStateSnapshot['context']};
   private snapshotScheduled = false;
   private snapshotDirty = false;
   private subscribed = false;
@@ -391,6 +430,19 @@ export class CosmewIpcHost {
         return value;
       },
       this.runtime,
+      sessionId => {
+        if (!this.runtime || refresh || this.activeStreams.size === 0) {
+          this.cachedStreamContext = undefined;
+          return this.client.context('');
+        }
+        const cached = this.cachedStreamContext;
+        if (cached && cached.sessionId === sessionId && cached.expires > performance.now()) {
+          return cached.value;
+        }
+        const value = this.client.context('');
+        this.cachedStreamContext = {sessionId, value, expires: performance.now() + STREAM_CONTEXT_CACHE_MS};
+        return value;
+      },
     );
     if (this.options.detachOnDisconnect) {
       const [id, stream] = this.activeStreams.entries().next().value ?? [];
@@ -844,7 +896,8 @@ export class CosmewIpcHost {
     try {
       const result = await (fn as (...callArgs: unknown[]) => unknown).apply(this.client, args);
       if (entry.mutatesState || this.snapshotDirty) this.pushSnapshotNow(entry.mutatesState);
-      this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(result)});
+      const wireResult = this.runtime ? wireSafeSessionResult(message.method, result) : result;
+      this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(wireResult)});
     } catch (error) {
       if (this.snapshotDirty) this.pushSnapshotNow();
       this.send(connection, {type: 'error', id: message.id, error: serializeError(error)});

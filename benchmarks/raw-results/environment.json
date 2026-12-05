@@ -1,0 +1,28 @@
+{
+  "observed_at": "2026-12-05T16:30:37.109152+00:00",
+  "hardware": "MacBookPro18,1",
+  "logical_cpus": 10,
+  "memory_bytes": 34359738368,
+  "os": "15.8.1",
+  "os_build": "24H32",
+  "architecture": "arm64",
+  "repository_revision": "aeae82348fb24071349fa611603a9584a4e27ad0",
+  "python": "3.12.15",
+  "bun": "1.4.4",
+  "harnesses": {
+    "cosmew": {
+      "version": "cosmew 0.2.0",
+      "launcher_sha256": "9d6b735d611dc0f5814acd6a65701979fd6ca35f495bdec43cc660ee46f5b3fc"
+    },
+    "opencode": {
+      "version": "opencode v2.4.1",
+      "launcher_sha256": "f5a67bacc87e5406f276a977d851b458f342c92566589a0dc0a2f3c21797aa38"
+    },
+    "codex": {
+      "version": "codex-cli 0.167.0",
+      "launcher_sha256": "030316ecfbb41f4e7946e584b0063ef333b7a36cd312ba349f2f6869e39b62cc"
+    }
+  },
+  "openai_api_key_available": false,
+  "budget_granted_usd": null
+}

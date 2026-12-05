@@ -1,0 +1,6 @@
+run_id,harness,phase,status,exit_code,reason
+7e2de563-2ff8-4d50-96a5-124510e85fbf,codex,pty_fresh_unauthenticated,INVALID,1,No validated TUI landmark/resize
+1491654b-b3f0-4d0d-98ca-d3a9aec4070a,codex,pty_fresh_unauthenticated,INVALID,1,No validated TUI landmark/resize
+af736aff-ef9a-4a49-8567-015964d4d11d,codex,pty_fresh_unauthenticated,INVALID,1,No validated TUI landmark/resize
+449c1076-3371-4e20-b9de-437d107cecdd,codex,pty_fresh_unauthenticated,INVALID,1,No validated TUI landmark/resize
+d01c5e40-0d51-472b-a817-b04cd53f826a,codex,pty_fresh_unauthenticated,INVALID,1,No validated TUI landmark/resize

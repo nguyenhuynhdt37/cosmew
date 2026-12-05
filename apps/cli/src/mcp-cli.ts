@@ -6,28 +6,10 @@ import {terminalText} from '@cosmew/security';
 import {writeMcpNotices} from './bootstrap/mcp';
 import {readSecretStdin, secretInput} from './input';
 import {readBoundedMcpFile} from './bootstrap/mcp-import';
+import {MCP_HELP} from './help-text';
 import {runMcpImport} from './mcp-cli-import';
 
-export const MCP_HELP = `  mcp [list] [--managed] [--json]
-  mcp get NAME | search QUERY [--cursor CURSOR] | recommended
-  mcp add|edit NAME --url URL
-  mcp add NAME --command EXE [--args '["arg"]']
-  mcp add NAME -- EXE [ARG...]
-  mcp add --from-stdin [--yes] [--json]
-  mcp import [--from ID] [--all] [--yes] [--json]
-  mcp env NAME [KEY=VALUE | KEY= | KEY --secret]
-    KEY= deletes the variable. Use --secret for hidden entry of a credential.
-    Import IDs: claude-code, claude-desktop, cursor, codex, vscode, gemini, opencode.
-    Without --yes, imports require terminal confirmation.
-  mcp install NAME --package PACKAGE --version EXACT [--integrity SHA512] [--lockfile FILE] [--bin NAME]
-  mcp update NAME --version EXACT [--integrity SHA512] [--lockfile FILE] [--bin NAME]
-  mcp rollback NAME
-  mcp login|logout|enable|disable|reconnect|doctor|remove NAME
-  mcp credentials NAME [--bearer-stdin | --clear]
-    GitHub MCP login prompts for a personal access token.
-    Credentials are read hidden on a terminal, or from stdin; never pass a token in argv.
-    Only user MCP configuration is managed. Project MCP files are not started.
-`;
+export {MCP_HELP};
 
 function invalid(): never {
   throw new FutrynError('INVALID_INPUT');

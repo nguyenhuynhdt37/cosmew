@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Universal Multi-Harness Plugins & Remote Marketplaces (contract 1.108)
+
+[ADR 0167](../adr/0167-universal-plugin-format-and-remote-marketplace.md) adds native support for Claude Code (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`), OpenAI Codex CLI (`.codex-plugin/plugin.json`, `plugin.toml`, `.codex/mcp.json`, `.agents/plugins/marketplace.json`, `${CODEX_PLUGIN_ROOT}` / `${CODEX_PLUGIN_DATA}`), and DeepSeek Harness (`dsh` event aliases & shorthand hook entries), standalone `hooks.json` (with repository `.cosmew/hooks.json` SHA-256 trust gating), linear-time `O(n)` anchored regex matchers (`^Bash$`, `^(Bash|Edit)$`), hardened HTTPS Git cloning with pinned 40-hex `sha` checkout, `2048`-entry / `4 MiB` marketplace catalogs, the 20th hook event `PostToolBatch` (`PostToolExecutionBatch`), enriched `HooksSnapshot` (`installedCounts`, `untrustedRepoCount`, `untrustedPluginCount`, `diagnostics`), `cosmew plugin marketplace`, `/plugin marketplace`, TUI catalog browser/20-event `/hooks` view, and `plugin update` with automatic `'trust-changed'` revocation when content SHA-256 changes. `CONTRACT_VERSION` advances to `'1.108'` (`'1.107'` retained in `HeadlessEvent`).
+
 ## Complete Hook Handlers & Lifecycle Events (contract 1.106)
 
 [ADR 0165](../adr/0165-complete-hook-handlers-and-events.md) expands Cosmew's hook system from 2 handler types / 13 events to all 5 handler types (`command`, `mcp_tool`, `http`, `prompt`, `agent`) and 19 lifecycle events (`PostToolUseFailure`, `PermissionRequest`, `Notification`, `ConfigChange`, `WorktreeCreate`, and `WorktreeRemove`). HTTP hooks enforce HTTPS (or explicit loopback HTTP), SSRF/DNS-pinning checks, `allowedEnvVars` scoping, and `sandbox.network.allowedDomains`; `PermissionRequest` hooks may deny or attach context but never auto-grant permissions. IPC v6, SQLite schemas, and existing `hook.ran` / `HeadlessEvent` shapes remain backward-compatible.

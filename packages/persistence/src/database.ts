@@ -43,8 +43,10 @@ export function openPrivateDatabase(directory: string): Database {
       // Locked by another connection; the current journal mode remains valid.
     }
     db.exec('PRAGMA busy_timeout=3000;');
-    // Preserve the power-loss durability of permission and tool evidence as well as the journal.
-    db.exec('PRAGMA synchronous=FULL;');
+    // WAL with synchronous=NORMAL preserves ACID crash durability without fsyncing every stream flush.
+    db.exec(
+      'PRAGMA synchronous=NORMAL; PRAGMA cache_size=-32768; PRAGMA mmap_size=134217728; PRAGMA temp_store=MEMORY;',
+    );
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, selection TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
@@ -157,7 +159,10 @@ export function openPrivateDatabase(directory: string): Database {
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         workspace TEXT, at TEXT NOT NULL, content TEXT NOT NULL,
         PRIMARY KEY(conversation,id));
-        CREATE INDEX IF NOT EXISTS prompt_history_recent ON prompt_history(at DESC);`);
+        CREATE INDEX IF NOT EXISTS prompt_history_recent ON prompt_history(at DESC);
+        CREATE INDEX IF NOT EXISTS turn_checkpoints_session ON turn_checkpoints(session_id, workspace);
+        CREATE INDEX IF NOT EXISTS conversations_workspace ON conversations(workspace);
+        CREATE INDEX IF NOT EXISTS prompt_history_workspace_recent ON prompt_history(workspace, at DESC);`);
       if (version < 10) {
         db.exec(`INSERT OR IGNORE INTO prompt_history(conversation,id,workspace,at,content)
           SELECT m.conversation, 'message:' || m.revision, c.workspace, m.created_at, substr(m.content,1,16000)

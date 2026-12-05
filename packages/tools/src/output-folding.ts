@@ -1,16 +1,36 @@
 import {clipBytes} from './limits';
 
 const DIAGNOSTIC =
-  /(?:^|[^a-z0-9])(?:errors?|fail(?:ed|ures?|ing)?|warn(?:ings?)?|exception|panic|fatal|deprecated|traceback|assertion|caused by|not ok|segmentation fault|undefined reference)(?![a-z0-9])|\b(?:\w{1,48}(?:Error|Exception)|EACCES|ENOENT|ERR_[A-Z_]+)\b|:\d+\b|\(\d+,\s*\d+\)|^\s*(?:at |File .{1,500}, line \d|\^|E\s{2,}|[×✗✘])|^(?:@@ |diff --git |[+-]{3} [ab]\/)/i;
+  /(?:^|[^a-z0-9])(?:errors?|fail(?:ed|ures?|ing)?|warn(?:ings?)?|exception|panic|fatal|deprecated|traceback|assertion|caused by|not ok|segmentation fault|undefined reference)(?![a-z0-9])|\b(?:\w{1,48}(?:Error|Exception)|EACCES|ENOENT|ERR_[A-Z_]+)\b|(?:^|[\s('"\[])[\w./\\-]+(?:\.[a-z0-9]{1,10})+:\d+(?::\d+)?\b|\(\d+,\s*\d+\)|^\s*(?:at |File .{1,500}, line \d|\^|E\s{2,}|[×✗✘])|^(?:@@ |diff --git |[+-]{3} [ab]\/)/i;
 const SUMMARY =
   /^\s*(?:Test Files|Tests(?::|\s+\d)|Suites:|Snapshots:|Time:|Ran \d|test result:|ok\s+\S+\s+\d[\d.]*s|\d+\s+(?:(?:pass(?:ed)?|fail(?:ed)?|warnings?|tests?|files? changed)\b|expect\(\) calls?)|(?:added|removed|changed|audited) \d+ packages?)/i;
 const PROGRESS =
   /^(?:(?:remote: )?(?:Counting|Compressing|Receiving|Resolving|Writing|Enumerating|Updating|Downloading) (?:objects|deltas|files|packages|dependencies):|(?:Progress: )?(?:resolved|downloaded|reused|added) \d+[,/]|[\s[=>#█░-]*\d{1,3}%[\s\])█░#=>/-]*$)/i;
 
+function normalizeFoldCommand(command: string): string {
+  let cmd = command.trim();
+  // Strip harmless leading directory changes, simple env assignments, and stderr-to-stdout redirects.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const cdTrimmed = cmd.replace(/^cd\s+[^&;|`\n$]+\s*&&\s*/, '');
+    if (cdTrimmed !== cmd) {
+      cmd = cdTrimmed.trimStart();
+      changed = true;
+    }
+    const envTrimmed = cmd.replace(/^(?:[A-Za-z_]\w*=[A-Za-z0-9_./:-]*\s+)+/, '');
+    if (envTrimmed !== cmd) {
+      cmd = envTrimmed.trimStart();
+      changed = true;
+    }
+  }
+  return cmd.replace(/(?:\s+(?:2>&1|1>&2|>&2))+\s*$/, '').trim();
+}
+
 function noiseMatcher(command: string): ((line: string) => boolean) | undefined {
+  const cmd = normalizeFoldCommand(command);
   // Compound or unfamiliar shell commands get only terminal and generic folds.
-  if (/[&;|<>$`\n]/.test(command)) return;
-  const cmd = command.trim();
+  if (/[&;|<>$`\n]/.test(cmd)) return;
   if (
     /^(?:(?:bun|npm|pnpm|yarn) (?:run )?test\b|(?:bunx|npx|pnpm exec) (?:vitest|jest)\b|(?:vitest|jest|(?:python(?:3)? -m )?pytest)\b|go test\b|cargo test\b)/.test(
       cmd,
@@ -20,6 +40,9 @@ function noiseMatcher(command: string): ((line: string) => boolean) | undefined 
       /^\s*(?:\(pass\) |[✓✔] |(?:--- )?PASS\s+|ok \d+ - |test .+ \.\.\. ok$|[\w./-]+\.py\s+[.]+\s+\[\s*\d+%\])/.test(
         line,
       );
+  }
+  if (/^cargo (?:build|check)(?:\s|$)/.test(cmd)) {
+    return line => /^\s*(?:Compiling|Checking|Downloading|Downloaded|Fresh|Locking)\s+\S+\s+v\d/.test(line);
   }
   if (/^(?:bun|npm|pnpm|yarn) (?:add|i|install|ci)(?:\s|$)/.test(cmd)) {
     return line =>

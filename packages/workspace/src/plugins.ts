@@ -12,13 +12,14 @@ import {
 } from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
-  HOOK_EVENTS,
   PLUGIN_ID_PATTERN,
   describeHookFlags,
+  normalizeHookEventName,
+  normalizeHookMatcherEntry,
   parseHookHandlerDefinition,
   type ConfiguredHook,
-  type HookEventName,
   type PluginAssetCounts,
+  type PluginFormatKind,
   type PluginGrantSummary,
   type PluginManifest,
 } from '@cosmew/contracts';
@@ -27,21 +28,55 @@ export const MAX_PLUGIN_FILE_BYTES = 256 * 1024;
 export const MAX_PLUGIN_TOTAL_BYTES = 4 * 1024 * 1024;
 export const MAX_PLUGIN_FILES = 256;
 export const MAX_INSTALLED_PLUGINS = 64;
+export const MAX_MARKETPLACE_MANIFEST_BYTES = 4 * 1024 * 1024;
+export const MAX_MARKETPLACE_PLUGINS = 2048;
 
 const MAX_HOOK_COMMAND_CHARS = 2048;
 const MAX_PLUGIN_HOOKS = 64;
 const MAX_PLUGIN_MCP_SERVERS = 32;
 
-const MANIFEST_CANDIDATES = [
-  'plugin.json',
-  join('.cosmew-plugin', 'plugin.json'),
-  join('.claude-plugin', 'plugin.json'),
-] as const;
+const MANIFEST_CANDIDATES: ReadonlyArray<{rel: string; format: PluginFormatKind; parser: 'json' | 'toml'}> = [
+  {rel: 'plugin.json', format: 'cosmew', parser: 'json'},
+  {rel: join('.cosmew-plugin', 'plugin.json'), format: 'cosmew', parser: 'json'},
+  {rel: join('.claude-plugin', 'plugin.json'), format: 'claude', parser: 'json'},
+  {rel: join('.codex-plugin', 'plugin.json'), format: 'codex-json', parser: 'json'},
+  {rel: join('.codex-plugin', 'plugin.toml'), format: 'codex-toml', parser: 'toml'},
+  {rel: 'plugin.toml', format: 'codex-toml', parser: 'toml'},
+];
 
-const HOOK_EVENT_SET = new Set<string>(HOOK_EVENTS);
+const MARKETPLACE_CANDIDATES: ReadonlyArray<{rel: string; format: 'cosmew' | 'claude' | 'codex'}> = [
+  {rel: join('.cosmew-plugin', 'marketplace.json'), format: 'cosmew'},
+  {rel: join('.claude-plugin', 'marketplace.json'), format: 'claude'},
+  {rel: join('.agents', 'plugins', 'marketplace.json'), format: 'codex'},
+  {rel: 'marketplace.json', format: 'cosmew'},
+];
+
+export type MarketplacePluginSourceSpec =
+  | {kind: 'local-subdir'; subpath: string}
+  | {kind: 'git-subdir'; url?: string; subpath: string; ref?: string; sha?: string}
+  | {kind: 'git-url'; url: string; ref?: string; subpath?: string; sha?: string};
+
+export interface ParsedMarketplacePluginEntry {
+  name: string;
+  version?: string;
+  description: string;
+  category?: string;
+  source: MarketplacePluginSourceSpec;
+  sourceSummary: string;
+}
+
+export interface ParsedMarketplaceCatalog {
+  name: string;
+  description: string;
+  format: 'cosmew' | 'claude' | 'codex';
+  manifestRelPath: string;
+  plugins: ParsedMarketplacePluginEntry[];
+  diagnostics: string[];
+}
 
 export interface ParsedPluginPackage {
   manifest: PluginManifest;
+  format: PluginFormatKind;
   contentHash: string;
   skillDirs: string[];
   commandDirs: string[];
@@ -61,10 +96,12 @@ function normalizeRel(root: string, target: string): string {
   return relative(root, target).split(sep).join('/');
 }
 
-function resolveInsidePlugin(pluginRoot: string, rawPath: string): string | undefined {
+/** Resolves a safe relative subpath inside a plugin/repository root without allowing escape or symlinks. */
+export function resolveSafePluginSubpath(rootDir: string, rawPath: string): string | undefined {
   if (!rawPath || typeof rawPath !== 'string' || rawPath.includes('\0') || isAbsolute(rawPath)) return undefined;
-  const candidate = resolve(pluginRoot, rawPath);
-  if (candidate !== pluginRoot && !candidate.startsWith(pluginRoot + sep)) return undefined;
+  const canonicalRoot = realpathSync(rootDir);
+  const candidate = resolve(canonicalRoot, rawPath);
+  if (candidate !== canonicalRoot && !candidate.startsWith(canonicalRoot + sep)) return undefined;
   return candidate;
 }
 
@@ -72,6 +109,7 @@ function expandPluginRoot(value: string, pluginRoot: string): string {
   return value
     .replaceAll('${COSMEW_PLUGIN_ROOT}', pluginRoot)
     .replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot)
+    .replaceAll('${CODEX_PLUGIN_ROOT}', pluginRoot)
     .replaceAll('${PLUGIN_ROOT}', pluginRoot);
 }
 
@@ -190,7 +228,9 @@ function parseHooksObject(raw: unknown, pluginId: string, pluginRoot: string, di
   }
   const hooks: ConfiguredHook[] = [];
   for (const [eventName, entries] of Object.entries(source)) {
-    if (!HOOK_EVENT_SET.has(eventName)) {
+    if (eventName === '$schema' && typeof entries === 'string') continue;
+    const event = normalizeHookEventName(eventName);
+    if (!event) {
       diagnostics.push(`Unsupported plugin hook event "${eventName}" ignored.`);
       continue;
     }
@@ -198,8 +238,9 @@ function parseHooksObject(raw: unknown, pluginId: string, pluginRoot: string, di
       diagnostics.push(`Plugin hook event "${eventName}" must be an array.`);
       continue;
     }
-    for (const matcherEntry of entries) {
-      if (!isPlainObject(matcherEntry) || !Array.isArray(matcherEntry.hooks)) {
+    for (const rawMatcherEntry of entries) {
+      const matcherEntry = normalizeHookMatcherEntry(rawMatcherEntry);
+      if (!matcherEntry) {
         diagnostics.push(`Invalid hook matcher entry in "${eventName}" ignored.`);
         continue;
       }
@@ -215,7 +256,7 @@ function parseHooksObject(raw: unknown, pluginId: string, pluginRoot: string, di
         const parsed = parseHookHandlerDefinition(
           hookDef,
           {
-            event: eventName as HookEventName,
+            event,
             scope: 'plugin',
             pluginId,
             pluginRoot,
@@ -347,7 +388,7 @@ function normalizePathList(
       diagnostics.push(`Invalid entry in manifest "${label}" ignored.`);
       continue;
     }
-    const resolved = resolveInsidePlugin(pluginRoot, item.trim());
+    const resolved = resolveSafePluginSubpath(pluginRoot, item.trim());
     if (!resolved) {
       diagnostics.push(`Unsafe path "${item}" in manifest "${label}" ignored.`);
       continue;
@@ -366,8 +407,18 @@ function normalizePathList(
   return candidates;
 }
 
+function sanitizeOneLine(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 /**
  * Validate and parse a plugin directory into normalized metadata, assets, hooks, MCP specs, and SHA-256 hash.
+ * Supports Cosmew (`plugin.json`, `.cosmew-plugin/plugin.json`), Claude Code (`.claude-plugin/plugin.json`),
+ * and Codex CLI (`.codex-plugin/plugin.json`, `.codex-plugin/plugin.toml`, `plugin.toml`).
  * Throws a safe diagnostic Error if the package violates security bounds or has an invalid manifest.
  */
 export function parsePluginDirectory(pluginDir: string, expectedId?: string): ParsedPluginPackage {
@@ -387,28 +438,37 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
   const contentHash = hasher.digest('hex');
 
   let manifestPath: string | undefined;
-  for (const rel of MANIFEST_CANDIDATES) {
-    const abs = join(canonicalRoot, rel);
+  let manifestFormat: PluginFormatKind = 'cosmew';
+  let manifestParser: 'json' | 'toml' = 'json';
+  for (const candidate of MANIFEST_CANDIDATES) {
+    const abs = join(canonicalRoot, candidate.rel);
     if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
       manifestPath = abs;
+      manifestFormat = candidate.format;
+      manifestParser = candidate.parser;
       break;
     }
   }
   if (!manifestPath) {
     throw new Error(
-      'Missing plugin manifest (expected plugin.json, .cosmew-plugin/plugin.json, or .claude-plugin/plugin.json).',
+      'Missing plugin manifest (expected plugin.json, plugin.toml, .cosmew-plugin/plugin.json, .claude-plugin/plugin.json, or .codex-plugin/plugin.{json,toml}).',
     );
   }
 
-  let rawManifest: unknown;
+  let parsedRaw: unknown;
   try {
-    rawManifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const text = readFileSync(manifestPath, 'utf8');
+    parsedRaw = manifestParser === 'toml' ? Bun.TOML.parse(text) : JSON.parse(text);
   } catch {
-    throw new Error('Plugin manifest is not valid JSON.');
+    throw new Error(`Plugin manifest is not valid ${manifestParser.toUpperCase()}.`);
   }
-  if (!isPlainObject(rawManifest)) {
-    throw new Error('Plugin manifest must be a JSON object.');
+  if (!isPlainObject(parsedRaw)) {
+    throw new Error(`Plugin manifest must be a ${manifestParser.toUpperCase()} object.`);
   }
+  // Codex `plugin.toml` may wrap metadata fields inside `[plugin]`.
+  const rawManifest: Record<string, unknown> = isPlainObject(parsedRaw.plugin)
+    ? {...parsedRaw, ...parsedRaw.plugin}
+    : parsedRaw;
 
   const name = typeof rawManifest.name === 'string' ? rawManifest.name.trim() : '';
   if (!PLUGIN_ID_PATTERN.test(name) || ['__proto__', 'prototype', 'constructor'].includes(name)) {
@@ -421,77 +481,74 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
     typeof rawManifest.version === 'string' && rawManifest.version.trim().length > 0
       ? rawManifest.version.trim().slice(0, 64)
       : '0.0.0';
-  const description =
-    typeof rawManifest.description === 'string'
-      ? rawManifest.description
-          .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
-          .trim()
-          .slice(0, 500)
-      : '';
+  const description = sanitizeOneLine(rawManifest.description, 500);
   const author =
     typeof rawManifest.author === 'string'
-      ? rawManifest.author
-          .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
-          .trim()
-          .slice(0, 120)
+      ? sanitizeOneLine(rawManifest.author, 120) || undefined
       : isPlainObject(rawManifest.author) && typeof rawManifest.author.name === 'string'
-        ? rawManifest.author.name
-            .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
-            .trim()
-            .slice(0, 120)
+        ? sanitizeOneLine(rawManifest.author.name, 120) || undefined
         : undefined;
 
   const diagnostics: string[] = [];
-  const skillDirs = normalizePathList(rawManifest.skills, 'skills', canonicalRoot, diagnostics, 'skills');
-  const commandDirs = normalizePathList(rawManifest.commands, 'commands', canonicalRoot, diagnostics, 'commands');
-  const agentDirs = normalizePathList(rawManifest.agents, 'agents', canonicalRoot, diagnostics, 'agents');
+  // Codex manifests may use boolean capability toggles (e.g., `skills = true`); treat booleans as default discovery.
+  const skillsField = typeof rawManifest.skills === 'boolean' ? undefined : rawManifest.skills;
+  const commandsField = typeof rawManifest.commands === 'boolean' ? undefined : rawManifest.commands;
+  const agentsField = typeof rawManifest.agents === 'boolean' ? undefined : rawManifest.agents;
+  const skillDirs = normalizePathList(skillsField, 'skills', canonicalRoot, diagnostics, 'skills');
+  const commandDirs = normalizePathList(commandsField, 'commands', canonicalRoot, diagnostics, 'commands');
+  const agentDirs = normalizePathList(agentsField, 'agents', canonicalRoot, diagnostics, 'agents');
 
   let hooks: ConfiguredHook[] = [];
-  if (typeof rawManifest.hooks === 'string') {
-    const hooksPath = resolveInsidePlugin(canonicalRoot, rawManifest.hooks.trim());
+  const rawHooksField = typeof rawManifest.hooks === 'boolean' ? undefined : rawManifest.hooks;
+  if (typeof rawHooksField === 'string') {
+    const hooksPath = resolveSafePluginSubpath(canonicalRoot, rawHooksField.trim());
     if (
       !hooksPath ||
       !existsSync(hooksPath) ||
       lstatSync(hooksPath).isSymbolicLink() ||
       !lstatSync(hooksPath).isFile()
     ) {
-      diagnostics.push(`Plugin hooks file "${rawManifest.hooks}" is missing or unsafe.`);
+      diagnostics.push(`Plugin hooks file "${rawHooksField}" is missing or unsafe.`);
     } else {
       try {
         hooks = parseHooksObject(JSON.parse(readFileSync(hooksPath, 'utf8')), name, canonicalRoot, diagnostics);
       } catch {
-        diagnostics.push(`Plugin hooks file "${rawManifest.hooks}" is not valid JSON.`);
+        diagnostics.push(`Plugin hooks file "${rawHooksField}" is not valid JSON.`);
       }
     }
-  } else if (rawManifest.hooks !== undefined) {
-    hooks = parseHooksObject(rawManifest.hooks, name, canonicalRoot, diagnostics);
+  } else if (rawHooksField !== undefined) {
+    hooks = parseHooksObject(rawHooksField, name, canonicalRoot, diagnostics);
   } else {
-    const defaultHooks = join(canonicalRoot, 'hooks', 'hooks.json');
-    if (existsSync(defaultHooks) && !lstatSync(defaultHooks).isSymbolicLink() && lstatSync(defaultHooks).isFile()) {
-      try {
-        hooks = parseHooksObject(JSON.parse(readFileSync(defaultHooks, 'utf8')), name, canonicalRoot, diagnostics);
-      } catch {
-        diagnostics.push('Plugin hooks/hooks.json is not valid JSON.');
+    for (const candidate of [join('hooks', 'hooks.json'), join('.codex-plugin', 'hooks.json'), 'hooks.json']) {
+      const abs = join(canonicalRoot, candidate);
+      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
+        try {
+          hooks = parseHooksObject(JSON.parse(readFileSync(abs, 'utf8')), name, canonicalRoot, diagnostics);
+        } catch {
+          diagnostics.push(`Plugin ${candidate} is not valid JSON.`);
+        }
+        break;
       }
     }
   }
 
   let rawMcpServers: Record<string, unknown> = {};
-  if (typeof rawManifest.mcpServers === 'string') {
-    const mcpPath = resolveInsidePlugin(canonicalRoot, rawManifest.mcpServers.trim());
+  const rawMcpField = rawManifest.mcpServers ?? rawManifest.mcp_servers;
+  if (typeof rawMcpField === 'string') {
+    const mcpPath = resolveSafePluginSubpath(canonicalRoot, rawMcpField.trim());
     if (!mcpPath || !existsSync(mcpPath) || lstatSync(mcpPath).isSymbolicLink() || !lstatSync(mcpPath).isFile()) {
-      diagnostics.push(`Plugin MCP file "${rawManifest.mcpServers}" is missing or unsafe.`);
+      diagnostics.push(`Plugin MCP file "${rawMcpField}" is missing or unsafe.`);
     } else {
       try {
         rawMcpServers = parseRawMcpServers(JSON.parse(readFileSync(mcpPath, 'utf8')), canonicalRoot, diagnostics);
       } catch {
-        diagnostics.push(`Plugin MCP file "${rawManifest.mcpServers}" is not valid JSON.`);
+        diagnostics.push(`Plugin MCP file "${rawMcpField}" is not valid JSON.`);
       }
     }
-  } else if (rawManifest.mcpServers !== undefined) {
-    rawMcpServers = parseRawMcpServers(rawManifest.mcpServers, canonicalRoot, diagnostics);
+  } else if (rawMcpField !== undefined && typeof rawMcpField !== 'boolean') {
+    rawMcpServers = parseRawMcpServers(rawMcpField, canonicalRoot, diagnostics);
   } else {
-    for (const candidate of ['.mcp.json', 'mcp.json']) {
+    for (const candidate of ['.mcp.json', 'mcp.json', join('.codex', 'mcp.json')]) {
       const abs = join(canonicalRoot, candidate);
       if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
         try {
@@ -532,11 +589,13 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
     name,
     version,
     description,
+    format: manifestFormat,
     ...(author ? {author} : {}),
   };
 
   return {
     manifest,
+    format: manifestFormat,
     contentHash,
     skillDirs,
     commandDirs,
@@ -545,6 +604,244 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
     rawMcpServers,
     grants,
     counts,
+    diagnostics,
+  };
+}
+
+function normalizeMarketplaceSubpath(raw: string, pluginRootPrefix?: string): string | undefined {
+  let trimmed = raw.trim().replace(/\\/g, '/');
+  if (!trimmed || trimmed.includes('\0') || trimmed.startsWith('/')) return undefined;
+  if (pluginRootPrefix && !trimmed.startsWith('./') && !trimmed.startsWith('../')) {
+    trimmed = `${pluginRootPrefix.replace(/\/+$/, '')}/${trimmed}`;
+  }
+  const parts: string[] = [];
+  for (const seg of trimmed.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') return undefined;
+    parts.push(seg);
+  }
+  return parts.length ? parts.join('/') : '.';
+}
+
+function normalizeGithubRepoSpec(rawRepo: string): string | undefined {
+  const cleaned = rawRepo.trim().replace(/\.git$/i, '');
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleaned)) return undefined;
+  if (cleaned.includes('..')) return undefined;
+  return `https://github.com/${cleaned}.git`;
+}
+
+function normalizeMarketplaceGitUrl(rawUrl: string): string | undefined {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed)) return normalizeGithubRepoSpec(trimmed);
+  return undefined;
+}
+
+/**
+ * Parses a plugin marketplace repository directory supporting Cosmew (`.cosmew-plugin/marketplace.json`),
+ * Claude Code (`.claude-plugin/marketplace.json`), and OpenAI Codex (`.agents/plugins/marketplace.json`).
+ */
+export function parseMarketplaceDirectory(repoDir: string): ParsedMarketplaceCatalog {
+  const rootStat = lstatSync(repoDir);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error('Marketplace directory must be a real directory, not a symlink.');
+  }
+  const canonicalRoot = realpathSync(repoDir);
+  let manifestAbs: string | undefined;
+  let manifestRel = '';
+  let format: 'cosmew' | 'claude' | 'codex' = 'cosmew';
+  for (const candidate of MARKETPLACE_CANDIDATES) {
+    const abs = join(canonicalRoot, candidate.rel);
+    if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
+      manifestAbs = abs;
+      manifestRel = candidate.rel.split(sep).join('/');
+      format = candidate.format;
+      break;
+    }
+  }
+  if (!manifestAbs) {
+    throw new Error(
+      'Missing marketplace manifest (expected .claude-plugin/marketplace.json, .agents/plugins/marketplace.json, or .cosmew-plugin/marketplace.json).',
+    );
+  }
+  const stat = lstatSync(manifestAbs);
+  if (stat.size > MAX_MARKETPLACE_MANIFEST_BYTES) {
+    throw new Error(`Marketplace manifest exceeds ${MAX_MARKETPLACE_MANIFEST_BYTES} bytes.`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(manifestAbs, 'utf8'));
+  } catch {
+    throw new Error(`Marketplace manifest "${manifestRel}" is not valid JSON.`);
+  }
+  if (!isPlainObject(parsed)) {
+    throw new Error(`Marketplace manifest "${manifestRel}" must be a JSON object.`);
+  }
+  const metadata = isPlainObject(parsed.metadata) ? parsed.metadata : undefined;
+  const rawName = typeof parsed.name === 'string' ? parsed.name.trim().toLowerCase() : '';
+  if (!PLUGIN_ID_PATTERN.test(rawName) || ['__proto__', 'prototype', 'constructor'].includes(rawName)) {
+    throw new Error('Marketplace manifest "name" must match /^[a-z0-9][a-z0-9._-]{0,63}$/.');
+  }
+  const description = sanitizeOneLine(parsed.description ?? metadata?.description ?? '', 500);
+  const diagnostics: string[] = [];
+
+  let pluginRootPrefix: string | undefined;
+  if (typeof metadata?.pluginRoot === 'string' && metadata.pluginRoot.trim()) {
+    const normalizedRoot = normalizeMarketplaceSubpath(metadata.pluginRoot);
+    if (!normalizedRoot) diagnostics.push(`Unsafe marketplace pluginRoot "${metadata.pluginRoot}" ignored.`);
+    else if (normalizedRoot !== '.') pluginRootPrefix = normalizedRoot;
+  }
+
+  if (!Array.isArray(parsed.plugins)) {
+    throw new Error(`Marketplace manifest "${manifestRel}" must define a "plugins" array.`);
+  }
+
+  const plugins: ParsedMarketplacePluginEntry[] = [];
+  const seenNames = new Set<string>();
+  const rawEntries = parsed.plugins.slice(0, MAX_MARKETPLACE_PLUGINS);
+  if (parsed.plugins.length > MAX_MARKETPLACE_PLUGINS) {
+    diagnostics.push(`Marketplace plugins truncated at ${MAX_MARKETPLACE_PLUGINS} entries.`);
+  }
+  for (const rawEntry of rawEntries) {
+    if (!isPlainObject(rawEntry)) {
+      diagnostics.push('Ignored non-object marketplace plugin entry.');
+      continue;
+    }
+    const entryName = typeof rawEntry.name === 'string' ? rawEntry.name.trim() : '';
+    if (!PLUGIN_ID_PATTERN.test(entryName) || seenNames.has(entryName)) {
+      diagnostics.push(`Ignored invalid or duplicate marketplace plugin entry "${entryName}".`);
+      continue;
+    }
+    const entryDescription = sanitizeOneLine(rawEntry.description ?? '', 300);
+    const entryVersion = typeof rawEntry.version === 'string' ? rawEntry.version.trim().slice(0, 64) : undefined;
+    const entryCategory = typeof rawEntry.category === 'string' ? rawEntry.category.trim().slice(0, 64) : undefined;
+    const rawSource = rawEntry.source;
+    let source: MarketplacePluginSourceSpec | undefined;
+    let sourceSummary = '';
+
+    if (typeof rawSource === 'string') {
+      const trimmed = rawSource.trim();
+      if (trimmed.startsWith('https://')) {
+        source = {kind: 'git-url', url: trimmed};
+        sourceSummary = trimmed;
+      } else {
+        const subpath = normalizeMarketplaceSubpath(trimmed, pluginRootPrefix);
+        if (!subpath) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe relative path "${trimmed}".`);
+          continue;
+        }
+        source = {kind: 'local-subdir', subpath};
+        sourceSummary = `./${subpath === '.' ? '' : subpath}`;
+      }
+    } else if (isPlainObject(rawSource)) {
+      const kind =
+        typeof rawSource.source === 'string'
+          ? rawSource.source.trim().toLowerCase()
+          : typeof rawSource.type === 'string'
+            ? rawSource.type.trim().toLowerCase()
+            : '';
+      const rawRef = typeof rawSource.ref === 'string' && rawSource.ref.trim() ? rawSource.ref.trim() : undefined;
+      const rawSha =
+        typeof rawSource.sha === 'string' && /^[0-9a-f]{40}$/i.test(rawSource.sha.trim())
+          ? rawSource.sha.trim().toLowerCase()
+          : undefined;
+      if (kind === 'local' || (!kind && typeof rawSource.path === 'string' && !rawSource.url && !rawSource.repo)) {
+        const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
+        const subpath = normalizeMarketplaceSubpath(pathStr, pluginRootPrefix);
+        if (!subpath) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe local path.`);
+          continue;
+        }
+        source = {kind: 'local-subdir', subpath};
+        sourceSummary = `./${subpath === '.' ? '' : subpath}`;
+      } else if (kind === 'git-subdir') {
+        const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
+        const subpath = normalizeMarketplaceSubpath(pathStr);
+        if (!subpath) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe git-subdir path.`);
+          continue;
+        }
+        let url: string | undefined;
+        if (typeof rawSource.url === 'string' && rawSource.url.trim()) {
+          url = normalizeMarketplaceGitUrl(rawSource.url);
+          if (!url) {
+            diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported git-subdir url.`);
+            continue;
+          }
+        }
+        source = {
+          kind: 'git-subdir',
+          ...(url ? {url} : {}),
+          subpath,
+          ...(rawRef ? {ref: rawRef} : {}),
+          ...(rawSha ? {sha: rawSha} : {}),
+        };
+        sourceSummary = url ? `${url}#${subpath}` : `./${subpath}`;
+      } else if (kind === 'github') {
+        const url = typeof rawSource.repo === 'string' ? normalizeGithubRepoSpec(rawSource.repo) : undefined;
+        if (!url) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid github repo.`);
+          continue;
+        }
+        const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
+        if (typeof rawSource.path === 'string' && !subpath) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe github subpath.`);
+          continue;
+        }
+        source = {
+          kind: 'git-url',
+          url,
+          ...(subpath ? {subpath} : {}),
+          ...(rawRef ? {ref: rawRef} : {}),
+          ...(rawSha ? {sha: rawSha} : {}),
+        };
+        sourceSummary = `${rawSource.repo}${subpath ? `/${subpath}` : ''}`;
+      } else if (kind === 'url' || kind === 'git') {
+        const url = typeof rawSource.url === 'string' ? normalizeMarketplaceGitUrl(rawSource.url) : undefined;
+        if (!url) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid git URL.`);
+          continue;
+        }
+        const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
+        if (typeof rawSource.path === 'string' && !subpath) {
+          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe subpath.`);
+          continue;
+        }
+        source = {
+          kind: 'git-url',
+          url,
+          ...(subpath ? {subpath} : {}),
+          ...(rawRef ? {ref: rawRef} : {}),
+          ...(rawSha ? {sha: rawSha} : {}),
+        };
+        sourceSummary = `${url}${subpath ? `#${subpath}` : ''}`;
+      } else {
+        diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported source kind "${kind}".`);
+        continue;
+      }
+    } else {
+      diagnostics.push(`Ignored marketplace entry "${entryName}" without a valid source.`);
+      continue;
+    }
+
+    seenNames.add(entryName);
+    plugins.push({
+      name: entryName,
+      ...(entryVersion ? {version: entryVersion} : {}),
+      description: entryDescription,
+      ...(entryCategory ? {category: entryCategory} : {}),
+      source,
+      sourceSummary,
+    });
+  }
+
+  return {
+    name: rawName,
+    description,
+    format,
+    manifestRelPath: manifestRel,
+    plugins,
     diagnostics,
   };
 }

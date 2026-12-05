@@ -1,0 +1,47 @@
+---
+title: Permissions & OS Sandbox
+description: Understand Claude-compatible permission modes, SHA-256 trust checks for repository settings, and optional macOS Seatbelt / Linux Bubblewrap containment.
+---
+
+Every tool execution in Cosmew — file reads, patches, shell commands, LSP queries, web tools, and MCP calls — passes sequentially through `ToolDispatcher`. No plugin or subagent can bypass it.
+
+## Permission modes
+
+Cycle between interactive modes at any time using `Shift+Tab`, `/permissions`, or `--permission-mode`:
+
+| Mode | Behavior |
+| --- | --- |
+| `default` | Prompts before file mutations and before any shell command without a matching allow rule. |
+| `acceptEdits` | Auto-approves file edits within trusted working directories; shell commands still follow normal rules. |
+| `plan` | Strict read-only mode: denies file mutations, shell commands, memory writes, and network actions before allow rules. |
+| `bypassPermissions` | Skips interactive confirmation prompts while still enforcing explicit `deny` rules and sandbox limits. Available only via explicit `--dangerously-skip-permissions` startup flag. |
+
+When an approval dialog appears, grants bind tightly to capability, normalized target path, command, working directory, and sandbox state:
+
+- **Once** — Approved for this single request.
+- **Session** — Approved for the active session until mode tightens or Cosmew exits.
+- **Always** — Persists a matching rule into `<project>/.cosmew/settings.local.json` (never offered for unsandboxed escape hatches).
+
+## Settings precedence & untrusted repository guard
+
+Cosmew reads settings from three scopes (`local > project > user`):
+
+1. `~/.cosmew/settings.json` (User — trusted)
+2. `.cosmew/settings.json` (Shared repository settings — **untrusted by default**)
+3. `.cosmew/settings.local.json` (Local repository overrides — **untrusted by default**)
+
+Rule evaluation always obeys strict precedence:
+
+**`deny` &gt; `ask` &gt; `allow` &gt; mode**
+
+Repository files can **tighten** rules freely (`deny`, `ask`, `defaultMode: "plan"`, enabling sandbox). Any setting in a repository file that **widens** access (`allow` rules, `acceptEdits`, `additionalDirectories`, `excludedCommands`, disabling sandbox) is silently ignored until you explicitly approve the exact file contents verified by its **SHA-256 hash**. Modifying the file invalidates trust and prompts again.
+
+## OS sandbox (Seatbelt & Bubblewrap)
+
+The OS command sandbox is **disabled by default**. Toggle it at any time with `/sandbox` or configure `sandbox.enabled: true` in trusted user settings.
+
+When enabled:
+
+- **Filesystem containment:** Write access is restricted to the workspace, trusted `additionalDirectories`, and the session's private `TMPDIR`. `.git`, `.cosmew`, and Cosmew state directories are always write-protected. Sensitive directories under `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychains, browser profiles) are read-denied.
+- **Network isolation:** Commands have no direct internet socket. Outbound HTTP/HTTPS traffic routes through a loopback HTTP/CONNECT proxy controlled by Cosmew, honoring `sandbox.network.allowedDomains` and blocking resolution to private/internal IP ranges.
+- **Fail-closed guarantee:** If the OS sandbox fails (`SANDBOX_FAILED` / `SANDBOX_UNAVAILABLE`), Cosmew **refuses to run the command** — it never silently falls back to unsandboxed execution unless explicitly requested with `dangerouslyDisableSandbox: true` (when `allowUnsandboxedCommands` is enabled) and explicitly confirmed as **NO SANDBOX**.

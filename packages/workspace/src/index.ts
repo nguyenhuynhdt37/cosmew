@@ -65,11 +65,18 @@ export {captureWorkspaceDiffSnapshot, type WorkspaceDiffSnapshot} from './diff-b
 export {
   computePluginDirectoryHash,
   copyPluginDirectorySafe,
+  parseMarketplaceDirectory,
   parsePluginDirectory,
+  resolveSafePluginSubpath,
   MAX_INSTALLED_PLUGINS,
+  MAX_MARKETPLACE_MANIFEST_BYTES,
+  MAX_MARKETPLACE_PLUGINS,
   MAX_PLUGIN_FILES,
   MAX_PLUGIN_FILE_BYTES,
   MAX_PLUGIN_TOTAL_BYTES,
+  type MarketplacePluginSourceSpec,
+  type ParsedMarketplaceCatalog,
+  type ParsedMarketplacePluginEntry,
   type ParsedPluginPackage,
 } from './plugins';
 export {

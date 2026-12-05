@@ -20,7 +20,7 @@ const path = z.string().min(1).max(1024);
 export const editDescriptor = {
   name: 'edit',
   description:
-    'Read before editing UTF-8. Omit line numbers; use LF (preserves CRLF). Unique match unless replace_all; whitespace/block fallback. External paths prompt.',
+    'Read UTF-8 first. No line numbers; LF (keeps CRLF). Unique match unless replace_all. External paths ask.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
@@ -37,7 +37,7 @@ export const editDescriptor = {
 
 export const multieditDescriptor = {
   name: 'multiedit',
-  description: 'Read the UTF-8 file first. Apply ordered edits atomically. External paths prompt.',
+  description: 'Read UTF-8 first. Apply ordered edits atomically. External paths ask.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',
@@ -67,7 +67,7 @@ export const multieditDescriptor = {
 export const writeDescriptor = {
   name: 'write',
   description:
-    'Write full UTF-8 file, creating parents. Read existing files first; prefer edit for partial changes. External paths prompt.',
+    'Write full UTF-8 (creates parents). Read existing first; prefer edit for partial changes. External paths ask.',
   capability: 'fs.write' as const,
   inputSchema: {
     type: 'object',

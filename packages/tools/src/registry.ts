@@ -1,4 +1,5 @@
 import type {ToolDescriptor} from '@cosmew/contracts';
+import {clonePlainJson} from './context';
 import type {ToolHandler} from './handlers/types';
 export {globDescriptor, grepDescriptor} from './builtin/search';
 export {readDescriptor} from './builtin/read';
@@ -17,8 +18,19 @@ export class ToolRegistry {
     return this.entries.get(name);
   }
   descriptors(): ToolDescriptor[] {
-    return [...this.entries.values()]
-      .filter(e => e.exposed && (e.handler.discoverable?.() ?? e.handler.available()))
-      .map(e => structuredClone(e.handler.descriptor));
+    const out: ToolDescriptor[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.exposed && (entry.handler.discoverable?.() ?? entry.handler.available())) {
+        out.push(clonePlainJson(entry.handler.descriptor));
+      }
+    }
+    return out;
+  }
+  availableNames(): string[] {
+    const out: string[] = [];
+    for (const [name, entry] of this.entries) {
+      if (entry.exposed && entry.handler.available()) out.push(name);
+    }
+    return out;
   }
 }

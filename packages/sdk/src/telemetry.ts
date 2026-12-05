@@ -55,6 +55,8 @@ export function summarizeUsage(
   const reportedTurns = turns.filter(t => t.usage?.inputTokens != null && t.usage.outputTokens != null).length;
   const inputTokens = known('inputTokens');
   const outputTokens = known('outputTokens');
+  const cacheReadTokens = known('cacheReadTokens');
+  const cacheWriteTokens = known('cacheWriteTokens');
   const latestContext = turns.findLast(turn => turn.responseContext !== undefined)?.responseContext;
   const currentContext =
     latestContext?.checkpoint?.createdAt === checkpoint?.createdAt &&
@@ -70,6 +72,8 @@ export function summarizeUsage(
     unknownTurns: turns.length - reportedTurns + historicalTurns,
     inputTokens,
     outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
     responseContext: currentContext
       ? {usedTokens: currentContext.usedTokens, modelLimitTokens: currentContext.modelLimitTokens}
       : null,

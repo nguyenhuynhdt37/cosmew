@@ -70,6 +70,8 @@ export class LspManager {
   private readonly changed = new Set<string>();
   private watchTimer?: ReturnType<typeof setTimeout>;
 
+  private readonly ignoredCache = new Map<string, {ignored: boolean; expiresAt: number}>();
+
   constructor(
     private readonly options: {
       workspace: WorkspaceRoot;
@@ -84,6 +86,16 @@ export class LspManager {
       canRead?(file: ResolvedPath): boolean;
     },
   ) {}
+
+  private isIgnoredDir(dir: string): boolean {
+    const now = Date.now();
+    const cached = this.ignoredCache.get(dir);
+    if (cached && cached.expiresAt > now) return cached.ignored;
+    const ignored = ignoredDirectory(this.options.workspace, dir);
+    if (this.ignoredCache.size >= 2048) this.ignoredCache.clear();
+    this.ignoredCache.set(dir, {ignored, expiresAt: now + 5000});
+    return ignored;
+  }
 
   available(): boolean {
     return !this.closed && !!this.options.launch && this.options.available?.() !== false;
@@ -265,11 +277,7 @@ export class LspManager {
     const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
     const uri = pathToFileURL(file.absolute).href;
     const changed = client.sync(uri, spec.languageId(extname(file.relative).toLowerCase()), text);
-    if (
-      this.options.canRead &&
-      !isAbsolute(file.relative) &&
-      !ignoredDirectory(this.options.workspace, dirname(file.relative))
-    ) {
+    if (this.options.canRead && !isAbsolute(file.relative) && !this.isIgnoredDir(dirname(file.relative))) {
       for (const [path, open] of this.watching) {
         if (open.client.connection.closed || !open.client.isOpen(pathToFileURL(open.absolute).href))
           this.watching.delete(path);
@@ -332,7 +340,7 @@ export class LspManager {
           open.client.connection.closed ||
           !open.client.isOpen(uri) ||
           !this.options.canRead?.(file) ||
-          ignoredDirectory(this.options.workspace, dirname(path))
+          this.isIgnoredDir(dirname(path))
         ) {
           open.client.closeDocument(uri);
           this.watching.delete(path);
@@ -426,6 +434,7 @@ export class LspManager {
     if (this.watchTimer) clearTimeout(this.watchTimer);
     this.watching.clear();
     this.changed.clear();
+    this.ignoredCache.clear();
     for (const entry of this.entries.values()) entry.startingClient?.terminate();
     await Promise.allSettled(
       [...this.entries.values()].map(entry => {

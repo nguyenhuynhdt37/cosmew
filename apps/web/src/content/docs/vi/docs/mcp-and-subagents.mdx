@@ -1,0 +1,42 @@
+---
+title: MCP & Subagents
+description: Quản lý máy chủ MCP cấp người dùng (stdio và HTTP) có hỗ trợ OAuth, tải lười tool_search và điều phối subagents song song có giám sát.
+---
+
+Cosmew kết hợp trình quản lý **Model Context Protocol (MCP)** chặt chẽ với hệ thống **ủy quyền Subagents** độc lập, giúp xử lý các repository quy mô lớn mà không làm phình ngữ cảnh của luồng chính.
+
+## Quản lý MCP cấp người dùng
+
+Cosmew chỉ khởi chạy các máy chủ MCP khai báo trong file cấp người dùng `~/.cosmew/mcp.json`. Mọi file cấu hình MCP nằm trong repository hoặc plugin bên ngoài không tự động khởi chạy.
+
+Mở giao diện `/mcp` trong TUI hoặc thao tác trực tiếp bằng CLI:
+
+```sh
+# Tìm kiếm trên MCP Registry chính thức
+cosmew mcp search context7
+
+# Thêm máy chủ HTTP tài liệu và kiểm tra sức khoẻ kết nối
+cosmew mcp add docs --url https://developers.openai.com/mcp
+cosmew mcp doctor docs
+
+# Thêm máy chủ stdio hoặc nhập cấu hình từ các công cụ khác
+cosmew mcp add local-db -- npx -y @modelcontextprotocol/server-postgres
+cosmew mcp import --from claude-code
+```
+
+Các tính năng nổi bật:
+
+- **Xác thực OAuth & Bearer Token:** Đăng nhập máy chủ HTTP qua `cosmew mcp login <name>` hoặc nạp token bảo mật qua `--bearer-stdin` / `cosmew mcp env <name> API_TOKEN --secret`.
+- **Cài đặt gói npm có quản lý:** Hỗ trợ cài công cụ MCP với phiên bản và hash cố định (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`), luôn tắt lifecycle scripts.
+- **Tải lười danh mục lớn (`tool_search` & `mcp_resource`):** Khi các server MCP cung cấp quá nhiều công cụ, Cosmew tự động chuyển sang cơ chế nạp lười, chỉ tìm và nạp schema công cụ phù hợp thông qua `tool_search` để tiết kiệm hàng nghìn token mỗi lượt gọi.
+- **Giới hạn Schema an toàn:** Mọi JSON Schema trả về từ MCP được giới hạn cứng (tối đa 8 KiB, 512 node, độ sâu 16) trước khi chuyển vào model.
+
+## Subagents & Chạy tác vụ nền
+
+Cosmew cho phép chia nhỏ các tác vụ khảo sát mã nguồn, kiểm thử hoặc review sang các subagent chuyên trách:
+
+- Subagents chạy bên trong vòng lặp nội tại của Cosmew và tuân thủ cùng chính sách `ToolDispatcher` (subagent ở chế độ `plan` chỉ được đọc).
+- Nhấn `Ctrl+B` khi đang chạy test hoặc build lâu để chuyển tiến trình vào danh sách chạy nền `/tasks` và tiếp tục làm việc trên luồng chính.
+- Mở `/tasks` hoặc `/agents` để xem trực tiếp hội thoại của từng agent con bằng chính trình hiển thị chuẩn (`Ctrl+O` mở rộng payload tool, `←`/`→` chuyển giữa các agent con, `i` gửi thêm chỉ thị, `x` dừng tác vụ).
+
+Toàn bộ kết quả tác vụ đã chạy được lưu cục bộ trong SQLite để bạn tra cứu lại sau khi khởi động lại Cosmew mà không tự động kích hoạt lại tiến trình cũ.

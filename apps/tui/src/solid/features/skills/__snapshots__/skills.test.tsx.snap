@@ -4,6 +4,7 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
   INVALID_SKILL
+  Source: skills/review
   ╭──────────────────────────────────╮
   │ ⌕…
   ╰──────────────────────────────────╯
@@ -12,14 +13,14 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
     Personal
     /review [User only …  Review chan…
 
-  Space/Enter change visibility
-  Esc save and close · ↑/↓ · t sort"
+  Space toggle · Esc save and close"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
   INVALID_SKILL
+  Source: skills/review
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter skills…                                                         │
   ╰──────────────────────────────────────────────────────────────────────────╯
@@ -28,14 +29,14 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 column
     Personal
     /review [User only · locked]  Review changes
 
-  Space/Enter change visibility
-  Esc save and close · ↑/↓ · t sort"
+  Space/Enter visibility · t sort · Esc save and close"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
   INVALID_SKILL
+  Source: skills/review
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter skills…                                                                                                 │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -44,6 +45,5 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 colum
     Personal
     /review [User only · locked]  Review changes
 
-  Space/Enter change visibility
-  Esc save and close · ↑/↓ · t sort"
+  Space/Enter visibility · t sort · Esc save and close"
 `;

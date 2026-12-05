@@ -15,7 +15,7 @@ export function memoryHandler(options: ToolDispatcherOptions): ToolHandler {
       capability: 'agent.state',
       parallel: false,
       description:
-        'User-scoped project memories (stale context; verify facts). Honor remember/forget; never store secrets. Unprompted: durable non-code facts only. Actions: list, read/delete(name), write(name slug, description, type, content).',
+        'User-scoped project memories (history; verify). Honor remember/forget; no secrets. Unprompted: durable non-code facts only. list | read/delete(name) | write(name slug, description, type, content).',
       inputSchema: {
         type: 'object',
         properties: {

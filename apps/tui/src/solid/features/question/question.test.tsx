@@ -124,6 +124,20 @@ test('review Cancel dismisses all questions', async () => {
   }
 });
 
+test('renders Vietnamese 13-24 char header without truncating at 80 columns', async () => {
+  const fixture = dialogFixture();
+  fixture.client.setUserInputAvailable(true);
+  const outcome = fixture.client.askUser([{...questions[0]!, header: 'Phạm vi trang'}]);
+  const view = await renderSolid(() => <QuestionDialog width={80} />, {client: fixture.client, width: 80});
+  try {
+    expect(view.frame()).toContain('Question 1/1 · Phạm vi trang');
+    await view.press('\x1b');
+    expect(await outcome).toEqual({kind: 'dismissed'});
+  } finally {
+    await view.unmount();
+  }
+});
+
 for (const width of [40, 80, 120])
   test(`question frame matches Ink at ${width}`, async () => {
     const {settle} = await import('../../testing/wait');

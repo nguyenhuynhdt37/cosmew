@@ -433,8 +433,18 @@ export class RemoteCosmewClient implements CosmewClient {
     this.pendingCalls.clear();
     this.callbacks.clear();
     this.abortReverseCalls();
+    this.reactiveListeners.clear();
+    this.interactionListeners.clear();
+    this.planListeners.clear();
+    this.subagentNoticeListeners.clear();
+    this.desktopNotificationListeners.clear();
+    this.backgroundTaskListeners.clear();
+    this.hookListeners.clear();
+    this.scheduledJobListeners.clear();
     this.goalListeners.clear();
+    this.editorModeListeners.clear();
     this.snapshotListeners.clear();
+    this.backendExitedListeners.clear();
   }
 
   private abortReverseCalls(): void {

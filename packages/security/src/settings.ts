@@ -7,6 +7,8 @@ import {
   HOOK_EVENTS_WITH_MATCHERS,
   describeHookFlags,
   hookDefinitionToConfigured,
+  normalizeHookEventName,
+  normalizeHookMatcherEntry,
   parseHookHandlerDefinition,
   permissionModeSchema,
   permissionRuleSchema,
@@ -59,6 +61,103 @@ export const emptySettingsFile = (): SettingsFile => ({
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Parse a normalized `HooksConfig` object (supports aliases like `dsh` and shorthand matcher entries). */
+function parseHooksRecord(
+  hooksRaw: Record<string, unknown>,
+  diagnostics: string[],
+  labelPrefix = 'hooks',
+  ignoreSchemaKey = false,
+): HooksConfig {
+  const out: HooksConfig = {};
+  let totalHooks = 0;
+  const MAX_HOOKS_PER_FILE = 50;
+  for (const [eventName, entriesValue] of Object.entries(hooksRaw)) {
+    if (ignoreSchemaKey && eventName === '$schema' && typeof entriesValue === 'string') continue;
+    const event = normalizeHookEventName(eventName);
+    if (!event) {
+      diagnostics.push(`${labelPrefix}.${eventName} is not a supported hook event`);
+      continue;
+    }
+    if (!Array.isArray(entriesValue)) {
+      diagnostics.push(`${labelPrefix}.${event} must be an array`);
+      continue;
+    }
+    const parsedEntries: HookMatcherEntry[] = [];
+    for (const rawEntry of entriesValue) {
+      const entryValue = normalizeHookMatcherEntry(rawEntry);
+      if (!entryValue) {
+        diagnostics.push(`${labelPrefix}.${event}: ignored invalid matcher entry`);
+        continue;
+      }
+      let matcher: string | undefined;
+      if (entryValue.matcher !== undefined) {
+        if (
+          typeof entryValue.matcher !== 'string' ||
+          entryValue.matcher.length > 200 ||
+          /[\u0000-\u001f]/.test(entryValue.matcher)
+        ) {
+          diagnostics.push(`${labelPrefix}.${event}: ignored entry with invalid matcher`);
+          continue;
+        }
+        const trimmed = entryValue.matcher.trim();
+        if (trimmed) matcher = trimmed;
+      }
+      const parsedHooks: HookHandlerDefinition[] = [];
+      for (const hookValue of entryValue.hooks) {
+        if (totalHooks >= MAX_HOOKS_PER_FILE) {
+          diagnostics.push(`${labelPrefix}: ignored entries beyond limit of ${MAX_HOOKS_PER_FILE}`);
+          break;
+        }
+        const parsed = parseHookHandlerDefinition(
+          hookValue,
+          {
+            event,
+            scope: 'user',
+            matcher,
+            maxCommandChars: 2000,
+            timeoutMode: 'reject',
+            labelPrefix: `${labelPrefix}.${event}`,
+          },
+          diagnostics,
+        );
+        if (!parsed) continue;
+        parsedHooks.push(parsed.definition);
+        totalHooks++;
+      }
+      if (parsedHooks.length) {
+        parsedEntries.push({...(matcher ? {matcher} : {}), hooks: parsedHooks});
+      }
+    }
+    if (parsedEntries.length) {
+      out[event] = [...(out[event] ?? []), ...parsedEntries];
+    }
+  }
+  return out;
+}
+
+/**
+ * Parses a standalone `hooks.json` file (Claude `{hooks: {...}}` or Codex / DeepSeek `dsh` root `{PreToolUse: [...]}`).
+ */
+export function parseStandaloneHooksFile(text: string): {
+  hooks: HooksConfig;
+  diagnostics: string[];
+} {
+  const diagnostics: string[] = [];
+  if (!text.trim()) return {hooks: {}, diagnostics};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return {hooks: {}, diagnostics: ['not valid JSON; the file is ignored']};
+  }
+  if (!isRecord(raw)) return {hooks: {}, diagnostics: ['the top level must be an object; the file is ignored']};
+  if (raw.hooks !== undefined) {
+    if (!isRecord(raw.hooks)) return {hooks: {}, diagnostics: ['hooks must be an object']};
+    return {hooks: parseHooksRecord(raw.hooks, diagnostics, 'hooks'), diagnostics};
+  }
+  return {hooks: parseHooksRecord(raw, diagnostics, 'hooks', true), diagnostics};
+}
 
 /** Content hash that identifies the exact text of a settings file. */
 export const settingsHash = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -142,71 +241,7 @@ export function parseSettings(text: string): {
   const hooksRaw = raw.hooks;
   if (hooksRaw !== undefined) {
     if (!isRecord(hooksRaw)) diagnostics.push('hooks must be an object');
-    else {
-      let totalHooks = 0;
-      const MAX_HOOKS_PER_FILE = 50;
-      for (const [eventName, entriesValue] of Object.entries(hooksRaw)) {
-        if (!(HOOK_EVENTS as readonly string[]).includes(eventName)) {
-          diagnostics.push(`hooks.${eventName} is not a supported hook event`);
-          continue;
-        }
-        const event = eventName as HookEventName;
-        if (!Array.isArray(entriesValue)) {
-          diagnostics.push(`hooks.${event} must be an array`);
-          continue;
-        }
-        const parsedEntries: HookMatcherEntry[] = [];
-        for (const entryValue of entriesValue) {
-          if (!isRecord(entryValue)) {
-            diagnostics.push(`hooks.${event}: ignored non-object matcher entry`);
-            continue;
-          }
-          let matcher: string | undefined;
-          if (entryValue.matcher !== undefined) {
-            if (
-              typeof entryValue.matcher !== 'string' ||
-              entryValue.matcher.length > 200 ||
-              /[\u0000-\u001f]/.test(entryValue.matcher)
-            ) {
-              diagnostics.push(`hooks.${event}: ignored entry with invalid matcher`);
-              continue;
-            }
-            const trimmed = entryValue.matcher.trim();
-            if (trimmed) matcher = trimmed;
-          }
-          if (!Array.isArray(entryValue.hooks)) {
-            diagnostics.push(`hooks.${event}: entry hooks must be an array`);
-            continue;
-          }
-          const parsedHooks: HookHandlerDefinition[] = [];
-          for (const hookValue of entryValue.hooks) {
-            if (totalHooks >= MAX_HOOKS_PER_FILE) {
-              diagnostics.push(`hooks: ignored entries beyond limit of ${MAX_HOOKS_PER_FILE}`);
-              break;
-            }
-            const parsed = parseHookHandlerDefinition(
-              hookValue,
-              {
-                event,
-                scope: 'user',
-                matcher,
-                maxCommandChars: 2000,
-                timeoutMode: 'reject',
-                labelPrefix: `hooks.${event}`,
-              },
-              diagnostics,
-            );
-            if (!parsed) continue;
-            parsedHooks.push(parsed.definition);
-            totalHooks++;
-          }
-          if (parsedHooks.length) {
-            parsedEntries.push({...(matcher ? {matcher} : {}), hooks: parsedHooks});
-          }
-        }
-        if (parsedEntries.length) settings.hooks[event] = parsedEntries;
-      }
-    }
+    else settings.hooks = parseHooksRecord(hooksRaw, diagnostics, 'hooks');
   }
   return {settings, diagnostics, raw};
 }
@@ -441,19 +476,113 @@ const HOOK_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Matches a hook `matcher` (`*`, `Bash|Edit`, `mcp__github__*`, or exact name) against a tool name
- * and its Claude Code canonical aliases using linear-time wildcard matching (no ReDoS).
+ * Expands `|` alternations including single-level `^(A|B)$` or `(A|B)` groups commonly written
+ * in Claude Code / Codex hook matchers, without using dynamic `RegExp`.
  */
-export function matchesHookMatcher(matcher: string | undefined, toolName: string | undefined): boolean {
-  if (!matcher || matcher === '*') return true;
-  if (!toolName) return false;
-  const candidates = HOOK_TOOL_ALIASES[toolName] ?? [toolName];
-  for (const rawBranch of matcher.split('|')) {
+function expandMatcherBranches(matcher: string): string[] {
+  const trimmed = matcher.trim();
+  if (!trimmed) return [];
+  const anchoredStart = trimmed.startsWith('^');
+  const anchoredEnd = trimmed.endsWith('$') && !trimmed.endsWith('\\$');
+  const inner = trimmed.slice(anchoredStart ? 1 : 0, anchoredEnd ? trimmed.length - 1 : undefined).trim();
+  if (inner.startsWith('(') && inner.endsWith(')')) {
+    const group = inner.slice(1, -1);
+    if (!group.includes('(') && !group.includes(')')) {
+      return group
+        .split('|')
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => `${anchoredStart ? '^' : ''}${part}${anchoredEnd ? '$' : ''}`);
+    }
+  }
+  return trimmed
+    .split('|')
+    .map(part => part.trim())
+    .filter(Boolean);
+}
+
+/** Normalizes `.*` to `*` and strips single-character backslash escapes in linear time. */
+function normalizeMatcherCore(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === '\\' && i + 1 < raw.length) {
+      out += raw[++i]!;
+      continue;
+    }
+    if (ch === '.' && raw[i + 1] === '*') {
+      out += '*';
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+type CompiledHookBranch = {all: true} | {all: false; wildcard: boolean; effective: string};
+const COMPILED_HOOK_MATCHERS = new Map<string, readonly CompiledHookBranch[]>();
+const MAX_COMPILED_HOOK_MATCHERS = 256;
+
+function compileHookMatcher(trimmed: string): readonly CompiledHookBranch[] {
+  const cached = COMPILED_HOOK_MATCHERS.get(trimmed);
+  if (cached) return cached;
+  const compiled: CompiledHookBranch[] = [];
+  for (const rawBranch of expandMatcherBranches(trimmed)) {
     const branch = rawBranch.trim();
     if (!branch) continue;
-    if (branch === '*') return true;
-    for (const candidate of candidates) {
-      if (branch.includes('*') ? matchWildcard(branch, candidate) : branch === candidate) return true;
+    if (branch === '*' || branch === '.*' || branch === '^.*$') {
+      compiled.push({all: true});
+      continue;
+    }
+    const hasCaret = branch.startsWith('^');
+    const hasDollar = branch.endsWith('$') && !branch.endsWith('\\$');
+    const rawBody = branch.slice(hasCaret ? 1 : 0, hasDollar ? branch.length - 1 : undefined);
+    const core = normalizeMatcherCore(rawBody);
+    if (core === '*') {
+      compiled.push({all: true});
+      continue;
+    }
+    let effective = core;
+    if (hasCaret && !hasDollar && !effective.endsWith('*')) effective += '*';
+    if (!hasCaret && hasDollar && !effective.startsWith('*')) effective = `*${effective}`;
+    compiled.push({all: false, wildcard: effective.includes('*'), effective});
+  }
+  if (COMPILED_HOOK_MATCHERS.size >= MAX_COMPILED_HOOK_MATCHERS) {
+    const oldest = COMPILED_HOOK_MATCHERS.keys().next().value;
+    if (oldest !== undefined) COMPILED_HOOK_MATCHERS.delete(oldest);
+  }
+  COMPILED_HOOK_MATCHERS.set(trimmed, compiled);
+  return compiled;
+}
+
+function matchCompiledBranch(branch: CompiledHookBranch, candidate: string): boolean {
+  if (branch.all) return true;
+  return branch.wildcard ? matchWildcard(branch.effective, candidate) : branch.effective === candidate;
+}
+
+/**
+ * Matches a hook `matcher` (`*`, `.*`, `Bash|Edit`, `^(Bash|Edit)$`, `^Bash$`, `mcp__github__*`, or exact name)
+ * against a tool name and its Claude Code canonical aliases using linear-time matching (zero ReDoS).
+ */
+export function matchesHookMatcher(matcher: string | undefined, toolName: string | undefined): boolean {
+  if (!matcher) return true;
+  const trimmed = matcher.trim();
+  if (!trimmed || trimmed === '*' || trimmed === '.*' || trimmed === '^.*$') return true;
+  if (!toolName) return false;
+  const branches = compileHookMatcher(trimmed);
+  const candidates = HOOK_TOOL_ALIASES[toolName];
+  if (!candidates) {
+    for (let i = 0; i < branches.length; i++) {
+      if (matchCompiledBranch(branches[i]!, toolName)) return true;
+    }
+    return false;
+  }
+  for (let i = 0; i < branches.length; i++) {
+    const branch = branches[i]!;
+    if (branch.all) return true;
+    for (let j = 0; j < candidates.length; j++) {
+      if (matchCompiledBranch(branch, candidates[j]!)) return true;
     }
   }
   return false;
@@ -463,7 +592,7 @@ const HOOK_MATCHER_EVENT_SET = new Set<string>(HOOK_EVENTS_WITH_MATCHERS);
 
 /**
  * Matches a hook `matcher` against the event-specific target (tool aliases for tool hooks,
- * exact/wildcard `|` branches for session/compaction/subagent hooks, or wildcard for unmatched events).
+ * exact/wildcard/anchored `|` branches for session/compaction/subagent hooks, or wildcard for unmatched events).
  */
 export function matchesHookEventMatcher(
   event: HookEventName,
@@ -479,13 +608,13 @@ export function matchesHookEventMatcher(
     return matchesHookMatcher(matcher, target);
   }
   if (!HOOK_MATCHER_EVENT_SET.has(event)) return true;
-  if (!matcher || matcher === '*') return true;
+  if (!matcher) return true;
+  const trimmed = matcher.trim();
+  if (!trimmed || trimmed === '*' || trimmed === '.*' || trimmed === '^.*$') return true;
   if (!target) return false;
-  for (const rawBranch of matcher.split('|')) {
-    const branch = rawBranch.trim();
-    if (!branch) continue;
-    if (branch === '*') return true;
-    if (branch.includes('*') ? matchWildcard(branch, target) : branch === target) return true;
+  const branches = compileHookMatcher(trimmed);
+  for (let i = 0; i < branches.length; i++) {
+    if (matchCompiledBranch(branches[i]!, target)) return true;
   }
   return false;
 }

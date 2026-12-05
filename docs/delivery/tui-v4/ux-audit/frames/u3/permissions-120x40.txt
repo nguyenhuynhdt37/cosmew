@@ -31,10 +31,10 @@
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Permissions
-   Recently blocked   Allow   Ask   Deny   Mode   Workspace
+   Rules   Mode & Trust   Blocked   Workspace
 
-  Cosmew won't ask before using allowed tools.
+  Filter: [All] · Allow (0) · Ask (0) · Deny (0)  (c cycle)
 
   ❯ Add a new rule…
-  Enter add rule
-  ↑/↓ move · ←/→ switch · Esc close
+  Enter add rule · c filter type · n new
+  ↑/↓ move · Tab/←/→ switch · Esc close

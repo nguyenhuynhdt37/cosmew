@@ -297,7 +297,10 @@ export class ThemeEngine {
   private readonly warnings: string[] = [];
   private readonly listeners = new Set<ThemeChangeListener>();
   private terminalBackground: string | null = null;
-  public readonly wallpaperEngine = new WallpaperEngine(() => this.getActiveTokens());
+  private _wallpaperEngine?: WallpaperEngine;
+  public get wallpaperEngine(): WallpaperEngine {
+    return (this._wallpaperEngine ??= new WallpaperEngine(() => this.getActiveTokens()));
+  }
   public readonly colorCapability: TerminalColorCapability;
 
   public constructor(options: ThemeEngineOptions = {}) {

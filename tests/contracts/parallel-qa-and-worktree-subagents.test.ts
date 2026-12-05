@@ -203,8 +203,6 @@ test('QA caps read waves at four workers and applies the call budget and nudge i
     expect(messages.map(message => message.toolCallId)).toEqual(calls.map(call => call.id));
     expect(messages.filter(message => message.content?.endsWith(nudge)).map(message => message.toolCallId)).toEqual([
       'three',
-      'four',
-      'five',
     ]);
     for (const message of messages) expect(message.content!.length).toBeLessThanOrEqual(4000);
     for (const message of messages.slice(5)) expect(message.content).toContain('tool-call limit');

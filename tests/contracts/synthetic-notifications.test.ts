@@ -512,7 +512,15 @@ test('Conversation send() and steer() do not overwrite latestRequest, load skill
   expect(steeredEvents).toEqual([steeredSynthetic]);
   expect(store.recover(conv.id).task?.latestRequest).toBe('Refactor auth module');
   expect(loadedSkillPrompts).toEqual(['Refactor auth module']);
-  expect(hookEvents.map(e => e.event)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop']);
+  expect(hookEvents.map(e => e.event)).toEqual([
+    'SessionStart',
+    'UserPromptSubmit',
+    'PreModelRequest',
+    'PostModelRequest',
+    'PreModelRequest',
+    'PostModelRequest',
+    'Stop',
+  ]);
 
   // Turn 2: synthetic <subagent> delivered via send() with /skill and $skill text inside body.
   turnIndex = 1;
@@ -528,7 +536,18 @@ test('Conversation send() and steer() do not overwrite latestRequest, load skill
   }
   expect(store.recover(conv.id).task?.latestRequest).toBe('Refactor auth module');
   expect(loadedSkillPrompts).toEqual(['Refactor auth module']);
-  expect(hookEvents.map(e => e.event)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'Stop']);
+  expect(hookEvents.map(e => e.event)).toEqual([
+    'SessionStart',
+    'UserPromptSubmit',
+    'PreModelRequest',
+    'PostModelRequest',
+    'PreModelRequest',
+    'PostModelRequest',
+    'Stop',
+    'PreModelRequest',
+    'PostModelRequest',
+    'Stop',
+  ]);
 
   // Turn 3: synthetic <task-notification> with 8 KB JSON payload delivered via send().
   // Model receives compacted text while SQLite retains verbatim JSON payload.
@@ -608,5 +627,5 @@ test('Conversation handles a synthetic notification as the very first turn witho
 
   expect(store.recover(conv.id).task).toBeUndefined();
   expect(loadedSkillPrompts).toEqual([]);
-  expect(hookEvents.map(e => e.event)).toEqual(['SessionStart', 'Stop']);
+  expect(hookEvents.map(e => e.event)).toEqual(['SessionStart', 'PreModelRequest', 'PostModelRequest', 'Stop']);
 });

@@ -1,0 +1,16 @@
+{
+  "protocol_version": "0.1.0",
+  "harnesses": ["cosmew", "opencode", "codex"],
+  "model": "gpt-6-sol",
+  "reasoning_effort": "medium",
+  "provider_protocol": "Responses",
+  "upstream": "https://api.openai.com/v1",
+  "fallback_model": null,
+  "parallel_harnesses": 1,
+  "seed": 622026,
+  "desired_repeats": 5,
+  "terminal": {"columns": 120, "rows": 40},
+  "process_sample_period_ms": 200,
+  "budget_granted_usd": null,
+  "model_verification_required_for_formal_runs": true
+}

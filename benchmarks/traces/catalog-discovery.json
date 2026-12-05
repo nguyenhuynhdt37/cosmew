@@ -1,0 +1,17 @@
+{
+  "observed_at": "2026-12-05T05:37:07.425042+00:00",
+  "mode": "read-only CLI model discovery",
+  "requested_model": "gpt-6-sol",
+  "cosmew": {
+    "setup_exit": 0,
+    "discovery_exit": 0,
+    "exact_model_observed": true,
+    "stale": false,
+    "source": "provider"
+  },
+  "opencode": {
+    "discovery_exit": 0,
+    "exact_model_observed": true,
+    "source": "CLI catalog; provider acceptance and effective routing unverified"
+  }
+}

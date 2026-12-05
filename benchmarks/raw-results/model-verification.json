@@ -1,0 +1,181 @@
+{
+  "requested_model": "gpt-6-sol",
+  "requested_effort": "medium",
+  "requested_service_tier": "priority",
+  "existing_codex_route": {
+    "provider_id": "codex_local_access",
+    "configured_model": "gpt-6.2-astra",
+    "configured_reasoning_effort": "high",
+    "endpoint_origin": "http://localhost:49380",
+    "wire_api": "responses",
+    "status": 401
+  },
+  "live_provider_verified": false,
+  "live_generation_attempts": 0,
+  "constraints": [
+    "Preflight loopback không gọi upstream trả phí."
+  ],
+  "wire_probes": [
+    {
+      "harness": "cosmew",
+      "run_id": "9f2fef97-fc06-467e-a05b-b6680962a5a2",
+      "requested_model": "gpt-6-sol",
+      "requested_effort": "medium",
+      "requested_service_tier": "priority",
+      "endpoint": "loopback reject-only Responses listener",
+      "auth_setup_exit_code": 0,
+      "exit_code": 1,
+      "observations": [
+        {
+          "path": "/v1/responses",
+          "model": "gpt-6-sol",
+          "effort": null,
+          "service_tier": "omitted",
+          "streaming": false,
+          "is_verify_probe": true,
+          "has_tool_definitions": false,
+          "tool_entries_count": 0,
+          "b09_system_prompt_bytes": 0,
+          "b09_system_only_bytes": 0,
+          "b09_env_context_bytes": 0,
+          "b09_system_prompt_tokens": 0,
+          "b10_tool_schema_bytes": 0,
+          "b10_tool_schema_tokens": 0,
+          "tokenizer": "o200k_base"
+        },
+        {
+          "path": "/v1/responses",
+          "model": "gpt-6-sol",
+          "effort": "medium",
+          "service_tier": "priority",
+          "streaming": true,
+          "is_verify_probe": false,
+          "has_tool_definitions": true,
+          "tool_entries_count": 21,
+          "b09_system_prompt_bytes": 3046,
+          "b09_system_only_bytes": 3046,
+          "b09_env_context_bytes": 0,
+          "b09_system_prompt_tokens": 693,
+          "b10_tool_schema_bytes": 12556,
+          "b10_tool_schema_tokens": 3438,
+          "tokenizer": "o200k_base"
+        }
+      ],
+      "main_turn_request": {
+        "path": "/v1/responses",
+        "model": "gpt-6-sol",
+        "effort": "medium",
+        "service_tier": "priority",
+        "streaming": true,
+        "is_verify_probe": false,
+        "has_tool_definitions": true,
+        "tool_entries_count": 21,
+        "b09_system_prompt_bytes": 3046,
+        "b09_system_only_bytes": 3046,
+        "b09_env_context_bytes": 0,
+        "b09_system_prompt_tokens": 693,
+        "b10_tool_schema_bytes": 12556,
+        "b10_tool_schema_tokens": 3438,
+        "tokenizer": "o200k_base"
+      },
+      "outbound_model_and_effort_observed": true,
+      "live_provider_verified": false
+    },
+    {
+      "harness": "opencode",
+      "run_id": "9f996e58-442e-4ffe-8eb9-ff15c281ef2a",
+      "requested_model": "gpt-6-sol",
+      "requested_effort": "medium",
+      "requested_service_tier": "priority",
+      "endpoint": "loopback reject-only Responses listener",
+      "auth_setup_exit_code": null,
+      "exit_code": 1,
+      "observations": [
+        {
+          "path": "/v1/responses",
+          "model": "gpt-6-sol",
+          "effort": "medium",
+          "service_tier": "priority",
+          "streaming": true,
+          "is_verify_probe": false,
+          "has_tool_definitions": true,
+          "tool_entries_count": 13,
+          "b09_system_prompt_bytes": 14094,
+          "b09_system_only_bytes": 14094,
+          "b09_env_context_bytes": 0,
+          "b09_system_prompt_tokens": 3664,
+          "b10_tool_schema_bytes": 17789,
+          "b10_tool_schema_tokens": 4241,
+          "tokenizer": "o200k_base"
+        }
+      ],
+      "main_turn_request": {
+        "path": "/v1/responses",
+        "model": "gpt-6-sol",
+        "effort": "medium",
+        "service_tier": "priority",
+        "streaming": true,
+        "is_verify_probe": false,
+        "has_tool_definitions": true,
+        "tool_entries_count": 13,
+        "b09_system_prompt_bytes": 14094,
+        "b09_system_only_bytes": 14094,
+        "b09_env_context_bytes": 0,
+        "b09_system_prompt_tokens": 3664,
+        "b10_tool_schema_bytes": 17789,
+        "b10_tool_schema_tokens": 4241,
+        "tokenizer": "o200k_base"
+      },
+      "outbound_model_and_effort_observed": true,
+      "live_provider_verified": false
+    },
+    {
+      "harness": "codex",
+      "run_id": "afc9e3f3-0d40-4b6c-a033-265051bb481a",
+      "requested_model": "gpt-6-sol",
+      "requested_effort": "medium",
+      "requested_service_tier": "priority",
+      "endpoint": "loopback reject-only Responses listener",
+      "auth_setup_exit_code": null,
+      "exit_code": 1,
+      "observations": [
+        {
+          "path": "/v1/responses",
+          "model": "gpt-6-sol",
+          "effort": "medium",
+          "service_tier": "priority",
+          "streaming": true,
+          "is_verify_probe": false,
+          "has_tool_definitions": true,
+          "tool_entries_count": 1,
+          "b09_system_prompt_bytes": 27651,
+          "b09_system_only_bytes": 26188,
+          "b09_env_context_bytes": 1462,
+          "b09_system_prompt_tokens": 6097,
+          "b10_tool_schema_bytes": 25349,
+          "b10_tool_schema_tokens": 6250,
+          "tokenizer": "o200k_base"
+        }
+      ],
+      "main_turn_request": {
+        "path": "/v1/responses",
+        "model": "gpt-6-sol",
+        "effort": "medium",
+        "service_tier": "priority",
+        "streaming": true,
+        "is_verify_probe": false,
+        "has_tool_definitions": true,
+        "tool_entries_count": 1,
+        "b09_system_prompt_bytes": 27651,
+        "b09_system_only_bytes": 26188,
+        "b09_env_context_bytes": 1462,
+        "b09_system_prompt_tokens": 6097,
+        "b10_tool_schema_bytes": 25349,
+        "b10_tool_schema_tokens": 6250,
+        "tokenizer": "o200k_base"
+      },
+      "outbound_model_and_effort_observed": true,
+      "live_provider_verified": false
+    }
+  ]
+}

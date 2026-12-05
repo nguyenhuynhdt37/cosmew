@@ -1,5 +1,7 @@
 import {parseArgs} from 'node:util';
-import {verificationModeSchema} from '@cosmew/contracts';
+import type {VerificationMode} from '@cosmew/contracts';
+
+const VERIFICATION_MODES = new Set<VerificationMode>(['off', 'light', 'strict', 'adaptive']);
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 import type {BackendTuiOptions} from './interactive-entry';
 
@@ -42,8 +44,11 @@ export function interactiveLaunch(
     values.standalone !== true
   )
     return;
-  const verify = verificationModeSchema.optional().safeParse(values.verify);
-  if (!verify.success) return;
+  let verify: VerificationMode | undefined;
+  if (values.verify !== undefined) {
+    if (!VERIFICATION_MODES.has(values.verify as VerificationMode)) return;
+    verify = values.verify as VerificationMode;
+  }
   const [group, action] =
     values.resume && (!parsed.positionals.length || parsed.positionals[0] === 'tui')
       ? ['resume', values.resume]
@@ -61,7 +66,7 @@ export function interactiveLaunch(
       permissionArgs: permissionFlagsToCliArgs(permissions),
       account: values.account,
       model: values.model,
-      ...(verify.data === undefined ? {} : {verify: verify.data}),
+      ...(verify === undefined ? {} : {verify}),
       continueLatest: values.continue === true && !values.resume,
       initialCommand: explicitTui
         ? action

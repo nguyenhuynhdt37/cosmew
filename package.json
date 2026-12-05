@@ -6,6 +6,7 @@
   "workspaces": [
     "apps/cli",
     "apps/tui",
+    "apps/web",
     "packages/agents",
     "packages/code-intel",
     "packages/contracts",
@@ -37,7 +38,10 @@
     "quality": "bun run typecheck && bun run lint && bun run test",
     "test:native": "bun scripts/test.ts native",
     "test:pty": "bun scripts/test.ts pty",
-    "test:live": "bun scripts/test.ts live"
+    "test:live": "bun scripts/test.ts live",
+    "web:dev": "bun run --cwd apps/web dev",
+    "web:build": "bun run --cwd apps/web build",
+    "web:preview": "bun run --cwd apps/web preview"
   },
   "devDependencies": {
     "@cosmew/agents": "workspace:*",

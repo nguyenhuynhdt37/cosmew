@@ -22,4 +22,6 @@ export interface BackgroundTaskEvent {
   parentSessionId?: string;
   /** Completion has already been delivered to the parent before observers are notified. */
   delivery?: 'steered' | 'queued';
+  /** True when a foreground write_stdin call directly received the command's exit outcome. */
+  foregroundConsumed?: true;
 }

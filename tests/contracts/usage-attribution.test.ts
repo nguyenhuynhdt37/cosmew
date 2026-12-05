@@ -174,19 +174,19 @@ test('combineUsage preserves optional counters across undefined, numeric and exp
   expect('premiumRequests' in bothReported).toBe(false);
   expect(usageSchema.safeParse(bothReported).success).toBe(true);
 
-  // When one request omits an optional counter and another reports it, the aggregate remains unknown (null).
+  // When one request omits an optional counter and another reports it, the omitted side contributes 0.
   const mergedForward = combineUsage(withoutOptional, withOptional);
-  expect(mergedForward.cacheReadTokens).toBeNull();
-  expect(mergedForward.reasoningTokens).toBeNull();
-  expect(mergedForward.breakdown?.[0]?.cacheReadTokens).toBeNull();
-  expect(mergedForward.breakdown?.[0]?.reasoningTokens).toBeNull();
+  expect(mergedForward.cacheReadTokens).toBe(80);
+  expect(mergedForward.reasoningTokens).toBe(10);
+  expect(mergedForward.breakdown?.[0]?.cacheReadTokens).toBe(80);
+  expect(mergedForward.breakdown?.[0]?.reasoningTokens).toBe(10);
   expect('cacheWriteTokens' in mergedForward).toBe(false);
   expect('premiumRequests' in mergedForward).toBe(false);
   expect(usageSchema.safeParse(mergedForward).success).toBe(true);
 
   const mergedReverse = combineUsage(withOptional, withoutOptional);
-  expect(mergedReverse.cacheReadTokens).toBeNull();
-  expect(mergedReverse.reasoningTokens).toBeNull();
+  expect(mergedReverse.cacheReadTokens).toBe(80);
+  expect(mergedReverse.reasoningTokens).toBe(10);
 
   // Merging two usages whose optional counters are both undefined never invents null keys.
   const bothUndefined = combineUsage(
@@ -223,4 +223,43 @@ test('combineUsage preserves optional counters across undefined, numeric and exp
   expect(explicitNullRight.cacheReadTokens).toBeNull();
   expect(explicitNullRight.reasoningTokens).toBe(17);
   expect(usageSchema.safeParse(explicitNullRight).success).toBe(true);
+
+  // Cold-cache step with reported primary token counters contributes 0 to warm steps;
+  // an unreported step (inputTokens or outputTokens null) keeps optional token totals unknown (null).
+  const coldStep = attributeUsage({inputTokens: 100, outputTokens: 20, costUSD: 0.01}, identity);
+  const coldUnpricedStep = attributeUsage({inputTokens: 100, outputTokens: 20, costUSD: null}, identity);
+  const warmStep = attributeUsage(
+    {inputTokens: 200, outputTokens: 30, costUSD: 0.02, cacheReadTokens: 80, cacheWriteTokens: 6, reasoningTokens: 4},
+    identity,
+  );
+  const coldPlusWarm = combineUsage(coldStep, warmStep);
+  expect(coldPlusWarm.cacheReadTokens).toBe(80);
+  expect(coldPlusWarm.cacheWriteTokens).toBe(6);
+  expect(coldPlusWarm.reasoningTokens).toBe(4);
+  expect(coldPlusWarm.breakdown?.[0]?.cacheReadTokens).toBe(80);
+  expect(usageSchema.safeParse(coldPlusWarm).success).toBe(true);
+
+  const coldUnpricedPlusWarm = combineUsage(coldUnpricedStep, warmStep);
+  expect(coldUnpricedPlusWarm.cacheReadTokens).toBe(80);
+  expect(coldUnpricedPlusWarm.breakdown).toHaveLength(2);
+  expect(coldUnpricedPlusWarm.breakdown?.[1]?.cacheReadTokens).toBe(80);
+
+  const unreportedInput = attributeUsage({inputTokens: null, outputTokens: 10, costUSD: null}, identity);
+  const unreportedPriced = attributeUsage({inputTokens: null, outputTokens: 10, costUSD: 0.01}, identity);
+  const unreportedOutput = attributeUsage({inputTokens: 10, outputTokens: null, costUSD: null}, identity);
+  for (const [label, merged] of [
+    ['unreported-first', combineUsage(unreportedInput, warmStep)],
+    ['unreported-second', combineUsage(warmStep, unreportedInput)],
+    ['unreported-output-first', combineUsage(unreportedOutput, warmStep)],
+    ['unreported-across-three-steps', combineUsage(combineUsage(unreportedInput, coldStep), warmStep)],
+    ['warm-then-unreported-three-steps', combineUsage(coldPlusWarm, unreportedInput)],
+  ] as const) {
+    expect(merged.cacheReadTokens, label).toBeNull();
+    expect(merged.cacheWriteTokens, label).toBeNull();
+    expect(merged.reasoningTokens, label).toBeNull();
+    expect(usageSchema.safeParse(merged).success).toBe(true);
+  }
+  const coalescedUnreported = combineUsage(unreportedPriced, warmStep);
+  expect(coalescedUnreported.cacheReadTokens).toBeNull();
+  expect(coalescedUnreported.breakdown?.[0]?.cacheReadTokens).toBeNull();
 });

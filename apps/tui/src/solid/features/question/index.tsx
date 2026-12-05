@@ -219,7 +219,7 @@ export function QuestionRequestDialog({
       header={{
         title: review()
           ? 'Review your answers'
-          : `Question ${position()} · ${truncateText(question().header, compact() && several ? 9 : 12)}`,
+          : `Question ${position()} · ${truncateText(question().header, compact() ? (several ? 9 : 20) : 24)}`,
       }}
       headerExtra={several && compact() ? tabBar(true) : undefined}
       ruleGlyph={dense() ? false : undefined}

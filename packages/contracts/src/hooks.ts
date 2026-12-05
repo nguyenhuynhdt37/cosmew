@@ -3,6 +3,7 @@ export const HOOK_EVENTS = [
   'PreToolUse',
   'PostToolUse',
   'PostToolUseFailure',
+  'PostToolBatch',
   'PermissionRequest',
   'Notification',
   'Stop',
@@ -21,6 +22,73 @@ export const HOOK_EVENTS = [
   'PostModelRequest',
 ] as const;
 export type HookEventName = (typeof HOOK_EVENTS)[number];
+
+/** Concise human-readable description for each built-in lifecycle hook event. */
+export const HOOK_EVENT_DESCRIPTIONS: Readonly<Record<HookEventName, string>> = {
+  PreToolUse: 'Before tool execution',
+  PostToolUse: 'After tool execution',
+  PostToolUseFailure: 'After tool execution fails',
+  PostToolBatch: 'After a batch of tool calls resolves',
+  PermissionRequest: 'Before showing a permission prompt',
+  Notification: 'When Cosmew emits a notification',
+  Stop: 'Right before Cosmew ends its turn',
+  SessionStart: 'When a session starts or resumes',
+  SessionEnd: 'Right before a session ends',
+  UserPromptSubmit: 'When the user submits a prompt',
+  PreCompact: 'Before context compaction',
+  PostCompact: 'After context compaction',
+  SubagentStart: 'When a subagent is spawned',
+  SubagentStop: 'Right before a subagent ends its turn',
+  Interrupt: 'When an active turn is interrupted',
+  ConfigChange: 'When settings or hook files change',
+  WorktreeCreate: 'When an isolated worktree is created',
+  WorktreeRemove: 'When an isolated worktree is removed',
+  PreModelRequest: 'Before a model request',
+  PostModelRequest: 'After a model request, including failures',
+};
+
+/** Event name aliases used by other coding harnesses (e.g. DeepSeek Harness `dsh`). */
+export const HOOK_EVENT_ALIASES: Readonly<Record<string, HookEventName>> = {
+  PreToolExecution: 'PreToolUse',
+  PostToolExecution: 'PostToolUse',
+  PostToolExecutionFailure: 'PostToolUseFailure',
+  PostToolExecutionBatch: 'PostToolBatch',
+  SessionStop: 'SessionEnd',
+};
+
+/** Normalizes canonical hook event names and known cross-harness aliases (e.g. `dsh`). */
+export function normalizeHookEventName(name: string): HookEventName | undefined {
+  if ((HOOK_EVENTS as readonly string[]).includes(name)) return name as HookEventName;
+  return HOOK_EVENT_ALIASES[name];
+}
+
+/**
+ * Normalizes a hook matcher entry from canonical `{matcher?, hooks: [...]}` or shorthand
+ * single-handler objects `{matcher?, type?, command, ...}` (used by `dsh` and flat configs).
+ */
+export function normalizeHookMatcherEntry(raw: unknown): {matcher?: unknown; hooks: unknown[]} | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (Array.isArray(obj.hooks)) {
+    return {...(obj.matcher !== undefined ? {matcher: obj.matcher} : {}), hooks: obj.hooks};
+  }
+  if (
+    typeof obj.command === 'string' ||
+    obj.type === 'command' ||
+    obj.type === 'http' ||
+    obj.type === 'mcp_tool' ||
+    obj.type === 'prompt' ||
+    obj.type === 'agent'
+  ) {
+    const handler: Record<string, unknown> = {...obj};
+    delete handler.matcher;
+    if (handler.type === undefined && typeof handler.command === 'string') {
+      handler.type = 'command';
+    }
+    return {...(obj.matcher !== undefined ? {matcher: obj.matcher} : {}), hooks: [handler]};
+  }
+  return undefined;
+}
 
 /** Events whose `matcher` field filters targets during hook dispatch. */
 export const HOOK_EVENTS_WITH_MATCHERS = [
@@ -175,6 +243,10 @@ export interface HooksSnapshot {
   disabledReason?: string;
   hooks: readonly HookSummaryView[];
   untrustedPendingCount?: number;
+  installedCounts?: Partial<Record<HookEventName, number>>;
+  untrustedRepoCount?: number;
+  untrustedPluginCount?: number;
+  diagnostics?: readonly string[];
 }
 
 export interface HookInput {
@@ -188,6 +260,7 @@ export interface HookInput {
   toolUseId?: string;
   toolInput?: unknown;
   toolResult?: {status: string; code?: string; content: string};
+  toolBatch?: {count: number; toolNames: string[]; failedCount: number};
   errorMessage?: string;
   permissionReason?: string;
   permissionTarget?: string;
@@ -259,6 +332,7 @@ export const HOOK_UNBLOCKABLE_EVENTS: ReadonlySet<HookEventName> = new Set([
   'Interrupt',
   'PostModelRequest',
   'PostToolUseFailure',
+  'PostToolBatch',
   'Notification',
   'WorktreeRemove',
 ]);
@@ -445,7 +519,7 @@ export function parseHookHandlerDefinition(
     diagnostics.push(`${labelPrefix}: ignored non-object hook definition`);
     return undefined;
   }
-  const type = raw.type;
+  const type = raw.type === undefined && typeof raw.command === 'string' ? 'command' : raw.type;
   if (type !== 'command' && type !== 'mcp_tool' && type !== 'http' && type !== 'prompt' && type !== 'agent') {
     diagnostics.push(
       `${labelPrefix}: ignored hook (expected type "command", "mcp_tool", "http", "prompt", or "agent")`,

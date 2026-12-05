@@ -4,153 +4,45 @@ exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 40 co
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
   1 server · 1 needs sign-in
-  ❯ Add server…
-    ⚠ remote  Remote · needs sign-in
+  Sign-in required
+  Sign in to let Cosmew connect to
+  this server.
+  s Sign in
+  ❯ ⚠ remote  Remote · needs sign-in
+    Add server…
     Browse MCP registry…
-    Recommended servers…
-    Set up manually…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter select · Esc close"
+    ↓ 2 more
+  Enter view · a add · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
   1 server · 1 needs sign-in
-  ❯ Add server…
-    ⚠ remote  Remote · needs sign-in
+  Sign-in required
+  Sign in to let Cosmew connect to this server.
+  s Sign in
+  ❯ ⚠ remote  Remote · needs sign-in
+    Add server…
     Browse MCP registry…
     Recommended servers…
     Set up manually…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter select · Esc close"
+  a add · d registry · r recommended · f refresh · / filter
+  ↑/↓ move · Enter view · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   MCP servers
   1 server · 1 needs sign-in
-  ❯ Add server…
-    ⚠ remote  Remote · needs sign-in
+  Sign-in required
+  Sign in to let Cosmew connect to this server.
+  s Sign in
+  ❯ ⚠ remote  Remote · needs sign-in
+    Add server…
     Browse MCP registry…
     Recommended servers…
     Set up manually…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter select · Esc close"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: empty 1`] = `
-"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools,
-  like GitHub, a browser or a
-  database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex,
-    Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: paste preview 1`] = `
-"────────────────────────────────────────
- Preview github
- Connects to:
- https://api.example.test/mcp
- HTTP headers
-   Name: github
- ❯ Authorization: required
-   Review and confirm
- Enter select · Esc back"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: import list 1`] = `
-"────────────────────────────────────────
- Import MCP servers
- 2 selected · a all/none · ←/→ toggle
-   Codex · ~/.codex/config.toml
- ❯ [✔] search · npx -y @example/docs
-   [ ] existing · npx -y @example/docs
-   · already added
-   Claude Desktop ·
-   ~/Library/Application
-   Support/Claude/config.json
-   [✔] local-docs · npx -y
-   @example/docs
- Enter next · Space toggle · Esc back"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: empty 2`] = `
-"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex, Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: paste preview 2`] = `
-"────────────────────────────────────────────────────────────────────────────────
- Preview github
- Connects to: https://api.example.test/mcp
- HTTP headers
-   Name: github
- ❯ Authorization: required
-   Review and confirm
- Enter select · Esc back"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: import list 2`] = `
-"────────────────────────────────────────────────────────────────────────────────
- Import MCP servers
- 2 selected · a all/none · ←/→ toggle
-   Codex · ~/.codex/config.toml
- ❯ [✔] search · npx -y @example/docs
-   [ ] existing · npx -y @example/docs · already added
-   Claude Desktop · ~/Library/Application Support/Claude/config.json
-   [✔] local-docs · npx -y @example/docs
- Enter next · Space toggle · Esc back"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: empty 3`] = `
-"▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex, Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: paste preview 3`] = `
-"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Preview github
- Connects to: https://api.example.test/mcp
- HTTP headers
-   Name: github
- ❯ Authorization: required
-   Review and confirm
- Enter select · Esc back"
-`;
-
-exports[`configured details preserve independent states and disabling uses selected server: import list 3`] = `
-"────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Import MCP servers
- 2 selected · a all/none · ←/→ toggle
-   Codex · ~/.codex/config.toml
- ❯ [✔] search · npx -y @example/docs
-   [ ] existing · npx -y @example/docs · already added
-   Claude Desktop · ~/Library/Application Support/Claude/config.json
-   [✔] local-docs · npx -y @example/docs
- Enter next · Space toggle · Esc back"
+  a add · d registry · r recommended · f refresh · / filter
+  ↑/↓ move · Enter view · Esc close"
 `;

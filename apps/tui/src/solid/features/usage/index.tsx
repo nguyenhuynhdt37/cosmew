@@ -12,6 +12,7 @@ import {
   CONTEXT_GLYPH,
   contextBlock,
   contextTokens,
+  formatTokenOptimizationSummary,
   reportRows,
   type ContextBlock,
   type ContextCellKind,
@@ -196,6 +197,22 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
       <Text color={muted()} wrap="truncate-end">
         {sources()}
       </Text>
+      <Show when={props.block.tokenOptimization}>
+        {opt => (
+          <Text
+            color={
+              opt().verdict === 'over-optimized'
+                ? theme.color('warning')
+                : opt().verdict === 'watch'
+                  ? theme.color('info')
+                  : muted()
+            }
+            wrap="truncate-end"
+          >
+            {`Optimization: ${formatTokenOptimizationSummary(opt())}`}
+          </Text>
+        )}
+      </Show>
       <Text color={muted()} wrap="truncate-end">
         {narrow()
           ? props.block.note.startsWith('System prompt')

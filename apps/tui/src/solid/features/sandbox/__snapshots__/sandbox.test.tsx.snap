@@ -2,14 +2,12 @@
 
 exports[`sandbox frame matches Ink at 40 1`] = `
 "────────────────────────────────────────
- Sandbox  Mode   Dependencies
-   Overrides   Config
+ Sandbox [Mode] Deps Overrides Config
    Sandbox commands, with auto-allow
    Sandbox commands, with regular
- permissions
+   permissions
  ❯ No sandbox (active)
- Tab to switch · ↑/↓ to choose · Enter
- to apply · Esc to close"
+ Tab switch · Enter apply · Esc close"
 `;
 
 exports[`sandbox frame matches Ink at 80 1`] = `

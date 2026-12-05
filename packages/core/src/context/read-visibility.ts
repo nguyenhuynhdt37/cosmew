@@ -7,10 +7,10 @@ const MAX_ELISION_BYTES = 72_000;
 const ARCHIVE_SUFFIX = /\n\n\[tool_output output_id=([\da-f-]{36}); use tool_output to retrieve archived evidence\]$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-function matchesBody(content: string, expected: string): boolean {
+function matchesBody(content: string, expected: string, hashFn: (text: string) => string = hash): boolean {
   return (
-    hash(content) === expected ||
-    (ARCHIVE_SUFFIX.test(content) && hash(content.replace(ARCHIVE_SUFFIX, '')) === expected)
+    hashFn(content) === expected ||
+    (ARCHIVE_SUFFIX.test(content) && hashFn(content.replace(ARCHIVE_SUFFIX, '')) === expected)
   );
 }
 
@@ -118,21 +118,33 @@ export class ReadVisibility {
     if (!this.projections.size) return {messages: history, pinned, presented};
     const reads = allReadsById(history);
     const earlier = new Map<string, Message>();
+    const localHashes = new Map<string, string>();
+    const hashCached = (text: string): string => {
+      let digest = localHashes.get(text);
+      if (digest === undefined) {
+        digest = hash(text);
+        localHashes.set(text, digest);
+      }
+      return digest;
+    };
     const messages = history.map((message, index) => {
       const id = message.toolCallId;
       if (!id || reads.get(id) !== message) return message;
       const projection = index >= exactPrefixLength ? this.projections.get(id) : undefined;
-      if (
-        projection &&
-        hash(message.content) === projection.sourceHash &&
-        [...projection.dependencies].every(([producer, digest]) => {
+      if (projection && hashCached(message.content) === projection.sourceHash) {
+        let depsOk = true;
+        for (const [producer, digest] of projection.dependencies) {
           const source = earlier.get(producer);
-          return source && matchesBody(source.content, digest);
-        })
-      ) {
-        if (projection.pending) for (const producer of projection.dependencies.keys()) pinned.add(producer);
-        presented.push(id);
-        return {...message, content: projection.content};
+          if (!source || !matchesBody(source.content, digest, hashCached)) {
+            depsOk = false;
+            break;
+          }
+        }
+        if (depsOk) {
+          if (projection.pending) for (const producer of projection.dependencies.keys()) pinned.add(producer);
+          presented.push(id);
+          return {...message, content: projection.content};
+        }
       }
       earlier.set(id, message);
       return message;

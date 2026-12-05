@@ -71,6 +71,7 @@ export function ensureShellParser(): Promise<boolean> {
       parser = instance;
       return true;
     } catch {
+      loading = null;
       return false;
     }
   })());
@@ -187,33 +188,99 @@ function plainCommand(command: Node): string[] | null {
   return words;
 }
 
+/** LRU parse cache keyed by command script to avoid redundant tree-sitter parses. */
+const PARSE_CACHE_LIMIT = 64;
+const parseCache = new Map<string, {plain: string[][] | null; literal: string[][] | null}>();
+
+function cloneCommands(commands: string[][] | null): string[][] | null {
+  return commands ? commands.map(words => [...words]) : null;
+}
+
+function extractPlainCommands(root: Node): string[][] | null {
+  if (root.hasError) return null;
+  const commands: Node[] = [];
+  const stack: Node[] = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.isNamed) {
+      if (!ALLOWED_KINDS.has(node.type)) return null;
+      if ((node.type === 'word' || node.type === 'number') && !isLiteralWordOrNumber(node)) return null;
+      if (node.type === 'command') commands.push(node);
+    } else {
+      if (/[&;|]/.test(node.type) && !ALLOWED_PUNCT_TOKENS.has(node.type)) return null;
+      if (!(ALLOWED_PUNCT_TOKENS.has(node.type) || node.type.trim() === '')) return null;
+    }
+    for (const child of node.children) if (child) stack.push(child);
+  }
+  commands.sort((a, b) => a.startIndex - b.startIndex);
+  const out: string[][] = [];
+  for (const command of commands) {
+    const words = plainCommand(command);
+    if (!words) return null;
+    out.push(words);
+  }
+  return out;
+}
+
+function extractLiteralCommands(root: Node): string[][] | null {
+  if (root.hasError) return null;
+  const commands: string[][] = [];
+  const stack: Node[] = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.type === 'command') {
+      // Codex `parse_literal_command_from_node`: dynamic words are omitted.
+      const words: string[] = [];
+      let named = false;
+      let valid = true;
+      for (const child of node.namedChildren) {
+        if (!child) continue;
+        if (child.type === 'command_name') {
+          const inner = child.namedChild(0);
+          const name = inner ? literalWord(inner) : null;
+          if (name === null) {
+            valid = false;
+            break;
+          }
+          words.push(name);
+          named = true;
+        } else if (named) {
+          const word = literalWord(child);
+          if (word !== null) words.push(word);
+        }
+      }
+      if (valid && named) commands.push(words);
+    }
+    for (const child of node.namedChildren) if (child) stack.push(child);
+  }
+  return commands;
+}
+
+function parseScriptCached(script: string): {plain: string[][] | null; literal: string[][] | null} | null {
+  if (!parser || script.length > MAX_SCRIPT_CHARS) return null;
+  const cached = parseCache.get(script);
+  if (cached) {
+    parseCache.delete(script);
+    parseCache.set(script, cached);
+    return cached;
+  }
+  const analyzed = withTree(script, root => ({
+    plain: extractPlainCommands(root),
+    literal: extractLiteralCommands(root),
+  }));
+  if (!analyzed) return null;
+  if (parseCache.size >= PARSE_CACHE_LIMIT) {
+    const oldest = parseCache.keys().next().value;
+    if (oldest !== undefined) parseCache.delete(oldest);
+  }
+  parseCache.set(script, analyzed);
+  return analyzed;
+}
+
 /** Codex `try_parse_word_only_commands_sequence` on a parsed script; null = unparsed. */
 export function parsePlainCommands(script: string): string[][] | null {
-  return withTree(script, root => {
-    if (root.hasError) return null;
-    const commands: Node[] = [];
-    const stack: Node[] = [root];
-    while (stack.length) {
-      const node = stack.pop()!;
-      if (node.isNamed) {
-        if (!ALLOWED_KINDS.has(node.type)) return null;
-        if ((node.type === 'word' || node.type === 'number') && !isLiteralWordOrNumber(node)) return null;
-        if (node.type === 'command') commands.push(node);
-      } else {
-        if (/[&;|]/.test(node.type) && !ALLOWED_PUNCT_TOKENS.has(node.type)) return null;
-        if (!(ALLOWED_PUNCT_TOKENS.has(node.type) || node.type.trim() === '')) return null;
-      }
-      for (const child of node.children) if (child) stack.push(child);
-    }
-    commands.sort((a, b) => a.startIndex - b.startIndex);
-    const out: string[][] = [];
-    for (const command of commands) {
-      const words = plainCommand(command);
-      if (!words) return null;
-      out.push(words);
-    }
-    return out;
-  });
+  const analyzed = parseScriptCached(script);
+  return analyzed ? cloneCommands(analyzed.plain) : null;
 }
 
 /** Codex `parse_literal_shell_word`. */
@@ -242,39 +309,8 @@ function literalWord(node: Node): string | null {
 
 /** Codex `parse_shell_lc_literal_commands` on a script: literal words of every command node. */
 export function parseLiteralCommands(script: string): string[][] | null {
-  return withTree(script, root => {
-    if (root.hasError) return null;
-    const commands: string[][] = [];
-    const stack: Node[] = [root];
-    while (stack.length) {
-      const node = stack.pop()!;
-      if (node.type === 'command') {
-        // Codex `parse_literal_command_from_node`: dynamic words are omitted.
-        const words: string[] = [];
-        let named = false;
-        let valid = true;
-        for (const child of node.namedChildren) {
-          if (!child) continue;
-          if (child.type === 'command_name') {
-            const inner = child.namedChild(0);
-            const name = inner ? literalWord(inner) : null;
-            if (name === null) {
-              valid = false;
-              break;
-            }
-            words.push(name);
-            named = true;
-          } else if (named) {
-            const word = literalWord(child);
-            if (word !== null) words.push(word);
-          }
-        }
-        if (valid && named) commands.push(words);
-      }
-      for (const child of node.namedChildren) if (child) stack.push(child);
-    }
-    return commands;
-  });
+  const analyzed = parseScriptCached(script);
+  return analyzed ? cloneCommands(analyzed.literal) : null;
 }
 
 /** The parsers `@cosmew/security` uses for command classification. */

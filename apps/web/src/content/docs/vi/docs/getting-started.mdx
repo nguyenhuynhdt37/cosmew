@@ -1,0 +1,85 @@
+---
+title: Cài đặt & Khởi chạy
+description: Cài đặt Cosmew qua npm, Bun, pnpm hoặc mã nguồn, duyệt quyền tin cậy thư mục và bắt đầu phiên lập trình đầu tiên trong terminal.
+---
+
+Cosmew là một coding agent harness xây dựng bằng **TypeScript** và **Bun**. Công cụ kết nối trực tiếp với các API model do bạn lựa chọn và tự vận hành vòng lặp agent, tool, hệ thống phân quyền, sandbox OS, MCP client và subagents ngay trong giao diện terminal toàn màn hình.
+
+## Cài đặt
+
+### Qua trình quản lý gói (khuyên dùng)
+
+Cosmew phát hành gói CLI wrapper siêu nhẹ đi kèm binary bản địa cho macOS (`arm64`, `x64`), Linux (`x64`, `arm64`) và Windows (`x64`).
+
+```sh
+# npm
+npm install -g cosmew
+
+# bun
+bun add -g cosmew
+
+# pnpm
+pnpm add -g cosmew
+```
+
+Kiểm tra cài đặt và danh sách lệnh khả dụng:
+
+```sh
+cosmew --version
+cosmew --help
+```
+
+### Chạy từ mã nguồn
+
+Chạy trực tiếp từ mã nguồn yêu cầu **Bun 1.4.4** và **Git**, không cần bước biên dịch riêng:
+
+```sh
+git clone https://github.com/nguyenhuynhdt37/cosmew.git
+cd cosmew
+bun install --frozen-lockfile --ignore-scripts
+bun run link:cli
+```
+
+Bun sẽ đăng ký lệnh `cosmew` vào thư mục bin toàn cục (thường là `~/.bun/bin`). Hãy bổ sung thư mục này vào biến `PATH` nếu terminal chưa nhận lệnh, hoặc gọi `bun run cosmew` trực tiếp từ thư mục mã nguồn.
+
+## Mở dự án đầu tiên
+
+Di chuyển vào thư mục mã nguồn của bạn và khởi chạy giao diện TUI toàn màn hình:
+
+```sh
+cd /duong-dan/toi/du-an
+cosmew
+```
+
+Ở lần chạy đầu tiên, Cosmew hướng dẫn bạn qua 3 bước gọn nhẹ:
+
+1. **Chọn giao diện màu** (`COSMEW Default`, `Dark`, `Light`, `GitHub Dark`, `GitHub Light` hoặc nền sao ASCII động). Lựa chọn được lưu trong `~/.cosmew/settings.json`.
+2. **Đăng nhập tài khoản (tuỳ chọn)** qua `/login`, hoặc kết nối sau trước khi gửi câu lệnh đầu tiên.
+3. **Xác nhận độ tin cậy thư mục** để các thao tác đọc/sửa file luôn nằm trong phạm vi workspace được phép.
+
+## Kết nối model và bắt đầu làm việc
+
+Ngay trong khung soạn thảo của TUI, nhập:
+
+```text
+/login
+/model
+Phân tích cấu trúc repository này và chỉ ra các điểm dễ phát sinh lỗi nhất.
+```
+
+- `/login` (hoặc `/connect`) tìm kiếm provider được hỗ trợ hoặc gateway tuỳ chỉnh, lưu API key an toàn vào **OS keyring** hoặc tham chiếu biến môi trường (`--env`).
+- `/model` tìm kiếm theo tài khoản đã nối, model dùng gần đây và hỗ trợ mức độ suy luận (`reasoning effort`). Chọn một model thuộc provider chưa đăng nhập sẽ mở luồng đăng nhập rồi tự quay lại lựa chọn của bạn.
+- Khi muốn khảo sát mã nguồn theo chế độ chỉ đọc trước khi sửa code, nhấn `Shift+Tab` cho tới khi thanh trạng thái chuyển sang `plan`, hoặc gõ `/plan`.
+
+## Tổng quan lưu trữ cục bộ
+
+| Đường dẫn | Vai trò |
+| --- | --- |
+| `~/.cosmew/config.toml` | Khai báo provider tuỳ chỉnh (`[model_providers.<id>]`). |
+| `~/.cosmew/settings.json` | Cấu hình quyền, mặc định sandbox, giao diện và kiểm tra cập nhật. |
+| `~/.cosmew/mcp.json` | Danh sách máy chủ MCP của người dùng (stdio và HTTP). |
+| `~/.cosmew/provider-auth.sqlite` | Metadata tài khoản, lịch sử hội thoại bền vững và bằng chứng tool. |
+| `.cosmew/settings.json` | Cấu hình dùng chung trong repo (mọi thiết lập nới quyền cần duyệt mã SHA-256). |
+| `.cosmew/settings.local.json` | Cấu hình cục bộ cho dự án (bỏ qua khỏi Git, áp dụng kiểm tra tin cậy). |
+
+Đặt biến môi trường `COSMEW_HOME` nếu bạn muốn đổi thư mục lưu state mặc định.

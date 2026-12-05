@@ -20,14 +20,9 @@ const panels = [
   ['config', '/config', 'Settings', ['Appearance scope: global', 'Auto-compact', 'ON', 'OFF']],
   ['model', '/model', 'Select model', ['sample-model', 'Sample API', 'Search models', 'effort: default']],
   ['theme', '/theme', 'Sync with system', ['Code colors', 'Auto', 'Enter select', 'Esc cancel']],
-  ['permissions', '/permissions', 'Add a new rule…', ['Allow', 'Ask', 'Deny', 'Enter add rule', 'Esc close']],
-  [
-    'mcp',
-    '/mcp',
-    'catalog',
-    ['1 needs sign-in', 'Add server…', 'Browse MCP registry…', 'Recommended servers…', 'Refresh status'],
-  ],
-  ['agents', '/agents', 'explore', ['Refresh', 'Types', 'Child runs', 'completed']],
+  ['permissions', '/permissions', 'Add a new rule…', ['Allow', 'Blocked', 'Enter add rule', 'Esc close']],
+  ['mcp', '/mcp', 'catalog', ['1 needs sign-in', 'Add server…']],
+  ['agents', '/agents', 'explore', ['Types', 'Child runs', 'completed']],
   ['tasks', '/tasks', 'Run parser tests', ['done', 'Enter output']],
   ['resume', '/resume', 'Fix parser validation', ['Review test coverage', 'Filter sessions', 'sample-model', 'Ctrl+N']],
   ['memory', '/memory', 'parser-layout', ['Open memory folder', 'Esc']],
@@ -701,6 +696,13 @@ for (const [width, rows] of sizes) {
         await ui.executeSlashCommand(command);
         const view = await capture(ui, name, name === 'diff' && width < 110 ? 'Diff needs 110 columns' : marker);
         for (const required of markers) expect(view).toContain(required);
+        if (name === 'mcp') {
+          if (width < 80) expect(view).toContain('↓ 3 more');
+          else {
+            expect(view).toContain('Browse MCP registry…');
+            expect(view).toContain('Recommended servers…');
+          }
+        }
         if (name === 'config' && width >= 80) expect(view).toMatch(/Notifications +ON/);
         if (name === 'diff' && width >= 110) {
           expect(view).toContain('modified');

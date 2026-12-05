@@ -21,7 +21,14 @@ import {
 import {SubagentManager} from '@cosmew/agents';
 import {Conversation} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations, SqliteSettings} from '@cosmew/persistence';
-import {Redactor, SessionGrants, matchesHookEventMatcher, matchesHookMatcher, parseSettings} from '@cosmew/security';
+import {
+  Redactor,
+  SessionGrants,
+  matchesHookEventMatcher,
+  matchesHookMatcher,
+  parseSettings,
+  parseStandaloneHooksFile,
+} from '@cosmew/security';
 import {FutrynClient} from '@cosmew/sdk';
 import {HookExecutor, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot, parsePluginDirectory} from '@cosmew/workspace';
@@ -882,9 +889,10 @@ test('Conversation & SubagentManager execute SessionStart(source), PreCompact, P
   expect(recorded.some(i => i.event === 'SubagentStop' && i.agentType === 'explore')).toBe(true);
 });
 
-test('parser, trust gate, and plugins support 19 events and all 5 handler types (command, mcp_tool, http, prompt, agent) while rejecting unsafe definitions', () => {
-  expect(HOOK_EVENTS).toHaveLength(19);
+test('parser, trust gate, and plugins support 20 events and all 5 handler types (command, mcp_tool, http, prompt, agent) while rejecting unsafe definitions', () => {
+  expect(HOOK_EVENTS).toHaveLength(20);
   expect(HOOK_UNBLOCKABLE_EVENTS.has('PostToolUseFailure')).toBe(true);
+  expect(HOOK_UNBLOCKABLE_EVENTS.has('PostToolBatch')).toBe(true);
   expect(HOOK_UNBLOCKABLE_EVENTS.has('Notification')).toBe(true);
   expect(HOOK_UNBLOCKABLE_EVENTS.has('WorktreeRemove')).toBe(true);
 
@@ -1623,4 +1631,328 @@ test('WorktreeCreate, WorktreeRemove, ConfigChange, and Notification execute cle
   await pendingApproval;
   await Promise.all(notifyRuns);
   expect((await Bun.file(notifyLog).text()).trim()).toBe('permission_prompt');
+});
+
+test('supports anchored/alternation O(n) matchers, DeepSeek dsh aliases, shorthand hooks, and standalone hooks.json trust gate', async () => {
+  // 1. Anchored & grouped regex-style matchers used by Codex/Claude evaluate in linear time without RegExp.
+  expect(matchesHookMatcher('^Bash$', 'exec_command')).toBe(true);
+  expect(matchesHookMatcher('^Bash$', 'BashOutput')).toBe(false);
+  expect(matchesHookMatcher('^(Bash|Edit)$', 'exec_command')).toBe(true);
+  expect(matchesHookMatcher('^(Bash|Edit)$', 'apply_patch')).toBe(true);
+  expect(matchesHookMatcher('^(Bash|Edit)$', 'read')).toBe(false);
+  expect(matchesHookMatcher('^mcp__github__.*', 'mcp__github__list_issues')).toBe(true);
+  expect(matchesHookMatcher('^mcp__github__', 'mcp__github__list_issues')).toBe(true);
+  expect(matchesHookMatcher('^mcp__github__', 'mcp__slack__post')).toBe(false);
+  expect(matchesHookMatcher('Edit$', 'NotebookEdit')).toBe(true);
+  expect(matchesHookMatcher('.*', 'read')).toBe(true);
+  expect(matchesHookEventMatcher('SessionStart', '^(startup|resume)$', 'resume')).toBe(true);
+  expect(matchesHookEventMatcher('SessionStart', '^(startup|resume)$', 'fork')).toBe(false);
+
+  // 2. DeepSeek Harness (`dsh`) event aliases and shorthand `{matcher, command}` entries normalize cleanly.
+  const dshParsed = parseStandaloneHooksFile(
+    JSON.stringify({
+      $schema: 'https://example.com/hooks.schema.json',
+      PreToolExecution: [{matcher: '^(Bash|Read)$', command: 'echo pre'}],
+      PostToolExecution: [{matcher: 'Edit', type: 'command', command: 'echo post'}],
+      PostToolExecutionFailure: [{command: 'echo fail'}],
+      SessionStop: [{command: 'echo stop', timeout: 2}],
+    }),
+  );
+  expect(dshParsed.diagnostics).toEqual([]);
+  expect(dshParsed.hooks.PreToolUse?.[0]?.hooks[0]).toMatchObject({type: 'command', command: 'echo pre'});
+  expect(dshParsed.hooks.PostToolUse?.[0]?.matcher).toBe('Edit');
+  expect(dshParsed.hooks.PostToolUseFailure).toHaveLength(1);
+  expect(dshParsed.hooks.SessionEnd).toHaveLength(1);
+
+  // 3. Standalone `~/.cosmew/hooks.json` activates automatically, whereas `<project>/.cosmew/hooks.json`
+  // is strictly gated behind SHA-256 `pendingTrust` just like `.cosmew/settings.json`.
+  const {root, stateDir, store} = makeWorkspace();
+  mkdirSync(join(root, '.cosmew'), {recursive: true});
+  writeFileSync(
+    join(stateDir, 'hooks.json'),
+    JSON.stringify({
+      hooks: {
+        SessionStart: [{command: 'echo user-hook'}],
+      },
+    }),
+  );
+  const repoHooksPath = join(root, '.cosmew', 'hooks.json');
+  writeFileSync(
+    repoHooksPath,
+    JSON.stringify({
+      PreToolExecution: [{matcher: '^Bash$', command: 'echo repo-hook'}],
+    }),
+  );
+
+  const settings = new FilePermissionSettings({workspace: root, stateDirectory: stateDir, store});
+  const untrustedSnap = settings.snapshot();
+  expect(untrustedSnap.hooks?.some(h => h.scope === 'user' && h.command === 'echo user-hook')).toBe(true);
+  expect(untrustedSnap.hooks?.some(h => h.scope === 'project' && h.command === 'echo repo-hook')).toBe(false);
+  expect(untrustedSnap.untrustedHooksCount).toBe(1);
+  const pendingEntry = untrustedSnap.pendingTrust.find(p => p.path === repoHooksPath);
+  expect(pendingEntry).toBeDefined();
+  expect(pendingEntry?.grants.some(g => g.includes('PreToolUse'))).toBe(true);
+
+  settings.trust(pendingEntry!.path, pendingEntry!.hash, true);
+  const trustedSnap = settings.snapshot();
+  expect(trustedSnap.untrustedHooksCount).toBe(0);
+  expect(
+    trustedSnap.hooks?.some(h => h.scope === 'project' && h.event === 'PreToolUse' && h.command === 'echo repo-hook'),
+  ).toBe(true);
+});
+
+test('HookExecutor.run zero-allocation fast-path never invokes redact on payload when no hook runs, and plan mode blocks all handler types', async () => {
+  const {root} = makeWorkspace();
+  const payload100KB = 'SENSITIVE_TOKEN_'.repeat(6_400);
+  const redactedInputs: string[] = [];
+  let mode: PermissionMode = 'default';
+  let hooks: ConfiguredHook[] = [];
+  let extraHooks: ConfiguredHook[] = [];
+
+  const snap = (): PermissionSettingsSnapshot => ({
+    rules: {allow: [], ask: [], deny: []},
+    additionalDirectories: [],
+    sandbox: {
+      enabled: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: [],
+      allowUnsandboxedCommands: true,
+      allowedDomains: [],
+    },
+    hooks,
+    untrustedHooksCount: 0,
+    files: [],
+    pendingTrust: [],
+    diagnostics: [],
+  });
+
+  const executor = new HookExecutor({
+    workspace: root,
+    getSettings: snap,
+    getPermissionMode: () => mode,
+    extraHooks: () => extraHooks,
+    redact: text => {
+      redactedInputs.push(text);
+      return text;
+    },
+  });
+
+  const largeInput: HookInput = {
+    event: 'PostToolUse',
+    toolName: 'read',
+    toolUseId: 'call-fast-path',
+    toolInput: {path: 'big.txt', nested: {blob: payload100KB}},
+    toolResult: {status: 'ok', content: payload100KB},
+  };
+
+  // 1. Empty hooks + empty extraHooks -> zero redaction calls.
+  expect(await executor.run(largeInput)).toEqual({action: 'continue', events: []});
+  expect(redactedInputs).toHaveLength(0);
+
+  // 2. Populated hooks with non-matching event/matcher (both settings and extraHooks) -> zero redaction calls.
+  hooks = [
+    {scope: 'user', event: 'PreToolUse', matcher: 'Read', handlerType: 'command', command: 'echo pre', timeoutMs: 5000},
+    {
+      scope: 'user',
+      event: 'PostToolUse',
+      matcher: 'Edit|Write',
+      handlerType: 'http',
+      command: 'https://x.test',
+      httpUrl: 'https://x.test',
+      timeoutMs: 5000,
+    },
+  ];
+  extraHooks = [
+    {
+      scope: 'plugin',
+      pluginId: 'p1',
+      event: 'PostToolUse',
+      matcher: 'Bash',
+      handlerType: 'mcp_tool',
+      command: 'mcp__s__t',
+      mcpServer: 's',
+      mcpTool: 't',
+      timeoutMs: 5000,
+    },
+  ];
+  expect(await executor.run(largeInput)).toEqual({action: 'continue', events: []});
+  expect(redactedInputs).toHaveLength(0);
+
+  // 3. Plan mode suppresses all 5 handler types across PreToolUse / PostToolUse / PostToolUseFailure / PermissionRequest without redacting payload.
+  mode = 'plan';
+  hooks = (['command', 'mcp_tool', 'http', 'prompt', 'agent'] as const).flatMap(handlerType =>
+    (['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'] as const).map(event => ({
+      scope: 'user' as const,
+      event,
+      matcher: '*',
+      handlerType,
+      command: 'echo should-not-run',
+      timeoutMs: 5000,
+    })),
+  );
+  for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'] as const) {
+    expect(await executor.run({...largeInput, event})).toEqual({action: 'continue', events: []});
+  }
+  expect(redactedInputs).toHaveLength(0);
+
+  // 4. Skipped hooks (missing evaluator / HOOK_NO_MODEL_EVAL_EVENTS / HOOK_NO_MCP_EVENTS) must not serialize or redact 100 KB payload.
+  mode = 'default';
+  hooks = [
+    {
+      scope: 'user',
+      event: 'PostToolUse',
+      matcher: 'Read',
+      handlerType: 'prompt',
+      command: 'check',
+      promptTemplate: 'check',
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'PreModelRequest',
+      handlerType: 'agent',
+      command: 'eval',
+      promptTemplate: 'eval',
+      timeoutMs: 5000,
+    },
+    {
+      scope: 'user',
+      event: 'SessionEnd',
+      handlerType: 'mcp_tool',
+      command: 'mcp__s__t',
+      mcpServer: 's',
+      mcpTool: 't',
+      timeoutMs: 5000,
+    },
+  ];
+  const postSkipped = await executor.run(largeInput);
+  expect(postSkipped.action).toBe('continue');
+  expect(postSkipped.events[0]?.summary).toContain('unavailable');
+  const modelSkipped = await executor.run({
+    event: 'PreModelRequest',
+    samplingKind: 'sampling',
+    toolInput: {blob: payload100KB},
+    toolResult: {status: 'ok', content: payload100KB},
+  });
+  expect(modelSkipped.events[0]?.summary).toContain('Skipped agent hook');
+  const mcpSkipped = await executor.run({
+    event: 'SessionEnd',
+    reason: 'exit',
+    toolInput: {blob: payload100KB},
+  });
+  expect(mcpSkipped.events[0]?.summary).toContain('Skipped mcp_tool hook');
+  expect(redactedInputs.some(entry => entry.includes('SENSITIVE_TOKEN_'))).toBe(false);
+
+  // 5. After shutdown, non-SessionEnd/Interrupt hooks short-circuit with zero redaction.
+  redactedInputs.length = 0;
+  await executor.shutdown();
+  expect(await executor.run({...largeInput, event: 'PreToolUse'})).toEqual({action: 'continue', events: []});
+  expect(redactedInputs).toHaveLength(0);
+});
+
+test('Conversation fires PostToolBatch once per tool batch with failedCount and exposes installed/untrusted/diagnostics in HooksSnapshot', async () => {
+  const {root, stateDir, store} = makeWorkspace();
+  const batchPayloads: unknown[] = [];
+  writeFileSync(
+    join(stateDir, 'settings.json'),
+    JSON.stringify({
+      permissions: {allow: ['Read(*)']},
+      hooks: {
+        PostToolBatch: [
+          {
+            hooks: [
+              {
+                type: 'command',
+                command: 'cat; echo "batch-context-from-hook"',
+              },
+            ],
+          },
+        ],
+        UnknownFutureEvent: [],
+      },
+    }),
+  );
+
+  // Add an untrusted repository hook to populate untrustedRepoCount alongside untrustedPluginCount.
+  mkdirSync(join(root, '.cosmew'), {recursive: true});
+  writeFileSync(
+    join(root, '.cosmew', 'hooks.json'),
+    JSON.stringify({PreToolUse: [{matcher: '^Bash$', command: 'echo repo-untrusted'}]}),
+  );
+
+  const settings = new FilePermissionSettings({workspace: root, stateDirectory: stateDir, store});
+  const recordedInputs: HookInput[] = [];
+  const executor = new HookExecutor({
+    workspace: root,
+    getSettings: () => settings.snapshot(),
+    getPermissionMode: () => 'default',
+    redact: t => t,
+    extraUntrustedHooksCount: () => 3,
+    extraInstalledHooksByEvent: () => ({PreToolUse: 3}),
+    extraDiagnostics: () => ['[plugin:broken-pack] Invalid hook timeout rejected.'],
+  });
+  const spyHooks: HookPort = {
+    snapshot: () => executor.snapshot(),
+    async run(input, signal) {
+      recordedInputs.push(input);
+      if (input.event === 'PostToolBatch') batchPayloads.push(input.toolBatch);
+      return executor.run(input, signal);
+    },
+    shutdown: () => executor.shutdown(),
+  };
+
+  const snap = spyHooks.snapshot();
+  expect(snap.untrustedPluginCount).toBe(3);
+  expect(snap.untrustedRepoCount).toBe(1);
+  expect(snap.untrustedPendingCount).toBe(4);
+  expect(snap.installedCounts).toEqual({PostToolBatch: 1, PreToolUse: 3});
+  expect(snap.diagnostics?.some(d => d.includes('UnknownFutureEvent'))).toBe(true);
+  expect(snap.diagnostics?.some(d => d.includes('[plugin:broken-pack]'))).toBe(true);
+
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    hooks: spyHooks,
+    approve: async () => 'always',
+    redact: t => t,
+  });
+
+  const modelRequests: ModelRequest[] = [];
+  let step = 0;
+  const fakeModel: ModelPort = {
+    async *stream(req): AsyncIterable<ModelEvent> {
+      modelRequests.push(req);
+      yield {type: 'started', requestId: req.requestId};
+      if (step++ === 0) {
+        yield {type: 'toolCallComplete', call: {id: 'c1', name: 'read', input: {path: 'hello.txt'}}};
+        yield {type: 'toolCallComplete', call: {id: 'c2', name: 'read', input: {path: 'does-not-exist.txt'}}};
+        yield {type: 'completed', finishReason: 'tool_use', usage: {inputTokens: 10, outputTokens: 5, costUSD: null}};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Batch handled.'};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 5, costUSD: null}};
+    },
+    async generate() {
+      throw new Error('unused');
+    },
+  };
+
+  const convDb = openPrivateDatabase(join(stateDir, 'batch.sqlite'));
+  cleanups.push(() => convDb.close());
+  const conv = new Conversation(
+    {accountId: crypto.randomUUID(), modelId: 'm-test'},
+    fakeModel,
+    new SqliteConversations(convDb),
+    undefined,
+    dispatcher,
+    undefined,
+    undefined,
+    {hooks: spyHooks},
+  );
+  const events = await Array.fromAsync(conv.send('Read both files'));
+  expect(events.filter(e => e.type === 'hook.ran' && e.event === 'PostToolBatch')).toHaveLength(1);
+  expect(batchPayloads).toEqual([{count: 2, toolNames: ['read', 'read'], failedCount: 1}]);
+  expect(recordedInputs.filter(i => i.event === 'PostToolBatch')).toHaveLength(1);
+  expect(modelRequests).toHaveLength(2);
+  expect(JSON.stringify(modelRequests[1]!.messages)).toContain('batch-context-from-hook');
 });

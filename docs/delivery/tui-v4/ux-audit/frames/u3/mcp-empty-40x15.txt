@@ -5,7 +5,7 @@
   ⎿  Closed skills
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
+  Ext [MCP] Plug Hook Skill Agent
   MCP servers give Cosmew extra tools,
   like GitHub, a browser or a
   database.

@@ -211,13 +211,14 @@ export class CheckpointStore {
     sessionId: string,
     workspace: string,
   ): {files: {path: string; before: string | null}[]; reason?: string} | undefined {
-    const records = this.records(sessionId, workspace) as (CheckpointRecord & {
-      workspaceDiffSnapshot?: {files: {path: string; before: string | null}[]; reason?: string};
-    })[];
-    const snapshot = records.find(record => record.workspaceDiffSnapshot)?.workspaceDiffSnapshot;
-    return snapshot && this.hasSecret(snapshot)
-      ? {files: [], reason: 'Workspace baseline is unavailable or redacted.'}
-      : snapshot;
+    const row = this.db
+      .query(
+        "SELECT json_extract(data, '$.workspaceDiffSnapshot') AS snap FROM turn_checkpoints WHERE session_id=? AND workspace=? AND json_type(data, '$.workspaceDiffSnapshot') IS NOT NULL ORDER BY rowid LIMIT 1",
+      )
+      .get(sessionId, workspace) as {snap: string | null} | null;
+    if (!row?.snap) return undefined;
+    const snapshot = JSON.parse(row.snap) as {files: {path: string; before: string | null}[]; reason?: string};
+    return this.hasSecret(snapshot) ? {files: [], reason: 'Workspace baseline is unavailable or redacted.'} : snapshot;
   }
   saveWorkspaceDiffSnapshot(
     id: string,

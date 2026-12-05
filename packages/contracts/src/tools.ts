@@ -82,12 +82,12 @@ export type PlanApprovalOutcome =
   | {kind: 'unavailable'; reason: string};
 
 /**
- * `request_user_input` (ADR 0042): Codex schema (1–3 questions, `header` ≤ 12 chars, options with
+ * `request_user_input` (ADR 0042): Codex schema (1–3 questions, `header` ≤ 24 chars, options with
  * label + description, a free-form "Other" added by the client) plus OpenCode's `multiple`.
  */
 export const userQuestionSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9_]{1,64}$/),
-  header: z.string().min(1).max(12),
+  header: z.string().min(1).max(24),
   question: z.string().min(1).max(500),
   options: z
     .array(z.strictObject({label: z.string().min(1).max(80), description: z.string().max(300)}))
@@ -228,6 +228,8 @@ export function readVisibilityFor(call: ToolCall) {
 /** What `core` sees: descriptors to offer and one call to run. */
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
+  /** Registered, runtime-available tool names withheld from `descriptors()` by policy or deferral. */
+  hiddenToolNames?(): readonly string[];
   /** Whether a retained archive can be referenced in this context. Does not grant retrieval. */
   outputArchiveAvailable?(outputId: string): boolean;
   verificationPlan?(): ToolDescriptor | undefined;

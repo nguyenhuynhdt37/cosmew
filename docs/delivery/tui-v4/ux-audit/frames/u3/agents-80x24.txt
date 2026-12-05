@@ -12,13 +12,13 @@
 
 
 
+
+
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents
-    Actions
-  ❯ Refresh
+  Extensions  MCP   Plugins   Hooks   Skills   Agents
+    Child runs
+  ❯ completed · Inspect parser tests  explore · child-1
     Types
     explore                           Built-in · Read files
-    Child runs
-    completed · Inspect parser tests  explore · child-1
 
-  ↑/↓ to navigate · Enter to select · Esc to close
+  Enter details · r refresh · / filter · Esc close

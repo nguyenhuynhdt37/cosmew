@@ -12,6 +12,9 @@ try {
   } else if (process.argv.length === 3 && ['--version', '-v', '-V', 'version'].includes(process.argv[2]!)) {
     const {version} = await import('../package.json');
     process.stdout.write(`cosmew ${version}\n`);
+  } else if (process.argv.length === 3 && ['--help', '-h', 'help'].includes(process.argv[2]!)) {
+    const {CLI_HELP} = await import('./help-text');
+    process.stdout.write(CLI_HELP);
   } else {
     const {interactiveLaunch} = await import('./interactive-options');
     const launch = interactiveLaunch(process.argv.slice(2), Boolean(process.stdin.isTTY && process.stdout.isTTY));

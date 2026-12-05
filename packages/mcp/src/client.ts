@@ -4,7 +4,13 @@ import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js
 import {
   CallToolResultSchema,
   ContentBlockSchema,
+  CreateMessageRequestSchema,
+  ElicitationCompleteNotificationSchema,
+  ElicitRequestSchema,
+  ErrorCode,
   GetPromptResultSchema,
+  ListRootsRequestSchema,
+  McpError,
   PromptListChangedNotificationSchema,
   PromptSchema,
   ReadResourceResultSchema,
@@ -23,6 +29,17 @@ import type {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {FutrynError, type Attachment} from '@cosmew/contracts';
 import {MAX_MCP_ATTACHMENTS, validateMcpMediaAttachment} from './media';
+import {
+  MCP_ELICITATION_TIMEOUT_MS,
+  McpHandlerError,
+  parseElicitationRequest,
+  parseSamplingRequest,
+  type McpElicitationRequest,
+  type McpElicitationResult,
+  type McpHandlerErrorCode,
+  type McpSamplingRequest,
+  type McpSamplingResult,
+} from './sampling-elicitation';
 
 export const MCP_TIMEOUT_MS = 30_000;
 export const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -38,19 +55,150 @@ const toolResultSchema = CallToolResultSchema.extend({
     .default([]),
 }) as unknown as typeof CallToolResultSchema;
 
+export interface McpRoot {
+  uri: string;
+  name?: string;
+}
+
 export interface McpClientOptions {
   endpoint: URL;
+  serverName?: string;
   authProvider?: OAuthClientProvider;
   onDisconnect?(): void;
   onToolsListChanged?(): void;
   onPromptsListChanged?(): void;
   onResourcesListChanged?(): void;
+  roots?: () => readonly McpRoot[];
+  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
+  onElicitationComplete?: (serverName: string, elicitationId: string) => void;
   headers?: Record<string, string>;
   redact(text: string): string;
   fetch?: typeof fetch;
   timeoutMs?: number;
   maxResponseBytes?: number;
   oauthLookup?: McpOAuthLookup;
+}
+
+export interface McpHandlerRegistrationOptions {
+  serverName?: string;
+  redact(text: string): string;
+  timeoutMs?: number;
+  roots?: () => readonly McpRoot[];
+  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
+  onElicitationComplete?: (serverName: string, elicitationId: string) => void;
+  onToolsListChanged?(): void;
+  onPromptsListChanged?(): void;
+  onResourcesListChanged?(): void;
+}
+
+/** Builds MCP `Client` capabilities strictly from explicitly registered handlers. */
+export function buildMcpClientCapabilities(
+  options: Pick<McpHandlerRegistrationOptions, 'roots' | 'onSampling' | 'onElicitation'>,
+): Record<string, unknown> {
+  const capabilities: Record<string, unknown> = {};
+  if (options.roots) capabilities.roots = {listChanged: true};
+  if (options.onSampling) capabilities.sampling = {};
+  if (options.onElicitation) capabilities.elicitation = {form: {applyDefaults: true}, url: {}};
+  return capabilities;
+}
+
+const MCP_ERROR_CODES: Record<McpHandlerErrorCode, ErrorCode> = {
+  invalid_request: ErrorCode.InvalidRequest,
+  invalid_params: ErrorCode.InvalidParams,
+  request_timeout: ErrorCode.RequestTimeout,
+  internal_error: ErrorCode.InternalError,
+};
+
+function mapHandlerError(error: McpHandlerError): McpError {
+  return new McpError(MCP_ERROR_CODES[error.code], error.message);
+}
+
+/** Registers opt-in MCP server-to-client request handlers and list-changed notifications on `client`. */
+export function registerMcpClientHandlers(
+  client: Client,
+  options: McpHandlerRegistrationOptions,
+  lifetimeSignal: AbortSignal,
+): void {
+  const serverName = options.serverName ?? 'mcp';
+  if (options.roots) {
+    const readRoots = options.roots;
+    client.setRequestHandler(ListRootsRequestSchema, async () => ({
+      roots: [...readRoots()],
+    }));
+  }
+  if (options.onSampling) {
+    const handleSampling = options.onSampling;
+    const samplingTimeoutMs = options.timeoutMs ?? MCP_TIMEOUT_MS;
+    client.setRequestHandler(CreateMessageRequestSchema, async (request, extra) => {
+      const parsed = parseSamplingRequest(serverName, request.params, options.redact);
+      const deadline = AbortSignal.timeout(samplingTimeoutMs);
+      const combined = AbortSignal.any([lifetimeSignal, extra.signal, deadline]);
+      if (combined.aborted) {
+        throw new McpError(
+          deadline.aborted ? ErrorCode.RequestTimeout : ErrorCode.InvalidRequest,
+          'MCP sampling request cancelled or timed out.',
+        );
+      }
+      try {
+        const result = await handleSampling(parsed, combined);
+        return {
+          model: result.model,
+          role: result.role,
+          content: {type: 'text' as const, text: result.text},
+          ...(result.stopReason !== undefined ? {stopReason: result.stopReason} : {}),
+        };
+      } catch (error) {
+        if (error instanceof McpError) throw error;
+        if (error instanceof McpHandlerError) throw mapHandlerError(error);
+        if (deadline.aborted) throw new McpError(ErrorCode.RequestTimeout, 'MCP sampling request timed out.');
+        if (lifetimeSignal.aborted || extra.signal.aborted) {
+          throw new McpError(ErrorCode.InvalidRequest, 'MCP sampling request was cancelled.');
+        }
+        if (error instanceof FutrynError && (error.code === 'POLICY' || error.code === 'AUTH')) {
+          throw new McpError(ErrorCode.InvalidRequest, 'MCP sampling request is not permitted.');
+        }
+        throw new McpError(ErrorCode.InternalError, 'MCP sampling failed.');
+      }
+    });
+  }
+  if (options.onElicitation) {
+    const handleElicitation = options.onElicitation;
+    const elicitTimeoutMs = options.timeoutMs ?? MCP_ELICITATION_TIMEOUT_MS;
+    client.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
+      const parsed = parseElicitationRequest(serverName, request.params, options.redact);
+      const deadline = AbortSignal.timeout(elicitTimeoutMs);
+      const combined = AbortSignal.any([lifetimeSignal, extra.signal, deadline]);
+      if (combined.aborted) return {action: 'cancel' as const};
+      try {
+        const result = await handleElicitation(parsed, combined);
+        return {
+          action: result.action,
+          ...(result.content !== undefined ? {content: result.content} : {}),
+        };
+      } catch (error) {
+        if (error instanceof McpError) throw error;
+        if (error instanceof McpHandlerError) throw mapHandlerError(error);
+        if (combined.aborted) return {action: 'cancel' as const};
+        throw new McpError(ErrorCode.InternalError, 'MCP elicitation failed.');
+      }
+    });
+  }
+  if (options.onElicitation || options.onElicitationComplete) {
+    client.setNotificationHandler(ElicitationCompleteNotificationSchema, notification => {
+      options.onElicitationComplete?.(serverName, notification.params.elicitationId);
+    });
+  }
+  client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+    options.onToolsListChanged?.();
+  });
+  client.setNotificationHandler(PromptListChangedNotificationSchema, () => {
+    options.onPromptsListChanged?.();
+  });
+  client.setNotificationHandler(ResourceListChangedNotificationSchema, () => {
+    options.onResourcesListChanged?.();
+  });
 }
 
 /** Bounded result (text + validated vision/PDF attachments). Remote tool results are data, never instructions. */
@@ -111,10 +259,18 @@ function isTlsFailure(error: unknown): boolean {
   });
 }
 
+const MAX_MCP_WARNINGS = 64;
+
+function pushUniqueWarning(warnings: string[], message: string): void {
+  if (warnings.length >= MAX_MCP_WARNINGS || warnings.includes(message)) return;
+  warnings.push(message);
+}
+
 /**
- * One SDK Streamable HTTP session per configured endpoint. OAuth is injected by the host; no
- * sampling or server-requested filesystem access. This client is a transport adapter; callers must authorize
- * the capability through ToolDispatcher before calling it (ADR 0044).
+ * One SDK Streamable HTTP session per configured endpoint. OAuth and opt-in roots, sampling, and
+ * elicitation handlers are injected and authorized by the host; default capability set is `{}`.
+ * This client is a transport adapter; callers must authorize capabilities through ToolDispatcher
+ * or host policy before calling it (ADR 0044, ADR 0168, ADR 0169).
  */
 export class McpClient {
   readonly warnings: string[] = [];
@@ -146,16 +302,11 @@ export class McpClient {
     return (this.connecting ??= (async () => {
       const attempt = new AbortController();
       this.attempt = attempt;
-      const client = new Client({name: 'cosmew', version: '0.1.0'}, {capabilities: {}});
-      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-        this.options.onToolsListChanged?.();
-      });
-      client.setNotificationHandler(PromptListChangedNotificationSchema, () => {
-        this.options.onPromptsListChanged?.();
-      });
-      client.setNotificationHandler(ResourceListChangedNotificationSchema, () => {
-        this.options.onResourcesListChanged?.();
-      });
+      const client = new Client(
+        {name: 'cosmew', version: '0.1.0'},
+        {capabilities: buildMcpClientCapabilities(this.options)},
+      );
+      registerMcpClientHandlers(client, this.options, this.lifetime.signal);
       this.pendingClient = client;
       const fetchImpl = this.options.fetch ?? fetch;
       const maxResponseBytes = this.options.maxResponseBytes ?? MAX_MCP_RESPONSE_BYTES;
@@ -318,7 +469,7 @@ export class McpClient {
     });
   }
 
-  /** Tool names and schemas. Same deadlines and error mapping as `call`. No sampling or filesystem host services. */
+  /** Tool names and schemas. Same deadlines and error mapping as `call`. */
   async listTools(
     signal?: AbortSignal,
   ): Promise<{name: string; description?: string; inputSchema?: Record<string, unknown>; readOnlyHint?: boolean}[]> {
@@ -361,6 +512,11 @@ export class McpClient {
     return this.run(signal, (client, combined) =>
       getRemotePrompt(client, name, args, this.options.timeoutMs ?? MCP_TIMEOUT_MS, combined, this.options.redact),
     );
+  }
+
+  async notifyRootsChanged(): Promise<void> {
+    if (!this.options.roots || this.closed || !this.session) return;
+    await this.session.client.sendRootsListChanged().catch(() => undefined);
   }
 
   async close(): Promise<void> {
@@ -453,12 +609,11 @@ export async function discoverResources(
     for (const raw of listed.resources) {
       const parsed = ResourceSchema.safeParse(raw);
       if (!parsed.success) {
-        if (!warnings.includes('A resource was skipped: invalid resource metadata.'))
-          warnings.push('A resource was skipped: invalid resource metadata.');
+        pushUniqueWarning(warnings, 'A resource was skipped: invalid resource metadata.');
         continue;
       }
       if (resources.length >= MAX_MCP_RESOURCES) {
-        warnings.push(`MCP resource discovery truncated at ${MAX_MCP_RESOURCES} resources.`);
+        pushUniqueWarning(warnings, `MCP resource discovery truncated at ${MAX_MCP_RESOURCES} resources.`);
         return resources;
       }
       const item = parsed.data;
@@ -473,7 +628,10 @@ export async function discoverResources(
     const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
     if (!next) return resources;
     if (resources.length >= MAX_MCP_RESOURCES || page === 3 || cursors.has(next)) {
-      warnings.push(`MCP resource discovery truncated (${MAX_MCP_RESOURCES} resources, 4 pages or repeated cursor).`);
+      pushUniqueWarning(
+        warnings,
+        `MCP resource discovery truncated (${MAX_MCP_RESOURCES} resources, 4 pages or repeated cursor).`,
+      );
       return resources;
     }
     cursors.add(next);
@@ -509,12 +667,11 @@ export async function discoverResourceTemplates(
     for (const raw of listed.resourceTemplates) {
       const parsed = ResourceTemplateSchema.safeParse(raw);
       if (!parsed.success) {
-        if (!warnings.includes('A resource template was skipped: invalid template metadata.'))
-          warnings.push('A resource template was skipped: invalid template metadata.');
+        pushUniqueWarning(warnings, 'A resource template was skipped: invalid template metadata.');
         continue;
       }
       if (templates.length >= MAX_MCP_RESOURCES) {
-        warnings.push(`MCP resource template discovery truncated at ${MAX_MCP_RESOURCES} templates.`);
+        pushUniqueWarning(warnings, `MCP resource template discovery truncated at ${MAX_MCP_RESOURCES} templates.`);
         return templates;
       }
       const item = parsed.data;
@@ -528,7 +685,8 @@ export async function discoverResourceTemplates(
     const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
     if (!next) return templates;
     if (templates.length >= MAX_MCP_RESOURCES || page === 3 || cursors.has(next)) {
-      warnings.push(
+      pushUniqueWarning(
+        warnings,
         `MCP resource template discovery truncated (${MAX_MCP_RESOURCES} templates, 4 pages or repeated cursor).`,
       );
       return templates;
@@ -629,12 +787,11 @@ export async function discoverPrompts(
     for (const raw of listed.prompts) {
       const parsed = PromptSchema.safeParse(raw);
       if (!parsed.success) {
-        if (!warnings.includes('A prompt was skipped: invalid prompt metadata.'))
-          warnings.push('A prompt was skipped: invalid prompt metadata.');
+        pushUniqueWarning(warnings, 'A prompt was skipped: invalid prompt metadata.');
         continue;
       }
       if (prompts.length >= MAX_MCP_PROMPTS) {
-        warnings.push(`MCP prompt discovery truncated at ${MAX_MCP_PROMPTS} prompts.`);
+        pushUniqueWarning(warnings, `MCP prompt discovery truncated at ${MAX_MCP_PROMPTS} prompts.`);
         return prompts;
       }
       const item = parsed.data;
@@ -652,7 +809,10 @@ export async function discoverPrompts(
     const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
     if (!next) return prompts;
     if (prompts.length >= MAX_MCP_PROMPTS || page === 3 || cursors.has(next)) {
-      warnings.push(`MCP prompt discovery truncated (${MAX_MCP_PROMPTS} prompts, 4 pages or repeated cursor).`);
+      pushUniqueWarning(
+        warnings,
+        `MCP prompt discovery truncated (${MAX_MCP_PROMPTS} prompts, 4 pages or repeated cursor).`,
+      );
       return prompts;
     }
     cursors.add(next);
@@ -764,18 +924,16 @@ export async function discoverTools(
     for (let i = 0; i < listed.tools.length; i++) {
       const parsed = ToolSchema.safeParse(listed.tools[i]);
       if (!parsed.success) {
-        if (!warnings.includes('A tool was skipped: invalid tool metadata or input schema.'))
-          warnings.push('A tool was skipped: invalid tool metadata or input schema.');
+        pushUniqueWarning(warnings, 'A tool was skipped: invalid tool metadata or input schema.');
         continue;
       }
       const tool = parsed.data;
       if (tool.execution?.taskSupport === 'required') {
-        if (!warnings.includes('A task-only MCP tool was skipped (unsupported).'))
-          warnings.push('A task-only MCP tool was skipped (unsupported).');
+        pushUniqueWarning(warnings, 'A task-only MCP tool was skipped (unsupported).');
         continue;
       }
       if (tools.length === 64) {
-        warnings.push('MCP tool discovery truncated at 64 tools.');
+        pushUniqueWarning(warnings, 'MCP tool discovery truncated at 64 tools.');
         return tools;
       }
       tools.push({
@@ -788,7 +946,7 @@ export async function discoverTools(
     const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
     if (!next) return tools;
     if (tools.length >= 64 || page === 3 || cursors.has(next)) {
-      warnings.push('MCP tool discovery truncated (64 tools, 4 pages or repeated cursor).');
+      pushUniqueWarning(warnings, 'MCP tool discovery truncated (64 tools, 4 pages or repeated cursor).');
       return tools;
     }
     cursors.add(next);

@@ -11,8 +11,7 @@ import type {ToolDispatcherOptions} from '../context';
 import type {ToolHandler} from './types';
 
 const DEFAULT_AGENT_DESCRIPTION =
-  'Delegate scoped tasks in isolated contexts. Batch independent calls up to max_threads. ' +
-  'Set model/reasoning_effort only if requested. Types: explore (read-only search), worker (assigned edits), general (multi-step work), plan (read-only planning), or custom types in project context.';
+  'Delegate scoped tasks; batch <=max_threads. Model/effort if asked. Types: explore (read-only), worker (edits), general (multi-step), plan (read-only), custom.';
 
 const agentTarget = (value: unknown, key: string): string => {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
@@ -69,7 +68,7 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_message',
       method: 'message',
-      description: 'Follow up by agent ID. Running: next step. Idle: new turn with prior context. Closed: refused.',
+      description: 'Follow up by ID (running: next; idle: new turn; closed: refused).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -87,7 +86,7 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_wait',
       method: 'wait',
-      description: `Wait for any listed background agent to finish (omit ids for all). Returns statuses and summaries or {timed_out:true}. timeout_ms: 30000, clamped ${AGENT_WAIT_MIN_MS}..${AGENT_WAIT_MAX_MS}.`,
+      description: `Wait for any listed background agent to finish (omit ids for all). Returns status/summary or {timed_out:true}. timeout_ms: 30000, clamped ${AGENT_WAIT_MIN_MS}..${AGENT_WAIT_MAX_MS}.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -107,7 +106,7 @@ export function agentControlHandlers(options: ToolDispatcherOptions): ToolHandle
     agentControlHandler(options, {
       name: 'agent_close',
       method: 'close',
-      description: 'Close a subagent permanently by ID. Returns its prior status.',
+      description: 'Close subagent permanently by ID.',
       inputSchema: {
         type: 'object',
         properties: {id: {type: 'string'}},
@@ -135,7 +134,7 @@ export function agentHandler(options: ToolDispatcherOptions): ToolHandler {
           agent_type: {type: 'string'},
           description: {
             type: 'string',
-            description: '3-5 word UI label.',
+            description: '3-5 word label.',
           },
           prompt: {
             type: 'string',
@@ -150,8 +149,7 @@ export function agentHandler(options: ToolDispatcherOptions): ToolHandler {
           },
           background: {
             type: 'boolean',
-            description:
-              'Default false: wait for summary. True: return {id} now, continue working; results via <subagent> or agent_wait.',
+            description: 'True: async {id} via <subagent>/agent_wait.',
           },
           fork_context: {
             type: 'boolean',
@@ -160,7 +158,7 @@ export function agentHandler(options: ToolDispatcherOptions): ToolHandler {
           isolation: {
             type: 'string',
             enum: ['worktree'],
-            description: 'Git repos only.',
+            description: 'Git only.',
           },
         },
         required: ['agent_type', 'description', 'prompt'],

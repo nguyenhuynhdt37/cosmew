@@ -183,6 +183,14 @@ test('non-interactive runs never offer the tool; a direct call reports it unavai
   });
   const call = (input: unknown) => dispatcher.invoke({id: crypto.randomUUID(), name: 'request_user_input', input});
   expect(await call(QUESTIONS)).toMatchObject({status: 'error', code: 'UNAVAILABLE'});
+  expect(await call({questions: [{...QUESTIONS.questions[0], header: 'Phạm vi trang'}]})).toMatchObject({
+    status: 'error',
+    code: 'UNAVAILABLE',
+  });
+  expect(await call({questions: [{...QUESTIONS.questions[0], header: 'Chọn phạm vi trang chính'}]})).toMatchObject({
+    status: 'error',
+    code: 'UNAVAILABLE',
+  });
   for (const bad of [
     {questions: []},
     {questions: [...QUESTIONS.questions, ...QUESTIONS.questions.map(q => ({...q, id: q.id + '2'}))]},

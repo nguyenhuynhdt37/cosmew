@@ -49,8 +49,8 @@ async function setupInteractive() {
   return {home, ws, server, app, client, close};
 }
 
-test('CONTRACT_VERSION is 1.107 and guidance stays within prompt size budgets with all plan tools', () => {
-  expect(CONTRACT_VERSION).toBe('1.107');
+test('CONTRACT_VERSION is 1.108 and guidance stays within prompt size budgets with all plan tools', () => {
+  expect(CONTRACT_VERSION).toBe('1.108');
   const full = explorationGuidance([
     'read',
     'grep',

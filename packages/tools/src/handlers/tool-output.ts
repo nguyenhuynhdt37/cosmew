@@ -97,8 +97,8 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
       capability: 'agent.state',
       parallel: true,
       description: enabled
-        ? 'Page redacted capture without rerunning. Start at offset (Unicode code points) or line (1-based). Limit is in UTF-8 bytes (default 24 KiB). Query finds the first match from the start position. Set regex:true for bounded Unicode multiline regex. Continue with next_offset or next_search_offset.'
-        : 'Page redacted evidence without rerunning. Literal query starts at offset (Unicode code points); limit in UTF-8 bytes. Coverage and next_offset refer to capture only. Missing/expired output is unavailable.',
+        ? 'Page archived output without rerunning (redacted): offset (code points) or 1-based line; limit UTF-8 bytes (24 KiB). query: first match (regex:true multiline). Next: next_offset/next_search_offset.'
+        : 'Page archived output without rerunning (redacted): literal query from offset (code points); limit UTF-8 bytes. Missing/expired unavailable.',
       inputSchema: {
         type: 'object',
         properties: {

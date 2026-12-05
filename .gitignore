@@ -9,3 +9,5 @@ coverage/
 dist/
 .claude/worktrees/
 uat-*/
+apps/web/.astro/
+apps/web/dist/

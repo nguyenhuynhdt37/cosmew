@@ -7,7 +7,7 @@
   ⎿  Closed memory
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
+  Ext MCP Plug Hook [Skill] Agent
   Skills are reusable instructions.
   Add .cosmew/skills/<name>/SKILL.md.
   ⌕ Filter skills…

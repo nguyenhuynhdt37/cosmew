@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {McpHub, parseMcpConfig, qualifiedMcpName, WebSearchClient} from '@cosmew/mcp';
 import {Redactor, SessionGrants} from '@cosmew/security';
-import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
+import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalRequest, type ToolAuditRecord} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -651,5 +651,95 @@ describe('MCP resources & templates (mcp_resource)', () => {
       input: {arg_10: 'gone'},
     });
     expect(removed.status).toBe('error');
+  });
+
+  test('blanket MCP deny hides denied server tools, recalibrates deferral and hides mcp_resource while still denying direct calls', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mcp-deny-filter-'));
+    cleanups.push(() => rmSync(root, {recursive: true, force: true}));
+
+    let denyRules = ['mcp__alpha__*'];
+    const audits: ToolAuditRecord[] = [];
+    let calls = 0;
+    const tools = [
+      ...Array.from({length: 16}, (_, i) => ({
+        name: `mcp__alpha__op_${i}`,
+        description: `Alpha operation ${i}`,
+        inputSchema: {
+          type: 'object',
+          properties: {q: {type: 'string'}},
+          required: ['q'],
+          additionalProperties: false,
+        },
+        readOnlyHint: true,
+        identity: 'id:alpha:1',
+      })),
+      ...Array.from({length: 3}, (_, i) => ({
+        name: `mcp__beta__op_${i}`,
+        description: `Beta operation ${i}`,
+        inputSchema: {
+          type: 'object',
+          properties: {q: {type: 'string'}},
+          required: ['q'],
+          additionalProperties: false,
+        },
+        readOnlyHint: true,
+        identity: 'id:beta:1',
+      })),
+    ];
+    const dispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(root),
+      grants: new SessionGrants(),
+      sessionId: () => 'session-mcp-deny',
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: 'default', readOnly: false}),
+      permissionRules: () => ({allow: [], ask: [], deny: denyRules}),
+      toolPolicy: name => (denyRules.includes(`Tool(${name})`) ? 'deny' : undefined),
+      approve: async () => 'once',
+      redact: text => text,
+      audit: record => audits.push(record),
+      mcp: {
+        toolsVersion: () => 'v1',
+        tools: () => tools,
+        servers: () => [
+          {name: 'alpha', identity: 'id:alpha:1'},
+          {name: 'beta', identity: 'id:beta:1'},
+        ],
+        listResources: async server => [{server, uri: `res://${server}/1`, name: 'r1'}],
+        readResource: async (_server, uri) => `body:${uri}`,
+        call: async (name, args) => {
+          calls++;
+          return `ok:${name}:${String(args.q ?? '')}`;
+        },
+      },
+    });
+
+    const partial = dispatcher.descriptors().map(d => d.name);
+    expect(partial.some(n => n.startsWith('mcp__alpha__'))).toBe(false);
+    expect(partial).toContain('mcp__beta__op_0');
+    expect(partial).toContain('mcp_resource');
+    expect(partial).not.toContain('tool_search');
+
+    const deniedTool = await dispatcher.invoke({
+      id: 'call-alpha-denied',
+      name: 'mcp__alpha__op_0',
+      input: {q: 'hello'},
+    });
+    expect(deniedTool).toMatchObject({status: 'denied', code: 'DENIED'});
+
+    const deniedResource = await dispatcher.invoke({
+      id: 'call-alpha-res-denied',
+      name: 'mcp_resource',
+      input: {action: 'list', server: 'alpha'},
+    });
+    expect(deniedResource).toMatchObject({status: 'denied', code: 'DENIED'});
+    expect(calls).toBe(0);
+    expect(audits.some(a => a.tool === 'mcp__alpha__op_0' && a.phase === 'decided' && a.decision === 'deny')).toBe(
+      true,
+    );
+
+    denyRules = ['mcp__alpha__*', 'mcp__beta__*'];
+    const allDenied = dispatcher.descriptors().map(d => d.name);
+    expect(allDenied.some(n => n.startsWith('mcp__'))).toBe(false);
+    expect(allDenied).not.toContain('mcp_resource');
+    expect(allDenied).not.toContain('tool_search');
   });
 });

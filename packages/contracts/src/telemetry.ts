@@ -122,6 +122,55 @@ export const turnBudgetSchema = z.strictObject({
 });
 export type TurnBudget = z.infer<typeof turnBudgetSchema>;
 export type TurnReceipt = z.infer<typeof turnReceiptSchema>;
+
+export const tokenOptimizationVerdictSchema = z.enum(['idle', 'healthy', 'watch', 'over-optimized']);
+export type TokenOptimizationVerdict = z.infer<typeof tokenOptimizationVerdictSchema>;
+
+export const tokenOptimizationAuditSchema = z.strictObject({
+  verdict: tokenOptimizationVerdictSchema,
+  grossSavedTokens: z.number().int().nonnegative(),
+  grossSavedBytes: z.number().int().nonnegative(),
+  historyCompactionSavedTokens: z.number().int().nonnegative(),
+  readElisionSavedTokens: z.number().int().nonnegative(),
+  outputFoldingSavedTokens: z.number().int().nonnegative(),
+  prunedSavedTokens: z.number().int().nonnegative(),
+  truncationSavedTokens: z.number().int().nonnegative(),
+  compactedMessages: z.number().int().nonnegative(),
+  foldedOutputs: z.number().int().nonnegative(),
+  elidedReads: z.number().int().nonnegative(),
+  prunedOutputs: z.number().int().nonnegative(),
+  archiveRetrievals: z.number().int().nonnegative(),
+  archiveRetrievedTokens: z.number().int().nonnegative(),
+  rereadsAfterCompaction: z.number().int().nonnegative(),
+  rereadTokens: z.number().int().nonnegative(),
+  refetchTokens: z.number().int().nonnegative(),
+  netSavedTokens: z.number().int(),
+  reasons: z.array(z.string().max(300)).max(8),
+});
+export type TokenOptimizationAudit = z.infer<typeof tokenOptimizationAuditSchema>;
+
+export const EMPTY_TOKEN_OPTIMIZATION_AUDIT: TokenOptimizationAudit = Object.freeze({
+  verdict: 'idle',
+  grossSavedTokens: 0,
+  grossSavedBytes: 0,
+  historyCompactionSavedTokens: 0,
+  readElisionSavedTokens: 0,
+  outputFoldingSavedTokens: 0,
+  prunedSavedTokens: 0,
+  truncationSavedTokens: 0,
+  compactedMessages: 0,
+  foldedOutputs: 0,
+  elidedReads: 0,
+  prunedOutputs: 0,
+  archiveRetrievals: 0,
+  archiveRetrievedTokens: 0,
+  rereadsAfterCompaction: 0,
+  rereadTokens: 0,
+  refetchTokens: 0,
+  netSavedTokens: 0,
+  reasons: [],
+});
+
 export interface SessionUsage {
   selection: Selection;
   turns: TurnReceipt[];
@@ -130,12 +179,30 @@ export interface SessionUsage {
 
 const addCounter = (a: number | null | undefined, b: number | null | undefined) =>
   a == null || b == null ? null : a + b;
-const addOptionalCounter = (a: number | null | undefined, b: number | null | undefined): number | null | undefined => {
+const hasReportedTokenCounters = (value: Pick<UsageBreakdown, 'inputTokens' | 'outputTokens'>) =>
+  value.inputTokens != null && value.outputTokens != null;
+const addOptionalCounter = (
+  a: number | null | undefined,
+  b: number | null | undefined,
+  aReported = true,
+  bReported = true,
+): number | null | undefined => {
   if (a === undefined && b === undefined) return undefined;
-  return a == null || b == null ? null : a + b;
+  if (a === null || b === null) return null;
+  // An omitted token counter means 0 only when that request reported primary token usage;
+  // when primary token usage is unknown (null), omitted optional counters remain unknown (null).
+  if (a === undefined) return aReported ? b : null;
+  if (b === undefined) return bReported ? a : null;
+  return a + b;
 };
-const optionalCounterEntry = <K extends string>(key: K, a: number | null | undefined, b: number | null | undefined) => {
-  const sum = addOptionalCounter(a, b);
+const optionalCounterEntry = <K extends string>(
+  key: K,
+  a: number | null | undefined,
+  b: number | null | undefined,
+  aReported = true,
+  bReported = true,
+) => {
+  const sum = addOptionalCounter(a, b, aReported, bReported);
   return sum === undefined ? {} : ({[key]: sum} as Record<K, number | null>);
 };
 type UsageValue = z.infer<typeof usageSchema>;
@@ -156,6 +223,8 @@ const latestQuota = (previous: UsageQuota[] | undefined, next: UsageQuota[] | un
 };
 const sumCounters = (previous: UsageBreakdown, next: UsageBreakdown): UsageBreakdown => {
   const {cacheReadTokens: _cr, cacheWriteTokens: _cw, reasoningTokens: _rt, premiumRequests: _pr, ...restNext} = next;
+  const previousTokenReported = hasReportedTokenCounters(previous);
+  const nextTokenReported = hasReportedTokenCounters(next);
   return {
     ...restNext,
     ...(previous.quota || next.quota ? {quota: latestQuota(previous.quota, next.quota)} : {}),
@@ -167,9 +236,27 @@ const sumCounters = (previous: UsageBreakdown, next: UsageBreakdown): UsageBreak
     outputTokens: addCounter(previous.outputTokens, next.outputTokens),
     costUSD: addCounter(previous.costUSD, next.costUSD),
     costEstimated: Boolean(previous.costEstimated || next.costEstimated),
-    ...optionalCounterEntry('cacheReadTokens', previous.cacheReadTokens, next.cacheReadTokens),
-    ...optionalCounterEntry('cacheWriteTokens', previous.cacheWriteTokens, next.cacheWriteTokens),
-    ...optionalCounterEntry('reasoningTokens', previous.reasoningTokens, next.reasoningTokens),
+    ...optionalCounterEntry(
+      'cacheReadTokens',
+      previous.cacheReadTokens,
+      next.cacheReadTokens,
+      previousTokenReported,
+      nextTokenReported,
+    ),
+    ...optionalCounterEntry(
+      'cacheWriteTokens',
+      previous.cacheWriteTokens,
+      next.cacheWriteTokens,
+      previousTokenReported,
+      nextTokenReported,
+    ),
+    ...optionalCounterEntry(
+      'reasoningTokens',
+      previous.reasoningTokens,
+      next.reasoningTokens,
+      previousTokenReported,
+      nextTokenReported,
+    ),
     ...optionalCounterEntry('premiumRequests', previous.premiumRequests, next.premiumRequests),
   };
 };

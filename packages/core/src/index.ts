@@ -11,7 +11,12 @@ export {ExecutionGate} from './agent/tool-runtime';
 export {estimateInitialContext, requestInstructions} from './agent/request-context';
 
 export * from './context/optimization-flags';
-export {normalizeHistory, estimateContextTokens} from './context/builder';
+export {
+  auditTokenOptimization,
+  compactCommandResultForModel,
+  estimateContextTokens,
+  normalizeHistory,
+} from './context/builder';
 export {compactHistory, useContextSnapshot, DeterministicCompactor, type ContextCompactor} from './context/compaction';
 export {
   AUTO_COMPACT_FRACTION,

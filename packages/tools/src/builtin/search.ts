@@ -14,7 +14,7 @@ export const globInput = z.strictObject({
 export const globDescriptor = {
   name: 'glob',
   description:
-    'Glob files (**/* by default), newest first. Skips .git and ignored paths; max 100. Path defaults to "."; external prompts.',
+    'Glob files (**/*), newest first. Skips .git/ignored; max 100. Path defaults to "."; external paths ask.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -48,7 +48,7 @@ export const grepInput = z.strictObject({
 export const grepDescriptor = {
   name: 'grep',
   description:
-    'Ripgrep Rust regex. Honors .gitignore; skips binary, secret and protected files. Defaults: path ".", content as path:line:text, head_limit 100. type uses rg file types.',
+    'Ripgrep Rust regex. Honors .gitignore; skips binary, secret and protected files. Default: path ".", content path:line:text, head_limit 100. type: rg file types.',
   inputSchema: {
     type: 'object',
     properties: {

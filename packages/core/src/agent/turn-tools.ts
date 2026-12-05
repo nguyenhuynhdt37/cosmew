@@ -222,6 +222,7 @@ export class TurnTools {
   private workspaceRoot?: string;
   private verificationOffers?: ToolDescriptor[];
   private readonly schemaOrder = new Map<string, ToolDescriptor>();
+  private microtaskDescriptors?: Map<string, ToolDescriptor>;
 
   constructor(private readonly options: TurnToolsOptions) {
     this.gate = new ExecutionGate(options.parallelSlots);
@@ -238,7 +239,11 @@ export class TurnTools {
    * Archive availability can change; absent full visible evidence, deliver the fresh read again.
    */
   retainVisibleEvidence(history: Message[]): void {
-    const visible = new Map(history.filter(m => m.role === 'tool').map(m => [m.toolCallId, m]));
+    if (this.seen.size === 0) return;
+    const visible = new Map<string | undefined, Message>();
+    for (const m of history) {
+      if (m.role === 'tool') visible.set(m.toolCallId, m);
+    }
     for (const [key, entry] of this.seen) {
       const message = visible.get(entry.message.toolCallId);
       if (
@@ -266,7 +271,17 @@ export class TurnTools {
   private descriptor(call: ToolCall) {
     if (this.options.verification && isVerificationTool(call.name))
       return this.verificationOffers?.find(d => d.name === call.name);
-    return this.options.port?.descriptors().find(d => d.name === call.name);
+    if (!this.microtaskDescriptors) {
+      const list = this.options.port?.descriptors();
+      if (!list) return undefined;
+      const map = new Map<string, ToolDescriptor>();
+      for (const d of list) map.set(d.name, d);
+      this.microtaskDescriptors = map;
+      queueMicrotask(() => {
+        this.microtaskDescriptors = undefined;
+      });
+    }
+    return this.microtaskDescriptors.get(call.name);
   }
 
   recordCall(call: ToolCall): void {
@@ -277,14 +292,14 @@ export class TurnTools {
 
   async run(call: ToolCall, toolSignal?: AbortSignal, read?: ReadInvocation): Promise<ToolResult> {
     this.recordCall(call);
-    const refusal = this.refusal(call);
+    const descriptor = this.descriptor(call);
+    const refusal = this.refusal(call, descriptor);
     if (refusal) {
       this.settle(call, refusal);
       return refusal;
     }
 
     this.executed++;
-    const descriptor = this.descriptor(call);
     const capability = descriptor?.capability;
     // Without the verification dispatch, the router returns its ordinary UNKNOWN_TOOL for a hidden probe.
     const verification = !isVerificationTool(call.name) || descriptor ? this.options.verification : undefined;
@@ -428,7 +443,7 @@ export class TurnTools {
   }
 
   /** A reason not to run this call at all: a used-up budget or an earlier denied write. */
-  private refusal(call: ToolCall): ToolResult | undefined {
+  private refusal(call: ToolCall, descriptor?: ToolDescriptor): ToolResult | undefined {
     if (this.authorizationBlock)
       return {
         callId: call.id,
@@ -443,7 +458,7 @@ export class TurnTools {
       this.options.stableVerificationSchemas &&
       this.options.verification &&
       isVerificationTool(call.name) &&
-      !this.descriptor(call)
+      !descriptor
     )
       return this.errorResult(call, 'UNKNOWN_TOOL', 'This verification tool is no longer offered for this round.');
     const {budget} = this.options;
@@ -465,8 +480,8 @@ export class TurnTools {
         `[budget] The ${spent.replace('budget_', '')} budget set for this turn is used up, so this call was not run.`,
       );
     }
-    if (this.writeDenied && this.descriptor(call)?.capability === 'fs.write') {
-      const key = this.deniedWriteTargets.size ? this.writeTargetKey(call) : undefined;
+    if (this.writeDenied && descriptor?.capability === 'fs.write') {
+      const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
       const identity = key ? this.deniedWriteTargets.get(key) : undefined;
       return {
         callId: call.id,
@@ -481,8 +496,8 @@ export class TurnTools {
   }
 
   /** Reuse the dispatcher identity only for a retry with the same lexical target set. No filesystem access. */
-  private writeTargetKey(call: ToolCall): string | undefined {
-    const target = executionLockMode(call, this.descriptor(call), this.workspaceRoot ?? process.cwd());
+  private writeTargetKey(call: ToolCall, descriptor?: ToolDescriptor): string | undefined {
+    const target = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
     if (target.kind !== 'exclusive-keys') return;
     return stable([call.name, [...new Set(target.keys)].sort()]);
   }
@@ -512,6 +527,7 @@ export class TurnTools {
   }
 
   private settle(call: ToolCall, result: ToolResult): void {
+    this.microtaskDescriptors = undefined;
     this.outcomes.set(call.id, result);
     // Media is stored apart from the journal, bounded by the store (ADR 0041).
     if (result.attachments?.length) this.options.saveAttachments?.(call.id, result.attachments);

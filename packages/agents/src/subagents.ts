@@ -335,6 +335,7 @@ export function prepareForkedParentMessages(messages: readonly Message[]): Messa
 
 export class SubagentManager implements SubagentExecutionPort {
   readonly scheduler: SubagentScheduler;
+  private readonly terminalSummaryCache = new Map<string, SubagentSummaryView>();
   private readonly currentDepth: number;
 
   constructor(private readonly deps: SubagentManagerDeps) {
@@ -1258,10 +1259,45 @@ export class SubagentManager implements SubagentExecutionPort {
           } else {
             task.reservation = undefined;
           }
-          task.status = status;
-          task.finishedAt = Date.now();
           task.currentTool = undefined;
           task.finalSummary = summary;
+          if (continues) {
+            // Keep `task.status === 'running'` across inbox turns so `agent_wait` never observes a
+            // transient terminal state before turn 2 resets it to `'running'`.
+            const next = task.inbox.splice(0).join('\n\n');
+            task.status = 'running';
+            task.abortController = new AbortController();
+            this.terminalSummaryCache.delete(task.agentId);
+            emit({
+              type: 'subagent.finished',
+              callId: task.callId,
+              agentId: task.agentId,
+              agentType: task.agentType,
+              description: task.description,
+              status,
+              toolCount: task.toolCount,
+              usage: task.usage ?? finalUsage ?? null,
+              durationMs: turnElapsedMs,
+              ...(errorCode ? {errorCode} : {}),
+              summary: summary.slice(0, 4000),
+              steps: cloneSteps(task.steps),
+              background: true,
+            });
+            context = {
+              ...context,
+              prompt: next,
+              initialMessages: [],
+              resume: true,
+              forkContext: false,
+              forkedPromptPrefix: undefined,
+              limits: nextLimits,
+            };
+            this.notifyListeners(task);
+            continue;
+          }
+
+          task.status = status;
+          task.finishedAt = Date.now();
           task.errorCode = errorCode;
           const closed = task.cancelReason === 'close' || task.cancelReason === 'shutdown';
           try {
@@ -1289,24 +1325,6 @@ export class SubagentManager implements SubagentExecutionPort {
             background: true,
           });
           this.notifyListeners(task);
-
-          if (continues) {
-            const next = task.inbox.splice(0).join('\n\n');
-            task.status = 'running';
-            task.abortController = new AbortController();
-            this.deps.store.updateSubagentSession?.(task.agentId, {status: 'running', finishedAt: null});
-            context = {
-              ...context,
-              prompt: next,
-              initialMessages: [],
-              resume: true,
-              forkContext: false,
-              forkedPromptPrefix: undefined,
-              limits: nextLimits,
-            };
-            this.notifyListeners(task);
-            continue;
-          }
           if (!closed && task.cancelReason !== 'parent') this.notifyParent(task, status, summary, errorCode);
           break;
         }
@@ -1503,6 +1521,7 @@ export class SubagentManager implements SubagentExecutionPort {
       task2.errorCode = undefined;
       task2.finishedAt = undefined;
       task2.turnUsage = null;
+      this.terminalSummaryCache.delete(id);
       this.scheduler.registerTask(task2);
       this.deps.store.updateSubagentSession?.(id, {status: 'running', finishedAt: null, errorCode: null});
       const context: ChildRunContext = {
@@ -1671,6 +1690,7 @@ export class SubagentManager implements SubagentExecutionPort {
         /* best effort; the in-memory task is gone */
       }
     }
+    this.terminalSummaryCache.delete(id);
     return {status: 'ok', content: JSON.stringify({previous_status: previous})};
   }
 
@@ -1691,7 +1711,19 @@ export class SubagentManager implements SubagentExecutionPort {
   /** Reconstruct a subagent's durable summary and transcript from the conversation store. */
   inspectSubagent(agentId: string): SubagentSummaryView | undefined {
     const meta = this.deps.store.getSubagentSession?.(agentId);
-    if (!meta) return undefined;
+    if (!meta) {
+      this.terminalSummaryCache.delete(agentId);
+      return undefined;
+    }
+    const live = this.scheduler.getTask(agentId);
+    if (!live && meta.status !== 'running') {
+      const cached = this.terminalSummaryCache.get(agentId);
+      if (cached && cached.status === meta.status && cached.finishedAt === meta.finishedAt) {
+        this.terminalSummaryCache.delete(agentId);
+        this.terminalSummaryCache.set(agentId, cached);
+        return {...cached, selection: {...cached.selection}, steps: cloneSteps(cached.steps)};
+      }
+    }
     const session = this.deps.store.get?.(agentId);
     const messages = session?.recovery?.messages ?? session?.messages ?? [];
     const steps: SubagentTranscriptStep[] = [];
@@ -1733,8 +1765,7 @@ export class SubagentManager implements SubagentExecutionPort {
     for (const turn of session?.turns ?? []) {
       if (turn.usage) usage = combineUsage(usage, turn.usage);
     }
-    const live = this.scheduler.getTask(agentId);
-    return {
+    const view: SubagentSummaryView = {
       id: meta.id,
       parentConversationId: meta.parentConversationId,
       parentTurnId: meta.parentTurnId,
@@ -1764,6 +1795,21 @@ export class SubagentManager implements SubagentExecutionPort {
             ),
       summary: live?.finalSummary ?? lastAssistantText.slice(0, 4000),
     };
+    if (!live && meta.status !== 'running') {
+      if (this.terminalSummaryCache.has(agentId)) this.terminalSummaryCache.delete(agentId);
+      else if (this.terminalSummaryCache.size >= 128) {
+        const oldest = this.terminalSummaryCache.keys().next().value;
+        if (oldest !== undefined) this.terminalSummaryCache.delete(oldest);
+      }
+      this.terminalSummaryCache.set(agentId, {
+        ...view,
+        selection: {...view.selection},
+        steps: cloneSteps(view.steps),
+      });
+    } else {
+      this.terminalSummaryCache.delete(agentId);
+    }
+    return view;
   }
 
   listSubagents(parentConversationId: string): SubagentSummaryView[] {

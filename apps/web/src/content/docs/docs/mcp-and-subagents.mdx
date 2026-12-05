@@ -1,0 +1,42 @@
+---
+title: MCP Manager & Subagents
+description: Connect user-scoped stdio and HTTP MCP servers with OAuth, lazy tool_search loading, and supervised parallel subagents.
+---
+
+Cosmew pairs controlled **Model Context Protocol (MCP)** integration with isolated **subagent delegation** so complex repositories can be analyzed and edited without overflowing your main context window.
+
+## User-scoped MCP management
+
+Cosmew loads MCP server definitions strictly from user-owned `~/.cosmew/mcp.json`. Repository-committed `.mcp.json` or plugin MCP configurations are treated as untrusted and never launched automatically.
+
+Open `/mcp` in the TUI or manage servers directly from the CLI:
+
+```sh
+# Search the official MCP Registry
+cosmew mcp search context7
+
+# Add an HTTP documentation server and diagnose connectivity
+cosmew mcp add docs --url https://developers.openai.com/mcp
+cosmew mcp doctor docs
+
+# Add a stdio server or import from existing user configurations
+cosmew mcp add local-db -- npx -y @modelcontextprotocol/server-postgres
+cosmew mcp import --from claude-code
+```
+
+Supported capabilities:
+
+- **OAuth & bearer auth:** Authenticate HTTP servers via `cosmew mcp login <name>` or store bearer tokens securely via `--bearer-stdin` / `cosmew mcp env <name> API_TOKEN --secret`.
+- **Managed npm packages:** Install pinned, verified npm MCP tools (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`) with lifecycle scripts disabled.
+- **Deferred large catalogs (`tool_search` & `mcp_resource`):** When connected servers expose many tools, Cosmew automatically defers full schema injection and resolves matching tools on demand via `tool_search`, saving thousands of prompt tokens per turn.
+- **Schema safety:** All incoming MCP JSON Schemas are bounded (max 8 KiB, 512 nodes, depth 16) before reaching model providers.
+
+## Subagents & background execution
+
+Cosmew supports delegating independent exploration, review, or verification tasks to specialized subagents:
+
+- Subagents execute inside Cosmew's own loop and obey the same `ToolDispatcher` permission policies (`plan` mode subagents remain strictly read-only).
+- Press `Ctrl+B` during long-running tests or builds to push execution into background `/tasks` while you continue working in the main conversation.
+- Open `/tasks` or `/agents` to inspect a child agent's live transcript with the same renderer (`Ctrl+O` expands tool calls, `←`/`→` switches between sibling agents, `i` sends follow-up instructions, `x` stops a running task).
+
+All task receipts are stored locally in SQLite so you can review completed work after restarting Cosmew without automatically re-running past commands.

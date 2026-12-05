@@ -9,7 +9,10 @@ import {basename} from 'node:path';
 import {
   FutrynError,
   ProviderBillingError,
+  auditTokenOptimization,
+  EMPTY_TOKEN_OPTIMIZATION_AUDIT,
   supportsFastMode,
+  type TokenOptimizationAudit,
   appearanceSchema,
   defaultAppearance,
   partialAppearanceSchema,
@@ -483,7 +486,7 @@ export interface FutrynBackendPorts {
     selection: Selection | null,
     sessionId: string | undefined,
     draft?: Message,
-  ): (RequestContext & {prepared?: true}) | undefined;
+  ): (RequestContext & {prepared?: true; tokenOptimization?: TokenOptimizationAudit}) | undefined;
   /**
    * Mode this launch starts in (`--permission-mode`, `--dangerously-skip-permissions`). Without it
    * `permissions.defaultMode` of the settings applies, else `default` (ADR 0061).
@@ -540,6 +543,8 @@ export interface FutrynBackendPorts {
   quickConnectProvider?(input: QuickConnectProviderInput, signal?: AbortSignal): Promise<QuickConnectProviderResult>;
   /** Problems found in the user-level host config (ADR 0046); empty when it is fine or absent. */
   hostConfigDiagnostics?(): string[];
+  /** Passive runtime diagnostics (sandbox/permissions, extensions, MCP) appended to `/doctor`. */
+  runtimeDiagnostics?(): string[];
   /** Why a custom provider would be refused by the host config rules, or null when it is fine. */
   validateHostProvider?(provider: Provider): string | null;
   listAccounts(): Account[];
@@ -1709,6 +1714,10 @@ export class FutrynClient {
       ...(raw.enabled !== undefined ? {enabled: raw.enabled} : {}),
       ...(raw.disabledReason ? {disabledReason: this.ports.sanitizeText(raw.disabledReason)} : {}),
       ...(raw.untrustedPendingCount !== undefined ? {untrustedPendingCount: raw.untrustedPendingCount} : {}),
+      ...(raw.installedCounts ? {installedCounts: {...raw.installedCounts}} : {}),
+      ...(raw.untrustedRepoCount !== undefined ? {untrustedRepoCount: raw.untrustedRepoCount} : {}),
+      ...(raw.untrustedPluginCount !== undefined ? {untrustedPluginCount: raw.untrustedPluginCount} : {}),
+      ...(raw.diagnostics?.length ? {diagnostics: raw.diagnostics.map(d => this.ports.sanitizeText(d))} : {}),
       hooks: raw.hooks.map(hook => ({
         ...hook,
         command: this.ports.sanitizeText(hook.command),
@@ -2865,14 +2874,62 @@ export class FutrynClient {
     } catch {
       /* diagnostics must never break /doctor */
     }
-    if (!account) return `No active account. Use /login. Runtime and private settings loaded.${configProblems}`;
+    const appendDiagnostics = (base: string): string => {
+      const lines: string[] = [];
+      try {
+        for (const line of this.ports.runtimeDiagnostics?.() ?? []) {
+          const sanitized = this.ports.sanitizeText(line).trim();
+          if (sanitized) lines.push(sanitized);
+        }
+      } catch {
+        /* runtime diagnostics must never break /doctor */
+      }
+      try {
+        const usage = this.usage();
+        const cacheRead = usage.cacheReadTokens ?? usage.last?.usage?.cacheReadTokens ?? null;
+        const cacheWrite = usage.cacheWriteTokens ?? usage.last?.usage?.cacheWriteTokens ?? null;
+        if (usage.inputTokens != null || cacheRead != null) {
+          const hit =
+            usage.inputTokens != null && usage.inputTokens > 0 && cacheRead != null
+              ? ` (hit ${Math.round((cacheRead / usage.inputTokens) * 100)}%)`
+              : '';
+          lines.push(
+            this.ports.sanitizeText(
+              `Cache telemetry: input=${usage.inputTokens ?? 'n/a'}, cacheRead=${cacheRead ?? 'n/a'}, cacheWrite=${cacheWrite ?? 'n/a'}${hit}`,
+            ),
+          );
+        }
+      } catch {
+        /* telemetry must never break /doctor */
+      }
+      try {
+        const opt = this.context().tokenOptimization;
+        if (opt?.verdict && opt.verdict !== 'idle') {
+          const net = opt.netSavedTokens >= 0 ? `+${opt.netSavedTokens}` : String(opt.netSavedTokens);
+          const suffix = opt.reasons.length && opt.verdict !== 'healthy' ? ` — ${opt.reasons.join('; ')}` : '';
+          lines.push(
+            this.ports.sanitizeText(
+              `Token optimization: ${opt.verdict} (saved=~${opt.grossSavedTokens}, refetch=~${opt.refetchTokens}, net=${net}, archiveRetrievals=${opt.archiveRetrievals}, rereads=${opt.rereadsAfterCompaction})${suffix}`,
+            ),
+          );
+        }
+      } catch {
+        /* token optimization diagnostics must never break /doctor */
+      }
+      return lines.length ? `${base}\n${lines.join('\n')}` : base;
+    };
+    if (!account) {
+      return appendDiagnostics(`No active account. Use /login. Runtime and private settings loaded.${configProblems}`);
+    }
     const target =
       generate && status.selection?.accountId === account.id
         ? {...account, defaultModel: status.selection.modelId}
         : account;
     const result = await this.ports.validateAccount(target, signal, generate);
     this.notifyStateChange();
-    return `Connected: ${account.alias}; ${result.models} models; validated via ${result.validation}. Runtime and private settings loaded.${configProblems}`;
+    return appendDiagnostics(
+      `Connected: ${account.alias}; ${result.models} models; validated via ${result.validation}. Runtime and private settings loaded.${configProblems}`,
+    );
   }
 
   useAccount(idOrAlias: string): Account {
@@ -4046,6 +4103,22 @@ export class FutrynClient {
   }
 
   private readonly contextMessageBytes = new WeakMap<Message, number>();
+  private readonly contextAuditCache = new WeakMap<
+    readonly Message[],
+    {length: number; lastMessage: Message | undefined; audit: TokenOptimizationAudit}
+  >();
+
+  private auditContext(history: readonly Message[]): TokenOptimizationAudit {
+    if (!history.length) return EMPTY_TOKEN_OPTIMIZATION_AUDIT;
+    const lastMessage = history.at(-1);
+    const cached = this.contextAuditCache.get(history);
+    if (cached && cached.length === history.length && cached.lastMessage === lastMessage) {
+      return cached.audit;
+    }
+    const audit = auditTokenOptimization(history);
+    this.contextAuditCache.set(history, {length: history.length, lastMessage, audit});
+    return audit;
+  }
 
   context(draft = '') {
     const status = this.status();
@@ -4102,6 +4175,8 @@ export class FutrynClient {
     const last = observation?.context ?? null;
     const limit = preview?.limitTokens ?? last?.limitTokens ?? status.activeModel?.contextLimit ?? null;
     const reserve = preview?.outputReserve ?? 0;
+    const tokenOptimization =
+      preview?.tokenOptimization ?? (this.currentSession ? this.auditContext(history) : EMPTY_TOKEN_OPTIMIZATION_AUDIT);
     return {
       autoCompact: this.userPreferences().autoCompact,
       estimateTokens: estimate,
@@ -4126,6 +4201,7 @@ export class FutrynClient {
       metadataAt: status.activeModel?.metadataFetchedAt ?? null,
       projectInstructionBytes: instructionBytes,
       messages: messageCount,
+      tokenOptimization,
     };
   }
 

@@ -18,11 +18,12 @@ import {
   type ProjectContextPort,
   type Selection,
   type SteerOutcome,
+  type TokenOptimizationAudit,
   type ToolDescriptor,
   type ToolPort,
   type Usage,
 } from '@cosmew/contracts';
-import {contextSize, normalizeHistory} from '../context/builder';
+import {auditTokenOptimization, compactModelVisibleHistory, contextSize, normalizeHistory} from '../context/builder';
 import {continuationHistory, useContextSnapshot} from '../context/compaction';
 import {deriveContinuationLedger} from '../context/continuation-ledger';
 import {CacheTelemetry, type CacheRequestTelemetry} from './cache-telemetry';
@@ -77,6 +78,12 @@ export class Conversation {
     bytes: number;
     media: number;
   };
+  private lastTokenAudit?: {
+    source: readonly Message[];
+    length: number;
+    lastMessage: Message | undefined;
+    audit: TokenOptimizationAudit;
+  };
 
   constructor(
     private readonly selection: Selection,
@@ -116,32 +123,67 @@ export class Conversation {
     return this.cacheTracker.entries();
   }
 
+  private resolvePreviewHistory(messages: Message[], snapshot?: ContextSnapshot): Message[] {
+    const recovered = snapshot ? this.store.recover?.(this.id) : undefined;
+    return recovered
+      ? continuationHistory(
+          messages,
+          recovered,
+          deriveContinuationLedger(recovered),
+          this.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens,
+          snapshot,
+        ).messages
+      : useContextSnapshot(messages, snapshot);
+  }
+
   previewContext(draft: Message | undefined, projectBytes: number) {
-    if (this.active?.requestContext) return {...this.active.requestContext, prepared: true as const};
+    if (this.active?.requestContext) {
+      return {
+        ...this.active.requestContext,
+        prepared: true as const,
+        ...(this.active.tokenOptimization ? {tokenOptimization: this.active.tokenOptimization} : {}),
+      };
+    }
     const {messages, snapshot} = this.state;
     let prefix = this.previewHistory;
+    let resolvedHistory: Message[] | undefined;
     if (prefix?.source !== messages || prefix.length !== messages.length || prefix.snapshot !== snapshot) {
-      const recovered = snapshot ? this.store.recover?.(this.id) : undefined;
-      const history = recovered
-        ? continuationHistory(
-            messages,
-            recovered,
-            deriveContinuationLedger(recovered),
-            this.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens,
-            snapshot,
-          ).messages
-        : useContextSnapshot(messages, snapshot);
-      prefix = {source: messages, length: messages.length, snapshot, count: history.length, ...contextSize(history)};
+      resolvedHistory = this.resolvePreviewHistory(messages, snapshot);
+      prefix = {
+        source: messages,
+        length: messages.length,
+        snapshot,
+        count: resolvedHistory.length,
+        ...contextSize(resolvedHistory),
+      };
       this.previewHistory = prefix;
     }
+    const lastMessage = messages.at(-1);
+    let tokenOptimization: TokenOptimizationAudit;
+    if (
+      this.lastTokenAudit &&
+      this.lastTokenAudit.source === messages &&
+      this.lastTokenAudit.length === messages.length &&
+      this.lastTokenAudit.lastMessage === lastMessage
+    ) {
+      tokenOptimization = this.lastTokenAudit.audit;
+    } else {
+      const history = resolvedHistory ?? this.resolvePreviewHistory(messages, snapshot);
+      const compacted = compactModelVisibleHistory(history);
+      tokenOptimization = auditTokenOptimization(history, this.readVisibility.project(compacted, 0).messages);
+      this.lastTokenAudit = {source: messages, length: messages.length, lastMessage, audit: tokenOptimization};
+    }
     const queued = this.state.pendingInput.map(input => input.message);
-    return estimateInitialContext(
-      [...queued, ...(draft ? [draft] : [])],
-      {descriptors: () => this.requestToolDescriptors(false)},
-      this.options,
-      projectBytes,
-      prefix,
-    );
+    return {
+      ...estimateInitialContext(
+        [...queued, ...(draft ? [draft] : [])],
+        {descriptors: () => this.requestToolDescriptors(false)},
+        this.options,
+        projectBytes,
+        prefix,
+      ),
+      tokenOptimization,
+    };
   }
 
   private requestToolDescriptors(capture: boolean): ToolDescriptor[] {
@@ -327,7 +369,10 @@ export class Conversation {
     this.running = true;
     try {
       const outcome = await compactConversation(this.host(), instructions, signal);
-      if (outcome.compacted) this.cacheTracker.markCompacted();
+      if (outcome.compacted) {
+        this.cacheTracker.markCompacted();
+        this.lastTokenAudit = undefined;
+      }
       return outcome;
     } finally {
       this.running = false;
@@ -353,8 +398,26 @@ export class Conversation {
       },
       release: turn => {
         if (this.active === turn) {
+          if (turn.tokenOptimization) {
+            this.lastTokenAudit = {
+              source: this.state.messages,
+              length: this.state.messages.length,
+              lastMessage: this.state.messages.at(-1),
+              audit: turn.tokenOptimization,
+            };
+          }
           this.active = undefined;
           this.lastSteer = undefined;
+        }
+      },
+      refreshTokenAudit: turn => {
+        if (turn.tokenOptimization) {
+          this.lastTokenAudit = {
+            source: this.state.messages,
+            length: this.state.messages.length,
+            lastMessage: this.state.messages.at(-1),
+            audit: turn.tokenOptimization,
+          };
         }
       },
       claimSessionStartHooks: () => {

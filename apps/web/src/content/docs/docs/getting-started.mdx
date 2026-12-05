@@ -1,0 +1,85 @@
+---
+title: Getting Started
+description: Install Cosmew via npm, Bun, pnpm, or source, review folder trust, and run your first terminal coding session.
+---
+
+Cosmew is a coding agent harness built with **TypeScript** and **Bun**. It connects directly to your chosen model APIs and runs its own agent loop, tools, permissions, OS sandbox, MCP client, and subagents inside a fullscreen terminal interface.
+
+## Installation
+
+### Package managers (recommended)
+
+Cosmew publishes a lightweight CLI wrapper alongside platform-native binaries for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`).
+
+```sh
+# npm
+npm install -g cosmew
+
+# bun
+bun add -g cosmew
+
+# pnpm
+pnpm add -g cosmew
+```
+
+Verify the installation and check available commands:
+
+```sh
+cosmew --version
+cosmew --help
+```
+
+### Run from source
+
+Running directly from source requires **Bun 1.4.4** and **Git**. No separate build step is needed:
+
+```sh
+git clone https://github.com/nguyenhuynhdt37/cosmew.git
+cd cosmew
+bun install --frozen-lockfile --ignore-scripts
+bun run link:cli
+```
+
+Bun registers `cosmew` inside its global bin directory (typically `~/.bun/bin`). Add that directory to your `PATH` if `cosmew` is not recognized, or run `bun run cosmew` directly inside the repository checkout.
+
+## Open your first project
+
+Navigate to any codebase and launch the fullscreen TUI:
+
+```sh
+cd /path/to/your-project
+cosmew
+```
+
+On first launch, Cosmew walks you through three quick setup steps:
+
+1. **Choose a theme** (`COSMEW Default`, `Dark`, `Light`, `GitHub Dark`, `GitHub Light`, or live ASCII wallpapers). Preferences persist in `~/.cosmew/settings.json`.
+2. **Sign in (optional at startup)** via `/login` or connect later before your first generation request.
+3. **Review folder trust** so repository files remain strictly scoped to the approved workspace.
+
+## Connect a model and start coding
+
+Inside the TUI composer, type:
+
+```text
+/login
+/model
+Explain how this repository is structured and identify any fragile error boundaries.
+```
+
+- `/login` (or `/connect`) searches supported providers and custom gateways, storing API keys inside the **OS keyring** or explicit environment variable references (`--env`).
+- `/model` searches across connected accounts, recent models, and reasoning effort capabilities. Selecting a model from a disconnected provider prompts sign-in and automatically returns you to your selection.
+- When you are ready for read-only exploration before making edits, press `Shift+Tab` until the footer reads `plan`, or run `/plan`.
+
+## Local storage overview
+
+| Path | Purpose |
+| --- | --- |
+| `~/.cosmew/config.toml` | User-defined model providers (`[model_providers.<id>]`). |
+| `~/.cosmew/settings.json` | User permissions, sandbox defaults, appearance, and update settings. |
+| `~/.cosmew/mcp.json` | User MCP server definitions (stdio and HTTP). |
+| `~/.cosmew/provider-auth.sqlite` | Local account metadata, durable conversations, and tool evidence. |
+| `.cosmew/settings.json` | Shared project overrides (widening rules require SHA-256 trust consent). |
+| `.cosmew/settings.local.json` | Local project overrides (gitignored, subject to trust checks). |
+
+Set `COSMEW_HOME` to override the user state directory.

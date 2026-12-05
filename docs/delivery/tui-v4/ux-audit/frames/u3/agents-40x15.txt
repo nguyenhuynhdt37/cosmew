@@ -5,11 +5,11 @@
  ▀██▄██▀
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents
-    Actions
-  ❯ Refresh
+  Ext MCP Plug Hook Skill [Agent]
+    Child runs
+  ❯ completed · Inspect parser tests
     Types
     explore
-    Child runs
-    completed · Inspect parser tests
-  ↑/↓ move · Enter select · Esc close
+    explore · child-1
+  Enter details · r refresh · Esc
+  close

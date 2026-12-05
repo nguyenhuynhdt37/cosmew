@@ -18,7 +18,20 @@ import {
 } from '@cosmew/contracts';
 import {groupEvents, reconstructConversation, type EventRow, type TurnRow} from './journal-reconstruction';
 const owner = crypto.randomUUID();
-const MAX_JOURNAL_CACHE_ENTRIES = 16;
+const MAX_JOURNAL_CACHE_ENTRIES = 64;
+export interface SharedDbRevisions {
+  revisions: Map<string, number>;
+  listRevision: number;
+}
+const sharedDbRevisions = new WeakMap<Database, SharedDbRevisions>();
+export function getSharedDbRevisions(db: Database): SharedDbRevisions {
+  let state = sharedDbRevisions.get(db);
+  if (!state) {
+    state = {revisions: new Map(), listRevision: 0};
+    sharedDbRevisions.set(db, state);
+  }
+  return state;
+}
 export const isProcessAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -66,11 +79,13 @@ function cloneRecovered(recovered: RecoveredConversation): RecoveredConversation
 /** SQLite owns ordered execution evidence. Reading it never invokes a tool or restores a grant. */
 export class ExecutionJournal {
   private readonly cache = new Map<string, JournalCacheEntry>();
+  private readonly shared: SharedDbRevisions;
   private readonly insertText: Statement<{seq: number}, [string, string, string, string, string]>;
   constructor(
     private readonly db: Database,
     private readonly redact: (value: string) => string,
   ) {
+    this.shared = getSharedDbRevisions(db);
     // One SQLite statement owns the lock, owner check, sequence and insert.
     this.insertText = db.query(`INSERT INTO conversation_events (conversation,seq,turn_id,at,data)
       SELECT ?1, (SELECT COALESCE(MAX(seq),0)+1 FROM conversation_events WHERE conversation=?1), ?2, ?3, ?4
@@ -78,16 +93,19 @@ export class ExecutionJournal {
         WHERE conversation=?1 AND id=?2 AND owner=?5 AND state IN ('pending','running'))
       RETURNING seq`);
   }
+  private bumpRevision(id: string): void {
+    this.shared.revisions.set(id, (this.shared.revisions.get(id) ?? 0) + 1);
+  }
   invalidate(id: string): void {
     this.cache.delete(id);
+    this.bumpRevision(id);
   }
   hasLiveForeignOwner(id: string): boolean {
     return this.cache.get(id)?.hasLiveForeignOwner ?? false;
   }
-  private dbVersion(): string {
+  private dbVersion(id: string): string {
     const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
-    const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
-    return `${dataVersion}:${totalChanges}`;
+    return `${dataVersion}:${this.shared.revisions.get(id) ?? 0}`;
   }
   private setCache(id: string, entry: JournalCacheEntry): void {
     if (this.cache.has(id)) this.cache.delete(id);
@@ -131,6 +149,7 @@ export class ExecutionJournal {
       .query("INSERT INTO execution_turns VALUES(?,?,?,NULL,'pending',?,?)")
       .run(id, turnId, revision, process.pid, owner);
     this.append(id, turnId, {type: 'user.accepted', message: user, ...(carried.length ? {carried} : {})});
+    this.bumpRevision(id);
   }
   record(id: string, turnId: string, event: ExecutionEventData): number {
     try {
@@ -139,9 +158,10 @@ export class ExecutionJournal {
         const data = JSON.stringify({type: event.type, text: this.redact(event.text)});
         const row = this.insertText.get(id, turnId, new Date().toISOString(), data, owner);
         if (!row) throw new FutrynError('STORAGE');
+        this.bumpRevision(id);
         return row.seq;
       }
-      return this.db
+      const seq = this.db
         .transaction(() => {
           if (
             event.type === 'user.accepted' ||
@@ -164,6 +184,8 @@ export class ExecutionJournal {
           return this.append(id, turnId, event);
         })
         .immediate();
+      this.bumpRevision(id);
+      return seq;
     } catch (e) {
       if (e instanceof FutrynError) throw e;
       throw new FutrynError('STORAGE');
@@ -197,10 +219,11 @@ export class ExecutionJournal {
         this.append(id, row.id, {type: 'requirement.superseded', id: requirementId, byId});
       })
       .immediate();
+    this.bumpRevision(id);
   }
   recordVerification(id: string, turnId: string, verdict: VerificationVerdict): number {
     try {
-      return this.db
+      const seq = this.db
         .transaction(() => {
           this.abandonDead(id);
           if (
@@ -218,6 +241,8 @@ export class ExecutionJournal {
           return this.append(id, row.id, {type: 'verification.completed', verdict});
         })
         .immediate();
+      this.bumpRevision(id);
+      return seq;
     } catch (e) {
       if (e instanceof FutrynError) throw e;
       throw new FutrynError('STORAGE');
@@ -239,6 +264,7 @@ export class ExecutionJournal {
       .query('UPDATE execution_turns SET state=?,end_revision=? WHERE conversation=? AND id=?')
       .run(state, current, id, row.id);
     this.append(id, row.id, {type: 'turn.finished', state, ...(errorCode ? {errorCode} : {})});
+    this.bumpRevision(id);
   }
   abandonDead(id: string): void {
     const rows = this.db
@@ -263,6 +289,7 @@ export class ExecutionJournal {
             .query('UPDATE turn_receipts SET data=? WHERE conversation=? AND revision=?')
             .run(JSON.stringify(data), id, row.user_revision);
         }
+        this.bumpRevision(id);
       }
   }
   task(id: string, task: ActiveTaskCheckpoint): void {
@@ -272,6 +299,7 @@ export class ExecutionJournal {
         'INSERT INTO conversation_checkpoints(conversation,task) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET task=excluded.task',
       )
       .run(id, JSON.stringify(data));
+    this.bumpRevision(id);
   }
   snapshot(id: string, snapshot: ContextSnapshot): void {
     const data = contextSnapshotSchema.parse(this.clean(snapshot));
@@ -280,6 +308,7 @@ export class ExecutionJournal {
         'INSERT INTO conversation_checkpoints(conversation,context) VALUES(?,?) ON CONFLICT(conversation) DO UPDATE SET context=excluded.context',
       )
       .run(id, JSON.stringify(data));
+    this.bumpRevision(id);
   }
   /**
    * Rebuild the conversation from durable evidence: legacy messages plus every journaled turn,
@@ -290,7 +319,7 @@ export class ExecutionJournal {
     try {
       const sig = legacySignature(legacy);
       const cached = this.cache.get(id);
-      const versionBefore = this.dbVersion();
+      const versionBefore = this.dbVersion(id);
       if (
         cached &&
         !cached.hasLiveForeignOwner &&
@@ -409,7 +438,7 @@ export class ExecutionJournal {
         turns: result.turns,
         legacySignature: sig,
         recovered: result.recovered,
-        dbVersion: this.dbVersion(),
+        dbVersion: this.dbVersion(id),
         hasLiveForeignOwner: result.hasLiveForeignOwner,
       });
       return cloneRecovered(result.recovered);

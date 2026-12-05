@@ -21,7 +21,7 @@ export function enterPlanHandler(options: ToolDispatcherOptions): ToolHandler {
       capability: 'agent.state',
       parallel: false,
       description:
-        'Enter read-only Plan mode before coding complex multi-file or architectural tasks. Explore, draft with write_plan, then call exit_plan_mode.',
+        'Enter read-only Plan mode for complex multi-file/arch tasks. Explore, write_plan, then exit_plan_mode.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -80,8 +80,7 @@ export function writePlanHandler(options: ToolDispatcherOptions): ToolHandler {
       name: 'write_plan',
       capability: 'agent.state',
       parallel: false,
-      description:
-        'Save or update the session Markdown plan draft (.md) on disk while in Plan mode before calling exit_plan_mode.',
+      description: 'Save/update Markdown plan (.md) in Plan mode before exit_plan_mode.',
       inputSchema: {
         type: 'object',
         properties: {

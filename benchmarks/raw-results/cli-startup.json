@@ -1,0 +1,50 @@
+{
+  "cosmew": {
+    "--version": {
+      "n": 10,
+      "median_ms": 41.52,
+      "mean_ms": 44.16,
+      "min_ms": 39.8,
+      "max_ms": 72.08
+    },
+    "--help": {
+      "n": 10,
+      "median_ms": 41.32,
+      "mean_ms": 43.95,
+      "min_ms": 37.98,
+      "max_ms": 73.9
+    }
+  },
+  "opencode": {
+    "--version": {
+      "n": 10,
+      "median_ms": 83.85,
+      "mean_ms": 84.2,
+      "min_ms": 82.6,
+      "max_ms": 87.39
+    },
+    "--help": {
+      "n": 10,
+      "median_ms": 83.46,
+      "mean_ms": 83.32,
+      "min_ms": 76.33,
+      "max_ms": 87.56
+    }
+  },
+  "codex": {
+    "--version": {
+      "n": 10,
+      "median_ms": 21.34,
+      "mean_ms": 22.92,
+      "min_ms": 19.68,
+      "max_ms": 40.89
+    },
+    "--help": {
+      "n": 10,
+      "median_ms": 21.47,
+      "mean_ms": 21.19,
+      "min_ms": 19.97,
+      "max_ms": 21.69
+    }
+  }
+}

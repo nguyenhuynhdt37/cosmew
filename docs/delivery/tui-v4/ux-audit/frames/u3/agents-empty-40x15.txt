@@ -5,11 +5,11 @@
   ⎿  Resume cancelled
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents
+  Ext MCP Plug Hook Skill [Agent]
   No child agents in this session.
   Ask Cosmew to delegate a task.
-    Actions
-  ❯ Refresh
     Types
-    explore
-  ↑/↓ move · Enter select · Esc close
+  ❯ explore
+    Built-in · Read files
+  Enter details · r refresh · Esc
+  close

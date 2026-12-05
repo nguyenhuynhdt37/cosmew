@@ -5,13 +5,11 @@ exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
   Agents
   No child agents in this session.
   Ask Cosmew to delegate a task.
-    Actions
-  ❯ Refresh
     Types
-    explore  Built-in · Read files
+  ❯ explore  Built-in · Read files
 
-  ↑/↓ to navigate · Enter to select ·
-  Esc to close"
+  Enter details · r refresh · Esc
+  close"
 `;
 
 exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
@@ -19,12 +17,10 @@ exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 80 column
   Agents
   No child agents in this session.
   Ask Cosmew to delegate a task.
-    Actions
-  ❯ Refresh
     Types
-    explore  Built-in · Read files
+  ❯ explore  Built-in · Read files
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Enter details · r refresh · / filter · Esc close"
 `;
 
 exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
@@ -32,10 +28,8 @@ exports[`AgentsDialog Ink/Solid frame equivalence matches Ink frame at 120 colum
   Agents
   No child agents in this session.
   Ask Cosmew to delegate a task.
-    Actions
-  ❯ Refresh
     Types
-    explore  Built-in · Read files
+  ❯ explore  Built-in · Read files
 
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  Enter details · r refresh · / filter · Esc close"
 `;

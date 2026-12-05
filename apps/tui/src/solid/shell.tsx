@@ -1062,8 +1062,12 @@ export function SolidShell(props: SolidShellProps) {
     onCleanup(keymapStore.subscribe(show));
   });
   const toastInTranscript = () => !scrollBack() && !composer.search && !props.slots?.transcript;
-  const activity = () =>
-    submission.busy() || composer.busy || shellCall() ? transcript.items.findLast(item => item.streaming) : undefined;
+  const activity = createMemo(() =>
+    submission.busy() || composer.busy || shellCall() ? transcript.items.findLast(item => item.streaming) : undefined,
+  );
+  const userTurnCount = createMemo(
+    () => transcript.items.filter(item => item.role === 'user' && !taskNotificationSummary(item.content)).length,
+  );
   const activityVisible = createMemo(() => !!activity() && !detail.detailed && !overlay.active);
   const activityPhase = createMemo(() => status().phase);
   createEffect(() => {
@@ -1281,11 +1285,7 @@ export function SolidShell(props: SolidShellProps) {
                                     ? 'Running tools'
                                     : 'Working'
                             }
-                            tip={spinnerTip(
-                              transcript.items.filter(
-                                item => item.role === 'user' && !taskNotificationSummary(item.content),
-                              ).length,
-                            )}
+                            tip={spinnerTip(userTurnCount())}
                             width={terminal().columns}
                           />
                           <Show when={!props.slots?.plan && submission.busy() && plan.todosVisible}>

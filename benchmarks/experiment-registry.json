@@ -1,0 +1,92 @@
+[
+  {
+    "id": "EXP01",
+    "name": "Correctness",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP02",
+    "name": "Token",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP03",
+    "name": "Cold provider cache",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP04",
+    "name": "Warm provider cache",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP05",
+    "name": "Context",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP06",
+    "name": "Equal token budget",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP07",
+    "name": "Equal time budget",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP08",
+    "name": "Runtime",
+    "status": "PARTIAL",
+    "evidence": "raw-results/raw-runs.jsonl (PTY onboarding, chưa đăng nhập)"
+  },
+  {
+    "id": "EXP09",
+    "name": "Resource",
+    "status": "PARTIAL",
+    "evidence": "raw-results/raw-runs.jsonl (PTY onboarding, chưa đăng nhập)"
+  },
+  {
+    "id": "EXP10",
+    "name": "Long session",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP11",
+    "name": "Reliability",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP12",
+    "name": "Security",
+    "status": "PARTIAL",
+    "evidence": "raw-results/security-canary.jsonl (canary trực tiếp Codex)"
+  },
+  {
+    "id": "EXP13",
+    "name": "TUI",
+    "status": "PARTIAL",
+    "evidence": "raw-results/raw-runs.jsonl (PTY onboarding, chưa đăng nhập)"
+  },
+  {
+    "id": "EXP14",
+    "name": "Tool efficiency",
+    "status": "NOT_RUN",
+    "evidence": null
+  },
+  {
+    "id": "EXP15",
+    "name": "Ablation",
+    "status": "NOT_RUN",
+    "evidence": null
+  }
+]

@@ -1,0 +1,35 @@
+[
+  {
+    "harness": "cosmew",
+    "outbound_exact": true,
+    "tool_entries_count": 21,
+    "b09_system_prompt_bytes": 3046,
+    "b09_system_prompt_tokens": 693,
+    "b10_tool_schema_bytes": 12556,
+    "b10_tool_schema_tokens": 3438,
+    "total_overhead_tokens": 4131,
+    "tokenizer": "o200k_base"
+  },
+  {
+    "harness": "opencode",
+    "outbound_exact": true,
+    "tool_entries_count": 13,
+    "b09_system_prompt_bytes": 14094,
+    "b09_system_prompt_tokens": 3664,
+    "b10_tool_schema_bytes": 17789,
+    "b10_tool_schema_tokens": 4241,
+    "total_overhead_tokens": 7905,
+    "tokenizer": "o200k_base"
+  },
+  {
+    "harness": "codex",
+    "outbound_exact": true,
+    "tool_entries_count": 1,
+    "b09_system_prompt_bytes": 27651,
+    "b09_system_prompt_tokens": 6097,
+    "b10_tool_schema_bytes": 25349,
+    "b10_tool_schema_tokens": 6250,
+    "total_overhead_tokens": 12347,
+    "tokenizer": "o200k_base"
+  }
+]

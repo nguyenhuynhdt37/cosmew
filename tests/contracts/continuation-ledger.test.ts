@@ -239,3 +239,151 @@ test('a supersession whose replacement is outside the rewind prefix does not aff
     'Use CSV for this export.',
   );
 });
+
+test('missingLedgerItems handles duplicate toolCallIds, out-of-order calls, resolved checks, and superseded requirements identically to O(N*M)', () => {
+  const events: ExecutionEventData[] = [
+    {type: 'user.accepted', message: accepted},
+    {type: 'user.steered', steerId: 's-1', message: steer},
+    {type: 'user.steered', steerId: 's-2', message: {role: 'user', content: steer.content}},
+    {type: 'requirement.superseded', id: 'user:1', byId: 'user:2'},
+    ...run('c-visible', 'bun test a', 1),
+    ...run('c-dup', 'bun test b', 1),
+    ...run('c-after', 'bun test c', 1),
+    ...run('c-shadowed', 'bun test d', 1),
+    ...run('c-post-call', 'bun test e', 1),
+    ...run('c-resolved', 'bun test f', 1),
+    ...run('c-resolved', 'bun test f', 0),
+  ];
+  const recovery = execution(events, [accepted, steer, {role: 'user', content: steer.content}]);
+  const ledger = deriveContinuationLedger(recovery);
+
+  const visibleResult = (cmd: string): Message => ({
+    role: 'tool',
+    toolCallId: cmd,
+    toolName: 'exec_command',
+    content: `Exit code: 1\nOutput:\n${diagnostics}`,
+  });
+
+  const history: Message[] = [
+    // Only 1 occurrence of steer text + 1 synthetic notification (must not satisfy the 2nd identical requirement).
+    steer,
+    {role: 'user', content: '<task-notification>\nBackground command "done"\n</task-notification>'},
+    // c-visible: valid call strictly before result.
+    {role: 'assistant', content: '', toolCalls: [{id: 'c-visible', name: 'exec_command', input: {cmd: 'bun test a'}}]},
+    visibleResult('c-visible'),
+    // c-dup: duplicate toolCallId -> must NOT be considered visible.
+    {role: 'assistant', content: '', toolCalls: [{id: 'c-dup', name: 'exec_command', input: {cmd: 'bun test b'}}]},
+    visibleResult('c-dup'),
+    visibleResult('c-dup'),
+    // c-after: call appears AFTER result -> must NOT be considered visible.
+    visibleResult('c-after'),
+    {role: 'assistant', content: '', toolCalls: [{id: 'c-after', name: 'exec_command', input: {cmd: 'bun test c'}}]},
+    // c-shadowed: nearest call before result is a mismatched command -> must NOT fall back to older call.
+    {role: 'assistant', content: '', toolCalls: [{id: 'c-shadowed', name: 'exec_command', input: {cmd: 'bun test d'}}]},
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [{id: 'c-shadowed', name: 'exec_command', input: {cmd: 'bun test wrong'}}],
+    },
+    visibleResult('c-shadowed'),
+    // c-post-call: valid call before result, plus an unrelated call with same id after result -> remains visible.
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [{id: 'c-post-call', name: 'exec_command', input: {cmd: 'bun test e'}}],
+    },
+    visibleResult('c-post-call'),
+    {role: 'assistant', content: '', toolCalls: [{id: 'c-post-call', name: 'read', input: {path: 'x'}}]},
+  ];
+
+  // Include a historical frame carrying the unresolved version of `c-resolved` so resolved follow-up is also checked.
+  const unresolvedVersion = ledgerFrame([
+    {
+      id: `${ledger.checks[5]!.id}:failed`,
+      text: 'historical unresolved',
+      check: {...ledger.checks[5]!, resolved: false, resolvedBy: undefined},
+    },
+  ])!;
+  history.push(unresolvedVersion.message);
+
+  const res = missingLedgerItems(history, ledger, [unresolvedVersion], 8_000);
+  // Active requirements: two copies of `steer` (`user:1` was superseded); 1 is in history -> 1 missing.
+  expect(res.items.filter(item => item.requirement).map(item => item.requirement!.text)).toEqual([steer.content]);
+  // Checks visible: c-visible, c-post-call. Checks missing: c-dup, c-after, c-shadowed, and resolved c-resolved (seq 6).
+  const missingCheckIds = res.items.filter(item => item.check).map(item => item.check!.callId);
+  expect(missingCheckIds).toEqual(['c-dup', 'c-after', 'c-shadowed', 'c-resolved']);
+  expect(res.counts).toEqual({
+    required: 2 + 6,
+    present: 1 + 2,
+    restored: 0,
+    missing: 1 + 4,
+  });
+
+  // Same-message call+result must also be treated as missing because call is not strictly prior to result.
+  const sameMsgHistory: Message[] = [
+    {
+      role: 'assistant',
+      content: `Exit code: 1\nOutput:\n${diagnostics}`,
+      toolCallId: 'c-visible',
+      toolCalls: [{id: 'c-visible', name: 'exec_command', input: {cmd: 'bun test a'}}],
+    },
+  ];
+  const sameMsgRes = missingLedgerItems(sameMsgHistory, ledger, [], 8_000);
+  expect(sameMsgRes.items.some(item => item.check?.callId === 'c-visible')).toBe(true);
+});
+
+test('missingLedgerItems matches reference visibleCheck semantics across mixed multi-check histories', () => {
+  const referenceVisibleCheck = (
+    history: readonly Message[],
+    check: ReturnType<typeof deriveContinuationLedger>['checks'][number],
+  ) => {
+    if (check.stale || check.resolved) return false;
+    const index = history.findLastIndex(message => message.toolCallId === check.callId);
+    if (index === -1 || history.findIndex(message => message.toolCallId === check.callId) !== index) return false;
+    const result = history[index]!;
+    const call = history.slice(0, index).findLast(message => message.toolCalls?.some(c => c.id === check.callId));
+    return (
+      !!call?.toolCalls?.some(
+        c =>
+          c.id === check.callId &&
+          c.name === 'exec_command' &&
+          typeof (c.input as {cmd?: unknown})?.cmd === 'string' &&
+          (c.input as {cmd: string}).cmd === check.command,
+      ) &&
+      (typeof check.exitCode === 'number'
+        ? result.content.startsWith(`Exit code: ${check.exitCode}\n`)
+        : check.status === 'running' && result.content.startsWith('Running session: ')) &&
+      check.excerpt.every(line => result.content.includes(line))
+    );
+  };
+
+  const events: ExecutionEventData[] = [
+    {type: 'user.accepted', message: accepted},
+    ...run('k1', 'cmd-1', 1),
+    ...run('k2', 'cmd-2', 1),
+    ...run('k3', 'cmd-3', 1),
+    ...trackedWrite,
+    ...run('k4', 'cmd-4', 1),
+  ];
+  const recovery = execution(events, [accepted]);
+  const ledger = deriveContinuationLedger(recovery);
+
+  const history: Message[] = [
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [
+        {id: 'k1', name: 'exec_command', input: {cmd: 'cmd-1'}},
+        {id: 'k2', name: 'exec_command', input: {cmd: 'cmd-2'}},
+      ],
+    },
+    {role: 'tool', toolCallId: 'k1', toolName: 'exec_command', content: `Exit code: 1\nOutput:\n${diagnostics}`},
+    {role: 'tool', toolCallId: 'k4', toolName: 'exec_command', content: `Exit code: 1\nOutput:\n${diagnostics}`},
+    {role: 'assistant', content: '', toolCalls: [{id: 'k4', name: 'exec_command', input: {cmd: 'cmd-4'}}]},
+    {role: 'tool', toolCallId: 'k2', toolName: 'exec_command', content: `Exit code: 1\nOutput:\nwrong excerpt`},
+  ];
+  const actual = missingLedgerItems(history, ledger, [], 8_000);
+  const expectedMissingChecks = ledger.checks.filter(c => !referenceVisibleCheck(history, c)).map(c => c.id);
+  expect(actual.items.filter(i => i.check).map(i => i.check!.id)).toEqual(expectedMissingChecks);
+  expect(expectedMissingChecks).toEqual(['check:3', 'check:5', 'check:7', 'check:11']);
+});

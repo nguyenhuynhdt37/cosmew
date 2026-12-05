@@ -210,7 +210,7 @@ test('Codex usage is cumulative and unavailable subcounts stay null', () => {
     observedToolCalls: 1,
     modelRequests: null,
     firstModelOutputMs: 10,
-    estimatedUSD: 0.000324,
+    estimatedUSD: 0.000164,
     answer: 'BENCH_RESULT: completed',
   });
 });
@@ -263,6 +263,7 @@ test('Cosmew ablation disables one feature and clears inherited optimization ove
     );
     expect(withoutLsp.env.COSMEW_OPT_MODE).toBe('on');
     expect(withoutLsp.env.COSMEW_OPT_OUTPUT_FOLD).toBeUndefined();
+    expect(withoutLsp.argv).toContain('Tool(inspect_settings)');
     expect(withoutLsp.argv).toContain('Tool(lsp)');
     expect(withoutLsp.argv).toContain('Tool(lsp_rename)');
   } finally {

@@ -5,11 +5,11 @@
  ▀██▄██▀
 
 
+
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Permissions
-  Blocked [Allow] Ask Deny Mode Dirs
-  Cosmew won't ask before using
-  allowed tools.
+  [Rules] Mode Blocked Dirs
+  [All] Allow(0) Ask(0) Deny(0)
   ❯ Add a new rule…
-  Enter add rule
-  ↑/↓ move · ←/→ switch · Esc close
+  Enter add rule · c type
+  ↑/↓ move · Tab switch · Esc close

@@ -1,4 +1,4 @@
-import {CONTEXT_COMPACTION_FRACTION, PERMISSION_MODE_LABELS} from '@cosmew/contracts';
+import {CONTEXT_COMPACTION_FRACTION, PERMISSION_MODE_LABELS, type TokenOptimizationAudit} from '@cosmew/contracts';
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import type {ReportKind} from './types';
 
@@ -180,6 +180,15 @@ const field = (label: string, value: string) => label.padEnd(16) + value;
 const tokens = (input: number | null | undefined, output: number | null | undefined) =>
   input == null && output == null ? 'Not reported' : `${short(input)} in · ${short(output)} out`;
 
+export function formatTokenOptimizationSummary(opt: TokenOptimizationAudit): string {
+  const net =
+    opt.netSavedTokens >= 0
+      ? `+${contextTokens(opt.netSavedTokens)}`
+      : `-${contextTokens(Math.abs(opt.netSavedTokens))}`;
+  const refetch = opt.refetchTokens > 0 ? `, refetch ~${contextTokens(opt.refetchTokens)}` : '';
+  return `${opt.verdict} · saved ~${contextTokens(opt.grossSavedTokens)}${refetch}, net ${net}`;
+}
+
 function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: string[], details: boolean): string[] {
   if (!details) {
     if (!usage.turns && !usage.historicalTurns)
@@ -285,6 +294,9 @@ export function reportRows(client: UsageClient, kind: ReportKind, draft = '', de
         ...(ratio == null
           ? []
           : ['', `${'━'.repeat(filled)}${'─'.repeat(16 - filled)}  ${display.measured ? '' : '~'}${ratio}%`]),
+        ...(context.tokenOptimization?.verdict && context.tokenOptimization.verdict !== 'idle'
+          ? [field('Optimization', formatTokenOptimizationSummary(context.tokenOptimization))]
+          : []),
         '',
         context.estimateSource === 'history'
           ? 'Estimate includes chat history and draft.'
@@ -372,6 +384,17 @@ export function reportRows(client: UsageClient, kind: ReportKind, draft = '', de
     'This historical measurement is not the next request estimate.',
     'Session cumulative token consumption is not context occupancy.',
     `At ${CONTEXT_COMPACTION_FRACTION * 100}% of the context window, automatic compaction tries to summarize older history. /compact runs on demand when idle.`,
+    ...(context.tokenOptimization
+      ? [
+          '',
+          'TOKEN OPTIMIZATION REVIEW',
+          `Verdict: ${context.tokenOptimization.verdict}`,
+          `Saved (model-visible): ~${count(context.tokenOptimization.grossSavedTokens)} tokens (${count(context.tokenOptimization.grossSavedBytes)} bytes · history ${count(context.tokenOptimization.historyCompactionSavedTokens)}, elision ${count(context.tokenOptimization.readElisionSavedTokens)}, folding ${count(context.tokenOptimization.outputFoldingSavedTokens)}, pruning ${count(context.tokenOptimization.prunedSavedTokens)}, truncation ${count(context.tokenOptimization.truncationSavedTokens)})`,
+          `Refetch overhead: ~${count(context.tokenOptimization.refetchTokens)} tokens (${count(context.tokenOptimization.archiveRetrievals)} archive retrieval(s), ${count(context.tokenOptimization.rereadsAfterCompaction)} reread(s))`,
+          `Net gain: ${context.tokenOptimization.netSavedTokens >= 0 ? '+' : '-'}${count(Math.abs(context.tokenOptimization.netSavedTokens))} tokens`,
+          `Review notes: ${context.tokenOptimization.reasons.length ? context.tokenOptimization.reasons.join('; ') : 'No over-optimization signals detected.'}`,
+        ]
+      : []),
   ];
   if (kind === 'context') return contextRows;
   return [
@@ -428,6 +451,7 @@ export interface ContextBlock {
   /** One line under "MCP tools · /mcp". Empty config stays "User mcp.json". */
   mcpNote: string;
   note: string;
+  tokenOptimization?: TokenOptimizationAudit;
 }
 export const CONTEXT_COLUMNS = 20;
 export const CONTEXT_ROWS = 7;
@@ -492,6 +516,9 @@ export function contextBlock(client: UsageClient, draft = ''): ContextBlock {
       context.estimateSource === 'history'
         ? 'System prompt and tool schemas are not measured.'
         : 'Provider-added framing is outside the estimate. Drafts use context available before sending.',
+    ...(context.tokenOptimization?.verdict && context.tokenOptimization.verdict !== 'idle'
+      ? {tokenOptimization: context.tokenOptimization}
+      : {}),
   };
 }
 function mcpContextNote(client: UsageClient): string {
@@ -533,6 +560,9 @@ export function contextText(block: ContextBlock): string[] {
     '',
     'Skills · /skills',
     `└ ${block.skills} skills`,
+    ...(block.tokenOptimization
+      ? ['', `Optimization: ${formatTokenOptimizationSummary(block.tokenOptimization)}`]
+      : []),
     '',
     block.note,
   ];

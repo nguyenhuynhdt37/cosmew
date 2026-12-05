@@ -67,18 +67,46 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
       .immediate();
     return id;
   }
+  private allowedSessions(scope: OutputArchiveScope): string[] {
+    const unique = new Set<string>();
+    if (scope.session) unique.add(scope.session);
+    for (const inherited of scope.inheritedSessions ?? []) {
+      if (inherited) unique.add(inherited);
+    }
+    return [...unique];
+  }
   get(scope: OutputArchiveScope, outputId: string): ArchivedToolOutput | undefined {
-    const row = this.db
-      .query('SELECT data FROM tool_output_archive WHERE id=? AND workspace=? AND session=? AND created>=?')
-      .get(outputId, scope.workspace, scope.session, this.now() - RETENTION_MS) as {data: string} | null;
+    const sessions = this.allowedSessions(scope);
+    if (!sessions.length) return undefined;
+    const minCreated = this.now() - RETENTION_MS;
+    const row =
+      sessions.length === 1
+        ? (this.db
+            .query('SELECT data FROM tool_output_archive WHERE id=? AND workspace=? AND session=? AND created>=?')
+            .get(outputId, scope.workspace, sessions[0]!, minCreated) as {data: string} | null)
+        : (this.db
+            .query(
+              `SELECT data FROM tool_output_archive WHERE id=? AND workspace=? AND session IN (${sessions.map(() => '?').join(',')}) AND created>=?`,
+            )
+            .get(outputId, scope.workspace, ...sessions, minCreated) as {data: string} | null);
     return row ? {...JSON.parse(row.data), outputId} : undefined;
   }
 
   has(scope: OutputArchiveScope, outputId: string, permissionContext: string): boolean {
+    const sessions = this.allowedSessions(scope);
+    if (!sessions.length) return false;
+    const minCreated = this.now() - RETENTION_MS;
+    if (sessions.length === 1) {
+      return !!this.db
+        .query(
+          "SELECT 1 FROM tool_output_archive WHERE id=? AND workspace=? AND session=? AND created>=? AND json_extract(data, '$.permissionContext')=?",
+        )
+        .get(outputId, scope.workspace, sessions[0]!, minCreated, permissionContext);
+    }
     return !!this.db
       .query(
-        "SELECT 1 FROM tool_output_archive WHERE id=? AND workspace=? AND session=? AND created>=? AND json_extract(data, '$.permissionContext')=?",
+        `SELECT 1 FROM tool_output_archive WHERE id=? AND workspace=? AND session IN (${sessions.map(() => '?').join(',')}) AND created>=? AND json_extract(data, '$.permissionContext')=?`,
       )
-      .get(outputId, scope.workspace, scope.session, this.now() - RETENTION_MS, permissionContext);
+      .get(outputId, scope.workspace, ...sessions, minCreated, permissionContext);
   }
 }

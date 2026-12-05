@@ -1,0 +1,78 @@
+---
+title: Headless CLI, Updates & Deploy
+description: Automate tasks with cosmew exec JSONL output, self-update safely with SHA-256 verification, and deploy this website anywhere.
+---
+
+Beyond the interactive terminal UI, Cosmew provides headless execution modes for scripts and CI pipelines, verified self-updates, and a static website distribution pipeline.
+
+## Headless automation (`cosmew exec`)
+
+Run single tasks non-interactively with structured JSONL event streaming (`contractVersion: 1.108`) or a clean summary output file:
+
+```sh
+cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
+  --cd /path/to/project \
+  --permission-mode plan \
+  --json \
+  --output-last-message audit-summary.txt
+```
+
+Key flags for unattended execution:
+
+- `--cd, -C <dir>` — Grants explicit working directory consent for the invocation.
+- `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
+- `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
+- `--goal <objective>` — Runs bounded multi-step objective loops.
+- `cosmew acp` — Serves the Agent Client Protocol over stdio for external host integrations.
+
+Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.
+
+## Self-updating Cosmew
+
+Check for or apply updates directly from the CLI or inside the TUI (`/update` or `/upgrade`):
+
+```sh
+cosmew update --check
+cosmew update
+```
+
+Cosmew detects how it was installed (`npm`, `bun`, `pnpm`, `yarn`, `homebrew`, `standalone`, or `source`):
+
+- Package-manager installs delegate cleanly to the active manager.
+- Standalone binary installations verify `SHA256SUMS.txt` before performing an atomic binary replacement and signaling idle background hosts to retire cleanly.
+- Set `COSMEW_NO_UPDATE_CHECK=1` (or `CI=true`) to silence background startup version checks.
+
+## Deploying this website (`apps/web`)
+
+The `@cosmew/web` site compiles to a pure static directory (`apps/web/dist/`) with zero server runtime requirements, making it deployable to a **university subdomain**, **subpath directory**, **Cloudflare Pages**, or **GitHub Pages**.
+
+### 1. University subdomain or custom domain (root `/`)
+
+```sh
+PUBLIC_SITE_URL=https://cosmew.your-university.edu.vn bun run web:build
+```
+
+Upload the contents of `apps/web/dist/` to your static web root (Nginx/Apache) or connect the repository directly to Cloudflare Pages (`Build command: bun run web:build`, `Output directory: apps/web/dist`).
+
+### 2. Subpath mount (`https://school.edu.vn/~user/cosmew` or GitHub Pages)
+
+Pass `PUBLIC_BASE_PATH` so all navigation links, assets, canonical URLs, and Pagefind search indexes resolve under the subpath:
+
+```sh
+PUBLIC_SITE_URL=https://school.edu.vn PUBLIC_BASE_PATH=/~user/cosmew bun run web:build
+```
+
+### Nginx SPA/static snippet for clean URLs
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name cosmew.your-university.edu.vn;
+  root /var/www/cosmew-web;
+  index index.html;
+
+  location / {
+    try_files $uri $uri/ =404;
+  }
+}
+```

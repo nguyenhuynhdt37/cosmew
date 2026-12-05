@@ -12,10 +12,12 @@ import type {
   UserQuestion,
   PermissionDecision,
   PermissionRuleRequest,
+  PermissionRuleSet,
   PermissionPromptRequest,
   SubagentExecutionPort,
   HookPort,
 } from '@cosmew/contracts';
+import {isMcpServerUnconditionallyDenied, isToolUnconditionallyDenied} from '@cosmew/contracts';
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
 import type {SkillCatalog, WorkspaceFingerprintPort, WorkspaceRoot} from '@cosmew/workspace';
@@ -143,6 +145,8 @@ export interface ToolDispatcherOptions {
   networkPolicy?(origin: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current named-tool rule, rechecked after agent_message approval. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
+  /** Effective merged permission rules for unconditional discovery filtering. */
+  permissionRules?(): PermissionRuleSet | undefined;
   /** Live Bash rule decision for dispatcher-managed command authorization. */
   commandPolicy?(request: PermissionRuleRequest): 'allow' | 'ask' | 'deny' | undefined;
   /** Matched user-settings rule for a verification authorization request. */
@@ -366,4 +370,49 @@ export function readDecision(
   if (project === 'deny') return {effect: 'deny', reason: 'project-read-rule'};
   if (project === 'ask' && builtin.effect === 'allow') return {effect: 'ask', reason: 'project-read-rule'};
   return builtin;
+}
+
+/** Fast deep clone for plain JSON descriptor payloads, falling back to structuredClone for exotic values. */
+export function clonePlainJson<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = clonePlainJson(value[i]);
+    return out as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(value);
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) out[key] = clonePlainJson(record[key]);
+  }
+  return out as T;
+}
+
+/**
+ * Advisory discovery check: true only when every possible call to `toolName` is unconditionally
+ * denied by named-tool policy or blanket permission rules. Execution still enforces full policy.
+ */
+export function isToolDiscoveryDenied(
+  options: Pick<ToolDispatcherOptions, 'toolPolicy' | 'permissionRules'>,
+  toolName: string,
+): boolean {
+  if (options.toolPolicy?.(toolName) === 'deny') return true;
+  if (
+    (toolName === 'agent_message' || toolName === 'agent_wait' || toolName === 'agent_close') &&
+    options.toolPolicy?.('agent') === 'deny'
+  ) {
+    return true;
+  }
+  return isToolUnconditionallyDenied(options.permissionRules?.(), toolName);
+}
+
+/** Advisory discovery check: true when every MCP tool/resource on `serverName` is denied. */
+export function isMcpServerDiscoveryDenied(
+  options: Pick<ToolDispatcherOptions, 'toolPolicy' | 'permissionRules'>,
+  serverName: string,
+): boolean {
+  if (options.toolPolicy?.(`mcp__${serverName}`) === 'deny') return true;
+  return isMcpServerUnconditionallyDenied(options.permissionRules?.(), serverName);
 }

@@ -6,6 +6,7 @@ import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js';
 
 const groups = new Set<number>();
 const GRACE_MS = 2000;
+const MAX_MCP_STDIO_LINE_BYTES = 4 * 1024 * 1024;
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
   try {
@@ -30,6 +31,7 @@ export class ProcessGroupStdioTransport implements Transport {
   private readonly exited = Promise.withResolvers<void>();
   private closing?: Promise<void>;
   private finished = false;
+  private pendingLineBytes = 0;
 
   constructor(
     private readonly command: string,
@@ -69,6 +71,19 @@ export class ProcessGroupStdioTransport implements Transport {
       child.stdout.on('error', error => this.onerror?.(error));
       child.stdout.on('data', (chunk: Buffer) => {
         if (this.finished) return;
+        const lastNewline = chunk.lastIndexOf(0x0a);
+        const projectedLineBytes =
+          lastNewline >= 0 ? chunk.byteLength - lastNewline - 1 : this.pendingLineBytes + chunk.byteLength;
+        const maxSingleChunk =
+          lastNewline >= 0
+            ? Math.max(projectedLineBytes, this.pendingLineBytes + chunk.indexOf(0x0a))
+            : projectedLineBytes;
+        if (maxSingleChunk > MAX_MCP_STDIO_LINE_BYTES) {
+          this.onerror?.(new Error('MCP stdio message exceeded maximum 4 MiB line limit.'));
+          void this.close();
+          return;
+        }
+        this.pendingLineBytes = projectedLineBytes;
         try {
           this.buffer.append(chunk);
           for (let message; (message = this.buffer.readMessage()) !== null;) this.onmessage?.(message);
@@ -129,6 +144,7 @@ export class ProcessGroupStdioTransport implements Transport {
   private finish(): void {
     if (this.finished) return;
     this.finished = true;
+    this.pendingLineBytes = 0;
     this.buffer.clear();
     this.child = undefined;
     this.onclose?.();

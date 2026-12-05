@@ -11,6 +11,7 @@ import type {
   ProjectContextPort,
   RequestContext,
   Selection,
+  TokenOptimizationAudit,
   ToolDescriptor,
   ToolPort,
   TurnBudget,
@@ -104,6 +105,7 @@ export interface ActiveTurn {
   /** Set while a model response streams; arriving steering calls it to preempt the response. */
   wake?: () => void;
   requestContext?: RequestContext;
+  tokenOptimization?: TokenOptimizationAudit;
   promptPrefix?: () => ForkedPromptPrefix;
   /** Fold subagent token/cost usage into this running turn's receipt (Wave 2 S5). */
   addUsage?: (usage: Usage) => void;
@@ -153,6 +155,8 @@ export interface TurnHost {
   activate(turn: ActiveTurn): void;
   /** The turn is over; it no longer owns the conversation. */
   release(turn: ActiveTurn): void;
+  /** Re-sync cached token optimization metadata after durable turn history refresh. */
+  refreshTokenAudit?(turn: ActiveTurn): void;
   /** Returns the SessionStart source once per conversation so SessionStart hooks run only on the first turn. */
   claimSessionStartHooks?(): HookSessionStartSource | undefined;
 }

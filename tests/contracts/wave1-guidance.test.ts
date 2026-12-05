@@ -73,12 +73,12 @@ test('guidance and agent tool description stay within prompt size budgets', () =
     'mcp_resource',
   ];
   const fullGuidance = explorationGuidance(allTools);
-  expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(4800);
+  expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(3540);
   expect(fullGuidance).toContain('agent_message');
   expect(fullGuidance).toContain('never spend a final tool-only round');
 
   const agentDesc = buildAgentToolDescription();
-  expect(Buffer.byteLength(agentDesc)).toBeLessThanOrEqual(1050);
+  expect(Buffer.byteLength(agentDesc)).toBeLessThanOrEqual(515);
   expect(agentDesc).toContain('agent_message');
   for (const role of ['explore', 'worker', 'general', 'plan']) expect(agentDesc).toContain(`- ${role}:`);
 });

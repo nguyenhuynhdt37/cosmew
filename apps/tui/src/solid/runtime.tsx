@@ -139,6 +139,14 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     if (process.platform === 'win32') return;
     await new Promise<void>(resolve => {
       process.once('SIGCONT', resolve);
+      if (process.env.COSMEW_WRAPPER_PATH) {
+        try {
+          process.kill(0, 'SIGTSTP');
+          return;
+        } catch {
+          // Fall back to signaling the current PID if signaling the process group is unavailable.
+        }
+      }
       process.kill(process.pid, 'SIGTSTP');
     });
   };

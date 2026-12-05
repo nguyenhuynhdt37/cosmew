@@ -32,7 +32,7 @@ export const readInput = z.strictObject({
 export const readDescriptor = {
   name: 'read',
   description:
-    'Read file/dir (external paths prompt). Max 50 KiB, 1-based offset (-N: last N); clipped line: positive offset + column:1. Resume cursor with path+cursor only (even empty page) or restart. PNG/JPEG/GIF/WebP/PDF <=20 MiB; .ipynb cells.',
+    'Read file/dir (external paths ask). Max 50 KiB, 1-based offset (-N: last N); clipped line: positive offset + column:1. Resume cursor with path+cursor only (even empty page) or restart. PNG/JPEG/GIF/WebP/PDF <=20 MiB; .ipynb cells.',
   inputSchema: {
     type: 'object',
     properties: {

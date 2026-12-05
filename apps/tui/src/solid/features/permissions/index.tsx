@@ -361,31 +361,41 @@ export function PermissionRequestDialog({
   );
 }
 export type PermissionRulesDialogProps = DialogProps;
-const RULE_TABS = ['Recently blocked', 'Allow', 'Ask', 'Deny', 'Mode', 'Workspace'] as const;
+const RULE_TABS = ['Rules', 'Mode & Trust', 'Blocked', 'Workspace'] as const;
 type RuleTab = (typeof RULE_TABS)[number];
+type RuleFilter = 'all' | PermissionRuleEffect;
 const TAB_NOTE: Record<RuleTab, string> = {
-  'Recently blocked': 'Requests that were denied, expired or dismissed in this session.',
-  Allow: "Cosmew won't ask before using allowed tools.",
-  Ask: 'Cosmew will always ask for confirmation before using these tools.',
-  Deny: 'Cosmew will always reject requests to use denied tools.',
-  Mode: 'Session permission mode. Shift+Tab cycles it.',
-  Workspace: 'Directories Cosmew can read and write.',
+  Rules: 'Allow, ask, or deny rules across local, project, and user settings.',
+  'Mode & Trust': 'Session permission mode and untrusted repository settings.',
+  Blocked: 'Requests denied, expired, or dismissed in this session.',
+  Workspace: 'Directories Cosmew can read and write (use /add-dir to add more).',
 };
+const EFFECT_BADGE: Record<PermissionRuleEffect, string> = {
+  allow: 'Allow',
+  ask: 'Ask',
+  deny: 'Deny',
+};
+const FILTER_CYCLE: readonly RuleFilter[] = ['all', 'allow', 'ask', 'deny'];
+
 export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const client = useFutrynClient();
   const state = useClientState();
   const task = useDialogTask();
   const size = useDialogSize(props);
+  const dialogRows = useDialogRows();
   const {color} = useTheme();
-  const [tab, setTab] = createSignal<RuleTab>('Allow');
+  const [tab, setTab] = createSignal<RuleTab>('Rules');
+  const [ruleFilter, setRuleFilter] = createSignal<RuleFilter>('all');
   const [highlight, setHighlight] = createSignal('add');
   const narrow = () => size.width < 64;
-  const [adding, setAdding] = createSignal<PermissionSettingsScope | 'scope' | false>(false);
-  const [remove, setRemove] = createSignal<{scope: PermissionSettingsScope; rule: string} | null>(null);
-  const effect = () =>
-    (tab() === 'Allow' || tab() === 'Ask' || tab() === 'Deny'
-      ? tab().toLowerCase()
-      : null) as PermissionRuleEffect | null;
+  const compactRows = () => (dialogRows() ?? 24) <= 16;
+  const [adding, setAdding] = createSignal<'effect' | 'scope' | PermissionSettingsScope | false>(false);
+  const [addingEffect, setAddingEffect] = createSignal<PermissionRuleEffect>('allow');
+  const [remove, setRemove] = createSignal<{
+    effect: PermissionRuleEffect;
+    scope: PermissionSettingsScope;
+    rule: string;
+  } | null>(null);
   useKeybindings(
     {},
     {
@@ -400,6 +410,17 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       },
     },
   );
+  useKeybindings(
+    {
+      Select: {
+        'select:cancel': () => {
+          if (remove()) setRemove(null);
+          else if (adding()) setAdding(false);
+        },
+      },
+    },
+    {isActive: () => Boolean(adding() || remove())},
+  );
   const turnTab = (step: 1 | -1) =>
     void setTab(t => RULE_TABS[(RULE_TABS.indexOf(t) + (step < 0 ? RULE_TABS.length - 1 : 1)) % RULE_TABS.length]!);
   useKeybindings(
@@ -409,10 +430,37 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const render = () => {
     state.revision();
     const snapshot = client.permissionSettings();
-    if (adding() === 'scope' && effect())
+    const startAddFlow = () => {
+      const active = ruleFilter();
+      if (active === 'all') {
+        setAdding('effect');
+      } else {
+        setAddingEffect(active);
+        setAdding('scope');
+      }
+    };
+    if (adding() === 'effect')
       return (
         <PickerDialog
-          title={`Add ${effect()} rule: which settings file?`}
+          title="Add rule: choose rule type"
+          {...size}
+          message={task.message()}
+          filterable={false}
+          items={[
+            {id: 'allow', label: 'Allow', description: 'Run matching tools without asking'},
+            {id: 'ask', label: 'Ask', description: 'Always prompt before running'},
+            {id: 'deny', label: 'Deny', description: 'Always block matching tools'},
+          ]}
+          onSelect={item => {
+            setAddingEffect(item.id as PermissionRuleEffect);
+            setAdding('scope');
+          }}
+        />
+      );
+    if (adding() === 'scope')
+      return (
+        <PickerDialog
+          title={`Add ${addingEffect()} rule: which settings file?`}
           {...size}
           message={task.message()}
           filterable={false}
@@ -429,24 +477,34 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           onSelect={item => setAdding(item.id as PermissionSettingsScope)}
         />
       );
-    if (adding() && adding() !== 'scope' && effect())
+    if (adding() && adding() !== 'scope' && adding() !== 'effect')
       return (
-        <Dialog title={`Add ${effect()} rule (${adding()})`} {...size} message={task.message()}>
+        <Dialog title={`Add ${addingEffect()} rule (${adding()})`} {...size} message={task.message()}>
           <TextEntry
-            label="Bash(cmd:*) / Read(glob) / Edit(glob) / WebFetch(domain:x) / WebSearch / mcp__server__tool / Tool(name)"
+            multiline
+            label="Rule pattern"
+            placeholder="Bash(npm test:*)"
+            examples="Examples: Bash(cmd:*) · Read(glob) · Edit(glob) · WebFetch(domain:x) · Tool(name)"
+            onCancel={() => setAdding(false)}
             onSubmit={rule =>
               void task.run(async () => {
-                await callClient(client, 'addPermissionRule', effect()!, rule, adding() as PermissionSettingsScope);
+                await callClient(
+                  client,
+                  'addPermissionRule',
+                  addingEffect(),
+                  rule,
+                  adding() as PermissionSettingsScope,
+                );
                 setAdding(false);
               })
             }
           />
         </Dialog>
       );
-    if (remove() && effect())
+    if (remove())
       return (
         <PickerDialog
-          title={`Remove ${effect()} rule`}
+          title={`Remove ${remove()!.effect} rule`}
           {...size}
           filterable={false}
           items={[
@@ -456,7 +514,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           onSelect={item =>
             void task.run(async () => {
               if (item.id === 'remove')
-                await callClient(client, 'removePermissionRule', effect()!, remove()!.rule, remove()!.scope);
+                await callClient(client, 'removePermissionRule', remove()!.effect, remove()!.rule, remove()!.scope);
               setRemove(null);
             })
           }
@@ -473,8 +531,17 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       .listPermissions()
       .filter(request => request.status !== 'pending' && !request.status.startsWith('approved'))
       .slice(0, 30);
+    const counts = {allow: 0, ask: 0, deny: 0};
+    for (const file of snapshot.files) {
+      counts.allow += file.rules.allow.length;
+      counts.ask += file.rules.ask.length;
+      counts.deny += file.rules.deny.length;
+    }
+    const activeFilter = ruleFilter();
+    const visibleEffects: readonly PermissionRuleEffect[] =
+      activeFilter === 'all' ? (['allow', 'ask', 'deny'] as const) : [activeFilter];
     const items =
-      tab() === 'Mode'
+      tab() === 'Mode & Trust'
         ? [
             ...modes.map(mode => ({
               id: `mode:${mode}`,
@@ -495,7 +562,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
               },
             ]),
           ]
-        : tab() === 'Recently blocked'
+        : tab() === 'Blocked'
           ? blocked.map(request => ({
               id: request.approvalId,
               label: `${request.action} ${request.target}`.slice(0, 80),
@@ -511,35 +578,53 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
                 })),
               ]
             : [
-                {id: 'add', label: `Add a new rule…`},
-                ...snapshot.files.flatMap(file =>
-                  file.rules[effect()!].map(rule => ({
-                    id: `${file.scope}\0${rule}`,
-                    label: rule,
-                    description: `${file.scope}${file.trusted ? '' : ', untrusted'}`,
-                  })),
+                {id: 'add', label: 'Add a new rule…'},
+                ...visibleEffects.flatMap(ruleEffect =>
+                  snapshot.files.flatMap(file =>
+                    file.rules[ruleEffect].map(rule => ({
+                      id: `${ruleEffect}\0${file.scope}\0${rule}`,
+                      label: `[${EFFECT_BADGE[ruleEffect]}] ${rule}`,
+                      description: `${file.scope}${file.trusted ? '' : ', untrusted'}`,
+                    })),
+                  ),
                 ),
               ];
     const muted = color('foregroundMuted');
+    const fmtFilter = (value: RuleFilter, label: string) => (activeFilter === value ? `[${label}]` : label);
+    const filterBar = narrow()
+      ? `${fmtFilter('all', 'All')} ${fmtFilter('allow', `Allow(${counts.allow})`)} ${fmtFilter('ask', `Ask(${counts.ask})`)} ${fmtFilter('deny', `Deny(${counts.deny})`)}`
+      : `Filter: ${fmtFilter('all', 'All')} · ${fmtFilter('allow', `Allow (${counts.allow})`)} · ${fmtFilter('ask', `Ask (${counts.ask})`)} · ${fmtFilter('deny', `Deny (${counts.deny})`)}  (c cycle)`;
+    const pickerRows = compactRows() ? Math.max(3, Math.min(size.visibleRows, 6)) : size.visibleRows;
     return (
       <Panel width={size.width} title="Permissions">
         <PanelTabs
           compact={narrow()}
-          labels={narrow() ? {'Recently blocked': 'Blocked', Workspace: 'Dirs'} : undefined}
+          labels={narrow() ? {'Mode & Trust': 'Mode', Workspace: 'Dirs'} : undefined}
           tabs={RULE_TABS}
           selected={tab()}
           onSelect={value => setTab(value as RuleTab)}
           isActive={!adding() && !remove()}
         />
         {!narrow() ? <Box height={1} /> : null}
-        <TextLine>{TAB_NOTE[tab()]}</TextLine>
+        {tab() === 'Rules' ? <TextLine color={muted}>{filterBar}</TextLine> : <TextLine>{TAB_NOTE[tab()]}</TextLine>}
         {client.permissionMode() === 'bypassPermissions' ? (
           <TextLine color={color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
         ) : null}
-        {tab() === 'Mode' ? (
-          <TextLine
-            color={muted}
-          >{`sandbox ${snapshot.sandbox.enabled ? 'on' : 'OFF'} · auto-allow sandboxed commands ${snapshot.sandbox.autoAllowBashIfSandboxed ? 'on' : 'off'} · allowed domains ${snapshot.sandbox.allowedDomains.length} · session grants ${client.listToolGrants().length} · Ctrl+X revoke`}</TextLine>
+        {tab() === 'Mode & Trust' ? (
+          narrow() ? (
+            <TextLine
+              color={muted}
+            >{`Sandbox ${snapshot.sandbox.enabled ? 'on' : 'OFF'} · session grants ${client.listToolGrants().length}`}</TextLine>
+          ) : (
+            <>
+              <TextLine
+                color={muted}
+              >{`Sandbox: ${snapshot.sandbox.enabled ? 'on' : 'OFF'} · Auto-allow sandboxed Bash: ${snapshot.sandbox.autoAllowBashIfSandboxed ? 'on' : 'off'} · Allowed domains: ${snapshot.sandbox.allowedDomains.length}`}</TextLine>
+              <TextLine
+                color={muted}
+              >{`Active grants: session grants ${client.listToolGrants().length} · Ctrl+X revoke`}</TextLine>
+            </>
+          )
         ) : null}
         {snapshot.diagnostics.slice(0, 2).map(line => (
           <TextLine color={muted}>{line}</TextLine>
@@ -547,19 +632,36 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {!narrow() ? <Box height={1} /> : null}
         <ListPicker
           items={items}
-          empty={effect() ? 'No rules' : undefined}
+          empty={
+            tab() === 'Blocked' ? 'No blocked requests in this session.' : tab() === 'Rules' ? 'No rules' : undefined
+          }
           onHighlight={item => setHighlight(item.id)}
-          visibleRows={size.visibleRows}
+          visibleRows={pickerRows}
           placeholder="Search…"
-          filterable={tab() !== 'Workspace' && tab() !== 'Mode'}
+          filterable={tab() !== 'Workspace' && tab() !== 'Mode & Trust'}
           hint={false}
+          onTextKey={(key, query) => {
+            if (tab() === 'Rules' && !query && key.toLowerCase() === 'c') {
+              setRuleFilter(cur => FILTER_CYCLE[(FILTER_CYCLE.indexOf(cur) + 1) % FILTER_CYCLE.length]!);
+              return true;
+            }
+            if (tab() === 'Rules' && !query && key.toLowerCase() === 'n') {
+              startAddFlow();
+              return true;
+            }
+            return false;
+          }}
           onSelect={item =>
             void task.run(async () => {
-              if (effect()) {
-                if (item.id === 'add') setAdding('scope');
+              if (tab() === 'Rules') {
+                if (item.id === 'add') startAddFlow();
                 else {
-                  const [scope, rule] = item.id.split('\0') as [PermissionSettingsScope, string];
-                  setRemove({scope, rule});
+                  const [ruleEffect, scope, rule] = item.id.split('\0') as [
+                    PermissionRuleEffect,
+                    PermissionSettingsScope,
+                    string,
+                  ];
+                  setRemove({effect: ruleEffect, scope, rule});
                 }
               } else if (item.id.startsWith('mode:')) {
                 await callClient(client, 'setPermissionMode', item.id.slice(5) as PermissionMode);
@@ -571,13 +673,17 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           }
         />
         {task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
-        {effect() || tab() === 'Mode' ? (
+        {tab() === 'Rules' || tab() === 'Mode & Trust' ? (
           <KeyHint
             keys="Enter"
-            label={effect() ? (highlight() === 'add' ? 'add rule' : 'remove rule') : 'select mode or trust'}
+            label={
+              tab() === 'Rules'
+                ? `${highlight() === 'add' ? 'add rule' : 'remove rule'}${narrow() ? ' · c type' : ' · c filter type · n new'}`
+                : 'select mode or trust'
+            }
           />
         ) : null}
-        <KeyHint keys="↑/↓" label="move · ←/→ switch · Esc close" />
+        <KeyHint keys="↑/↓" label={narrow() ? 'move · Tab switch · Esc close' : 'move · Tab/←/→ switch · Esc close'} />
       </Panel>
     );
   };

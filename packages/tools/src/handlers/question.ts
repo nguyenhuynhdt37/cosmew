@@ -17,8 +17,7 @@ export const questionInput = z.strictObject({
 export const questionDescriptor: ToolDescriptor = {
   name: 'request_user_input',
   capability: 'user.input',
-  description:
-    'Ask 1-3 short questions when user input is needed (never for tool permissions; plain text, grants no permissions).',
+  description: 'Ask 1-3 blocking questions (never permissions; text only, grants none).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -28,11 +27,11 @@ export const questionDescriptor: ToolDescriptor = {
           type: 'object',
           properties: {
             id: {type: 'string', description: 'snake_case.'},
-            header: {type: 'string', description: '<=12 chars.'},
+            header: {type: 'string', description: '<=24 chars.'},
             question: {type: 'string'},
             options: {
               type: 'array',
-              description: '2-3 choices; "(Recommended)" first; omit "Other".',
+              description: '2-3 items; "(Recommended)" first; no "Other".',
               items: {
                 type: 'object',
                 properties: {
@@ -66,7 +65,7 @@ export function questionHandler(options: ToolDispatcherOptions): ToolHandler {
       const parsed = questionInput.safeParse(args);
       if (!parsed.success)
         return refuse(
-          'Expected {questions: [{id (snake_case), header (<= 12 chars), question, options: [{label, description}], multiple?}]} with 1-3 questions.',
+          'Expected {questions: [{id (snake_case), header (<= 24 chars), question, options: [{label, description}], multiple?}]} with 1-3 questions.',
         );
       const ids = parsed.data.questions.map(q => q.id);
       if (new Set(ids).size !== ids.length) return refuse('Question ids must be unique.');

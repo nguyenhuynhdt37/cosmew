@@ -135,12 +135,20 @@ test('R01 preserves criteria and oracle pins across a model switch and recalcula
   expect(after.budget.limits.maxTokens).toBe(64000);
   expect(after.criteria[0]?.id).toBe(before.criteria[0]?.id);
   expect(after.criteria[0]?.oracles).toEqual(before.criteria[0]?.oracles);
-  const reviewRequests = mock.wire.filter(entry =>
+  const isReviewerPrompt = (entry: (typeof mock.wire)[number]) =>
     entry.body.messages.some(m =>
       String(m.content).startsWith('You are an independent, read-only verification reviewer.'),
-    ),
-  );
-  expect(reviewRequests.map(({url, body}) => [new URL(url).hostname, body.model])).toEqual([
+    );
+  const reviewRequests = mock.wire.filter(isReviewerPrompt);
+  expect(reviewRequests).toEqual([]);
+  const mainRequests = mock.wire.filter(entry => !isReviewerPrompt(entry));
+  const distinctMainRoutes: [string, string][] = [];
+  for (const {url, body} of mainRequests) {
+    const pair: [string, string] = [new URL(url).hostname, body.model];
+    const prev = distinctMainRoutes.at(-1);
+    if (!prev || prev[0] !== pair[0] || prev[1] !== pair[1]) distinctMainRoutes.push(pair);
+  }
+  expect(distinctMainRoutes).toEqual([
     ['provider-a.example.test', 'model-a'],
     ['provider-b.example.test', 'model-b'],
   ]);

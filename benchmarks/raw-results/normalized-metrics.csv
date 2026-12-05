@@ -1,0 +1,76 @@
+run_id,harness,repeat,metric_id,value,unit,status,scope
+007f9d7a-03e4-40a9-bffd-c625fbd7bcca,cosmew,1,D01,3111.186417,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+007f9d7a-03e4-40a9-bffd-c625fbd7bcca,cosmew,1,E03,414.1875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+007f9d7a-03e4-40a9-bffd-c625fbd7bcca,cosmew,1,E05,3.9299999999999997,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+007f9d7a-03e4-40a9-bffd-c625fbd7bcca,cosmew,1,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+007f9d7a-03e4-40a9-bffd-c625fbd7bcca,cosmew,1,E02,309.0937884710519,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+f4eeb3a2-7154-40f4-9a2f-2d2ca42a3085,opencode,1,D01,2751.213917,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+f4eeb3a2-7154-40f4-9a2f-2d2ca42a3085,opencode,1,E03,854.796875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+f4eeb3a2-7154-40f4-9a2f-2d2ca42a3085,opencode,1,E05,3.55,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+f4eeb3a2-7154-40f4-9a2f-2d2ca42a3085,opencode,1,E10,3,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+f4eeb3a2-7154-40f4-9a2f-2d2ca42a3085,opencode,1,E02,529.7254434925142,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+34d9d286-9897-46ca-95fd-26b2f45a34f2,codex,1,D01,392.190792,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+34d9d286-9897-46ca-95fd-26b2f45a34f2,codex,1,E03,87.765625,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+34d9d286-9897-46ca-95fd-26b2f45a34f2,codex,1,E05,0.2,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+34d9d286-9897-46ca-95fd-26b2f45a34f2,codex,1,E10,4,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+34d9d286-9897-46ca-95fd-26b2f45a34f2,codex,1,E02,76.88584783692488,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+cd700e84-dca4-49a3-b7da-ee0ab681e602,opencode,2,D01,2700.077708,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+cd700e84-dca4-49a3-b7da-ee0ab681e602,opencode,2,E03,801.1875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+cd700e84-dca4-49a3-b7da-ee0ab681e602,opencode,2,E05,3.2199999999999998,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+cd700e84-dca4-49a3-b7da-ee0ab681e602,opencode,2,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+cd700e84-dca4-49a3-b7da-ee0ab681e602,opencode,2,E02,472.98812774427546,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+a71dd0b5-48e2-45b0-9f27-3ab885b3e31e,codex,2,D01,386.531458,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+a71dd0b5-48e2-45b0-9f27-3ab885b3e31e,codex,2,E03,88.0,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+a71dd0b5-48e2-45b0-9f27-3ab885b3e31e,codex,2,E05,0.21000000000000002,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+a71dd0b5-48e2-45b0-9f27-3ab885b3e31e,codex,2,E10,4,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+a71dd0b5-48e2-45b0-9f27-3ab885b3e31e,codex,2,E02,76.52397018395877,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+8be8a8ad-e1ec-433e-a789-4efde9eba4de,cosmew,2,D01,2131.449,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+8be8a8ad-e1ec-433e-a789-4efde9eba4de,cosmew,2,E03,399.28125,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+8be8a8ad-e1ec-433e-a789-4efde9eba4de,cosmew,2,E05,3.83,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+8be8a8ad-e1ec-433e-a789-4efde9eba4de,cosmew,2,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+8be8a8ad-e1ec-433e-a789-4efde9eba4de,cosmew,2,E02,295.31360508367936,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+843ff201-d007-45e2-a641-562a91794864,codex,3,D01,360.363042,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+843ff201-d007-45e2-a641-562a91794864,codex,3,E03,89.078125,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+843ff201-d007-45e2-a641-562a91794864,codex,3,E05,0.19,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+843ff201-d007-45e2-a641-562a91794864,codex,3,E10,4,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+843ff201-d007-45e2-a641-562a91794864,codex,3,E02,78.33777006696947,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+12570a98-bdbe-4353-8c39-3794ac7c6918,cosmew,3,D01,2190.116167,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+12570a98-bdbe-4353-8c39-3794ac7c6918,cosmew,3,E03,329.65625,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+12570a98-bdbe-4353-8c39-3794ac7c6918,cosmew,3,E05,3.8000000000000003,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+12570a98-bdbe-4353-8c39-3794ac7c6918,cosmew,3,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+12570a98-bdbe-4353-8c39-3794ac7c6918,cosmew,3,E02,282.2168038421814,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+11b94803-7c37-4a30-9a16-f6ec3bdb84cb,opencode,3,D01,3130.232292,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+11b94803-7c37-4a30-9a16-f6ec3bdb84cb,opencode,3,E03,796.46875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+11b94803-7c37-4a30-9a16-f6ec3bdb84cb,opencode,3,E05,3.45,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+11b94803-7c37-4a30-9a16-f6ec3bdb84cb,opencode,3,E10,3,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+11b94803-7c37-4a30-9a16-f6ec3bdb84cb,opencode,3,E02,507.03692948879683,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+b8f6b245-cf96-4c8b-8428-59cd7df634be,cosmew,4,D01,1990.680667,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+b8f6b245-cf96-4c8b-8428-59cd7df634be,cosmew,4,E03,408.765625,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+b8f6b245-cf96-4c8b-8428-59cd7df634be,cosmew,4,E05,3.63,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+b8f6b245-cf96-4c8b-8428-59cd7df634be,cosmew,4,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+b8f6b245-cf96-4c8b-8428-59cd7df634be,cosmew,4,E02,345.459841672347,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+ca1f755d-b436-46d6-bbed-f4ef465b12f2,opencode,4,D01,2791.077125,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+ca1f755d-b436-46d6-bbed-f4ef465b12f2,opencode,4,E03,791.59375,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+ca1f755d-b436-46d6-bbed-f4ef465b12f2,opencode,4,E05,3.42,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+ca1f755d-b436-46d6-bbed-f4ef465b12f2,opencode,4,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+ca1f755d-b436-46d6-bbed-f4ef465b12f2,opencode,4,E02,474.50221819240005,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+0db6db74-3137-459d-aecb-2729d957fa49,codex,4,D01,817.184292,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+0db6db74-3137-459d-aecb-2729d957fa49,codex,4,E03,87.796875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+0db6db74-3137-459d-aecb-2729d957fa49,codex,4,E05,0.24000000000000002,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+0db6db74-3137-459d-aecb-2729d957fa49,codex,4,E10,4,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+0db6db74-3137-459d-aecb-2729d957fa49,codex,4,E02,75.20555523167383,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+1e1dedae-b32d-4d53-b367-fd61190aaedb,opencode,5,D01,2986.317167,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+1e1dedae-b32d-4d53-b367-fd61190aaedb,opencode,5,E03,787.078125,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+1e1dedae-b32d-4d53-b367-fd61190aaedb,opencode,5,E05,3.5599999999999996,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+1e1dedae-b32d-4d53-b367-fd61190aaedb,opencode,5,E10,3,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+1e1dedae-b32d-4d53-b367-fd61190aaedb,opencode,5,E02,520.2058697399365,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+c749add8-91c4-4892-bf74-a77d3ab8692c,codex,5,D01,372.629333,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+c749add8-91c4-4892-bf74-a77d3ab8692c,codex,5,E03,87.5,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+c749add8-91c4-4892-bf74-a77d3ab8692c,codex,5,E05,0.18,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+c749add8-91c4-4892-bf74-a77d3ab8692c,codex,5,E10,4,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+c749add8-91c4-4892-bf74-a77d3ab8692c,codex,5,E02,77.42583052521827,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+c0626bd1-bd13-4a79-86a8-3f75a88b04da,cosmew,5,D01,2198.830625,ms,PARTIAL,PTY onboarding / fresh unauthenticated home
+c0626bd1-bd13-4a79-86a8-3f75a88b04da,cosmew,5,E03,353.875,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home
+c0626bd1-bd13-4a79-86a8-3f75a88b04da,cosmew,5,E05,3.7199999999999998,CPU seconds,PARTIAL,PTY onboarding / fresh unauthenticated home
+c0626bd1-bd13-4a79-86a8-3f75a88b04da,cosmew,5,E10,2,Process,PARTIAL,PTY onboarding / fresh unauthenticated home
+c0626bd1-bd13-4a79-86a8-3f75a88b04da,cosmew,5,E02,283.8776609912363,MiB,PARTIAL,PTY onboarding / fresh unauthenticated home

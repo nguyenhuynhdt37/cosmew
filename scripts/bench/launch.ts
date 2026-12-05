@@ -6,8 +6,8 @@ import {compilerBin, tests, type Task} from './tasks';
 
 export const agents = ['cosmew', 'codex', 'opencode'] as const;
 export type Agent = (typeof agents)[number];
-export const model = 'gpt-6.2-sol';
-export const effort = 'high';
+export const model = 'gpt-6-sol';
+export const effort = 'medium';
 export const serviceTier = 'priority';
 export const repository = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -20,7 +20,7 @@ export const cosmewAblations = {
 } as const;
 export type CosmewAblation = keyof typeof cosmewAblations;
 /** Flat global priority rates for the small-context bracket of OpenCode's bundled models.dev catalog. */
-export const DEFAULT_PRICES: Prices = {input: 4, cachedInput: 0.2, output: 20};
+export const DEFAULT_PRICES: Prices = {input: 2, cachedInput: 0.2, output: 10};
 
 export function parsePrices(value: unknown): Prices {
   ok(value && typeof value === 'object' && !Array.isArray(value), 'Price table must be a JSON object.');
@@ -64,19 +64,24 @@ export function* schedule(selectedAgents: readonly Agent[], tasks: readonly Task
 
 /** OpenCode's built-in fast mode maps to the priority wire tier without changing the model ID. */
 export const openCodeConfig = {
+  small_model: 'openai/' + model + '#' + effort,
+  agent: {
+    title: {disable: true},
+    summary: {disable: true},
+  },
   provider: {
     openai: {
       npm: '@ai-sdk/openai',
       models: {
         [model]: {
           id: model,
-          name: 'GPT-6.2 Sol',
+          name: 'GPT-6-Sol',
           tool_call: true,
           reasoning: true,
-          limit: {context: 1_050_000, input: 922_000, output: 128_000},
+          limit: {context: 272_000, input: 272_000, output: 128_000},
           options: {serviceTier},
           variants: {
-            high: {reasoningEffort: effort, serviceTier},
+            medium: {reasoningEffort: effort, serviceTier},
             fast: {reasoningEffort: effort, serviceTier},
           },
         },
@@ -155,6 +160,7 @@ export function buildLaunch(
       'Tool(agent_close)',
       'Tool(memory)',
       'Tool(skill)',
+      'Tool(inspect_settings)',
       'Tool(tool_search)',
       'Tool(mcp_resource)',
       ...(cosmewDisable === 'lsp' ? ['Tool(lsp)', 'Tool(lsp_rename)'] : []),
@@ -213,6 +219,8 @@ export function buildLaunch(
         'approval_policy="never"',
         '-c',
         'web_search="disabled"',
+        '-c',
+        'mcp_servers={}',
         '--disable',
         'multi_agent',
         '--disable',
@@ -250,7 +258,7 @@ export function buildLaunch(
       '--standalone',
       '--thinking',
       '-m',
-      'openai/' + model + '#high',
+      'openai/' + model + '#' + effort,
       '--',
       prompt,
     ],

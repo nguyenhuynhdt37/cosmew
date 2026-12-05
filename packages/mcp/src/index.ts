@@ -6,6 +6,7 @@ export {
   MAX_MCP_RESOURCES,
   MAX_MCP_PROMPTS,
   type McpClientOptions,
+  type McpRoot,
   type McpTextResult,
   type McpResourceReadResult,
   type McpPromptGetResult,
@@ -66,6 +67,28 @@ export {
   type McpCatalogPage,
 } from './catalog';
 
+export {
+  MAX_SAMPLING_MESSAGES,
+  MAX_SAMPLING_TEXT_BYTES,
+  MAX_SAMPLING_SYSTEM_PROMPT_BYTES,
+  MAX_SAMPLING_MAX_TOKENS,
+  MAX_ELICITATION_PROPERTIES,
+  MCP_ELICITATION_TIMEOUT_MS,
+  McpHandlerError,
+  parseSamplingRequest,
+  validateElicitationUrl,
+  parseElicitationRequest,
+  buildElicitationQuestionPages,
+  parseElicitationAnswers,
+  type McpHandlerErrorCode,
+  type McpSamplingMessage,
+  type McpSamplingRequest,
+  type McpSamplingResult,
+  type McpElicitationFormProperty,
+  type McpElicitationFormSchema,
+  type McpElicitationRequest,
+  type McpElicitationResult,
+} from './sampling-elicitation';
 export {parseMcpEntry} from './config';
 export {parseMcpSnippet, parseMcpImportFile, MAX_MCP_SNIPPET_BYTES, MAX_MCP_IMPORT_FILE_BYTES} from './snippet';
 export type {McpImportCandidate} from '@cosmew/contracts';

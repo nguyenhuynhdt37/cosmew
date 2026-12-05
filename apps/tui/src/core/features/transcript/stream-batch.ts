@@ -21,11 +21,13 @@ export function createTranscriptBatcher(
 ) {
   let state = initial;
   let pending: DeltaAction[] = [];
+  const pendingToolOutput = new Map<string, DeltaAction>();
   let pendingUsage: DeltaAction | undefined;
   let publishRequested = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scheduledAt = 0;
   let firstPendingAt = 0;
+  let firstToolOutputAt: number | undefined;
   let lastDeltaPaintAt = -Infinity;
   let firstLineBreakAt: number | undefined;
   let disposed = false;
@@ -44,15 +46,21 @@ export function createTranscriptBatcher(
   const publish = (action?: TranscriptAction, forceMetadata = false) => {
     cancelTimer();
     if (disposed) return;
-    if (!pending.length && !pendingUsage && !publishRequested && !action) {
+    if (!pending.length && !pendingToolOutput.size && !pendingUsage && !publishRequested && !action) {
       if (forceMetadata) commitMetadata();
       return;
     }
-    if (pending.length || pendingUsage || publishRequested) lastDeltaPaintAt = Date.now();
+    if (pending.length || pendingToolOutput.size || pendingUsage || publishRequested) lastDeltaPaintAt = Date.now();
     for (const delta of pending) state = reduceTranscript(state, delta);
     pending = [];
     firstLineBreakAt = undefined;
-    const updateMetadata = !!pendingUsage;
+    const flushedToolOutput = pendingToolOutput.size > 0;
+    if (flushedToolOutput) {
+      for (const delta of pendingToolOutput.values()) state = reduceTranscript(state, delta);
+      pendingToolOutput.clear();
+      firstToolOutputAt = undefined;
+    }
+    const updateMetadata = !!pendingUsage || flushedToolOutput;
     if (pendingUsage) state = reduceTranscript(state, pendingUsage);
     pendingUsage = undefined;
     publishRequested = false;
@@ -96,6 +104,29 @@ export function createTranscriptBatcher(
       if (action.type === 'event' && action.event.type === 'usage') {
         pendingUsage = action;
         requestPublish();
+        return;
+      }
+      if (action.type === 'event' && action.event.type === 'toolOutputDelta') {
+        const existing = pendingToolOutput.get(action.event.callId);
+        if (existing && existing.event.type === 'toolOutputDelta') {
+          const combined = existing.event.text + action.event.text;
+          existing.event = {
+            ...existing.event,
+            text: combined.length > 524288 ? combined.slice(-262144) : combined,
+          };
+          existing.now = action.now;
+        } else {
+          pendingToolOutput.set(action.event.callId, {
+            ...action,
+            event: {
+              ...action.event,
+              text: action.event.text.length > 524288 ? action.event.text.slice(-262144) : action.event.text,
+            },
+          });
+        }
+        const now = Date.now();
+        firstToolOutputAt ??= now;
+        schedule(Math.max(lastDeltaPaintAt, firstToolOutputAt) + STREAM_PAINT_INTERVAL_MS);
         return;
       }
       if (action.type !== 'event' || (action.event.type !== 'textDelta' && action.event.type !== 'reasoningDelta')) {
@@ -169,6 +200,8 @@ export function createTranscriptBatcher(
       disposed = true;
       cancelTimer();
       pending = [];
+      pendingToolOutput.clear();
+      firstToolOutputAt = undefined;
       pendingUsage = undefined;
     },
   };

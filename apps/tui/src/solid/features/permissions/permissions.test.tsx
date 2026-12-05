@@ -196,16 +196,19 @@ test('rules manager exposes only available modes and validates adding/removing r
   const fixture = dialogFixture();
   const view = await renderSolid(() => <PermissionRulesDialog />, {client: fixture.client});
   try {
-    for (let i = 0; i < 3; i++) await view.press('\t');
+    for (let i = 0; i < 1; i++) await view.press('\t');
     expect(view.frame()).toContain('accept edits');
     expect(view.frame()).toContain('plan mode');
     expect(view.frame()).not.toContain('bypass permissions');
     await view.press(DOWN);
     await view.press(ENTER);
     expect(fixture.client.permissionMode()).toBe('acceptEdits');
-    for (let i = 0; i < 3; i++) await view.press('\x1b[Z');
-    await view.press(ENTER);
-    await view.press(ENTER);
+    for (let i = 0; i < 1; i++) await view.press('\x1b[Z');
+    await view.press(ENTER); // Add a new rule… -> choose rule type
+    await view.press(ENTER); // Allow -> choose settings file
+    await view.press(ENTER); // local -> Rule pattern TextEntry
+    expect(view.frame()).toContain('Rule pattern');
+    expect(view.frame()).toContain('Examples: Bash(cmd:*)');
     await view.press('bad-rule');
     await view.press(ENTER);
     expect(fixture.client.permissionRules().allow).toEqual([]);
@@ -213,6 +216,15 @@ test('rules manager exposes only available modes and validates adding/removing r
     await view.press('Bash(npm test:*)');
     await view.press(ENTER);
     expect(fixture.client.permissionRules().allow).toContain('Bash(npm test:*)');
+    expect(view.frame()).toContain('[Allow] Bash(npm test:*)');
+    await view.press('c');
+    expect(view.frame()).toContain('[Allow (1)]');
+    await view.press('c');
+    expect(view.frame()).toContain('[Ask (0)]');
+    expect(view.frame()).not.toContain('Bash(npm test:*)');
+    await view.press('c');
+    await view.press('c');
+    expect(view.frame()).toContain('[Allow] Bash(npm test:*)');
     await view.press(DOWN);
     await view.press(ENTER);
     await view.press(DOWN);
@@ -470,7 +482,7 @@ test('manager shows pending settings grants and sends only the selected trust sc
       width: 120,
     });
     try {
-      for (let n = 0; n < 3; n++) await view.press('\t');
+      for (let n = 0; n < 1; n++) await view.press('\t');
       expect(view.frame()).toContain('Trust project settings for this session');
       expect(view.frame()).toContain('allow rule: Bash(npm test:*)');
       expect(view.frame()).toContain('Always trust this content of project settings');

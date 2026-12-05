@@ -308,6 +308,7 @@ export function makeHarness(
     : undefined;
   const toolPort = dispatcher && {
     descriptors: () => dispatcher.descriptors().filter(tool => toolNames.includes(tool.name)),
+    hiddenToolNames: () => dispatcher.hiddenToolNames().filter(name => toolNames.includes(name)),
     invoke: dispatcher.invoke.bind(dispatcher),
     outputArchiveAvailable: dispatcher.outputArchiveAvailable.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),

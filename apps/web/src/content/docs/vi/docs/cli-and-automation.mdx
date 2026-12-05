@@ -1,0 +1,78 @@
+---
+title: CLI Tự động, Cập nhật & Deploy
+description: Tự động hoá tác vụ với cosmew exec xuất JSONL, tự cập nhật xác thực SHA-256 và hướng dẫn xuất bản website này lên mọi hạ tầng.
+---
+
+Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ chạy không giao diện cho script/CI, tự cập nhật an toàn và hệ thống xuất bản tĩnh cho chính trang tài liệu này.
+
+## Tự động hoá không giao diện (`cosmew exec`)
+
+Thực thi một tác vụ đơn lẻ và xuất luồng sự kiện JSONL (`contractVersion: 1.108`) hoặc xuất thẳng kết quả cuối cùng ra file:
+
+```sh
+cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
+  --cd /duong-dan/du-an \
+  --permission-mode plan \
+  --json \
+  --output-last-message bao-cao.txt
+```
+
+Các cờ quan trọng khi chạy tự động:
+
+- `--cd, -C <dir>` — Cấp quyền đồng ý thư mục làm việc tường minh cho phiên chạy.
+- `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
+- `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
+- `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát.
+- `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho các host tích hợp ngoài.
+
+Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
+
+## Tự cập nhật phiên bản
+
+Kiểm tra hoặc nâng cấp trực tiếp từ CLI hay từ lệnh `/update` (`/upgrade`) trong TUI:
+
+```sh
+cosmew update --check
+cosmew update
+```
+
+Cosmew tự nhận diện phương thức đã cài (`npm`, `bun`, `pnpm`, `yarn`, `homebrew`, `standalone` hoặc `source`):
+
+- Các bản cài qua package manager tự uỷ quyền cập nhật đúng trình quản lý gói đó.
+- Bản binary độc lập kiểm chứng chữ ký trong `SHA256SUMS.txt` trước khi thay thế file chạy nguyên tử và gửi tín hiệu dừng êm các backend nhàn rỗi.
+- Đặt `COSMEW_NO_UPDATE_CHECK=1` (hoặc `CI=true`) để tắt kiểm tra cập nhật nền khi khởi động.
+
+## Hướng dẫn xuất bản Website này (`apps/web`)
+
+Website `@cosmew/web` biên dịch thành bộ file tĩnh thuần túy trong `apps/web/dist/`, dễ dàng triển khai lên **subdomain của trường đại học**, **thư mục con (subpath)**, **Cloudflare Pages** hoặc **GitHub Pages**.
+
+### 1. Subdomain trường học hoặc tên miền gốc (`/`)
+
+```sh
+PUBLIC_SITE_URL=https://cosmew.truong-cua-ban.edu.vn bun run web:build
+```
+
+Chép toàn bộ thư mục `apps/web/dist/` lên web root (Nginx/Apache) hoặc kết nối repo trực tiếp với Cloudflare Pages (`Build command: bun run web:build`, `Output directory: apps/web/dist`).
+
+### 2. Chạy dưới thư mục con (`https://truong.edu.vn/~sinhvien/cosmew` hoặc GitHub Pages)
+
+Truyền thêm `PUBLIC_BASE_PATH` để toàn bộ đường dẫn menu, favicon, thẻ canonical và bộ tìm kiếm Pagefind tự điều chỉnh khớp với đường dẫn con:
+
+```sh
+PUBLIC_SITE_URL=https://truong.edu.vn PUBLIC_BASE_PATH=/~sinhvien/cosmew bun run web:build
+```
+
+### Cấu hình Nginx mẫu
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name cosmew.truong-cua-ban.edu.vn;
+  root /var/www/cosmew-web;
+  index index.html;
+
+  location / {
+    try_files $uri $uri/ =404;
+  }
+}
+```

@@ -4,6 +4,7 @@ import {
   browserProbeTool,
   FutrynError,
   normalizeVerificationQaPath,
+  permissionRuleDecision,
   readOptimizationFlags,
   readVisibilityFor,
   toolResultSchema,
@@ -1044,6 +1045,19 @@ export class ToolOrchestrator {
                   const delta = safe.slice(sent[chunk.stream]);
                   if (safe.length > sent[chunk.stream]) sent[chunk.stream] = safe.length;
                   if (delta) onOutput({stream: chunk.stream, text: delta});
+                  if (raw[chunk.stream].length > 4096) {
+                    const cut = raw[chunk.stream].lastIndexOf('\n', raw[chunk.stream].length - 1024);
+                    if (cut > 0) {
+                      const prefix = raw[chunk.stream].slice(0, cut + 1);
+                      if (prefix.lastIndexOf('-----BEGIN') <= prefix.lastIndexOf('-----END')) {
+                        const prefixSafe = plainTerminalText(this.options.redact(prefix, false));
+                        if (sent[chunk.stream] >= prefixSafe.length && safe.startsWith(prefixSafe)) {
+                          raw[chunk.stream] = raw[chunk.stream].slice(cut + 1);
+                          sent[chunk.stream] -= prefixSafe.length;
+                        }
+                      }
+                    }
+                  }
                 }
               : undefined,
             onEvent,
@@ -2076,6 +2090,17 @@ export class ToolOrchestrator {
     return {...authorization, readDecision: decision};
   }
 
+  private isMcpCallDenied(tool: string, target: string): boolean {
+    if (this.options.toolPolicy?.(tool) === 'deny') return true;
+    if (target !== tool && this.options.toolPolicy?.(target) === 'deny') return true;
+    const rules = this.options.permissionRules?.();
+    if (!rules) return false;
+    return (
+      permissionRuleDecision(rules, {tool: 'Mcp', target}) === 'deny' ||
+      permissionRuleDecision(rules, {tool: 'Tool', target: tool}) === 'deny'
+    );
+  }
+
   /** MCP tools can change remote state. Plan mode and a read-only agent never call them. */
   private async authorizeMcp(
     tool: string,
@@ -2100,7 +2125,7 @@ export class ToolOrchestrator {
       };
     }
     return this.permission(
-      {effect: 'ask', reason: 'mcp-call'},
+      this.isMcpCallDenied(tool, target) ? {effect: 'deny', reason: 'mcp-policy'} : {effect: 'ask', reason: 'mcp-call'},
       {
         tool,
         capability: 'mcp.call',
@@ -2138,6 +2163,15 @@ export class ToolOrchestrator {
         status: 'denied',
         code: 'MODE_RESTRICTED',
         content: 'MCP tools are refused in plan mode and for a read-only agent. Nothing was called.',
+        target: prepared.target,
+      };
+    }
+    if (this.isMcpCallDenied(tool, prepared.target)) {
+      audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'mcp-policy'});
+      return {
+        status: 'denied',
+        code: 'DENIED',
+        content: 'MCP call denied by policy.',
         target: prepared.target,
       };
     }

@@ -9,16 +9,16 @@
 
 
 
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
+  Extensions  MCP   Plugins   Hooks   Skills   Agents
   1 server · 1 needs sign-in
-  ❯ Add server…
-    ⚠ catalog  Remote · needs sign-in
+  Sign-in required
+  Sign in to let Cosmew connect to this server.
+  s Sign in
+  ❯ ⚠ catalog  Remote · needs sign-in
+    Add server…
     Browse MCP registry…
     Recommended servers…
     Set up manually…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter select · Esc close
+  a add · d registry · r recommended · f refresh · / filter
+  ↑/↓ move · Enter view · Esc close

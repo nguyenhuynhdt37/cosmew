@@ -9,6 +9,7 @@ import {
   messageSchema,
   providerReplaySchema,
   readOptimizationFlags,
+  estimateUtf8Tokens,
   type VerificationEvent,
   type VerificationQaCallInput,
   type VerificationQaCallResult,
@@ -25,6 +26,7 @@ import {
   type RecoveredConversation,
   type RequestContext,
   type Selection,
+  type TokenOptimizationAudit,
   type ToolCall,
   type ToolDescriptor,
   type ToolResult,
@@ -38,8 +40,11 @@ import {
   attributeUsage,
 } from '@cosmew/contracts';
 import {
+  appendMessageContextSize,
+  auditTokenOptimization,
   canPruneToolOutput,
   compactModelVisibleHistory,
+  contextSize,
   normalizeHistory,
   truncateToolResults,
 } from '../context/builder';
@@ -165,6 +170,7 @@ interface PreparedRequest {
   instructions: string;
   additionalInstructions?: string;
   context: RequestContext;
+  tokenOptimization?: TokenOptimizationAudit;
   cacheProjection: CacheProjection;
   integrity?: ContextIntegrityCounts;
   lessonNotice?: {message: Message; ids: string[]; correction: boolean};
@@ -254,6 +260,12 @@ export class TurnRun {
    */
   private readonly runtimeNotices: {afterStep: number; message: Message; artifact: boolean}[] = [];
   private lastVerificationNotice = '';
+  private journalRevision = 0;
+  private cachedVerificationLedger?: {
+    revision: number;
+    deliveredCount: number;
+    ledger: ReturnType<typeof deriveContinuationLedger> | undefined;
+  };
   private lastWithdrawnVerificationNotice = '';
   /** Avoid appending duplicate STAGNATION_NOTICE entries while stagnant stays >= 3. */
   private stagnationNoticeShown = false;
@@ -284,6 +296,12 @@ export class TurnRun {
   private readonly prunedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
   /** Model-only overrides for tool results that were cut under context pressure. */
   private readonly truncatedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
+  /** True once any tool output projection has been recorded in this turn. */
+  private hasToolOutputProjections = false;
+  /** Cached normalization of durable `host.state.messages` across rounds of this turn. */
+  private cachedNormalized?: {source: readonly Message[]; length: number; value: Message[]};
+  private cachedToolsTokens?: {tools: ModelRequest['tools']; tokens: number};
+  private cachedInstructionsTokens?: {instructions: string; tokens: number};
   /** Compaction needs the original result even after a retrieval-dependent projection is discarded. */
   private readonly retrievalProjectedOutputs = new WeakSet<Message>();
   private pendingText = '';
@@ -992,6 +1010,7 @@ export class TurnRun {
   ): Promise<PreparedRequest> {
     const {host} = this;
     const {state} = host;
+    this.cachedVerificationLedger = undefined;
     const recovery = host.store.recover?.(host.id);
     const ledger =
       recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, !!this.verification);
@@ -1056,7 +1075,14 @@ export class TurnRun {
       if (!withdrawTools && notice !== this.lastWithdrawnVerificationNotice) this.pushRuntimeNotice(notice);
       if (!withdrawTools) this.lastWithdrawnVerificationNotice = notice;
     }
-    const normalized = normalizeHistory(state.messages);
+    const normalized =
+      this.cachedNormalized?.source === state.messages && this.cachedNormalized.length === state.messages.length
+        ? this.cachedNormalized.value
+        : (this.cachedNormalized = {
+            source: state.messages,
+            length: state.messages.length,
+            value: normalizeHistory(state.messages),
+          }).value;
     const stepsWithNotices = this.stepsWithRuntimeNotices(0);
     const taskMessage = this.initialRecoveryMessage;
     const ephemeral = new Set([...this.runtimeNotices.map(notice => notice.message), ...taskMessage]);
@@ -1092,7 +1118,24 @@ export class TurnRun {
     const baseInstructions = () =>
       cachedHeader?.instructions ?? forked?.instructions ?? this.instructions(guidanceNames, taskMessage.length > 0);
     const guidance = () => requestInstructions(baseInstructions(), extra);
-    let messageTokens = this.estimate(firstProjection?.messages ?? history);
+    const toolsTokenCount = (list: ModelRequest['tools']) => {
+      if (this.cachedToolsTokens?.tools === list) return this.cachedToolsTokens.tokens;
+      const tokens = estimateTokens(list);
+      this.cachedToolsTokens = {tools: list, tokens};
+      return tokens;
+    };
+    const instructionsTokenCount = (text: string) => {
+      if (!text) return 0;
+      if (this.cachedInstructionsTokens?.instructions === text) return this.cachedInstructionsTokens.tokens;
+      const tokens = estimateTokens(text);
+      this.cachedInstructionsTokens = {instructions: text, tokens};
+      return tokens;
+    };
+    let lastProjectionSource = history;
+    let lastProjection = firstProjection;
+    let historyProjected = firstProjection?.messages ?? history;
+    let historySize = contextSize(historyProjected, this.replayProfile);
+    let messageTokens = estimateUtf8Tokens(historySize.bytes) + historySize.media;
     const measuredPressure = round > 0 ? (this.lastInput ?? 0) + (this.lastOutput ?? 0) : 0;
     const economics = this.flags.cacheAwarePrune ? previousSample?.cache : undefined;
     const basePinned = this.flags.cacheAwarePrune ? this.pinnedToolOutputs(ledger) : undefined;
@@ -1117,13 +1160,16 @@ export class TurnRun {
     const canTruncateWithReadPins = pinned
       ? (message: Message) => !isReadPinned(message) && canTruncate(message)
       : undefined;
+    const offeredTokens = toolsTokenCount(offeredSchemas);
+    const initialGuidanceText = guidance();
+    const initialGuidanceTokens = instructionsTokenCount(initialGuidanceText);
     let pruning = planCachePrune(
       history.slice(exactPrefixLength),
       economics && safeArchiveId
         ? {
             economics,
             usableWindow: this.window,
-            inputTokens: Math.max(measuredPressure, requestContextTokens(messageTokens, offeredSchemas, guidance())),
+            inputTokens: Math.max(measuredPressure, messageTokens + offeredTokens + initialGuidanceTokens),
             previousInputTokens: previousSample!.inputTokens,
             elapsedMs: Date.now() - previousSample!.sampledAt,
             remainingRounds: withdrawTools
@@ -1134,11 +1180,7 @@ export class TurnRun {
                   (this.budget.maxToolCalls ?? Infinity) - this.tools.executed - this.verificationReviewCalls,
                 ),
             unchangedPrefixTokens: index =>
-              requestContextTokens(
-                this.estimate(history.slice(0, exactPrefixLength + index)),
-                offeredSchemas,
-                guidance(),
-              ),
+              this.estimate(history.slice(0, exactPrefixLength + index)) + offeredTokens + initialGuidanceTokens,
             archiveId: safeArchiveId,
           }
         : undefined,
@@ -1146,6 +1188,7 @@ export class TurnRun {
       safeArchiveId,
     );
     if (pruning) {
+      this.hasToolOutputProjections = true;
       for (const [index, content] of pruning.pruned) {
         const message = source[index + exactPrefixLength]!;
         if (!this.truncatedToolOutputs.has(message)) {
@@ -1155,24 +1198,25 @@ export class TurnRun {
         }
       }
       history = exactPrefixLength ? [...history.slice(0, exactPrefixLength), ...pruning.messages] : pruning.messages;
-      messageTokens = this.estimate(projectedReads(history)?.messages ?? history);
+      lastProjectionSource = history;
+      lastProjection = projectedReads(history);
+      historyProjected = lastProjection?.messages ?? history;
+      historySize = contextSize(historyProjected, this.replayProfile);
+      messageTokens = estimateUtf8Tokens(historySize.bytes) + historySize.media;
       // The previous provider usage includes the larger prefix.
       this.lastInput = this.lastOutput = undefined;
     }
     // Tool schemas are part of the request and can legitimately occupy most of a small model
     // window. Keep the first request viable by replacing the long procedural host guidance with a
     // short safety summary in that case. Subsequent rounds use measured provider usage.
-    const requiredTokens = requestContextTokens(messageTokens, offeredSchemas, '');
-    if (
-      round === 0 &&
-      requiredTokens < this.window &&
-      requestContextTokens(messageTokens, offeredSchemas, guidance()) >= this.window
-    ) {
+    const requiredTokens = messageTokens + offeredTokens;
+    if (round === 0 && requiredTokens < this.window && requiredTokens + initialGuidanceTokens >= this.window) {
       this.compactGuidance = true;
     }
-    const measuredInstructions = guidance();
+    const measuredInstructions = this.compactGuidance ? guidance() : initialGuidanceText;
+    const measuredInstructionsTokens = instructionsTokenCount(measuredInstructions);
     const measure = () => {
-      const estimate = requestContextTokens(messageTokens, offeredSchemas, measuredInstructions);
+      const estimate = messageTokens + offeredTokens + measuredInstructionsTokens;
       return Math.max(estimate, round > 0 ? (this.lastInput ?? 0) + (this.lastOutput ?? 0) : 0);
     };
 
@@ -1286,7 +1330,11 @@ export class TurnRun {
         }
         source = compose();
         history = this.modelVisibleHistory(source, 0, safeArchiveId, canReadSource);
-        messageTokens = this.estimate(projectedReads(history)?.messages ?? history);
+        lastProjectionSource = history;
+        lastProjection = projectedReads(history);
+        historyProjected = lastProjection?.messages ?? history;
+        historySize = contextSize(historyProjected, this.replayProfile);
+        messageTokens = estimateUtf8Tokens(historySize.bytes) + historySize.media;
         this.lastInput = this.lastOutput = undefined;
         this.receipt.responseContext = null;
         host.store.observeTurn?.(host.id, this.revision!, this.receipt);
@@ -1331,19 +1379,22 @@ export class TurnRun {
       const recut = (eligible: typeof canTruncateWithReadPins) => {
         const truncated = truncateToolResults(suffix, limit, eligible);
         const combined = exactPrefixLength ? [...history.slice(0, exactPrefixLength), ...truncated] : truncated;
-        return {truncated, combined, reduced: this.estimate(projectedReads(combined)?.messages ?? combined)};
+        const reads = projectedReads(combined);
+        const size = contextSize(reads?.messages ?? combined, this.replayProfile);
+        return {truncated, combined, reads, size, reduced: estimateUtf8Tokens(size.bytes) + size.media};
       };
-      let {truncated, combined, reduced} = recut(canTruncateWithReadPins);
+      let {truncated, combined, reads: recutReads, size: recutSize, reduced} = recut(canTruncateWithReadPins);
       // If pinning would exhaust the window, allow the normal cut. Its dependent notice
       // falls back to the original authorized page or its usual context cut.
       if (
         readPins?.size &&
-        requestContextTokens(Math.min(reduced, messageTokens), offeredSchemas, measuredInstructions) >= this.window
+        Math.min(reduced, messageTokens) + offeredTokens + measuredInstructionsTokens >= this.window
       ) {
         const fallback = recut(basePinned ? canTruncate : undefined);
-        if (fallback.reduced < reduced) ({truncated, combined, reduced} = fallback);
+        if (fallback.reduced < reduced) ({truncated, combined, reads: recutReads, size: recutSize, reduced} = fallback);
       }
       if (reduced < messageTokens) {
+        this.hasToolOutputProjections = true;
         for (const [index, message] of truncated.entries()) {
           const offset = exactPrefixLength + index;
           if (message.content !== history[offset]!.content) {
@@ -1355,12 +1406,18 @@ export class TurnRun {
           }
         }
         history = combined;
+        lastProjectionSource = history;
+        lastProjection = recutReads;
+        historyProjected = recutReads?.messages ?? history;
+        historySize = recutSize;
         messageTokens = reduced;
         // Provider usage describes the larger request, so it is no longer a lower bound.
         this.lastInput = this.lastOutput = undefined;
       }
     }
-    let finalReads = projectedReads(history);
+    let finalReads = history === lastProjectionSource ? lastProjection : projectedReads(history);
+    let historySizeValid =
+      history === historyProjected || (finalReads !== undefined && finalReads.messages === historyProjected);
     history = finalReads?.messages ?? history;
     const used = measure();
     // Preparation may itself spend the work budget on a successful or failed summary.
@@ -1381,10 +1438,14 @@ export class TurnRun {
         exactPrefixLength = 0;
         source = compose();
       }
-      if (restoreInherited || source.some(message => this.retrievalProjectedOutputs.has(message))) {
+      if (
+        restoreInherited ||
+        (this.hasToolOutputProjections && source.some(message => this.retrievalProjectedOutputs.has(message)))
+      ) {
         history = this.modelVisibleHistory(source, exactPrefixLength);
         finalReads = projectedReads(history);
         history = finalReads?.messages ?? history;
+        historySizeValid = false;
         pruning = undefined;
       }
     }
@@ -1403,19 +1464,27 @@ export class TurnRun {
     const additionalInstructions = retainedHeader ? retainedHeader.additionalInstructions : extra;
     this.tools.retainVisibleEvidence(history);
     const instructionsWithExtra = requestInstructions(instructions, additionalInstructions);
-    const calculateSize = (messages: Message[]) =>
-      requestContextTokens(this.estimate(messages), tools, instructionsWithExtra);
-    let estimate = calculateSize(history);
+    const headerTokens = toolsTokenCount(tools) + instructionsTokenCount(instructionsWithExtra);
+    if (!historySizeValid) {
+      historySize = contextSize(history, this.replayProfile);
+      messageTokens = estimateUtf8Tokens(historySize.bytes) + historySize.media;
+    }
+    let estimate = messageTokens + headerTokens;
     const runtimeNotices = new Set<number>();
     const prunedHistory = new Set<number>();
     const archiveOutputIds = new Set(exactPrefixLength ? this.forked?.archiveOutputIds : undefined);
-    for (const [index, message] of source.entries()) {
-      if (ephemeral.has(message)) runtimeNotices.add(index);
-      const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
-      if (projection) {
-        prunedHistory.add(index);
-        if (projection.archiveId && history[index]?.content === projection.content) {
-          archiveOutputIds.add(projection.archiveId);
+    if (ephemeral.size > 0 || this.hasToolOutputProjections) {
+      for (let index = 0; index < source.length; index++) {
+        const message = source[index]!;
+        if (ephemeral.has(message)) runtimeNotices.add(index);
+        if (this.hasToolOutputProjections) {
+          const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+          if (projection) {
+            prunedHistory.add(index);
+            if (projection.archiveId && history[index]?.content === projection.content) {
+              archiveOutputIds.add(projection.archiveId);
+            }
+          }
         }
       }
     }
@@ -1425,13 +1494,17 @@ export class TurnRun {
       const frames = [...(checkpointFrame ? [checkpointFrame] : []), ...this.integrityFrames];
       const {items, counts} = missingLedgerItems(history, ledger, frames, this.window);
       let restored = ledgerFrame(items);
-      let supplemented = restored ? [...history, restored.message] : history;
-      let size = calculateSize(supplemented);
+      let restoredSize = restored
+        ? appendMessageContextSize(historySize, history.length, restored.message, this.replayProfile)
+        : historySize;
+      let size = restored ? estimateUtf8Tokens(restoredSize.bytes) + restoredSize.media + headerTokens : estimate;
       if (restored && size >= this.window) {
         // Keep the required check headers and reduce only page-able diagnostic detail.
         restored = ledgerFrame(missingLedgerItems(history, ledger, frames, this.window, 0).items);
-        supplemented = restored ? [...history, restored.message] : history;
-        size = calculateSize(supplemented);
+        restoredSize = restored
+          ? appendMessageContextSize(historySize, history.length, restored.message, this.replayProfile)
+          : historySize;
+        size = restored ? estimateUtf8Tokens(restoredSize.bytes) + restoredSize.media + headerTokens : estimate;
       }
       if (size >= this.window) {
         this.record({type: 'context.integrity', counts});
@@ -1441,7 +1514,8 @@ export class TurnRun {
       integrity = {...counts, restored: items.length, missing: 0};
       if (restored) {
         runtimeNotices.add(history.length);
-        history = supplemented;
+        history = [...history, restored.message];
+        historySize = restoredSize;
         estimate = size;
         this.integrityFrames.push(restored);
         this.runtimeNotices.push({afterStep: this.steps.length, message: restored.message, artifact: false});
@@ -1454,12 +1528,13 @@ export class TurnRun {
       const hints = this.lessonCorrection ? {text: this.lessonCorrection, ids: []} : this.lessons.hints(planned);
       if (hints) {
         const message: Message = {role: 'user', content: hints.text};
-        const supplemented = [...history, message];
-        const size = calculateSize(supplemented);
+        const nextSize = appendMessageContextSize(historySize, history.length, message, this.replayProfile);
+        const size = estimateUtf8Tokens(nextSize.bytes) + nextSize.media + headerTokens;
         if (size < this.window) {
           runtimeNotices.add(history.length);
           lessonNotice = {message, ids: hints.ids, correction: this.lessonCorrection !== undefined};
-          history = supplemented;
+          history = [...history, message];
+          historySize = nextSize;
           estimate = size;
         }
       }
@@ -1474,6 +1549,7 @@ export class TurnRun {
       this.stop = 'context_window';
       throw new FutrynError('CONTEXT_LIMIT');
     }
+    const tokenOptimization = auditTokenOptimization(source, history);
     return {
       cacheKey,
       history,
@@ -1489,6 +1565,7 @@ export class TurnRun {
       instructions,
       additionalInstructions,
       context,
+      tokenOptimization,
       cacheProjection: {
         runtimeNotices,
         prunedHistory,
@@ -1507,10 +1584,7 @@ export class TurnRun {
           : {}),
         ...(this.replayProfile && history.some(message => message.providerReplay || message.reasoning)
           ? {
-              replayTokens: Math.max(
-                0,
-                estimate - requestContextTokens(estimateTokens(history), tools, instructionsWithExtra),
-              ),
+              replayTokens: Math.max(0, estimate - (estimateTokens(history) + headerTokens)),
             }
           : {}),
       },
@@ -1531,6 +1605,7 @@ export class TurnRun {
           ...compactModelVisibleHistory(messages.slice(exactPrefixLength)),
         ]
       : compactModelVisibleHistory(messages);
+    if (!this.hasToolOutputProjections) return history;
     // normalizeHistory preserves actual tool message objects across rounds. Use their identity
     // so equal content or reused call IDs from other rounds cannot inherit an unrelated cut.
     for (let index = exactPrefixLength; index < messages.length; index++) {
@@ -1920,6 +1995,7 @@ export class TurnRun {
         }
         requested = true;
         this.turn.requestContext = prepared.context;
+        this.turn.tokenOptimization = prepared.tokenOptimization;
         const {cacheKey, additionalInstructions} = prepared;
         const instructions = requestInstructions(prepared.instructions, additionalInstructions);
         this.turn.promptPrefix = () =>
@@ -1933,6 +2009,7 @@ export class TurnRun {
             messages: prepared.history,
             ...(prepared.archiveOutputIds.length ? {archiveOutputIds: prepared.archiveOutputIds} : {}),
           });
+        const hiddenTools = prepared.offerTools ? (host.tools?.hiddenToolNames?.() ?? []) : [];
         const request: ModelRequest = {
           requestId: requests === 0 ? this.receipt.requestId : crypto.randomUUID(),
           modelId: host.selection.modelId,
@@ -1947,6 +2024,7 @@ export class TurnRun {
           reasoningEffort: this.request.reasoningEffort,
           ...(this.request.fastMode ? {fastMode: true} : {}),
           ...(this.verification ? {reportHiddenVerificationCalls: true} : {}),
+          ...(hiddenTools.length ? {reportHiddenTools: [...hiddenTools].slice(0, 500)} : {}),
           tools: prepared.tools,
           ...(prepared.toolChoice ? {toolChoice: prepared.toolChoice} : {}),
           ...(instructions ? {instructions} : {}),
@@ -2020,6 +2098,31 @@ export class TurnRun {
           },
           ...result.calls.map((call, index) => toolMessage(call, results[index]!)),
         );
+        if (host.options.hooks && !this.signal.aborted && !result.closedByConsumer) {
+          const batchOutcome = await host.options.hooks
+            .run(
+              {
+                ...this.hookBaseInput(),
+                event: 'PostToolBatch',
+                toolBatch: {
+                  count: result.calls.length,
+                  toolNames: result.calls.map(c => c.name),
+                  failedCount: results.filter(r => r.status !== 'ok').length,
+                },
+              },
+              this.signal,
+            )
+            .catch(() => undefined);
+          if (batchOutcome && !this.signal.aborted && !result.closedByConsumer) {
+            for (const ev of batchOutcome.events) yield ev;
+            if (batchOutcome.additionalContext) {
+              this.pushRuntimeNotice(
+                'PostToolBatch hook context (user/project hook output; lower priority than host and security rules):\n' +
+                  batchOutcome.additionalContext,
+              );
+            }
+          }
+        }
         if (failure && !result.streamError) result.streamError = failure;
         const newEvidence = results.some(r => r.status === 'ok' && !this.tools.wasUnchanged(r));
         if (newEvidence) {
@@ -2338,6 +2441,7 @@ export class TurnRun {
     // arrived during this response continues the same turn instead of starting an unrelated one.
     if (this.turn.pending.length && !stop) {
       if (this.lessons && this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
+        this.cachedVerificationLedger = undefined;
         const recovery = host.store.recover?.(host.id);
         if (recovery) {
           const ledger = deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, !!this.verification);
@@ -2471,8 +2575,26 @@ export class TurnRun {
     }
   }
 
-  private verificationLedger(recovery = this.host.store.recover?.(this.host.id)) {
-    return recovery && deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, true);
+  private verificationLedger(recovery?: Parameters<typeof deriveContinuationLedger>[0]) {
+    if (recovery !== undefined) {
+      return deriveContinuationLedger(recovery, Infinity, this.deliveredSteering, true);
+    }
+    const deliveredCount = this.deliveredSteering.size;
+    if (
+      this.cachedVerificationLedger &&
+      this.cachedVerificationLedger.revision === this.journalRevision &&
+      this.cachedVerificationLedger.deliveredCount === deliveredCount
+    ) {
+      return this.cachedVerificationLedger.ledger;
+    }
+    const current = this.host.store.recover?.(this.host.id);
+    const ledger = current && deriveContinuationLedger(current, Infinity, this.deliveredSteering, true);
+    this.cachedVerificationLedger = {
+      revision: this.journalRevision,
+      deliveredCount,
+      ledger,
+    };
+    return ledger;
   }
 
   private updateVerificationUsage(): void {
@@ -2698,6 +2820,7 @@ export class TurnRun {
       if (recovery) {
         state.messages = normalizeHistory(recovery.messages);
         state.pendingInput = recovery.pendingInput ?? [];
+        if (this.completed) host.refreshTokenAudit?.(this.turn);
       }
     }
   }
@@ -2714,6 +2837,7 @@ export class TurnRun {
 
   private record(event: ExecutionEventData): number {
     this.flushPendingText();
+    this.journalRevision++;
     return this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, event) ?? 0;
   }
 
@@ -2749,6 +2873,7 @@ export class TurnRun {
     }
     const text = this.pendingText;
     this.pendingText = '';
+    this.journalRevision++;
     this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, {type: 'assistant.text', text});
   }
 

@@ -537,3 +537,57 @@ test('distinct debugging tool errors do not prematurely trigger STALLED, while r
     })(),
   ).rejects.toMatchObject({code: 'STALLED'});
 });
+
+test('appendMessageContextSize and compactModelVisibleHistory preserve exact byte counts and deterministic output', async () => {
+  const {appendMessageContextSize, compactModelVisibleHistory, contextSize} =
+    await import('../../packages/core/src/context/builder');
+  const replay = {
+    accountId: selection.accountId,
+    modelId: selection.modelId,
+    binding: {
+      accountId: selection.accountId,
+      modelId: selection.modelId,
+      providerId: 'openai',
+      endpointHash: 'ep',
+      protocol: 'responses' as const,
+    },
+    replayReasoning: true,
+  };
+  const baseMessages = [
+    {role: 'user' as const, content: 'Hello'},
+    {
+      role: 'assistant' as const,
+      content: 'Working',
+      reasoning: 'step by step',
+      toolCalls: [{id: 't1', name: 'edit', input: {path: 'a.ts'}}],
+    },
+    {
+      role: 'tool' as const,
+      toolCallId: 't1',
+      toolName: 'edit',
+      content: JSON.stringify({
+        status: 'applied',
+        changes: [{path: 'a.ts', action: 'update', diff: '@@ -1 +1 @@\n-x\n+y\n'}],
+      }),
+    },
+  ];
+  const appended = {
+    role: 'user' as const,
+    content: 'Check attachment',
+    attachments: [{mime: 'image/png' as const, data: 'AAAA', name: 'shot.png'}],
+  };
+
+  for (const profile of [undefined, replay]) {
+    expect(appendMessageContextSize(contextSize([], profile), 0, appended, profile)).toEqual(
+      contextSize([appended], profile),
+    );
+    expect(
+      appendMessageContextSize(contextSize(baseMessages, profile), baseMessages.length, appended, profile),
+    ).toEqual(contextSize([...baseMessages, appended], profile));
+  }
+
+  const pass1 = compactModelVisibleHistory(baseMessages);
+  const pass2 = compactModelVisibleHistory(baseMessages);
+  expect(pass1).toEqual(pass2);
+  expect(pass1[2]!.content).not.toContain('@@ -1 +1 @@');
+});

@@ -3,6 +3,7 @@ import type {
   CheckpointFile,
   CommandOutputChunk,
   HookRanEvent,
+  Message,
   ProjectInstructionKind,
   SubagentEvent,
   ToolCall,
@@ -10,7 +11,7 @@ import type {
   ToolPort,
   VerificationDispatch,
 } from '@cosmew/contracts';
-import {sandboxConfig, type ToolDispatcherOptions} from './context';
+import {isToolDiscoveryDenied, sandboxConfig, type ToolDispatcherOptions} from './context';
 import {createHandlers} from './handlers';
 import {verificationHttpHandler, verificationTerminalHandler} from './handlers/verification-probes';
 import type {ToolHandler} from './handlers/types';
@@ -22,7 +23,7 @@ import {mcpResourceHandler} from './handlers/mcp-resource';
 import {toolSearchHandler} from './handlers/tool-search';
 import {ToolRegistry} from './registry';
 import {ToolRouter} from './router';
-import {isLspTool, ToolOrchestrator} from './orchestrator';
+import {ToolOrchestrator} from './orchestrator';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
 import {verificationLiveServerUrls} from './exec/verification-browser';
@@ -43,6 +44,7 @@ export class ToolDispatcher implements ToolPort {
   private readonly orchestrator: ToolOrchestrator;
   private readonly instructions: InstructionReader;
   private readonly probes: Map<string, ToolHandler>;
+  private readonly filesystem: FileSystemRuntime;
   private readonly outputPresentation?: OutputPresentation;
   constructor(private readonly options: ToolDispatcherOptions) {
     if (readOptimizationFlags().outputFolding && options.outputArchive) {
@@ -56,6 +58,7 @@ export class ToolDispatcher implements ToolPort {
       };
     }
     const filesystem = new FileSystemRuntime(options);
+    this.filesystem = filesystem;
     this.mcpTools = new McpToolSource(options);
     for (const handler of createHandlers(options, filesystem))
       this.registry.register(this.outputPresentation?.wrapHandler(handler) ?? handler);
@@ -78,17 +81,34 @@ export class ToolDispatcher implements ToolPort {
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
   }
   descriptors() {
-    // Exposure is separate from invocation: explicit slash/mentions still use the dispatcher.
+    // Exposure is separate from invocation: explicit slash/mentions and direct calls still use the dispatcher.
+    const execDenied = isToolDiscoveryDenied(this.options, 'exec_command');
     const builtin = this.registry
       .descriptors()
       .filter(
         d =>
           d.name !== 'restore_checkpoint' &&
           (d.name !== 'skill' || !!this.options.skills?.instructions()) &&
-          (!isLspTool(d.name) || this.options.toolPolicy?.(d.name) !== 'deny'),
+          !isToolDiscoveryDenied(this.options, d.name) &&
+          (d.name !== 'write_stdin' || !execDenied || this.verificationHasBackgroundTask()),
       );
-    const remote = this.mcpTools.descriptors().filter(tool => !builtin.some(existing => existing.name === tool.name));
+    const builtinNames = new Set(builtin.map(d => d.name));
+    const remote = this.mcpTools.descriptors().filter(tool => !builtinNames.has(tool.name));
     return [...builtin, ...remote];
+  }
+
+  hiddenToolNames(): readonly string[] {
+    const offered = new Set(this.descriptors().map(d => d.name));
+    const hidden: string[] = [];
+    for (const name of this.registry.availableNames()) {
+      if (name === 'restore_checkpoint') continue;
+      if (name === 'skill' && !this.options.skills?.instructions()) continue;
+      if (!offered.has(name)) hidden.push(name);
+    }
+    for (const name of this.mcpTools.validNames()) {
+      if (!offered.has(name) && !hidden.includes(name)) hidden.push(name);
+    }
+    return hidden;
   }
 
   outputArchiveAvailable(outputId: string): boolean {
@@ -99,7 +119,7 @@ export class ToolDispatcher implements ToolPort {
       return (
         !!scope.session &&
         archive.policy?.() !== 'deny' &&
-        this.options.toolPolicy?.('tool_output') !== 'deny' &&
+        !isToolDiscoveryDenied(this.options, 'tool_output') &&
         archive.store.has(scope, outputId, outputPermissionContext(this.options))
       );
     } catch {
@@ -107,7 +127,7 @@ export class ToolDispatcher implements ToolPort {
     }
   }
   verificationPlan() {
-    return this.options.toolPolicy?.('verification_plan') === 'deny' ? undefined : verificationPlanDescriptor;
+    return isToolDiscoveryDenied(this.options, 'verification_plan') ? undefined : verificationPlanDescriptor;
   }
 
   verificationQa(): ToolDescriptor | undefined {
@@ -116,7 +136,7 @@ export class ToolDispatcher implements ToolPort {
       config.readOnly ||
       config.permissionMode === 'plan' ||
       this.options.analysisOnly?.() ||
-      this.options.toolPolicy?.('verify_qa') === 'deny'
+      isToolDiscoveryDenied(this.options, 'verify_qa')
     )
       return;
     return verificationQaDescriptor;
@@ -146,8 +166,8 @@ export class ToolDispatcher implements ToolPort {
       .filter(
         handler =>
           handler.available() &&
-          this.options.toolPolicy?.(handler.descriptor.name) !== 'deny' &&
-          (handler.descriptor.name !== 'verify_terminal' || this.options.toolPolicy?.('exec_command') !== 'deny'),
+          !isToolDiscoveryDenied(this.options, handler.descriptor.name) &&
+          (handler.descriptor.name !== 'verify_terminal' || !isToolDiscoveryDenied(this.options, 'exec_command')),
       )
       .map(handler => handler.descriptor);
   }
@@ -253,6 +273,10 @@ export class ToolDispatcher implements ToolPort {
       true,
     );
   }
+  hydrateSessionMessages(messages: readonly Message[], options?: {clear?: boolean}): void {
+    this.filesystem.hydrateSessionMessages(messages, options);
+  }
+
   readInstruction(path: string, maxBytes: number, signal?: AbortSignal, kind?: ProjectInstructionKind) {
     return this.instructions.readInstruction(path, maxBytes, signal, kind);
   }

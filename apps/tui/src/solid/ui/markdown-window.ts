@@ -63,7 +63,7 @@ function projectRows(
     case 'hr':
       return [[styled({text: '─'.repeat(width)}, theme.color('border'))]];
     case 'code':
-      if (/^(?:diff|patch)\s*$/i.test(token.lang ?? '') || token.text.includes('\t')) return;
+      if (/^(?:diff|patch)\s*$/i.test(token.lang ?? '')) return;
       return codeRows(token as Tokens.Code, width, theme, foreground);
     case 'list': {
       const list = token as Tokens.List;

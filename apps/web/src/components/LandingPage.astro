@@ -1,0 +1,97 @@
+---
+import '../styles/global.css';
+import logoImg from '../assets/cosmew-logo.svg';
+import {CosmewLandingApp} from './landing/CosmewLandingApp';
+import {
+  getEnvSiteConfig,
+  getLocaleHref,
+  normalizeBasePath,
+  withBase,
+  type Locale,
+} from '../lib/site-config';
+import {TRANSLATIONS} from '../lib/i18n';
+
+interface Props {
+  locale: Locale;
+}
+
+const {locale} = Astro.props;
+const t = TRANSLATIONS[locale];
+const otherLocale: Locale = locale === 'en' ? 'vi' : 'en';
+
+const base = normalizeBasePath(import.meta.env.BASE_URL);
+const origin = Astro.site?.toString() ?? getEnvSiteConfig().site;
+
+const homePath = withBase(locale === 'vi' ? '/vi/' : '/', base);
+const otherLocaleHref = getLocaleHref(otherLocale, homePath, base);
+const docsEntryPath = withBase(locale === 'vi' ? '/vi/docs/getting-started/' : '/docs/getting-started/', base);
+const providersDocPath = withBase(locale === 'vi' ? '/vi/docs/providers-and-auth/' : '/docs/providers-and-auth/', base);
+const sandboxDocPath = withBase(
+  locale === 'vi' ? '/vi/docs/permissions-and-sandbox/' : '/docs/permissions-and-sandbox/',
+  base,
+);
+const cliDocPath = withBase(locale === 'vi' ? '/vi/docs/cli-and-automation/' : '/docs/cli-and-automation/', base);
+
+const canonicalUrl = new URL(homePath, origin).toString();
+const enHref = new URL(withBase('/', base), origin).toString();
+const viHref = new URL(withBase('/vi/', base), origin).toString();
+const faviconHref = withBase('/favicon.svg', base);
+const ogImageUrl = new URL(logoImg.src, origin).toString();
+---
+
+<!doctype html>
+<html lang={t.htmlLang} data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{t.metaTitle}</title>
+    <meta name="description" content={t.metaDescription} />
+    <link rel="icon" type="image/svg+xml" href={faviconHref} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" hreflang="en" href={enHref} />
+    <link rel="alternate" hreflang="vi" href={viHref} />
+    <link rel="alternate" hreflang="x-default" href={enHref} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={t.metaTitle} />
+    <meta property="og:description" content={t.metaDescription} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={t.metaTitle} />
+    <meta name="twitter:description" content={t.metaDescription} />
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('starlight-theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.dataset.theme = saved;
+          } else {
+            const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+            document.documentElement.dataset.theme = prefersLight ? 'light' : 'dark';
+          }
+          const seen = sessionStorage.getItem('cosmew-intro-seen') === '1';
+          const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (seen || reduced) {
+            document.documentElement.dataset.introComplete = '1';
+          }
+        } catch {
+          document.documentElement.dataset.theme = 'dark';
+          document.documentElement.dataset.introComplete = '1';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <CosmewLandingApp
+      client:load
+      locale={locale}
+      basePath={base}
+      homePath={homePath}
+      otherLocaleHref={otherLocaleHref}
+      docsEntryPath={docsEntryPath}
+      providersDocPath={providersDocPath}
+      sandboxDocPath={sandboxDocPath}
+      cliDocPath={cliDocPath}
+    />
+  </body>
+</html>

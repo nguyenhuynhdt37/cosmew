@@ -48,7 +48,7 @@ export const lspDescriptor: ToolDescriptor = {
   name: 'lsp',
   capability: 'code.intel',
   description:
-    'Query the language server; prefer it to grep for definitions, references and types. Use 1-based read positions except documentSymbol (path only) and workspaceSymbol (query; path selects language). Returns references as path:line:column with source. External paths require permission.',
+    'Query LSP (prefer to grep for definitions/references/types). 1-based positions except documentSymbol (path) and workspaceSymbol (query; file path picks language). Returns path:line:column. External paths ask.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -74,7 +74,7 @@ const renameInput = z.strictObject({
 export const lspRenameDescriptor: ToolDescriptor = {
   name: 'lsp_rename',
   capability: 'fs.write',
-  description: 'Rename a symbol via LSP at a 1-based line and column. Shows multi-file diff for approval.',
+  description: 'Rename symbol via LSP (1-based line/column); shows diff for approval.',
   inputSchema: {
     type: 'object',
     properties: {

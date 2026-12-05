@@ -1,7 +1,13 @@
 name: Quality
 on:
   push:
+    paths-ignore:
+      - 'apps/web/src/content/**'
+      - 'apps/web/public/**'
   pull_request:
+    paths-ignore:
+      - 'apps/web/src/content/**'
+      - 'apps/web/public/**'
 permissions:
   contents: read
 jobs:

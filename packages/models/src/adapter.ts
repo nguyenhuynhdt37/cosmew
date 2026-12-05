@@ -329,21 +329,13 @@ function anthropicToolRoundAnchor(messages: readonly ModelMessage[]): number {
   );
   if (round <= 0) return -1;
   let blocks = 0;
-  let toolRun: 'tool-call' | 'tool-result' | undefined;
   for (let index = round; index < messages.length; index++) {
     const content = messages[index]!.content;
-    if (typeof content === 'string') {
-      blocks++;
-      toolRun = undefined;
-      continue;
-    }
-    for (const part of content) {
-      const type = part.type === 'tool-call' || part.type === 'tool-result' ? part.type : undefined;
-      if (!type || type !== toolRun) blocks++;
-      toolRun = type;
-    }
+    blocks += typeof content === 'string' ? 1 : content.length;
   }
-  if (blocks < 20) return -1;
+  // Anchor before the trailing tool round whenever it spans multiple messages (avoid writing a
+  // throwaway breakpoint on an intermediate tool-result) or reaches Anthropic's 20-block lookback.
+  if (blocks < 20 && messages.length - round < 2) return -1;
   for (let index = round - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (message.role !== 'system' && isCacheableAnthropicMessage(message)) return index;
@@ -397,15 +389,20 @@ export function applyBedrockCachePoints(
   }
   const nextMessages: ModelMessage[] = [...messages];
   const remaining = Math.min(2, ANTHROPIC_MAX_CACHE_BREAKPOINTS - used);
-  let taggedMessages = 0;
-  for (let index = nextMessages.length - 1; index >= 0 && taggedMessages < remaining; index--) {
+  const anchor = anthropicToolRoundAnchor(messages);
+  const candidates: number[] = [];
+  for (let index = nextMessages.length - 1; index >= 0 && candidates.length < remaining; index--) {
     const candidate = nextMessages[index]!;
     if (candidate.role === 'system' || !isCacheableAnthropicMessage(candidate)) continue;
+    candidates.push(index);
+  }
+  if (anchor >= 0 && candidates.length === 2 && anchor < candidates[0]!) candidates[1] = anchor;
+  for (const index of candidates) {
+    const candidate = nextMessages[index]!;
     nextMessages[index] = {
       ...candidate,
       providerOptions: mergeBedrockCachePoint(candidate.providerOptions),
     };
-    taggedMessages++;
   }
   return {
     messages: nextMessages,
@@ -1166,11 +1163,11 @@ export class ProviderAdapter implements ModelPort {
           ? {
               replay,
               ...(flags.providerCache && resolvedCacheKey ? {keyRouting: true as const} : {}),
-              cache: useAnthropicCache
-                ? {readRate: ANTHROPIC_READ_RATE, writeRate: ANTHROPIC_WRITE_RATE[ttl], ttlMs: ANTHROPIC_TTL_MS[ttl]}
-                : directOpenAIResponses || directOpenAIChat || p.id === 'chatgpt-api'
-                  ? this.openAICacheEconomics()
-                  : undefined,
+              cache: this.resolveCacheEconomics(
+                useAnthropicCache,
+                ttl,
+                directOpenAIResponses || directOpenAIChat || p.id === 'chatgpt-api',
+              ),
             }
           : undefined,
     };
@@ -1183,6 +1180,28 @@ export class ProviderAdapter implements ModelPort {
       process.env.COSMEW_ANTHROPIC_CACHE_TTL === '1h'
       ? '1h'
       : '5m';
+  }
+
+  private resolveCacheEconomics(useAnthropicCache: boolean, ttl: AnthropicCacheTtl, directOpenAI: boolean) {
+    if (useAnthropicCache) {
+      return {readRate: ANTHROPIC_READ_RATE, writeRate: ANTHROPIC_WRITE_RATE[ttl], ttlMs: ANTHROPIC_TTL_MS[ttl]};
+    }
+    if (directOpenAI) return this.openAICacheEconomics();
+    const prices = this.info?.pricing;
+    if (prices && prices.inputPerMillion > 0 && prices.cacheReadPerMillion !== undefined) {
+      const readRate = prices.cacheReadPerMillion / prices.inputPerMillion;
+      const writeRate =
+        prices.cacheWritePerMillion !== undefined ? prices.cacheWritePerMillion / prices.inputPerMillion : 1;
+      if (readRate >= 0 && readRate < writeRate) return {readRate, writeRate, ttlMs: 5 * 60_000};
+    }
+    const protocol = this.transport.provider.protocol;
+    if (protocol === 'gemini' || protocol === 'vertex') {
+      return {readRate: 0.25, writeRate: 1, ttlMs: 5 * 60_000};
+    }
+    if (this.transport.provider.id === 'deepseek') {
+      return {readRate: 0.1, writeRate: 1, ttlMs: 5 * 60_000};
+    }
+    return undefined;
   }
 
   private openAICacheEconomics() {
@@ -1354,13 +1373,17 @@ export class ProviderAdapter implements ModelPort {
           calls.add(part.toolCallId);
           pending.delete(part.toolCallId);
           const invalid = 'invalid' in part && part.invalid;
-          // The SDK emits a synthetic tool-error for an unknown name even with complete JSON arguments.
-          // Pass those calls to the router, which owns UNKNOWN_TOOL. A raw string may be truncated JSON.
+          // The SDK emits a synthetic tool-error for a hidden verification probe or a runtime-available
+          // tool withheld from `tools` by policy/deferral. Pass only those well-formed calls to the
+          // router/dispatcher (UNKNOWN_TOOL / DENIED); truly unadvertised capabilities stay PROTOCOL.
+          const allowedHidden =
+            (request.reportHiddenVerificationCalls === true &&
+              ['verification_plan', 'verify_http', 'verify_terminal', 'verify_qa'].includes(part.toolName)) ||
+            (request.reportHiddenTools?.includes(part.toolName) ?? false);
           const unknown =
-            request.reportHiddenVerificationCalls === true &&
+            allowedHidden &&
             invalid &&
             !part.providerExecuted &&
-            ['verification_plan', 'verify_http', 'verify_terminal', 'verify_qa'].includes(part.toolName) &&
             NoSuchToolError.isInstance(part.error) &&
             typeof part.input === 'object' &&
             part.input !== null;

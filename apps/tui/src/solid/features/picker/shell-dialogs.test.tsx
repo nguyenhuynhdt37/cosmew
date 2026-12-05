@@ -19,7 +19,7 @@ test('shell routes security/account/config commands through the shared dialogs a
   const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 50});
   try {
     for (const [command, text] of [
-      ['/permissions', 'Recently blocked'],
+      ['/permissions', 'Mode & Trust'],
       ['/sandbox', 'Dependencies'],
       ['/model', 'Select model'],
       ['/effort', 'Reasoning effort'],

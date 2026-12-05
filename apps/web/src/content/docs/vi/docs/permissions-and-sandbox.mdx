@@ -1,0 +1,47 @@
+---
+title: Phân quyền & Sandbox OS
+description: Hiểu rõ các chế độ quyền tương thích Claude Code, cơ chế kiểm duyệt SHA-256 cho cấu hình repository và cô lập macOS Seatbelt / Linux Bubblewrap.
+---
+
+Mọi lời gọi tool trong Cosmew — từ đọc file, vá code, chạy shell, truy vấn LSP, gọi web đến công cụ MCP — đều bắt buộc đi qua cùng một chốt kiểm soát `ToolDispatcher`. Không tồn tại bất kỳ đường đi vòng nào.
+
+## Các chế độ quyền (Permission Modes)
+
+Xoay vòng nhanh bất cứ lúc nào bằng phím `Shift+Tab`, lệnh `/permissions` hoặc cờ `--permission-mode`:
+
+| Chế độ | Hành vi |
+| --- | --- |
+| `default` | Hỏi xác nhận trước khi sửa file và trước các lệnh shell chưa có rule cho phép. |
+| `acceptEdits` | Duyệt sẵn việc sửa file trong các thư mục làm việc tin cậy; lệnh shell vẫn hỏi quyền như bình thường. |
+| `plan` | Chế độ chỉ đọc tuyệt đối: từ chối mọi sửa đổi file, ghi memory, thực thi shell và truy cập mạng trước cả luật allow. |
+| `bypassPermissions` | Bỏ qua hộp thoại xác nhận thường nhật, nhưng vẫn giữ hiệu lực của luật `deny` và giới hạn sandbox. Chỉ bật được qua cờ khởi động tường minh `--dangerously-skip-permissions`. |
+
+Khi bảng hỏi duyệt xuất hiện, quyền cấp luôn gắn chặt với năng lực, đường dẫn đã chuẩn hoá, lệnh, thư mục hiện hành và trạng thái sandbox:
+
+- **Lần này (Once)** — Chỉ cấp cho duy nhất một thao tác hiện tại.
+- **Cả phiên (Session)** — Có hiệu lực trong phiên đang chạy cho tới khi siết chế độ hoặc thoát Cosmew.
+- **Luôn luôn (Always)** — Ghi rule khớp vào `<project>/.cosmew/settings.local.json` (tuyệt đối không xuất hiện đối với lệnh vượt sandbox `NO SANDBOX`).
+
+## Thứ tự ưu tiên & Bảo vệ trước Repo không tin cậy
+
+Cosmew đọc cấu hình theo ba tầng (`local > project > user`):
+
+1. `~/.cosmew/settings.json` (Cấp người dùng — đáng tin)
+2. `.cosmew/settings.json` (Cấu hình chung trong repo — **mặc định không tin cậy**)
+3. `.cosmew/settings.local.json` (Cấu hình cục bộ trong repo — **mặc định không tin cậy**)
+
+Thứ tự đánh giá luật bất biến:
+
+**`deny` &gt; `ask` &gt; `allow` &gt; chế độ**
+
+File cấu hình nằm trong repository chỉ được phép **siết chặt thêm** (`deny`, `ask`, `defaultMode: "plan"`, bật sandbox). Mọi cấu hình có xu hướng **nới lỏng quyền** (rule `allow`, `acceptEdits`, `additionalDirectories`, `excludedCommands`, tắt sandbox) đều bị bỏ qua cho tới khi bạn xem và duyệt đúng nội dung file xác thực bằng **mã băm SHA-256**. Nếu file trong repo bị thay đổi dù chỉ một ký tự, lòng tin bị thu hồi ngay và hệ thống sẽ hỏi lại.
+
+## Sandbox hệ điều hành (Seatbelt & Bubblewrap)
+
+Sandbox lệnh shell được **tắt theo mặc định**. Bạn có thể bật/tắt nhanh bằng `/sandbox` hoặc cấu hình `sandbox.enabled: true` trong settings tin cậy.
+
+Khi được bật:
+
+- **Cô lập hệ thống file:** Quyền ghi chỉ giới hạn trong workspace, các `additionalDirectories` đã duyệt và `TMPDIR` riêng của phiên. Thư mục `.git`, `.cosmew` và thư mục state của Cosmew luôn bị khoá ghi. Các vùng nhạy cảm dưới `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychain, hồ sơ trình duyệt) bị chặn đọc.
+- **Cô lập mạng:** Tiến trình không có socket mạng trực tiếp. Mọi kết nối HTTP/HTTPS đi ra ngoài phải qua proxy HTTP/CONNECT loopback do Cosmew kiểm soát, chỉ cho phép các domain trong `sandbox.network.allowedDomains` và chặn phân giải tới dải địa chỉ mạng nội bộ/private.
+- **Đảm bảo Fail-Closed:** Nếu sandbox gặp lỗi (`SANDBOX_FAILED` / `SANDBOX_UNAVAILABLE`), Cosmew **từ chối chạy lệnh** — tuyệt đối không tự hạ cấp sang chạy không sandbox trừ khi model yêu cầu `dangerouslyDisableSandbox: true` (khi `allowUnsandboxedCommands` cho phép) và bạn bấm xác nhận rõ nhãn **NO SANDBOX**.

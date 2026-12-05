@@ -137,14 +137,16 @@ test('/hooks displays configured hooks, plan-mode pause state, and untrusted rep
   });
   const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
   try {
-    expect(view.frame()).toContain('3 active hooks · paused');
+    expect(view.frame()).toContain('3 active hooks on 3/20 events · paused');
     expect(view.frame()).toContain('Hooks are disabled in plan mode');
     expect(view.frame()).toContain('2 repository hooks ignored until trusted');
     expect(view.frame()).toContain('[user] PreToolUse (Bash)');
-    expect(view.frame()).toContain('echo check');
+    expect(view.frame()).toContain('Target: echo check');
     expect(view.frame()).toContain('[plugin:qa-pack] PostToolUse (Edit) · 5s · mcp · fail-closed');
-    expect(view.frame()).toContain('mcp__qa__lint (Checking lint)');
+    expect(view.frame()).not.toContain('mcp__qa__lint (Checking lint)');
     expect(view.frame()).toContain('[project] PostModelRequest · 10s · async');
+    await view.press('\x1b[B');
+    expect(view.frame()).toContain('Target: mcp__qa__lint (Checking lint)');
   } finally {
     await view.unmount();
   }
@@ -186,7 +188,7 @@ test('/hooks displays http, prompt, and agent handler tags', async () => {
   });
   const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
   try {
-    expect(view.frame()).toContain('3 active hooks · active');
+    expect(view.frame()).toContain('3 active hooks on 3/20 events · active');
     expect(view.frame()).toContain('[user] PostToolUseFailure (Bash) · 10s · http · async');
     expect(view.frame()).toContain('[user] PermissionRequest (Write) · 30s · prompt');
     expect(view.frame()).toContain('[user] Stop · 60s · agent');

@@ -13,7 +13,7 @@
   ⎿  Closed memory
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
+  Extensions  MCP   Plugins   Hooks   Skills   Agents
   Skills are reusable instructions.
   Add .cosmew/skills/<name>/SKILL.md.
   ╭──────────────────────────────────────────────────────────────────────────╮

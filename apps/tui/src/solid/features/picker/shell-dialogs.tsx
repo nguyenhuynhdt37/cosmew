@@ -15,11 +15,10 @@ import {ThemesDialog} from '../themes';
 import {HelpDialog} from '../help';
 import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
-import {AgentsDialog} from '../agents';
+import {ExtensionsDialog} from '../extensions';
 import {VerificationDialog} from '../verification';
 import {MemoryDialog} from '../memory';
-import {SkillsDialog} from '../skills';
-import {McpDialog, HooksDialog, PluginsDialog, RewindDialog} from '../panels';
+import {RewindDialog} from '../panels';
 import {UndoDialog} from '../undo';
 import {Usage, useUsage} from '../usage';
 import type {SettingsSection} from '../../../core/features/settings/logic';
@@ -53,6 +52,17 @@ export function useFeatureDialogs(options: {
   useClientEvents({interaction: () => refresh(value => value + 1), plan: () => refresh(value => value + 1)});
   const [section, setSection] = createSignal<SettingsSection>('General');
   let skillOverrides: Parameters<typeof client.saveSkillOverrides>[0] = {};
+  const flushSkillOverrides = async (): Promise<boolean> => {
+    if (!Object.keys(skillOverrides).length) return true;
+    try {
+      await callClient(client, 'saveSkillOverrides', skillOverrides);
+      skillOverrides = {};
+      return true;
+    } catch {
+      options.notice('Could not save skill visibility.');
+      return false;
+    }
+  };
   const open = (route: string, args?: string): boolean => {
     const accountId = args
       ? (client
@@ -110,7 +120,36 @@ export function useFeatureDialogs(options: {
       case 'background-tasks':
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
       case 'agents':
-        return show(route, () => <AgentsDialog width={options.width()} />);
+      case 'skills':
+      case 'mcp':
+      case 'hooks':
+      case 'plugins': {
+        const initialTab =
+          route === 'mcp'
+            ? 'MCP'
+            : route === 'plugins'
+              ? 'Plugins'
+              : route === 'hooks'
+                ? 'Hooks'
+                : route === 'skills'
+                  ? 'Skills'
+                  : 'Agents';
+        skillOverrides = {};
+        return show(route, () => (
+          <ExtensionsDialog
+            width={options.width()}
+            initialTab={initialTab}
+            initialMcpAdd={route === 'mcp' && args === 'add'}
+            onSkillChange={changes => {
+              skillOverrides = changes;
+            }}
+            onFlushSkills={flushSkillOverrides}
+            onOpenPermissions={() => {
+              void open('permissions');
+            }}
+          />
+        ));
+      }
       case 'verification':
         return show(route, () => (
           <VerificationDialog
@@ -121,16 +160,6 @@ export function useFeatureDialogs(options: {
         ));
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
-      case 'skills':
-        skillOverrides = {};
-        return show(route, () => (
-          <SkillsDialog
-            width={options.width()}
-            onChange={changes => {
-              skillOverrides = changes;
-            }}
-          />
-        ));
       case 'context':
         return show(route, () => <ContextDialog width={options.width()} />);
       case 'undo':
@@ -153,12 +182,6 @@ export function useFeatureDialogs(options: {
             onCancel={() => (options.closePanel ? options.closePanel() : overlay.close())}
           />
         ));
-      case 'mcp':
-        return show(route, () => <McpDialog width={options.width()} initialAdd={args === 'add'} />);
-      case 'hooks':
-        return show(route, () => <HooksDialog width={options.width()} />);
-      case 'plugins':
-        return show(route, () => <PluginsDialog width={options.width()} />);
       case 'cost':
       case 'settings':
       case 'status':
@@ -254,16 +277,13 @@ export function useFeatureDialogs(options: {
     });
   });
   const close = async () => {
-    if (overlay.active?.id === 'skills' && Object.keys(skillOverrides).length) {
-      try {
-        await callClient(client, 'saveSkillOverrides', skillOverrides);
-        skillOverrides = {};
-      } catch {
-        options.notice('Could not save skill visibility.');
-        return;
-      }
-    }
     const id = overlay.active?.id;
+    if (
+      (id === 'skills' || id === 'mcp' || id === 'hooks' || id === 'plugins' || id === 'agents') &&
+      !(await flushSkillOverrides())
+    ) {
+      return;
+    }
     if (id?.startsWith('plan:')) options.cancelTurn();
     if (options.detachOnExit && id?.startsWith('permission:'))
       await callClient(client, 'dismissPermissionDialog', id.slice('permission:'.length)).catch(() => {});

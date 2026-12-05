@@ -1,15 +1,15 @@
+▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
  ▀██▄██▀
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
+  Ext [MCP] Plug Hook Skill Agent
   1 server · 1 needs sign-in
-  ❯ Add server…
-    ⚠ catalog  Remote · needs sign-in
-    Browse MCP registry…
-    Recommended servers…
-    Set up manually…
-    Refresh status
-  / filter · f refresh status
-  a add · d registry · r recommended
-  ↑/↓ move · Enter select · Esc close
+  Sign-in required
+  Sign in to let Cosmew connect to
+  this server.
+  s Sign in
+  ❯ ⚠ catalog  Remote · needs sign-in
+    Add server…
+    ↓ 3 more
+  Enter view · a add · Esc close

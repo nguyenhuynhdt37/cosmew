@@ -25,10 +25,10 @@ export interface MemoryInfo extends MemoryMetadata {
   unused: boolean;
 }
 export const MEMORY_READ_GUIDANCE = [
-  'Memories describe history, not current evidence. Verify important facts and disclose stale unverified claims. Open relevant detail files with memory read.',
-  'Always honor explicit user remember/forget requests (except secrets or credentials, which must never be stored). For unprompted saves, store only durable information that cannot be inferred from code and never duplicate repository documentation.',
-  'Only cite detail memory files you actually used. Never cite MEMORY.md. Never put memory contents or memory citations in PR descriptions or commit messages.',
-  'When an answer uses memory, append exactly one block as the final content outside code fences: <oai-mem-citation>\n<citation_entries>\nname.md:1-3|note=[how it was used]\n</citation_entries>\n</oai-mem-citation>. Use real filenames and lines; omit the block when no detail file was used.',
+  'Memories are history, not current evidence; verify facts, disclose stale claims, open relevant detail files with memory read.',
+  'Honor remember/forget (never store secrets/credentials). Unprompted: store only durable non-code facts not in repo docs.',
+  'Cite only used detail memory files. Never cite MEMORY.md. Never put memory in PR descriptions or commit messages.',
+  'When used, append one final block outside code fences: <oai-mem-citation>\n<citation_entries>\nname.md:1-3|note=[how it was used]\n</citation_entries>\n</oai-mem-citation> (real files/lines; omit if unused).',
 ].join(' ');
 export type MemoryWrite = z.infer<typeof memoryWriteSchema>;
 /** User-scoped durable state. Never expose this port to S5 subagents by default. */

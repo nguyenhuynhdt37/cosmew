@@ -7,7 +7,7 @@ import {
   type UiProbePlatform,
 } from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
-import type {ToolDispatcherOptions} from '../context';
+import {clonePlainJson, isToolDiscoveryDenied, type ToolDispatcherOptions} from '../context';
 import {compileMcpSchema} from './mcp-schema';
 import type {ToolHandler} from './types';
 
@@ -47,14 +47,9 @@ export class McpToolSource {
   >();
   private readonly activatedBySession = new Map<string, Set<string>>();
   private lastVersion: string | undefined;
-  private cachedAvailable: {handler: ToolHandler; schemaBytes: number}[] = [];
-  private cachedDeferred = false;
+  private cachedValid: {handler: ToolHandler; schemaBytes: number}[] = [];
   private cachedBrowser: string[] = [];
   private cachedUi: {name: string; tool: NonNullable<ReturnType<typeof uiProbeTool>>}[] = [];
-  private cachedSummary: {totalTools: number; servers: {name: string; tools: number}[]} = {
-    totalTools: 0,
-    servers: [],
-  };
   constructor(private readonly options: ToolDispatcherOptions) {}
 
   resolve(name: string): ToolHandler | undefined {
@@ -65,7 +60,7 @@ export class McpToolSource {
   verificationBrowserTools(): string[] {
     this.sync();
     const candidates = this.cachedBrowser
-      .filter(name => this.options.toolPolicy?.(name) !== 'deny')
+      .filter(name => !isToolDiscoveryDenied(this.options, name))
       .map(name => ({name, ...browserProbeTool(name)!}));
     const navigators = new Set(candidates.filter(tool => tool.action === 'navigate').map(tool => tool.server));
     const observers = new Set(
@@ -90,7 +85,7 @@ export class McpToolSource {
   private verificationUiTools(platform: UiProbePlatform): string[] {
     this.sync();
     const candidates = this.cachedUi.filter(
-      ({name, tool}) => tool.platform === platform && this.options.toolPolicy?.(name) !== 'deny',
+      ({name, tool}) => tool.platform === platform && !isToolDiscoveryDenied(this.options, name),
     );
     const observers = new Set(
       candidates.flatMap(({tool}) => (['snapshot', 'screenshot', 'logs'].includes(tool.action) ? [tool.server] : [])),
@@ -102,15 +97,14 @@ export class McpToolSource {
   }
 
   isDeferred(): boolean {
-    this.sync();
-    return this.cachedDeferred;
+    return this.visibleCatalog().deferred;
   }
 
   serverSummary(): {totalTools: number; servers: {name: string; tools: number}[]} {
-    this.sync();
+    const {summary} = this.visibleCatalog();
     return {
-      totalTools: this.cachedSummary.totalTools,
-      servers: this.cachedSummary.servers.map(server => ({...server})),
+      totalTools: summary.totalTools,
+      servers: summary.servers.map(server => ({...server})),
     };
   }
 
@@ -187,10 +181,14 @@ export class McpToolSource {
     return {matches: this.activate(names), totalAvailable: active.length};
   }
 
-  descriptors(): ToolDescriptor[] {
+  validNames(): string[] {
     this.sync();
-    const active = this.cachedAvailable;
-    if (!this.cachedDeferred) return active.map(item => structuredClone(item.handler.descriptor));
+    return this.cachedValid.map(item => item.handler.descriptor.name);
+  }
+
+  descriptors(): ToolDescriptor[] {
+    const {available: active, deferred} = this.visibleCatalog();
+    if (!deferred) return active.map(item => clonePlainJson(item.handler.descriptor));
     const activated = this.activatedBySession.get(this.sessionKey());
     if (!activated || activated.size === 0) return [];
     const live = new Map(active.map(item => [item.handler.descriptor.name, item.handler.descriptor]));
@@ -198,7 +196,7 @@ export class McpToolSource {
     const names = readOptimizationFlags().toolSchema
       ? [...activated]
       : [...live.keys()].filter(name => activated.has(name));
-    return names.map(name => structuredClone(live.get(name)!));
+    return names.map(name => clonePlainJson(live.get(name)!));
   }
 
   private sessionKey(): string {
@@ -231,8 +229,34 @@ export class McpToolSource {
   }
 
   private availableHandlers(): {handler: ToolHandler; schemaBytes: number}[] {
+    return this.visibleCatalog().available;
+  }
+
+  private visibleCatalog(): {
+    available: {handler: ToolHandler; schemaBytes: number}[];
+    deferred: boolean;
+    summary: {totalTools: number; servers: {name: string; tools: number}[]};
+  } {
     this.sync();
-    return this.cachedAvailable;
+    const available: {handler: ToolHandler; schemaBytes: number}[] = [];
+    const counts = new Map<string, number>();
+    let totalBytes = 0;
+    let deferred = false;
+    for (const item of this.cachedValid) {
+      const name = item.handler.descriptor.name;
+      if (isToolDiscoveryDenied(this.options, name)) continue;
+      available.push(item);
+      totalBytes += item.schemaBytes;
+      if (!deferred && (available.length > MCP_DEFER_TOOL_THRESHOLD || totalBytes > MCP_DEFER_SCHEMA_BYTES)) {
+        deferred = true;
+      }
+      const server = parseQualifiedServer(name);
+      if (server) counts.set(server, (counts.get(server) ?? 0) + 1);
+    }
+    const servers = [...counts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, tools]) => ({name, tools}));
+    return {available, deferred, summary: {totalTools: available.length, servers}};
   }
 
   private sync(): void {
@@ -274,23 +298,11 @@ export class McpToolSource {
     }
     for (const name of this.handlers.keys()) if (!live.has(name)) this.handlers.delete(name);
 
-    const available: {handler: ToolHandler; schemaBytes: number}[] = [];
-    const counts = new Map<string, number>();
-    let totalBytes = 0;
-    let deferred = false;
+    const valid: {handler: ToolHandler; schemaBytes: number}[] = [];
     for (const entry of this.handlers.values()) {
       if (!entry.valid) continue;
-      available.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
-      totalBytes += entry.schemaBytes;
-      if (!deferred && (available.length > MCP_DEFER_TOOL_THRESHOLD || totalBytes > MCP_DEFER_SCHEMA_BYTES)) {
-        deferred = true;
-      }
-      const server = parseQualifiedServer(entry.handler.descriptor.name);
-      if (server) counts.set(server, (counts.get(server) ?? 0) + 1);
+      valid.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
     }
-    const servers = [...counts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, tools]) => ({name, tools}));
     this.cachedBrowser = [...this.handlers].flatMap(([name, entry]) =>
       entry.valid && !entry.plugin && browserProbeTool(name) ? [name] : [],
     );
@@ -298,9 +310,7 @@ export class McpToolSource {
       const tool = entry.valid && !entry.plugin && uiProbeTool(name);
       return tool ? [{name, tool}] : [];
     });
-    this.cachedAvailable = available;
-    this.cachedDeferred = deferred;
-    this.cachedSummary = {totalTools: available.length, servers};
+    this.cachedValid = valid;
     this.lastVersion = version;
   }
 }

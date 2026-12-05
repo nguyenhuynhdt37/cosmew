@@ -2,8 +2,8 @@
 import {createMemo, createSignal, For, Show} from 'solid-js';
 import {SKILL_VISIBILITIES, type SkillMetadata, type SkillVisibility} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
-import {TextLine} from '../../ui';
-import {PickerDialog, useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/picker-dialog';
+import {Box, ListPicker, TextLine, useDialogRows} from '../../ui';
+import {Dialog, useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 
 const sources = ['project', 'user', 'system'] as const;
 const groups = {project: 'Project', user: 'Personal', system: 'Built-in'};
@@ -14,15 +14,19 @@ const visibilityLabels: Record<SkillVisibility, string> = {
   off: 'Disabled',
 };
 
-export function SkillsDialog(props: DialogProps & {onChange(changes: Record<string, SkillVisibility>): void}) {
+export function SkillsDialog(
+  props: DialogProps & {embedded?: boolean; onChange(changes: Record<string, SkillVisibility>): void},
+) {
   const client = useClient();
   const {revision} = useDialogRefresh();
+  const availableRows = useDialogRows();
   const catalog = createMemo(() => {
     revision();
     return client.skills();
   });
   const [changes, setChanges] = createSignal<Record<string, SkillVisibility>>({});
   const [sortByTokens, setSortByTokens] = createSignal(false);
+  const [highlighted, setHighlighted] = createSignal<SkillMetadata>();
   const size = useDialogSize(props);
   const tokens = (skill: SkillMetadata) => Math.ceil(Buffer.byteLength(skill.description) / 3);
 
@@ -64,30 +68,15 @@ export function SkillsDialog(props: DialogProps & {onChange(changes: Record<stri
   });
 
   const diagnostics = createMemo(() => [...catalog().errors, ...catalog().warnings].slice(0, 3));
+  const hint = () =>
+    !items().length
+      ? 'Esc close'
+      : size.width < 64
+        ? 'Space toggle · Esc save and close'
+        : 'Space/Enter visibility · t sort · Esc save and close';
 
-  return (
-    <PickerDialog
-      title="Skills"
-      width={size.width}
-      visibleRows={Math.max(1, size.visibleRows - sources.length)}
-      showSearch
-      placeholder="Filter skills…"
-      empty="No skills available."
-      hint={items().length ? 'Space/Enter change visibility\nEsc save and close · ↑/↓ · t sort' : 'Esc close'}
-      onTextKey={(key, query, item) => {
-        if (key === 't' && !query) {
-          setSortByTokens(value => !value);
-          return true;
-        }
-        if (key === ' ' && item) {
-          toggle(item.skill);
-          return true;
-        }
-        return false;
-      }}
-      items={items()}
-      onSelect={item => toggle(item.skill)}
-    >
+  const body = () => (
+    <Box flexDirection="column" width="100%" minWidth={0}>
       <Show when={!items().length}>
         <TextLine>Skills are reusable instructions.</TextLine>
         <TextLine>Add .cosmew/skills/&lt;name&gt;/SKILL.md.</TextLine>
@@ -95,6 +84,38 @@ export function SkillsDialog(props: DialogProps & {onChange(changes: Record<stri
       <For each={diagnostics()}>
         {diagnostic => <TextLine>{`${diagnostic.code}${diagnostic.path ? ` · ${diagnostic.path}` : ''}`}</TextLine>}
       </For>
-    </PickerDialog>
+      <Show when={highlighted() && (availableRows() ?? 24) >= 20 ? highlighted() : undefined}>
+        {skill => <TextLine>{`Source: ${skill().shortPath}`}</TextLine>}
+      </Show>
+      <ListPicker
+        items={items()}
+        onSelect={item => toggle(item.skill)}
+        onHighlight={item => setHighlighted(item.skill)}
+        hint={hint()}
+        showSearch
+        placeholder="Filter skills…"
+        empty="No skills available."
+        visibleRows={Math.max(1, size.visibleRows - sources.length)}
+        onTextKey={(key, query, item) => {
+          if (key === 't' && !query) {
+            setSortByTokens(value => !value);
+            return true;
+          }
+          if (key === ' ' && item) {
+            toggle(item.skill);
+            return true;
+          }
+          return false;
+        }}
+      />
+    </Box>
+  );
+
+  return (
+    <Show when={!props.embedded} fallback={body()}>
+      <Dialog title="Skills" width={size.width} visibleRows={size.visibleRows}>
+        {body()}
+      </Dialog>
+    </Show>
   );
 }

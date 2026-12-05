@@ -1,0 +1,132 @@
+/** @jsxImportSource @opentui/solid */
+import {createMemo, createSignal, For, Show} from 'solid-js';
+import {useClient} from '../../contexts/client';
+import {useKeymap} from '../../contexts/keymap';
+import {useTheme} from '../../contexts/theme';
+import {Box, Panel, Text, TextLine, useDialogRows, useUiTheme} from '../../ui';
+import {OptionList} from '../../ui/option-list';
+import {useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/picker-dialog';
+import {McpManagerDialog} from '../mcp-manager';
+import {mcpRowText} from './logic';
+
+export function McpDialog(
+  props: DialogProps & {
+    initialAdd?: boolean;
+    embedded?: boolean;
+    onSubflowChange?: (locked: boolean) => void;
+    onFullscreenChange?: (fullscreen: boolean) => void;
+  },
+) {
+  return <McpManagerDialog {...props} fallback={<LegacyMcpDialog {...props} />} />;
+}
+
+/** Read-only metadata: no endpoint, environment or header values cross the snapshot. */
+function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
+  const client = useClient();
+  const {revision} = useDialogRefresh();
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const size = useDialogSize(props);
+  const availableRows = useDialogRows();
+
+  const report = createMemo(() => {
+    revision();
+    return client.mcpServers();
+  });
+  const servers = createMemo(() => [...report().servers].sort((a, b) => a.source.localeCompare(b.source)));
+  const listRows = () => Math.max(1, Math.min(size.visibleRows, Math.floor(((availableRows() ?? 24) - 8) / 2)));
+  const [cursor, setCursor] = createSignal(0);
+  const [detail, setDetail] = createSignal(false);
+
+  useKeymap({
+    previous: () => {
+      setCursor(n => Math.max(0, n - 1));
+      setDetail(false);
+    },
+    next: () => {
+      setCursor(n => Math.max(0, Math.min(report().servers.length - 1, n + 1)));
+      setDetail(false);
+    },
+    submit: () => setDetail(v => !v),
+  });
+
+  const muted = () => theme.color('foregroundMuted');
+  const first = () => Math.max(0, cursor() - listRows() + 1);
+  const selected = () => servers()[cursor()];
+  const visible = createMemo(() => servers().slice(first(), first() + listRows()));
+
+  const content = () => (
+    <>
+      <Show when={!props.embedded}>
+        <Text bold color={ui.color('rule')}>
+          MCP servers
+        </Text>
+      </Show>
+      <TextLine>{`${report().servers.length} servers`}</TextLine>
+      <Show when={report().servers.length === 0}>
+        <TextLine>No servers configured.</TextLine>
+      </Show>
+      <Box
+        flexDirection="column"
+        onMouseScroll={event => {
+          if (servers().length > 0 && event.scroll) {
+            const delta = event.scroll.direction === 'up' ? -1 : 1;
+            setCursor(n => Math.max(0, Math.min(servers().length - 1, n + delta)));
+            setDetail(false);
+          }
+        }}
+      >
+        <For each={visible()}>
+          {(server, index) => (
+            <Box
+              flexDirection="column"
+              onMouseOver={() => {
+                setCursor(first() + index());
+                setDetail(false);
+              }}
+            >
+              <Show when={index() === 0 || servers()[first() + index() - 1]?.source !== server.source}>
+                <TextLine color={muted()}>{server.source || 'Unknown source'}</TextLine>
+              </Show>
+              <OptionList
+                width={size.width - 4}
+                cursor={cursor() === first() + index() ? 0 : -1}
+                items={[
+                  {
+                    id: server.name,
+                    label: mcpRowText({name: server.name, state: server.status, tools: server.toolCount}),
+                    numbered: false,
+                  },
+                ]}
+              />
+            </Box>
+          )}
+        </For>
+      </Box>
+      <Show when={detail() && selected() ? selected() : undefined}>
+        {sel => <TextLine color={muted()}>{`Source: ${sel().source}`}</TextLine>}
+      </Show>
+      <TextLine color={muted()}>Project files are not started.</TextLine>
+      <Show when={!report().supported.stdioManagement}>
+        <TextLine color={muted()}>Stdio management: Not implemented</TextLine>
+      </Show>
+      <Show when={!report().supported.oauthManagement}>
+        <TextLine color={muted()}>OAuth management: Not implemented</TextLine>
+      </Show>
+      <TextLine color={muted()}>↑/↓ to navigate · Enter to view · Esc to close</TextLine>
+    </>
+  );
+
+  return (
+    <Show
+      when={!props.embedded}
+      fallback={
+        <Box flexDirection="column" width="100%" minWidth={0}>
+          {content()}
+        </Box>
+      }
+    >
+      <Panel width={size.width}>{content()}</Panel>
+    </Show>
+  );
+}

@@ -207,16 +207,12 @@ export class OutputPresentation {
       runtimeOmitted && current.previewBudget <= defaultPreviewBytes
         ? Math.min(current.previewBudget, 1800)
         : current.previewBudget;
-    // A producer ceiling can leave the archive with only a prefix. Keep the producer's head/tail
-    // in that case so observed final diagnostics and summaries still reach the model.
+    // A producer ceiling can leave the archive with only a prefix. Fold the producer's retained
+    // head/tail text directly so repeated/routine noise collapses while final evidence stays intact.
+    const failed = result.status !== 'ok' || (result.exitCode !== undefined && result.exitCode !== 0);
     const {body, summary} = omission
-      ? {body: original.slice(header.length), summary: []}
-      : foldCommandOutput(
-          artifact.content,
-          current.command ?? '',
-          foldBudget,
-          result.status !== 'ok' || (result.exitCode !== undefined && result.exitCode !== 0),
-        );
+      ? foldCommandOutput(original.slice(header.length), current.command ?? '', foldBudget, failed)
+      : foldCommandOutput(artifact.content, current.command ?? '', foldBudget, failed);
     const folded = summary.length > 0;
     const pending = !!output.sessionId;
     if (!folded && !pending && !artifact.sourceTruncated && !result.truncated && !result.content.endsWith(pointer))

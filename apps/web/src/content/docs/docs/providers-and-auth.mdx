@@ -1,0 +1,65 @@
+---
+title: Models, Providers & Keyring
+description: Connect direct model APIs, configure custom gateways in config.toml, manage multiple accounts, and keep secrets in the OS keyring.
+---
+
+Cosmew never launches or wraps external coding agent CLIs. Every conversation turn communicates directly with the provider API of your choice while Cosmew runs its own tool dispatcher, permission gates, and context compaction locally.
+
+## Supported protocols & providers
+
+Through `/login` or `cosmew providers add`, Cosmew supports:
+
+- Built-in presets for **OpenAI** (Responses & Chat Completions), **Anthropic** (Messages), **Google Gemini**, **OpenRouter**, **Amazon Bedrock**, **Google Vertex AI**, **Azure OpenAI**, **DeepSeek**, and local **Ollama** (`http://127.0.0.1:11434/v1`).
+- **More providers (models.dev)** discovery inside `/login`, showing advertised model counts, exact API endpoints, and suggested environment variables before you enter a secret.
+- Any **Custom OpenAI-compatible, Responses, Anthropic Messages, or Gemini** gateway saved in user-owned `~/.cosmew/config.toml` under `[model_providers.<id>]`.
+
+## Credential security rules
+
+- API keys entered interactively are masked and stored in the **OS keyring** — never written in plaintext to config files or SQLite.
+- For automated pipelines, reference an environment variable name instead of pasting a key value:
+
+```sh
+cosmew auth login --provider openrouter --alias ci-main --env OPENROUTER_API_KEY
+cosmew models list --account ci-main
+```
+
+- You can also pipe a secret from a secret manager without exposing it in shell history:
+
+```sh
+secret-tool lookup api openai | cosmew auth login --provider openai --alias work --key-stdin
+```
+
+- Remote custom endpoints strictly require **HTTPS**. Plain HTTP is permitted only on explicit loopback hosts (`localhost`, `127.0.0.1`, `[::1]`). Discovery redirects and URL-embedded credentials are rejected.
+
+## Adding a custom gateway
+
+Use `/login` &rarr; **Custom provider** inside the TUI, or configure it from the CLI:
+
+```sh
+cosmew providers add my-gateway \
+  --url https://your-gateway.example/v1 \
+  --protocol responses \
+  --catalog manual
+
+cosmew auth login --provider my-gateway --alias gateway-main --model your-model-id
+cosmew model doctor --generate --account gateway-main
+```
+
+Supported `--protocol` values:
+
+`chat` · `responses` · `anthropic` · `gemini` · `azure` · `bedrock` · `vertex` · `vertex-anthropic`
+
+> Note: Startup checks and `cosmew model doctor --generate` send a small billable generation request to validate credentials. Non-billable catalog discovery (`GET /models`) reports discovery health separately from generation entitlement.
+
+## Multi-account & project selection
+
+Manage multiple accounts without losing session continuity:
+
+```sh
+cosmew accounts list
+cosmew accounts use work
+cosmew accounts rename work --alias enterprise
+cosmew models select claude-sonnet --project
+```
+
+Passing `--project` stores a directory-keyed model preference inside private user state (never inside repository files) so running `cosmew --project` automatically restores your chosen model for that codebase.

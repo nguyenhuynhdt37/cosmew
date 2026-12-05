@@ -312,6 +312,52 @@ export function permissionRuleDecision(
   return undefined;
 }
 
+const WRITE_RULE_TOOL_NAMES = new Set(['edit', 'multiedit', 'write', 'apply_patch', 'lsp_rename']);
+const READ_RULE_TOOL_NAMES = new Set(['read', 'glob', 'grep', 'lsp']);
+const BASH_RULE_TOOL_NAMES = new Set(['exec_command', 'write_stdin', 'verify_terminal']);
+const SUBAGENT_CONTROL_TOOL_NAMES = new Set(['agent_message', 'agent_wait', 'agent_close']);
+
+const normalizeDenyRule = (rule: string): string => {
+  const trimmed = rule.trim();
+  return trimmed.startsWith('Write') ? 'Edit' + trimmed.slice(5) : trimmed;
+};
+
+/**
+ * True when `rules.deny` unconditionally blocks every possible invocation of `toolName`
+ * regardless of arguments, paths, commands or domains. Scoped rules such as `Bash(rm:*)`,
+ * `Edit(secrets/**)`, `Read(.env)` or `WebFetch(domain:example.com)` return false so discovery
+ * keeps offering the tool while `ToolDispatcher` still enforces the scoped rule per call.
+ */
+export function isToolUnconditionallyDenied(rules: PermissionRuleSet | undefined, toolName: string): boolean {
+  const deny = rules?.deny;
+  if (!deny?.length || !toolName) return false;
+  for (const rawRule of deny) {
+    const rule = normalizeDenyRule(rawRule);
+    if (permissionRuleMatches(rule, {tool: 'Tool', target: toolName})) return true;
+    if (toolName.startsWith('mcp__') && permissionRuleMatches(rule, {tool: 'Mcp', target: toolName})) return true;
+    if (BASH_RULE_TOOL_NAMES.has(toolName) && (rule === 'Bash' || /^Bash\(\*+\)$/.test(rule))) return true;
+    if (toolName === 'web_search' && rule === 'WebSearch') return true;
+    if (toolName === 'web_fetch' && rule === 'WebFetch') return true;
+    if (WRITE_RULE_TOOL_NAMES.has(toolName) && rule === 'Edit') return true;
+    if (READ_RULE_TOOL_NAMES.has(toolName) && rule === 'Read') return true;
+  }
+  if (SUBAGENT_CONTROL_TOOL_NAMES.has(toolName) && isToolUnconditionallyDenied(rules, 'agent')) {
+    return true;
+  }
+  return false;
+}
+
+/** True when `rules.deny` unconditionally blocks every MCP tool/resource on `serverName`. */
+export function isMcpServerUnconditionallyDenied(rules: PermissionRuleSet | undefined, serverName: string): boolean {
+  const deny = rules?.deny;
+  if (!deny?.length || !serverName) return false;
+  for (const rawRule of deny) {
+    const rule = normalizeDenyRule(rawRule);
+    if (rule === 'Tool' || rule === `mcp__${serverName}` || rule === `mcp__${serverName}__*`) return true;
+  }
+  return false;
+}
+
 /** Sub-commands of a shell line split on `;`, `&&`, `||`, `|`, `&` and line breaks. */
 export function shellSegments(command: string): string[] {
   return command

@@ -58,18 +58,18 @@ export const shellOf = (value: string | undefined) => (value === undefined ? ('b
 export const execDescriptor = {
   name: 'exec_command',
   description:
-    'Run shell; get output or session ID for write_stdin. Permissions apply. Sandbox is disabled by default; autoAllowBashIfSandboxed defaults to false. Sandbox limits writes, protects credentials/.git and filters HTTP(S). Respect path/domain denials.',
+    'Run shell; returns output or session ID for write_stdin. Permissions apply. Sandbox disabled by default (limits writes, protects .git, hides credentials, filters HTTP); autoAllowBashIfSandboxed defaults to false. Respect path/domain denials.',
   inputSchema: {
     type: 'object',
     properties: {
       cmd: {type: 'string'},
-      workdir: {type: 'string', description: 'Cwd (default ".").'},
+      workdir: {type: 'string', description: 'Cwd (".").'},
       tty: {type: 'boolean', description: 'PTY (else pipes).'},
       shell: {type: 'string', description: 'bash (default) or sh.'},
-      login: {type: 'boolean', description: 'Login shell.'},
+      login: {type: 'boolean', description: 'Login.'},
       yield_time_ms: {
         type: 'integer',
-        description: `Wait ms: ${EXEC_LIMITS.defaultYieldMs} default, ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}; 2000-5000 for interactive/server only.`,
+        description: `Wait ms (${EXEC_LIMITS.defaultYieldMs}; ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}; 2000-5000 for interactive/server only).`,
       },
       max_output_tokens: {
         type: 'integer',
@@ -81,12 +81,12 @@ export const execDescriptor = {
         type: 'integer',
         minimum: EXEC_LIMITS.minTimeoutMs,
         maximum: EXEC_LIMITS.maxTimeoutMs,
-        description: `Hard lease ms (default ${EXEC_LIMITS.defaultLeaseMs}).`,
+        description: `Lease ms (${EXEC_LIMITS.defaultLeaseMs}).`,
       },
       dangerouslyDisableSandbox: {
         type: 'boolean',
         description:
-          'When the sandbox is enabled, run this one command outside it. Needs justification, always prompts; denied if allowUnsandboxedCommands=false.',
+          'When the sandbox is enabled, run unsandboxed (needs justification; asks; denied if allowUnsandboxedCommands=false).',
       },
       justification: {type: 'string'},
     },

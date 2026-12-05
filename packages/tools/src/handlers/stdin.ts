@@ -27,7 +27,7 @@ const descriptor = {
   name: 'write_stdin',
   capability: 'process.execute' as const,
   description:
-    'Write to an exec_command session and get output (empty chars polls). PTY \\u0003 = Ctrl-C; SIGINT interrupts the foreground job, SIGTERM ends the session. Launch sandbox and deadline persist; restart drops sessions.',
+    'Send chars/signal to exec_command session (empty polls). PTY \\u0003=Ctrl-C; SIGINT interrupts, SIGTERM ends. Launch sandbox/deadline persist; restart drops.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -38,7 +38,7 @@ const descriptor = {
       },
       yield_time_ms: {
         type: 'integer',
-        description: `Default ms: write ${EXEC_LIMITS.stdinDefaultYieldMs}, poll ${EXEC_LIMITS.pollDefaultYieldMs}; clamped ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}.`,
+        description: `Default ms: write ${EXEC_LIMITS.stdinDefaultYieldMs}, poll ${EXEC_LIMITS.pollDefaultYieldMs} (${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}).`,
       },
       signal: {type: 'string', enum: ['SIGINT', 'SIGTERM']},
     },

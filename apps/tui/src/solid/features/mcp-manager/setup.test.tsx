@@ -217,7 +217,7 @@ test('pasted multiline JSON shows three checkboxes and disables previously confi
     snapshot: {...empty, servers: [makeServer('existing')]},
     parse: {candidates: [remote, past, local]},
   });
-  await view.press(enter);
+  await choose(view, 'Add server…');
   const value = JSON.stringify(
     {
       mcpServers: {
@@ -467,7 +467,7 @@ test('a duplicate pasted name is editable, and changing an opaque credential’s
     snapshot: {...empty, servers: [makeServer('existing')]},
     parse: {candidates: [candidate]},
   });
-  await view.press(enter);
+  await choose(view, 'Add server…');
   await paste(view, 'npx widget');
   expect(view.frame()).toContain('This name is already used');
   expect(view.frame()).toContain('••• · saved in your system keychain');
@@ -520,7 +520,6 @@ test('diagnostic shortcuts retry a local command and focus the missing value edi
           }
         : undefined,
   });
-  await view.press(down);
   const tooltip = view.frame();
   expect(tooltip).toContain('Program not found');
   expect(tooltip).toContain('nodejs.org');
