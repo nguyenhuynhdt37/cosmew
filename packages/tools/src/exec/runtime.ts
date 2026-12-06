@@ -50,6 +50,53 @@ export function secretPathRegexes(): {deny: string[]; except: string[]} {
 
 const SYSTEM_READ = ['/usr', '/bin', '/sbin', '/System', '/Library/Apple', '/private/etc', '/private/var/db/timezone'];
 const SYSTEM_EXEC_MAPS = ['/usr/lib', '/System/Library', '/Library/Apple'];
+const MAX_EXTRA_DYLIBS = 32;
+
+function isSystemExecPath(candidate: string): boolean {
+  return SYSTEM_EXEC_MAPS.some(prefix => candidate === prefix || candidate.startsWith(`${prefix}/`));
+}
+
+/** Resolve non-system Mach-O shared libraries loaded by whitelisted `extraExecutables`. */
+function collectExtraDylibs(
+  executables: readonly {link: string; real: string}[],
+  platform: NodeJS.Platform,
+): {link: string; real: string}[] {
+  if (platform !== 'darwin' || executables.length === 0 || !existsSync('/usr/bin/otool')) return [];
+  const queue = executables.map(exe => exe.real);
+  const visitedTargets = new Set(queue);
+  const seenPairs = new Set<string>();
+  const results: {link: string; real: string}[] = [];
+
+  while (queue.length > 0 && results.length < MAX_EXTRA_DYLIBS) {
+    const target = queue.shift()!;
+    const out = spawnSync('/usr/bin/otool', ['-L', target], {encoding: 'utf8', timeout: 2000});
+    if (out.status !== 0 || !out.stdout) continue;
+    const lines = out.stdout.split('\n').slice(1);
+    for (const line of lines) {
+      if (results.length >= MAX_EXTRA_DYLIBS) break;
+      const trimmed = line.trimStart();
+      const idx = trimmed.indexOf(' (');
+      const candidate = idx > 0 ? trimmed.slice(0, idx) : trimmed.trim();
+      if (!candidate.startsWith('/') || isSystemExecPath(candidate)) continue;
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        const real = realpathSync.native(candidate);
+        const pairKey = `${candidate}\0${real}`;
+        if (!seenPairs.has(pairKey)) {
+          seenPairs.add(pairKey);
+          results.push({link: candidate, real});
+        }
+        if (!visitedTargets.has(real)) {
+          visitedTargets.add(real);
+          queue.push(real);
+        }
+      } catch {
+        /* ignore unreadable or missing dylib paths */
+      }
+    }
+  }
+  return results;
+}
 
 export interface SeatbeltOptions {
   skillDirectories?: readonly string[];
@@ -96,6 +143,7 @@ export class SeatbeltRuntime implements CommandRuntime {
       }
       return [];
     });
+    const sharedLibraries = collectExtraDylibs(executables, options.platform ?? process.platform);
     const {deny, except} = secretPathRegexes();
     const lines = [
       '(version 1)',
@@ -112,7 +160,12 @@ export class SeatbeltRuntime implements CommandRuntime {
       '(allow file-read* file-test-existence (subpath (param "WORKSPACE")))',
       '(allow file-read-metadata file-test-existence (path-ancestors (param "WORKSPACE")))',
       ...executables.flatMap((_exe, i) => [
+        `(allow file-read-metadata file-test-existence (path-ancestors (param "EXE${i}")) (path-ancestors (param "EXELINK${i}")))`,
         `(allow file-read* file-test-existence file-map-executable (literal (param "EXE${i}")) (literal (param "EXELINK${i}")))`,
+      ]),
+      ...sharedLibraries.flatMap((_lib, i) => [
+        `(allow file-read-metadata file-test-existence (path-ancestors (param "LIB${i}")) (path-ancestors (param "LIBLINK${i}")))`,
+        `(allow file-read* file-test-existence file-map-executable (literal (param "LIB${i}")) (literal (param "LIBLINK${i}")))`,
       ]),
       // Denials come last so they win over the allowances above.
       ...(options.stateDirectory
@@ -126,6 +179,7 @@ export class SeatbeltRuntime implements CommandRuntime {
       `-DWORKSPACE=${options.workspaceRoot}`,
       ...(options.stateDirectory ? [`-DSTATE=${options.stateDirectory}`] : []),
       ...executables.flatMap((exe, i) => [`-DEXE${i}=${exe.real}`, `-DEXELINK${i}=${exe.link}`]),
+      ...sharedLibraries.flatMap((lib, i) => [`-DLIB${i}=${lib.real}`, `-DLIBLINK${i}=${lib.link}`]),
     ];
     this.path = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', ...new Set(executables.map(exe => dirname(exe.link)))].join(
       ':',

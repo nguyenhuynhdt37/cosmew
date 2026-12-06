@@ -354,6 +354,38 @@ osTest(
   },
   25000,
 );
+const homebrewPrefix = ['/opt/homebrew', '/usr/local'].find(prefix => existsSync(`${prefix}/bin/rg`));
+const homebrewRgTest = test.skipIf(process.platform !== 'darwin' || !homebrewPrefix);
+homebrewRgTest(
+  'macOS candidate OS sandbox executes Homebrew dynamically-linked rg while blocking arbitrary Homebrew reads',
+  async () => {
+    const f = fixture();
+    const runtime = new SeatbeltRuntime({
+      workspaceRoot: f.root,
+      stateDirectory: f.state,
+      hostPath: `${homebrewPrefix}/bin:/usr/bin:/bin`,
+      extraExecutables: ['rg'],
+    });
+    const allowed = await runtime.run({
+      command: 'rg -n marker source.ts',
+      cwd: f.root,
+      timeoutMs: 3000,
+      maxOutputBytes: 1000,
+    });
+    expect(allowed).toMatchObject({kind: 'exited', exitCode: 0});
+    expect(allowed.output).toContain('1:export const marker');
+
+    const denied = await runtime.run({
+      command: `ls ${homebrewPrefix}/Cellar`,
+      cwd: f.root,
+      timeoutMs: 3000,
+      maxOutputBytes: 1000,
+    });
+    expect(denied).toMatchObject({kind: 'exited'});
+    expect(denied.exitCode).not.toBe(0);
+  },
+  25000,
+);
 osTest('macOS candidate denies writes, outside and symlink reads, state, git, secrets and network', async () => {
   const f = candidate();
   writeFileSync(join(f.dir, 'outside'), 'DISPOSABLE_OUTSIDE_CANARY');
