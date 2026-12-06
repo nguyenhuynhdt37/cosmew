@@ -29,7 +29,7 @@ import {
 } from '@cosmew/sdk';
 import {defaultStateDirectory} from './bootstrap/paths';
 import {parsePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
-import type {BackendProcessHandle, SpawnBackendProcessOptions} from './backend-host';
+import {isCompiledBunfsPath, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 
 export const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
@@ -335,7 +335,7 @@ export async function connectOrSpawnDetachedBackend(
     const entry = options.cliEntryPath ?? resolve(import.meta.dir, 'index.ts');
     // Source launches must ignore repo-controlled Bun preloads and environment files.
     const executableArgs =
-      !options.cliEntryPath && import.meta.path.startsWith('/$bunfs/')
+      !options.cliEntryPath && isCompiledBunfsPath(import.meta.path)
         ? []
         : ['--config=/dev/null', '--no-env-file', entry];
     const processHandle = spawn(

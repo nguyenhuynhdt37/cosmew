@@ -250,16 +250,19 @@ export async function buildBinary(options: {
       const help = runSmoke(['--help']);
       const themes = runSmoke(['themes', 'list', '--json']);
       const nonTtyTui = runSmoke([]);
+      const backend = runSmoke(['__backend-smoke']);
       if (
         ver.status !== 0 ||
         !ver.stdout.includes(`cosmew ${cliPkg.version}`) ||
         help.status !== 0 ||
         !help.stdout.includes('Cosmew') ||
         themes.status !== 0 ||
-        nonTtyTui.status !== 0
+        nonTtyTui.status !== 0 ||
+        backend.status !== 0 ||
+        !backend.stdout.includes('backend-smoke ok')
       ) {
         throw new Error(
-          `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}, themes=${themes.status}, nonTtyTui=${nonTtyTui.status}): ${ver.stderr || help.stderr || themes.stderr || nonTtyTui.stderr}`,
+          `Compiled binary smoke test failed for ${options.target.key} (version=${ver.status}, help=${help.status}, themes=${themes.status}, nonTtyTui=${nonTtyTui.status}, backend=${backend.status}): ${ver.stderr || help.stderr || themes.stderr || nonTtyTui.stderr || backend.stderr}`,
         );
       }
       smokePassed = true;

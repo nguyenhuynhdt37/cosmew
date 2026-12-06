@@ -414,6 +414,17 @@ export interface BackendProcessHandle {
   close(timeoutMs?: number): Promise<void>;
 }
 
+/** True when `modulePath` resides inside a `Bun.build({compile})` virtual filesystem (`/$bunfs/` on Unix, `B:\~BUN\` on Windows). */
+export function isCompiledBunfsPath(modulePath: string = import.meta.path): boolean {
+  return (
+    modulePath.startsWith('/$bunfs/') ||
+    modulePath.includes('/$bunfs/') ||
+    /^[A-Za-z]:[\\/]~BUN(?:[\\/]|$)/i.test(modulePath) ||
+    modulePath.includes('\\~BUN\\') ||
+    modulePath.includes('/~BUN/')
+  );
+}
+
 /** Build launcher arguments for spawning `__backend` from either source or a compiled Bun binary. */
 export function buildBackendSpawnArgs(options: {
   execPath?: string;
@@ -426,7 +437,7 @@ export function buildBackendSpawnArgs(options: {
 }): string[] {
   const execPath = options.execPath ?? process.execPath;
   const modulePath = options.modulePath ?? import.meta.path;
-  const isCompiledBinary = !options.cliEntryPath && modulePath.startsWith('/$bunfs/');
+  const isCompiledBinary = !options.cliEntryPath && isCompiledBunfsPath(modulePath);
   const cliEntryPath = options.cliEntryPath ?? resolve(import.meta.dir, 'index.ts');
   return [
     execPath,

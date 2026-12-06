@@ -27,6 +27,15 @@ try {
   if (rawArgs[0] === '__backend') {
     const {runBackendHost} = await import('./backend-host');
     await runBackendHost(rawArgs.slice(1));
+  } else if (rawArgs[0] === '__backend-smoke') {
+    const {spawnBackendProcess} = await import('./backend-host');
+    const handle = await spawnBackendProcess({workspace: process.cwd(), connectMcp: false});
+    try {
+      handle.client.listSessions();
+    } finally {
+      await handle.close();
+    }
+    if (!stdoutBroken) process.stdout.write('backend-smoke ok\n');
   } else if (isBareVersion || isVersionJson) {
     const {version} = await import('../package.json');
     if (isVersionJson) {

@@ -49,6 +49,32 @@ describe('compiled binary backend spawn arguments', () => {
     ]);
   });
 
+  test('omits cliEntryPath and bun flags when running inside a Windows B:\\~BUN compiled binary', () => {
+    for (const modulePath of [
+      'B:\\~BUN\\root\\apps\\cli\\src\\backend-host.ts',
+      'B:/~BUN/root/apps/cli/src/backend-host.ts',
+    ]) {
+      const execPath =
+        'C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\cosmew-windows-x64\\bin\\cosmew-windows-x64.exe';
+      const args = buildBackendSpawnArgs({
+        execPath,
+        modulePath,
+        workspace: '/tmp/project',
+        connectMcp: true,
+        permissionArgs: ['--permission-mode', 'acceptEdits'],
+      });
+      expect(args).toEqual([
+        execPath,
+        '__backend',
+        '--workspace',
+        '/tmp/project',
+        '--connect-mcp',
+        '--permission-mode',
+        'acceptEdits',
+      ]);
+    }
+  });
+
   test('includes --config=/dev/null, --no-env-file and cliEntryPath when running from source', () => {
     const args = buildBackendSpawnArgs({
       execPath: '/opt/bun/bin/bun',

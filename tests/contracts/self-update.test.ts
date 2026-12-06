@@ -95,6 +95,14 @@ describe('SemVer parsing and install method detection', () => {
 
     expect(
       detectInstallMethod({
+        execPath: 'C:\\Tools\\cosmew-windows-x64.exe',
+        modulePath: 'B:\\~BUN\\root\\apps\\cli\\src\\updater\\detect.ts',
+        realpath: id,
+      }),
+    ).toMatchObject({method: 'standalone', isCompiledBinary: true});
+
+    expect(
+      detectInstallMethod({
         execPath: '/Users/dev/.bun/bin/bun',
         modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
         realpath: id,

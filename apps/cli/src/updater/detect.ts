@@ -124,6 +124,16 @@ function classifyPackagePath(normalized: string): InstallMethod | undefined {
   return undefined;
 }
 
+function isCompiledBunfsPath(modulePath: string): boolean {
+  return (
+    modulePath.startsWith('/$bunfs/') ||
+    modulePath.includes('/$bunfs/') ||
+    /^[A-Za-z]:[\\/]~BUN(?:[\\/]|$)/i.test(modulePath) ||
+    modulePath.includes('\\~BUN\\') ||
+    modulePath.includes('/~BUN/')
+  );
+}
+
 /** Detect how the current Cosmew binary/process was installed so self-update uses the matching channel. */
 export function detectInstallMethod(options: DetectInstallOptions = {}): DetectedInstall {
   const resolver = options.realpath ?? realpathSync;
@@ -132,7 +142,7 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
   const rawWrapper = options.wrapperPath ?? process.env.COSMEW_WRAPPER_PATH;
   const wrapperPath = rawWrapper ? safeRealpath(rawWrapper, resolver) : undefined;
   const modulePath = options.modulePath ?? import.meta.path;
-  const isCompiledBinary = modulePath.startsWith('/$bunfs/');
+  const isCompiledBinary = isCompiledBunfsPath(modulePath);
 
   const candidates = [wrapperPath, rawWrapper, execPath, rawExec].filter((v): v is string => Boolean(v));
   for (const candidate of candidates) {

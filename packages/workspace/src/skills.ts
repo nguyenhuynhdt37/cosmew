@@ -6,10 +6,20 @@ import {WorkspaceDenied, WorkspaceRoot, type ResolvedPath} from './paths';
 import {ignoredDirectories, VENDORED_DIRECTORIES} from './files';
 import {parseCommandDocument, parseSkillDocument, SKILL_FILE_BYTES, SKILL_NAME} from './skill-parser';
 
+function isCompiledBunfsPath(path: string): boolean {
+  return (
+    path.startsWith('/$bunfs/') ||
+    path.includes('/$bunfs/') ||
+    /^[A-Za-z]:[\\/]~BUN(?:[\\/]|$)/i.test(path) ||
+    path.includes('\\~BUN\\') ||
+    path.includes('/~BUN/')
+  );
+}
+
 function resolveSystemRoot(): string {
   const localRoot = resolve(import.meta.dir, '../skills');
   if (existsSync(localRoot)) return localRoot;
-  if (import.meta.path.startsWith('/$bunfs/')) {
+  if (isCompiledBunfsPath(import.meta.path)) {
     try {
       const execDir = dirname(realpathSync.native(process.execPath));
       for (const candidate of [resolve(execDir, 'skills'), resolve(execDir, '../skills')]) {
