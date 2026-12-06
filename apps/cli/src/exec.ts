@@ -16,10 +16,10 @@ import {
   type VerificationVerdict,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
+import {withApplication} from './bootstrap/app-lifecycle';
 import {
   PERMISSION_CLI_OPTIONS,
   resolvePermissionFlags,
-  startup,
   type Application,
   type LaunchPermissionFlags,
 } from './bootstrap/startup';
@@ -226,32 +226,40 @@ export async function execCli(args: string[]): Promise<number> {
   timings?.mark('cliParsedMs');
   const interactive = !!process.stdin.isTTY && options.prompt !== '-';
   const controller = new AbortController();
-  const interrupt = () => {
-    controller.abort();
-    if (options.prompt === '-') process.stdin.destroy();
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  let app: Application | undefined;
   try {
-    if (options.prompt === '-') {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      for await (const chunk of process.stdin) {
-        bytes += Buffer.byteLength(chunk);
-        if (bytes > 1_048_576) throw new FutrynError('INVALID_INPUT');
-        chunks.push(Buffer.from(chunk));
-      }
-      if (controller.signal.aborted) throw new FutrynError('CANCELLED');
-      options.prompt = Buffer.concat(chunks).toString('utf8');
-      if (!options.prompt.trim()) return 64;
-    }
-    timings?.mark('startupStartedMs');
-    app = startup(undefined, {permissions: options.permissions ?? {}, execTimings: timings});
-    timings?.mark('applicationReadyMs');
-    for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);
-    await app.migrationCleanup;
-    return await runExec(app, options, controller.signal, interactive, timings);
+    return await withApplication<number>(
+      {
+        controller,
+        services: {permissions: options.permissions ?? {}, execTimings: timings},
+        destroyStdinOnInterrupt: options.prompt === '-',
+        beforeStartup: async signal => {
+          if (options.prompt === '-') {
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            for await (const chunk of process.stdin) {
+              bytes += Buffer.byteLength(chunk);
+              if (bytes > 1_048_576) throw new FutrynError('INVALID_INPUT');
+              chunks.push(Buffer.from(chunk));
+            }
+            if (signal.aborted) throw new FutrynError('CANCELLED');
+            options.prompt = Buffer.concat(chunks).toString('utf8');
+            if (!options.prompt.trim()) return {done: true, result: 64};
+          }
+          timings?.mark('startupStartedMs');
+          return undefined;
+        },
+        onAfterStartup: () => {
+          timings?.mark('applicationReadyMs');
+        },
+        onShutdownStart: () => {
+          timings?.finishTurn();
+        },
+        onAfterShutdown: closedApp => {
+          if (closedApp) timings?.mark('shutdownFinishedMs');
+        },
+      },
+      async (app, signal) => runExec(app, options, signal, interactive, timings),
+    );
   } catch (error) {
     const safe = controller.signal.aborted
       ? new FutrynError('CANCELLED')
@@ -261,19 +269,7 @@ export async function execCli(args: string[]): Promise<number> {
     process.stderr.write(JSON.stringify(safe) + '\n');
     return safe.code === 'INVALID_INPUT' ? 64 : 1;
   } finally {
-    timings?.finishTurn();
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-    try {
-      try {
-        await app?.shutdownCommands();
-      } finally {
-        app?.db.close();
-      }
-      if (app) timings?.mark('shutdownFinishedMs');
-    } finally {
-      if (timings) process.stdout.write(JSON.stringify(timings.record()) + '\n');
-    }
+    if (timings) process.stdout.write(JSON.stringify(timings.record()) + '\n');
   }
 }
 

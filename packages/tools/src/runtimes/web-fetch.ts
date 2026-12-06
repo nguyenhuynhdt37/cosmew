@@ -3,13 +3,18 @@ import {request as httpRequest, type IncomingHttpHeaders} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import {isIP} from 'node:net';
 import {FutrynError} from '@cosmew/contracts';
+import {
+  filterPublicResolvedAddresses,
+  isPublicAddress,
+  isPublicNat64Synthesized,
+  pinnedLookup,
+  type ResolvedAddress,
+} from '../ssrf-guard';
+
+export {isPublicAddress, isPublicNat64Synthesized, type ResolvedAddress};
 
 export const MAX_WEB_BODY_BYTES = 5 * 1024 * 1024;
 export const MAX_WEB_REDIRECTS = 5;
-export interface ResolvedAddress {
-  address: string;
-  family: number;
-}
 export interface WebResponse {
   status: number;
   headers: IncomingHttpHeaders;
@@ -25,80 +30,6 @@ export interface FetchOptions {
   signal?: AbortSignal;
   /** Called for every URL, including redirects, by the dispatcher. False means no request. */
   authorize(url: string, signal?: AbortSignal): Promise<boolean>;
-}
-
-/** Public destinations only. Deny ambiguous, special-purpose and IPv4-embedded IPv6 ranges. */
-export function isPublicAddress(input: string): boolean {
-  const ip = input.replace(/^\[|\]$/g, '').toLowerCase();
-  if (isIP(ip) === 4) {
-    const p = ip.split('.').map(Number);
-    const a = p[0]!,
-      b = p[1]!,
-      c = p[2]!;
-    return !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) ||
-      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-      (a === 203 && b === 0 && c === 113)
-    );
-  }
-  if (isIP(ip) !== 6 || ip.includes('%')) return false;
-  // Only native global unicast 2000::/3. Exclude documentation, transition and special-use space.
-  const first = parseInt(ip.split(':')[0] || '0', 16);
-  if (first < 0x2000 || first > 0x3fff || first === 0x2002 || ip.includes('.')) return false;
-  const second = parseInt(ip.split(':')[1] || '0', 16);
-  if (first === 0x2001 && (second < 0x200 || second === 0xdb8)) return false;
-  if (first === 0x3fff && second < 0x1000) return false;
-  return true;
-}
-
-function parseIpv6Hextets(ip: string): number[] | null {
-  if (isIP(ip) !== 6 || ip.includes('%')) return null;
-  let normalized = ip.toLowerCase();
-  const lastColon = normalized.lastIndexOf(':');
-  if (normalized.includes('.')) {
-    const tail = normalized.slice(lastColon + 1);
-    if (isIP(tail) !== 4) return null;
-    const octets = tail.split('.').map(Number);
-    const high = ((octets[0]! << 8) | octets[1]!).toString(16);
-    const low = ((octets[2]! << 8) | octets[3]!).toString(16);
-    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
-  }
-  const halves = normalized.split('::');
-  if (halves.length > 2) return null;
-  const left = halves[0] ? halves[0].split(':') : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
-  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
-  if (missing < 0 || (halves.length === 1 && left.length !== 8)) return null;
-  const groups = [...left, ...Array<string>(missing).fill('0'), ...right];
-  if (groups.length !== 8) return null;
-  return groups.map(group => parseInt(group, 16));
-}
-
-/** True only for RFC 6052 Well-Known Prefix 64:ff9b::/96 wrapping a public IPv4 address. */
-export function isPublicNat64Synthesized(address: ResolvedAddress): boolean {
-  if (address.family !== 6 || isIP(address.address) !== 6) return false;
-  const hextets = parseIpv6Hextets(address.address);
-  if (
-    !hextets ||
-    hextets[0] !== 0x0064 ||
-    hextets[1] !== 0xff9b ||
-    hextets[2] !== 0 ||
-    hextets[3] !== 0 ||
-    hextets[4] !== 0 ||
-    hextets[5] !== 0
-  )
-    return false;
-  const h6 = hextets[6]!;
-  const h7 = hextets[7]!;
-  const embeddedIpv4 = `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
-  return isPublicAddress(embeddedIpv4);
 }
 
 /** URL parser also catches normalized numeric loopback spellings (2130706433, hex, octal). */
@@ -192,15 +123,7 @@ export function requestPinned(
           'Accept-Encoding': 'identity',
           'User-Agent': 'cosmew/0.1.0',
         },
-        lookup: ((
-          _host: unknown,
-          opts: unknown,
-          callback: (error: Error | null, address: unknown, family?: number) => void,
-        ) => {
-          const all = !!(opts && typeof opts === 'object' && 'all' in opts && (opts as {all: boolean}).all);
-          if (all) callback(null, [{address: address.address, family: address.family}]);
-          else callback(null, address.address, address.family);
-        }) as never,
+        lookup: pinnedLookup(address),
       },
       response => {
         receivedHeaders = true;
@@ -279,19 +202,9 @@ export class WebFetchRuntime {
         const resolved = isIP(host)
           ? [{address: host, family: isIP(host)}]
           : await abortable(this.transport.resolve(host), signal);
-        if (
-          !resolved.length ||
-          resolved.some(
-            address =>
-              isIP(address.address) !== address.family ||
-              (!isPublicAddress(address.address) && (isIP(host) !== 0 || !isPublicNat64Synthesized(address))),
-          )
-        )
-          throw new FutrynError('POLICY');
-        // Skip synthesized DNS64/NAT64 (64:ff9b::/96) answers only when they embed public IPv4
-        // and direct public answers are present, without opening transition IPv6 destinations.
-        const addresses = resolved.filter(address => isPublicAddress(address.address));
-        if (!addresses.length) throw new FutrynError('POLICY');
+        const checked = filterPublicResolvedAddresses(host, resolved);
+        if (!checked.ok) throw new FutrynError('POLICY');
+        const addresses = checked.addresses;
         // Validate the whole answer set once, then pin each connection attempt to that set.
         // No new DNS lookup or cross-origin/auth change is allowed during address fallback.
         let response: WebResponse | undefined;

@@ -96,19 +96,38 @@ function fail(code: FutrynError['code'], message: string): never {
   throw err;
 }
 
-function sanitizeStoredPluginSource(raw: unknown): PluginInstallSource | undefined {
-  if (!isPlainObject(raw) || typeof raw.kind !== 'string') return undefined;
-  if (raw.kind === 'local' && typeof raw.path === 'string' && raw.path.trim()) {
-    return {kind: 'local', path: raw.path};
+const isSafeRegistryId = (id: string): boolean =>
+  PLUGIN_ID_PATTERN.test(id) && !['__proto__', 'prototype', 'constructor'].includes(id);
+
+const nonEmptyStr = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 ? value : undefined;
+
+const nonBlankStr = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+
+const optionalStr = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+const optionalSha = (value: unknown): string | undefined =>
+  typeof value === 'string' && GIT_SHA_PATTERN.test(value) ? value.toLowerCase() : undefined;
+
+function pickStrings<K extends string>(raw: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> {
+  const picked: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    const val = nonEmptyStr(raw[key]);
+    if (val !== undefined) picked[key] = val;
   }
-  if (raw.kind === 'git' && typeof raw.url === 'string' && raw.url.trim()) {
-    return {
-      kind: 'git',
-      url: raw.url,
-      ...(typeof raw.subpath === 'string' && raw.subpath ? {subpath: raw.subpath} : {}),
-      ...(typeof raw.ref === 'string' && raw.ref ? {ref: raw.ref} : {}),
-      ...(typeof raw.commitSha === 'string' && raw.commitSha ? {commitSha: raw.commitSha} : {}),
-    };
+  return picked;
+}
+
+function sanitizeStoredPluginSource(raw: unknown): PluginInstallSource | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  if (raw.kind === 'local') {
+    const path = nonBlankStr(raw.path);
+    return path ? {kind: 'local', path} : undefined;
+  }
+  if (raw.kind === 'git') {
+    const url = nonBlankStr(raw.url);
+    return url ? {kind: 'git', url, ...pickStrings(raw, ['subpath', 'ref', 'commitSha'])} : undefined;
   }
   if (
     raw.kind === 'marketplace' &&
@@ -121,55 +140,43 @@ function sanitizeStoredPluginSource(raw: unknown): PluginInstallSource | undefin
       kind: 'marketplace',
       marketplace: raw.marketplace,
       pluginName: raw.pluginName,
-      ...(typeof raw.url === 'string' && raw.url ? {url: raw.url} : {}),
-      ...(typeof raw.subpath === 'string' && raw.subpath ? {subpath: raw.subpath} : {}),
-      ...(typeof raw.ref === 'string' && raw.ref ? {ref: raw.ref} : {}),
-      ...(typeof raw.commitSha === 'string' && raw.commitSha ? {commitSha: raw.commitSha} : {}),
+      ...pickStrings(raw, ['url', 'subpath', 'ref', 'commitSha']),
     };
   }
   return undefined;
 }
 
 function sanitizeStoredMarketplaceSourceSpec(raw: unknown): MarketplacePluginSourceSpec | undefined {
-  if (!isPlainObject(raw) || typeof raw.kind !== 'string') return undefined;
-  if (raw.kind === 'local-subdir' && typeof raw.subpath === 'string' && raw.subpath) {
-    return {kind: 'local-subdir', subpath: raw.subpath};
+  if (!isPlainObject(raw)) return undefined;
+  if (raw.kind === 'local-subdir') {
+    const subpath = nonEmptyStr(raw.subpath);
+    return subpath ? {kind: 'local-subdir', subpath} : undefined;
   }
-  if (raw.kind === 'git-subdir' && typeof raw.subpath === 'string' && raw.subpath) {
-    return {
-      kind: 'git-subdir',
-      subpath: raw.subpath,
-      ...(typeof raw.url === 'string' && raw.url ? {url: raw.url} : {}),
-      ...(typeof raw.ref === 'string' && raw.ref ? {ref: raw.ref} : {}),
-      ...(typeof raw.sha === 'string' && GIT_SHA_PATTERN.test(raw.sha) ? {sha: raw.sha.toLowerCase()} : {}),
-    };
+  const sha = optionalSha(raw.sha);
+  if (raw.kind === 'git-subdir') {
+    const subpath = nonEmptyStr(raw.subpath);
+    return subpath
+      ? {kind: 'git-subdir', subpath, ...pickStrings(raw, ['url', 'ref']), ...(sha ? {sha} : {})}
+      : undefined;
   }
-  if (raw.kind === 'git-url' && typeof raw.url === 'string' && raw.url) {
-    return {
-      kind: 'git-url',
-      url: raw.url,
-      ...(typeof raw.subpath === 'string' && raw.subpath ? {subpath: raw.subpath} : {}),
-      ...(typeof raw.ref === 'string' && raw.ref ? {ref: raw.ref} : {}),
-      ...(typeof raw.sha === 'string' && GIT_SHA_PATTERN.test(raw.sha) ? {sha: raw.sha.toLowerCase()} : {}),
-    };
+  if (raw.kind === 'git-url') {
+    const url = nonEmptyStr(raw.url);
+    return url ? {kind: 'git-url', url, ...pickStrings(raw, ['subpath', 'ref']), ...(sha ? {sha} : {})} : undefined;
   }
   return undefined;
 }
 
 function sanitizeStoredMarketplaceRecord(id: string, raw: unknown): StoredMarketplaceRecord | undefined {
-  if (!PLUGIN_ID_PATTERN.test(id) || ['__proto__', 'prototype', 'constructor'].includes(id)) return undefined;
-  if (!isPlainObject(raw) || !isPlainObject(raw.origin)) return undefined;
+  if (!isSafeRegistryId(id) || !isPlainObject(raw) || !isPlainObject(raw.origin)) return undefined;
   const originRaw = raw.origin;
-  let origin: StoredMarketplaceOrigin | undefined;
-  if (originRaw.kind === 'local' && typeof originRaw.path === 'string' && originRaw.path) {
-    origin = {kind: 'local', path: originRaw.path};
-  } else if (originRaw.kind === 'git' && typeof originRaw.url === 'string' && originRaw.url) {
-    origin = {
-      kind: 'git',
-      url: originRaw.url,
-      ...(typeof originRaw.ref === 'string' && originRaw.ref ? {ref: originRaw.ref} : {}),
-    };
-  }
+  const localPath = originRaw.kind === 'local' ? nonEmptyStr(originRaw.path) : undefined;
+  const gitUrl = originRaw.kind === 'git' ? nonEmptyStr(originRaw.url) : undefined;
+  const gitRef = nonEmptyStr(originRaw.ref);
+  const origin: StoredMarketplaceOrigin | undefined = localPath
+    ? {kind: 'local', path: localPath}
+    : gitUrl
+      ? {kind: 'git', url: gitUrl, ...(gitRef ? {ref: gitRef} : {})}
+      : undefined;
   if (!origin) return undefined;
   const format = raw.format === 'claude' || raw.format === 'codex' || raw.format === 'cosmew' ? raw.format : 'cosmew';
   const plugins: ParsedMarketplacePluginEntry[] = [];
@@ -178,24 +185,27 @@ function sanitizeStoredMarketplaceRecord(id: string, raw: unknown): StoredMarket
       if (!isPlainObject(entry) || typeof entry.name !== 'string' || !PLUGIN_ID_PATTERN.test(entry.name)) continue;
       const source = sanitizeStoredMarketplaceSourceSpec(entry.source);
       if (!source) continue;
+      const version = optionalStr(entry.version);
+      const category = optionalStr(entry.category);
       plugins.push({
         name: entry.name,
-        ...(typeof entry.version === 'string' ? {version: entry.version} : {}),
-        description: typeof entry.description === 'string' ? entry.description : '',
-        ...(typeof entry.category === 'string' ? {category: entry.category} : {}),
+        ...(version !== undefined ? {version} : {}),
+        description: optionalStr(entry.description) ?? '',
+        ...(category !== undefined ? {category} : {}),
         source,
-        sourceSummary: typeof entry.sourceSummary === 'string' ? entry.sourceSummary : '',
+        sourceSummary: optionalStr(entry.sourceSummary) ?? '',
       });
     }
   }
+  const commitSha = optionalStr(raw.commitSha);
   return {
     name: id,
-    description: typeof raw.description === 'string' ? raw.description : '',
+    description: optionalStr(raw.description) ?? '',
     format,
-    source: typeof raw.source === 'string' ? raw.source : origin.kind === 'local' ? origin.path : origin.url,
+    source: optionalStr(raw.source) ?? (origin.kind === 'local' ? origin.path : origin.url),
     origin,
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
-    ...(typeof raw.commitSha === 'string' ? {commitSha: raw.commitSha} : {}),
+    updatedAt: optionalStr(raw.updatedAt) ?? new Date(0).toISOString(),
+    ...(commitSha !== undefined ? {commitSha} : {}),
     plugins,
   };
 }
@@ -239,9 +249,9 @@ export class PluginManager {
       }
       const plugins: Record<string, StoredPluginRecord> = {};
       for (const [id, value] of Object.entries(raw.plugins)) {
-        if (!PLUGIN_ID_PATTERN.test(id) || ['__proto__', 'prototype', 'constructor'].includes(id)) continue;
-        if (!isPlainObject(value)) continue;
+        if (!isSafeRegistryId(id) || !isPlainObject(value)) continue;
         const source = sanitizeStoredPluginSource(value.source);
+        const sourcePath = optionalStr(value.sourcePath);
         const format =
           typeof value.format === 'string' && VALID_PLUGIN_FORMATS.has(value.format as PluginFormatKind)
             ? (value.format as PluginFormatKind)
@@ -253,8 +263,8 @@ export class PluginManager {
             typeof value.trustedHash === 'string' && /^[a-f0-9]{64}$/.test(value.trustedHash)
               ? value.trustedHash
               : null,
-          installedAt: typeof value.installedAt === 'string' ? value.installedAt : new Date(0).toISOString(),
-          ...(typeof value.sourcePath === 'string' ? {sourcePath: value.sourcePath} : {}),
+          installedAt: optionalStr(value.installedAt) ?? new Date(0).toISOString(),
+          ...(sourcePath !== undefined ? {sourcePath} : {}),
           ...(format ? {format} : {}),
           ...(source ? {source} : {}),
         };
@@ -676,6 +686,23 @@ export class PluginManager {
     );
   }
 
+  private async withClonedRepo<T>(
+    spec: {url: string; ref?: string; sha?: string; signal?: AbortSignal},
+    fn: (cloned: {dir: string; commitSha: string}) => Promise<T> | T,
+  ): Promise<T> {
+    const cloned = await cloneGitRepositoryHardened(spec.url, {
+      ref: spec.ref,
+      sha: spec.sha,
+      signal: spec.signal,
+      allowLocalGitPaths: this.options.allowLocalGitPaths,
+    });
+    try {
+      return await fn(cloned);
+    } finally {
+      cloned.cleanup();
+    }
+  }
+
   private async fetchMarketplaceFromOrigin(
     origin: StoredMarketplaceOrigin,
     displaySource: string,
@@ -867,13 +894,8 @@ export class PluginManager {
           {...options, subpath: src.subpath},
         );
       }
-      const cloned = await cloneGitRepositoryHardened(origin.url, {
-        ref: origin.ref,
-        signal,
-        allowLocalGitPaths: this.options.allowLocalGitPaths,
-      });
-      try {
-        return this.installFromLocalDirectory(
+      return this.withClonedRepo({url: origin.url, ref: origin.ref, signal}, cloned =>
+        this.installFromLocalDirectory(
           cloned.dir,
           {
             ...provenanceBase,
@@ -883,10 +905,8 @@ export class PluginManager {
             commitSha: cloned.commitSha,
           },
           {...options, subpath: src.subpath},
-        );
-      } finally {
-        cloned.cleanup();
-      }
+        ),
+      );
     }
 
     if (src.kind === 'git-subdir') {
@@ -922,14 +942,8 @@ export class PluginManager {
           {...options, subpath: src.subpath},
         );
       }
-      const cloned = await cloneGitRepositoryHardened(validatedUrl, {
-        ref: targetRef,
-        sha: src.sha,
-        signal,
-        allowLocalGitPaths: this.options.allowLocalGitPaths,
-      });
-      try {
-        return this.installFromLocalDirectory(
+      return this.withClonedRepo({url: validatedUrl, ref: targetRef, sha: src.sha, signal}, cloned =>
+        this.installFromLocalDirectory(
           cloned.dir,
           {
             ...provenanceBase,
@@ -939,22 +953,14 @@ export class PluginManager {
             commitSha: cloned.commitSha,
           },
           {...options, subpath: src.subpath},
-        );
-      } finally {
-        cloned.cleanup();
-      }
+        ),
+      );
     }
 
     // git-url
     const validatedUrl = validateRemoteGitUrl(src.url, {allowLocalGitPaths: this.options.allowLocalGitPaths});
-    const cloned = await cloneGitRepositoryHardened(validatedUrl, {
-      ref: src.ref,
-      sha: src.sha,
-      signal,
-      allowLocalGitPaths: this.options.allowLocalGitPaths,
-    });
-    try {
-      return this.installFromLocalDirectory(
+    return this.withClonedRepo({url: validatedUrl, ref: src.ref, sha: src.sha, signal}, cloned =>
+      this.installFromLocalDirectory(
         cloned.dir,
         {
           ...provenanceBase,
@@ -964,10 +970,8 @@ export class PluginManager {
           commitSha: cloned.commitSha,
         },
         {...options, subpath: src.subpath},
-      );
-    } finally {
-      cloned.cleanup();
-    }
+      ),
+    );
   }
 
   async installAsync(
@@ -1038,12 +1042,7 @@ export class PluginManager {
     }
 
     // Direct Git repository (single plugin or monorepo `--subpath` or single-plugin marketplace repo)
-    const cloned = await cloneGitRepositoryHardened(spec.url, {
-      ref: spec.ref,
-      signal: options?.signal,
-      allowLocalGitPaths: this.options.allowLocalGitPaths,
-    });
-    try {
+    return this.withClonedRepo({url: spec.url, ref: spec.ref, signal: options?.signal}, async cloned => {
       const candidateDir = spec.subpath ? resolveSafePluginSubpath(cloned.dir, spec.subpath) : cloned.dir;
       if (!candidateDir || !existsSync(candidateDir)) {
         fail('NOT_FOUND', `Subpath "${spec.subpath}" not found in repository.`);
@@ -1089,9 +1088,7 @@ export class PluginManager {
           `Repository is marketplace "${catalog.name}" (${catalog.plugins.length} plugins: ${names || 'none'}). Add it with "marketplace add ${rawSpec}" or install "<name>@${rawSpec}".`,
         );
       }
-    } finally {
-      cloned.cleanup();
-    }
+    });
   }
 
   private async updateOne(registry: StoredRegistry, id: string, signal?: AbortSignal): Promise<PluginManagementResult> {
@@ -1121,12 +1118,7 @@ export class PluginManager {
     }
 
     if (source.kind === 'git') {
-      const cloned = await cloneGitRepositoryHardened(source.url, {
-        ref: source.ref,
-        signal,
-        allowLocalGitPaths: this.options.allowLocalGitPaths,
-      });
-      try {
+      return this.withClonedRepo({url: source.url, ref: source.ref, signal}, cloned => {
         const nextSource: PluginInstallSource = {
           kind: 'git',
           url: source.url,
@@ -1138,9 +1130,7 @@ export class PluginManager {
           ...commonOpts,
           subpath: source.subpath,
         });
-      } finally {
-        cloned.cleanup();
-      }
+      });
     }
 
     // Marketplace provenance update
@@ -1171,12 +1161,7 @@ export class PluginManager {
         `Marketplace "${source.marketplace}" is not registered and plugin "${id}" has no fallback URL.`,
       );
     }
-    const cloned = await cloneGitRepositoryHardened(source.url, {
-      ref: source.ref,
-      signal,
-      allowLocalGitPaths: this.options.allowLocalGitPaths,
-    });
-    try {
+    return this.withClonedRepo({url: source.url, ref: source.ref, signal}, cloned => {
       const nextSource: PluginInstallSource = {
         kind: 'marketplace',
         marketplace: source.marketplace,
@@ -1190,9 +1175,7 @@ export class PluginManager {
         ...commonOpts,
         subpath: source.subpath,
       });
-    } finally {
-      cloned.cleanup();
-    }
+    });
   }
 
   async updateAsync(id?: string, signal?: AbortSignal): Promise<PluginManagementResult> {

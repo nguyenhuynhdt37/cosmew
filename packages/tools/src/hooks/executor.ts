@@ -31,7 +31,7 @@ import {
 import {matchesHookEventMatcher} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, type SandboxConfig} from '../context';
 import {clipBytes} from '../limits';
-import {isPublicAddress, isPublicNat64Synthesized, type ResolvedAddress} from '../runtimes/web-fetch';
+import {filterPublicResolvedAddresses, isPublicAddress, pinnedLookup, type ResolvedAddress} from '../ssrf-guard';
 
 const MAX_HOOK_OUTPUT_BYTES = 32 * 1024;
 const MAX_HOOK_ERROR_BYTES = 4 * 1024;
@@ -425,15 +425,7 @@ function postJsonPinned(
           'Accept-Encoding': 'identity',
           'User-Agent': 'cosmew-hook/0.1.0',
         },
-        lookup: ((
-          _host: unknown,
-          opts: unknown,
-          callback: (error: Error | null, addr: unknown, family?: number) => void,
-        ) => {
-          const all = !!(opts && typeof opts === 'object' && 'all' in opts && (opts as {all: boolean}).all);
-          if (all) callback(null, [{address: address.address, family: address.family}]);
-          else callback(null, address.address, address.family);
-        }) as never,
+        lookup: pinnedLookup(address),
       },
       response => {
         const status = response.statusCode ?? 0;
@@ -1192,31 +1184,20 @@ export class HookExecutor implements HookPort {
             errorSummary: `HTTP hook DNS resolution failed for "${cleanHost}".`,
           };
         }
-        if (
-          !resolved.length ||
-          resolved.some(
-            addr =>
-              isIP(addr.address) !== addr.family || (!isPublicAddress(addr.address) && !isPublicNat64Synthesized(addr)),
-          )
-        ) {
+        const checked = filterPublicResolvedAddresses(cleanHost, resolved);
+        if (!checked.ok) {
           return {
             exitCode: null,
             stdout: '',
             stderr: '',
             timedOut: false,
-            errorSummary: 'Blocked HTTP hook SSRF policy (private or non-public address).',
+            errorSummary:
+              checked.reason === 'no-public'
+                ? 'Blocked HTTP hook SSRF policy (no public IP address).'
+                : 'Blocked HTTP hook SSRF policy (private or non-public address).',
           };
         }
-        addresses = resolved.filter(addr => isPublicAddress(addr.address));
-        if (!addresses.length) {
-          return {
-            exitCode: null,
-            stdout: '',
-            stderr: '',
-            timedOut: false,
-            errorSummary: 'Blocked HTTP hook SSRF policy (no public IP address).',
-          };
-        }
+        addresses = checked.addresses;
       }
 
       const allowSet = new Set(hook.allowedEnvVars ?? []);

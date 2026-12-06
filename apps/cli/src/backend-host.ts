@@ -70,6 +70,7 @@ function awaitWithAbort(work: Promise<unknown>, signal?: AbortSignal): Promise<v
 
 async function initializeBackend(argv: string[]) {
   const {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup} = await import('./bootstrap/startup');
+  const {closeApplication} = await import('./bootstrap/app-lifecycle');
   let parsed;
   try {
     parsed = parseArgs({
@@ -121,11 +122,7 @@ async function initializeBackend(argv: string[]) {
     return {app, client, mcpAbort, mcpConnect, socket, idleTimeoutMs};
   } catch (error) {
     try {
-      try {
-        await app.shutdownCommands();
-      } finally {
-        app.db.close();
-      }
+      await closeApplication(app);
     } catch {
       // The process is exiting. Keep the original startup error if cleanup also fails.
     }
@@ -133,7 +130,10 @@ async function initializeBackend(argv: string[]) {
   }
 }
 
-async function closeBackend({app, mcpAbort, mcpConnect}: Awaited<ReturnType<typeof initializeBackend>>) {
+async function closeBackend(
+  {app, mcpAbort, mcpConnect}: Awaited<ReturnType<typeof initializeBackend>>,
+  options: {ignoreDbCloseError?: boolean} = {},
+) {
   mcpAbort.abort();
   try {
     await settleWithin(
@@ -141,7 +141,15 @@ async function closeBackend({app, mcpAbort, mcpConnect}: Awaited<ReturnType<type
       CHILD_SHUTDOWN_TIMEOUT_MS,
     );
   } finally {
-    app.db.close();
+    if (options.ignoreDbCloseError) {
+      try {
+        app.db.close();
+      } catch {
+        /* Ignore double-close on forced shutdown. */
+      }
+    } else {
+      app.db.close();
+    }
   }
 }
 
@@ -288,7 +296,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
     return undefined;
   });
   if (!initialized) return;
-  const {app, client, mcpAbort, mcpConnect} = initialized;
+  const {client} = initialized;
 
   const messageListeners = new Set<(message: RemoteClientMessage) => void>();
   const disconnectListeners = new Set<() => void>();
@@ -309,22 +317,6 @@ export async function runBackendHost(argv: string[]): Promise<void> {
 
   const parentPid = process.ppid;
   let parentWatch: ReturnType<typeof setInterval> | undefined;
-
-  const flushAndClose = async () => {
-    mcpAbort.abort();
-    try {
-      await settleWithin(
-        Promise.allSettled([mcpConnect, Promise.resolve().then(() => app.shutdownCommands())]),
-        CHILD_SHUTDOWN_TIMEOUT_MS,
-      );
-    } finally {
-      try {
-        app.db.close();
-      } catch {
-        /* Ignore double-close on forced shutdown. */
-      }
-    }
-  };
 
   const transport: RemoteHostTransport = {
     send(message: RemoteBackendMessage) {
@@ -363,7 +355,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
   host = new CosmewIpcHost(client, transport, {
     onBackgroundNotification: notification => void sendOsDesktopNotification(notification),
     onShutdown: async () => {
-      await flushAndClose();
+      await closeBackend(initialized, {ignoreDbCloseError: true});
       if (!shuttingDown) {
         shuttingDown = true;
         if (parentWatch) clearInterval(parentWatch);

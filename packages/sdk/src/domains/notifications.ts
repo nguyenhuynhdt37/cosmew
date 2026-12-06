@@ -1,0 +1,216 @@
+import {
+  sanitizeNotificationText,
+  type DesktopNotificationEvent,
+  type HookNotificationType,
+  type HookRanEvent,
+  type InteractionEvent,
+  type ModelEvent,
+  type PermissionPromptRequest,
+} from '@cosmew/contracts';
+import {basename} from 'node:path';
+import type {CosmewBackendPorts, ReactiveAgentEvent, ReactiveAgentEventKind, UserPreferences} from './types';
+
+const APPROVAL_NOTIFICATION_LABELS = {
+  'fs.read': 'Read',
+  'fs.write': 'Edit',
+  'agent.state.write': 'Agent state',
+  'agent.spawn': 'Agent',
+  'process.execute': 'Bash',
+  'network.connect': 'WebFetch',
+  'network.search': 'WebSearch',
+  'mcp.call': 'MCP',
+  'extension.service': 'Extension',
+  'settings.read': 'Settings',
+  'settings.trust': 'Settings trust',
+} satisfies Record<PermissionPromptRequest['capability'], string>;
+
+class NotificationDeduplicator {
+  private readonly recent = new Set<string>();
+
+  accept(id: string): boolean {
+    const seen = this.recent.delete(id);
+    this.recent.add(id);
+    if (this.recent.size > 512) this.recent.delete(this.recent.values().next().value!);
+    return !seen;
+  }
+}
+
+export interface NotificationsHost {
+  readonly ports: CosmewBackendPorts;
+  currentSessionId(): string | undefined;
+  userPreferences(): UserPreferences;
+  clearStatusUsage(): void;
+  notifyStateChange(): void;
+}
+
+/**
+ * Owns reactive agent events, interaction events, hook listeners,
+ * and deduplicated desktop/hook notifications.
+ */
+export class NotificationHub {
+  private eventSeq = 0;
+  private latestEvent: ReactiveAgentEvent = {seq: 0, kind: 'idle', timestamp: Date.now()};
+  private readonly eventListeners = new Set<(event: ReactiveAgentEvent) => void>();
+  private readonly interactionListeners = new Set<(event: InteractionEvent) => void>();
+  private readonly desktopNotificationListeners = new Set<(event: DesktopNotificationEvent) => void>();
+  private readonly desktopNotificationIds = new NotificationDeduplicator();
+  private readonly hookNotificationIds = new NotificationDeduplicator();
+  private readonly hookListeners = new Set<(event: HookRanEvent) => void>();
+
+  constructor(private readonly host: NotificationsHost) {}
+
+  currentReactiveEvent(): ReactiveAgentEvent {
+    return this.latestEvent;
+  }
+
+  emitReactiveEvent(kind: ReactiveAgentEventKind, detail?: string): ReactiveAgentEvent {
+    if (kind !== 'streaming' && kind !== 'reasoning' && kind !== 'tool') this.host.clearStatusUsage();
+    const event: ReactiveAgentEvent = {
+      seq: ++this.eventSeq,
+      kind,
+      detail: detail ? (this.host.ports.sanitizeText ? this.host.ports.sanitizeText(detail) : detail) : undefined,
+      timestamp: Date.now(),
+    };
+    this.latestEvent = event;
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore observer errors
+      }
+    }
+    return event;
+  }
+
+  notify(kind: ReactiveAgentEventKind, detail?: string): void {
+    const event: ReactiveAgentEvent = {
+      seq: ++this.eventSeq,
+      kind,
+      detail: detail ? (this.host.ports.sanitizeText ? this.host.ports.sanitizeText(detail) : detail) : undefined,
+      timestamp: Date.now(),
+    };
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore observer errors
+      }
+    }
+    this.host.notifyStateChange();
+  }
+
+  emitHookRan(event: Extract<ModelEvent, {type: 'hook.ran'}>): void {
+    const clean = {
+      ...event,
+      name: this.host.ports.sanitizeText(event.name),
+      summary: this.host.ports.sanitizeText(event.summary),
+    };
+    this.notify('hook.ran', clean.summary);
+    for (const listener of [...this.hookListeners]) {
+      try {
+        listener({...clean});
+      } catch {
+        /* observers have no authority */
+      }
+    }
+  }
+
+  notifyDesktop(input: Pick<DesktopNotificationEvent, 'id' | 'kind' | 'sessionId' | 'body'>): void {
+    const hasHook = Boolean(this.host.ports.onNotificationHook);
+    const hasUi = this.desktopNotificationListeners.size > 0;
+    if (!hasHook && !hasUi) return;
+    let event: DesktopNotificationEvent;
+    try {
+      const redact = (text: string) => this.host.ports.redactText?.(text) ?? this.host.ports.sanitizeText(text);
+      const clean = (text: string, maxLen: number) =>
+        sanitizeNotificationText(redact(sanitizeNotificationText(redact(text), Infinity)), maxLen);
+      const workspaceName = clean(basename(this.host.ports.workspace), 40) || 'workspace';
+      event = {
+        ...input,
+        workspaceName,
+        title: sanitizeNotificationText(`Cosmew · ${workspaceName}`, 80),
+        body: clean(input.body, 180),
+        createdAt: new Date().toISOString(),
+      };
+    } catch {
+      return;
+    }
+    if (this.host.ports.onNotificationHook && this.hookNotificationIds.accept(input.id)) {
+      const notificationType: HookNotificationType =
+        input.kind === 'approval_needed'
+          ? 'permission_prompt'
+          : input.kind === 'input_needed'
+            ? 'idle_prompt'
+            : input.kind;
+      try {
+        this.host.ports.onNotificationHook({
+          notificationType,
+          sessionId: input.sessionId,
+          title: event.title,
+          message: event.body,
+        });
+      } catch {
+        /* hook dispatch must never disrupt notifications */
+      }
+    }
+    if (!hasUi) return;
+    try {
+      if (this.host.userPreferences().desktopNotifications !== true) return;
+    } catch {
+      return;
+    }
+    if (!this.desktopNotificationIds.accept(input.id)) return;
+    for (const listener of [...this.desktopNotificationListeners]) {
+      try {
+        listener(structuredClone(event));
+      } catch {
+        // Observers cannot interrupt execution or delivery to other listeners.
+      }
+    }
+  }
+
+  emitInteraction(event: InteractionEvent, sessionId = this.host.currentSessionId() ?? ''): void {
+    if (event.type === 'permission.requested') {
+      this.notifyDesktop({
+        id: `approval:${event.request.approvalId}`,
+        kind: 'approval_needed',
+        sessionId,
+        body: `Approval needed (${APPROVAL_NOTIFICATION_LABELS[event.request.capability]})`,
+      });
+    } else if (event.type === 'question.asked') {
+      this.notifyDesktop({
+        id: `question:${event.request.questionId}`,
+        kind: 'input_needed',
+        sessionId,
+        body: 'Input needed',
+      });
+    }
+    for (const listener of this.interactionListeners) {
+      try {
+        listener(structuredClone(event));
+      } catch {
+        // Observer failure must not change authorization or interrupt other observers.
+      }
+    }
+  }
+
+  onHookRan(listener: (event: HookRanEvent) => void): () => void {
+    this.hookListeners.add(listener);
+    return () => this.hookListeners.delete(listener);
+  }
+
+  onReactiveEvent(listener: (event: ReactiveAgentEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
+
+  onInteractionEvent(listener: (event: InteractionEvent) => void): () => void {
+    this.interactionListeners.add(listener);
+    return () => this.interactionListeners.delete(listener);
+  }
+
+  onDesktopNotification(listener: (event: DesktopNotificationEvent) => void): () => void {
+    this.desktopNotificationListeners.add(listener);
+    return () => this.desktopNotificationListeners.delete(listener);
+  }
+}

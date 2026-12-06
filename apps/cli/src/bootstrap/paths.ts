@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
 
 const LEGACY_DIRECTORIES = ['.futryn', '.hannes'] as const;
+export const LEGACY_STATE_DIRECTORIES: readonly string[] = LEGACY_DIRECTORIES;
 const notices = new Set<string>();
 
 function note(text: string): void {

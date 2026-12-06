@@ -30,7 +30,7 @@ import {
   type McpSamplingResult,
   type McpServerSpec,
 } from '@cosmew/mcp';
-import {createManagedMcpInstaller, type ManagedMcpInstallerOptions} from './mcp-install';
+import {createManagedMcpInstaller, type ManagedMcpInstallation, type ManagedMcpInstallerOptions} from './mcp-install';
 
 import {discoverMcpImports, mcpImportIdentity} from './mcp-import';
 import {McpConfigValues, mcpEntries as object, mcpValueView} from './mcp-values';
@@ -112,6 +112,19 @@ export interface McpManagerOptions {
   onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
   onElicitationComplete?: (serverName: string, elicitationId: string) => void;
 }
+type QueryAction = Extract<McpManagementAction, {type: 'parse' | 'import-scan' | 'search' | 'recommended'}>;
+type NamedAction = Exclude<McpManagementAction, QueryAction>;
+type ActionFor<U extends {type: string}, K extends string> = U extends unknown
+  ? K extends U['type']
+    ? U
+    : never
+  : never;
+type NamedActionOutcome = {message?: string; logout?: McpManagementResult['logout']};
+
+function serializeLockfile(lockfile: unknown): string | undefined {
+  return lockfile === undefined ? undefined : typeof lockfile === 'string' ? lockfile : JSON.stringify(lockfile);
+}
+
 /** One user-managed lifecycle for manual/catalog servers; never exposed as a model tool. */
 export class McpManager {
   readonly hub: McpHub;
@@ -537,18 +550,19 @@ export class McpManager {
     }
   }
 
-  async perform(
-    action: McpManagementAction,
-    signal?: AbortSignal,
-    workspace = process.cwd(),
-  ): Promise<McpManagementResult> {
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
-    if (action.type === 'parse') {
+  private readonly queryHandlers: {
+    [K in QueryAction['type']]: (
+      action: ActionFor<QueryAction, K>,
+      signal: AbortSignal | undefined,
+      workspace: string,
+    ) => Promise<McpManagementResult>;
+  } = {
+    parse: async action => {
       if (typeof action.text !== 'string') throw new FutrynError('INVALID_INPUT');
       const {candidates, problems} = parseMcpSnippet(action.text);
       return {snapshot: await this.snapshot(false), candidates: candidates.map(this.values.preview('parse')), problems};
-    }
-    if (action.type === 'import-scan') {
+    },
+    'import-scan': async (_action, _signal, workspace) => {
       const sources = discoverMcpImports(this.read().servers, workspace);
       const preview = this.values.preview('import-scan');
       const importSources = sources.map(source => ({
@@ -559,327 +573,458 @@ export class McpManager {
         })),
       }));
       return {snapshot: await this.snapshot(false), importSources};
-    }
-    if (action.type === 'search') {
+    },
+    search: async (action, signal) => {
       const page = await this.catalog.search(action.query, {cursor: action.cursor, signal});
       return {snapshot: await this.snapshot(), ...page};
+    },
+    recommended: async () => ({snapshot: await this.snapshot(), entries: recommendedMcpRecipes()}),
+  };
+
+  private readonly namedHandlers: {
+    [K in NamedAction['type']]: (
+      action: ActionFor<NamedAction, K>,
+      signal: AbortSignal | undefined,
+    ) => Promise<NamedActionOutcome>;
+  } = {
+    add: (action, signal) => this.upsertServer(action, signal),
+    edit: (action, signal) => this.upsertServer(action, signal),
+    install: (action, signal) => this.installManagedServer(action, signal),
+    'set-env': (action, signal) => this.updateServerValues(action, signal),
+    'set-headers': (action, signal) => this.updateServerValues(action, signal),
+    'secure-env': (action, signal) => this.updateServerValues(action, signal),
+    remove: (action, signal) => this.removeServer(action.name, signal),
+    enable: (action, signal) => this.setServerEnabled(action.name, true, signal),
+    disable: (action, signal) => this.setServerEnabled(action.name, false, signal),
+    update: (action, signal) => this.updateManagedServer(action, signal),
+    rollback: (action, signal) => this.rollbackManagedServer(action.name, signal),
+    login: (action, signal) => this.loginServer(action, signal),
+    logout: (action, signal) => this.logoutServer(action.name, signal),
+    credentials: (action, signal) => this.updateServerCredentials(action, signal),
+    reconnect: (action, signal) => this.reconnectServer(action.name, signal),
+    doctor: (action, signal) => this.reconnectServer(action.name, signal),
+  };
+
+  private existingServerContext(name: string) {
+    const saved = this.read();
+    const spec = saved.servers.find(server => server.name === name);
+    if (!spec) throw new FutrynError('NOT_FOUND');
+    const previous = object(saved.document.mcpServers[name]);
+    const meta = object(previous.cosmew) as Metadata;
+    const originalIdentity = JSON.stringify(spec);
+    const ensureCurrent = () => {
+      if (JSON.stringify(this.read().servers.find(server => server.name === name)) !== originalIdentity) {
+        throw new FutrynError('POLICY');
+      }
+    };
+    return {saved, spec, previous, meta, ensureCurrent};
+  }
+
+  private async upsertServer(
+    action: Extract<NamedAction, {type: 'add' | 'edit'}>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {name, config} = action;
+    if (config.transport !== 'http' && config.transport !== 'stdio') throw new FutrynError('INVALID_INPUT');
+    const saved = this.read();
+    const exists = Object.hasOwn(saved.document.mcpServers, name);
+    if (action.type === 'add' && (exists || saved.servers.some(server => server.name === name))) {
+      throw new FutrynError('INVALID_INPUT');
     }
-    if (action.type === 'recommended') return {snapshot: await this.snapshot(), entries: recommendedMcpRecipes()};
+    if (action.type === 'edit' && !exists) throw new FutrynError('NOT_FOUND');
+    const previous = object(saved.document.mcpServers[name]);
+    const previousMeta = object(previous.cosmew);
+    if (action.type === 'edit' && previousMeta.installationId) throw new FutrynError('UNSUPPORTED');
+    const baseRaw =
+      config.transport === 'http'
+        ? {url: config.url, headers: config.headers ?? (config.url === previous.url ? previous.headers : undefined)}
+        : {command: config.command, args: config.args ?? [], env: config.env ?? previous.env};
+    const catalogId = action.type === 'add' ? action.catalogId : previousMeta.catalogId;
+    await this.saveValues(
+      name,
+      {
+        ...baseRaw,
+        enabled: config.enabled ?? previous.enabled ?? true,
+        cosmew: {
+          source: action.type === 'add' ? (action.source ?? 'manual') : (previousMeta.source ?? 'manual'),
+          ...(typeof catalogId === 'string' ? {catalogId: catalogId.slice(0, 256)} : {}),
+        },
+      },
+      saved,
+      action.secrets,
+      signal,
+    );
+    return {
+      message:
+        action.type === 'add'
+          ? 'Server added. Connection and authentication are shown separately.'
+          : 'Server updated. Connection and authentication are shown separately.',
+    };
+  }
+
+  private async installManagedServer(
+    action: Extract<NamedAction, {type: 'install'}>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {name} = action;
+    if (this.read().servers.some(server => server.name === name)) throw new FutrynError('INVALID_INPUT');
+    const installed = await this.installer.install(
+      {...action, id: name, lockfile: serializeLockfile(action.lockfile)},
+      signal,
+    );
+    try {
+      signal?.throwIfAborted();
+      this.change(name, previous => {
+        if (previous) throw new FutrynError('INVALID_INPUT');
+        const {transport: _transport, ...config} = installed.spec;
+        return {
+          ...config,
+          enabled: true,
+          cosmew: {
+            source: action.catalogId ? 'registry' : 'manual',
+            catalogId: action.catalogId,
+            installationId: installed.installationId,
+            packageName: installed.packageName,
+            version: installed.version,
+            integrity: installed.integrity,
+            bin: installed.bin,
+            ...(action.bin ? {binName: action.bin} : {}),
+          },
+        };
+      });
+    } catch (error) {
+      this.installer.remove(installed.installationId);
+      throw error;
+    }
+    await this.connect(signal);
+    return {message: 'Pinned package installed with lifecycle scripts disabled.'};
+  }
+
+  private async updateServerValues(
+    action: Extract<NamedAction, {type: 'set-env' | 'set-headers' | 'secure-env'}>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {saved, spec, previous} = this.existingServerContext(action.name);
+    if (!Object.hasOwn(saved.document.mcpServers, action.name)) throw new FutrynError('UNSUPPORTED');
+    const field = spec.transport === 'http' ? 'headers' : 'env';
+    const entries = spec.transport === 'http' ? spec.headers : spec.env;
+    const update = action.type === 'set-env' ? action.env : action.type === 'set-headers' ? action.headers : {};
+    const secrets = action.type === 'secure-env' ? undefined : action.secrets;
+    if (
+      (action.type === 'set-env' && field !== 'env') ||
+      (action.type === 'set-headers' && field !== 'headers') ||
+      object(update) !== update ||
+      Object.keys(secrets ?? {}).some(key => !Object.hasOwn(update, key) || update[key] === null)
+    ) {
+      throw new FutrynError('INVALID_INPUT');
+    }
+    const values = Object.fromEntries(Object.entries({...entries, ...update}).filter(([, value]) => value !== null));
+    await this.saveValues(action.name, {...previous, [field]: values}, saved, secrets, signal);
+    return {message: 'MCP configuration values saved.'};
+  }
+
+  private async setServerEnabled(
+    name: string,
+    enabled: boolean,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {spec} = this.existingServerContext(name);
+    if (enabled && spec.transport === 'http') this.loggedOut.delete(spec.url);
+    this.change(name, entry => ({...entry!, enabled}));
+    await this.connect(signal);
+    return {};
+  }
+
+  private commitManagedChange(
+    name: string,
+    pkg: ManagedMcpInstallation,
+    meta: Pick<Metadata, 'source' | 'catalogId'>,
+    extra: {binName?: string; previousInstallations?: PreviousInstallation[]},
+    ensureCurrent: () => void,
+  ) {
+    ensureCurrent();
+    this.change(name, entry => {
+      if (!entry) throw new FutrynError('NOT_FOUND');
+      const {transport: _transport, ...config} = pkg.spec;
+      return {
+        ...config,
+        env: object(entry.env),
+        enabled: entry.enabled !== false,
+        cosmew: {
+          source: meta.source ?? 'manual',
+          ...(meta.catalogId ? {catalogId: meta.catalogId} : {}),
+          installationId: pkg.installationId,
+          packageName: pkg.packageName,
+          version: pkg.version,
+          integrity: pkg.integrity,
+          bin: pkg.bin,
+          ...(extra.binName ? {binName: extra.binName} : {}),
+          ...(extra.previousInstallations ? {previousInstallations: extra.previousInstallations} : {}),
+        },
+      };
+    });
+  }
+
+  private async updateManagedServer(
+    action: ActionFor<NamedAction, 'update'>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {name} = action;
+    const {spec, meta, ensureCurrent} = this.existingServerContext(name);
+    if (spec.transport !== 'stdio' || !meta.installationId || !meta.packageName) throw new FutrynError('UNSUPPORTED');
+    const previousList = parsePreviousInstallations(meta.previousInstallations);
+    const currentRecord = this.installer.list().find(item => item.installationId === meta.installationId);
+    const selectedBinName = action.bin ?? meta.binName;
+    const installed = await this.installer.install(
+      {
+        id: name,
+        packageName: meta.packageName,
+        version: action.version,
+        integrity: action.integrity,
+        bin: selectedBinName,
+        lockfile: serializeLockfile(action.lockfile),
+      },
+      signal,
+    );
+    const nextPrevious: PreviousInstallation[] = [
+      ...(currentRecord
+        ? [
+            {
+              installationId: currentRecord.installationId,
+              packageName: currentRecord.packageName,
+              version: currentRecord.version,
+              integrity: currentRecord.integrity,
+              ...(currentRecord.bin ? {bin: currentRecord.bin} : {}),
+              ...(meta.binName ? {binName: meta.binName} : {}),
+              updatedAt: new Date().toISOString(),
+            },
+          ]
+        : []),
+      ...previousList.filter(item => item.installationId !== currentRecord?.installationId),
+    ];
+    const keptPrevious = nextPrevious.slice(0, MAX_PREVIOUS_INSTALLATIONS);
+    const evicted = nextPrevious.slice(MAX_PREVIOUS_INSTALLATIONS);
+    try {
+      signal?.throwIfAborted();
+      this.commitManagedChange(
+        name,
+        installed,
+        meta,
+        {binName: selectedBinName, previousInstallations: keptPrevious},
+        ensureCurrent,
+      );
+    } catch (error) {
+      this.installer.remove(installed.installationId);
+      throw error;
+    }
+    await this.connect(signal);
+    for (const stale of evicted) {
+      this.removeUnreferencedInstallation(stale.installationId);
+    }
+    return {
+      message: `Updated ${name} (${installed.packageName}) from ${meta.version ?? 'unknown'} to ${installed.version}.`,
+    };
+  }
+
+  private async rollbackManagedServer(name: string, signal: AbortSignal | undefined): Promise<NamedActionOutcome> {
+    const {spec, meta, ensureCurrent} = this.existingServerContext(name);
+    if (spec.transport !== 'stdio' || !meta.installationId || !meta.packageName) throw new FutrynError('UNSUPPORTED');
+    const previousList = parsePreviousInstallations(meta.previousInstallations);
+    const target = previousList[0];
+    if (!target) throw new FutrynError('NOT_FOUND');
+    const restored = this.installer.resolveExecutable(
+      target.installationId,
+      target.packageName,
+      target.version,
+      target.integrity,
+    );
+    const discardedId = meta.installationId;
+    signal?.throwIfAborted();
+    this.commitManagedChange(
+      name,
+      restored,
+      meta,
+      {
+        binName: target.binName,
+        ...(previousList.length > 1 ? {previousInstallations: previousList.slice(1)} : {}),
+      },
+      ensureCurrent,
+    );
+    await this.connect(signal);
+    if (discardedId !== restored.installationId) {
+      this.removeUnreferencedInstallation(discardedId);
+    }
+    return {message: `Rolled back ${name} (${restored.packageName}) to ${restored.version}.`};
+  }
+
+  private async removeServer(name: string, signal: AbortSignal | undefined): Promise<NamedActionOutcome> {
+    const saved = this.read();
+    const spec = saved.servers.find(server => server.name === name);
+    if (!spec) {
+      if (Object.hasOwn(saved.document.mcpServers, name)) {
+        await this.removeValues(name);
+        await this.connect(signal);
+        return {message: 'Invalid server entry removed.'};
+      }
+      throw new FutrynError('NOT_FOUND');
+    }
+    const {meta, ensureCurrent} = this.existingServerContext(name);
+    let logout: McpManagementResult['logout'];
+    await this.hub.setEnabled(name, false, signal);
+    if (
+      spec.transport === 'http' &&
+      !saved.servers.some(other => other.name !== name && other.transport === 'http' && other.url === spec.url)
+    ) {
+      logout = await this.auth.logout(spec.url);
+    }
+    ensureCurrent();
+    await this.removeValues(name);
+    await this.connect(signal);
+    const candidates = [
+      ...(meta.installationId ? [meta.installationId] : []),
+      ...parsePreviousInstallations(meta.previousInstallations).map(item => item.installationId),
+    ];
+    for (const id of new Set(candidates)) this.removeUnreferencedInstallation(id);
+    return {
+      logout,
+      message:
+        spec.transport === 'http'
+          ? 'Server removed. Data kept by the remote service was not deleted.'
+          : 'Server removed.',
+    };
+  }
+
+  private async setServerBearer(
+    name: string,
+    spec: McpServerSpec,
+    ensureCurrent: () => void,
+    bearer: string | null | undefined,
+    expectedEndpoint: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
+    if (expectedEndpoint !== undefined) {
+      const endpoint = new URL(spec.url);
+      if (endpoint.origin + endpoint.pathname !== expectedEndpoint) throw new FutrynError('POLICY');
+    }
+    if (bearer === undefined) throw new FutrynError('INVALID_INPUT');
+    if (this.hub.snapshot().servers.some(server => server.name === name)) {
+      await this.hub.setEnabled(name, false, signal);
+    }
+    signal?.throwIfAborted();
+    ensureCurrent();
+    if (bearer === null) await this.auth.clearBearer(spec.url);
+    else await this.auth.setBearer(spec.url, bearer);
+    this.loggedOut.delete(spec.url);
+    ensureCurrent();
+    if (spec.configurationOrigin !== 'plugin') await this.clearInlineAuthorization(name);
+    this.options.onChange?.();
+    await this.connect(signal);
+    await this.hub.setEnabled(name, spec.enabled !== false, signal);
+    return {message: bearer === null ? 'Stored bearer credential cleared.' : 'Bearer credential saved securely.'};
+  }
+
+  private async loginServer(
+    action: Extract<NamedAction, {type: 'login'}>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {name} = action;
+    const {spec, ensureCurrent} = this.existingServerContext(name);
+    const github = usesGitHubPat(spec);
+    if (github && action.bearer === undefined) {
+      throw new Error(`GitHub MCP requires a personal access token. Use cosmew mcp credentials ${name}.`);
+    }
+    if (!github && action.bearer !== undefined) throw new FutrynError('INVALID_INPUT');
+    if (action.bearer !== undefined) {
+      return this.setServerBearer(name, spec, ensureCurrent, action.bearer, undefined, signal);
+    }
+    if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
+    this.oauthRequired.add(spec.url);
+    await this.auth.login(spec.url, {signal});
+    ensureCurrent();
+    this.loggedOut.delete(spec.url);
+    this.options.onChange?.();
+    await this.connect(signal);
+    await this.hub.setEnabled(name, spec.enabled !== false, signal);
+    await this.hub.reconnect(name, signal);
+    return {message: 'Sign-in completed.'};
+  }
+
+  private async logoutServer(name: string, signal: AbortSignal | undefined): Promise<NamedActionOutcome> {
+    const {saved, spec, ensureCurrent} = this.existingServerContext(name);
+    if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
+    for (const peer of saved.servers) {
+      if (peer.transport === 'http' && peer.url === spec.url) await this.hub.setEnabled(peer.name, false, signal);
+    }
+    const logout = await this.auth.logout(spec.url);
+    ensureCurrent();
+    for (const peer of saved.servers) {
+      if (peer.transport === 'http' && peer.url === spec.url && peer.configurationOrigin !== 'plugin') {
+        await this.clearInlineAuthorization(peer.name);
+      }
+    }
+    this.loggedOut.add(spec.url);
+    this.oauthRequired.add(spec.url);
+    this.options.onChange?.();
+    return {
+      logout,
+      message: logout.remoteRevoked
+        ? 'Local credentials cleared and remote access revoked.'
+        : 'Local credentials cleared. Remote revocation was not confirmed.',
+    };
+  }
+
+  private async updateServerCredentials(
+    action: Extract<NamedAction, {type: 'credentials'}>,
+    signal: AbortSignal | undefined,
+  ): Promise<NamedActionOutcome> {
+    const {spec, ensureCurrent} = this.existingServerContext(action.name);
+    return this.setServerBearer(action.name, spec, ensureCurrent, action.bearer, action.expectedEndpoint, signal);
+  }
+
+  private async reconnectServer(name: string, signal: AbortSignal | undefined): Promise<NamedActionOutcome> {
+    const {spec} = this.existingServerContext(name);
+    if (spec.transport === 'http') this.loggedOut.delete(spec.url);
+    await this.connect(signal);
+    await this.hub.setEnabled(name, spec.enabled !== false, signal);
+    await this.hub.reconnect(name, signal);
+    return {message: 'Connection checked. Inspect status and diagnostics.'};
+  }
+
+  async perform(
+    action: McpManagementAction,
+    signal?: AbortSignal,
+    workspace = process.cwd(),
+  ): Promise<McpManagementResult> {
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    if (
+      action.type === 'parse' ||
+      action.type === 'import-scan' ||
+      action.type === 'search' ||
+      action.type === 'recommended'
+    ) {
+      const handle = this.queryHandlers[action.type] as (
+        action: QueryAction,
+        signal: AbortSignal | undefined,
+        workspace: string,
+      ) => Promise<McpManagementResult>;
+      return handle(action, signal, workspace);
+    }
     const name = action.name;
     if (!validMcpServerName(name)) throw new FutrynError('INVALID_INPUT');
     if (this.changing.has(name)) throw new FutrynError('RUNTIME_UNAVAILABLE');
     this.changing.add(name);
     try {
-      let message: string | undefined, logout: McpManagementResult['logout'];
-      if (action.type === 'add' || action.type === 'edit') {
-        const config = action.config;
-        if (config.transport !== 'http' && config.transport !== 'stdio') throw new FutrynError('INVALID_INPUT');
-        const saved = this.read();
-        const exists = Object.hasOwn(saved.document.mcpServers, name);
-        if (action.type === 'add' && (exists || saved.servers.some(server => server.name === name)))
-          throw new FutrynError('INVALID_INPUT');
-        if (action.type === 'edit' && !exists) throw new FutrynError('NOT_FOUND');
-        const previous = object(saved.document.mcpServers[name]);
-        const previousMeta = object(previous.cosmew);
-        if (action.type === 'edit' && previousMeta.installationId) throw new FutrynError('UNSUPPORTED');
-        const baseRaw =
-          config.transport === 'http'
-            ? {url: config.url, headers: config.headers ?? (config.url === previous.url ? previous.headers : undefined)}
-            : {command: config.command, args: config.args ?? [], env: config.env ?? previous.env};
-        const catalogId = action.type === 'add' ? action.catalogId : previousMeta.catalogId;
-        await this.saveValues(
-          name,
-          {
-            ...baseRaw,
-            enabled: config.enabled ?? previous.enabled ?? true,
-            cosmew: {
-              source: action.type === 'add' ? (action.source ?? 'manual') : (previousMeta.source ?? 'manual'),
-              ...(typeof catalogId === 'string' ? {catalogId: catalogId.slice(0, 256)} : {}),
-            },
-          },
-          saved,
-          action.secrets,
-          signal,
-        );
-        message =
-          action.type === 'add'
-            ? 'Server added. Connection and authentication are shown separately.'
-            : 'Server updated. Connection and authentication are shown separately.';
-      } else if (action.type === 'install') {
-        if (this.read().servers.some(server => server.name === name)) throw new FutrynError('INVALID_INPUT');
-        const installed = await this.installer.install(
-          {
-            ...action,
-            id: name,
-            lockfile:
-              action.lockfile === undefined
-                ? undefined
-                : typeof action.lockfile === 'string'
-                  ? action.lockfile
-                  : JSON.stringify(action.lockfile),
-          },
-          signal,
-        );
-        try {
-          signal?.throwIfAborted();
-          this.change(name, previous => {
-            if (previous) throw new FutrynError('INVALID_INPUT');
-            const {transport: _transport, ...config} = installed.spec;
-            return {
-              ...config,
-              enabled: true,
-              cosmew: {
-                source: action.catalogId ? 'registry' : 'manual',
-                catalogId: action.catalogId,
-                installationId: installed.installationId,
-                packageName: installed.packageName,
-                version: installed.version,
-                integrity: installed.integrity,
-                bin: installed.bin,
-                ...(action.bin ? {binName: action.bin} : {}),
-              },
-            };
-          });
-        } catch (error) {
-          this.installer.remove(installed.installationId);
-          throw error;
-        }
-        await this.connect(signal);
-        message = 'Pinned package installed with lifecycle scripts disabled.';
-      } else {
-        const saved = this.read();
-        const spec = saved.servers.find(server => server.name === name);
-        const previous = object(saved.document.mcpServers[name]);
-        if (!spec) {
-          if (action.type === 'remove' && Object.hasOwn(saved.document.mcpServers, name)) {
-            await this.removeValues(name);
-            await this.connect(signal);
-            return {snapshot: await this.snapshot(), message: 'Invalid server entry removed.'};
-          }
-          throw new FutrynError('NOT_FOUND');
-        }
-        if (action.type === 'set-env' || action.type === 'set-headers' || action.type === 'secure-env') {
-          if (!Object.hasOwn(saved.document.mcpServers, name)) throw new FutrynError('UNSUPPORTED');
-          const field = spec.transport === 'http' ? 'headers' : 'env';
-          const entries = spec.transport === 'http' ? spec.headers : spec.env;
-          const update = action.type === 'set-env' ? action.env : action.type === 'set-headers' ? action.headers : {};
-          const secrets = action.type === 'secure-env' ? undefined : action.secrets;
-          if (
-            (action.type === 'set-env' && field !== 'env') ||
-            (action.type === 'set-headers' && field !== 'headers') ||
-            object(update) !== update ||
-            Object.keys(secrets ?? {}).some(key => !Object.hasOwn(update, key) || update[key] === null)
-          )
-            throw new FutrynError('INVALID_INPUT');
-          const values = Object.fromEntries(
-            Object.entries({...entries, ...update}).filter(([, value]) => value !== null),
-          );
-          await this.saveValues(name, {...previous, [field]: values}, saved, secrets, signal);
-          return {snapshot: await this.snapshot(), message: 'MCP configuration values saved.'};
-        }
-        if (action.type === 'login') {
-          const github = usesGitHubPat(spec);
-          if (github && action.bearer === undefined)
-            throw new Error(`GitHub MCP requires a personal access token. Use cosmew mcp credentials ${name}.`);
-          if (!github && action.bearer !== undefined) throw new FutrynError('INVALID_INPUT');
-        }
-        const meta = object(object(saved.document.mcpServers[name]).cosmew) as Metadata;
-        const originalIdentity = JSON.stringify(spec);
-        const ensureCurrent = () => {
-          if (JSON.stringify(this.read().servers.find(server => server.name === name)) !== originalIdentity)
-            throw new FutrynError('POLICY');
-        };
-        if (action.type === 'enable' || action.type === 'disable') {
-          if (action.type === 'enable' && spec.transport === 'http') this.loggedOut.delete(spec.url);
-          this.change(name, entry => ({...entry!, enabled: action.type === 'enable'}));
-          await this.connect(signal);
-        } else if (action.type === 'update') {
-          if (spec.transport !== 'stdio' || !meta.installationId || !meta.packageName)
-            throw new FutrynError('UNSUPPORTED');
-          const previousList = parsePreviousInstallations(meta.previousInstallations);
-          const currentRecord = this.installer.list().find(item => item.installationId === meta.installationId);
-          const selectedBinName = action.bin ?? meta.binName;
-          const installed = await this.installer.install(
-            {
-              id: name,
-              packageName: meta.packageName,
-              version: action.version,
-              integrity: action.integrity,
-              bin: selectedBinName,
-              lockfile:
-                action.lockfile === undefined
-                  ? undefined
-                  : typeof action.lockfile === 'string'
-                    ? action.lockfile
-                    : JSON.stringify(action.lockfile),
-            },
-            signal,
-          );
-          const nextPrevious: PreviousInstallation[] = [
-            ...(currentRecord
-              ? [
-                  {
-                    installationId: currentRecord.installationId,
-                    packageName: currentRecord.packageName,
-                    version: currentRecord.version,
-                    integrity: currentRecord.integrity,
-                    ...(currentRecord.bin ? {bin: currentRecord.bin} : {}),
-                    ...(meta.binName ? {binName: meta.binName} : {}),
-                    updatedAt: new Date().toISOString(),
-                  },
-                ]
-              : []),
-            ...previousList.filter(item => item.installationId !== currentRecord?.installationId),
-          ];
-          const keptPrevious = nextPrevious.slice(0, MAX_PREVIOUS_INSTALLATIONS);
-          const evicted = nextPrevious.slice(MAX_PREVIOUS_INSTALLATIONS);
-          try {
-            signal?.throwIfAborted();
-            ensureCurrent();
-            this.change(name, entry => {
-              if (!entry) throw new FutrynError('NOT_FOUND');
-              const {transport: _transport, ...config} = installed.spec;
-              return {
-                ...config,
-                env: object(entry.env),
-                enabled: entry.enabled !== false,
-                cosmew: {
-                  source: meta.source ?? 'manual',
-                  ...(meta.catalogId ? {catalogId: meta.catalogId} : {}),
-                  installationId: installed.installationId,
-                  packageName: installed.packageName,
-                  version: installed.version,
-                  integrity: installed.integrity,
-                  bin: installed.bin,
-                  ...(selectedBinName ? {binName: selectedBinName} : {}),
-                  previousInstallations: keptPrevious,
-                },
-              };
-            });
-          } catch (error) {
-            this.installer.remove(installed.installationId);
-            throw error;
-          }
-          await this.connect(signal);
-          for (const stale of evicted) {
-            this.removeUnreferencedInstallation(stale.installationId);
-          }
-          message = `Updated ${name} (${installed.packageName}) from ${meta.version ?? 'unknown'} to ${installed.version}.`;
-        } else if (action.type === 'rollback') {
-          if (spec.transport !== 'stdio' || !meta.installationId || !meta.packageName)
-            throw new FutrynError('UNSUPPORTED');
-          const previousList = parsePreviousInstallations(meta.previousInstallations);
-          const target = previousList[0];
-          if (!target) throw new FutrynError('NOT_FOUND');
-          const restored = this.installer.resolveExecutable(
-            target.installationId,
-            target.packageName,
-            target.version,
-            target.integrity,
-          );
-          const discardedId = meta.installationId;
-          signal?.throwIfAborted();
-          ensureCurrent();
-          this.change(name, entry => {
-            if (!entry) throw new FutrynError('NOT_FOUND');
-            const {transport: _transport, ...config} = restored.spec;
-            return {
-              ...config,
-              env: object(entry.env),
-              enabled: entry.enabled !== false,
-              cosmew: {
-                source: meta.source ?? 'manual',
-                ...(meta.catalogId ? {catalogId: meta.catalogId} : {}),
-                installationId: restored.installationId,
-                packageName: restored.packageName,
-                version: restored.version,
-                integrity: restored.integrity,
-                bin: restored.bin,
-                ...(target.binName ? {binName: target.binName} : {}),
-                ...(previousList.length > 1 ? {previousInstallations: previousList.slice(1)} : {}),
-              },
-            };
-          });
-          await this.connect(signal);
-          if (discardedId !== restored.installationId) {
-            this.removeUnreferencedInstallation(discardedId);
-          }
-          message = `Rolled back ${name} (${restored.packageName}) to ${restored.version}.`;
-        } else if (action.type === 'remove') {
-          await this.hub.setEnabled(name, false, signal);
-          if (
-            spec.transport === 'http' &&
-            !saved.servers.some(other => other.name !== name && other.transport === 'http' && other.url === spec.url)
-          )
-            logout = await this.auth.logout(spec.url);
-          ensureCurrent();
-          await this.removeValues(name);
-          await this.connect(signal);
-          const candidates = [
-            ...(meta.installationId ? [meta.installationId] : []),
-            ...parsePreviousInstallations(meta.previousInstallations).map(item => item.installationId),
-          ];
-          for (const id of new Set(candidates)) this.removeUnreferencedInstallation(id);
-          message =
-            spec.transport === 'http'
-              ? 'Server removed. Data kept by the remote service was not deleted.'
-              : 'Server removed.';
-        } else if (action.type === 'login' && action.bearer === undefined) {
-          if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
-          this.oauthRequired.add(spec.url);
-          await this.auth.login(spec.url, {signal});
-          ensureCurrent();
-          this.loggedOut.delete(spec.url);
-          this.options.onChange?.();
-          await this.connect(signal);
-          await this.hub.setEnabled(name, spec.enabled !== false, signal);
-          await this.hub.reconnect(name, signal);
-          message = 'Sign-in completed.';
-        } else if (action.type === 'logout') {
-          if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
-          for (const peer of saved.servers)
-            if (peer.transport === 'http' && peer.url === spec.url) await this.hub.setEnabled(peer.name, false, signal);
-          logout = await this.auth.logout(spec.url);
-          ensureCurrent();
-          for (const peer of saved.servers)
-            if (peer.transport === 'http' && peer.url === spec.url && peer.configurationOrigin !== 'plugin')
-              await this.clearInlineAuthorization(peer.name);
-          this.loggedOut.add(spec.url);
-          this.oauthRequired.add(spec.url);
-          this.options.onChange?.();
-          message = logout.remoteRevoked
-            ? 'Local credentials cleared and remote access revoked.'
-            : 'Local credentials cleared. Remote revocation was not confirmed.';
-        } else if (action.type === 'credentials' || action.type === 'login') {
-          if (spec.transport !== 'http') throw new FutrynError('UNSUPPORTED');
-          if (action.type === 'credentials' && action.expectedEndpoint !== undefined) {
-            const endpoint = new URL(spec.url);
-            if (endpoint.origin + endpoint.pathname !== action.expectedEndpoint) throw new FutrynError('POLICY');
-          }
-          const bearer = action.bearer;
-          if (bearer === undefined) throw new FutrynError('INVALID_INPUT');
-          if (this.hub.snapshot().servers.some(server => server.name === name))
-            await this.hub.setEnabled(name, false, signal);
-          signal?.throwIfAborted();
-          ensureCurrent();
-          if (bearer === null) await this.auth.clearBearer(spec.url);
-          else await this.auth.setBearer(spec.url, bearer);
-          this.loggedOut.delete(spec.url);
-          ensureCurrent();
-          if (spec.configurationOrigin !== 'plugin') await this.clearInlineAuthorization(name);
-          this.options.onChange?.();
-          await this.connect(signal);
-          await this.hub.setEnabled(name, spec.enabled !== false, signal);
-          message = action.bearer === null ? 'Stored bearer credential cleared.' : 'Bearer credential saved securely.';
-        } else if (action.type === 'reconnect' || action.type === 'doctor') {
-          if (spec.transport === 'http') this.loggedOut.delete(spec.url);
-          await this.connect(signal);
-          await this.hub.setEnabled(name, spec.enabled !== false, signal);
-          await this.hub.reconnect(name, signal);
-          message = 'Connection checked. Inspect status and diagnostics.';
-        }
-      }
-      return {snapshot: await this.snapshot(), ...(message ? {message} : {}), ...(logout ? {logout} : {})};
+      const handle = this.namedHandlers[action.type] as (
+        action: NamedAction,
+        signal: AbortSignal | undefined,
+      ) => Promise<NamedActionOutcome>;
+      const outcome = await handle(action, signal);
+      return {
+        snapshot: await this.snapshot(),
+        ...(outcome.message ? {message: outcome.message} : {}),
+        ...(outcome.logout ? {logout: outcome.logout} : {}),
+      };
     } catch (error) {
       if (signal?.aborted) throw new FutrynError('CANCELLED');
       if (error instanceof FutrynError) throw error;

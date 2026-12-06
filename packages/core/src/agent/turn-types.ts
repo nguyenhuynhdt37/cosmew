@@ -1,31 +1,41 @@
 import type {
   ActiveTaskCheckpoint,
+  ContextIntegrityCounts,
   ContextSnapshot,
   ConversationStore,
+  ExecutionEventData,
   ForkedPromptPrefix,
   HookPort,
   HookSessionStartSource,
   LessonsPort,
   Message,
+  ModelEvent,
   ModelPort,
+  ModelRequest,
   ProjectContextPort,
+  ProviderReplay,
   RequestContext,
   Selection,
   TokenOptimizationAudit,
+  ToolCall,
   ToolDescriptor,
   ToolPort,
   TurnBudget,
+  TurnReceipt,
+  TurnStopReason,
   SkillsPort,
   Usage,
   VerificationSettings,
   VerificationReviewerPort,
+  readOptimizationFlags,
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
 import {estimateContextTokens} from '../context/builder';
 import {AUTO_COMPACT_FRACTION} from '../context/model-compaction';
-import type {CacheTelemetry} from './cache-telemetry';
+import type {CacheProjection, CacheRequestPrefix, CacheTelemetry} from './cache-telemetry';
 import type {ContextCompactor} from '../context/compaction';
-import type {ReadVisibility} from '../context/read-visibility';
+import type {ProgressQueue} from './progress-queue';
+import type {ReadInvocation, ReadVisibility} from '../context/read-visibility';
 
 /**
  * Internal safety limits (ADR 0030). They are not work budgets: a normal turn never reaches them, and
@@ -171,4 +181,92 @@ export interface TurnRequest {
   maxEstimatedCostUSD?: number;
   reasoningEffort?: string;
   fastMode?: boolean;
+}
+
+/** Shared payload fields passed to every turn-scoped lifecycle hook. */
+export interface HookBasePayload {
+  sessionId: string;
+  turnId: string;
+  cwd?: string;
+  model: string;
+  agentId?: string;
+  agentType?: string;
+}
+
+/** Everything one model request needs, built fresh before every request. */
+export interface PreparedRequest {
+  presentedReads?: readonly string[];
+  readInvocation?: (callId: string) => ReadInvocation;
+  archiveOutputIds: readonly string[];
+  cacheKey: string;
+  history: Message[];
+  /** Tools offered in this request (none once a budget or the context window stopped tool use). */
+  available: ToolDescriptor[];
+  tools: ModelRequest['tools'];
+  toolChoice?: ModelRequest['toolChoice'];
+  offerTools: boolean;
+  reportAuthorizationBlock?: AbortSignal;
+  instructions: string;
+  additionalInstructions?: string;
+  context: RequestContext;
+  tokenOptimization?: TokenOptimizationAudit;
+  cacheProjection: CacheProjection;
+  integrity?: ContextIntegrityCounts;
+  lessonNotice?: {message: Message; ids: string[]; correction: boolean};
+  projectMessageCount: number;
+  usesReasoningEffort: boolean;
+}
+
+/** What one model response produced. */
+export interface SampleResult {
+  text: string;
+  reasoned: boolean;
+  /** The streamed reasoning, kept so a provider that requires it can be sent it back (ADR 0048). */
+  reasoningText: string;
+  providerReplay?: ProviderReplay;
+  usage?: Usage;
+  terminal?: Extract<ModelEvent, {type: 'completed'}>;
+  cachePrefix?: CacheRequestPrefix;
+  requestedAt?: number;
+  previousSampleAt?: number;
+  calls: ToolCall[];
+  /** Codex InstantInterrupt: accepted steering stopped this response; its unfinished items are void. */
+  preempted: boolean;
+  streamError?: unknown;
+  /** The caller stopped iterating while this response was being read. */
+  closedByConsumer?: boolean;
+}
+
+export type TurnToolHeader = Pick<PreparedRequest, 'tools' | 'instructions' | 'additionalInstructions'>;
+
+export interface RuntimeNoticeEntry {
+  afterStep: number;
+  message: Message;
+  artifact: boolean;
+}
+
+export type StagnationAction = 'none' | 'notice' | 'stalled';
+
+/** Shared turn runtime collaborators passed to internal turn sub-modules. */
+export interface TurnSharedContext {
+  readonly host: TurnHost;
+  readonly turnId: string;
+  readonly user: Message;
+  readonly request: TurnRequest;
+  readonly signal: AbortSignal;
+  readonly turnAbort: AbortController;
+  readonly budget: TurnBudget;
+  readonly flags: ReturnType<typeof readOptimizationFlags>;
+  readonly turn: ActiveTurn;
+  readonly receipt: TurnReceipt;
+  readonly progress: ProgressQueue;
+  readonly startedAt: number;
+  hookBaseInput(): HookBasePayload;
+  getStop(): TurnStopReason | undefined;
+  setStop(reason: TurnStopReason): void;
+  record(event: ExecutionEventData): number;
+  observeTurn(): void;
+  pushRuntimeNotice(text: string, artifact?: boolean): void;
+  pushSteps(...messages: Message[]): void;
+  workExhausted(): TurnStopReason | undefined;
 }

@@ -183,115 +183,99 @@ export async function mcpCli(argv: string[]): Promise<void> {
     return;
   }
   const parsed = parseMcpCli(argv);
-  const {startup} = await import('./bootstrap/startup');
-  const app = startup();
-  const controller = new AbortController();
-  const interrupt = () => {
-    controller.abort();
-    process.stdin.destroy();
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  try {
-    for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);
-    await app.migrationCleanup;
-    let value: unknown;
-    if (parsed.command === 'list' && !parsed.values.managed) {
-      const report = await app.connectMcp(controller.signal);
-      writeMcpNotices(report);
-      value = {
-        ...report,
-        ignoredProjectFiles: [
-          join(process.cwd(), '.cosmew', 'mcp.json'),
-          join(process.cwd(), '.futryn', 'mcp.json'),
-          join(process.cwd(), '.mcp.json'),
-        ].filter(path => existsSync(path)),
-        note: 'Project MCP files are not started.',
-      };
-    } else if (parsed.command === 'list' || parsed.command === 'get') {
-      const snapshot = await app.mcpManager.snapshot();
-      value = parsed.command === 'get' ? snapshot.servers.find(server => server.name === parsed.name) : snapshot;
-      if (!value) throw new FutrynError('NOT_FOUND');
-    } else if (parsed.command === 'import' || parsed.values['from-stdin']) {
-      const report = await runMcpImport(
-        action => app.mcpManager.perform(action, controller.signal),
-        {
-          stdin: Boolean(parsed.values['from-stdin']),
-          all: parsed.values.all,
-          yes: parsed.values.yes,
-          source: parsed.values.from,
-        },
-        line => process.stderr.write(terminalText(app.redactor.text(line)) + '\n'),
-      );
-      if (report.failures.length) process.exitCode = 1;
-      value = report;
-    } else if (parsed.command === 'env' && !parsed.action) {
-      const server = (await app.mcpManager.snapshot()).servers.find(item => item.name === parsed.name);
-      if (!server) throw new FutrynError('NOT_FOUND');
-      if (server.transport !== 'stdio') throw new FutrynError('UNSUPPORTED');
-      if (parsed.values.secret && parsed.envKey) {
-        const secret = await secretInput(parsed.envKey);
-        controller.signal.throwIfAborted();
-        if (!secret.trim()) invalid();
-        app.redactor.register(secret);
-        value = await app.mcpManager.perform(
-          {type: 'set-env', name: server.name, env: {[parsed.envKey]: ''}, secrets: {[parsed.envKey]: secret}},
-          controller.signal,
+  const {withApplication} = await import('./bootstrap/app-lifecycle');
+  await withApplication({destroyStdinOnInterrupt: true}, async (app, signal) => {
+    try {
+      let value: unknown;
+      if (parsed.command === 'list' && !parsed.values.managed) {
+        const report = await app.connectMcp(signal);
+        writeMcpNotices(report);
+        value = {
+          ...report,
+          ignoredProjectFiles: [
+            join(process.cwd(), '.cosmew', 'mcp.json'),
+            join(process.cwd(), '.futryn', 'mcp.json'),
+            join(process.cwd(), '.mcp.json'),
+          ].filter(path => existsSync(path)),
+          note: 'Project MCP files are not started.',
+        };
+      } else if (parsed.command === 'list' || parsed.command === 'get') {
+        const snapshot = await app.mcpManager.snapshot();
+        value = parsed.command === 'get' ? snapshot.servers.find(server => server.name === parsed.name) : snapshot;
+        if (!value) throw new FutrynError('NOT_FOUND');
+      } else if (parsed.command === 'import' || parsed.values['from-stdin']) {
+        const report = await runMcpImport(
+          action => app.mcpManager.perform(action, signal),
+          {
+            stdin: Boolean(parsed.values['from-stdin']),
+            all: parsed.values.all,
+            yes: parsed.values.yes,
+            source: parsed.values.from,
+          },
+          line => process.stderr.write(terminalText(app.redactor.text(line)) + '\n'),
         );
-      } else {
-        value = {name: server.name, env: server.env ?? []};
-      }
-    } else {
-      let action = parsed.action;
-      const server =
-        (action?.type === 'login' && process.stdin.isTTY) || parsed.command === 'credentials'
-          ? (await app.mcpManager.snapshot()).servers.find(item => item.name === parsed.name)
-          : undefined;
-      if (action?.type === 'login' && server?.auth.method === 'github-pat') {
-        const bearer = await secretInput('GitHub personal access token');
-        controller.signal.throwIfAborted();
-        if (!bearer || bearer.length > 8192 || /[\x00-\x20\x7f]/.test(bearer)) invalid();
-        app.redactor.register(bearer);
-        action = {...action, bearer};
-      } else if (parsed.command === 'credentials') {
+        if (report.failures.length) process.exitCode = 1;
+        value = report;
+      } else if (parsed.command === 'env' && !parsed.action) {
+        const server = (await app.mcpManager.snapshot()).servers.find(item => item.name === parsed.name);
         if (!server) throw new FutrynError('NOT_FOUND');
-        if (server.transport !== 'http') throw new FutrynError('UNSUPPORTED');
-        const bearer = parsed.values.clear
-          ? null
-          : parsed.values['bearer-stdin']
-            ? await readSecretStdin()
-            : await secretInput();
-        controller.signal.throwIfAborted();
-        if (bearer !== null) {
+        if (server.transport !== 'stdio') throw new FutrynError('UNSUPPORTED');
+        if (parsed.values.secret && parsed.envKey) {
+          const secret = await secretInput(parsed.envKey);
+          signal.throwIfAborted();
+          if (!secret.trim()) invalid();
+          app.redactor.register(secret);
+          value = await app.mcpManager.perform(
+            {type: 'set-env', name: server.name, env: {[parsed.envKey]: ''}, secrets: {[parsed.envKey]: secret}},
+            signal,
+          );
+        } else {
+          value = {name: server.name, env: server.env ?? []};
+        }
+      } else {
+        let action = parsed.action;
+        const server =
+          (action?.type === 'login' && process.stdin.isTTY) || parsed.command === 'credentials'
+            ? (await app.mcpManager.snapshot()).servers.find(item => item.name === parsed.name)
+            : undefined;
+        if (action?.type === 'login' && server?.auth.method === 'github-pat') {
+          const bearer = await secretInput('GitHub personal access token');
+          signal.throwIfAborted();
           if (!bearer || bearer.length > 8192 || /[\x00-\x20\x7f]/.test(bearer)) invalid();
           app.redactor.register(bearer);
+          action = {...action, bearer};
+        } else if (parsed.command === 'credentials') {
+          if (!server) throw new FutrynError('NOT_FOUND');
+          if (server.transport !== 'http') throw new FutrynError('UNSUPPORTED');
+          const bearer = parsed.values.clear
+            ? null
+            : parsed.values['bearer-stdin']
+              ? await readSecretStdin()
+              : await secretInput();
+          signal.throwIfAborted();
+          if (bearer !== null) {
+            if (!bearer || bearer.length > 8192 || /[\x00-\x20\x7f]/.test(bearer)) invalid();
+            app.redactor.register(bearer);
+          }
+          action = {
+            type: 'credentials',
+            name: parsed.name!,
+            bearer,
+            ...(server.endpoint ? {expectedEndpoint: server.endpoint} : {}),
+          };
         }
-        action = {
-          type: 'credentials',
-          name: parsed.name!,
-          bearer,
-          ...(server.endpoint ? {expectedEndpoint: server.endpoint} : {}),
-        };
+        value = await app.mcpManager.perform(action!, signal);
       }
-      value = await app.mcpManager.perform(action!, controller.signal);
+      process.stdout.write(
+        JSON.stringify(
+          safeMcpOutput(value, text => app.redactor.text(text)),
+          null,
+          parsed.values.json ? 0 : 2,
+        ) + '\n',
+      );
+    } catch (error) {
+      if (signal.aborted) throw new FutrynError('CANCELLED');
+      throw error;
     }
-    process.stdout.write(
-      JSON.stringify(
-        safeMcpOutput(value, text => app.redactor.text(text)),
-        null,
-        parsed.values.json ? 0 : 2,
-      ) + '\n',
-    );
-  } catch (error) {
-    if (controller.signal.aborted) throw new FutrynError('CANCELLED');
-    throw error;
-  } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-    try {
-      await app.shutdownCommands();
-    } finally {
-      app.db.close();
-    }
-  }
+  });
 }

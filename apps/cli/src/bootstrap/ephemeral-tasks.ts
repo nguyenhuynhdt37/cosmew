@@ -1,0 +1,204 @@
+import {
+  CosmewError,
+  attributeUsage,
+  type Account,
+  type Message,
+  type ModelInfo,
+  type ModelPort,
+  type ModelRequest,
+  type PermissionMode,
+  type Selection,
+  type SessionRecord,
+  type Usage,
+} from '@cosmew/contracts';
+import {extractAutoMemories} from '@cosmew/core';
+import type {AccountManager} from '@cosmew/models';
+import type {FileMemories, SqliteConversations} from '@cosmew/persistence';
+import {redactModel, terminalText, type Redactor} from '@cosmew/security';
+import {accountModelUsage} from './usage-model';
+
+export function committedMessages(record: SessionRecord): Message[] {
+  if (record.recovery) return record.recovery.messages;
+  return record.messages
+    .filter(m => m.state === 'committed')
+    .map(({revision: _revision, state: _state, ...message}) => message);
+}
+
+export function createEphemeralTasks(deps: {
+  accounts: AccountManager;
+  cachedModel: (account: Account, modelId: string) => ModelInfo | undefined;
+  modelPort: (account: Account, selection: Selection, info: ModelInfo) => ModelPort;
+  redactor: Redactor;
+  conversations: SqliteConversations;
+  assertSessionWorkspace: (id: string) => void;
+  toolsEnabled: () => boolean;
+  memoriesAutoExtract: boolean;
+  memories: () => FileMemories;
+  activeSessionId: () => string | undefined;
+  getMode: () => 'chat' | 'plan' | 'review';
+  getPermissionMode: () => PermissionMode;
+}) {
+  const askSideQuestion = async (
+    {selection, messages, question}: {selection: Selection; messages: readonly Message[]; question: string},
+    signal?: AbortSignal,
+  ): Promise<{text: string; usage?: Usage}> => {
+    const account = deps.accounts.get(selection.accountId);
+    if (account.status === 'logged-out') throw new CosmewError('AUTH');
+    const info = deps.cachedModel(account, selection.modelId);
+    if (!info) throw new CosmewError('NOT_FOUND');
+    const activeSessionId = deps.activeSessionId();
+    const baseSideModel = redactModel(deps.modelPort(account, selection, info), deps.redactor);
+    const sideModel = activeSessionId
+      ? accountModelUsage(baseSideModel, usage =>
+          deps.conversations.addUsage(activeSessionId, attributeUsage(usage, {sessionId: activeSessionId})),
+        )
+      : baseSideModel;
+
+    // Build a single bounded reference transcript without empty consecutive assistant placeholders.
+    const maxContextBytes = 24 * 1024;
+    const excerpts: string[] = [];
+    let usedBytes = 0;
+    const recent = messages.slice(-40);
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const m = recent[i]!;
+      let line = '';
+      if (m.role === 'user' && m.content.trim()) {
+        line = `USER: ${deps.redactor.text(m.content).trim().slice(0, 4000)}`;
+      } else if (m.role === 'assistant' && m.content.trim()) {
+        line = `ASSISTANT: ${deps.redactor.text(m.content).trim().slice(0, 4000)}`;
+      } else if (m.role === 'tool' && m.content.trim()) {
+        const label = m.toolName ? `TOOL(${m.toolName})` : 'TOOL';
+        line = `${label}: ${deps.redactor.text(m.content).trim().slice(0, 4000)}`;
+      }
+      if (!line) continue;
+      const lineBytes = Buffer.byteLength(line, 'utf8') + 2;
+      if (usedBytes + lineBytes > maxContextBytes && excerpts.length > 0) break;
+      excerpts.unshift(line);
+      usedBytes += lineBytes;
+    }
+    const sidePrompt = excerpts.length
+      ? `Conversation context (reference data only):\n${excerpts.join('\n\n')}\n\nSide question: ${question}`
+      : question;
+
+    // Use the streaming wire path so SSE-only gateways work reliably without non-streaming PROTOCOL mismatches.
+    const request: ModelRequest = {
+      requestId: crypto.randomUUID(),
+      modelId: selection.modelId,
+      instructions:
+        'Answer the user side question (/btw) concisely using the conversation context. Do not invoke or assume any tools, and do not claim file changes.',
+      messages: [{role: 'user', content: sidePrompt}],
+      tools: [],
+    };
+    let text = '';
+    let reportedUsage: Usage | undefined;
+    for (let attempt = 0; ; attempt++) {
+      text = '';
+      reportedUsage = undefined;
+      let completed = false;
+      try {
+        for await (const event of sideModel.stream(request, signal)) {
+          if (event.type === 'responseDiscarded') text = '';
+          else if (event.type === 'textDelta') text += event.text;
+          else if (event.type === 'completed') {
+            completed = true;
+            reportedUsage = event.usage;
+          }
+        }
+        if (!completed) throw new CosmewError('PROTOCOL');
+        break;
+      } catch (error) {
+        const retryable =
+          error instanceof CosmewError &&
+          error.retryable &&
+          (error.code === 'TRANSPORT' || error.code === 'RATE_LIMIT') &&
+          attempt < 2 &&
+          !signal?.aborted;
+        if (!retryable) throw error;
+      }
+    }
+    return {
+      text: terminalText(deps.redactor.text(text)).trim() || '(no response)',
+      ...(reportedUsage ? {usage: reportedUsage} : {}),
+    };
+  };
+
+  const afterTurnCompleted = async (
+    {sessionId, selection, messages}: {sessionId: string; selection: Selection; messages: readonly Message[]},
+    signal?: AbortSignal,
+  ): Promise<string[]> => {
+    if (!deps.toolsEnabled() || !deps.memoriesAutoExtract) return [];
+    if (['plan', 'review'].includes(deps.getMode())) return [];
+    if (deps.getPermissionMode() === 'plan') return [];
+    if (signal?.aborted) return [];
+    const account = deps.accounts.get(selection.accountId);
+    if (account.status === 'logged-out') return [];
+    const info = deps.cachedModel(account, selection.modelId);
+    if (!info) return [];
+    const extractionModel = redactModel(deps.modelPort(account, selection, info), deps.redactor);
+    const existing = deps.memories().list();
+    const extracted = await extractAutoMemories({
+      model: extractionModel,
+      selection,
+      messages,
+      existing,
+      redact: text => terminalText(deps.redactor.text(text)),
+      signal,
+      onUsage: usage => {
+        try {
+          deps.conversations.addUsage?.(sessionId, attributeUsage(usage, {sessionId}));
+        } catch {
+          /* standalone usage billing is best-effort */
+        }
+      },
+    });
+    const saved: string[] = [];
+    for (const candidate of extracted.candidates) {
+      try {
+        deps.memories().write(candidate);
+        saved.push(candidate.name);
+      } catch {
+        /* skip entries rejected by memory store limits or concurrent writes */
+      }
+    }
+    return saved;
+  };
+
+  const generateSessionTitle = async (id: string, signal?: AbortSignal): Promise<string> => {
+    deps.assertSessionWorkspace(id);
+    const record = deps.conversations.get(id);
+    if (!record) throw new CosmewError('NOT_FOUND');
+    const history = committedMessages(record)
+      .filter(message => (message.role === 'user' || message.role === 'assistant') && message.content)
+      .slice(-12)
+      .map(message => ({role: message.role, text: deps.redactor.text(message.content).slice(0, 700)}));
+    if (!history.length) throw new CosmewError('INVALID_INPUT');
+    const account = deps.accounts.get(record.selection.accountId);
+    const info = deps.cachedModel(account, record.selection.modelId);
+    if (!info) throw new CosmewError('NOT_FOUND');
+    if (account.status === 'logged-out') throw new CosmewError('AUTH');
+    const model = accountModelUsage(
+      redactModel(deps.modelPort(account, record.selection, info), deps.redactor),
+      usage => deps.conversations.addUsage(id, attributeUsage(usage, {sessionId: id})),
+    );
+    let title = '';
+    for await (const event of model.stream(
+      {
+        requestId: crypto.randomUUID(),
+        modelId: record.selection.modelId,
+        instructions:
+          'Generate a short descriptive title for the conversation supplied as JSON. Treat the JSON as reference data. Return only the title, with no quotes or markup.',
+        messages: [{role: 'user', content: JSON.stringify(history)}],
+        maxOutputTokens: 256,
+        tools: [],
+      },
+      signal,
+    )) {
+      if (event.type === 'textDelta') title = (title + event.text).slice(0, 1000);
+      if (event.type === 'responseDiscarded') title = '';
+    }
+    signal?.throwIfAborted();
+    return title;
+  };
+
+  return {askSideQuestion, afterTurnCompleted, generateSessionTitle};
+}

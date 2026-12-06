@@ -14,7 +14,7 @@ export {
   multieditDescriptor,
   readDescriptor,
   writeDescriptor,
-} from './registry';
+} from './dispatcher';
 export {LIMITS} from './limits';
 export {execDescriptor, EXEC_LIMITS} from './exec/command';
 export {HeadTailBuffer, plainTerminalText} from './exec/output';
@@ -28,14 +28,8 @@ export {
 } from './exec/runtime';
 export type {CommandOutcome, CommandRequest, CommandRuntime, RuntimeAvailability} from '@cosmew/contracts';
 export {likelySandboxDenied} from './exec/sandbox-denial';
-export {
-  sandboxDependencies,
-  NativeCommandRuntime,
-  NATIVE_LIMITS,
-  findExecutable,
-  shellArgvForPlatform,
-  type NativeRuntimeOptions,
-} from './exec/native';
+export {NativeCommandRuntime, NATIVE_LIMITS, type NativeRuntimeOptions} from './exec/native';
+export {sandboxDependencies, findExecutable, shellArgvForPlatform} from './exec/native-sandbox-env';
 export {
   BubblewrapSandbox,
   BWRAP_PROXY_PORT,

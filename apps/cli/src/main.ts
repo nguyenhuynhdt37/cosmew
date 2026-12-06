@@ -11,21 +11,20 @@ import {
   parseGoalCommand,
   verificationModeSchema,
   type Account,
-  type AnimationConfig,
   type GoalView,
   type ModelInfo,
-  type ThemeMode,
 } from '@cosmew/contracts';
 import {isSlashCommandInput, parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
 import {loadHostConfig, providerPresets, reservedProviderIds} from '@cosmew/models';
 import {fetchModelsDev, terminalText} from '@cosmew/security';
-import type {ThemePickerTab} from '@cosmew/tui';
 import {version as COSMEW_VERSION} from '../package.json';
 import {loginOAuth} from './subscriptions/login';
 import {chooseGatewayModel, loginWizard} from './auth-wizard';
+import {withApplication} from './bootstrap/app-lifecycle';
 import {writeMcpNotices} from './bootstrap/mcp';
-import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, startup, type Application} from './bootstrap/startup';
+import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, type Application} from './bootstrap/startup';
 import {permissionFlagsToCliArgs} from './bootstrap/commands';
+import {handleThemesCli} from './themes-cli';
 import {ChatInput, ask, readSecretStdin, secretInput} from './input';
 import {execCli, redactJsonValue} from './exec';
 import {CLI_HELP} from './help-text';
@@ -376,151 +375,6 @@ function accountView(app: Application) {
     defaultModel: a.defaultModel ?? null,
     active: state.activeAccountId === a.id,
   }));
-}
-
-async function handleThemesCli(
-  app: Application,
-  action: string | undefined,
-  argument: string | undefined,
-  options: Options,
-) {
-  const client = app.createFutrynClient(resolve('.'));
-  const {ThemeEngine} = await import('@cosmew/tui');
-  const engine = new ThemeEngine({client});
-  await engine.initialize();
-  const scope = options.project ? 'project' : 'global';
-  const sub = action ?? 'list';
-
-  if (sub === 'list') {
-    const tabRaw = str(options, 'tab') ?? 'all';
-    if (!['featured', 'colors', 'live', 'my-themes', 'all'].includes(tabRaw)) fail();
-    const list = engine.listThemes(tabRaw as ThemePickerTab, str(options, 'query') ?? '');
-    const active = engine.getActiveAppearance();
-    output(
-      app,
-      {
-        activeTheme: active.theme,
-        mode: active.mode,
-        effectiveMode: engine.getEffectiveMode(),
-        wallpaper: engine.getActiveWallpaperPresetId(),
-        animations: active.animations,
-        themes: list.map(t => ({
-          id: t.id,
-          name: t.name,
-          category: t.category,
-          builtIn: t.builtIn,
-          wallpaper: t.wallpaper,
-          description: t.description,
-          attribution: t.attribution ?? null,
-          active: t.id === active.theme,
-        })),
-      },
-      !!options.json,
-    );
-    return;
-  }
-
-  if (sub === 'get' || sub === 'show') {
-    const targetId = argument ?? engine.getActiveAppearance().theme;
-    const manifest = engine.getTheme(targetId);
-    if (!manifest) throw new FutrynError('NOT_FOUND');
-    output(
-      app,
-      {
-        appearance: engine.getActiveAppearance(),
-        effectiveMode: engine.getEffectiveMode(),
-        manifest,
-      },
-      !!options.json,
-    );
-    return;
-  }
-
-  if (sub === 'set' || sub === 'use') {
-    const targetId = argument ?? fail();
-    const updated = await engine.setTheme(targetId, scope);
-    output(app, {scope, appearance: updated, manifest: engine.getActiveThemeManifest()}, !!options.json);
-    return;
-  }
-
-  if (sub === 'mode') {
-    const modeVal = argument ?? fail();
-    if (!['auto', 'dark', 'light', 'system'].includes(modeVal)) fail();
-    const updated = await engine.setMode((modeVal === 'auto' ? 'system' : modeVal) as ThemeMode, scope);
-    output(app, {scope, appearance: updated, effectiveMode: engine.getEffectiveMode()}, !!options.json);
-    return;
-  }
-
-  if (sub === 'wallpaper') {
-    const wallVal = argument ?? fail();
-    const isOff = wallVal === 'off' || wallVal === 'none' || wallVal === 'disable';
-    const updated = await engine.setWallpaper(isOff ? null : wallVal, !isOff, scope);
-    output(app, {scope, appearance: updated, activeWallpaper: engine.getActiveWallpaperPresetId()}, !!options.json);
-    return;
-  }
-
-  if (sub === 'animation' || sub === 'animations') {
-    const patch: Partial<AnimationConfig> = {};
-    if (str(options, 'enabled') !== undefined) {
-      const v = str(options, 'enabled')!;
-      if (v !== 'true' && v !== 'false') fail();
-      patch.enabled = v === 'true';
-    }
-    if (str(options, 'reduced-motion') !== undefined) {
-      const v = str(options, 'reduced-motion')!;
-      if (v !== 'true' && v !== 'false') fail();
-      patch.reducedMotion = v === 'true';
-    }
-    if (str(options, 'motion') !== undefined) {
-      const v = str(options, 'motion')!;
-      if (v !== 'smooth' && v !== 'grid') fail();
-      patch.motion = v === 'grid' ? 'grid' : 'smooth';
-    }
-    if (str(options, 'speed') !== undefined) {
-      const n = Number(str(options, 'speed'));
-      if (!Number.isFinite(n) || n < 0.1 || n > 16) fail();
-      patch.speed = n;
-    }
-    if (str(options, 'cell-size') !== undefined) {
-      const n = Number(str(options, 'cell-size'));
-      if (!Number.isInteger(n) || n < 1 || n > 4) fail();
-      patch.cellSize = n;
-    }
-    if (str(options, 'veil') !== undefined) {
-      const n = Number(str(options, 'veil'));
-      if (!Number.isFinite(n) || n < 0 || n > 0.95) fail();
-      patch.veil = n;
-    }
-    const updated = await engine.updateAnimation(patch, scope);
-    output(app, {scope, appearance: updated}, !!options.json);
-    return;
-  }
-
-  if (sub === 'import') {
-    output(app, 'Custom themes are unavailable. Choose auto, dark, or light.');
-    throw new FutrynError('UNSUPPORTED');
-  }
-
-  if (sub === 'export') {
-    const exported = engine.exportTheme(argument);
-    output(app, exported, !!options.json);
-    return;
-  }
-
-  if (sub === 'remove' || sub === 'delete') {
-    const id = argument ?? fail();
-    await engine.removeCustomTheme(id);
-    output(app, {removed: id, activeTheme: engine.getActiveAppearance().theme}, !!options.json);
-    return;
-  }
-
-  if (sub === 'reset') {
-    const updated = await engine.resetAppearance(scope);
-    output(app, {scope, appearance: updated}, !!options.json);
-    return;
-  }
-
-  fail();
 }
 
 async function chat(app: Application, options: Options, signal: AbortSignal, single = false) {
@@ -1089,367 +943,357 @@ async function main() {
     });
     return;
   }
-  const app = startup(undefined, {permissions: launchPermissions});
-  // One-time migration notices (ADR 0045) go to stderr so --json output stays clean.
-  for (const notice of app.takeStartupNotices()) process.stderr.write(`Notice: ${notice}\n`);
-  await app.migrationCleanup;
-  const controller = new AbortController();
-  const interrupt = () => {
-    controller.abort();
-    if (!(isTuiCommandGroup || isBareTui || isExplicitTui)) process.stdin.destroy();
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  const account = () => app.resolveAccount(str(options, 'account'));
-  try {
-    if (group === 'usage' || group === 'cost' || group === 'context') {
-      const {reportRows} = await import('@cosmew/tui');
-      const client = app.createFutrynClient(resolve('.'));
-      if (action) client.resumeSession(action);
-      output(app, reportRows(client, group === 'context' ? 'context' : 'usage', '', true).join('\n'), !!options.json);
-    } else if (group === 'status') {
-      const client = app.createFutrynClient(resolve('.'));
-      if (action) client.resumeSession(action);
-      const status = client.status();
-      output(
-        app,
-        {
-          usage: client.usage(),
-          context: client.context(),
-          reasoningEffort: status.reasoningEffort,
-          sessionId: status.activeSessionId,
-          account: status.activeAccount?.alias ?? null,
-          provider: status.activeProvider?.id ?? null,
-          model: status.selection?.modelId ?? null,
-          permissionMode: status.permissionMode,
-          sandbox: status.sandbox,
-          validatedAt: status.activeAccount?.validatedAt ?? null,
-          connectivity: 'Historical validation only; run doctor for a live check.',
-          capabilities: status.capabilities,
-        },
-        !!options.json,
-      );
-    } else if (group === 'doctor') {
-      output(app, await app.createFutrynClient(resolve('.')).diagnose(controller.signal), !!options.json);
-    } else if (group === 'mcp') {
-      if (action && action !== 'list') throw new FutrynError('INVALID_INPUT');
-      const report = await connectUserMcp(app, controller.signal, true);
-      if (report) output(app, mcpReportView(report), !!options.json);
-    } else if (['plugin', 'plugins', 'compact'].includes(group ?? '')) {
-      throw new FutrynError('UNSUPPORTED');
-    } else if (group === 'logout') {
-      await app.accounts.logout(account().id, true);
-      output(app, 'Logged out locally; remote keys require provider-console revocation.');
-    } else if (group === 'login' && action && /^https?:\/\//i.test(action.trim())) {
-      const trimmed = action.trim();
-      if (trimmed.includes('|')) {
-        const rawKey = trimmed.split('|')[1]?.trim();
-        if (rawKey) app.redactor.register(rawKey);
-      }
-      const apiKey = trimmed.includes('|')
-        ? undefined
-        : options['no-auth']
-          ? undefined
-          : options['key-stdin']
-            ? await readSecretStdin()
-            : process.stdin.isTTY
-              ? await secretInput('API key (Enter to skip if no auth)')
-              : undefined;
-      if (apiKey) app.redactor.register(apiKey);
-      const client = app.createFutrynClient(resolve('.'));
-      const chooseModel =
-        process.stdin.isTTY && !options.json && !options['key-stdin']
-          ? async (models: readonly ModelInfo[]) => {
-              const input = new ChatInput(controller.signal);
-              try {
-                return await chooseGatewayModel(
-                  input,
-                  line => {
-                    process.stderr.write(terminalText(app.redactor.text(line)) + '\n');
-                  },
-                  models,
-                );
-              } finally {
-                input.close();
-              }
-            }
-          : undefined;
-      const result = await progress('Checking gateway', () =>
-        client.quickConnectProvider(
-          {
-            ...(trimmed.includes('|') ? {raw: trimmed} : {baseURL: trimmed, apiKey, modelId: str(options, 'model')}),
-            ...(str(options, 'alias') ? {alias: str(options, 'alias')} : {}),
-            ...(options.project ? {project: resolve('.')} : {}),
-            chooseModel,
-          },
-          controller.signal,
-        ),
-      );
-      output(
-        app,
-        options.json
-          ? {
-              accountId: result.account.id,
-              alias: result.account.alias,
-              providerId: result.provider.id,
-              protocol: result.protocol,
-              catalog: result.catalog,
-              modelsCount: result.modelsCount,
-              model: result.model.id,
-              contextLimit: result.model.contextLimit,
-              outputLimit: result.model.outputLimit,
-              capabilities: result.model.capabilities,
-              reusedProvider: result.reusedProvider,
-              summary: result.summary,
-            }
-          : result.summary,
-        !!options.json,
-      );
-    } else if (group === 'login' && str(options, 'provider')) {
-      await login(app, options, controller.signal);
-    } else if (
-      (['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
-        !(group === 'model' && action === 'doctor')) ||
-      (!group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY)))
-    ) {
-      await runTuiWithBackgroundMcp(app, controller.signal, {
-        initialCommand: group ? `/${group}${action ? ' ' + action : ''}` : undefined,
-        account: str(options, 'account'),
-        model: str(options, 'model'),
-        verify: verify.data,
-        continueLatest: options.continue === true && !str(options, 'resume'),
-      });
-    } else if (group === 'exit') {
-      return;
-    } else if (group === 'providers') {
-      if (action === 'list') {
+  await withApplication(
+    {
+      services: {permissions: launchPermissions},
+      destroyStdinOnInterrupt: !(isTuiCommandGroup || isBareTui || isExplicitTui),
+    },
+    async (app, signal) => {
+      const account = () => app.resolveAccount(str(options, 'account'));
+      if (group === 'usage' || group === 'cost' || group === 'context') {
+        const {reportRows} = await import('@cosmew/tui');
+        const client = app.createFutrynClient(resolve('.'));
+        if (action) client.resumeSession(action);
+        output(app, reportRows(client, group === 'context' ? 'context' : 'usage', '', true).join('\n'), !!options.json);
+      } else if (group === 'status') {
+        const client = app.createFutrynClient(resolve('.'));
+        if (action) client.resumeSession(action);
+        const status = client.status();
         output(
           app,
           {
-            configured: app.registry.list(),
-            availablePresets: providerPresets.map(p => ({...p, liveVerified: false})),
-            hostConfig: {path: app.hostConfig.path, problems: app.hostConfigDiagnostics()},
-            customGateway: `Gateways such as 9Router: providers add <id> --url <base-url> --header Name=Value; see ${app.hostConfig.path}.`,
+            usage: client.usage(),
+            context: client.context(),
+            reasoningEffort: status.reasoningEffort,
+            sessionId: status.activeSessionId,
+            account: status.activeAccount?.alias ?? null,
+            provider: status.activeProvider?.id ?? null,
+            model: status.selection?.modelId ?? null,
+            permissionMode: status.permissionMode,
+            sandbox: status.sandbox,
+            validatedAt: status.activeAccount?.validatedAt ?? null,
+            connectivity: 'Historical validation only; run doctor for a live check.',
+            capabilities: status.capabilities,
           },
           !!options.json,
         );
-      } else if (action === 'add') {
-        // Writes `[model_providers.<id>]` in the user-level config.toml (ADR 0046), the same file a user edits by hand.
-        const id = argument ?? (await ask('Configuration ID'));
-        const preset = providerPresets.find(p => p.id === id);
-        const protocol =
-          str(options, 'protocol') ??
-          preset?.protocol ??
-          (await ask('Protocol: chat, responses, anthropic, gemini, azure, bedrock, vertex, vertex-anthropic', 'chat'));
-        const awsRegion = str(options, 'aws-region');
-        const awsProfile = str(options, 'aws-profile');
-        const gcpProject = str(options, 'gcp-project');
-        const gcpLocation = str(options, 'gcp-location');
-        const credentialFile = str(options, 'credential-file');
-        const azureApiVersion = str(options, 'azure-api-version');
-        const azureApiMode = str(options, 'azure-api-mode');
-        const hasDerivedBaseUrl =
-          (protocol === 'bedrock' && !!awsRegion) ||
-          ((protocol === 'vertex' || protocol === 'vertex-anthropic') && !!gcpProject && !!gcpLocation);
-        const url =
-          str(options, 'url') ??
-          preset?.baseURL ??
-          (hasDerivedBaseUrl ? undefined : await ask('Provider base URL (e.g. https://gateway.example/v1)'));
-        const authCommand = str(options, 'auth-command');
-        const azureTable: Record<string, unknown> = {
-          ...(azureApiVersion ? {api_version: azureApiVersion} : {}),
-          ...(azureApiMode ? {api_mode: azureApiMode} : {}),
-          ...(options['azure-deployment-urls'] === true ? {use_deployment_based_urls: true} : {}),
-        };
-        const raw: Record<string, unknown> = {
-          name: str(options, 'name') ?? preset?.name ?? id,
-          ...(url ? {base_url: url} : {}),
-          wire_api: protocol,
-          ...(awsRegion ? {aws: {region: awsRegion, ...(awsProfile ? {profile: awsProfile} : {})}} : {}),
-          ...(gcpProject ? {project_id: gcpProject} : {}),
-          ...(gcpLocation ? {location: gcpLocation} : {}),
-          ...(credentialFile ? {credential_file: credentialFile} : {}),
-          ...(Object.keys(azureTable).length ? {azure: azureTable} : {}),
-          ...(str(options, 'auth-mode') ? {auth_mode: str(options, 'auth-mode')} : {}),
-          ...(str(options, 'catalog') ? {catalog: str(options, 'catalog')} : {}),
-          ...(str(options, 'env-key') ? {env_key: str(options, 'env-key')} : {}),
-          ...(str(options, 'models')
-            ? {
-                models: str(options, 'models')!
-                  .split(',')
-                  .map(m => m.trim())
-                  .filter(Boolean),
-              }
-            : {}),
-          ...(str(options, 'catalog-url') ? {model_catalog_url: str(options, 'catalog-url')} : {}),
-          ...(list(options, 'header').length ? {http_headers: pairs(list(options, 'header'))} : {}),
-          ...(list(options, 'env-header').length ? {env_http_headers: pairs(list(options, 'env-header'))} : {}),
-          ...(list(options, 'query').length ? {query_params: pairs(list(options, 'query'))} : {}),
-          ...(str(options, 'idle-timeout-ms')
-            ? {stream_idle_timeout_ms: numberOption(options, 'idle-timeout-ms', 0)}
-            : {}),
-          ...(str(options, 'request-retries')
-            ? {request_max_retries: numberOption(options, 'request-retries', 0)}
-            : {}),
-          ...(str(options, 'stream-retries') ? {stream_max_retries: numberOption(options, 'stream-retries', 0)} : {}),
-          ...(options['no-auth'] === true || str(options, 'auth') === 'none' ? {requires_auth: false} : {}),
-          ...(options['replay-reasoning'] === true ? {replay_reasoning: true} : {}),
-          ...(authCommand ? {auth: {command: authCommand, args: list(options, 'auth-arg')}} : {}),
-        };
-        const loaded = loadHostConfig({model_providers: {[id]: raw}}, reservedProviderIds);
-        const entry = loaded.providers[0];
-        if (!entry) {
-          process.stderr.write(`Provider not added: ${loaded.diagnostics.map(d => d.message).join('; ')}\n`);
-          throw new FutrynError('INVALID_INPUT');
-        }
-        output(app, app.addHostProvider(entry), !!options.json);
-      } else if (action === 'show') {
-        output(app, app.registry.get(argument ?? fail()), !!options.json);
-      } else if (action === 'remove') {
-        app.removeProvider(argument ?? fail());
-        output(app, 'Provider removed.');
-      } else if (action === 'test') {
-        output(
-          app,
-          await progress('Testing connection', () => check(app, account(), controller.signal, !!options.generate)),
-          !!options.json,
-        );
-      } else {
-        fail();
-      }
-    } else if (group === 'auth') {
-      if (action === 'login') await login(app, options, controller.signal);
-      else if (action === 'list') output(app, accountView(app), !!options.json);
-      else if (action === 'methods') {
-        output(
-          app,
-          {
-            integrations: app.integrations
-              .list()
-              .map(i => ({provider: i.provider.id, methods: i.methods, notice: i.notice})),
-            unsupportedSubscriptionMethods: [
-              {
-                provider: 'Claude',
-                reason: 'Third-party subscription sign-in requires Anthropic approval; use API access.',
-              },
-            ],
-            note: 'Cosmew calls provider APIs only; no external agent runtime is started. Account entitlements apply.',
-          },
-          !!options.json,
-        );
-      } else if (action === 'status') {
-        const a = account();
-        const present =
-          a.status !== 'logged-out' && (a.credential.kind === 'none' || !!(await app.vault.get(a.credential)));
-        output(
-          app,
-          {
-            ...accountView(app).find(x => x.id === a.id),
-            credentialAvailable: present,
-            note: 'Stored validation is historical; providers test checks connectivity now.',
-          },
-          !!options.json,
-        );
-      } else if (action === 'logout') {
+      } else if (group === 'doctor') {
+        output(app, await app.createFutrynClient(resolve('.')).diagnose(signal), !!options.json);
+      } else if (group === 'mcp') {
+        if (action && action !== 'list') throw new FutrynError('INVALID_INPUT');
+        const report = await connectUserMcp(app, signal, true);
+        if (report) output(app, mcpReportView(report), !!options.json);
+      } else if (['plugin', 'plugins', 'compact'].includes(group ?? '')) {
+        throw new FutrynError('UNSUPPORTED');
+      } else if (group === 'logout') {
         await app.accounts.logout(account().id, true);
+        output(app, 'Logged out locally; remote keys require provider-console revocation.');
+      } else if (group === 'login' && action && /^https?:\/\//i.test(action.trim())) {
+        const trimmed = action.trim();
+        if (trimmed.includes('|')) {
+          const rawKey = trimmed.split('|')[1]?.trim();
+          if (rawKey) app.redactor.register(rawKey);
+        }
+        const apiKey = trimmed.includes('|')
+          ? undefined
+          : options['no-auth']
+            ? undefined
+            : options['key-stdin']
+              ? await readSecretStdin()
+              : process.stdin.isTTY
+                ? await secretInput('API key (Enter to skip if no auth)')
+                : undefined;
+        if (apiKey) app.redactor.register(apiKey);
+        const client = app.createFutrynClient(resolve('.'));
+        const chooseModel =
+          process.stdin.isTTY && !options.json && !options['key-stdin']
+            ? async (models: readonly ModelInfo[]) => {
+                const input = new ChatInput(signal);
+                try {
+                  return await chooseGatewayModel(
+                    input,
+                    line => {
+                      process.stderr.write(terminalText(app.redactor.text(line)) + '\n');
+                    },
+                    models,
+                  );
+                } finally {
+                  input.close();
+                }
+              }
+            : undefined;
+        const result = await progress('Checking gateway', () =>
+          client.quickConnectProvider(
+            {
+              ...(trimmed.includes('|') ? {raw: trimmed} : {baseURL: trimmed, apiKey, modelId: str(options, 'model')}),
+              ...(str(options, 'alias') ? {alias: str(options, 'alias')} : {}),
+              ...(options.project ? {project: resolve('.')} : {}),
+              chooseModel,
+            },
+            signal,
+          ),
+        );
         output(
           app,
-          'Logged out locally. Revoke API keys in the provider console; environment values are not deleted from your shell.',
+          options.json
+            ? {
+                accountId: result.account.id,
+                alias: result.account.alias,
+                providerId: result.provider.id,
+                protocol: result.protocol,
+                catalog: result.catalog,
+                modelsCount: result.modelsCount,
+                model: result.model.id,
+                contextLimit: result.model.contextLimit,
+                outputLimit: result.model.outputLimit,
+                capabilities: result.model.capabilities,
+                reusedProvider: result.reusedProvider,
+                summary: result.summary,
+              }
+            : result.summary,
+          !!options.json,
         );
-      } else {
-        fail();
-      }
-    } else if (group === 'accounts') {
-      if (action === 'list') output(app, accountView(app), !!options.json);
-      else if (action === 'use')
-        output(app, {active: app.accounts.use(argument ?? str(options, 'account') ?? fail()).id}, !!options.json);
-      else if (action === 'remove') {
-        await app.accounts.logout(argument ?? str(options, 'account') ?? fail(), true);
-        output(app, 'Account removed; local credentials deleted. Remote keys require console revocation.');
-      } else if (action === 'rename') {
-        app.accounts.rename(argument ?? fail(), str(options, 'alias') ?? fail());
-        output(app, 'Account renamed.');
-      } else {
-        fail();
-      }
-    } else if (group === 'models') {
-      const a = account();
-      const catalog = app.catalog(a);
-      if (action === 'add') output(app, catalog.manual(argument ?? str(options, 'model') ?? fail()), !!options.json);
-      else if (action === 'sync-metadata') {
-        if (options.offline) throw new FutrynError('INVALID_INPUT');
-        const metadata = await progress('Fetching advisory metadata', () => fetchModelsDev(controller.signal));
-        catalog.enrichModelsDev(metadata);
-        output(app, 'Advisory metadata updated; model capabilities remain unverified.');
-      } else {
-        const result = options.offline
-          ? {models: catalog.cached(), stale: true, warning: 'Offline cache; availability unverified.'}
-          : await progress('Discovering models', () => app.discoverModels(a, controller.signal));
-        let models = action === 'search' ? catalog.search(argument ?? '', result.models) : result.models;
-        if (!options.all && action !== 'info') {
-          const state = app.settings.read();
-          const selected = (options.project ? state.projects[resolve('.')] : undefined) ?? state.selection;
-          models = models.filter(m => isCodingModel(m, selected?.accountId === a.id ? selected.modelId : undefined));
-        }
-        const capability = str(options, 'capability');
-        if (capability) {
-          if (!['text', 'tools', 'streaming', 'vision', 'reasoning'].includes(capability)) fail();
-          models = models.filter(m => m.capabilities[capability as keyof ModelInfo['capabilities']] === 'supported');
-        }
-        if (action === 'list' || action === 'search') output(app, {...result, models}, !!options.json);
-        else if (action === 'info' || action === 'select') {
-          const id = argument ?? str(options, 'model') ?? (process.stdin.isTTY ? await ask('Model ID') : fail());
-          const model = models.find(m => m.id === id);
-          if (!model) throw new FutrynError('NOT_FOUND');
+      } else if (group === 'login' && str(options, 'provider')) {
+        await login(app, options, signal);
+      } else if (
+        (['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear'].includes(group ?? '') &&
+          !(group === 'model' && action === 'doctor')) ||
+        (!group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY)))
+      ) {
+        await runTuiWithBackgroundMcp(app, signal, {
+          initialCommand: group ? `/${group}${action ? ' ' + action : ''}` : undefined,
+          account: str(options, 'account'),
+          model: str(options, 'model'),
+          verify: verify.data,
+          continueLatest: options.continue === true && !str(options, 'resume'),
+        });
+      } else if (group === 'exit') {
+        return;
+      } else if (group === 'providers') {
+        if (action === 'list') {
           output(
             app,
-            action === 'select' ? app.router.select(a, model, options.project ? resolve('.') : undefined) : model,
+            {
+              configured: app.registry.list(),
+              availablePresets: providerPresets.map(p => ({...p, liveVerified: false})),
+              hostConfig: {path: app.hostConfig.path, problems: app.hostConfigDiagnostics()},
+              customGateway: `Gateways such as 9Router: providers add <id> --url <base-url> --header Name=Value; see ${app.hostConfig.path}.`,
+            },
+            !!options.json,
+          );
+        } else if (action === 'add') {
+          // Writes `[model_providers.<id>]` in the user-level config.toml (ADR 0046), the same file a user edits by hand.
+          const id = argument ?? (await ask('Configuration ID'));
+          const preset = providerPresets.find(p => p.id === id);
+          const protocol =
+            str(options, 'protocol') ??
+            preset?.protocol ??
+            (await ask(
+              'Protocol: chat, responses, anthropic, gemini, azure, bedrock, vertex, vertex-anthropic',
+              'chat',
+            ));
+          const awsRegion = str(options, 'aws-region');
+          const awsProfile = str(options, 'aws-profile');
+          const gcpProject = str(options, 'gcp-project');
+          const gcpLocation = str(options, 'gcp-location');
+          const credentialFile = str(options, 'credential-file');
+          const azureApiVersion = str(options, 'azure-api-version');
+          const azureApiMode = str(options, 'azure-api-mode');
+          const hasDerivedBaseUrl =
+            (protocol === 'bedrock' && !!awsRegion) ||
+            ((protocol === 'vertex' || protocol === 'vertex-anthropic') && !!gcpProject && !!gcpLocation);
+          const url =
+            str(options, 'url') ??
+            preset?.baseURL ??
+            (hasDerivedBaseUrl ? undefined : await ask('Provider base URL (e.g. https://gateway.example/v1)'));
+          const authCommand = str(options, 'auth-command');
+          const azureTable: Record<string, unknown> = {
+            ...(azureApiVersion ? {api_version: azureApiVersion} : {}),
+            ...(azureApiMode ? {api_mode: azureApiMode} : {}),
+            ...(options['azure-deployment-urls'] === true ? {use_deployment_based_urls: true} : {}),
+          };
+          const raw: Record<string, unknown> = {
+            name: str(options, 'name') ?? preset?.name ?? id,
+            ...(url ? {base_url: url} : {}),
+            wire_api: protocol,
+            ...(awsRegion ? {aws: {region: awsRegion, ...(awsProfile ? {profile: awsProfile} : {})}} : {}),
+            ...(gcpProject ? {project_id: gcpProject} : {}),
+            ...(gcpLocation ? {location: gcpLocation} : {}),
+            ...(credentialFile ? {credential_file: credentialFile} : {}),
+            ...(Object.keys(azureTable).length ? {azure: azureTable} : {}),
+            ...(str(options, 'auth-mode') ? {auth_mode: str(options, 'auth-mode')} : {}),
+            ...(str(options, 'catalog') ? {catalog: str(options, 'catalog')} : {}),
+            ...(str(options, 'env-key') ? {env_key: str(options, 'env-key')} : {}),
+            ...(str(options, 'models')
+              ? {
+                  models: str(options, 'models')!
+                    .split(',')
+                    .map(m => m.trim())
+                    .filter(Boolean),
+                }
+              : {}),
+            ...(str(options, 'catalog-url') ? {model_catalog_url: str(options, 'catalog-url')} : {}),
+            ...(list(options, 'header').length ? {http_headers: pairs(list(options, 'header'))} : {}),
+            ...(list(options, 'env-header').length ? {env_http_headers: pairs(list(options, 'env-header'))} : {}),
+            ...(list(options, 'query').length ? {query_params: pairs(list(options, 'query'))} : {}),
+            ...(str(options, 'idle-timeout-ms')
+              ? {stream_idle_timeout_ms: numberOption(options, 'idle-timeout-ms', 0)}
+              : {}),
+            ...(str(options, 'request-retries')
+              ? {request_max_retries: numberOption(options, 'request-retries', 0)}
+              : {}),
+            ...(str(options, 'stream-retries') ? {stream_max_retries: numberOption(options, 'stream-retries', 0)} : {}),
+            ...(options['no-auth'] === true || str(options, 'auth') === 'none' ? {requires_auth: false} : {}),
+            ...(options['replay-reasoning'] === true ? {replay_reasoning: true} : {}),
+            ...(authCommand ? {auth: {command: authCommand, args: list(options, 'auth-arg')}} : {}),
+          };
+          const loaded = loadHostConfig({model_providers: {[id]: raw}}, reservedProviderIds);
+          const entry = loaded.providers[0];
+          if (!entry) {
+            process.stderr.write(`Provider not added: ${loaded.diagnostics.map(d => d.message).join('; ')}\n`);
+            throw new FutrynError('INVALID_INPUT');
+          }
+          output(app, app.addHostProvider(entry), !!options.json);
+        } else if (action === 'show') {
+          output(app, app.registry.get(argument ?? fail()), !!options.json);
+        } else if (action === 'remove') {
+          app.removeProvider(argument ?? fail());
+          output(app, 'Provider removed.');
+        } else if (action === 'test') {
+          output(
+            app,
+            await progress('Testing connection', () => check(app, account(), signal, !!options.generate)),
             !!options.json,
           );
         } else {
           fail();
         }
+      } else if (group === 'auth') {
+        if (action === 'login') await login(app, options, signal);
+        else if (action === 'list') output(app, accountView(app), !!options.json);
+        else if (action === 'methods') {
+          output(
+            app,
+            {
+              integrations: app.integrations
+                .list()
+                .map(i => ({provider: i.provider.id, methods: i.methods, notice: i.notice})),
+              unsupportedSubscriptionMethods: [
+                {
+                  provider: 'Claude',
+                  reason: 'Third-party subscription sign-in requires Anthropic approval; use API access.',
+                },
+              ],
+              note: 'Cosmew calls provider APIs only; no external agent runtime is started. Account entitlements apply.',
+            },
+            !!options.json,
+          );
+        } else if (action === 'status') {
+          const a = account();
+          const present =
+            a.status !== 'logged-out' && (a.credential.kind === 'none' || !!(await app.vault.get(a.credential)));
+          output(
+            app,
+            {
+              ...accountView(app).find(x => x.id === a.id),
+              credentialAvailable: present,
+              note: 'Stored validation is historical; providers test checks connectivity now.',
+            },
+            !!options.json,
+          );
+        } else if (action === 'logout') {
+          await app.accounts.logout(account().id, true);
+          output(
+            app,
+            'Logged out locally. Revoke API keys in the provider console; environment values are not deleted from your shell.',
+          );
+        } else {
+          fail();
+        }
+      } else if (group === 'accounts') {
+        if (action === 'list') output(app, accountView(app), !!options.json);
+        else if (action === 'use')
+          output(app, {active: app.accounts.use(argument ?? str(options, 'account') ?? fail()).id}, !!options.json);
+        else if (action === 'remove') {
+          await app.accounts.logout(argument ?? str(options, 'account') ?? fail(), true);
+          output(app, 'Account removed; local credentials deleted. Remote keys require console revocation.');
+        } else if (action === 'rename') {
+          app.accounts.rename(argument ?? fail(), str(options, 'alias') ?? fail());
+          output(app, 'Account renamed.');
+        } else {
+          fail();
+        }
+      } else if (group === 'models') {
+        const a = account();
+        const catalog = app.catalog(a);
+        if (action === 'add') output(app, catalog.manual(argument ?? str(options, 'model') ?? fail()), !!options.json);
+        else if (action === 'sync-metadata') {
+          if (options.offline) throw new FutrynError('INVALID_INPUT');
+          const metadata = await progress('Fetching advisory metadata', () => fetchModelsDev(signal));
+          catalog.enrichModelsDev(metadata);
+          output(app, 'Advisory metadata updated; model capabilities remain unverified.');
+        } else {
+          const result = options.offline
+            ? {models: catalog.cached(), stale: true, warning: 'Offline cache; availability unverified.'}
+            : await progress('Discovering models', () => app.discoverModels(a, signal));
+          let models = action === 'search' ? catalog.search(argument ?? '', result.models) : result.models;
+          if (!options.all && action !== 'info') {
+            const state = app.settings.read();
+            const selected = (options.project ? state.projects[resolve('.')] : undefined) ?? state.selection;
+            models = models.filter(m => isCodingModel(m, selected?.accountId === a.id ? selected.modelId : undefined));
+          }
+          const capability = str(options, 'capability');
+          if (capability) {
+            if (!['text', 'tools', 'streaming', 'vision', 'reasoning'].includes(capability)) fail();
+            models = models.filter(m => m.capabilities[capability as keyof ModelInfo['capabilities']] === 'supported');
+          }
+          if (action === 'list' || action === 'search') output(app, {...result, models}, !!options.json);
+          else if (action === 'info' || action === 'select') {
+            const id = argument ?? str(options, 'model') ?? (process.stdin.isTTY ? await ask('Model ID') : fail());
+            const model = models.find(m => m.id === id);
+            if (!model) throw new FutrynError('NOT_FOUND');
+            output(
+              app,
+              action === 'select' ? app.router.select(a, model, options.project ? resolve('.') : undefined) : model,
+              !!options.json,
+            );
+          } else {
+            fail();
+          }
+        }
+      } else if (group === 'model' && action === 'doctor') {
+        const a = account();
+        const selected = app.settings.read().selection;
+        output(
+          app,
+          {
+            selected,
+            account: a.alias,
+            protocol: app.registry.get(a.providerId).protocol,
+            check: await progress('Diagnosing connection', () => check(app, a, signal, !!options.generate)),
+            fallback: 'disabled',
+            tools: 'disabled',
+            subscriptionAuth: app.registry.get(a.providerId).auth === 'oauth' ? 'oauth' : 'api-key',
+          },
+          !!options.json,
+        );
+      } else if (group === 'themes' || group === 'theme') {
+        await handleThemesCli(app, action, argument, options, output);
+      } else if (group === 'tui' || options.tui) {
+        await runTuiWithBackgroundMcp(app, signal, {
+          initialCommand: action ? `/${action}` : undefined,
+          account: str(options, 'account'),
+          model: str(options, 'model'),
+          verify: verify.data,
+          continueLatest: options.continue === true && !str(options, 'resume'),
+        });
+      } else if (!group || group === 'chat' || group === 'run') {
+        await chat(app, options, signal, group === 'run');
+      } else {
+        fail();
       }
-    } else if (group === 'model' && action === 'doctor') {
-      const a = account();
-      const selected = app.settings.read().selection;
-      output(
-        app,
-        {
-          selected,
-          account: a.alias,
-          protocol: app.registry.get(a.providerId).protocol,
-          check: await progress('Diagnosing connection', () => check(app, a, controller.signal, !!options.generate)),
-          fallback: 'disabled',
-          tools: 'disabled',
-          subscriptionAuth: app.registry.get(a.providerId).auth === 'oauth' ? 'oauth' : 'api-key',
-        },
-        !!options.json,
-      );
-    } else if (group === 'themes' || group === 'theme') {
-      await handleThemesCli(app, action, argument, options);
-    } else if (group === 'tui' || options.tui) {
-      await runTuiWithBackgroundMcp(app, controller.signal, {
-        initialCommand: action ? `/${action}` : undefined,
-        account: str(options, 'account'),
-        model: str(options, 'model'),
-        verify: verify.data,
-        continueLatest: options.continue === true && !str(options, 'resume'),
-      });
-    } else if (!group || group === 'chat' || group === 'run') {
-      await chat(app, options, controller.signal, group === 'run');
-    } else {
-      fail();
-    }
-  } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-    try {
-      await app.shutdownCommands();
-    } finally {
-      app.db.close();
-    }
-  }
+    },
+  );
 }
 
 main().catch(reportCliFailure);
