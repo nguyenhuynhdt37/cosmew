@@ -1,6 +1,6 @@
 export type Locale = 'en' | 'vi';
 
-export const DEFAULT_SITE_URL = 'https://cosmew.example.edu.vn';
+export const DEFAULT_SITE_URL = 'https://cosmew.itup.io.vn';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenhuynhdt37/cosmew';
 export const PUBLIC_CONTRACT_VERSION = '1.108';
 export const TARGET_RUNTIME_LABEL = 'Bun 1.4.4 / TypeScript';
