@@ -258,7 +258,7 @@ export function stageNpmPackages(options: StageNpmOptions): StageNpmResult {
     description: 'Cosmew — terminal coding agent with direct provider APIs, tools, permissions, MCP, and subagents.',
     keywords: ['cosmew', 'ai', 'coding-agent', 'cli', 'tui', 'mcp', 'llm', 'terminal'],
     bin: {
-      cosmew: './bin/cosmew.cjs',
+      cosmew: 'bin/cosmew.cjs',
     },
     files: mainFiles,
     engines: {

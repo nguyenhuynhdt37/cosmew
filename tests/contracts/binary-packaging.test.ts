@@ -91,7 +91,7 @@ describe('npm multi-platform staging and wrapper execution', () => {
       };
       expect(mainPkg.name).toBe('cosmew');
       expect(mainPkg.version).toBe('0.3.0');
-      expect(mainPkg.bin).toEqual({cosmew: './bin/cosmew.cjs'});
+      expect(mainPkg.bin).toEqual({cosmew: 'bin/cosmew.cjs'});
       expect(mainPkg.scripts).toBeUndefined();
       expect(mainPkg.optionalDependencies).toEqual({
         'cosmew-darwin-arm64': '0.3.0',
