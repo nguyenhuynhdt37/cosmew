@@ -1,0 +1,325 @@
+import {changeReceipt} from '../diff/logic';
+import {diffStats, diffSummary} from '../../ui/diff-logic';
+import type {ToolCall, ToolResult} from '@cosmew/contracts';
+
+export function toolArgument(call: ToolCall): string {
+  const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+  if (call.name === 'update_plan' && Array.isArray(input.plan)) {
+    const steps = input.plan as {status?: unknown}[];
+    return `${steps.filter(step => step?.status === 'completed').length}/${steps.length} completed`;
+  }
+  for (const key of ['cmd', 'path', 'pattern', 'description', 'url', 'name', 'id', 'session_id'])
+    if (input[key] !== undefined) return String(input[key]);
+  if (call.name === 'apply_patch' && typeof input.patch === 'string')
+    return [...input.patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File): (.+)$/gm)]
+      .map(match => match[1])
+      .join(', ');
+  return JSON.stringify(input).slice(0, 500);
+}
+
+export function toolState(result: ToolResult | undefined, live: boolean): string {
+  if (!result) return live ? 'running' : 'stopped · no result';
+  if (result.status === 'denied') return `denied${result.code ? ` · ${result.code}` : ''}`;
+  if (
+    result.status === 'error' ||
+    (typeof result.exitCode === 'number' && result.exitCode !== 0) ||
+    result.exitCode === null
+  )
+    return `error${result.code ? ` · ${result.code}` : ''}${result.exitCode !== undefined ? ` · exit ${result.exitCode ?? 'signal'}` : ''}`;
+  return `${result.sessionId ? 'running' : 'ok'}${result.truncated ? ' · partial output' : ''}${result.sessionId ? ` · session ${result.sessionId}` : ''}${result.exitCode !== undefined ? ` · exit ${result.exitCode}` : ''}`;
+}
+
+export interface ToolDisplay {
+  title: string;
+  status: 'running' | 'ok' | 'error' | 'denied' | 'stopped';
+  lines: string[];
+}
+
+export interface ToolDetailSections {
+  /** Shown as a dedicated command block/line when expanded metadata or multiline command is present. */
+  command?: string;
+  cwd?: string;
+  exitLabel?: string;
+  exitError?: boolean;
+  duration?: string;
+  notes: string[];
+  outputHeading?: string;
+  outputLines: string[];
+}
+
+function formatToolDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+}
+
+function isShellEnvelopeLine(line: string): boolean {
+  return (
+    /^Exit code: -?\d+$/.test(line) ||
+    /^Running session: /.test(line) ||
+    /^Timed out /.test(line) ||
+    /^The original session hard deadline expired/.test(line) ||
+    /^Cancelled\b/.test(line) ||
+    /^Process (?:exited|ended|completion)/.test(line) ||
+    /^The sandbox likely denied /.test(line) ||
+    /^Wall time: /.test(line) ||
+    /^Leader exit: /.test(line) ||
+    /^Descendant termination: /.test(line) ||
+    /^Output capture: /.test(line)
+  );
+}
+
+/** Structured sections for expanded / Ctrl+O tool views without altering compact `toolDisplay` contracts. */
+export function toolDetailSections(
+  call: ToolCall,
+  result?: ToolResult,
+  live = false,
+  streamed = '',
+): ToolDetailSections {
+  const display = toolDisplay(call, result, live, true, streamed);
+  const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+  const shell = call.name === 'exec_command' || call.name === 'write_stdin';
+  if (!shell) {
+    const duration = typeof result?.durationMs === 'number' ? formatToolDuration(result.durationMs) : undefined;
+    return {
+      ...(duration ? {duration} : {}),
+      notes: [],
+      outputLines: display.lines,
+    };
+  }
+  const cmd = call.name === 'exec_command' && typeof input.cmd === 'string' ? input.cmd : undefined;
+  const rawCwd =
+    typeof input.workdir === 'string' && input.workdir.trim()
+      ? input.workdir.trim()
+      : typeof input.cwd === 'string' && input.cwd.trim()
+        ? input.cwd.trim()
+        : undefined;
+  const content = (result?.content ?? streamed).slice(0, 262144);
+  const raw = content ? content.replace(/\n$/, '').split('\n') : [];
+  const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
+  const head = marker > 0 ? raw.slice(0, marker) : [];
+  const envelope =
+    marker > 0 &&
+    head.every(isShellEnvelopeLine) &&
+    head.some(
+      line => line.startsWith('Wall time: ') || line.startsWith('Output capture: ') || line.startsWith('Exit code: '),
+    );
+  const outputLines = envelope ? raw.slice(marker + 1) : raw;
+  const exitMatch = head.find(line => /^Exit code: (-?\d+)$/.test(line));
+  const parsedExit = exitMatch ? Number(/^Exit code: (-?\d+)$/.exec(exitMatch)![1]) : undefined;
+  const exitCode = result?.exitCode !== undefined ? result.exitCode : parsedExit;
+  const wallLine = head.find(line => line.startsWith('Wall time: '));
+  const duration = wallLine
+    ? wallLine.slice('Wall time: '.length).trim()
+    : typeof result?.durationMs === 'number'
+      ? formatToolDuration(result.durationMs)
+      : undefined;
+  const notes = envelope
+    ? head.filter(
+        line =>
+          !line.startsWith('Exit code: ') &&
+          !line.startsWith('Wall time: ') &&
+          !line.startsWith('Leader exit: ') &&
+          !line.startsWith('Descendant termination: ') &&
+          !line.startsWith('Output capture: '),
+      )
+    : [];
+  let exitLabel: string | undefined;
+  let exitError = false;
+  if (result?.status === 'denied') {
+    exitLabel = result.code === 'APPROVAL_REVOKED' ? 'Needs a new approval' : 'Denied';
+    exitError = true;
+  } else if (exitCode === null) {
+    exitLabel = 'Exited by signal';
+    exitError = true;
+  } else if (typeof exitCode === 'number') {
+    exitLabel = `Exit ${exitCode}`;
+    exitError = exitCode !== 0;
+  } else if (result?.status === 'error') {
+    exitLabel = result.code ? `Error · ${result.code}` : 'Error';
+    exitError = true;
+  }
+  const hasMeta = Boolean(rawCwd || exitLabel || duration || notes.length || envelope);
+  const outputHeading =
+    envelope && raw[marker]
+      ? raw[marker]
+      : hasMeta && outputLines.length > 0
+        ? result?.truncated
+          ? 'Output (partial):'
+          : 'Output:'
+        : undefined;
+  return {
+    ...(cmd && (cmd.includes('\n') || hasMeta) ? {command: cmd} : {}),
+    ...(rawCwd ? {cwd: rawCwd} : {}),
+    ...(exitLabel ? {exitLabel, exitError} : {}),
+    ...(duration ? {duration} : {}),
+    notes,
+    ...(outputHeading ? {outputHeading} : {}),
+    outputLines:
+      result?.status === 'denied' && !outputLines.length
+        ? display.lines
+        : !outputLines.length && hasMeta
+          ? [display.status === 'running' ? 'Awaiting result…' : '(no output)']
+          : outputLines,
+  };
+}
+
+function firstLine(text: string): string {
+  const [head = '', ...rest] = text.split('\n');
+  return rest.length ? `${head}…` : head;
+}
+
+/** `· Which color? → Red` lines of an answered `request_user_input`; undefined when the result is not an answer. */
+export function answeredQuestions(call: ToolCall, result?: ToolResult): string[] | undefined {
+  if (call.name !== 'request_user_input' || result?.status !== 'ok') return undefined;
+  try {
+    const parsed = JSON.parse(result.content) as {answers?: Record<string, {answers?: unknown}>};
+    if (!parsed.answers || typeof parsed.answers !== 'object') return undefined;
+    const questions = (call.input as {questions?: {id?: string; question?: string}[]} | undefined)?.questions ?? [];
+    return Object.entries(parsed.answers).map(([id, value]) => {
+      const answers = Array.isArray(value?.answers) ? value.answers.map(String).join(', ') : '';
+      return `· ${questions.find(question => question.id === id)?.question ?? id} → ${answers}`;
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Presentation only: summaries come from results, never from proposed edits. */
+export function toolDisplay(
+  call: ToolCall,
+  result?: ToolResult,
+  live = false,
+  expanded = false,
+  streamed = '',
+): ToolDisplay {
+  const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+  const arg = (key: string, fallback = '') => String(input[key] ?? fallback);
+  const path = toolArgument(call);
+  const titles: Record<string, string> = {
+    read: `Read(${path})`,
+    glob: `Search(pattern: ${JSON.stringify(arg('pattern', '**/*'))}, path: ${JSON.stringify(arg('path', '.'))})`,
+    grep: `Search(pattern: ${JSON.stringify(arg('pattern'))}, path: ${JSON.stringify(arg('path', '.'))})`,
+    edit: `Update(${path})`,
+    multiedit: `Update(${path})`,
+    apply_patch: `Update(${path})`,
+    write: `Write(${path})`,
+    exec_command: `Bash(${firstLine(arg('cmd'))})`,
+    write_stdin: 'Bash(stdin)',
+    web_fetch: `Fetch(${arg('url')})`,
+    web_search: `Web Search(${JSON.stringify(arg('query'))})`,
+    agent: `Task(${arg('description', arg('agent_type'))})`,
+    update_plan: 'Update Todos',
+    enter_plan_mode: 'Enter Plan Mode',
+    write_plan: 'Write Plan',
+    exit_plan_mode: 'Propose Plan',
+    lsp: `LSP(${arg('operation', arg('op'))})`,
+    skill: `Skill(${arg('name')})`,
+    request_user_input: 'Questions',
+  };
+  const answered = answeredQuestions(call, result);
+  const title = answered ? "Answered Cosmew's questions:" : (titles[call.name] ?? `${call.name}(${path})`);
+  const state = toolState(result, live);
+  const status = state.startsWith('denied')
+    ? 'denied'
+    : state.startsWith('error')
+      ? 'error'
+      : state.startsWith('running')
+        ? 'running'
+        : result
+          ? 'ok'
+          : 'stopped';
+  const content = (result?.content ?? streamed).slice(0, 262144);
+  if (answered) return {title, status, lines: answered};
+  if (status === 'denied')
+    return {
+      title,
+      status,
+      lines: [
+        `${titles[call.name]?.split('(')[0] ?? call.name} ${result?.code === 'APPROVAL_REVOKED' ? 'needs a new approval' : 'denied'}`,
+        ...(content ? [content] : []),
+      ],
+    };
+  if (call.name === 'exec_command' || call.name === 'write_stdin') {
+    const raw = content ? content.replace(/\n$/, '').split('\n') : [];
+    if (expanded) return {title, status, lines: raw};
+    // Only strip the known dispatcher envelope, never metadata-like program output.
+    const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
+    const envelope =
+      marker > 0 &&
+      raw.slice(0, marker).some(line => line.startsWith('Wall time: ')) &&
+      raw.slice(0, marker).some(line => line.startsWith('Output capture: '));
+    const output = envelope ? raw.slice(marker + 1) : raw;
+    const preview =
+      output.length > 4 ? [...output.slice(0, 4), `… +${output.length - 4} lines (ctrl+o to expand)`] : output;
+    const error =
+      status === 'error'
+        ? typeof result?.exitCode === 'number' && result.exitCode !== 0
+          ? `Error: Exit code ${result.exitCode}`
+          : `Error: ${envelope ? raw[0] : (result?.code ?? 'Tool failed')}`
+        : undefined;
+    return {
+      title,
+      status,
+      lines: [
+        ...(error ? [error] : []),
+        ...preview,
+        ...(!error && !preview.length
+          ? [status === 'running' ? 'Awaiting result…' : status === 'stopped' ? 'Stopped without a result' : 'Done']
+          : []),
+      ],
+    };
+  }
+  if (status === 'error')
+    return {
+      title,
+      status,
+      lines: [
+        `Error: ${content || result?.code || 'Tool failed'}${result?.exitCode !== undefined ? ` (exit ${result.exitCode ?? 'signal'})` : ''}`,
+      ],
+    };
+  if (['edit', 'multiedit', 'apply_patch', 'write'].includes(call.name) && result) {
+    const receipt = changeReceipt(result);
+    if (receipt.changes.length)
+      return {
+        title,
+        status,
+        lines: receipt.changes.map(change => {
+          const stats = diffStats(change.diff);
+          const text =
+            call.name === 'write' && change.action === 'add'
+              ? `Wrote ${stats.added} ${stats.added === 1 ? 'line' : 'lines'} to ${change.path}`
+              : change.action === 'delete'
+                ? `Deleted ${change.path}`
+                : diffSummary(stats);
+          return receipt.changes.length > 1 && change.action !== 'delete' && !text.includes(change.path)
+            ? `${change.path}: ${text}`
+            : text;
+        }),
+      };
+  }
+  const raw = content ? content.replace(/\n$/, '').split('\n') : [];
+  let lines = raw;
+  if (result && !expanded) {
+    const entries = raw.filter(line => line && !line.startsWith('['));
+    if (call.name === 'read' && raw.some(line => /^\s*\d+\t/.test(line)))
+      lines = [`Read ${raw.filter(line => /^\s*\d+\t/.test(line)).length} lines (ctrl+o to expand)`];
+    else if (call.name === 'glob' || call.name === 'grep') {
+      const files = call.name === 'glob' || input.output_mode === 'files_with_matches';
+      const count = /^No (files matched|matches)\./.test(content)
+        ? 0
+        : files
+          ? entries.length
+          : input.output_mode === 'count'
+            ? entries.reduce((n, line) => n + Number(/:(\d+)$/.exec(line)?.[1] ?? 0), 0)
+            : entries.filter(line => /^.+:\d+:/.test(line)).length;
+      lines = [
+        `Found ${count} ${files ? 'files' : 'lines'}${result.truncated ? ' (partial results)' : ''} (ctrl+o to expand)`,
+      ];
+    }
+  }
+  if (!expanded && lines === raw && raw.length > 4)
+    lines = [...raw.slice(0, 4), `… +${raw.length - 4} lines (ctrl+o to expand)`];
+  if (!lines.length)
+    lines = [status === 'running' ? 'Awaiting result…' : status === 'stopped' ? 'Stopped without a result' : 'Done'];
+  return {title, status, lines};
+}

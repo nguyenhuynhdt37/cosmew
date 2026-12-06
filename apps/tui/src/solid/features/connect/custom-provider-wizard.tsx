@@ -1,0 +1,515 @@
+/** @jsxImportSource @opentui/solid */
+import {callClient} from '../../hooks/client-call';
+import {CosmewError, isCodingModel, providerSchema, type ModelInfo, type Provider} from '@cosmew/contracts';
+import type {CosmewClient} from '@cosmew/sdk';
+import type {JSX} from '@opentui/solid';
+import {PickerDialog, type DialogProps} from '../picker';
+import {modelLimitsLabel} from '../../../core/features/models/logic';
+import {
+  describeProviderError,
+  ENV_NAME,
+  parseManualModelIds,
+  PROVIDER_ID,
+  slugifyProviderId,
+  validateCustomProviderURL,
+} from '../../../core/features/connect/logic';
+import type {
+  ConnectProviderState,
+  ConnectStep,
+  CustomAuthChoice,
+  CustomProtocol,
+} from '../../../core/features/connect/types';
+
+export interface CustomWizardContext {
+  client: CosmewClient;
+  customKeyRef: {current: string};
+  live: {current: boolean};
+  getState: () => ConnectProviderState;
+  pushStep: (step: ConnectStep, patch?: Partial<ConnectProviderState>) => void;
+  replaceStep: (step: ConnectStep, patch?: Partial<ConnectProviderState>) => void;
+  setTaskMessage: (message: string) => void;
+  aliasFor: (providerId: string) => string;
+  onChanged?: () => void;
+  onOnboardingDone?: () => void;
+  onConnected?: (accountId: string, modelId?: string) => void;
+  pendingModelId?: string;
+}
+
+export function customStepTitle(st: ConnectProviderState): string | undefined {
+  switch (st.step) {
+    case 'custom-name':
+      return st.custom.editingId ? 'Edit custom provider · Name' : 'Custom provider · Display name';
+    case 'custom-id':
+      return st.custom.editingId ? 'Edit custom provider · ID' : 'Custom provider · Provider ID';
+    case 'custom-url':
+      return st.custom.editingId ? 'Edit custom provider · Base URL' : 'Custom provider · Base URL';
+    case 'custom-protocol':
+      return st.custom.editingId ? 'Edit custom provider · Protocol' : 'Custom provider · Wire protocol';
+    case 'custom-auth':
+      return st.custom.editingId ? 'Edit custom provider · Auth' : 'Custom provider · Authentication';
+    case 'custom-api-key':
+      return st.custom.editingId ? 'Edit custom provider · API key' : 'Custom provider · API key';
+    case 'custom-env':
+      return st.custom.editingId ? 'Edit custom provider · Env var' : 'Custom provider · Environment variable';
+    case 'custom-models-mode':
+      return 'Custom provider · Models';
+    case 'custom-models-pick':
+      return 'Custom provider · Select models';
+    case 'custom-models-manual':
+      return 'Custom provider · Manual model IDs';
+    case 'confirm-remove-provider':
+      return 'Remove custom provider';
+    default:
+      return undefined;
+  }
+}
+
+export function customEntryLabel(st: ConnectProviderState): string | undefined {
+  switch (st.step) {
+    case 'custom-name':
+      return 'Display name';
+    case 'custom-id':
+      return 'Provider ID (slug)';
+    case 'custom-url':
+      return 'Base URL';
+    case 'custom-api-key':
+      return st.custom.editingId ? 'API key (leave blank to keep existing)' : 'API key (OS keyring)';
+    case 'custom-env':
+      return 'Environment variable';
+    case 'custom-models-manual':
+      return 'Model IDs (comma-separated)';
+    default:
+      return undefined;
+  }
+}
+
+export function customInitialValue(st: ConnectProviderState): string | undefined {
+  switch (st.step) {
+    case 'custom-name':
+      return st.custom.name;
+    case 'custom-id':
+      return st.draft || st.custom.id;
+    case 'custom-url':
+      return st.draft || st.custom.baseURL;
+    case 'custom-env':
+      return st.draft || st.custom.envKey;
+    case 'custom-models-manual':
+      return st.draft || st.custom.models.join(', ');
+    default:
+      return undefined;
+  }
+}
+
+export function startEditCustomProvider(ctx: CustomWizardContext, provider: Provider): void {
+  ctx.customKeyRef.current = '';
+  const existingAccount = ctx.client
+    .listAccounts()
+    .find(a => a.providerId === provider.id && a.status !== 'logged-out');
+  const authChoice: CustomAuthChoice =
+    provider.auth === 'none'
+      ? 'none'
+      : provider.envKey || existingAccount?.credential.kind === 'env'
+        ? 'env'
+        : 'api-key';
+  const protocol: CustomProtocol =
+    provider.protocol === 'responses' || provider.protocol === 'anthropic' ? provider.protocol : 'chat';
+  ctx.pushStep('custom-name', {
+    custom: {
+      editingId: provider.id,
+      name: provider.name,
+      id: provider.id,
+      baseURL: provider.baseURL,
+      protocol,
+      authChoice,
+      envKey: provider.envKey ?? (existingAccount?.credential.kind === 'env' ? existingAccount.credential.name : ''),
+      models: [...(provider.models ?? [])],
+      fetchedModels: [],
+    },
+  });
+}
+
+export async function saveCustomProvider(
+  ctx: CustomWizardContext,
+  draft: ConnectProviderState['custom'],
+  chosenModels: string[],
+  modelsSource: 'fetch' | 'manual',
+  signal: AbortSignal,
+): Promise<void> {
+  const validatedUrl = validateCustomProviderURL(draft.baseURL);
+  if (!validatedUrl.ok) {
+    ctx.setTaskMessage(validatedUrl.message);
+    return;
+  }
+  const editing = Boolean(draft.editingId);
+  const previous = ctx.client.listProviders().find(p => p.id === draft.editingId);
+  const provider: Provider = providerSchema.parse({
+    ...previous,
+    id: draft.id,
+    name: draft.name.trim() || draft.id,
+    protocol: draft.protocol,
+    baseURL: validatedUrl.url,
+    auth: draft.authChoice === 'none' ? 'none' : 'api-key',
+    catalog: modelsSource === 'fetch' ? (draft.protocol === 'anthropic' ? 'anthropic' : 'openai') : 'manual',
+    metadataVersion: 1,
+    timeoutMs: 60000,
+    source: 'config',
+    envKey: draft.authChoice === 'env' ? draft.envKey : undefined,
+    ...(chosenModels.length ? {models: chosenModels} : {}),
+  });
+  const key = ctx.customKeyRef.current;
+  if (key && JSON.stringify(provider).includes(JSON.stringify(key).slice(1, -1))) {
+    ctx.setTaskMessage('Remove the API key from the provider fields and enter it only in the API key field.');
+    return;
+  }
+
+  const problem = await callClient(ctx.client, 'validateCustomProvider', provider);
+  if (problem) {
+    ctx.setTaskMessage(`Provider configuration rejected: ${problem}`);
+    return;
+  }
+
+  ctx.pushStep('busy', {statusMessage: 'Saving custom provider to ~/.cosmew/config.toml…'});
+  let wroteProvider = false;
+  try {
+    if (editing) {
+      await callClient(ctx.client, 'updateProvider', draft.editingId!, provider);
+    } else {
+      await callClient(ctx.client, 'addProvider', provider);
+    }
+    wroteProvider = true;
+
+    if (signal.aborted) throw new CosmewError('CANCELLED');
+
+    const secret = ctx.customKeyRef.current.trim();
+    const existingAccount = ctx.client
+      .listAccounts()
+      .find(a => a.providerId === provider.id && a.status !== 'logged-out');
+    const needsNewAccount = !existingAccount;
+    const shouldUpdateCredential =
+      draft.authChoice === 'none'
+        ? needsNewAccount || existingAccount?.credential.kind !== 'none'
+        : draft.authChoice === 'env'
+          ? needsNewAccount ||
+            existingAccount?.credential.kind !== 'env' ||
+            existingAccount.credential.name !== draft.envKey
+          : needsNewAccount || existingAccount?.credential.kind !== 'keyring' || Boolean(secret);
+
+    let connectedAccount = existingAccount;
+    if (shouldUpdateCredential) {
+      if (draft.authChoice === 'api-key' && !secret) {
+        throw new CosmewError('AUTH');
+      }
+      connectedAccount = await ctx.client.connectAccount(
+        {
+          providerId: provider.id,
+          alias: existingAccount?.alias ?? ctx.aliasFor(provider.id),
+          credential:
+            draft.authChoice === 'none'
+              ? {kind: 'none'}
+              : draft.authChoice === 'env'
+                ? {kind: 'env', name: draft.envKey}
+                : {kind: 'keyring', key: crypto.randomUUID()},
+          secret: draft.authChoice === 'api-key' ? secret : undefined,
+          reauthenticateAccountId: existingAccount?.id,
+          activate: !ctx.onConnected,
+          // Models were either fetched via non-billable GET /models or entered manually; never run a billable probe here.
+          validate: false,
+        },
+        signal,
+      );
+    }
+
+    ctx.customKeyRef.current = '';
+    if (signal.aborted || !ctx.live.current) return;
+    ctx.onChanged?.();
+    if (ctx.onOnboardingDone) {
+      ctx.onOnboardingDone();
+      return;
+    }
+    if (ctx.onConnected && connectedAccount) {
+      ctx.onConnected(connectedAccount.id, chosenModels[0] ?? ctx.pendingModelId);
+      return;
+    }
+    const count = chosenModels.length;
+    const summary =
+      modelsSource === 'fetch'
+        ? `✓ Saved ${provider.name} · GET /models succeeded · ${count} saved`
+        : `✓ Saved ${provider.name} · ${count} manual model${count === 1 ? '' : 's'}`;
+    ctx.replaceStep('done', {
+      history: ['provider'],
+      providerId: provider.id,
+      providerLabel: provider.name,
+      connectedAccountId: connectedAccount?.id,
+      verificationSummary: summary,
+      statusMessage: undefined,
+    });
+  } catch (error) {
+    let cleanupFailed = false;
+    if (wroteProvider) {
+      try {
+        if (previous) await callClient(ctx.client, 'updateProvider', provider.id, previous);
+        else await ctx.client.removeCustomProvider(provider.id);
+      } catch {
+        cleanupFailed = true;
+      }
+    }
+    if (signal.aborted || !ctx.live.current) return;
+    ctx.replaceStep('custom-models-mode', {
+      history: ['provider', 'custom-name', 'custom-id', 'custom-url', 'custom-protocol', 'custom-auth'],
+      statusMessage: cleanupFailed
+        ? 'Could not roll back the provider configuration. Check ~/.cosmew/config.toml before retrying.'
+        : describeProviderError(ctx.client, error, provider.id),
+    });
+  }
+}
+
+export async function activateCustomStep(
+  ctx: CustomWizardContext,
+  st: ConnectProviderState,
+  id: string,
+  signal: AbortSignal,
+  goBack: () => void,
+): Promise<boolean> {
+  if (st.step === 'custom-protocol') {
+    ctx.pushStep('custom-auth', {
+      custom: {...st.custom, protocol: id as CustomProtocol},
+    });
+    return true;
+  }
+  if (st.step === 'custom-auth') {
+    const authChoice = id as CustomAuthChoice;
+    const custom = {...st.custom, authChoice};
+    if (authChoice === 'api-key') ctx.pushStep('custom-api-key', {custom});
+    else if (authChoice === 'env') ctx.pushStep('custom-env', {custom, draft: custom.envKey});
+    else {
+      ctx.customKeyRef.current = '';
+      ctx.pushStep('custom-models-mode', {custom});
+    }
+    return true;
+  }
+  if (st.step === 'custom-models-mode') {
+    if (id === 'manual') {
+      ctx.pushStep('custom-models-manual', {
+        draft: st.custom.models.join(', '),
+      });
+      return true;
+    }
+    ctx.pushStep('busy', {statusMessage: `Fetching GET ${st.custom.baseURL}/models (non-billable)… Esc cancels.`});
+    try {
+      const existingAccount = st.custom.editingId
+        ? ctx.client.listAccounts().find(a => a.providerId === st.custom.editingId && a.status !== 'logged-out')
+        : undefined;
+      const fetched = await ctx.client.fetchCustomModels(
+        {
+          baseURL: st.custom.baseURL,
+          protocol: st.custom.protocol,
+          apiKey: st.custom.authChoice === 'api-key' ? ctx.customKeyRef.current || undefined : undefined,
+          envKey: st.custom.authChoice === 'env' ? st.custom.envKey || undefined : undefined,
+          accountId: st.custom.authChoice === 'api-key' && !ctx.customKeyRef.current ? existingAccount?.id : undefined,
+        },
+        signal,
+      );
+      if (signal.aborted || !ctx.live.current) return true;
+      const coding = fetched.filter(m => isCodingModel(m));
+      const list: ModelInfo[] = coding.length ? coding : fetched;
+      if (!list.length) {
+        ctx.replaceStep('custom-models-manual', {
+          custom: {...st.custom, fetchedModels: []},
+          statusMessage: 'Endpoint returned no models. Enter model IDs manually.',
+        });
+        return true;
+      }
+      ctx.replaceStep('custom-models-pick', {
+        custom: {...st.custom, fetchedModels: list},
+        statusMessage: `✓ Found ${list.length} model${list.length === 1 ? '' : 's'} from GET ${st.custom.baseURL}/models`,
+      });
+    } catch (error) {
+      if (signal.aborted || !ctx.live.current) return true;
+      ctx.replaceStep('custom-models-mode', {
+        history: st.history,
+        statusMessage: `${describeProviderError(ctx.client, error, st.custom.id)} You can enter model IDs manually.`,
+      });
+    }
+    return true;
+  }
+  if (st.step === 'custom-models-pick') {
+    if (id === '__manual') {
+      ctx.pushStep('custom-models-manual', {
+        draft: st.custom.models.join(', '),
+      });
+      return true;
+    }
+    const chosen = id === '__all' ? st.custom.fetchedModels.map(m => m.id).slice(0, 500) : [id];
+    await saveCustomProvider(ctx, st.custom, chosen, 'fetch', signal);
+    return true;
+  }
+  if (st.step === 'confirm-remove-provider') {
+    if (id === 'cancel') {
+      goBack();
+      return true;
+    }
+    const targetId = st.providerId!;
+    const targetLabel = st.providerLabel ?? targetId;
+    ctx.pushStep('busy', {statusMessage: `Removing ${targetLabel}…`});
+    await ctx.client.removeCustomProvider(targetId);
+    if (signal.aborted || !ctx.live.current) return true;
+    ctx.onChanged?.();
+    ctx.replaceStep('provider', {
+      history: [],
+      providerId: undefined,
+      providerLabel: undefined,
+      accountId: undefined,
+      statusMessage: `Removed custom provider ${targetLabel} and its local credentials.`,
+    });
+    return true;
+  }
+  return false;
+}
+
+export async function submitCustomStep(
+  ctx: CustomWizardContext,
+  st: ConnectProviderState,
+  value: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (st.step === 'custom-name') {
+    const name = value.trim();
+    if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) {
+      ctx.setTaskMessage('Enter a valid display name (1–100 characters).');
+      return true;
+    }
+    const suggestedId = st.custom.editingId ? st.custom.id : st.custom.id || slugifyProviderId(name);
+    ctx.pushStep('custom-id', {
+      custom: {...st.custom, name, id: suggestedId},
+      draft: suggestedId,
+    });
+    return true;
+  }
+  if (st.step === 'custom-id') {
+    const id = value.trim();
+    if (!PROVIDER_ID.test(id)) {
+      ctx.setTaskMessage('Provider ID must start with a letter/digit and use only letters, digits, ., _, or -.');
+      return true;
+    }
+    const isTaken =
+      id !== st.custom.editingId &&
+      (ctx.client.listProviders().some(p => p.id === id) || ctx.client.listProviderPresets().some(p => p.id === id));
+    if (isTaken) {
+      ctx.setTaskMessage(`Provider ID "${id}" already exists. Choose another slug.`);
+      return true;
+    }
+    ctx.pushStep('custom-url', {
+      custom: {...st.custom, id},
+      draft: st.custom.baseURL,
+    });
+    return true;
+  }
+  if (st.step === 'custom-url') {
+    const checked = validateCustomProviderURL(value);
+    if (!checked.ok) {
+      ctx.setTaskMessage(checked.message);
+      return true;
+    }
+    const existing = ctx.client.listProviders().find(p => p.id === st.custom.editingId);
+    if (
+      existing &&
+      checked.url !== existing.baseURL.replace(/\/$/, '') &&
+      ctx.client
+        .listAccounts()
+        .some(a => a.providerId === existing.id && a.status !== 'logged-out' && a.credential.kind !== 'none')
+    ) {
+      ctx.setTaskMessage('Sign out of this provider before changing its base URL.');
+      return true;
+    }
+    ctx.pushStep('custom-protocol', {
+      custom: {...st.custom, baseURL: checked.url},
+    });
+    return true;
+  }
+  if (st.step === 'custom-api-key') {
+    const trimmed = value.trim();
+    if (
+      !trimmed &&
+      !ctx.client
+        .listAccounts()
+        .some(a => a.providerId === st.custom.editingId && a.status !== 'logged-out' && a.credential.kind === 'keyring')
+    ) {
+      ctx.setTaskMessage('Paste or enter an API key, or press Esc to choose No authentication / Environment variable.');
+      return true;
+    }
+    ctx.customKeyRef.current = trimmed;
+    ctx.pushStep('custom-models-mode');
+    return true;
+  }
+  if (st.step === 'custom-env') {
+    const envName = value.trim();
+    if (!ENV_NAME.test(envName)) {
+      ctx.setTaskMessage('Enter an environment variable NAME (e.g. MY_GATEWAY_API_KEY), not the key value.');
+      return true;
+    }
+    ctx.pushStep('custom-models-mode', {
+      custom: {...st.custom, envKey: envName},
+    });
+    return true;
+  }
+  if (st.step === 'custom-models-manual') {
+    const parsed = parseManualModelIds(value);
+    if (!parsed.ok) {
+      ctx.setTaskMessage(parsed.message);
+      return true;
+    }
+    await saveCustomProvider(ctx, st.custom, parsed.models, 'manual', signal);
+    return true;
+  }
+  return false;
+}
+
+export function CustomModelsPickView(props: {
+  title: string;
+  dialogProps: DialogProps;
+  onboardingStep?: string;
+  visibleRows?: number;
+  footer?: JSX.Element;
+  hint: string | false | undefined;
+  message: string | undefined;
+  models: readonly ModelInfo[];
+  onCancel: () => void;
+  onSelectId: (id: string) => void;
+}) {
+  return (
+    <PickerDialog
+      title={props.title}
+      {...props.dialogProps}
+      step={props.onboardingStep}
+      visibleRows={props.visibleRows}
+      footer={props.footer}
+      filterable
+      showSearch
+      placeholder="Search fetched models"
+      hint={props.hint}
+      message={props.message}
+      onCancel={props.onCancel}
+      items={[
+        {
+          id: '__all',
+          label: `Use all ${props.models.length} fetched models`,
+          description: 'Save full list and select the first model',
+          group: 'Quick save',
+        },
+        ...props.models.map(model => ({
+          id: model.id,
+          label: model.id,
+          description: modelLimitsLabel(model) || model.name,
+          keywords: `${model.id} ${model.name}`,
+          group: 'Fetched models',
+        })),
+        {
+          id: '__manual',
+          label: 'Enter model IDs manually',
+          group: 'Other',
+        },
+      ]}
+      onSelect={item => props.onSelectId(item.id)}
+    />
+  );
+}

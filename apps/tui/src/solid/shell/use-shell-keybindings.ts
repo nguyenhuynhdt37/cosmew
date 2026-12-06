@@ -1,0 +1,146 @@
+import type {CliRenderer} from '@opentui/core';
+import type {Accessor} from 'solid-js';
+import {callClient} from '../../client-call';
+import type {CosmewClient} from '../contexts/client';
+import {createKeybindings, type useKeyRouter} from '../contexts/keymap';
+import type {OverlayRouter} from '../contexts/overlay';
+import type {ComposerController} from '../features/composer';
+import type {useNotices} from '../features/notices';
+import type {usePermissions} from '../features/permissions';
+import type {usePlan} from '../features/plan';
+import type {useTranscript} from '../features/transcript';
+import {useOverlayDismissals} from './use-overlay-dismissals';
+
+export interface ShellKeybindingsOptions {
+  client: CosmewClient;
+  renderer: CliRenderer;
+  overlay: OverlayRouter;
+  router: ReturnType<typeof useKeyRouter>;
+  notices: ReturnType<typeof useNotices>;
+  plan: ReturnType<typeof usePlan>;
+  permissions: ReturnType<typeof usePermissions>;
+  transcript: ReturnType<typeof useTranscript>;
+  composer: ComposerController;
+  submission: {
+    busy: () => boolean;
+    cancel: () => void;
+  };
+  shellCall: () => unknown;
+  commands: Map<AbortController, Promise<unknown>>;
+  ready: Accessor<boolean>;
+  isClosing: () => boolean;
+  detailed: Accessor<boolean>;
+  setDetailed: (value: boolean) => void;
+  toggleDetailed: () => void;
+  diffVisible: () => boolean;
+  diffFocused: Accessor<boolean>;
+  setDiffFocused: (value: boolean) => void;
+  textSelection: Accessor<boolean>;
+  setTextSelection: (fn: (prev: boolean) => boolean) => void;
+  canOpenPalette: () => boolean;
+  openCommandPalette: () => void;
+  closeOverlay: () => void;
+  command: (raw: string) => Promise<boolean | void>;
+  requestExit: () => void;
+  gateExit?: () => void;
+}
+
+export function useShellKeybindings(options: ShellKeybindingsOptions): void {
+  const {client, renderer, overlay, notices, plan, permissions, transcript, composer, submission} = options;
+
+  createKeybindings(
+    {
+      Global: {
+        'app:commandPalette': options.openCommandPalette,
+      },
+    },
+    {isActive: options.canOpenPalette},
+  );
+
+  let dialogPress: {key: string; at: number} | undefined;
+  const dialogExit = (key: 'Ctrl-C' | 'Ctrl-D') => {
+    const now = Date.now();
+    if (dialogPress?.key === key && now - dialogPress.at < 1500) {
+      dialogPress = undefined;
+      options.closeOverlay();
+    } else {
+      dialogPress = {key, at: now};
+      notices.addNotice(`Press ${key} again to close`);
+    }
+  };
+
+  const stopWork = () => {
+    if (typeof client.goal === 'function' && client.goal()?.status === 'active')
+      void callClient(client, 'pauseGoal', 'Paused on Esc; run /goal resume to continue.').catch(() => {});
+    if (!composer.interrupt()) submission.cancel();
+    if (!submission.busy() && !options.shellCall()) for (const abort of options.commands.keys()) abort.abort();
+  };
+
+  createKeybindings({
+    Global: {
+      'app:toggleTextSelection': () => {
+        options.setTextSelection(value => !value);
+        renderer.useMouse = !options.textSelection();
+        if (!options.textSelection()) notices.addNotice('Mouse scrolling resumed.');
+      },
+      'app:interrupt': () => {
+        if (overlay.active) dialogExit('Ctrl-C');
+        else if (!options.ready()) options.gateExit?.();
+        else if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
+        else if (submission.busy() || options.shellCall() || composer.busy || options.commands.size) stopWork();
+        else if (composer.confirmExit()) options.requestExit();
+      },
+      'app:exit': () => {
+        if (overlay.active) dialogExit('Ctrl-D');
+        else if (!options.ready()) options.gateExit?.();
+        else if (!options.detailed() && composer.pressEof()) options.requestExit();
+      },
+      'app:toggleTodos': () => {
+        if (!overlay.active && !options.detailed()) plan.toggleTodos();
+      },
+      'app:toggleTranscript': () => {
+        if (composer.shortcuts) {
+          composer.interrupt();
+          return;
+        }
+        if (options.ready()) {
+          transcript.sync();
+          options.toggleDetailed();
+        }
+      },
+    },
+    Chat: {
+      'chat:cancel': () => {
+        if (overlay.active) options.closeOverlay();
+        else if (!options.ready()) options.gateExit?.();
+        else if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
+        else stopWork();
+      },
+      'chat:cycleMode': () => {
+        if (composer.shortcuts) composer.interrupt();
+        else if (options.ready() && !overlay.active && !composer.busy) permissions.cycleMode();
+      },
+    },
+    DiffPanel: {
+      'diff:focus': stroke => {
+        if (!options.diffVisible() || overlay.active || options.detailed()) return false;
+        const plainTab = stroke.key === 'tab' && !stroke.ctrl && !stroke.alt && !stroke.shift && !stroke.super;
+        if (plainTab && (composer.items.length || /^\s*\//.test(composer.draft.value))) return false;
+        options.setDiffFocused(true);
+      },
+      'diff:blur': () => {
+        if (!options.diffFocused()) return false;
+        options.setDiffFocused(false);
+      },
+    },
+  });
+  useOverlayDismissals(overlay, options.closeOverlay);
+
+  options.router?.configure({
+    onNotice: text => composer.flash(text, 1500),
+    onCommand: name => {
+      if (!options.ready() || overlay.active || options.isClosing()) return false;
+      void options.command(`/${name}`);
+    },
+  });
+}

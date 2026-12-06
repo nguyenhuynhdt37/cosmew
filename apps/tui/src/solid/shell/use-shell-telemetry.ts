@@ -1,0 +1,194 @@
+import {
+  batch,
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+  type Accessor,
+} from 'solid-js';
+import {basename} from 'node:path';
+import {selectRecentSessions} from '../../core/features/welcome/hero-logic';
+import {sessionDisplayCost} from '../../core/features/usage/logic';
+import type {ClientStatus, CosmewClient} from '../contexts/client';
+import type {OverlayRouter} from '../contexts/overlay';
+import type {ThemeValue} from '../contexts/theme';
+import {titlePart} from './command-choice-dialog';
+
+export interface ShellTelemetryOptions {
+  client: CosmewClient;
+  status: Accessor<ClientStatus>;
+  revision: Accessor<unknown>;
+  theme: ThemeValue;
+  overlay: OverlayRouter;
+  terminal: Accessor<{columns: number; rows: number}>;
+  fullscreen: () => boolean;
+  ready: Accessor<boolean>;
+  detailed: Accessor<boolean>;
+  transcriptEmpty: () => boolean;
+  setTerminalTitle?: (title: string) => void;
+}
+
+export function useShellTelemetry(options: ShellTelemetryOptions) {
+  const {client, status, theme, overlay} = options;
+
+  if (options.setTerminalTitle) {
+    const workspace = createMemo(() => titlePart(basename(status().workspace), 24));
+    const sessionTitle = createMemo(() => titlePart(status().sessionTitle ?? '', 64));
+    const attention = createMemo(() => {
+      if (status().pendingPermissions > 0) return 'Approval needed';
+      options.revision();
+      if (client.listPendingQuestions().length > 0) return 'Input needed';
+      if (client.pendingPlanApproval()) return 'Plan review needed';
+    });
+    const terminalTitle = createMemo(() =>
+      ['🐱 Cosmew', attention(), workspace(), sessionTitle()].filter(Boolean).join(' · '),
+    );
+    createEffect(() => options.setTerminalTitle?.(terminalTitle()));
+  }
+
+  const [activityTick, setActivityTick] = createSignal(Date.now());
+  let heartbeat: ReturnType<typeof setTimeout> | undefined;
+  let activityActive = false;
+  const pulseActivity = () => {
+    if (!activityActive) return;
+    clearTimeout(heartbeat);
+    const interval = theme.animate ? 125 : 1000;
+    const now = Date.now();
+    if (now - untrack(activityTick) >= interval) setActivityTick(now);
+    // Streaming publishes drive the spinner when possible. Only a quiet
+    // stream needs its own wakeup, and it only mutates the activity label.
+    heartbeat = setTimeout(pulseActivity, interval);
+  };
+
+  const nextUsage = createMemo(
+    () => {
+      const usage = status().usage;
+      return {context: usage?.responseContext, costUSD: sessionDisplayCost(usage)};
+    },
+    undefined,
+    {
+      equals: (a, b) =>
+        a.costUSD === b.costUSD &&
+        a.context?.usedTokens === b.context?.usedTokens &&
+        a.context?.modelLimitTokens === b.context?.modelLimitTokens,
+    },
+  );
+  const [sessionUsage, setSessionUsage] = createSignal(untrack(nextUsage));
+
+  const bindTranscriptUsage = (requestPublish: () => void) => {
+    createComputed(
+      on(
+        nextUsage,
+        usage => {
+          if (client.isSending()) requestPublish();
+          else setSessionUsage(usage);
+        },
+        {defer: true},
+      ),
+    );
+  };
+
+  const preferences = createMemo(() => {
+    options.revision();
+    return client.userPreferences();
+  });
+  const [appliedVerbose, setAppliedVerbose] = createSignal(untrack(preferences).verbose);
+  const [appliedShowTurnDuration, setAppliedShowTurnDuration] = createSignal(untrack(preferences).showTurnDuration);
+  let deferredFromOverlay = false;
+  createEffect(() => {
+    const nextVerbose = preferences().verbose;
+    const nextShowTurnDuration = preferences().showTurnDuration;
+    const paused = !!overlay.active;
+    if (untrack(appliedVerbose) === nextVerbose && untrack(appliedShowTurnDuration) === nextShowTurnDuration) {
+      if (!paused) deferredFromOverlay = false;
+      return;
+    }
+    // Defer transcript preference rebuilds while an overlay (e.g. /config) is open so
+    // toggling Verbose or Show turn duration never blocks dialog input on long sessions.
+    if (paused) {
+      deferredFromOverlay = true;
+      return;
+    }
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
+      deferredFromOverlay = false;
+      batch(() => {
+        setAppliedVerbose(nextVerbose);
+        setAppliedShowTurnDuration(nextShowTurnDuration);
+      });
+    };
+    if (deferredFromOverlay) {
+      const timer = setTimeout(apply, 0);
+      onCleanup(() => {
+        cancelled = true;
+        clearTimeout(timer);
+      });
+      return;
+    }
+    queueMicrotask(apply);
+    onCleanup(() => {
+      cancelled = true;
+    });
+  });
+
+  const showHero = createMemo(() => options.fullscreen() && !options.detailed() && options.transcriptEmpty());
+  const heroRows = () => Math.max(1, options.terminal().rows - 6 - (status().sessionTitle ? 1 : 0));
+  const heroContext = createMemo(
+    () => {
+      if (!showHero() || !options.ready()) return;
+      const {activeSessionId, messageCount, activeAccount, workspace} = status();
+      return [activeSessionId, messageCount, activeAccount?.id, workspace] as const;
+    },
+    undefined,
+    {
+      equals: (previous, next) =>
+        previous === next || (!!previous && !!next && previous.every((value, index) => value === next[index])),
+    },
+  );
+  const heroMetadata = createMemo(
+    on(heroContext, context => {
+      if (!context) return;
+      const read = <T>(report: () => T): T | undefined => {
+        try {
+          return report();
+        } catch {
+          return undefined;
+        }
+      };
+      const [activeSessionId, , , workspace] = context;
+      const sessions = read(() => client.listSessions?.()) ?? [];
+      const servers = read(() => client.mcpServers?.()?.servers) ?? [];
+      return {
+        recentSessions: selectRecentSessions(sessions, activeSessionId, workspace),
+        skillCount: read(() => client.skills?.()?.skills.length) ?? 0,
+        mcpConnected: servers.filter(server => server.status === 'connected').length,
+        mcpTotal: servers.length,
+      };
+    }),
+  );
+
+  return {
+    activityTick,
+    setActivityTick,
+    pulseActivity,
+    setActivityActive: (active: boolean) => {
+      activityActive = active;
+    },
+    stopHeartbeat: () => clearTimeout(heartbeat),
+    syncUsageOnPublish: () => {
+      setSessionUsage(untrack(nextUsage));
+      pulseActivity();
+    },
+    sessionUsage,
+    bindTranscriptUsage,
+    appliedVerbose,
+    appliedShowTurnDuration,
+    showHero,
+    heroRows,
+    heroMetadata,
+  };
+}

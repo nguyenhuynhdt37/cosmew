@@ -1,0 +1,155 @@
+/** @jsxImportSource @opentui/solid */
+import {onCleanup, Show} from 'solid-js';
+import type {CommandChoice} from '../../core/features/commands';
+import type {OverlayRouter} from '../contexts/overlay';
+import {useTheme} from '../contexts/theme';
+import {cancelledResult, closedResult, commandResult} from '../features/panels';
+import {PickerDialog} from '../features/picker';
+import {Box, LiveDialog, TextLine, safeText} from '../ui';
+
+export function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+export function titlePart(text: string, limit: number): string {
+  const characters = [
+    ...safeText(text)
+      .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+      .trim(),
+  ];
+  return characters.length <= limit ? characters.join('') : `${characters.slice(0, limit - 1).join('')}…`;
+}
+
+export function dismissalResult(route: string, raw: string) {
+  switch (route) {
+    case 'sessions':
+      return cancelledResult(raw, 'Resume');
+    case 'models':
+      return cancelledResult(raw, 'Model picker');
+    case 'effort':
+      return cancelledResult(raw, 'Effort');
+    case 'themes':
+      return cancelledResult(raw, 'Theme picker');
+    case 'rewind':
+      return cancelledResult(raw, 'Rewind');
+    case 'undo':
+      return cancelledResult(raw, 'Undo');
+    case 'connect':
+    case 'accounts':
+    case 'logout':
+      return cancelledResult(raw, 'Account');
+    case 'diff':
+      return commandResult(raw, 'Diff panel hidden');
+    default:
+      return closedResult(raw, route === 'settings' ? 'config' : route);
+  }
+}
+
+export function CommandChoiceDialog(props: {
+  title: string;
+  choices: readonly CommandChoice[];
+  writeKey?: boolean;
+  width: number;
+  finish(selection?: {id: string; write: boolean}): void;
+}) {
+  let highlighted = props.choices[0]?.id;
+  onCleanup(() => props.finish());
+  return (
+    <PickerDialog
+      title={props.title}
+      items={props.choices}
+      width={props.width}
+      message={props.writeKey ? 'Enter to copy · w to save to a file' : undefined}
+      onHighlight={item => {
+        highlighted = item.id;
+      }}
+      onSelect={item => props.finish({id: item.id, write: false})}
+      onTextKey={
+        props.writeKey
+          ? key => {
+              if (key !== 'w' || !highlighted) return false;
+              props.finish({id: highlighted, write: true});
+              return true;
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+export function openCommandChoiceDialog(
+  overlay: OverlayRouter,
+  signal: AbortSignal,
+  title: string,
+  choices: readonly CommandChoice[],
+  writeKey: boolean | undefined,
+  width: () => number,
+): Promise<{id: string; write: boolean} | undefined> {
+  return new Promise(resolve => {
+    const cancel = () => resolve(undefined);
+    signal.addEventListener('abort', cancel, {once: true});
+    overlay.open('command-choice', () => (
+      <CommandChoiceDialog
+        title={title}
+        choices={choices}
+        writeKey={writeKey}
+        width={width()}
+        finish={selection => {
+          signal.removeEventListener('abort', cancel);
+          resolve(selection);
+          if (selection) overlay.close();
+        }}
+      />
+    ));
+  });
+}
+
+export function ShellOverlayLayer(props: {
+  overlay: OverlayRouter;
+  columns: number;
+  rows: number;
+  detailed: boolean;
+  textSelection: boolean;
+  selectionMessage: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Show when={props.overlay.active?.content} keyed>
+      {content => (
+        <Box
+          flexDirection="column"
+          flexShrink={0}
+          position={props.overlay.active?.fullScreen ? 'absolute' : 'relative'}
+          top={0}
+          left={0}
+          width={props.columns}
+          overflow="hidden"
+          backgroundColor={theme.color('background')}
+        >
+          <Show when={props.textSelection}>
+            <TextLine color={theme.color('info')}>{props.selectionMessage}</TextLine>
+          </Show>
+          <LiveDialog
+            rows={Math.max(
+              1,
+              props.rows -
+                (props.overlay.active?.fullScreen
+                  ? 0
+                  : (props.overlay.active?.id === 'theme' && props.rows < 20 ? 5 : 1) + (props.detailed ? 2 : 0)) -
+                (props.textSelection ? 1 : 0),
+            )}
+          >
+            {typeof content === 'function' ? content() : content}
+          </LiveDialog>
+        </Box>
+      )}
+    </Show>
+  );
+}

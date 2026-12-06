@@ -11,7 +11,18 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {Box, Panel, SearchBox, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {
+  Box,
+  Panel,
+  SearchBox,
+  Text,
+  TextLine,
+  createDialogStack,
+  safeText,
+  useDialogRows,
+  useFilterableList,
+  useUiTheme,
+} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 
@@ -41,12 +52,12 @@ export function HooksDialog(
   const muted = () => theme.color('foregroundMuted');
   const warn = () => theme.color('warning');
   const [viewMode, setViewMode] = createSignal<'auto' | 'handlers' | 'events'>('auto');
-  const [cursor, setCursor] = createSignal(0);
-  const [eventCursor, setEventCursor] = createSignal(0);
   const [inspectorCursor, setInspectorCursor] = createSignal(0);
-  const [inspectedEvent, setInspectedEvent] = createSignal<HookEventName | null>(null);
-  const [query, setQuery] = createSignal('');
-  const [filtering, setFiltering] = createSignal(false);
+  const stack = createDialogStack<'main' | {kind: 'inspect'; event: HookEventName}>('main');
+  const inspectedEvent = () => {
+    const current = stack.current();
+    return current === 'main' ? null : current.event;
+  };
 
   const effectiveView = () => {
     if (!snapshot().supported) return 'handlers';
@@ -68,29 +79,6 @@ export function HooksDialog(
     snapshot().untrustedRepoCount ?? Math.max(0, (snapshot().untrustedPendingCount ?? 0) - pluginUntrusted());
   const hookIssues = () => snapshot().diagnostics ?? [];
 
-  const filteredHooks = createMemo(() => {
-    const q = query().trim().toLocaleLowerCase();
-    if (!q) return hooks();
-    return hooks().filter(hook =>
-      `${hook.scope} ${hook.pluginId ?? ''} ${hook.event} ${hook.matcher ?? ''} ${hook.handlerType ?? 'command'} ${hook.command} ${hook.statusMessage ?? ''}`
-        .toLocaleLowerCase()
-        .includes(q),
-    );
-  });
-
-  const filteredEvents = createMemo(() => {
-    const q = query().trim().toLocaleLowerCase();
-    if (!q) return HOOK_EVENTS;
-    return HOOK_EVENTS.filter(
-      ev => ev.toLocaleLowerCase().includes(q) || HOOK_EVENT_DESCRIPTIONS[ev].toLocaleLowerCase().includes(q),
-    );
-  });
-
-  const clampedCursor = () => Math.min(cursor(), Math.max(0, filteredHooks().length - 1));
-  const clampedEventCursor = () => Math.min(eventCursor(), Math.max(0, filteredEvents().length - 1));
-  const selectedHook = () => filteredHooks()[clampedCursor()];
-  const selectedEvent = () => filteredEvents()[clampedEventCursor()];
-
   const bannerLines = () =>
     (snapshot().supported && snapshot().disabledReason ? 1 : 0) +
     (snapshot().supported && pluginUntrusted() > 0 ? 1 : 0) +
@@ -104,11 +92,22 @@ export function HooksDialog(
       Math.min(size.visibleRows, Math.max(2, (availableRows() ?? 24) - (size.width < 64 ? 8 : 9) - bannerLines())),
     );
 
-  const firstHandler = () => Math.max(0, clampedCursor() - listRows() + 1);
-  const visibleHandlers = createMemo(() => filteredHooks().slice(firstHandler(), firstHandler() + listRows()));
+  const handlerList = useFilterableList({
+    items: hooks,
+    match: (hook, q) =>
+      `${hook.scope} ${hook.pluginId ?? ''} ${hook.event} ${hook.matcher ?? ''} ${hook.handlerType ?? 'command'} ${hook.command} ${hook.statusMessage ?? ''}`
+        .toLocaleLowerCase()
+        .includes(q),
+    pageSize: listRows,
+  });
 
-  const firstEvent = () => Math.max(0, clampedEventCursor() - listRows() + 1);
-  const visibleEvents = createMemo(() => filteredEvents().slice(firstEvent(), firstEvent() + listRows()));
+  const eventList = useFilterableList<HookEventName>({
+    items: HOOK_EVENTS,
+    match: (ev, q) => ev.toLocaleLowerCase().includes(q) || HOOK_EVENT_DESCRIPTIONS[ev].toLocaleLowerCase().includes(q),
+    pageSize: listRows,
+  });
+
+  const activeList = () => (effectiveView() === 'events' ? eventList : handlerList);
 
   const inspectorActions = createMemo(() => {
     const items: {id: 'back' | 'plugins'; label: string}[] = [{id: 'back', label: 'Back to hook events'}];
@@ -119,7 +118,7 @@ export function HooksDialog(
   });
 
   createEffect(() => {
-    props.onSubflowChange?.(Boolean(filtering() || query() || inspectedEvent()));
+    props.onSubflowChange?.(Boolean(activeList().filtering() || activeList().query() || inspectedEvent()));
   });
 
   useKeymap({
@@ -128,54 +127,46 @@ export function HooksDialog(
         setInspectorCursor(n => Math.max(0, n - 1));
         return;
       }
-      if (effectiveView() === 'events') {
-        setEventCursor(n => Math.max(0, n - 1));
-        return;
-      }
-      setCursor(n => Math.max(0, n - 1));
+      activeList().move(-1);
     },
     next: () => {
       if (inspectedEvent()) {
         setInspectorCursor(n => Math.min(Math.max(0, inspectorActions().length - 1), n + 1));
         return;
       }
-      if (effectiveView() === 'events') {
-        setEventCursor(n => Math.max(0, Math.min(Math.max(0, filteredEvents().length - 1), n + 1)));
-        return;
-      }
-      setCursor(n => Math.max(0, Math.min(Math.max(0, filteredHooks().length - 1), n + 1)));
+      activeList().move(1);
     },
     submit: () => {
-      if (filtering()) {
-        setFiltering(false);
+      const list = activeList();
+      if (list.filtering()) {
+        list.setFiltering(false);
         return;
       }
       if (inspectedEvent()) {
         const chosen = inspectorActions()[inspectorCursor()];
-        setInspectedEvent(null);
+        stack.pop();
         setInspectorCursor(0);
         if (chosen?.id === 'plugins') props.onOpenPlugins?.();
         return;
       }
       if (effectiveView() === 'events') {
-        const ev = selectedEvent();
+        const ev = eventList.selected();
         if (ev) {
           setInspectorCursor(0);
-          setInspectedEvent(ev);
+          stack.push({kind: 'inspect', event: ev});
         }
       }
     },
     close: () => {
-      if (inspectedEvent()) {
-        setInspectedEvent(null);
+      if (stack.canPop()) {
+        stack.pop();
         setInspectorCursor(0);
         return;
       }
-      if (filtering() || query()) {
-        setFiltering(false);
-        setQuery('');
-        setCursor(0);
-        setEventCursor(0);
+      const list = activeList();
+      if (list.filtering() || list.query()) {
+        handlerList.clearFilter();
+        eventList.clearFilter();
         return;
       }
       overlay.close();
@@ -199,38 +190,22 @@ export function HooksDialog(
           key.rightArrow
         )
           return;
-        if (filtering()) {
-          if (key.backspace || key.delete) {
-            setQuery(value => Array.from(value).slice(0, -1).join(''));
-            setCursor(0);
-            setEventCursor(0);
-            return true;
-          }
-          if (input) {
-            setQuery(value => (value + safeText(input).replace(/\n/g, '')).slice(0, 256));
-            setCursor(0);
-            setEventCursor(0);
-            return true;
-          }
-          return;
-        }
+        const list = activeList();
+        if (list.filtering()) return list.handleFilterKey(input, key);
         const lower = input.toLowerCase();
         if (input === '/' && !inspectedEvent() && (effectiveView() === 'events' || hooks().length > 0)) {
-          setFiltering(true);
-          setCursor(0);
-          setEventCursor(0);
+          list.setFiltering(true);
+          list.setIndex(0);
           return true;
         }
         if (lower === 'v' && snapshot().supported && !inspectedEvent()) {
           setViewMode(effectiveView() === 'events' ? 'handlers' : 'events');
-          setQuery('');
-          setFiltering(false);
-          setCursor(0);
-          setEventCursor(0);
+          handlerList.clearFilter();
+          eventList.clearFilter();
           return true;
         }
         if (lower === 'b' && props.onOpenPlugins && (pluginUntrusted() > 0 || inspectedEvent())) {
-          setInspectedEvent(null);
+          if (stack.canPop()) stack.pop();
           props.onOpenPlugins();
           return true;
         }
@@ -260,13 +235,11 @@ export function HooksDialog(
         <Show
           when={eventHooks().length > 0}
           fallback={
-            <>
-              <TextLine color={muted()}>
-                {inst() > 0
-                  ? 'Installed plugin hooks for this event are disabled or awaiting SHA-256 trust in Plugins.'
-                  : `No active handlers. Configure in ~/.cosmew/settings.json (hooks.${ev}) or install a plugin.`}
-              </TextLine>
-            </>
+            <TextLine color={muted()}>
+              {inst() > 0
+                ? 'Installed plugin hooks for this event are disabled or awaiting SHA-256 trust in Plugins.'
+                : `No active handlers. Configure in ~/.cosmew/settings.json (hooks.${ev}) or install a plugin.`}
+            </TextLine>
           }
         >
           <For each={eventHooks().slice(0, 5)}>
@@ -288,156 +261,161 @@ export function HooksDialog(
     );
   };
 
-  const mainHooksBody = () => (
-    <>
-      <Show when={!props.embedded}>
-        <Text bold color={ui.color('rule')}>
-          Hooks
-        </Text>
-      </Show>
-      <TextLine>
-        {snapshot().supported
-          ? `${hooks().length} active hook${hooks().length === 1 ? '' : 's'} on ${configuredEventsCount()}/${HOOK_EVENTS.length} events · ${snapshot().enabled === false ? 'paused' : 'active'}`
-          : 'Not implemented'}
-      </TextLine>
-      <Show when={!snapshot().supported}>
-        <TextLine>No hooks configured.</TextLine>
-        <TextLine color={muted()}>Hook execution is not supported by this backend.</TextLine>
-      </Show>
-      <Show when={snapshot().supported && snapshot().disabledReason ? snapshot().disabledReason : undefined}>
-        {reason => <TextLine color={warn()}>{safeText(reason())}</TextLine>}
-      </Show>
-      <Show when={snapshot().supported && pluginUntrusted() > 0}>
-        <TextLine color={warn()}>
-          {`${pluginUntrusted()} plugin hook${pluginUntrusted() === 1 ? '' : 's'} paused until trusted${props.onOpenPlugins ? ' · b review plugins' : ' in /plugin.'}`}
+  const mainHooksBody = () => {
+    const currentList = () => activeList();
+    const handlerWin = () => handlerList.windowed();
+    const eventWin = () => eventList.windowed();
+    return (
+      <>
+        <Show when={!props.embedded}>
+          <Text bold color={ui.color('rule')}>
+            Hooks
+          </Text>
+        </Show>
+        <TextLine>
+          {snapshot().supported
+            ? `${hooks().length} active hook${hooks().length === 1 ? '' : 's'} on ${configuredEventsCount()}/${HOOK_EVENTS.length} events · ${snapshot().enabled === false ? 'paused' : 'active'}`
+            : 'Not implemented'}
         </TextLine>
-      </Show>
-      <Show when={snapshot().supported && repoUntrusted() > 0}>
-        <TextLine color={warn()}>
-          {`${repoUntrusted()} repository hook${repoUntrusted() === 1 ? '' : 's'} ignored until trusted${props.onOpenPermissions ? ' · p review' : ' in /permissions.'}`}
+        <Show when={!snapshot().supported}>
+          <TextLine>No hooks configured.</TextLine>
+          <TextLine color={muted()}>Hook execution is not supported by this backend.</TextLine>
+        </Show>
+        <Show when={snapshot().supported && snapshot().disabledReason ? snapshot().disabledReason : undefined}>
+          {reason => <TextLine color={warn()}>{safeText(reason())}</TextLine>}
+        </Show>
+        <Show when={snapshot().supported && pluginUntrusted() > 0}>
+          <TextLine color={warn()}>
+            {`${pluginUntrusted()} plugin hook${pluginUntrusted() === 1 ? '' : 's'} paused until trusted${props.onOpenPlugins ? ' · b review plugins' : ' in /plugin.'}`}
+          </TextLine>
+        </Show>
+        <Show when={snapshot().supported && repoUntrusted() > 0}>
+          <TextLine color={warn()}>
+            {`${repoUntrusted()} repository hook${repoUntrusted() === 1 ? '' : 's'} ignored until trusted${props.onOpenPermissions ? ' · p review' : ' in /permissions.'}`}
+          </TextLine>
+        </Show>
+        <Show when={snapshot().supported && (availableRows() ?? 24) >= 16 && hookIssues().length > 0}>
+          <For each={hookIssues().slice(0, 2)}>
+            {diag => <TextLine color={warn()}>{`⚠ ${safeText(diag)}`}</TextLine>}
+          </For>
+        </Show>
+        <Show when={currentList().filtering() || currentList().query()}>
+          <SearchBox
+            value={currentList().query()}
+            placeholder={effectiveView() === 'events' ? 'Filter lifecycle events…' : 'Filter hooks…'}
+            width={size.width - 4}
+            focused={currentList().filtering()}
+          />
+        </Show>
+        <Show
+          when={effectiveView() === 'events'}
+          fallback={
+            <>
+              <Show when={snapshot().supported && hooks().length === 0}>
+                <TextLine color={muted()}>Configure hooks in ~/.cosmew/settings.json or install a plugin.</TextLine>
+              </Show>
+              <Show when={handlerList.query() && handlerList.filtered().length === 0}>
+                <TextLine color={warn()}>No matching hooks. Press Esc to clear filter.</TextLine>
+              </Show>
+              <Show when={handlerWin().items.length > 0}>
+                <Box
+                  flexDirection="column"
+                  onMouseScroll={event => {
+                    if (handlerList.filtered().length > 0 && event.scroll) {
+                      handlerList.move(event.scroll.direction === 'up' ? -1 : 1);
+                    }
+                  }}
+                >
+                  <OptionList
+                    width={size.width - 4}
+                    cursor={handlerList.index() - handlerWin().start}
+                    onCursorChange={index => handlerList.setIndex(handlerWin().start + index)}
+                    items={handlerWin().items.map((hook, index) => {
+                      const scopeLabel =
+                        hook.scope === 'plugin' && hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : hook.scope;
+                      const typeTag =
+                        hook.handlerType === 'mcp_tool'
+                          ? 'mcp'
+                          : hook.handlerType === 'http'
+                            ? 'http'
+                            : hook.handlerType === 'prompt'
+                              ? 'prompt'
+                              : hook.handlerType === 'agent'
+                                ? 'agent'
+                                : '';
+                      const tags = [
+                        typeTag,
+                        hook.async ? 'async' : '',
+                        hook.onFailure === 'block' ? 'fail-closed' : '',
+                      ].filter(Boolean);
+                      const suffix = tags.length ? ` · ${tags.join(' · ')}` : '';
+                      const label = `[${scopeLabel}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
+                      return {id: String(handlerWin().start + index), label: safeText(label), numbered: false};
+                    })}
+                  />
+                </Box>
+              </Show>
+              <Show when={handlerList.selected()}>
+                {sel => (
+                  <TextLine color={muted()}>
+                    {`Target: ${safeText(sel().command)}${sel().statusMessage ? ` (${safeText(sel().statusMessage!)})` : ''}`}
+                  </TextLine>
+                )}
+              </Show>
+            </>
+          }
+        >
+          <Show when={size.width >= 64}>
+            <TextLine color={muted()}>{'  Event                 Inst  Act   Description'}</TextLine>
+          </Show>
+          <Show when={eventList.query() && eventList.filtered().length === 0}>
+            <TextLine color={warn()}>No matching hook events. Press Esc to clear filter.</TextLine>
+          </Show>
+          <Show when={eventWin().items.length > 0}>
+            <Box
+              flexDirection="column"
+              onMouseScroll={event => {
+                if (eventList.filtered().length > 0 && event.scroll) {
+                  eventList.move(event.scroll.direction === 'up' ? -1 : 1);
+                }
+              }}
+            >
+              <OptionList
+                width={size.width - 4}
+                cursor={eventList.index() - eventWin().start}
+                onCursorChange={index => eventList.setIndex(eventWin().start + index)}
+                items={eventWin().items.map(ev => {
+                  const inst = installedCounts()[ev] ?? 0;
+                  const act = activeCounts()[ev] ?? 0;
+                  const label =
+                    size.width >= 64
+                      ? `${ev.padEnd(20)}  ${String(inst).padStart(4)}  ${String(act).padStart(4)}  ${HOOK_EVENT_DESCRIPTIONS[ev]}`
+                      : `${ev.padEnd(20)} ${inst}/${act}`;
+                  return {id: ev, label: safeText(label), numbered: false};
+                })}
+              />
+            </Box>
+          </Show>
+          <Show when={size.width < 64 && eventList.selected()}>
+            {ev => (
+              <TextLine color={muted()} width={size.width - 4} wrap="truncate">
+                {HOOK_EVENT_DESCRIPTIONS[ev()]}
+              </TextLine>
+            )}
+          </Show>
+        </Show>
+        <TextLine color={muted()}>
+          {currentList().filtering()
+            ? 'Type to filter · Enter finish · Esc clear'
+            : !snapshot().supported
+              ? 'Hooks never grant permissions · Esc to close'
+              : size.width < 64
+                ? `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'hooks' : 'events'} · Esc close`
+                : `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'handlers' : 'events'} · / filter${pluginUntrusted() > 0 && props.onOpenPlugins ? ' · b plugins' : ''}${repoUntrusted() > 0 && props.onOpenPermissions ? ' · p permissions' : ''} · Esc to close`}
         </TextLine>
-      </Show>
-      <Show when={snapshot().supported && (availableRows() ?? 24) >= 16 && hookIssues().length > 0}>
-        <For each={hookIssues().slice(0, 2)}>{diag => <TextLine color={warn()}>{`⚠ ${safeText(diag)}`}</TextLine>}</For>
-      </Show>
-      <Show when={filtering() || query()}>
-        <SearchBox
-          value={query()}
-          placeholder={effectiveView() === 'events' ? 'Filter lifecycle events…' : 'Filter hooks…'}
-          width={size.width - 4}
-          focused={filtering()}
-        />
-      </Show>
-      <Show
-        when={effectiveView() === 'events'}
-        fallback={
-          <>
-            <Show when={snapshot().supported && hooks().length === 0}>
-              <TextLine color={muted()}>Configure hooks in ~/.cosmew/settings.json or install a plugin.</TextLine>
-            </Show>
-            <Show when={query() && filteredHooks().length === 0}>
-              <TextLine color={warn()}>No matching hooks. Press Esc to clear filter.</TextLine>
-            </Show>
-            <Show when={visibleHandlers().length > 0}>
-              <Box
-                flexDirection="column"
-                onMouseScroll={event => {
-                  if (filteredHooks().length > 0 && event.scroll) {
-                    const delta = event.scroll.direction === 'up' ? -1 : 1;
-                    setCursor(n => Math.max(0, Math.min(Math.max(0, filteredHooks().length - 1), n + delta)));
-                  }
-                }}
-              >
-                <OptionList
-                  width={size.width - 4}
-                  cursor={clampedCursor() - firstHandler()}
-                  onCursorChange={index => setCursor(firstHandler() + index)}
-                  items={visibleHandlers().map((hook, index) => {
-                    const scopeLabel =
-                      hook.scope === 'plugin' && hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : hook.scope;
-                    const typeTag =
-                      hook.handlerType === 'mcp_tool'
-                        ? 'mcp'
-                        : hook.handlerType === 'http'
-                          ? 'http'
-                          : hook.handlerType === 'prompt'
-                            ? 'prompt'
-                            : hook.handlerType === 'agent'
-                              ? 'agent'
-                              : '';
-                    const tags = [
-                      typeTag,
-                      hook.async ? 'async' : '',
-                      hook.onFailure === 'block' ? 'fail-closed' : '',
-                    ].filter(Boolean);
-                    const suffix = tags.length ? ` · ${tags.join(' · ')}` : '';
-                    const label = `[${scopeLabel}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
-                    return {id: String(firstHandler() + index), label: safeText(label), numbered: false};
-                  })}
-                />
-              </Box>
-            </Show>
-            <Show when={selectedHook()}>
-              {sel => (
-                <TextLine color={muted()}>
-                  {`Target: ${safeText(sel().command)}${sel().statusMessage ? ` (${safeText(sel().statusMessage!)})` : ''}`}
-                </TextLine>
-              )}
-            </Show>
-          </>
-        }
-      >
-        <Show when={size.width >= 64}>
-          <TextLine color={muted()}>{'  Event                 Inst  Act   Description'}</TextLine>
-        </Show>
-        <Show when={query() && filteredEvents().length === 0}>
-          <TextLine color={warn()}>No matching hook events. Press Esc to clear filter.</TextLine>
-        </Show>
-        <Show when={visibleEvents().length > 0}>
-          <Box
-            flexDirection="column"
-            onMouseScroll={event => {
-              if (filteredEvents().length > 0 && event.scroll) {
-                const delta = event.scroll.direction === 'up' ? -1 : 1;
-                setEventCursor(n => Math.max(0, Math.min(Math.max(0, filteredEvents().length - 1), n + delta)));
-              }
-            }}
-          >
-            <OptionList
-              width={size.width - 4}
-              cursor={clampedEventCursor() - firstEvent()}
-              onCursorChange={index => setEventCursor(firstEvent() + index)}
-              items={visibleEvents().map(ev => {
-                const inst = installedCounts()[ev] ?? 0;
-                const act = activeCounts()[ev] ?? 0;
-                const label =
-                  size.width >= 64
-                    ? `${ev.padEnd(20)}  ${String(inst).padStart(4)}  ${String(act).padStart(4)}  ${HOOK_EVENT_DESCRIPTIONS[ev]}`
-                    : `${ev.padEnd(20)} ${inst}/${act}`;
-                return {id: ev, label: safeText(label), numbered: false};
-              })}
-            />
-          </Box>
-        </Show>
-        <Show when={size.width < 64 && selectedEvent()}>
-          {ev => (
-            <TextLine color={muted()} width={size.width - 4} wrap="truncate">
-              {HOOK_EVENT_DESCRIPTIONS[ev()]}
-            </TextLine>
-          )}
-        </Show>
-      </Show>
-      <TextLine color={muted()}>
-        {filtering()
-          ? 'Type to filter · Enter finish · Esc clear'
-          : !snapshot().supported
-            ? 'Hooks never grant permissions · Esc to close'
-            : size.width < 64
-              ? `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'hooks' : 'events'} · Esc close`
-              : `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'handlers' : 'events'} · / filter${pluginUntrusted() > 0 && props.onOpenPlugins ? ' · b plugins' : ''}${repoUntrusted() > 0 && props.onOpenPermissions ? ' · p permissions' : ''} · Esc to close`}
-      </TextLine>
-    </>
-  );
+      </>
+    );
+  };
 
   const body = () => (
     <Show when={inspectedEvent()} fallback={mainHooksBody()}>
