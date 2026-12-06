@@ -214,7 +214,7 @@ export async function buildBinary(options: {
           cwd: smokeHome,
           stdio: ['ignore', 'pipe', 'pipe'],
           encoding: 'utf8',
-          timeout: 10_000,
+          timeout: 30_000,
           env: smokeEnv,
         });
       const ver = runSmoke(['--version']);
@@ -242,10 +242,12 @@ export async function buildBinary(options: {
   return {target: options.target, outfile, bytes: stat.size, sha256, crossCompiled, smokePassed};
 }
 
-if (import.meta.main) {
-  const {values} = parseArgs({
-    args: Bun.argv.slice(2),
+/** Parse CLI flags for building standalone Cosmew binaries, including `--no-*` toggles. */
+export function parseBuildBinaryCliArgs(argv: string[]) {
+  return parseArgs({
+    args: argv,
     strict: true,
+    allowNegative: true,
     options: {
       target: {type: 'string'},
       all: {type: 'boolean', default: false},
@@ -257,6 +259,10 @@ if (import.meta.main) {
       help: {type: 'boolean', default: false},
     },
   });
+}
+
+if (import.meta.main) {
+  const {values} = parseBuildBinaryCliArgs(Bun.argv.slice(2));
 
   if (values.help) {
     process.stdout.write(

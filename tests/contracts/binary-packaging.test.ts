@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
-import {BINARY_TARGETS} from '../../scripts/build-binary';
+import {BINARY_TARGETS, parseBuildBinaryCliArgs} from '../../scripts/build-binary';
 import {
   generateWrapperBinSource,
   MAIN_NPM_PACKAGE,
@@ -163,6 +163,22 @@ describe('npm multi-platform staging and wrapper execution', () => {
     expect(inferDistTag('0.3.0-beta.2')).toBe('beta');
     expect(inferDistTag('0.3.0-rc.1')).toBe('rc');
     expect(inferDistTag('0.3.0-1')).toBe('next');
+  });
+
+  test('parseBuildBinaryCliArgs accepts --no-checksum alongside release build flags', () => {
+    const {values} = parseBuildBinaryCliArgs([
+      '--target',
+      'darwin-arm64',
+      '--outdir',
+      'dist/bin',
+      '--smoke',
+      '--no-checksum',
+    ]);
+    expect(values.target).toBe('darwin-arm64');
+    expect(values.outdir).toBe('dist/bin');
+    expect(values.smoke).toBe(true);
+    expect(values.checksum).toBe(false);
+    expect(values.minify).toBe(true);
   });
 
   test('publishStagedPackages publishes platform packages and verifies registry visibility before wrapper', async () => {
