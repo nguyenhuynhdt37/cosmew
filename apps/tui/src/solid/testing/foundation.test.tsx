@@ -85,6 +85,10 @@ test('ListPicker filters, navigates, selects and cancels', async () => {
   view.stdin.write('\r');
   await settle();
   expect(selected).toHaveLength(2);
+  // First Esc clears 'zzz'; second Esc triggers onCancel when query is empty.
+  view.stdin.write('\u001b');
+  await settle();
+  expect(cancelled).toBe(0);
   view.stdin.write('\u001b');
   await settle();
   expect(cancelled).toBe(1);
@@ -252,6 +256,8 @@ test('overlay input never reaches the background composer', async () => {
   await settle();
   expect(view.lastFrame()).toContain('⌕ x');
   expect(view.lastFrame()).not.toContain('draft:x');
+  view.stdin.write('\u001b');
+  await settle();
   view.stdin.write('\u001b');
   await settle();
   view.stdin.write('y');

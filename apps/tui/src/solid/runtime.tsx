@@ -55,6 +55,32 @@ export function formatOsc9Notification(title: string, body: string): string {
   return prefix + cleanBody + terminator;
 }
 
+export function redactBackendDraft(raw: string, maxLen = 160): string | undefined {
+  const clean = sanitizeNotificationText(raw, Infinity);
+  if (!clean) return undefined;
+  const redacted = clean
+    .replace(
+      /-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]+PRIVATE KEY-----|$)/gi,
+      '[REDACTED_KEY]',
+    )
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, '$1[REDACTED]@')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(
+      /\b((?:api[_-]?key|token|secret|password|passwd|auth(?:orization)?)\s*[:=]\s*)(?:'[^']*'|"[^"]*"|[^\s,;]+)/gi,
+      '$1[REDACTED]',
+    )
+    .replace(
+      /\b(?:sk-[a-zA-Z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs]-[0-9A-Za-z-]{10,}|AKIA[0-9A-Z]{12,})\b/g,
+      '[REDACTED]',
+    );
+  if (redacted.length <= maxLen) return redacted;
+  const clipped = redacted
+    .slice(0, Math.max(1, maxLen - 1))
+    .replace(/[\ud800-\udbff]$/u, '')
+    .trimEnd();
+  return `${clipped}…`;
+}
+
 /** The UI owns its terminal lifecycle; the CLI continues to own the SDK/backend. */
 export async function runSolidTui(options: SolidRuntimeOptions, prepared?: PreparedRuntime): Promise<void> {
   const stdin = options.stdin ?? process.stdin;
@@ -75,6 +101,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let stopKeybindings = () => {};
   let finishing: Promise<void> | undefined;
   let shellShutdown: (() => Promise<void>) | undefined;
+  let readDraft: (() => string) | undefined;
   let stopBackend = () => {};
   let stopSelection = () => {};
   let stopNotifications = () => {};
@@ -85,7 +112,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let restoreStdout = () => {};
   let output: ReturnType<typeof frameOutputStream> | undefined;
   let backendFailure:
-    {exitCode: number | null; signalCode: string | null; sessionId?: string; reason: string} | undefined;
+    | {exitCode: number | null; signalCode: string | null; sessionId?: string; reason: string; draft?: string}
+    | undefined;
   let resolveClosed!: () => void;
   const closedSignal = new Promise<void>(resolve => {
     resolveClosed = resolve;
@@ -160,11 +188,18 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     if (remote) {
       stopBackend = remote.onBackendExited(({exitCode, signalCode, reason}) => {
         if (stopping) return;
+        let capturedDraft: string | undefined;
+        try {
+          capturedDraft = redactBackendDraft(readDraft?.() ?? '');
+        } catch {
+          capturedDraft = undefined;
+        }
         backendFailure = {
           exitCode,
           signalCode,
-          sessionId: remote.status().activeSessionId ?? undefined,
+          sessionId: remote.status().activeSessionId ?? options.client.activeSession()?.id ?? undefined,
           reason: sanitizeNotificationText(reason, 200),
+          draft: capturedDraft,
         };
         process.exitCode = 1;
         stop();
@@ -220,6 +255,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         suspend={suspend}
         registerShutdown={shutdown => {
           shellShutdown = shutdown;
+        }}
+        // Keep the idle welcome surface zero-frame; live animations belong to active turn spinners.
+        animateMascot={false}
+        registerDraft={read => {
+          readDraft = read;
         }}
         onSuspend={suspendProcess}
         checkForUpdate={options.checkForUpdate}
@@ -356,13 +396,20 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     }
     if (backendFailure) {
       const width = Math.max(1, renderer?.width ?? options.cols ?? stdout.columns ?? 80);
-      const {exitCode, signalCode, sessionId, reason} = backendFailure;
+      const {exitCode, signalCode, sessionId, reason, draft} = backendFailure;
       const resume = sessionId && /^[a-zA-Z0-9_-]+$/.test(sessionId) ? `cosmew --resume ${sessionId}` : undefined;
       const lines = [
         'Cosmew backend process exited.',
         `BACKEND_EXITED · exit ${exitCode ?? 'unknown'} · signal ${signalCode ?? 'none'}`,
         ...(reason ? [`Reason: ${reason}`] : []),
-        resume ? 'Resume this session:' : 'Run cosmew to restart.',
+        ...(draft
+          ? [
+              `Unsent draft (redacted): ${draft}`,
+              resume
+                ? 'Recovery: copy the draft above if needed, then resume your session:'
+                : 'Recovery: copy the draft above if needed, then run cosmew to restart.',
+            ]
+          : [resume ? 'Resume this session:' : 'Run cosmew to restart.']),
         ...(resume ? (resume.length <= width ? [resume] : ['cosmew --resume \\', sessionId!]) : []),
         'Diagnostic logs: terminal stderr.',
       ];

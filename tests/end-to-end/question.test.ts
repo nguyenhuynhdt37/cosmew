@@ -120,8 +120,9 @@ test('answers with a single choice, a multiple choice and free text reach the mo
   await rows(c.tui!, 1, 'Enter'); // E2E
   await rows(c.tui!, 1, 'Enter'); // free-text row
   await c.tui!.type('lint');
-  await c.tui!.handleKey('Enter');
-  await rows(c.tui!, 1, 'Enter'); // Next: the review tab
+  await c.tui!.handleKey('Enter'); // Confirms custom text and focuses Next
+  expect(c.tui!.computeFrameSnapshot().plainText).toContain('❯ Next');
+  await c.tui!.handleKey('Enter'); // Next: the review tab
   await c.tui!.handleKey('Enter'); // Submit answers
   await c.tui!.idle();
   const text = c.tui!.getTranscript().at(-1)!.content;

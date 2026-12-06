@@ -1,13 +1,15 @@
 /** @jsxImportSource @opentui/solid */
-import {describe, expect, test} from 'bun:test';
+import {describe, expect, setSystemTime, spyOn, test} from 'bun:test';
 
 import type {BackgroundTask, BackgroundTaskEvent} from '@cosmew/sdk';
 import {FutrynError} from '@cosmew/contracts';
+import {ThemeEngine} from '../../../theme/theme';
 import {settle} from '../../../solid/testing/wait';
-import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
+import {dialogFixture, selection, session} from '../../../core/features/picker/test-fixture';
 
 import {renderSolid} from '../../testing/render-solid';
 import {BackgroundTasksDialog} from '.';
+import {AgentConversation} from './conversation';
 
 const normalize = (frame: string) =>
   frame
@@ -235,6 +237,7 @@ describe('BackgroundTasksDialog Ink/Solid frame equivalence', () => {
       fixture.client.createSession();
 
       await settle();
+      setSystemTime(new Date('2026-11-29T00:00:05.000Z'));
       const solid = await renderSolid(() => <BackgroundTasksDialog width={width} visibleRows={8} />, {
         client: fixture.client,
         width,
@@ -243,8 +246,153 @@ describe('BackgroundTasksDialog Ink/Solid frame equivalence', () => {
       try {
         expect(normalize(solid.frame())).toMatchSnapshot();
       } finally {
+        setSystemTime();
         await solid.unmount();
       }
     });
+  }
+});
+
+test('BackgroundTasksDialog creates 0 timers when idle and paints semantic task colors', async () => {
+  const intervalSpy = spyOn(globalThis, 'setInterval');
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+  await themeEngine.initialize();
+  const tokens = themeEngine.getActiveTokens();
+  const doneTask: BackgroundTask = {
+    id: 'done-1',
+    kind: 'shell',
+    status: 'done',
+    description: 'Tests passed',
+    startedAt: '2026-11-29T00:00:00.000Z',
+    outputTail: 'ok',
+    exitCode: 0,
+  };
+  const failedTask: BackgroundTask = {
+    id: 'fail-1',
+    kind: 'shell',
+    status: 'failed',
+    description: 'Build failed',
+    startedAt: '2026-11-29T00:00:00.000Z',
+    outputTail: 'err',
+    exitCode: 1,
+  };
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => [doneTask, failedTask],
+  });
+  fixture.client.createSession();
+  const view = await renderSolid(() => <BackgroundTasksDialog width={90} />, {
+    client: fixture.client,
+    themeEngine,
+    width: 90,
+    rows: 24,
+  });
+  try {
+    expect(intervalSpy).not.toHaveBeenCalled();
+    const hex = (c: {toInts(): number[]}) =>
+      '#' +
+      c
+        .toInts()
+        .slice(0, 3)
+        .map(v => v.toString(16).padStart(2, '0'))
+        .join('');
+    const spans = view.captureSpans().lines.flatMap(l => l.spans);
+    expect(spans.some(s => s.text.includes('✘ failed') && hex(s.fg) === tokens.error.toLowerCase())).toBe(true);
+  } finally {
+    intervalSpy.mockRestore();
+    await view.unmount();
+  }
+});
+
+test('AgentConversation live-refreshes remote session transcript while subagent status stays running', async () => {
+  let stepCount = 1;
+  let getSessionCalls = 0;
+  let listener: (() => void) | undefined;
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'parent', selection, messages: []}),
+    subagents: () => [
+      {
+        id: 'remote-child-1',
+        parentConversationId: 'parent',
+        parentTurnId: null,
+        callId: 'c1',
+        depth: 1,
+        agentType: 'explore',
+        description: 'Remote run',
+        selection,
+        forkContext: false,
+        background: true,
+        status: 'running',
+        toolCount: stepCount,
+        usage: null,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        finishedAt: null,
+        steps: Array.from({length: stepCount}, (_, idx) => ({kind: 'text' as const, text: `Step ${idx + 1}`})),
+        summary: '',
+      },
+    ],
+  });
+  fixture.client.createSession();
+  // Simulate a remote client exposing `.call(...)`
+  const remoteClient = Object.assign(fixture.client, {
+    call: async (method: string, id: string) => {
+      if (method === 'getSession') {
+        getSessionCalls++;
+        return {
+          ...session,
+          id,
+          messages: [
+            {
+              role: 'assistant' as const,
+              content: `Remote message ${getSessionCalls}`,
+              revision: getSessionCalls,
+              state: 'committed' as const,
+            },
+          ],
+        };
+      }
+      return undefined;
+    },
+    onBackgroundTaskEvent: (cb: () => void) => {
+      listener = cb;
+      return () => {
+        listener = undefined;
+      };
+    },
+  });
+
+  const view = await renderSolid(
+    () => (
+      <AgentConversation
+        task={{
+          id: 'remote-child-1',
+          kind: 'agent',
+          status: 'running',
+          description: 'Remote run',
+          outputTail: '',
+          startedAt: '2026-11-29T00:00:00.000Z',
+        }}
+        width={80}
+        onBack={() => {}}
+        onStop={() => {}}
+      />
+    ),
+    {client: remoteClient, width: 80, rows: 24},
+  );
+  try {
+    await Bun.sleep(10);
+    await view.flush();
+    expect(getSessionCalls).toBe(1);
+    expect(view.frame()).toContain('Remote message 1');
+
+    // Status remains 'running', but toolCount/steps change + event arrives -> must re-fetch getSession
+    stepCount = 2;
+    listener?.();
+    await Bun.sleep(10);
+    await view.flush();
+    expect(getSessionCalls).toBeGreaterThanOrEqual(2);
+    expect(view.frame()).toContain('Remote message 2');
+  } finally {
+    await view.unmount();
   }
 });

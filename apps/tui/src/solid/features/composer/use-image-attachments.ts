@@ -133,6 +133,8 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
       const images = client.imageAttachments();
       if (!images.length) {
         setSelectedImage(null);
+      } else if (key.upArrow) {
+        return true;
       } else if (key.leftArrow || key.rightArrow) {
         setSelectedImage(at => Math.max(0, Math.min(images.length - 1, (at ?? 0) + (key.leftArrow ? -1 : 1))));
         return true;

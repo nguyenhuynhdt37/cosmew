@@ -2,12 +2,12 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 
 
   Skills · 1 match
-  ❯ $review          Review changes for…
+  ❯ $review  Review changes for regress…
 ────────────────────────────────────────
 ❯ $rev
 ────────────────────────────────────────

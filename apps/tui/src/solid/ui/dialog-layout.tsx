@@ -116,12 +116,13 @@ export function DialogBody(props: {
   const visible = () => Math.max(0, Math.min(height(), budget() - Number(clipped())));
   const max = () => Math.max(0, height() - visible());
   const start = () => Math.min(offset(), max());
+  const below = () => Math.max(0, height() - start() - visible());
   const scroll = (step: number) => void setOffset(Math.max(0, Math.min(max(), start() + step)));
   useKeybindings(
     {
       Select: {
-        'select:pageUp': () => scroll(-Math.max(1, visible())),
-        'select:pageDown': () => scroll(Math.max(1, visible())),
+        'select:pageUp': () => scroll(-Math.max(1, visible() - 1)),
+        'select:pageDown': () => scroll(Math.max(1, visible() - 1)),
         ...(props.arrowKeys
           ? {
               'select:previous': () => scroll(-1),
@@ -166,7 +167,11 @@ export function DialogBody(props: {
           label={
             props.arrowKeys
               ? `${start() + 1}–${start() + visible()} of ${height()} · ↑/↓ · PgUp/PgDn`
-              : `+${height() - visible()} more lines · PgUp/PgDn`
+              : start() === 0
+                ? `+${below()} more lines · PgUp/PgDn`
+                : below() > 0
+                  ? `↑ ${start()} above · +${below()} more lines · PgUp/PgDn`
+                  : `↑ ${start()} more lines above · PgUp/PgDn`
           }
         />
       ) : null}

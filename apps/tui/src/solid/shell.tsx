@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, on, onCleanup, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
 import {type RemoteCosmewClient} from '@cosmew/sdk';
@@ -19,7 +19,7 @@ import {Box} from './ui';
 import {useTranscript, useDetailedTranscript, taskNotificationSummary} from './features/transcript';
 import {useComposer, editorName} from './features/composer';
 import {createPasteState} from './features/paste';
-import {useNotices} from './features/notices';
+import {Notices, useNotices} from './features/notices';
 import {useDiff, diffPanelLayout, changeReceipt} from './features/diff';
 import {TaskNotifications} from '../core/features/background-tasks/notifications';
 import {readClipboardImage} from '../clipboard';
@@ -64,6 +64,8 @@ export interface SolidShellProps {
   registerShutdown?: (shutdown: () => Promise<void>) => void;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
+  animateMascot?: boolean;
+  registerDraft?: (read: () => string) => void;
 }
 
 /** Sole owner of turns, command tasks and shutdown; feature dialogs only mediate SDK operations. */
@@ -104,9 +106,20 @@ export function SolidShell(props: SolidShellProps) {
     }
   });
   const [textSelection, setTextSelection] = createSignal(false);
+  const [overlayExitHint, setOverlayExitHint] = createSignal<string>();
   const diff = useDiff(() => diffOpen());
-  const layout = () => diffPanelLayout(terminal().columns, diffOpen());
+  const layout = () => diffPanelLayout(terminal().columns, diffOpen() && !detail.detailed);
   const diffHasFocus = () => diffFocused() && layout().visible && !overlay.active && !detail.detailed;
+
+  createEffect(
+    on(
+      () => overlay.active?.id,
+      (id, previousId) => {
+        if (id && id !== previousId && detail.detailed) detail.setDetailed(false);
+      },
+      {defer: true},
+    ),
+  );
 
   let closing = false;
   let mounted = true;
@@ -116,6 +129,18 @@ export function SolidShell(props: SolidShellProps) {
     () => Math.max(1, layout().mainWidth - 2),
     () => telemetry.syncUsageOnPublish(),
   );
+
+  const selectionMessage = () =>
+    `Text selection enabled: drag to select, ${process.platform === 'darwin' ? 'Cmd+C' : 'Ctrl+Shift+C'} to copy. ctrl+q resumes mouse scrolling.`;
+  const warning = () =>
+    [
+      status().permissionMode === 'bypassPermissions' ? 'Bypass active · review with /permissions' : undefined,
+      ready() && status().activeModel && !status().toolsEnabled
+        ? 'Chat only: project tools are unavailable for this model. Choose /model or refresh model metadata.'
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n') || undefined;
 
   const telemetry = useShellTelemetry({
     client,
@@ -128,6 +153,20 @@ export function SolidShell(props: SolidShellProps) {
     ready,
     detailed: () => detail.detailed,
     transcriptEmpty: () => transcript.items.length === 0,
+    extraChromeRows: () => {
+      const cols = Math.max(1, terminal().columns);
+      const warningLines = warning() ? warning()!.split('\n').length : 0;
+      const noticeLines = notices
+        .notices()
+        .reduce((sum, item) => sum + Math.max(1, Math.ceil(item.text.length / Math.max(1, cols - 2))), 0);
+      return (
+        warningLines +
+        noticeLines +
+        (textSelection() ? 1 : 0) +
+        (status().mode !== 'chat' ? 1 : 0) +
+        (status().sandbox.enabled && status().sandboxBlockedOperations > 0 ? 1 : 0)
+      );
+    },
     setTerminalTitle: props.setTerminalTitle,
   });
   telemetry.bindTranscriptUsage(transcript.requestPublish);
@@ -326,6 +365,7 @@ export function SolidShell(props: SolidShellProps) {
     onShellOutput: inlineShell.onShellOutput,
     onShellResult: inlineShell.onShellResult,
   });
+  props.registerDraft?.(() => composer.content);
 
   onCleanup(
     onSelectionCopied(renderer, text => {
@@ -420,6 +460,7 @@ export function SolidShell(props: SolidShellProps) {
     command: shellCommands.command,
     requestExit: lifecycle.requestExit,
     gateExit: gate?.exit,
+    setOverlayExitHint,
   });
 
   const toastInTranscript = () => !scrollBack() && !composer.search && !props.slots?.transcript;
@@ -427,18 +468,6 @@ export function SolidShell(props: SolidShellProps) {
     () => transcript.items.filter(item => item.role === 'user' && !taskNotificationSummary(item.content)).length,
   );
   const activityPhase = createMemo(() => status().phase);
-  const selectionMessage = () =>
-    `Text selection enabled: drag to select, ${process.platform === 'darwin' ? 'Cmd+C' : 'Ctrl+Shift+C'} to copy. ctrl+q resumes mouse scrolling.`;
-  const warning = () =>
-    [
-      textSelection() ? selectionMessage() : undefined,
-      status().permissionMode === 'bypassPermissions' ? 'Bypass active · review with /permissions' : undefined,
-      ready() && status().activeModel && !status().toolsEnabled
-        ? 'Chat only: project tools are unavailable for this model. Choose /model or refresh model metadata.'
-        : undefined,
-    ]
-      .filter(Boolean)
-      .join('\n') || undefined;
 
   return (
     <Box
@@ -449,7 +478,7 @@ export function SolidShell(props: SolidShellProps) {
         paintsCanvas(theme.appearance.theme, theme.engine.colorCapability) ? theme.color('background') : undefined
       }
     >
-      <InputScope active={!overlay.active}>
+      <InputScope active={!overlay.active || detail.detailed}>
         <ShellTranscriptPane
           slot={props.slots?.transcript}
           client={client}
@@ -477,10 +506,14 @@ export function SolidShell(props: SolidShellProps) {
           textSelection={textSelection}
           selectionMessage={selectionMessage}
           toastInTranscript={toastInTranscript}
+          scrollBack={scrollBack}
           showHero={telemetry.showHero}
           heroRows={telemetry.heroRows}
           heroMetadata={telemetry.heroMetadata}
           canUseHero={canUseHero}
+          animateMascot={() =>
+            Boolean(props.animateMascot) && theme.animate && !theme.appearance.animations.reducedMotion
+          }
           onActivityFocus={setFocusedActivity}
           onScrollBack={setScrollBack}
           onExitDetailed={() => detail.setDetailed(false)}
@@ -489,6 +522,14 @@ export function SolidShell(props: SolidShellProps) {
           runSuspended={runSuspended}
           writeTranscript={props.writeTranscript}
           onCommand={raw => void shellCommands.command(raw)}
+          onPrefill={text => {
+            const current = composer.draft.value;
+            const next = current ? (/\s$/.test(current) ? `${current}${text}` : `${current} ${text}`) : text;
+            composer.setDraft(createPasteState(next), true);
+          }}
+          onCycleMode={() => {
+            if (!commandBusy()) void permissions.cycleMode();
+          }}
           onSetDiffOpen={setDiffOpen}
           onSetDiffFocused={setDiffFocused}
         />
@@ -501,7 +542,13 @@ export function SolidShell(props: SolidShellProps) {
               visible={!overlay.active && !detail.detailed}
               maxHeight={overlay.active || detail.detailed ? 0 : undefined}
               overflow="hidden"
+              onMouseDown={() => {
+                if (diffHasFocus()) setDiffFocused(false);
+              }}
             >
+              <Show when={scrollBack() > 0 && !overlay.active && !detail.detailed && notices.notices().length > 0}>
+                <Notices notices={notices.notices()} width={terminal().columns} />
+              </Show>
               <ShellComposerPane
                 theme={theme}
                 status={status}
@@ -519,6 +566,8 @@ export function SolidShell(props: SolidShellProps) {
                     : undefined
                 }
                 warning={warning()}
+                textSelection={textSelection}
+                selectionMessage={selectionMessage}
                 verificationChip={drift.verificationChip()}
                 goalChip={goalChip()}
                 activity={lifecycle.activity}
@@ -537,6 +586,8 @@ export function SolidShell(props: SolidShellProps) {
         columns={terminal().columns}
         rows={terminal().rows > 0 ? terminal().rows : undefined}
         detailed={detail.detailed}
+        hidden={detail.detailed}
+        overlayExitHint={overlayExitHint()}
         textSelection={textSelection()}
         selectionMessage={selectionMessage()}
       />

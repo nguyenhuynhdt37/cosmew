@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
 
+import type {InstalledPluginView, PluginManagementAction} from '@cosmew/contracts';
+import {ThemeEngine} from '../../../theme/theme';
 import {settle} from '../../../solid/testing/wait';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
@@ -30,14 +32,25 @@ const normalize = (frame: string) =>
     .trimEnd();
 
 test('PanelTabs draws the title, one padded gap between tabs and a reversed selected tab', async () => {
-  const view = await renderSolid(
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+  await engine.initialize();
+  const colored = await renderSolid(
+    () => <PanelTabs title="Settings" tabs={['Status', 'Config', 'Usage', 'Stats']} selected="Config" />,
+    {themeEngine: engine, width: 80, rows: 10},
+  );
+  try {
+    expect(colored.frame()).toBe('Settings  Status   Config   Usage   Stats');
+  } finally {
+    await colored.unmount();
+  }
+  const plain = await renderSolid(
     () => <PanelTabs title="Settings" tabs={['Status', 'Config', 'Usage', 'Stats']} selected="Config" />,
     {width: 80, rows: 10},
   );
   try {
-    expect(view.frame()).toBe('Settings  Status   Config   Usage   Stats');
+    expect(plain.frame()).toBe('Settings  Status  [Config]  Usage   Stats');
   } finally {
-    await view.unmount();
+    await plain.unmount();
   }
 });
 
@@ -384,5 +397,171 @@ describe('Panels Ink/Solid frame equivalence', () => {
         await solid.unmount();
       }
     });
+  }
+});
+
+test('PluginsDialog Esc cancels pending install, locks TextEntry while busy, matches name@marketplace, and paints semantic status colors', async () => {
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+  await themeEngine.initialize();
+  const tokens = themeEngine.getActiveTokens();
+  let aborted = false;
+  let release!: () => void;
+  const pluginsList: InstalledPluginView[] = [
+    {
+      id: 'lint@official',
+      name: 'lint',
+      version: '1.0.0',
+      description: 'Lint plugin',
+      source: {kind: 'marketplace', marketplace: 'official', pluginName: 'lint'},
+      path: '/fixture/plugins/lint',
+      trustedHash: 'abcd1234',
+      installedAt: '2026-12-01T00:00:00Z',
+      enabled: true,
+      trustState: 'trusted',
+      contentHash: 'abcd1234',
+      counts: {skills: 1, commands: 0, agents: 0, hooks: 0, mcpServers: 0},
+      grants: [],
+      diagnostics: [],
+    },
+    {
+      id: 'warn-pack',
+      name: 'warn-pack',
+      version: '0.2.0',
+      description: 'Needs trust',
+      path: '/fixture/plugins/warn-pack',
+      trustedHash: null,
+      installedAt: '2026-12-01T00:00:00Z',
+      enabled: true,
+      trustState: 'untrusted',
+      contentHash: 'deadbeef',
+      counts: {skills: 0, commands: 0, agents: 0, hooks: 1, mcpServers: 0},
+      grants: [],
+      diagnostics: [],
+    },
+  ];
+  const actions: PluginManagementAction[] = [];
+  const fixture = dialogFixture({
+    plugins: () => ({
+      supported: true,
+      directory: '/fixture/plugins',
+      untrustedCount: 1,
+      diagnostics: [],
+      plugins: pluginsList,
+      marketplaces: [
+        {
+          name: 'official',
+          description: 'Official',
+          format: 'claude',
+          source: 'org/official',
+          updatedAt: '2026-12-01T00:00:00Z',
+          plugins: [{name: 'lint', description: 'Lint plugin', sourceSummary: './lint'}],
+        },
+        {
+          name: 'community',
+          description: 'Community',
+          format: 'claude',
+          source: 'org/community',
+          updatedAt: '2026-12-01T00:00:00Z',
+          plugins: [{name: 'lint', description: 'Other lint', sourceSummary: './lint'}],
+        },
+      ],
+    }),
+    managePlugin: async (action, signal) => {
+      actions.push(action);
+      if (action.type === 'install') {
+        signal?.addEventListener('abort', () => {
+          aborted = true;
+        });
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+      }
+      return {ok: true, message: 'done', snapshot: fixture.client.plugins()};
+    },
+  });
+
+  const view = await renderSolid(() => <PluginsDialog width={90} />, {
+    client: fixture.client,
+    themeEngine,
+    width: 90,
+    rows: 30,
+  });
+  try {
+    expect(view.frame()).toContain('● lint@official');
+    expect(view.frame()).toContain('⚠ warn-pack');
+    const spans = view
+      .captureSpans()
+      .lines.flatMap(l => l.spans)
+      .filter(s => s.text.includes('●') || s.text.includes('⚠'));
+    const hex = (c: {toInts(): number[]}) =>
+      '#' +
+      c
+        .toInts()
+        .slice(0, 3)
+        .map(v => v.toString(16).padStart(2, '0'))
+        .join('');
+    expect(spans.some(s => s.text.includes('●') && hex(s.fg) === tokens.success.toLowerCase())).toBe(true);
+    expect(spans.some(s => s.text.includes('⚠') && hex(s.fg) === tokens.warning.toLowerCase())).toBe(true);
+
+    // Marketplace matches name@marketplace without confusing another marketplace's same-named entry
+    await view.press('m');
+    expect(view.frame()).toContain('✔ lint (installed)');
+    await view.press('\t'); // switch to community marketplace
+    expect(view.frame()).toContain('+ lint');
+    expect(view.frame()).not.toContain('(installed)');
+    await view.press('\x1b');
+
+    // Esc cancels pending install and TextEntry is locked while busy
+    await view.press('i');
+    await view.press('example/slow-pack');
+    await view.press('\r');
+    expect(view.frame()).toContain('Installing plugin… · Esc cancel');
+    await view.press('EXTRA');
+    expect(view.frame()).not.toContain('EXTRA');
+    await view.press('\x1b');
+    expect(aborted).toBe(true);
+    expect(view.frame()).toContain('Cancelling…');
+    release();
+    await view.flush();
+    expect(view.frame()).toContain('Cancelled.');
+    expect(actions).toEqual([{type: 'install', sourcePath: 'example/slow-pack'}]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('HooksDialog shows Installed/Active labels and subtracts SearchBox height from visible rows', async () => {
+  const hooks = Array.from({length: 10}, (_, i) => ({
+    scope: 'user' as const,
+    event: 'PreToolUse' as const,
+    matcher: `Tool${i}`,
+    command: `echo ${i}`,
+    timeoutMs: 5000,
+  }));
+  const fixture = dialogFixture({
+    hooks: () => ({
+      supported: true,
+      enabled: true,
+      hooks,
+    }),
+  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={16}>
+        <HooksDialog width={80} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 80, rows: 16},
+  );
+  try {
+    await view.press('/');
+    expect(view.frame()).toContain('Filter hooks…');
+    expect(view.frame().split('\n').length).toBeLessThanOrEqual(16);
+    await view.press('\x1b');
+    await view.press('v');
+    expect(view.frame()).toContain('Installed  Active');
+    expect(view.frame()).toContain('v active hooks');
+  } finally {
+    await view.unmount();
   }
 });

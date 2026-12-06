@@ -161,3 +161,85 @@ for (const width of [40, 80, 120])
       await outcome;
     }
   });
+
+test('numeric shortcuts, multi-select Enter on custom answer, Esc exiting typing without losing tabs, dynamic hints, and pendingCount', async () => {
+  const fixture = dialogFixture();
+  fixture.client.setUserInputAvailable(true);
+  const firstOutcome = fixture.client.askUser([
+    {
+      id: 'first',
+      header: 'First',
+      question: 'Pick first mode',
+      options: [
+        {label: 'Fast', description: 'Quick'},
+        {label: 'Safe', description: 'Careful'},
+      ],
+    },
+    {
+      id: 'checks',
+      header: 'Checks',
+      question: 'Pick checks',
+      multiple: true,
+      options: [
+        {label: 'Unit', description: 'Unit tests'},
+        {label: 'Lint', description: 'Linting'},
+      ],
+    },
+  ]);
+  const secondOutcome = fixture.client.askUser([
+    {id: 'extra', header: 'Extra', question: 'Confirm?', options: [{label: 'Ok', description: ''}]},
+  ]);
+  const {QuestionRequestDialog} = await import('.');
+  const firstReq = fixture.client.listPendingQuestions()[0]!;
+  const view = await renderSolid(() => <QuestionRequestDialog request={firstReq} pendingCount={2} width={80} />, {
+    client: fixture.client,
+    width: 80,
+    rows: 30,
+  });
+  try {
+    expect(view.frame()).toContain('(1 of 2 pending)');
+    expect(view.frame()).toContain('Tab/←/→ questions · Esc cancel');
+
+    // Numeric shortcut 2 picks 'Safe' and advances to tab 2 (multi-select)
+    await view.press('2');
+    expect(view.frame()).toContain('Question 2/2 · Checks');
+    expect(view.frame()).toContain('☒ First');
+    expect(view.frame()).toContain('Space toggle');
+
+    // Numeric shortcut 1 toggles 'Unit' in multi-select
+    await view.press('1');
+    expect(view.frame()).toContain('[✔] Unit');
+
+    // Numeric shortcut 3 jumps to Type something. and enables typing (so digit '9' types into text)
+    await view.press('3');
+    await view.press('Custom9');
+    expect(view.frame()).toContain('3. [✔] Custom9▏');
+
+    // Esc while typing exits typing mode without discarding tab 1 or typed text
+    await view.press('\x1b');
+    expect(view.frame()).toContain('☒ First');
+    expect(view.frame()).toContain('3. [✔] Custom9');
+    expect(view.frame()).not.toContain('Custom9▏');
+
+    // Re-enter typing on option 3 and press Enter -> moves cursor to Next rather than no-op
+    await view.press('3');
+    await view.press(ENTER);
+    expect(view.frame()).toContain('❯ Next');
+
+    // Pressing Enter on Next goes to Review, where numeric 1 submits all answers
+    await view.press(ENTER);
+    expect(view.frame()).toContain('Review your answers');
+    await view.press('1');
+    expect(await firstOutcome).toEqual({
+      kind: 'answered',
+      answers: {
+        first: {answers: ['Safe']},
+        checks: {answers: ['Unit', 'Custom9']},
+      },
+    });
+  } finally {
+    await view.unmount();
+    fixture.client.dismissQuestion(fixture.client.listPendingQuestions()[0]?.questionId ?? '');
+    await secondOutcome;
+  }
+});

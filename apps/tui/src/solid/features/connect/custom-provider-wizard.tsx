@@ -7,11 +7,12 @@ import {PickerDialog, type DialogProps} from '../picker';
 import {modelLimitsLabel} from '../../../core/features/models/logic';
 import {
   describeProviderError,
-  ENV_NAME,
   parseManualModelIds,
-  PROVIDER_ID,
   slugifyProviderId,
+  validateCustomDisplayName,
+  validateCustomProviderId,
   validateCustomProviderURL,
+  validateEnvVarName,
 } from '../../../core/features/connect/logic';
 import type {
   ConnectProviderState,
@@ -27,6 +28,7 @@ export interface CustomWizardContext {
   getState: () => ConnectProviderState;
   pushStep: (step: ConnectStep, patch?: Partial<ConnectProviderState>) => void;
   replaceStep: (step: ConnectStep, patch?: Partial<ConnectProviderState>) => void;
+  popBusyStep: (fallbackStep: ConnectStep, patch?: Partial<ConnectProviderState>) => void;
   setTaskMessage: (message: string) => void;
   aliasFor: (providerId: string) => string;
   onChanged?: () => void;
@@ -86,7 +88,7 @@ export function customEntryLabel(st: ConnectProviderState): string | undefined {
 export function customInitialValue(st: ConnectProviderState): string | undefined {
   switch (st.step) {
     case 'custom-name':
-      return st.custom.name;
+      return st.draft || st.custom.name;
     case 'custom-id':
       return st.draft || st.custom.id;
     case 'custom-url':
@@ -95,6 +97,56 @@ export function customInitialValue(st: ConnectProviderState): string | undefined
       return st.draft || st.custom.envKey;
     case 'custom-models-manual':
       return st.draft || st.custom.models.join(', ');
+    default:
+      return undefined;
+  }
+}
+
+export function validateCustomStepInput(
+  client: CosmewClient,
+  st: ConnectProviderState,
+  value: string,
+): string | undefined {
+  switch (st.step) {
+    case 'custom-name':
+      return validateCustomDisplayName(value);
+    case 'custom-id': {
+      const takenIds = [...client.listProviders().map(p => p.id), ...client.listProviderPresets().map(p => p.id)];
+      return validateCustomProviderId(value, st.custom.editingId, takenIds);
+    }
+    case 'custom-url': {
+      const checked = validateCustomProviderURL(value);
+      if (!checked.ok) return checked.message;
+      const existing = client.listProviders().find(p => p.id === st.custom.editingId);
+      if (
+        existing &&
+        checked.url !== existing.baseURL.replace(/\/$/, '') &&
+        client
+          .listAccounts()
+          .some(a => a.providerId === existing.id && a.status !== 'logged-out' && a.credential.kind !== 'none')
+      ) {
+        return 'Sign out of this provider before changing its base URL.';
+      }
+      return undefined;
+    }
+    case 'custom-api-key': {
+      const trimmed = value.trim();
+      const hasExistingKeyring = client
+        .listAccounts()
+        .some(
+          a => a.providerId === st.custom.editingId && a.status !== 'logged-out' && a.credential.kind === 'keyring',
+        );
+      if (!trimmed && !hasExistingKeyring) {
+        return 'Paste or enter an API key, or press Esc to choose No authentication / Environment variable.';
+      }
+      return undefined;
+    }
+    case 'custom-env':
+      return validateEnvVarName(value, true);
+    case 'custom-models-manual': {
+      const parsed = parseManualModelIds(value);
+      return parsed.ok ? undefined : parsed.message;
+    }
     default:
       return undefined;
   }
@@ -134,6 +186,10 @@ export async function saveCustomProvider(
   chosenModels: string[],
   modelsSource: 'fetch' | 'manual',
   signal: AbortSignal,
+  sourceStep: 'custom-models-pick' | 'custom-models-manual' = modelsSource === 'manual'
+    ? 'custom-models-manual'
+    : 'custom-models-pick',
+  rawManualDraft?: string,
 ): Promise<void> {
   const validatedUrl = validateCustomProviderURL(draft.baseURL);
   if (!validatedUrl.ok) {
@@ -168,7 +224,13 @@ export async function saveCustomProvider(
     return;
   }
 
-  ctx.pushStep('busy', {statusMessage: 'Saving custom provider to ~/.cosmew/config.toml…'});
+  const savedDraft: ConnectProviderState['custom'] = {...draft, models: chosenModels};
+  const preservedManualDraft = rawManualDraft ?? chosenModels.join(', ');
+  ctx.pushStep('busy', {
+    custom: savedDraft,
+    draft: modelsSource === 'manual' ? preservedManualDraft : '',
+    statusMessage: 'Saving custom provider to ~/.cosmew/config.toml…',
+  });
   let wroteProvider = false;
   try {
     if (editing) {
@@ -254,8 +316,9 @@ export async function saveCustomProvider(
       }
     }
     if (signal.aborted || !ctx.live.current) return;
-    ctx.replaceStep('custom-models-mode', {
-      history: ['provider', 'custom-name', 'custom-id', 'custom-url', 'custom-protocol', 'custom-auth'],
+    ctx.popBusyStep(sourceStep, {
+      custom: savedDraft,
+      draft: modelsSource === 'manual' ? preservedManualDraft : '',
       statusMessage: cleanupFailed
         ? 'Could not roll back the provider configuration. Check ~/.cosmew/config.toml before retrying.'
         : describeProviderError(ctx.client, error, provider.id),
@@ -315,6 +378,7 @@ export async function activateCustomStep(
       if (!list.length) {
         ctx.replaceStep('custom-models-manual', {
           custom: {...st.custom, fetchedModels: []},
+          draft: st.custom.models.join(', '),
           statusMessage: 'Endpoint returned no models. Enter model IDs manually.',
         });
         return true;
@@ -325,8 +389,7 @@ export async function activateCustomStep(
       });
     } catch (error) {
       if (signal.aborted || !ctx.live.current) return true;
-      ctx.replaceStep('custom-models-mode', {
-        history: st.history,
+      ctx.popBusyStep('custom-models-mode', {
         statusMessage: `${describeProviderError(ctx.client, error, st.custom.id)} You can enter model IDs manually.`,
       });
     }
@@ -340,7 +403,7 @@ export async function activateCustomStep(
       return true;
     }
     const chosen = id === '__all' ? st.custom.fetchedModels.map(m => m.id).slice(0, 500) : [id];
-    await saveCustomProvider(ctx, st.custom, chosen, 'fetch', signal);
+    await saveCustomProvider(ctx, st.custom, chosen, 'fetch', signal, 'custom-models-pick');
     return true;
   }
   if (st.step === 'confirm-remove-provider') {
@@ -372,12 +435,13 @@ export async function submitCustomStep(
   value: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  const errorMessage = validateCustomStepInput(ctx.client, st, value);
+  if (errorMessage) {
+    ctx.setTaskMessage(errorMessage);
+    return true;
+  }
   if (st.step === 'custom-name') {
     const name = value.trim();
-    if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) {
-      ctx.setTaskMessage('Enter a valid display name (1–100 characters).');
-      return true;
-    }
     const suggestedId = st.custom.editingId ? st.custom.id : st.custom.id || slugifyProviderId(name);
     ctx.pushStep('custom-id', {
       custom: {...st.custom, name, id: suggestedId},
@@ -387,17 +451,6 @@ export async function submitCustomStep(
   }
   if (st.step === 'custom-id') {
     const id = value.trim();
-    if (!PROVIDER_ID.test(id)) {
-      ctx.setTaskMessage('Provider ID must start with a letter/digit and use only letters, digits, ., _, or -.');
-      return true;
-    }
-    const isTaken =
-      id !== st.custom.editingId &&
-      (ctx.client.listProviders().some(p => p.id === id) || ctx.client.listProviderPresets().some(p => p.id === id));
-    if (isTaken) {
-      ctx.setTaskMessage(`Provider ID "${id}" already exists. Choose another slug.`);
-      return true;
-    }
     ctx.pushStep('custom-url', {
       custom: {...st.custom, id},
       draft: st.custom.baseURL,
@@ -410,43 +463,18 @@ export async function submitCustomStep(
       ctx.setTaskMessage(checked.message);
       return true;
     }
-    const existing = ctx.client.listProviders().find(p => p.id === st.custom.editingId);
-    if (
-      existing &&
-      checked.url !== existing.baseURL.replace(/\/$/, '') &&
-      ctx.client
-        .listAccounts()
-        .some(a => a.providerId === existing.id && a.status !== 'logged-out' && a.credential.kind !== 'none')
-    ) {
-      ctx.setTaskMessage('Sign out of this provider before changing its base URL.');
-      return true;
-    }
     ctx.pushStep('custom-protocol', {
       custom: {...st.custom, baseURL: checked.url},
     });
     return true;
   }
   if (st.step === 'custom-api-key') {
-    const trimmed = value.trim();
-    if (
-      !trimmed &&
-      !ctx.client
-        .listAccounts()
-        .some(a => a.providerId === st.custom.editingId && a.status !== 'logged-out' && a.credential.kind === 'keyring')
-    ) {
-      ctx.setTaskMessage('Paste or enter an API key, or press Esc to choose No authentication / Environment variable.');
-      return true;
-    }
-    ctx.customKeyRef.current = trimmed;
+    ctx.customKeyRef.current = value.trim();
     ctx.pushStep('custom-models-mode');
     return true;
   }
   if (st.step === 'custom-env') {
     const envName = value.trim();
-    if (!ENV_NAME.test(envName)) {
-      ctx.setTaskMessage('Enter an environment variable NAME (e.g. MY_GATEWAY_API_KEY), not the key value.');
-      return true;
-    }
     ctx.pushStep('custom-models-mode', {
       custom: {...st.custom, envKey: envName},
     });
@@ -458,7 +486,15 @@ export async function submitCustomStep(
       ctx.setTaskMessage(parsed.message);
       return true;
     }
-    await saveCustomProvider(ctx, st.custom, parsed.models, 'manual', signal);
+    await saveCustomProvider(
+      ctx,
+      {...st.custom, models: parsed.models},
+      parsed.models,
+      'manual',
+      signal,
+      'custom-models-manual',
+      value,
+    );
     return true;
   }
   return false;

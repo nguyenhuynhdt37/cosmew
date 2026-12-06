@@ -12,4 +12,4 @@
    7. Type something.
    Next
    8. Chat about this
- Enter select · ←/→ tabs · Esc cancel
+ Space toggle · ←/→ · Esc cancel

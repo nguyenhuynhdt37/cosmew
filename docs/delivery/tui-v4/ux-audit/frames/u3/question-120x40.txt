@@ -2,7 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -29,7 +29,7 @@
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Question 1/2 · Mode
-  ☐ Mode   ☐ Tests   Submit
+ [☐ Mode]  ☐ Tests   Submit
  How should the parser handle invalid input?
  Reject input · Return a validation error
  Use the default · Keep parsing with a safe limit
@@ -37,4 +37,4 @@
    2. Use the default
    3. Type something.
    4. Chat about this
- Enter select · ←/→ tabs · Esc cancel
+ Enter select · Tab/←/→ questions · Esc cancel

@@ -9,6 +9,7 @@ import {PermissionRequestDialog, PermissionRulesDialog} from '../permissions';
 import {QuestionRequestDialog} from '../question';
 import {PlanApprovalDialog} from '../plan-approval';
 import {ModelsDialog, EffortDialog} from '../models';
+import {DiffDialog} from '../diff';
 import {ConnectDialog} from '../connect';
 import {SettingsDialog} from '../settings';
 import {SandboxDialog} from '../sandbox';
@@ -109,7 +110,13 @@ export function useFeatureDialogs(options: {
       case 'themes':
         return show('theme', () => <ThemesDialog width={options.width()} />);
       case 'help':
-        return show(route, () => <HelpDialog width={options.width()} onCommand={options.command} />);
+        return show(route, () => (
+          <HelpDialog
+            width={options.width()}
+            onCommand={options.command}
+            onSelectDraft={draft => options.restoreDraft(draft)}
+          />
+        ));
       case 'permissions':
         return show(route, () => <PermissionRulesDialog width={options.width()} />);
       case 'sandbox':
@@ -161,6 +168,10 @@ export function useFeatureDialogs(options: {
         ));
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
+      case 'diff':
+        return show('diff', () => (
+          <DiffDialog width={options.width()} onClose={options.closePanel} onNotice={options.notice} />
+        ));
       case 'context':
         return show(route, () => <ContextDialog width={options.width()} />);
       case 'undo':
@@ -240,7 +251,8 @@ export function useFeatureDialogs(options: {
       : undefined;
     const permission = activePermission ?? pinnedPermission ?? nextWaitingPermission(waiting);
     pinnedApprovalId = permission?.approvalId;
-    const question = client.listPendingQuestions()[0];
+    const pendingQuestions = client.listPendingQuestions();
+    const question = pendingQuestions[0];
     const proposal = client.pendingPlanApproval();
     const present = (id: string, content: () => JSX.Element) => {
       if (active?.id === id) return;
@@ -253,6 +265,7 @@ export function useFeatureDialogs(options: {
         <PermissionRequestDialog
           width={options.width()}
           request={permission}
+          pendingCount={waiting.length}
           dismissOnUnmount={!options.detachOnExit}
           onDenied={async reason => {
             if (!reason.trim()) return;
@@ -271,7 +284,12 @@ export function useFeatureDialogs(options: {
       ));
     else if (question)
       present(`question:${question.questionId}`, () => (
-        <QuestionRequestDialog width={options.width()} request={question} dismissOnUnmount={!options.detachOnExit} />
+        <QuestionRequestDialog
+          width={options.width()}
+          request={question}
+          pendingCount={pendingQuestions.length}
+          dismissOnUnmount={!options.detachOnExit}
+        />
       ));
     else if (proposal)
       present(`plan:${proposal.id}`, () => (

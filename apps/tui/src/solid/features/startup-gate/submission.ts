@@ -3,6 +3,7 @@ import {FutrynError, ProviderBillingError, type ModelEvent} from '@cosmew/contra
 import {useClient} from '../../contexts/client';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import type {RemoteCosmewClient} from '@cosmew/sdk';
+import {safeText} from '../../../core/ui/text-layout';
 import type {useTranscript} from '../transcript';
 
 /** Shell-owned turn lifecycle. Acceptance releases the editor; completion drains the durable inbox. */
@@ -251,7 +252,42 @@ const recovery: Partial<Record<FutrynError['code'], {cause: string; action: stri
   TIMEOUT: {cause: 'The provider request timed out.', action: 'Check the connection and retry.'},
 };
 
-function requestFailure(error: unknown): string {
+const MAX_ERROR_DETAIL_CHARS = 180;
+
+function redactErrorText(text: string): string {
+  return safeText(text)
+    .replace(/\b((?:Bearer|Basic|Digest|Token|ApiKey)\s+)([^\s"',;]+)/gi, '$1[REDACTED]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+):([^/\s@]+)@/gi, '$1:[REDACTED]@')
+    .replace(
+      /\b(?:sk-|rk-|pk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|pypi-|AIza[0-9A-Za-z_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|ak_|pat_)[^\s"',;)\]}]+/g,
+      '[REDACTED]',
+    )
+    .replace(
+      /(\b(?:api[_-]?key|secret|token|password|passwd|pwd|authorization)\b\s*[:=]\s*)([^\s,;'"}\]]+)/gi,
+      '$1[REDACTED]',
+    );
+}
+
+function errorDetail(error: unknown, cause: string, hint?: string): string | undefined {
+  if (!(error instanceof Error) || !error.message) return undefined;
+  let cleaned = redactErrorText(error.message).replace(/\s+/g, ' ').trim();
+  if (hint) {
+    const cleanHint = redactErrorText(hint).replace(/\s+/g, ' ').trim();
+    if (cleanHint) {
+      cleaned = cleaned.replace(`Provider says: ${cleanHint}`, '').replace(/\s+/g, ' ').trim();
+    }
+  }
+  if (!cleaned) return undefined;
+  const normalize = (value: string) =>
+    value
+      .replace(/[.!?]+$/, '')
+      .trim()
+      .toLowerCase();
+  if (normalize(cleaned) === normalize(cause)) return undefined;
+  return cleaned.length > MAX_ERROR_DETAIL_CHARS ? `${cleaned.slice(0, MAX_ERROR_DETAIL_CHARS - 1)}…` : cleaned;
+}
+
+export function requestFailure(error: unknown): string {
   const code = error instanceof FutrynError ? error.code : 'ERROR';
   const fallback = {cause: 'The request failed.', action: 'Run /doctor for safe diagnostics.'};
   const {cause, action} = code === 'ERROR' ? fallback : (recovery[code] ?? fallback);
@@ -263,15 +299,11 @@ function requestFailure(error: unknown): string {
         ? 'Up then Enter retries the request.'
         : undefined;
   const toolAccess = code === 'INVALID_INPUT' ? 'Tool access was not changed.' : undefined;
-  const hint = error instanceof ProviderBillingError ? error.providerHint : undefined;
-  return [
-    cause,
-    hint && `Provider says: ${hint}`,
-    wait > 0 ? undefined : action,
-    retry,
-    toolAccess,
-    `Request failed [${code}].`,
-  ]
+  const hint =
+    error instanceof ProviderBillingError ? redactErrorText(error.providerHint ?? '') || undefined : undefined;
+  const detail = errorDetail(error, cause, hint);
+  const statusLine = detail ? `Request failed [${code}] ${detail}` : `Request failed [${code}].`;
+  return [cause, hint && `Provider says: ${hint}`, wait > 0 ? undefined : action, retry, toolAccess, statusLine]
     .filter(Boolean)
     .join('\n');
 }

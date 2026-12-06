@@ -2,12 +2,12 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
-
+ ▀██▄██▀  /model · /resume · /help
 
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Ext MCP Plug Hook [Skill] Agent
+  Tab/Shift+Tab switch tabs
   ⌕ Filter skills…
     Project
   ❯ /review [Enabled]

@@ -5,14 +5,23 @@ import type {ModelInfo, Provider, Selection} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
-import {TextLine} from '../../ui';
-import {Dialog, PickerDialog, TextEntry, useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
+import {ListPicker, TextLine} from '../../ui';
+import {
+  Dialog,
+  PickerDialog,
+  TextEntry,
+  useDialogRefresh,
+  useDialogSize,
+  useDialogTask,
+  type DialogProps,
+} from '../picker';
 import {ConnectDialog} from '../connect';
 import {
   buildModelPickerItems,
   effortNotice,
   hasBudgetHint,
   levelsFor,
+  stepEffort as cycleEffort,
   type ModelPickerEntry,
 } from '../../../core/features/models/logic';
 
@@ -93,10 +102,18 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const [chosenEffort, setChosenEffort] = createSignal('default');
   const [pendingSwitch, setPendingSwitch] = createSignal<PendingAccountSwitch | null>(null);
   const [showAll, setShowAll] = createSignal(false);
-  const [searchQuery, setSearchQuery] = createSignal('');
+  const MODEL_QUERY_STATE_KEY = 'Select model:__restoreQuery';
+  const MODEL_QUERY_RESTORE_FLAG = 'Select model:__restoreFlag';
+  const MODEL_HIGHLIGHT_STATE_KEY = 'Select model';
+  const shouldRestoreQuery = router.selections.get(MODEL_QUERY_RESTORE_FLAG) === '1';
+  const initialQuery = shouldRestoreQuery ? (router.selections.get(MODEL_QUERY_STATE_KEY) ?? '') : '';
+  router.selections.delete(MODEL_QUERY_STATE_KEY);
+  router.selections.delete(MODEL_QUERY_RESTORE_FLAG);
+  const [searchQuery, setSearchQuery] = createSignal(initialQuery);
   const [highlightId, setHighlightId] = createSignal<string>();
   const [effortPick, setEffortPick] = createSignal<Record<string, string>>({});
   const [note, setNote] = createSignal('');
+  const size = useDialogSize(props);
 
   const built = createMemo(() => {
     revision();
@@ -151,9 +168,31 @@ export function ModelsDialog(input: ModelsDialogProps) {
 
   const effortKey = (accId: string, modelId: string) => `${accId}:${modelId}`;
 
+  const isCurrentEntry = (entry?: ModelPickerEntry): boolean =>
+    Boolean(
+      entry &&
+      (entry.current ||
+        (entry.accountId &&
+          entry.modelId &&
+          status().selection?.accountId === entry.accountId &&
+          status().selection?.modelId === entry.modelId)),
+    );
+
+  const currentEffortFor = (entry?: ModelPickerEntry): string => {
+    if (!entry?.accountId || !entry.modelId) return 'default';
+    const picked = effortPick()[effortKey(entry.accountId, entry.modelId)];
+    if (picked) return picked;
+    if (isCurrentEntry(entry)) return status().reasoningEffort ?? entry.model?.defaultReasoningEffort ?? 'default';
+    return entry.model?.defaultReasoningEffort ?? 'default';
+  };
+
   const stepEffort = (step: 1 | -1) => {
     const entry = highlightedEntry();
-    if (!entry || entry.kind === 'disconnected' || !entry.accountId || !entry.model) {
+    if (!entry || entry.kind === 'connect') {
+      setNote('Press Enter to connect a custom or built-in provider.');
+      return;
+    }
+    if (entry.kind === 'disconnected' || !entry.accountId || !entry.model) {
       setNote('Connect this provider first to configure reasoning effort.');
       return;
     }
@@ -163,8 +202,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
       return;
     }
     const key = effortKey(entry.accountId, entry.model.id);
-    const at = efforts.indexOf(effortPick()[key] ?? status().reasoningEffort ?? '');
-    const next = efforts[Math.max(0, Math.min(efforts.length - 1, (at < 0 ? efforts.length - 1 : at) + step))]!;
+    const next = cycleEffort(efforts, currentEffortFor(entry), step);
     setEffortPick(old => ({...old, [key]: next}));
     setNote('');
   };
@@ -243,6 +281,31 @@ export function ModelsDialog(input: ModelsDialogProps) {
     if (task.busy()) return;
     if (input.isStreaming) {
       task.setMessage('Cancel the active response before changing model.');
+      return;
+    }
+    if (entry.kind === 'connect') {
+      router.selections.set(MODEL_QUERY_STATE_KEY, searchQuery());
+      router.selections.set(MODEL_HIGHLIGHT_STATE_KEY, entry.id);
+      router.push('connect', () => (
+        <ConnectDialog
+          {...props}
+          onChanged={onChanged}
+          onOpenModels={id => {
+            router.selections.delete(MODEL_QUERY_STATE_KEY);
+            router.selections.delete(MODEL_QUERY_RESTORE_FLAG);
+            router.open('models', () => <ModelsDialog {...props} accountId={id} onChanged={onChanged} />);
+          }}
+          onCancel={() => {
+            router.selections.set(MODEL_QUERY_RESTORE_FLAG, '1');
+            router.close();
+          }}
+          onConnected={(connectedAccountId, modelId) => {
+            router.selections.delete(MODEL_QUERY_STATE_KEY);
+            router.selections.delete(MODEL_QUERY_RESTORE_FLAG);
+            openAfterLogin({accountId: connectedAccountId, modelId});
+          }}
+        />
+      ));
       return;
     }
     if (entry.kind === 'disconnected') {
@@ -453,41 +516,78 @@ export function ModelsDialog(input: ModelsDialogProps) {
       );
     }
 
-    const activeEntry = highlightedEntry();
-    const activeEffort =
-      activeEntry?.accountId && activeEntry?.modelId
-        ? (effortPick()[effortKey(activeEntry.accountId, activeEntry.modelId)] ?? status().reasoningEffort ?? 'default')
-        : 'default';
+    const activeEntry = () => highlightedEntry();
+    const activeEffort = () => currentEffortFor(activeEntry());
+    const savedSelectionId = router.selections.get(MODEL_HIGHLIGHT_STATE_KEY);
+    const initialFiltered = initialQuery
+      ? items().filter(item =>
+          `${item.label} ${item.description ?? ''} ${item.keywords ?? ''} ${item.group ?? ''}`
+            .toLocaleLowerCase()
+            .includes(initialQuery.toLocaleLowerCase()),
+        )
+      : items();
+    const initialCursor = Math.max(
+      0,
+      initialFiltered.findIndex(item => item.id === savedSelectionId),
+    );
 
     return (
-      <PickerDialog
+      <Dialog
         title="Select model"
-        filterable
-        showSearch
-        placeholder="Search models or providers"
-        onQueryChange={setSearchQuery}
-        {...props}
+        width={size.width}
+        visibleRows={size.visibleRows}
         message={task.busy() ? 'Discovering models…' : loading() ? 'Loading effort levels…' : task.message()}
-        hint="Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close"
-        items={items()}
-        onHighlight={item => {
-          setHighlightId(item.id);
-          setNote('');
-        }}
-        onSelect={handleSelectEntry}
       >
-        {hidden() > 0 && !searchQuery() && (
+        <Show when={hidden() > 0 && !searchQuery()}>
           <TextLine>{`${hidden()} non-coding models · Alt+A ${showAll() ? 'hide' : 'show all'}`}</TextLine>
-        )}
-        {budgetHint(highlightedModel(), highlightedProvider())}
-        {activeEntry?.kind === 'disconnected' ? (
-          <TextLine>{`${activeEntry.providerName} is not connected · press Enter to sign in`}</TextLine>
-        ) : highlightedModel() && levelsFor(highlightedModel()).length ? (
-          <TextLine>{`←/→ effort: ${activeEffort}${note() ? ' · ' + note() : ''}`}</TextLine>
-        ) : highlightedModel() ? (
-          <TextLine>{note() || effortNotice(highlightedModel(), highlightedProvider())}</TextLine>
-        ) : null}
-      </PickerDialog>
+        </Show>
+        <Show when={hasBudgetHint(highlightedModel(), highlightedProvider())}>
+          <TextLine wrap="truncate-end">Budget-based thinking: level sets the token budget</TextLine>
+        </Show>
+        <Show
+          when={activeEntry()?.kind === 'connect'}
+          fallback={
+            <Show
+              when={activeEntry()?.kind === 'disconnected'}
+              fallback={
+                <Show
+                  when={highlightedModel() && levelsFor(highlightedModel()).length}
+                  fallback={
+                    <Show when={highlightedModel()}>
+                      <TextLine>{note() || effortNotice(highlightedModel(), highlightedProvider())}</TextLine>
+                    </Show>
+                  }
+                >
+                  <TextLine>
+                    {`←/→ effort: ${activeEffort()}${size.width >= 50 ? ` (${levelsFor(highlightedModel()).join(' · ')})` : ''}${note() ? ' · ' + note() : ''}`}
+                  </TextLine>
+                </Show>
+              }
+            >
+              <TextLine>{`${activeEntry()!.providerName} is not connected · press Enter to sign in`}</TextLine>
+            </Show>
+          }
+        >
+          <TextLine>Open provider connection setup or add a custom endpoint</TextLine>
+        </Show>
+        <ListPicker
+          items={items()}
+          filterable
+          showSearch
+          initialQuery={initialQuery}
+          initialCursor={initialCursor}
+          placeholder="Search models or providers"
+          onQueryChange={setSearchQuery}
+          visibleRows={size.visibleRows}
+          hint="Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close"
+          onHighlight={item => {
+            router.selections.set(MODEL_HIGHLIGHT_STATE_KEY, item.id);
+            setHighlightId(item.id);
+            setNote('');
+          }}
+          onSelect={handleSelectEntry}
+        />
+      </Dialog>
     );
   };
 

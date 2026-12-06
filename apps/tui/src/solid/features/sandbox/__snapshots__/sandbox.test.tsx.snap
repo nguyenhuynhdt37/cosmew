@@ -2,7 +2,8 @@
 
 exports[`sandbox frame matches Ink at 40 1`] = `
 "────────────────────────────────────────
- Sandbox [Mode] Deps Overrides Config
+ Sandbox
+ [Mode] Deps Overrides Config
    Sandbox commands, with auto-allow
    Sandbox commands, with regular
    permissions
@@ -12,7 +13,8 @@ exports[`sandbox frame matches Ink at 40 1`] = `
 
 exports[`sandbox frame matches Ink at 80 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
- Sandbox  Mode   Dependencies   Overrides   Config
+ Sandbox
+ [Mode]  Dependencies   Overrides   Config
    Sandbox commands, with auto-allow
    Sandbox commands, with regular permissions
  ❯ No sandbox (active)
@@ -21,7 +23,8 @@ exports[`sandbox frame matches Ink at 80 1`] = `
 
 exports[`sandbox frame matches Ink at 120 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Sandbox  Mode   Dependencies   Overrides   Config
+ Sandbox
+ [Mode]  Dependencies   Overrides   Config
    Sandbox commands, with auto-allow
    Sandbox commands, with regular permissions
  ❯ No sandbox (active)

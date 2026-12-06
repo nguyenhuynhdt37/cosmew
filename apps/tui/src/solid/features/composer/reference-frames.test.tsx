@@ -81,23 +81,24 @@ test('running footer retains the permission mode, interrupt key and background s
   }
 });
 
-test('? table equals reference 02-shortcuts rows 23-29 cell for cell and replaces footer and spacer row', async () => {
+test('? table renders flexible 3 columns with search/newline/sendNow shortcuts and replaces footer and spacer row', async () => {
   const {view} = await mount();
   try {
     await view.press('?');
-    const got = tail(view.frame(), 8);
+    const got = tail(view.frame(), 9);
     expect(got).toEqual([
-      '  ! for shell mode        esc esc to clear input             ctrl+shift+_ to undo',
-      '  / for commands          shift+tab to cycle modes           ctrl+z to suspend',
-      `  @ for file paths        shift+↑/↓ to change effort         ${process.platform === 'darwin' ? 'opt+p' : 'alt+p'} to switch model`,
-      '                          ctrl+o to see full transcript      ctrl+s to stash prompt',
-      '                          ctrl+t to toggle tasks             ctrl+g to edit in $EDITOR',
-      '                          backslash (\\) then enter for       ctrl+v to paste image',
-      '                          newline                            ctrl+b to background task',
-      '                                                             /keybindings to customize',
+      '  ! for shell mode             esc esc to clear input                   ctrl+shift+_ to undo',
+      '  / for commands               shift+tab to cycle modes                 ctrl+enter to send now',
+      '  @ for file paths             shift+↑/↓ to change effort               ctrl+z to suspend',
+      `  ctrl+r to search history     ctrl+o to see full transcript            ${process.platform === 'darwin' ? 'opt+p' : 'alt+p'} to switch model`,
+      '  ctrl+j for newline           ctrl+t to toggle tasks                   ctrl+s to stash prompt',
+      '                               backslash (\\) then enter for newline     ctrl+g to edit in $EDITOR',
+      '                                                                        ctrl+v to paste image',
+      '                                                                        ctrl+b to background task',
+      '                                                                        /keybindings to customize',
     ]);
     const full = view.frame().split('\n');
-    expect(full.at(-9)).toBe('─'.repeat(100));
+    expect(full.at(-10)).toBe('─'.repeat(100));
   } finally {
     await view.unmount();
   }
@@ -139,7 +140,14 @@ test('@ menu shows the count and five file paths with no change markers', async 
     const lines = view.frame().split('\n');
     const rule = lines.findIndex(line => line.startsWith('─'));
     const menu = lines.slice(0, rule).filter(Boolean);
-    expect(menu).toEqual(['  Files · 6 matches', '  ❯ a.txt', '    index.ts', '    .git/', '    b.md', '    c.md']);
+    expect(menu).toEqual([
+      '  Files · 6 matches                                                                         1–5 of 6',
+      '  ❯ a.txt',
+      '    index.ts',
+      '    .git/',
+      '    b.md',
+      '    c.md',
+    ]);
     expect(menu.join('\n')).not.toContain('Workspace file');
     await view.press('\u001b[B');
     expect(view.frame()).toContain('  ❯ index.ts');
@@ -256,7 +264,7 @@ test('messages typed while a turn runs show as "❯ text" + Queued hint; Up retr
     const lines = view.frame().split('\n');
     const at = lines.indexOf('  ❯ also give it a title');
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(lines[at - 1]).toMatch(/Queued · 1 .*ctrl\+x ctrl\+s send now/);
+    expect(lines[at - 1]).toMatch(/Queued · 1 .*ctrl\+enter send now/);
     expect(view.frame()).toContain('❯ ↑ edit queued messages');
     await view.press('\u001b[A');
     expect(controller.content).toBe('also give it a title');

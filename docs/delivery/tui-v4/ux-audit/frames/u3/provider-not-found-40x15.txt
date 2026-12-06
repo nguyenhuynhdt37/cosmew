@@ -1,12 +1,12 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ❯ Explain the parser limit
 
 ✕ Provider or model was not found.
   Use /model to pick another model.
-  Request failed [NOT_FOUND].
+  Request failed [NOT_FOUND] Provider or
+   model unavailable. Refresh models or
+  check the configured URL/model ID.
 
 ────────────────────────────────────────
 ❯ Suggestion · Explain this codebase

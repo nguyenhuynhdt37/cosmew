@@ -87,12 +87,12 @@ export function AddMarketplaceView(props: {
   width: number;
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCancel: () => void;
   onSubmit: (source: string) => void;
 }) {
   const theme = useTheme();
   const ui = useUiTheme();
-  const muted = () => theme.color('foregroundMuted');
   return (
     <Box flexDirection="column" width="100%" minWidth={0}>
       <Text bold color={ui.color('rule')}>
@@ -100,6 +100,8 @@ export function AddMarketplaceView(props: {
       </Text>
       <TextEntry
         multiline
+        width={props.width}
+        isActive={!props.busy}
         label="Marketplace source (owner/repo, HTTPS Git URL, or local directory)"
         examples="Examples: anthropics/claude-plugins-official, ~/my-marketplace"
         onCancel={props.onCancel}
@@ -111,7 +113,9 @@ export function AddMarketplaceView(props: {
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Adding marketplace…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Adding marketplace… · Esc cancel'}
+        </TextLine>
       </Show>
     </Box>
   );
@@ -129,6 +133,7 @@ export function MarketplaceBrowserView(props: {
   selectedEntry: PluginMarketplaceEntryView | undefined;
   installedIds: ReadonlySet<string>;
   busy: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -161,13 +166,23 @@ export function MarketplaceBrowserView(props: {
           cursor={props.cursor - props.windowed.start}
           onCursorChange={index => props.onCursorChange(props.windowed.start + index)}
           items={props.windowed.items.map(entry => {
-            const isInstalled = props.installedIds.has(entry.name);
+            const qualified = `${entry.name}@${props.marketplace.name}`;
+            const isInstalled = props.installedIds.has(qualified) || props.installedIds.has(entry.name);
             const glyph = isInstalled ? '✔' : '+';
             const cat = entry.category && props.width >= 56 ? ` · ${entry.category}` : '';
             const tag = isInstalled ? ' (installed)' : '';
             return {
               id: entry.name,
               label: safeText(`${glyph} ${entry.name}${cat}${tag}`),
+              content: () => (
+                <Text wrap="wrap">
+                  <Text color={theme.color(isInstalled ? 'success' : 'foregroundMuted')}>{glyph}</Text>
+                  {safeText(` ${entry.name}${cat}`)}
+                  <Show when={isInstalled}>
+                    <Text color={theme.color('success')}>{tag}</Text>
+                  </Show>
+                </Text>
+              ),
               numbered: false,
             };
           })}
@@ -182,7 +197,9 @@ export function MarketplaceBrowserView(props: {
       </Show>
       <TextLine color={muted()}>
         {props.busy
-          ? 'Installing from marketplace…'
+          ? props.cancelling
+            ? 'Cancelling…'
+            : 'Installing from marketplace… · Esc cancel'
           : props.filtering
             ? 'Type to filter · Enter finish · Esc clear'
             : props.width < 64
@@ -200,6 +217,7 @@ export function MarketplaceInspectView(props: {
   actions: readonly {id: string; label: string}[];
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -218,7 +236,9 @@ export function MarketplaceInspectView(props: {
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Updating marketplace…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Updating marketplace… · Esc cancel'}
+        </TextLine>
       </Show>
       <OptionList
         width={props.width - 4}
@@ -237,6 +257,7 @@ export function MarketplaceRemoveConfirmView(props: {
   cursor: number;
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -255,7 +276,9 @@ export function MarketplaceRemoveConfirmView(props: {
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Removing marketplace…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Removing marketplace… · Esc cancel'}
+        </TextLine>
       </Show>
       <OptionList
         width={props.width - 4}
@@ -277,6 +300,7 @@ export function MarketplaceManageView(props: {
   cursor: number;
   items: readonly MarketplaceManageRow[];
   busy: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -308,7 +332,11 @@ export function MarketplaceManageView(props: {
         )}
       />
       <TextLine color={muted()}>
-        {props.busy ? 'Updating marketplaces…' : 'Enter select · a add · r refresh · Esc back'}
+        {props.busy
+          ? props.cancelling
+            ? 'Cancelling…'
+            : 'Updating marketplaces… · Esc cancel'
+          : 'Enter select · a add · r refresh · Esc back'}
       </TextLine>
     </Box>
   );
@@ -330,11 +358,16 @@ export function submitMarketplaceBrowse(opts: {
   const entry = opts.catalogList.selected();
   const mkt = opts.activeMarketplace;
   if (!entry || !mkt) return;
+  const qualified = `${entry.name}@${mkt.name}`;
+  if (opts.installedIds.has(qualified)) {
+    opts.onOpenInstalled(qualified);
+    return;
+  }
   if (opts.installedIds.has(entry.name)) {
     opts.onOpenInstalled(entry.name);
     return;
   }
-  opts.onInstallEntry(`${entry.name}@${mkt.name}`);
+  opts.onInstallEntry(qualified);
 }
 
 export function handleMarketplaceCatalogKey(opts: {

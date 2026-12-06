@@ -143,6 +143,7 @@ export function PlanApprovalDialog(
       'confirm:cycleMode': () => {
         if (task.busy()) return;
         if (cursor() === 2) submit(2, true);
+        else if (cursor() === 1) setCursor(0);
         else submit(0);
       },
     },
@@ -171,13 +172,29 @@ export function PlanApprovalDialog(
       },
     },
   );
+  const subjectLine = () => {
+    const current = proposal();
+    const rev = current?.revision ?? 1;
+    const base = current?.title ? safeText(current.title) : "Review Cosmew's plan";
+    if (rev <= 1) return base;
+    const suffix = ` · Revision ${rev}`;
+    return `${truncateText(base, Math.max(8, size.width - 2 - suffix.length))}${suffix}`;
+  };
+  const editSuffix = () => {
+    if (compact()) return '';
+    const path = proposal()?.path;
+    if (path) {
+      return ` · ${truncateText(safeText(path), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle')}`;
+    }
+    return props.onEdit ? '' : ' · Plan artifact unavailable in this host';
+  };
   return (
     <DialogFrame
       width={size.width}
       header={{title: 'Ready to code?'}}
       accent={ui.color('rule')}
       ruleGlyph="▔"
-      subject={<TextLine bold>Review Cosmew's plan</TextLine>}
+      subject={<TextLine bold>{subjectLine()}</TextLine>}
       body={
         <DialogBody maxRows={Math.max(2, size.visibleRows + 2)} active={!task.busy()}>
           <Markdown text={proposal()?.plan ?? 'No plan waiting.'} width={size.width - 2} />
@@ -192,7 +209,10 @@ export function PlanApprovalDialog(
             isActive={!task.busy()}
             singleLine={compact()}
             items={[
-              {id: 'acceptEdits', label: compact() ? 'Yes, auto-accept edits' : 'Yes, and accept edits automatically'},
+              {
+                id: 'acceptEdits',
+                label: compact() ? 'Yes, auto-accept edits' : 'Yes, and accept edits automatically (shift+tab)',
+              },
               {id: 'manual', label: 'Yes, manually approve edits'},
               {id: 'feedback', label: 'Tell Cosmew what to change'},
             ]}
@@ -200,6 +220,10 @@ export function PlanApprovalDialog(
           {cursor() === 2 ? (
             <TextLine wrap="truncate-end">
               {`Feedback: ${sliceCursorWindow(feedback(), feedbackCursor(), Math.max(4, size.width - 2 - stringCells('Feedback: ')))}`}
+            </TextLine>
+          ) : feedback().length > 0 ? (
+            <TextLine color={color('foregroundMuted')} wrap="truncate-end">
+              {`Feedback: ${truncateText(safeText(feedback()), Math.max(4, size.width - 2 - stringCells('Feedback: ')))}`}
             </TextLine>
           ) : null}
           {task.message() ? (
@@ -217,10 +241,7 @@ export function PlanApprovalDialog(
             <KeyHint keys="Enter" label="to select · Esc to cancel" essential />
           )}
           {cursor() === 2 ? <KeyHint keys="Shift+Tab" label="approve with feedback" /> : null}
-          <KeyHint
-            keys="ctrl+g"
-            label={`to edit in ${props.editorLabel}${compact() ? '' : ` · ${truncateText(safeText(proposal()?.path ?? 'Plan artifact unavailable in this host'), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle')}`}`}
-          />
+          <KeyHint keys="ctrl+g" label={`to edit in ${props.editorLabel}${editSuffix()}`} />
         </>
       }
     />

@@ -15,7 +15,12 @@ export interface PasteState {
 }
 export const createPasteState = (value = ''): PasteState => ({value, cursor: value.length, pastes: [], nextPasteId: 1});
 export function pasteLabel(id: number, content: string): string {
-  return `[Pasted text #${id} +${content.split('\n').length - 1} lines]`;
+  const extraLines = content.split('\n').length - 1;
+  if (extraLines > 0) return `[Pasted text #${id} +${extraLines} lines]`;
+  const chars = content.length;
+  const size =
+    chars < 1000 ? String(chars) : chars < 10_000 ? `${(chars / 1000).toFixed(1)}k` : `${Math.round(chars / 1000)}k`;
+  return `[Pasted text #${id} · ${size} chars]`;
 }
 /** Range metadata, rather than string replacement, keeps literal marker text literal. */
 export function expandPastes(state: PasteState): string {

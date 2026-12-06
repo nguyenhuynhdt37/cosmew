@@ -371,6 +371,10 @@ export function useComposer(options: ComposerOptions) {
       tick();
       return draftBuffer.vimEnabled() ? draftBuffer.vim.mode : undefined;
     },
+    get vimPending() {
+      tick();
+      return draftBuffer.vimPending;
+    },
     get vimRange() {
       tick();
       return draftBuffer.vimEnabled() ? vimSelection(draftBuffer.vim, draftBuffer.draft()) : undefined;
@@ -395,18 +399,19 @@ export function useComposer(options: ComposerOptions) {
         return false;
       }
       const now = Date.now();
-      if (exitAt !== null && now - exitAt < 800) {
+      if (exitAt !== null && now - exitAt < 1500) {
         exitAt = null;
         return true;
       }
       exitAt = now;
-      flash('Ctrl+C again to exit', 800);
+      draftBuffer.setDeletedHint(false);
+      flash('Ctrl+C again to exit', 1500);
       setExitKey('Ctrl+C');
       return false;
     },
     /**
      * Ctrl+D: with text it deletes the character after the cursor; on an empty input the first press shows a hint and a
-     * second one within 800 ms returns true (the shell then exits).
+     * second one within 1500 ms returns true (the shell then exits).
      */
     pressEof: () => {
       dismissShortcuts();
@@ -417,12 +422,13 @@ export function useComposer(options: ComposerOptions) {
         return false;
       }
       const now = Date.now();
-      if (exitDAt !== null && now - exitDAt < 800) {
+      if (exitDAt !== null && now - exitDAt < 1500) {
         exitDAt = null;
         return true;
       }
       exitDAt = now;
-      flash('Ctrl+D again to exit', 800);
+      draftBuffer.setDeletedHint(false);
+      flash('Ctrl+D again to exit', 1500);
       setExitKey('Ctrl+D');
       return false;
     },
@@ -471,6 +477,9 @@ export function useComposer(options: ComposerOptions) {
     get searchFound() {
       return historySearch.found();
     },
+    searchSelect: historySearch.searchSelect,
+    searchMove: historySearch.searchMove,
+    acceptSearch: historySearch.acceptSearch,
     get slotNotice() {
       return slotNotice();
     },
@@ -495,6 +504,25 @@ export function useComposer(options: ComposerOptions) {
     },
     get selected() {
       return completions.selected();
+    },
+    get completionQuery() {
+      return completions.context()?.query ?? '';
+    },
+    selectCompletion: (index: number) => {
+      const list = completions.items();
+      if (!list.length) return;
+      completions.menu.setSelected(Math.max(0, Math.min(list.length - 1, index)));
+    },
+    moveCompletion: (delta: number) => {
+      const list = completions.items();
+      if (!list.length) return;
+      const current = completions.selected();
+      const base = current < 0 ? 0 : current;
+      completions.menu.setSelected(Math.max(0, Math.min(list.length - 1, base + delta)));
+    },
+    acceptCompletionAt: (index: number) => {
+      const item = completions.items()[index];
+      if (item) completions.acceptCompletion(item);
     },
     get completionRunsCommand() {
       return completions.completionRunsCommand();

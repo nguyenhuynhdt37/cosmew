@@ -20,7 +20,7 @@ import {useTheme} from '../../contexts/theme';
 import {Box, Text, useUiTheme} from '../../ui';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import {Welcome} from './index';
-import {welcomePath} from './logic';
+import {activateHeroAction, welcomePath} from './logic';
 
 export interface WelcomeHeroProps {
   status: ReturnType<FutrynClient['status']>;
@@ -35,12 +35,8 @@ export interface WelcomeHeroProps {
   animationTime?: number;
   onCommand?: (command: string) => void;
   onResumeSession?: (sessionId: string) => void;
-}
-
-function activate(event: MouseEvent, value: string, callback?: (value: string) => void) {
-  if (!callback || event.button !== 0 || event.modifiers.shift || event.modifiers.alt || event.modifiers.ctrl) return;
-  event.stopPropagation();
-  callback(value);
+  onPrefill?: (text: string) => void;
+  onCycleMode?: () => void;
 }
 
 const quickStart = [
@@ -102,8 +98,8 @@ export function WelcomeHero(props: WelcomeHeroProps) {
   const full = () => mode() === 'full';
   const cardWidth = () => Math.min(props.width - 4, full() ? 90 : 72);
   const innerWidth = () => cardWidth() - borderCells - paddingX * 2;
-  const leftWidth = () => Math.ceil((innerWidth() - 3) / 2);
-  const rightWidth = () => innerWidth() - leftWidth() - 3;
+  const rightWidth = () => Math.min(34, Math.floor((innerWidth() - 3) / 2));
+  const leftWidth = () => innerWidth() - rightWidth() - 3;
   const mascotWidth = () => cosmewMascotWidth(cardWidth());
   const account = () => props.status.activeAccount;
   const connected = () => {
@@ -149,6 +145,11 @@ export function WelcomeHero(props: WelcomeHeroProps) {
       {'─'.repeat(innerWidth())}
     </Text>
   );
+  const triggerQuickStart = (event: MouseEvent, key: (typeof quickStart)[number][0]) => {
+    if (key.startsWith('/')) activateHeroAction(event, key, props.onCommand);
+    else if (key === '@file') activateHeroAction(event, '@', props.onPrefill);
+    else if (key === 'Shift+Tab') activateHeroAction(event, key, () => props.onCycleMode?.());
+  };
   const actionLine = () => (
     <Show when={action()}>
       {line => (
@@ -156,7 +157,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
           height={1}
           color={ui.color('command')}
           bold
-          onMouseDown={event => activate(event, connected() ? '/model' : '/login', props.onCommand)}
+          onMouseDown={event => activateHeroAction(event, connected() ? '/model' : '/login', props.onCommand)}
         >
           {fitCellWidth(line(), innerWidth() - (full() ? 0 : mascotWidth() + 3))}
         </Text>
@@ -266,18 +267,26 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             fallback={
               <>
                 {workspace(innerWidth)}
-                <Text height={1} width={innerWidth()} wrap="truncate-end">
+                <Box height={1} width={innerWidth()} flexDirection="row" overflow="hidden" flexShrink={0}>
                   <For each={quickStart}>
                     {([key], index) => (
                       <>
                         <Show when={index() > 0}>
-                          <Text color={ui.color('dim')}>{' · '}</Text>
+                          <Text flexShrink={0} color={ui.color('dim')}>
+                            {' · '}
+                          </Text>
                         </Show>
-                        <Text color={ui.color('command')}>{key}</Text>
+                        <Text
+                          flexShrink={0}
+                          color={ui.color('command')}
+                          onMouseDown={event => triggerQuickStart(event, key)}
+                        >
+                          {key}
+                        </Text>
                       </>
                     )}
                   </For>
-                </Text>
+                </Box>
               </>
             }
           >
@@ -307,7 +316,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                       width={rightWidth()}
                       height={1}
                       flexShrink={0}
-                      onMouseDown={key.startsWith('/') ? event => activate(event, key, props.onCommand) : undefined}
+                      onMouseDown={event => triggerQuickStart(event, key)}
                     >
                       <Text width={10} color={ui.color('command')}>
                         {key}
@@ -327,7 +336,10 @@ export function WelcomeHero(props: WelcomeHeroProps) {
               <Text bold color={ui.color('accent')}>
                 RECENT SESSIONS
               </Text>
-              <Text color={ui.color('command')} onMouseDown={event => activate(event, '/resume', props.onCommand)}>
+              <Text
+                color={ui.color('command')}
+                onMouseDown={event => activateHeroAction(event, '/resume', props.onCommand)}
+              >
                 /resume
               </Text>
             </Box>
@@ -340,7 +352,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                   <Box
                     height={1}
                     flexShrink={0}
-                    onMouseDown={event => activate(event, session.id, props.onResumeSession)}
+                    onMouseDown={event => activateHeroAction(event, session.id, props.onResumeSession)}
                   >
                     <Text width={2} color={ui.color('accent')}>
                       {'› '}

@@ -14,7 +14,7 @@ import {useTheme} from '../../contexts/theme';
 import {safeText, SearchBox, TextLine, type FilterableListWindow} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {Overview, ProblemLines, ServerLabel} from './components';
-import {serverRow} from './presentation';
+import {mcpActionProgressText, serverRow} from './presentation';
 import {buildCatalogChoices, McpCatalogDetails} from './catalog-views';
 import {
   buildSelectedServerChoices,
@@ -68,7 +68,7 @@ export function useMcpManagerActions(opts: {
     if (controller) return;
     opts.setMessage('');
     if (action.type === 'search') opts.setLastQuery(action.query);
-    setProgress(`${action.type}…`);
+    setProgress(mcpActionProgressText(action));
     const operation = new AbortController();
     controller = operation;
     void opts.taskRun(async signal => {
@@ -198,6 +198,15 @@ export function buildConfiguredRootChoices(opts: {
     choose: opts.onStartAdding,
   };
   return [
+    ...(!opts.rawQuery && opts.snapshot?.problems.length
+      ? [
+          {
+            id: 'problems',
+            label: `Configuration diagnostics (${opts.snapshot.problems.length})`,
+            choose: opts.onOpenProblems,
+          },
+        ]
+      : []),
     ...(empty && !opts.rawQuery
       ? [
           {id: 'add', label: 'Paste a link or setup command…', choose: () => opts.onSetFlow('paste')},
@@ -232,15 +241,6 @@ export function buildConfiguredRootChoices(opts: {
           },
           manualChoice,
           ...(opts.loadError ? [{id: 'refresh', label: 'Refresh status', choose: opts.onRefresh}] : []),
-        ]
-      : []),
-    ...(opts.snapshot?.problems.length
-      ? [
-          {
-            id: 'problems',
-            label: `Configuration diagnostics (${opts.snapshot.problems.length})`,
-            choose: opts.onOpenProblems,
-          },
         ]
       : []),
   ];
@@ -483,7 +483,14 @@ export function McpManagerBody(props: {
           />
         }
       >
-        {currentForm => <McpServerFormView form={currentForm()} isActive={!props.busy} onPaste={props.onPasteForm} />}
+        {currentForm => (
+          <McpServerFormView
+            form={currentForm()}
+            width={props.width}
+            isActive={!props.busy}
+            onPaste={props.onPasteForm}
+          />
+        )}
       </Show>
       <Show when={!props.form && props.windowed.below > 0}>
         <TextLine>{`  ↓ ${props.windowed.below} more`}</TextLine>

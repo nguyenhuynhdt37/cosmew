@@ -3,23 +3,39 @@ import {isRemoteClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, mergeProps, onCleanup, onMount, untrack, type Accessor} from 'solid-js';
 import {Box, Text} from '../../ui/primitives';
 import type {ToolResult, WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
-import {useKeybindings, useKeymap} from '../../contexts/keymap';
+import {useBindingLabel, useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useClient, useEvents} from '../../contexts/client';
-import {useMouseTarget} from './mouse';
-import {MouseRow} from './mouse';
-import {useBindingLabel} from '../../contexts/keymap';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {MouseRow, useMouseTarget} from './mouse';
 import {useUiTheme} from '../../ui/ui-theme';
 import {useTheme} from '../../contexts/theme';
-import {DiffView, KeyHint, Rule, SectionHeader, TextLine} from '../../ui';
+import {
+  DialogFrame,
+  DiffView,
+  KeyHint,
+  LiveDialog,
+  Rule,
+  SectionHeader,
+  TextLine,
+  useDialogBodyRows,
+  useDialogRows,
+} from '../../ui';
 import {DiffFileList, useDiffFiles} from './file-list';
 import {
+  DIFF_BASE_LABELS,
   DIFF_FILE_STATUS_LABELS,
+  DIFF_LAYERS,
+  type DiffLayer,
   changeReceipt,
+  computeDiffDialogBodyLayout,
   diffFileStatusStyles,
   diffLanguage,
+  resolveNextDiffBase,
   workspaceUnifiedDiff,
   workspaceViewRows,
+  wrapDiffNotice,
 } from '../../../core/features/diff/logic';
+import {copyDiffText, type DiffCopyHandler} from './copy';
 import {Truncate} from './truncate';
 export * from '../../../core/features/diff/logic';
 export * from './panel';
@@ -84,9 +100,9 @@ export function ToolDiff(input: ToolDiffProps) {
     </Box>
   );
 }
-export function useDiff(open: boolean | Accessor<boolean> = false) {
+export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: WorkspaceDiffBase = 'uncommitted') {
   const client = useClient();
-  let base: WorkspaceDiffBase = 'uncommitted';
+  let base: WorkspaceDiffBase = initialBase;
   let toolsEnabled = client.toolsEnabled();
   let generation = 0;
   let pending = false;
@@ -138,7 +154,7 @@ export function useDiff(open: boolean | Accessor<boolean> = false) {
     const enabled = client.toolsEnabled();
     const consentChanged = toolsEnabled !== enabled;
     const changed = session !== current || consentChanged;
-    if (session !== current) base = 'uncommitted';
+    if (session !== current) base = initialBase;
     session = current;
     toolsEnabled = enabled;
     // A consent transition invalidates even a refresh that already captured a denied SDK report.
@@ -169,23 +185,40 @@ export interface DiffProps {
   report: WorkspaceDiffReport;
   width?: number;
   maxLines?: number;
+  listRows?: number;
   isActive?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  layer?: DiffLayer;
+  onLayerChange?: (layer: DiffLayer) => void;
+  showHeader?: boolean;
+  showFooter?: boolean;
   onRefresh?: () => void;
   onCopy?: (text: string) => void;
 }
 /** Workspace /diff view; host owns clipboard and overlay lifecycle. */
 export function Diff(input: DiffProps) {
-  const props = mergeProps({maxLines: 30, isActive: false}, input);
+  const props = mergeProps({maxLines: 30, isActive: false, showHeader: true, showFooter: true}, input);
   const {color} = useTheme();
-  const [layer, setLayer] = createSignal<'all' | 'staged' | 'unstaged' | 'untracked'>('all');
+  const [localLayer, setLocalLayer] = createSignal<DiffLayer>('all');
+  const layer = () => props.layer ?? localLayer();
   const [index, setIndex] = createSignal(0);
   const [offset, updateOffset] = createSignal(0);
   const setOffset = (value: number | ((previous: number) => number)): void => {
     updateOffset(value);
   };
-  const [expanded, updateExpanded] = createSignal(false);
+  const setLayer = (next: DiffLayer) => {
+    if (props.layer === undefined) setLocalLayer(next);
+    props.onLayerChange?.(next);
+    setIndex(0);
+    setOffset(0);
+  };
+  const [localExpanded, updateExpanded] = createSignal(false);
+  const expanded = () => props.expanded ?? localExpanded();
   const setExpanded = (value: boolean | ((previous: boolean) => boolean)): void => {
-    updateExpanded(value);
+    const next = typeof value === 'function' ? value(expanded()) : value;
+    if (props.expanded === undefined) updateExpanded(next);
+    props.onExpandedChange?.(next);
   };
   const layered = createMemo(() => props.report.files.filter(item => layer() === 'all' || item.layer === layer()));
   const {files, group, toggle} = useDiffFiles(layered);
@@ -199,16 +232,14 @@ export function Diff(input: DiffProps) {
   const diffRows = createMemo(() => (file() ? workspaceViewRows(file()!) : []));
   const [physicalRows, setPhysicalRows] = createSignal(0);
   const start = () => Math.min(offset(), Math.max(0, physicalRows() - props.maxLines));
-  const LAYERS = ['all', 'staged', 'unstaged', 'untracked'] as const;
   const maxStart = () => Math.max(0, physicalRows() - props.maxLines);
+  const pageSize = () => props.listRows ?? 8;
   const goFile = (step: number) => {
     setIndex(value => Math.max(0, Math.min(files().length - 1, Math.min(value, files().length - 1) + step)));
     setOffset(0);
   };
   const goSource = (step: number) => {
-    setLayer(LAYERS[(LAYERS.indexOf(layer()) + step + LAYERS.length) % LAYERS.length]!);
-    setIndex(0);
-    setOffset(0);
+    setLayer(DIFF_LAYERS[(DIFF_LAYERS.indexOf(layer()) + step + DIFF_LAYERS.length) % DIFF_LAYERS.length]!);
   };
   useKeymap({expand: () => setExpanded(value => !value)}, {isActive: () => props.isActive});
   // DiffDialog keys: ↑/↓ and J/K pick a file, ←/→ the source, Enter shows the whole file, PgUp/PgDn/Space/B page, G/g ends.
@@ -217,12 +248,10 @@ export function Diff(input: DiffProps) {
       DiffDialog: {
         'diff:toggleGenerated': toggleGroup,
         ...Object.fromEntries(
-          (['all', 'staged', 'unstaged', 'untracked'] as const).map(target => [
+          DIFF_LAYERS.map(target => [
             `diff:${target}`,
             () => {
               setLayer(target);
-              setIndex(0);
-              setOffset(0);
             },
           ]),
         ),
@@ -234,16 +263,27 @@ export function Diff(input: DiffProps) {
         'diff:nextFile': () => (expanded() ? setOffset(Math.min(maxStart(), start() + 1)) : goFile(1)),
         'diff:previousSource': () => goSource(-1),
         'diff:nextSource': () => goSource(1),
-        'diff:open': () => setExpanded(value => !value),
-        'diff:back': () => (expanded() ? setExpanded(false) : false),
+        'diff:open': () => {
+          setExpanded(value => !value);
+          setOffset(0);
+        },
+        'diff:back': () => {
+          if (!expanded()) return false;
+          setExpanded(false);
+          setOffset(0);
+          return true;
+        },
         'diff:pageUp': () =>
-          expanded() ? setOffset(Math.max(0, start() - Math.max(1, Math.floor(props.maxLines / 2)))) : goFile(-8),
-        'diff:fullPageUp': () => (expanded() ? setOffset(Math.max(0, start() - props.maxLines)) : goFile(-8)),
+          expanded()
+            ? setOffset(Math.max(0, start() - Math.max(1, Math.floor(props.maxLines / 2))))
+            : goFile(-pageSize()),
+        'diff:fullPageUp': () => (expanded() ? setOffset(Math.max(0, start() - props.maxLines)) : goFile(-pageSize())),
         'diff:pageDown': () =>
           expanded()
             ? setOffset(Math.min(maxStart(), start() + Math.max(1, Math.floor(props.maxLines / 2))))
-            : goFile(8),
-        'diff:fullPageDown': () => (expanded() ? setOffset(Math.min(maxStart(), start() + props.maxLines)) : goFile(8)),
+            : goFile(pageSize()),
+        'diff:fullPageDown': () =>
+          expanded() ? setOffset(Math.min(maxStart(), start() + props.maxLines)) : goFile(pageSize()),
         'diff:top': () => (expanded() ? setOffset(0) : goFile(-files().length)),
         'diff:bottom': () => (expanded() ? setOffset(maxStart()) : goFile(files().length)),
       },
@@ -266,26 +306,29 @@ export function Diff(input: DiffProps) {
   const deletions = () => files().reduce((n, item) => n + item.deletions, 0);
   return (
     <Box width={props.width} minWidth={0} flexDirection="column">
-      <MouseRow isActive={props.isActive} onHighlight={() => goSource(1)}>
-        <Box width={dialogWidth()} flexDirection="column" minWidth={0}>
-          <SectionHeader
-            title={`/diff · ${layer()}`}
-            extra={
-              <Text color={color('foregroundMuted')} wrap="truncate-end">
-                {` ${files().length} files `}
-                <Text color={color('diffAdded')}>{`+${additions()}`}</Text>{' '}
-                <Text color={color('diffRemoved')}>{`-${deletions()}`}</Text>
-                {props.report.truncated ? ' · bounded' : ''}
-              </Text>
-            }
-          />
-        </Box>
-      </MouseRow>
+      {props.showHeader ? (
+        <MouseRow isActive={props.isActive} onHighlight={() => goSource(1)}>
+          <Box width={dialogWidth()} flexDirection="column" minWidth={0}>
+            <SectionHeader
+              title={`/diff · ${layer()}`}
+              extra={
+                <Text color={color('foregroundMuted')} wrap="truncate-end">
+                  {` ${files().length} files `}
+                  <Text color={color('diffAdded')}>{`+${additions()}`}</Text>{' '}
+                  <Text color={color('diffRemoved')}>{`-${deletions()}`}</Text>
+                  {props.report.truncated ? ' · bounded' : ''}
+                </Text>
+              }
+            />
+          </Box>
+        </MouseRow>
+      ) : null}
       {!expanded() ? (
         <DiffFileList
           group={{...group(), onToggle: toggleGroup}}
           files={files()}
           selected={selected()}
+          rows={props.listRows}
           width={dialogWidth()}
           isActive={props.isActive}
           onMove={goFile}
@@ -329,12 +372,198 @@ export function Diff(input: DiffProps) {
               : `Workspace diff unavailable (${props.report.state ?? 'unknown'})`)}
         </TextLine>
       )}
-      <Box width={props.width} overflow="hidden" flexShrink={0}>
-        <KeyHint
-          keys={fileKeys()}
-          label={`${expanded() ? 'scroll' : 'files'} · ${sourceKeys()} source · ${openKeys()} open · ${backKeys()} back · ${pageKeys()} scroll`}
-        />
-      </Box>
+      {props.showFooter ? (
+        <Box width={props.width} overflow="hidden" flexShrink={0}>
+          <KeyHint
+            keys={fileKeys()}
+            label={`${expanded() ? 'scroll' : 'files'} · ${sourceKeys()} source · ${openKeys()} open · ${backKeys()} back · ${pageKeys()} scroll`}
+          />
+        </Box>
+      ) : null}
     </Box>
+  );
+}
+
+export interface DiffDialogProps {
+  width: number;
+  onClose?: () => void;
+  onNotice?: (text: string) => void;
+  initialBase?: WorkspaceDiffBase;
+  onCopy?: DiffCopyHandler;
+}
+
+function DiffDialogBody(props: {
+  report: WorkspaceDiffReport;
+  width: number;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  layer: DiffLayer;
+  onLayerChange: (layer: DiffLayer) => void;
+  onRefresh: () => void;
+  onCopy: (text: string) => void;
+}) {
+  const available = useDialogBodyRows();
+  const filteredCount = () =>
+    props.report.files.filter(item => props.layer === 'all' || item.layer === props.layer).length;
+  const hasGenerated = () =>
+    props.report.files.some(
+      item => (props.layer === 'all' || item.layer === props.layer) && item.path.startsWith('tests/generated/'),
+    );
+  const layout = () =>
+    computeDiffDialogBodyLayout({
+      availableRows: available(),
+      fileCount: filteredCount(),
+      hasFile: filteredCount() > 0,
+      hasGeneratedGroup: hasGenerated(),
+      expanded: props.expanded,
+    });
+  return (
+    <Box flexDirection="column" width={props.width} maxHeight={available()} overflow="hidden" flexShrink={0}>
+      <Diff
+        report={props.report}
+        width={props.width}
+        maxLines={layout().maxLines}
+        listRows={layout().listRows}
+        isActive
+        expanded={props.expanded}
+        onExpandedChange={props.onExpandedChange}
+        layer={props.layer}
+        onLayerChange={props.onLayerChange}
+        showHeader={false}
+        showFooter={false}
+        onRefresh={props.onRefresh}
+        onCopy={props.onCopy}
+      />
+    </Box>
+  );
+}
+
+/** Full-width workspace diff dialog for narrow terminals (< 110 columns). */
+export function DiffDialog(props: DiffDialogProps) {
+  const terminal = useTerminalSize();
+  const parentRows = useDialogRows();
+  const {color} = useTheme();
+  const ui = useUiTheme();
+  const diff = useDiff(true, props.initialBase ?? 'uncommitted');
+  const [expanded, setExpanded] = createSignal(false);
+  const [layer, setLayer] = createSignal<DiffLayer>('all');
+  const [requestedBase, setRequestedBase] = createSignal<WorkspaceDiffBase>(props.initialBase ?? 'uncommitted');
+  const [baseNotice, setBaseNotice] = createSignal<string>();
+
+  const dialogRows = () => parentRows() ?? (terminal().rows > 0 ? terminal().rows : 24);
+  const dialogWidth = () => Math.max(1, Math.min(props.width, terminal().columns || props.width));
+  const innerWidth = () => Math.max(1, dialogWidth() - 2);
+  const effectiveBase = () => diff.report().base ?? requestedBase();
+  const noticeLines = createMemo(() => wrapDiffNotice(baseNotice(), innerWidth()));
+
+  const changeBase = (direction: 1 | -1 = 1) => {
+    const resolution = resolveNextDiffBase({...diff.report(), base: effectiveBase()}, direction, true);
+    setBaseNotice(resolution.notice);
+    if (!resolution.base) return;
+    setRequestedBase(resolution.base);
+    void diff.refresh(resolution.base);
+  };
+  const cycleLayer = (step = 1) => {
+    setLayer(DIFF_LAYERS[(DIFF_LAYERS.indexOf(layer()) + step + DIFF_LAYERS.length) % DIFF_LAYERS.length]!);
+  };
+
+  // Register outer DiffDialog/DiffPanel handlers before rendering <Diff> so expanded detail Escape runs first.
+  useKeybindings({
+    DiffDialog: {
+      'diff:back': () => {
+        props.onClose?.();
+        return true;
+      },
+    },
+    DiffPanel: {
+      'app:cycleDiffBase': () => changeBase(1),
+      'diff:changeBase': () => changeBase(1),
+    },
+  });
+
+  const handleCopy = (text: string) => {
+    void copyDiffText(
+      text,
+      props.onCopy,
+      () => props.onNotice?.('Copied diff to clipboard.'),
+      () => props.onNotice?.('Clipboard unavailable.'),
+    );
+  };
+
+  const footerHint = () => {
+    const width = innerWidth();
+    if (expanded()) {
+      if (width >= 54) return '↑/↓/pgdn scroll · c copy · r refresh · ctrl+x b · esc files';
+      if (width >= 40) return '↑/↓/pgdn scroll · c copy · r · esc files';
+      return '↑/↓/pgdn scroll · c copy · esc files';
+    }
+    if (width >= 72) return '↑/↓ files · enter open · c copy · r refresh · ctrl+x b source · esc close';
+    if (width >= 50) return '↑/↓ files · enter open · c copy · ctrl+x b · esc';
+    return '↑/↓ · enter · c copy · ctrl+x b · esc';
+  };
+
+  return (
+    <LiveDialog rows={dialogRows()}>
+      <DialogFrame
+        width={dialogWidth()}
+        header={{title: 'Diff'}}
+        headerExtra={
+          <Box columnGap={1} flexShrink={0}>
+            <Text color={color('foregroundMuted')} wrap="truncate-end">
+              {`${diff.report().files.length} ${diff.report().files.length === 1 ? 'file' : 'files'} `}
+              <Text color={color('diffAdded')}>{`+${diff.report().totalAdditions}`}</Text>{' '}
+              <Text color={color('diffRemoved')}>{`-${diff.report().totalDeletions}`}</Text>
+              {diff.report().truncated ? ' · bounded' : ''}
+            </Text>
+            {props.onClose ? (
+              <MouseRow onHighlight={props.onClose}>
+                <Text color={ui.color('dim')}>✕</Text>
+              </MouseRow>
+            ) : null}
+          </Box>
+        }
+        subject={
+          <>
+            <Box width={innerWidth()} justifyContent="space-between" flexShrink={0}>
+              <MouseRow onHighlight={() => cycleLayer(1)}>
+                <Text color={color('foregroundMuted')} wrap="truncate-end">
+                  {`layer: ${layer()}`}
+                </Text>
+              </MouseRow>
+              <MouseRow onHighlight={() => changeBase(1)}>
+                <Text color={color('foregroundMuted')} wrap="truncate-end">
+                  {`source: ${DIFF_BASE_LABELS[effectiveBase()]} ▾`}
+                </Text>
+              </MouseRow>
+            </Box>
+            {noticeLines().map(line => (
+              <Text wrap="truncate-end" color={color('warning')}>
+                {line}
+              </Text>
+            ))}
+          </>
+        }
+        body={
+          <DiffDialogBody
+            report={diff.report()}
+            width={innerWidth()}
+            expanded={expanded()}
+            onExpandedChange={setExpanded}
+            layer={layer()}
+            onLayerChange={setLayer}
+            onRefresh={() => {
+              setBaseNotice(undefined);
+              void diff.refresh();
+            }}
+            onCopy={handleCopy}
+          />
+        }
+        footer={
+          <Box width={innerWidth()} height={1} overflow="hidden" flexShrink={0}>
+            <KeyHint keys="" label={footerHint()} />
+          </Box>
+        }
+      />
+    </LiveDialog>
   );
 }

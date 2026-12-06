@@ -38,11 +38,11 @@ export function PanelTabs(props: PanelTabsProps) {
               color={tab === props.selected ? (ui.colors ? ui.tokens.background : undefined) : undefined}
               backgroundColor={tab === props.selected ? tabAccent() : undefined}
             >
-              {props.compact
-                ? tab === props.selected
-                  ? `[${safeText(props.labels?.[tab] ?? tab)}]`
-                  : safeText(props.labels?.[tab] ?? tab)
-                : ` ${safeText(tab)} `}
+              {(() => {
+                const text = safeText(props.compact ? (props.labels?.[tab] ?? tab) : tab);
+                if (tab === props.selected && (props.compact || !ui.colors)) return `[${text}]`;
+                return props.compact ? text : ` ${text} `;
+              })()}
             </Text>
           </Box>
         )}

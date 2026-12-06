@@ -599,3 +599,34 @@ for (const [width, rows] of [
     }
   });
 }
+
+test('PasteSetup keeps plain URLs and npx commands readable while masking secret keys, tokens, and auth headers', async () => {
+  const {maskPasteSnippetLine} = await import('../../../core/features/mcp-manager/setup');
+  expect(maskPasteSnippetLine('https://developers.openai.com/mcp')).toEqual({
+    text: 'https://developers.openai.com/mcp',
+    masked: false,
+  });
+  expect(maskPasteSnippetLine('npx -y @example/peekaboo --port 3000')).toEqual({
+    text: 'npx -y @example/peekaboo --port 3000',
+    masked: false,
+  });
+  const secretJson = maskPasteSnippetLine('{"Authorization": "Bearer secret-abc", "url": "https://api.test/mcp"}');
+  expect(secretJson.masked).toBe(true);
+  expect(secretJson.text).toContain('"url": "https://api.test/mcp"');
+  expect(secretJson.text).toContain('"Authorization": "•••"');
+  expect(secretJson.text).not.toContain('secret-abc');
+
+  const {view} = await setup({width: 90, rows: 24});
+  try {
+    await view.press(enter);
+    await view.mockInput.pasteBracketedText('npx -y @example/peekaboo\nGITHUB_TOKEN=ghp_1234567890abcdefghij');
+    await view.flush();
+    const frame = view.frame();
+    expect(frame).toContain('npx -y @example/peekaboo');
+    expect(frame).toContain('GITHUB_TOKEN=•••');
+    expect(frame).not.toContain('ghp_1234567890abcdefghij');
+    expect(frame).toContain('sensitive values masked');
+  } finally {
+    await view.unmount();
+  }
+});

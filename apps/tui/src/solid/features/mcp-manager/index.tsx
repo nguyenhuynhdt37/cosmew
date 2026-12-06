@@ -431,17 +431,28 @@ export function McpManagerDialog(
             switchView(view() === 'Configured' ? 'Discover' : view() === 'Discover' ? 'Recommended' : 'Configured');
             return true;
           }
-          if (text === 'c') {
-            switchView('Configured');
-            return true;
-          }
-          if (text === 'd') {
-            switchView('Discover');
-            return true;
-          }
-          if (text === 'r') {
-            switchView('Recommended');
-            return true;
+          const atTopLevelList =
+            !selected() &&
+            !catalog() &&
+            !adding() &&
+            !problemsView() &&
+            !toolsView() &&
+            !advanced() &&
+            !list.filtering() &&
+            !list.query();
+          if (atTopLevelList) {
+            if (text === 'c') {
+              switchView('Configured');
+              return true;
+            }
+            if (text === 'd') {
+              switchView('Discover');
+              return true;
+            }
+            if (text === 'r') {
+              switchView('Recommended');
+              return true;
+            }
           }
         }
       },

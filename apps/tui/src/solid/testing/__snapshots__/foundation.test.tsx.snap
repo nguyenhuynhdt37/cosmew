@@ -22,9 +22,9 @@ bold italic inline docs (https://example.com)
 
 │ quote
 
-A                               B
-───────────────────────────────────────────────────────────────
-x                               y
+A  B
+─────
+x  y
 
 const x = 1;"
 `;

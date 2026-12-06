@@ -1,9 +1,9 @@
-▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Ext [MCP] Plug Hook Skill Agent
+  Tab/Shift+Tab switch tabs
   1 server · 1 needs sign-in
   Sign-in required
   Sign in to let Cosmew connect to

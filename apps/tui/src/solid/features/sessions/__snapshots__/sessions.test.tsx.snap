@@ -9,6 +9,9 @@ exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 40 colu
     fixture
   ❯ Rendering fixes  sample-model · I…
 
+    Preview · 2 messages
+      Inspect rendering and layout
+
   Enter resume · Esc close
   ↑/↓ move · Ctrl+N new session"
 `;
@@ -22,6 +25,9 @@ exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 80 colu
     fixture
   ❯ Rendering fixes  sample-model · Inspect rendering and layout
 
+    Preview · 2 messages
+      Inspect rendering and layout
+
   Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to
   close"
 `;
@@ -34,6 +40,9 @@ exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 120 col
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     fixture
   ❯ Rendering fixes  sample-model · Inspect rendering and layout
+
+    Preview · 2 messages
+      Inspect rendering and layout
 
   Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close"
 `;

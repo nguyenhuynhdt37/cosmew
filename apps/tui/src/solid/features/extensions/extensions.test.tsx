@@ -443,3 +443,63 @@ test('Plugins browses registered marketplace catalog, filters entries, installs 
     await view.unmount();
   }
 });
+
+test('ExtensionsDialog displays Tab/Shift+Tab switch tabs hint and surfaces inline skill save error on tab switch', async () => {
+  let failFlush = true;
+  let savedCount = 0;
+  const {client} = dialogFixture({
+    skills: () => ({
+      skills: [
+        {
+          path: '/fixture/.cosmew/skills/demo/SKILL.md',
+          directory: '/fixture/.cosmew/skills/demo',
+          shortPath: 'skills/demo',
+          name: 'demo',
+          description: 'Demo skill',
+          source: 'project',
+          disableModelInvocation: false,
+        },
+      ],
+      warnings: [],
+      errors: [],
+    }),
+    plugins: () => ({
+      supported: true,
+      directory: '/fixture/plugins',
+      plugins: [],
+      untrustedCount: 0,
+      diagnostics: [],
+    }),
+  });
+  const view = await renderSolid(
+    () => (
+      <ExtensionsDialog
+        width={100}
+        initialTab="Skills"
+        onSkillChange={() => {}}
+        onFlushSkills={async () => {
+          if (failFlush) return false;
+          savedCount++;
+          return true;
+        }}
+      />
+    ),
+    {client, width: 100, rows: 30},
+  );
+  try {
+    expect(view.frame()).toContain('Tab/Shift+Tab switch tabs');
+    await view.press('\t'); // Fails flush while leaving Skills -> shows inline error instead of silently blocking
+    await view.flush();
+    expect(view.frame()).toContain('Could not save skill visibility.');
+    expect(view.frame()).toContain('Retry save');
+    expect(view.frame()).toContain('Discard changes & close');
+
+    failFlush = false;
+    await view.press('\r'); // Retry save -> succeeds and finishes switching to Agents
+    await view.flush();
+    expect(savedCount).toBe(1);
+    expect(view.frame()).toContain('No child agents');
+  } finally {
+    await view.unmount();
+  }
+});

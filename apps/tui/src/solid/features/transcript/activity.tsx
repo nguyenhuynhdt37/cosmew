@@ -12,6 +12,9 @@ export const ActivityNavigation = createContext<{
   toggle(itemId: string, id: string): void;
   expandHint: string;
   compactExpandHint?: string;
+  collapseHint?: string;
+  compactCollapseHint?: string;
+  focusedCollapseHint?: string;
 } | null>(null);
 /** One native measured target for mouse activation and keyboard reveal. */
 export function ActivityRow(props: {itemId: string; id: string; width: number; children: JSX.Element}) {

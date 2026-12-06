@@ -2,10 +2,20 @@
 import {callClient} from '../../hooks/client-call';
 import {createEffect, createSignal, onCleanup, Show} from 'solid-js';
 import {useClient} from '../../contexts/client';
-import {useKeymap} from '../../contexts/keymap';
+import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {DialogBody, DialogFrame, KeyHint, safeText, TextLine, truncatePath, useUiTheme} from '../../ui';
+import {
+  Box,
+  DialogBody,
+  DialogFrame,
+  KeyHint,
+  safeText,
+  TextLine,
+  truncatePath,
+  useDialogRows,
+  useUiTheme,
+} from '../../ui';
 import {Onboarding, useOnboarding} from '../onboarding';
 export interface StartupGateOptions {
   detachOnExit?: boolean;
@@ -22,13 +32,20 @@ export function useStartupGate(options: StartupGateOptions) {
   const [index, setIndex] = createSignal(0);
   const [exiting, setExiting] = createSignal(false);
   let opened = false;
+  let readySent = false;
   let trusting = false;
   let mounted = true;
   const [error, setError] = createSignal('');
+  const emitReady = () => {
+    if (!mounted || exiting() || readySent) return;
+    readySent = true;
+    options.onReady();
+  };
   if (!trusted() || onboarding.step)
     void callClient(client, 'setToolsEnabled', false).catch(() => setError('Could not disable workspace tools.'));
   onCleanup(() => {
     opened = false;
+    readySent = false;
     mounted = false;
     if (!options.detachOnExit) void callClient(client, 'setToolsEnabled', false).catch(() => {});
   });
@@ -38,7 +55,7 @@ export function useStartupGate(options: StartupGateOptions) {
     opened = true;
     void callClient(client, 'setToolsEnabled', true)
       .then(() => {
-        if (mounted && !exiting()) options.onReady();
+        emitReady();
       })
       .catch(() => {
         if (mounted) setError('Could not enable workspace tools. Restart Cosmew to retry.');
@@ -50,34 +67,67 @@ export function useStartupGate(options: StartupGateOptions) {
       .finally(options.onExit)
       .catch(() => {});
   };
+  const trust = () => {
+    if (trusting) return;
+    trusting = true;
+    void callClient(client, 'trustWorkspace')
+      .then(() => {
+        trusting = false;
+        if (!mounted || exiting()) return;
+        if (client.toolsEnabled()) {
+          opened = true;
+          setTrusted(true);
+          emitReady();
+        } else {
+          setTrusted(true);
+        }
+      })
+      .catch(() => {
+        trusting = false;
+        if (mounted) setError('Could not save workspace trust. Press Enter to retry.');
+      });
+  };
+  const confirm = (target = index()) => {
+    if (target === 0) return exit();
+    trust();
+  };
+  const canGoBack = () => {
+    if (onboarding.step) return onboarding.canGoBack;
+    return settingUp && showTrust();
+  };
+  const back = () => {
+    if (onboarding.step) return onboarding.back();
+    if (settingUp && showTrust()) return onboarding.back(true);
+    return false;
+  };
   useKeymap(
     {
       previous: () => setIndex(i => 1 - i),
       next: () => setIndex(i => 1 - i),
-      submit: () => {
-        if (index() === 0) return exit();
-        if (trusting) return;
-        trusting = true;
-        void callClient(client, 'trustWorkspace')
-          .then(() => {
-            trusting = false;
-            if (!mounted || exiting()) return;
-            if (client.toolsEnabled()) {
-              opened = true;
-              setTrusted(true);
-              options.onReady();
-            } else {
-              setTrusted(true);
-            }
-          })
-          .catch(() => {
-            trusting = false;
-            if (mounted) setError('Could not save workspace trust. Press Enter to retry.');
-          });
+      submit: () => confirm(),
+      close: () => {
+        if (settingUp) back();
+        else exit();
       },
-      close: exit,
     },
     {isActive: showTrust},
+  );
+  createKeybindings(
+    {},
+    {
+      isActive: showTrust,
+      onKey: (input, key) => {
+        if (key.eventType === 'release' || key.ctrl || key.meta || key.super) return;
+        if (input === '1') {
+          setIndex(0);
+          return true;
+        }
+        if (input === '2') {
+          setIndex(1);
+          return true;
+        }
+      },
+    },
   );
   return {
     onboarding,
@@ -94,6 +144,12 @@ export function useStartupGate(options: StartupGateOptions) {
     get index() {
       return index();
     },
+    setIndex,
+    confirm,
+    get canGoBack() {
+      return canGoBack();
+    },
+    back,
     exit,
     workspace: client.workspace(),
   };
@@ -106,7 +162,10 @@ export function StartupGate(props: StartupGateProps) {
   const {color} = useTheme();
   const ui = useUiTheme();
   const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
   const width = () => props.width ?? terminal().columns;
+  const rows = () => dialogRows() ?? terminal().rows;
+  const spacious = () => rows() >= 18;
   return (
     <>
       <Show when={props.state.error}>
@@ -119,6 +178,8 @@ export function StartupGate(props: StartupGateProps) {
             step={props.state.onboarding.step!}
             progress={props.state.progress}
             finish={props.state.onboarding.finish}
+            back={props.state.canGoBack ? props.state.back : undefined}
+            onExit={props.state.exit}
             width={props.width}
           />
         }
@@ -137,12 +198,32 @@ export function StartupGate(props: StartupGateProps) {
                 <TextLine color={color('foregroundMuted')}>Cosmew remembers workspace consent.</TextLine>
               </DialogBody>
             }
-            options={['No, exit', 'Yes, I trust this folder'].map((label, i) => (
-              <TextLine color={props.state.index === i ? ui.color('selected') : undefined}>
-                {`${props.state.index === i ? '❯' : ' '} ${label}`}
-              </TextLine>
-            ))}
-            footer={<KeyHint keys="Enter" label="to confirm · Esc to cancel" essential />}
+            options={
+              <Box flexDirection="column" marginTop={spacious() ? 1 : 0}>
+                {['No, exit', 'Yes, I trust this folder'].map((label, i) => (
+                  <Box
+                    onMouseDown={() => {
+                      if (props.state.index === i) props.state.confirm(i);
+                      else props.state.setIndex(i);
+                    }}
+                  >
+                    <TextLine
+                      bold={props.state.index === i}
+                      color={props.state.index === i ? ui.color('selected') : undefined}
+                    >
+                      {`${props.state.index === i ? '❯' : ' '} ${label}`}
+                    </TextLine>
+                  </Box>
+                ))}
+              </Box>
+            }
+            footer={
+              <KeyHint
+                keys="↑/↓"
+                label={`choose · Enter confirm · ${props.state.canGoBack ? 'Esc back' : 'Esc exit'}`}
+                essential
+              />
+            }
           />
         </Show>
       </Show>

@@ -1,24 +1,25 @@
 /** @jsxImportSource @opentui/solid */
-import {usePaste} from '@opentui/solid';
-import {createMemo, createSignal, For, Match, onCleanup, Show, Switch} from 'solid-js';
+import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
 import type {RewindScope} from '@cosmew/sdk';
-import {readClipboardText} from '../../../clipboard';
 import {useClient} from '../../contexts/client';
-import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
+import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
 import {
-  backspaceUnicode,
+  applyCursorEditKey,
   Box,
   DialogBody,
   DialogFrame,
+  insertAtCursor,
   KeyHint,
   Panel,
+  sliceCursorWindow,
   Text,
   TextLine,
   safeText,
   useDialogRows,
+  useInlinePaste,
   useUiTheme,
   wrapText,
 } from '../../ui';
@@ -26,10 +27,12 @@ import {OptionList} from '../../ui/option-list';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {rewindRows} from './logic';
 
-const rewindPasteDecoder = new TextDecoder();
+const SUMMARY_MAX_LENGTH = 4000;
 
 /** SDK owns restore policy, conflict checks, dispatcher writes and conversation forks. */
-export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
+export function RewindDialog(
+  props: DialogProps & {onCancel?: () => void; readClipboard?: () => Promise<string | undefined>},
+) {
   const client = useClient();
   const router = useOverlay();
   const task = useDialogTask();
@@ -37,6 +40,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
   const theme = useTheme();
   const ui = useUiTheme();
   const size = useDialogSize(props);
+  const terminal = useTerminalSize();
   const availableRows = useDialogRows();
 
   const checkpoints = createMemo(() => {
@@ -49,10 +53,12 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
   const [scopeCursor, setScopeCursor] = createSignal(0);
   const [summaryFocus, setSummaryFocus] = createSignal(false);
   const [instructions, setInstructions] = createSignal('');
+  const [instructionsCursor, setInstructionsCursor] = createSignal(0);
 
   const max = () => rows().length;
   const at = () => Math.min(cursor(), max());
   const checkpoint = () => checkpoints()[at()];
+  const currentRow = () => rows()[at()];
 
   const scopes = createMemo<{scope: RewindScope | 'cancel'; label: string; disabled?: boolean}[]>(() => {
     const cp = checkpoint();
@@ -73,19 +79,16 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
     ];
   });
 
-  const activate = () => {
+  const cancelDialog = () => {
+    if (props.onCancel) props.onCancel();
+    else router.close();
+  };
+
+  const activateScope = (index = scopeCursor()) => {
     if (task.busy()) return;
     const cp = checkpoint();
-    if (!cp) {
-      task.setMessage('Nothing to rewind to.');
-      return;
-    }
-    if (!confirm()) {
-      setScopeCursor(cp.restorable ? 0 : 1);
-      setConfirm(true);
-      return;
-    }
-    const choice = scopes()[scopeCursor()];
+    if (!cp) return;
+    const choice = scopes()[index];
     if (!choice) return;
     if (choice.disabled) {
       task.setMessage('Code restore is unavailable for this checkpoint.');
@@ -93,7 +96,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
     }
     const scope = choice.scope;
     if (scope === 'cancel') {
-      router.close();
+      cancelDialog();
       return;
     }
     if (scope === 'summarize' && !summaryFocus()) {
@@ -112,6 +115,23 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
       }
       router.close();
     });
+  };
+
+  const activate = () => {
+    if (task.busy()) return;
+    const cp = checkpoint();
+    if (!cp) {
+      task.setMessage('Nothing to rewind to.');
+      return;
+    }
+    if (!confirm()) {
+      setScopeCursor(cp.restorable ? 0 : 1);
+      setInstructions('');
+      setInstructionsCursor(0);
+      setConfirm(true);
+      return;
+    }
+    activateScope();
   };
 
   createKeybindings({
@@ -140,68 +160,48 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
       'rewind:cancel': () => {
         if (task.busy()) router.close();
         else if (summaryFocus()) setSummaryFocus(false);
-        else if (confirm()) setConfirm(false);
-        else if (props.onCancel) props.onCancel();
-        else router.close();
+        else if (confirm()) {
+          setConfirm(false);
+          task.setMessage('');
+        } else cancelDialog();
       },
     },
   });
 
-  let mounted = true;
-  let readingClipboard = false;
-  onCleanup(() => {
-    mounted = false;
-  });
-  const appendInstructions = (raw: string) => {
-    const clean = safeText(raw).replace(/\r\n?/g, ' ').replace(/\n/g, ' ');
-    if (!clean) return;
-    setInstructions(s => (s + clean).slice(0, 4000));
+  const applyInstructionsEdit = (next?: {text: string; cursor: number}) => {
+    if (!next) return;
+    setInstructions(next.text);
+    setInstructionsCursor(next.cursor);
   };
-  const summaryInputEnabled = useInputEnabled(() => summaryFocus() && !task.busy());
-  usePaste(event => {
-    if (!summaryInputEnabled() || event.defaultPrevented || event.propagationStopped) return;
-    event.preventDefault();
-    event.stopPropagation();
-    appendInstructions(rewindPasteDecoder.decode(event.bytes));
+  const pasteInstructionsFromClipboard = useInlinePaste({
+    active: () => summaryFocus() && !task.busy(),
+    readClipboard: props.readClipboard,
+    onText: raw =>
+      applyInstructionsEdit(
+        insertAtCursor({text: instructions(), cursor: instructionsCursor()}, raw, true, SUMMARY_MAX_LENGTH),
+      ),
   });
 
   createKeybindings(
     {},
     {
       onKey: (input, key) => {
-        if (!summaryFocus() || task.busy() || key.eventType === 'release') return;
-        if ((key.ctrl || key.super || key.meta) && input.toLowerCase() === 'v') {
-          if (readingClipboard) return true;
-          readingClipboard = true;
-          void readClipboardText()
-            .then(clipboard => {
-              if (mounted && summaryInputEnabled() && clipboard) appendInstructions(clipboard);
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              readingClipboard = false;
-            });
-          return true;
+        if (task.busy() || key.eventType === 'release') return;
+        if (summaryFocus()) {
+          const result = applyCursorEditKey(
+            {text: instructions(), cursor: instructionsCursor()},
+            input,
+            key,
+            SUMMARY_MAX_LENGTH,
+            pasteInstructionsFromClipboard,
+          );
+          if (result.next) applyInstructionsEdit(result.next);
+          return result.handled ? true : undefined;
         }
-        if (
-          key.ctrl ||
-          key.meta ||
-          key.super ||
-          key.escape ||
-          key.return ||
-          key.tab ||
-          key.upArrow ||
-          key.downArrow ||
-          key.leftArrow ||
-          key.rightArrow
-        )
-          return;
-        if (key.backspace || key.delete) {
-          setInstructions(s => backspaceUnicode(s));
-          return true;
-        }
-        if (input) {
-          appendInstructions(input);
+        if (confirm() && !key.ctrl && !key.meta && !key.super && /^[1-5]$/.test(input)) {
+          const index = Number(input) - 1;
+          setScopeCursor(index);
+          activateScope(index);
           return true;
         }
       },
@@ -209,6 +209,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
   );
 
   const muted = () => theme.color('foregroundMuted');
+  const compactConfirm = () => (availableRows() ?? terminal().rows ?? 24) < 18;
   const room = () =>
     Math.max(1, Math.min(Math.floor(size.visibleRows / 2), Math.floor(((availableRows() ?? 24) - 6) / 2)));
   const first = () => Math.max(0, Math.min(at() - room() + 1, max() - room()));
@@ -245,7 +246,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
                       <Text wrap="truncate-end" color={first() + index() === at() ? ui.color('selected') : undefined}>
                         {`${first() + index() === at() ? '❯' : ' '} ${row.prompt}`}
                       </Text>
-                      <Text wrap="truncate-end" color={muted()}>{`    ${row.detail}`}</Text>
+                      <Text wrap="truncate-end" color={muted()}>{`    ${row.meta}`}</Text>
                     </Box>
                   )}
                 </For>
@@ -266,7 +267,9 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
             <Match when={summaryFocus()}>
               <TextLine>Summarize from this checkpoint onward into a new conversation.</TextLine>
               <TextLine color={muted()}>Optional focus (leave blank for a general handoff):</TextLine>
-              <TextLine>{`${instructions()}▏`}</TextLine>
+              <TextLine wrap="truncate-end">
+                {sliceCursorWindow(instructions(), instructionsCursor(), Math.max(4, size.width - 4))}
+              </TextLine>
             </Match>
           </Switch>
           <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
@@ -285,8 +288,23 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
         header={{title: 'Rewind · Restore options'}}
         subject={<TextLine bold>{checkpointRows()[0] || '(checkpoint)'}</TextLine>}
         body={
-          <DialogBody>
+          <DialogBody active={!task.busy()}>
             {checkpointRows().length > 1 ? <TextLine>{checkpointRows().slice(1).join('\n')}</TextLine> : null}
+            {compactConfirm() ? (
+              currentRow()?.filesSummary ? (
+                <TextLine color={muted()} wrap="truncate-end">
+                  {currentRow()!.filesSummary}
+                </TextLine>
+              ) : null
+            ) : (
+              <For each={currentRow()?.fileLines ?? []}>
+                {line => (
+                  <TextLine color={muted()} wrap="truncate-end">
+                    {safeText(line)}
+                  </TextLine>
+                )}
+              </For>
+            )}
             <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
           </DialogBody>
         }

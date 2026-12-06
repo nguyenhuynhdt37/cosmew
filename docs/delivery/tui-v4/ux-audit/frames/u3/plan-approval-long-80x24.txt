@@ -1,5 +1,5 @@
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Review parser validation
 
@@ -17,8 +17,8 @@
   6. Inspect parser step 6.
   7. Inspect parser step 7.
  +20 more lines · PgUp/PgDn
- ❯ 1. Yes, and accept edits automatically
+ ❯ 1. Yes, and accept edits automatically (shift+tab)
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
  Enter to select · Esc to cancel
- ctrl+g to edit in vi · Plan artifact unavailable in this host
+ ctrl+g to edit in vi

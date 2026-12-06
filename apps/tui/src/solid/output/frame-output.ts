@@ -39,11 +39,14 @@ export class FrameOutput {
   private readonly savedStyles = new Map<string, {values: Map<number, string>; key: string}>();
   private cachedStyle = false;
   private readonly glyphs = new Map<string, Map<number, Cell>>();
-  private readonly csi = /\x1b\[([0-9;?]*)([A-Za-z])/y;
-  private readonly pointer = /\x1b\]22;[a-z-]+\x1b\\/y;
+  private readonly csi = /\x1b\[([0-9;?]*)([ ]?)([A-Za-z])/y;
+  private readonly pointer = /\x1b\](?:22;[a-z-]+|12;#[0-9a-fA-F]{6})(?:\x07|\x1b\\)/y;
   private unsupported = false;
   private started = false;
   private cursorHidden: boolean | undefined;
+  private cursorColor: string | undefined;
+  private cursorStyle: string | undefined;
+  private pointerShape: string | undefined;
   private x = 0;
   private y = 0;
   private reset() {
@@ -52,6 +55,9 @@ export class FrameOutput {
     this.spare = [];
     this.changed = new Uint8Array(0);
     this.cursorHidden = undefined;
+    this.cursorColor = undefined;
+    this.cursorStyle = undefined;
+    this.pointerShape = undefined;
     this.style = new Map();
     this.styleKey = undefined;
     this.cachedStyle = false;
@@ -81,6 +87,9 @@ export class FrameOutput {
       return input;
     }
     const hiddenBefore = this.cursorHidden;
+    const colorBefore = this.cursorColor;
+    const styleBefore = this.cursorStyle;
+    const pointerBefore = this.pointerShape;
     const before = this.screen;
     const firstShift = viewportShift ?? 1;
     const lastShift = Math.min(viewportShift ?? 8, rows - 3);
@@ -113,15 +122,21 @@ export class FrameOutput {
           this.pointer.lastIndex = at;
           const pointer = this.pointer.exec(input);
           if (!pointer) return fail();
+          if (pointer[0].startsWith('\x1b]12;')) this.cursorColor = pointer[0];
+          else this.pointerShape = pointer[0];
           if (detectShift) controls.push(pointer[0]);
           at += pointer[0].length;
         } else {
           this.csi.lastIndex = at;
           const match = this.csi.exec(input);
           if (!match) return fail();
-          const [raw, args, command] = match;
+          const [raw, args, space, command] = match;
           at += raw.length;
-          if ((command === 'h' || command === 'l') && args === '?25') {
+          if (space === ' ') {
+            if (command !== 'q' || !/^[0-6]?$/.test(args ?? '')) return fail();
+            this.cursorStyle = raw;
+            if (detectShift) controls.push(raw);
+          } else if ((command === 'h' || command === 'l') && args === '?25') {
             if (detectShift) controls.push(raw);
             this.cursorHidden = command === 'l';
           } else if (command === 'H') {
@@ -180,12 +195,33 @@ export class FrameOutput {
     if (!detectShift && viewportShift !== undefined) return input;
     const compactCursor = (text: string) => {
       let hidden = hiddenBefore;
-      return text.replace(/\x1b\[\?25[hl]/g, control => {
-        const next = control.endsWith('l');
-        const repeated = hidden === next;
-        hidden = next;
-        return repeated ? '' : control;
-      });
+      let cursorColor = colorBefore;
+      let cursorStyle = styleBefore;
+      let pointerShape = pointerBefore;
+      return text.replace(
+        /\x1b\[\?25[hl]|\x1b\]12;#[0-9a-fA-F]{6}(?:\x07|\x1b\\)|\x1b\]22;[a-z-]+\x1b\\|\x1b\[[0-6]? q/g,
+        control => {
+          if (control.startsWith('\x1b]12;')) {
+            const repeated = cursorColor === control;
+            cursorColor = control;
+            return repeated ? '' : control;
+          }
+          if (control.startsWith('\x1b]22;')) {
+            const repeated = pointerShape === control;
+            pointerShape = control;
+            return repeated ? '' : control;
+          }
+          if (control.endsWith(' q')) {
+            const repeated = cursorStyle === control;
+            cursorStyle = control;
+            return repeated ? '' : control;
+          }
+          const next = control.endsWith('l');
+          const repeated = hidden === next;
+          hidden = next;
+          return repeated ? '' : control;
+        },
+      );
     };
     const original = compactCursor(input);
     if (!detectShift || painted < columns * 3) return original;

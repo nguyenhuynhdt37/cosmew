@@ -33,13 +33,15 @@ function fixture(extra: Parameters<typeof dialogFixture>[0] = {}) {
   });
 }
 for (const width of [80, 109])
-  test(`/diff at ${width} columns reports the resize requirement and leaves the composer available`, async () => {
+  test(`/diff at ${width} columns opens the full-width Diff dialog and Esc returns to an editable composer`, async () => {
     const {client} = fixture();
     const ui = await openSolid(client, {width});
     try {
       await ui.executeSlashCommand('/diff');
-      expect(ui.frame()).toContain('Diff needs 110 columns');
-      expect(ui.frame()).not.toContain('source: Current');
+      expect(ui.frame()).toContain('Diff');
+      expect(ui.frame()).toContain('layer: all');
+      expect(ui.frame()).toContain('source: Uncommitted');
+      await ui.press('\x1b');
       await ui.type('draft after diff');
       expect(ui.frame()).toContain('draft after diff');
     } finally {
@@ -324,14 +326,14 @@ test('Tab focuses side diff, plain keys navigate and Escape preserves the compos
     await ui.executeSlashCommand('/diff');
     await ui.type('keep draft');
     await ui.handleKey('Tab');
-    expect(ui.frame()).toContain('esc prompt');
+    expect(ui.frame()).toContain('tab prompt');
     await ui.type('j');
     expect(ui.frame()).toContain('keep draft');
     expect(ui.frame()).not.toContain('keep draftj');
     await ui.handleKey('Enter');
-    expect(ui.frame()).toContain('esc back');
+    expect(ui.frame()).toContain('esc files');
     await ui.handleKey('Escape');
-    expect(ui.frame()).toContain('esc prompt');
+    expect(ui.frame()).toContain('tab prompt');
     await ui.handleKey('Escape');
     expect(ui.frame()).toContain('tab focus');
     await ui.type('!');

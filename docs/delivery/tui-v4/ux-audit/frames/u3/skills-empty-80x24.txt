@@ -1,4 +1,3 @@
- ▀██▄██▀
 
 ❯ /resume
   ⎿  Resume cancelled
@@ -7,13 +6,14 @@
   ⎿  Closed agents
 
 ❯ /tasks
-  ⎿  Closed background-tasks
+  ⎿  Closed tasks
 
 ❯ /memory
   ⎿  Closed memory
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks   Skills   Agents
+  Extensions  MCP   Plugins   Hooks  [Skills]  Agents
+  Tab/Shift+Tab switch tabs
   Skills are reusable instructions.
   Add .cosmew/skills/<name>/SKILL.md.
   ╭──────────────────────────────────────────────────────────────────────────╮

@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import type {Integration, ProviderAuthChallenge} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
-import type {JSX} from '@opentui/solid';
+import {Show, type JSX} from 'solid-js';
+import {callClient} from '../../hooks/client-call';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {KeyHint, TextLine, type PickerItem} from '../../ui';
@@ -15,7 +16,7 @@ export const STEP_HINTS: Partial<Record<ConnectStep, string>> = {
   method: '↑/↓ move · Enter select · Esc back',
   secret: 'Paste key (Cmd+V / Ctrl+V) · Enter save to keyring · Esc back',
   env: 'Enter variable name (e.g. OPENAI_API_KEY) · Enter save · Esc back',
-  oauth: 'Complete sign-in in browser · Enter submit · Esc cancel',
+  oauth: 'Complete sign-in in browser · Ctrl+Y copy URL · Enter submit · Esc cancel',
   done: '↑/↓ move · Enter select · Esc close',
   'custom-name': 'Display name (e.g. My Gateway) · Enter next · Esc back',
   'custom-id': 'Slug for [model_providers.<id>] · Enter next · Esc back',
@@ -97,6 +98,7 @@ export interface AuthFlowContext {
   onOnboardingDone?: () => void;
   onConnected?: (accountId: string, modelId?: string) => void;
   pendingModelId?: string;
+  hasOnOpenModels: boolean;
   openModels: (id?: string) => void;
   closeDialog: () => void;
   goBack: () => void;
@@ -117,6 +119,7 @@ export async function authenticateAccount(
   const shouldValidate = provider?.catalog !== 'manual';
   const trimmed = secret.trim();
   ctx.pushStep('busy', {
+    draft: s.method === 'env' ? trimmed : '',
     statusMessage: shouldValidate ? 'Verifying connection (non-billable)… Esc cancels.' : 'Saving credential…',
     authChallenge: challenge,
   });
@@ -168,6 +171,7 @@ export async function authenticateAccount(
     const returnStep: ConnectStep = s.method === 'api-key' ? 'secret' : s.method === 'env' ? 'env' : 'method';
     ctx.replaceStep(returnStep, {
       history: ctx.getState().history.filter(step => step !== returnStep && step !== 'busy'),
+      draft: returnStep === 'env' ? trimmed : '',
       authChallenge: undefined,
       statusMessage: describeProviderError(ctx.client, error, s.providerId),
     });
@@ -253,9 +257,24 @@ export async function activateAccountManagementStep(
     return true;
   }
   if (st.step === 'actions') {
-    if (id === 'logout' || id === 'remove') ctx.pushStep('confirm', {pendingAction: id});
-    else if (id === 'rename') ctx.pushStep('rename');
-    else ctx.pushStep('method', {accountId: id === 'add' ? undefined : st.accountId});
+    if (id === 'use') {
+      if (ctx.hasOnOpenModels) {
+        ctx.openModels(st.accountId);
+      } else {
+        if (ctx.client.status().activeAccount?.id !== st.accountId) {
+          await callClient(ctx.client, 'useAccount', st.accountId!);
+        }
+        ctx.onChanged?.();
+        ctx.closeDialog();
+      }
+    } else if (id === 'logout' || id === 'remove') {
+      ctx.pushStep('confirm', {pendingAction: id});
+    } else if (id === 'rename') {
+      const account = ctx.client.listAccounts().find(a => a.id === st.accountId);
+      ctx.pushStep('rename', {draft: account?.alias ?? ''});
+    } else {
+      ctx.pushStep('method', {accountId: id === 'add' ? undefined : st.accountId});
+    }
     return true;
   }
   if (st.step === 'confirm') {
@@ -345,7 +364,7 @@ export function ConnectStepInfo(props: {
 
 export function ConnectDialogView(props: {
   state: ConnectProviderState;
-  dialogProps: DialogProps;
+  dialogProps: DialogProps & {onCancel?: () => void};
   onboardingStep?: string;
   onOnboardingDone?: () => void;
   integrations: readonly Integration[];
@@ -354,6 +373,7 @@ export function ConnectDialogView(props: {
   message: string | undefined;
   hintFor: (step: ConnectStep) => string | false | undefined;
   readClipboard?: () => Promise<string | undefined>;
+  validateInput?: (value: string) => string | undefined;
   busy: boolean;
   onCancel: () => void;
   onActivate: (id: string) => void;
@@ -361,6 +381,8 @@ export function ConnectDialogView(props: {
 }) {
   const terminal = useTerminalSize();
   const st = props.state;
+  const onboardingBack =
+    Boolean(props.dialogProps.onCancel) || Boolean(props.onboardingStep?.includes('Step ')) || st.step !== 'provider';
   const onboardingPicker = {
     get step() {
       return props.onboardingStep;
@@ -369,7 +391,9 @@ export function ConnectDialogView(props: {
       return props.dialogProps.visibleRows ?? (props.onboardingStep && terminal().rows < 24 ? 5 : undefined);
     },
     get footer() {
-      return props.onboardingStep ? <KeyHint keys="Enter" label="to select · Esc to close" essential /> : undefined;
+      return props.onboardingStep ? (
+        <KeyHint keys="Enter" label={onboardingBack ? 'to select · Esc back' : 'to select · Esc to close'} essential />
+      ) : undefined;
     },
   };
   const info = () => {
@@ -400,7 +424,9 @@ export function ConnectDialogView(props: {
     return (
       <Dialog title="Connecting" {...props.dialogProps} step={props.onboardingStep} message={props.message}>
         {info()}
-        <KeyHint keys="Esc" label="cancel" />
+        <Show when={st.authChallenge?.authorizationURL} fallback={<KeyHint keys="Esc" label="cancel" />}>
+          <KeyHint keys="c / Ctrl+Y" label="copy URL · Esc cancel" />
+        </Show>
       </Dialog>
     );
   }
@@ -425,12 +451,15 @@ export function ConnectDialogView(props: {
         hint={props.hintFor(st.step)}
         message={props.message}
         items={props.choices}
+        rememberSelection={st.step === 'confirm' || st.step === 'confirm-remove-provider' ? false : undefined}
         initialItem={
-          st.step === 'custom-protocol'
-            ? st.custom.protocol
-            : st.step === 'custom-auth'
-              ? st.custom.authChoice
-              : undefined
+          st.step === 'confirm' || st.step === 'confirm-remove-provider'
+            ? 'cancel'
+            : st.step === 'custom-protocol'
+              ? st.custom.protocol
+              : st.step === 'custom-auth'
+                ? st.custom.authChoice
+                : undefined
         }
         onCancel={props.onCancel}
         onSelect={item => {
@@ -443,7 +472,7 @@ export function ConnectDialogView(props: {
   }
 
   const isSecretStep = st.step === 'secret' || st.step === 'custom-api-key' || st.step === 'oauth';
-  const initialValue = st.step === 'env' ? st.draft : (customInitialValue(st) ?? '');
+  const initialValue = st.step === 'env' || st.step === 'rename' ? st.draft : (customInitialValue(st) ?? '');
 
   return (
     <Dialog
@@ -456,6 +485,8 @@ export function ConnectDialogView(props: {
       <TextEntry
         label={connectEntryLabel(st)}
         initialValue={initialValue}
+        clearOnSubmit={false}
+        validate={props.validateInput}
         hidden={isSecretStep}
         revealLast={st.step === 'secret' || st.step === 'custom-api-key' ? 4 : 0}
         stripWhitespace={

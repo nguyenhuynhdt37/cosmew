@@ -2,7 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -19,6 +19,6 @@
  Reason: sandbox.excludedCommands
  Matches sandbox.excludedCommands.
    1. Yes
-   2. Yes, and don’t ask again for this scope during this session
+   2. Yes, and don’t ask again for this scope during this session (NO SANDBOX)
  ❯ 3. No
  Esc to cancel · Tab to amend

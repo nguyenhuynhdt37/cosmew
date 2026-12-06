@@ -1,12 +1,12 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀
 
 ❯ Explain the parser limit
 
 ✕ Provider sign-in failed.
   Use /login or /model.
-  Request failed [AUTH].
+  Request failed [AUTH] Account
+  credentials are missing, expired or
+  could not be verified. Sign in again
+  or check provider access.
 
 ────────────────────────────────────────
 ❯ Suggestion · Explain this codebase

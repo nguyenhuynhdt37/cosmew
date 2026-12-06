@@ -7,6 +7,7 @@ import {SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 import {settle} from '../../../solid/testing/wait';
 
 import {renderSolid} from '../../testing/render-solid';
+import {ThemeEngine} from '../../../theme/theme';
 import {Autocomplete, completionContext, getCompletions, menuWindow, type Completion} from './index';
 
 const normalize = (frame: string) =>
@@ -138,3 +139,87 @@ for (const width of [40, 80, 120]) {
     }
   });
 }
+
+test('Autocomplete normalizes NFD paths to NFC, prioritizes basename for @ files and token match for $ skills', () => {
+  const nfdFile = 'docs/Ba\u0300i-vie\u0302\u0301t.md';
+  const matches = getCompletions(completionContext('@bài', 4), [], ['archive/bài-cũ/note.ts', nfdFile]);
+  expect(matches[0]?.label).toBe('@docs/Bài-viết.md');
+  expect(matches[0]?.replacement).toBe('@docs/Bài-viết.md ');
+
+  const skillList: typeof skills = [
+    ...skills,
+    {
+      name: 'git-commit-helper',
+      description: 'Commit helper',
+      source: 'user',
+      path: '/skills/git-commit-helper/SKILL.md',
+      directory: '/skills/git-commit-helper',
+      shortPath: 'git-commit-helper/SKILL.md',
+      disableModelInvocation: false,
+    },
+    {
+      name: 'acommitable',
+      description: 'Contains commit inside word',
+      source: 'user',
+      path: '/skills/acommitable/SKILL.md',
+      directory: '/skills/acommitable',
+      shortPath: 'acommitable/SKILL.md',
+      disableModelInvocation: false,
+    },
+  ];
+  const skillMatches = getCompletions(completionContext('$commit', 7), skillList);
+  expect(skillMatches[0]?.label).toBe('$git-commit-helper');
+});
+
+test('Autocomplete highlights query spans, updates dynamic nameWidth, shows 1–5 of N, and supports mouse', async () => {
+  const items: Completion[] = Array.from({length: 7}, (_, i) => ({
+    label: i === 1 ? 'src/alpha-target.ts' : `src/other-${i}.ts`,
+    replacement: `@src/item-${i}.ts`,
+    kind: 'file' as const,
+    description: 'Workspace file',
+  }));
+  const selectedCalls: number[] = [];
+  const acceptedCalls: number[] = [];
+  const scrollCalls: number[] = [];
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await engine.initialize();
+  const [selected, setSelected] = createSignal(0);
+  const view = await renderSolid(
+    () => (
+      <Autocomplete
+        items={items}
+        selected={selected()}
+        query="target"
+        width={60}
+        onSelect={index => {
+          selectedCalls.push(index);
+          setSelected(index);
+        }}
+        onAccept={index => acceptedCalls.push(index)}
+        onScroll={delta => scrollCalls.push(delta)}
+      />
+    ),
+    {width: 60, themeEngine: engine},
+  );
+  try {
+    const lines = view.frame().split('\n');
+    expect(lines[0]).toContain('Files · 7 matches');
+    expect(lines[0]).toContain('1–5 of 7');
+    const row1Spans = view.captureSpans().lines[2]?.spans ?? [];
+    const targetSpan = row1Spans.find(span => span.text === 'target');
+    const prefixSpan = row1Spans.find(span => span.text.includes('alpha-'));
+    expect(targetSpan).toBeDefined();
+    expect(targetSpan!.attributes).not.toBe(prefixSpan?.attributes);
+
+    // Row 1 is at y=2 (0=header, 1=item0, 2=item1). First click selects, second accepts.
+    await view.mockMouse.click(6, 2);
+    await view.flush();
+    expect(selectedCalls).toEqual([1]);
+    await view.mockMouse.click(6, 2);
+    expect(acceptedCalls).toEqual([1]);
+    await view.mockMouse.scroll(6, 2, 'down');
+    expect(scrollCalls).toEqual([1]);
+  } finally {
+    await view.unmount();
+  }
+});

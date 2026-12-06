@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, test} from 'bun:test';
 
+import {ThemeEngine} from '../../../theme/theme';
+import {LiveDialog} from '../../ui';
 import {settle} from '../../../solid/testing/wait';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 
@@ -85,5 +87,116 @@ describe('SkillsDialog Ink/Solid frame equivalence', () => {
         await solid.unmount();
       }
     });
+  }
+});
+
+test('SkillsDialog surfaces inline flush errors on Esc without trapping the user and supports retry or discard', async () => {
+  const fixture = makeFixture();
+  let failFlush = true;
+  let closed = 0;
+  let latestChanges: Record<string, string> = {};
+  const view = await renderSolid(
+    () => (
+      <SkillsDialog
+        width={90}
+        onChange={c => {
+          latestChanges = c;
+        }}
+        onFlush={async () => !failFlush}
+        onClose={() => closed++}
+      />
+    ),
+    {client: fixture.client, width: 90, rows: 30},
+  );
+  try {
+    await view.press(' '); // audit: name-only
+    expect(latestChanges).toEqual({audit: 'name-only'});
+    await view.press('\x1b'); // Esc tries to save & close -> fails -> shows inline error
+    await view.flush();
+    expect(closed).toBe(0);
+    expect(view.frame()).toContain('Could not save skill visibility changes.');
+    expect(view.frame()).toContain('Retry save');
+    expect(view.frame()).toContain('Discard changes & close');
+
+    // Esc a second time discards changes & closes cleanly
+    await view.press('\x1b');
+    expect(latestChanges).toEqual({});
+    expect(closed).toBe(1);
+  } finally {
+    await view.unmount();
+  }
+
+  // Retry succeeds when backend recovers
+  failFlush = true;
+  closed = 0;
+  const retryView = await renderSolid(
+    () => (
+      <SkillsDialog
+        width={90}
+        onChange={c => {
+          latestChanges = c;
+        }}
+        onFlush={async () => !failFlush}
+        onClose={() => closed++}
+      />
+    ),
+    {client: fixture.client, width: 90, rows: 30},
+  );
+  try {
+    await retryView.press(' ');
+    await retryView.press('\x1b');
+    await retryView.flush();
+    expect(retryView.frame()).toContain('Retry save');
+    failFlush = false;
+    await retryView.press('\r');
+    await retryView.flush();
+    expect(closed).toBe(1);
+  } finally {
+    await retryView.unmount();
+  }
+});
+
+test('SkillsDialog subtracts SearchBox and diagnostic banner height and paints semantic visibility colors', async () => {
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+  await themeEngine.initialize();
+  const tokens = themeEngine.getActiveTokens();
+  const fixture = dialogFixture({
+    skills: () => ({
+      skills: Array.from({length: 12}, (_, i) => ({
+        ...entry,
+        name: `skill-${String(i).padStart(2, '0')}`,
+        description: `Desc ${i}`,
+        source: 'project' as const,
+        disableModelInvocation: false,
+      })),
+      errors: [{code: 'ERR_1'}, {code: 'ERR_2'}],
+      warnings: [{code: 'WARN_1'}],
+    }),
+  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={18}>
+        <SkillsDialog width={80} onChange={() => {}} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, themeEngine, width: 80, rows: 18},
+  );
+  try {
+    expect(view.frame().split('\n').length).toBeLessThanOrEqual(18);
+    const hex = (c: {toInts(): number[]}) =>
+      '#' +
+      c
+        .toInts()
+        .slice(0, 3)
+        .map(v => v.toString(16).padStart(2, '0'))
+        .join('');
+    // Second skill row (not selected) is Enabled -> success color; ERR_1 -> error color
+    const spans = view.captureSpans().lines.flatMap(l => l.spans);
+    expect(spans.some(s => s.text.includes('/skill-01 [Enabled]') && hex(s.fg) === tokens.success.toLowerCase())).toBe(
+      true,
+    );
+    expect(spans.some(s => s.text.includes('ERR_1') && hex(s.fg) === tokens.error.toLowerCase())).toBe(true);
+  } finally {
+    await view.unmount();
   }
 });

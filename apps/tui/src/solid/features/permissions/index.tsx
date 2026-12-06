@@ -38,13 +38,19 @@ import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} f
 import {Dialog, PickerDialog, TextEntry, useDialogSize, useDialogTask, usePicker, type DialogProps} from '../picker';
 import {
   createsFile,
-  COMPACT_LABELS,
-  permissionChoices,
   isEscalation,
+  permissionChoiceLabel,
+  permissionChoices,
   permissionTitle,
   type PermissionChoiceId,
 } from '../../../core/features/permissions/logic';
-export {permissionChoices, isEscalation, permissionTitle} from '../../../core/features/permissions/logic';
+export {
+  permissionChoices,
+  permissionChoiceLabel,
+  isEscalation,
+  isNoSandboxCommand,
+  permissionTitle,
+} from '../../../core/features/permissions/logic';
 export function usePermissions() {
   const client = useFutrynClient();
   const state = useClientState();
@@ -75,6 +81,7 @@ export function usePermissions() {
 export interface PermissionsDialogProps extends DialogProps {
   approvalId?: string;
   toolName?: string;
+  pendingCount?: number;
   /** SDK has no denial-reason field. Host may deliver this text as user feedback after denying. */
   onDenied?: (reason: string, request: PermissionPromptRequest) => void;
   readClipboard?: () => Promise<string | undefined>;
@@ -83,25 +90,34 @@ const AMEND_MAX_LENGTH = 2048;
 export function PermissionsDialog(props: PermissionsDialogProps) {
   const client = useFutrynClient();
   const state = useClientState();
-  const request = createMemo(() => {
+  const pending = createMemo(() => {
     state.revision();
-    return client.listPendingPermissions().find(r => !props.approvalId || r.approvalId === props.approvalId);
+    return client.listPendingPermissions();
   });
+  const request = createMemo(() => pending().find(r => !props.approvalId || r.approvalId === props.approvalId));
   return (
     <Show when={request()?.approvalId} keyed fallback={<PermissionRulesDialog {...props} />}>
-      {_id => <PermissionRequestDialog {...props} request={request()!} />}
+      {_id => (
+        <PermissionRequestDialog
+          {...props}
+          pendingCount={props.pendingCount ?? pending().length}
+          request={request()!}
+        />
+      )}
     </Show>
   );
 }
 export function PermissionRequestDialog({
   request,
   toolName,
+  pendingCount,
   onDenied,
   readClipboard,
   dismissOnUnmount = true,
   ...props
 }: PermissionsDialogProps & {request: PermissionPromptRequest; dismissOnUnmount?: boolean}) {
   const client = useFutrynClient();
+  const clientState = useClientState();
   const router = useOverlay();
   const owner = router.active?.content;
   const close = () => {
@@ -120,7 +136,16 @@ export function PermissionRequestDialog({
   // Short and narrow: wrapped labels would push choices off the screen.
   const terse = () => compact() && size.width < 60;
   const escalation = isEscalation(request);
-  const safeFirst = escalation || request.capability === 'settings.trust';
+  const trust = request.capability === 'settings.trust';
+  const canAmend = !trust && Boolean(onDenied);
+  const safeFirst = escalation || trust;
+  const initialLiveCount = client.listPendingPermissions().length;
+  const queueCount = createMemo(() => {
+    clientState.revision();
+    const live = client.listPendingPermissions().length;
+    if (pendingCount === undefined) return live;
+    return live !== initialLiveCount ? live : pendingCount;
+  });
   const [cursor, setCursor] = createSignal(safeFirst ? items.length - 1 : 0);
   const [amending, setAmending] = createSignal(false);
   const [amendText, setAmendText] = createSignal('');
@@ -129,7 +154,10 @@ export function PermissionRequestDialog({
     if (dismissOnUnmount && client.listPendingPermissions().some(r => r.approvalId === request.approvalId))
       void callClient(client, 'dismissPermissionDialog', request.approvalId).catch(() => {});
   });
-  const closeAmend = () => {
+  const pauseAmend = () => {
+    setAmending(false);
+  };
+  const clearAmend = () => {
     setAmending(false);
     setAmendText('');
     setAmendCursor(0);
@@ -149,6 +177,7 @@ export function PermissionRequestDialog({
     if (task.busy()) return;
     void task.run(async () => {
       await callClient(client, 'resolvePermission', request.approvalId, request.scopeHash, decision);
+      if (decision === 'deny') clearAmend();
       if (decision === 'deny' && onDenied) {
         try {
           void Promise.resolve(onDenied(reason, request)).catch(() => {});
@@ -170,13 +199,13 @@ export function PermissionRequestDialog({
   };
   const move = (delta: number) => void setCursor(current => (current + delta + items.length) % items.length);
   // Confirmation keys: Enter confirms the selection, ↑/↓ choose, Tab opens/closes the comment field, Shift+Tab takes the
-  // "accept edits for the session" choice (or closes the comment field). Esc cancels amending first before denying.
+  // "accept edits for the session" choice (or closes the comment field). Esc exits amending first while preserving draft.
   useKeybindings({
     Confirmation: {
       'confirm:no': () => {
         if (task.busy()) return;
         if (amending()) {
-          closeAmend();
+          pauseAmend();
           return;
         }
         resolve('deny');
@@ -192,13 +221,13 @@ export function PermissionRequestDialog({
         choose(items[cursor()]!.id);
       },
       'confirm:amend': () => {
-        if (task.busy()) return;
-        if (amending()) closeAmend();
+        if (task.busy() || !canAmend) return;
+        if (amending()) pauseAmend();
         else setAmending(true);
       },
       'confirm:cycleMode': () => {
         if (task.busy()) return;
-        if (amending()) return closeAmend();
+        if (amending()) return pauseAmend();
         const accept = items.find(item => item.id === 'acceptEdits');
         if (accept) choose(accept.id);
       },
@@ -207,7 +236,7 @@ export function PermissionRequestDialog({
       'select:cancel': () => {
         if (task.busy()) return;
         if (amending()) {
-          closeAmend();
+          pauseAmend();
           return;
         }
         return false;
@@ -254,11 +283,11 @@ export function PermissionRequestDialog({
   const kind = request.capability;
   const edit = kind === 'fs.write';
   const command = kind === 'process.execute';
-  const trust = kind === 'settings.trust';
   const path = edit || kind === 'fs.read' || trust;
   const outside =
     request.review?.outsideWorkspace ??
     /outside (?:the )?working directories/i.test(`${request.action} ${request.reason}`);
+  const highRisk = request.riskLevel === 'high';
   const width = () => size.width - 2;
   const veryShort = () => (dialogRows() ?? terminal().rows) < 10;
   const target = safeText(request.review?.target ?? request.target);
@@ -291,6 +320,8 @@ export function PermissionRequestDialog({
           : undefined;
   const identity = kind === 'mcp.call' ? /^mcp__(.+?)__(.+)$/.exec(target) : null;
   const targetRows = createMemo(() => wrapText(target, width()).map(line => line.trimEnd()));
+  const inlineCommand = () =>
+    command && !veryShort() && targetRows().length > 1 && targetRows().length <= (compact() ? 2 : 5);
   const pathLabel = () => truncatePath(target.replace(/\n/g, ' '), width());
   const cwdLabel = () => truncatePath(safeText(cwd).replace(/\n/g, ' '), width() - 5);
   const justificationRows = createMemo(() =>
@@ -298,13 +329,39 @@ export function PermissionRequestDialog({
       ? []
       : wrapText(`Reason: ${justification}`, width()).map(line => line.trimEnd()),
   );
-  const argumentsRows = () => request.review?.arguments?.split('\n');
+  const argumentsRaw = () => (request.review?.arguments === undefined ? undefined : safeText(request.review.arguments));
   const argumentLabel = trust ? 'Grants' : kind === 'network.search' ? 'Query' : 'Arguments';
-  const firstArgument = () => {
-    const raw = request.review?.arguments;
+  const argumentPreview = () => {
+    const raw = argumentsRaw();
     if (raw === undefined) return undefined;
-    const preview = raw.startsWith('{\n') ? raw.split('\n')[1]?.trim() || raw : raw.split('\n')[0];
+    const lines = raw.split('\n');
+    return raw.startsWith('{\n') ? lines[1]?.trim() || raw : lines[0]!;
+  };
+  const firstArgument = () => {
+    const preview = argumentPreview();
+    if (preview === undefined) return undefined;
     return truncateText(`${argumentLabel}: ${preview}`, width());
+  };
+  const extraArguments = () => {
+    const raw = argumentsRaw();
+    const preview = argumentPreview();
+    const shown = firstArgument();
+    if (raw === undefined || preview === undefined || shown === undefined) return undefined;
+    const fullPreview = `${argumentLabel}: ${preview}`;
+    const previewFullyShown = shown === fullPreview;
+    const lines = raw.split('\n');
+    if (raw.startsWith('{\n')) {
+      const inner = lines.slice(1, lines.at(-1)?.trim() === '}' ? -1 : undefined);
+      const rest = previewFullyShown && inner[0]?.trim() === preview ? inner.slice(1) : inner;
+      const text = rest
+        .map(line => line.trimEnd())
+        .join('\n')
+        .trim();
+      return text || undefined;
+    }
+    if (!previewFullyShown) return `${argumentLabel}: ${raw}`;
+    if (lines.length <= 1) return undefined;
+    return lines.slice(1).join('\n');
   };
   const alwaysRule = items.find(item => item.id === 'always')?.description;
   const compactRule = () =>
@@ -314,19 +371,11 @@ export function PermissionRequestDialog({
         ? truncateText(`Allow domain: ${request.alwaysRule.slice(7)}`, width(), 'middle')
         : truncateText(safeText(alwaysRule), width(), 'middle');
   const extraTarget = () =>
-    path ? (pathLabel() === target ? '' : target) : identity ? '' : targetRows().slice(1).join('\n');
+    path ? (pathLabel() === target ? '' : target) : identity || inlineCommand() ? '' : targetRows().slice(1).join('\n');
   const optionItems = createMemo<OptionItem[]>(() =>
     items.map(item => ({
       id: item.id,
-      label: terse()
-        ? trust && item.id === 'session'
-          ? 'Yes, trust for this session'
-          : trust && item.id === 'always'
-            ? 'Yes, always trust this content'
-            : request.alwaysRule?.startsWith('domain:') && item.id === 'always'
-              ? 'Yes, always allow this domain'
-              : (COMPACT_LABELS[item.id] ?? item.label)
-        : item.label,
+      label: permissionChoiceLabel(item, request, terse()),
       content:
         item.id === 'acceptEdits' && !terse()
           ? () => (
@@ -340,12 +389,23 @@ export function PermissionRequestDialog({
           : undefined,
     })),
   );
+  const frameAccent = escalation ? color('error') : outside || highRisk ? color('warning') : ui.color('rule');
+  const headerStatus = () =>
+    outside
+      ? {role: (escalation ? 'error' : 'warning') as 'error' | 'warning', label: 'Outside working directories'}
+      : highRisk && !escalation
+        ? {role: 'warning' as const, label: 'High risk'}
+        : undefined;
   return (
     <DialogFrame
       width={size.width}
-      accent={ui.color('rule')}
+      accent={frameAccent}
       ruleGlyph={veryShort() ? false : undefined}
-      header={{title, status: outside ? {role: 'warning', label: 'Outside working directories'} : undefined}}
+      header={{
+        title,
+        subtitle: queueCount() > 1 ? `(1 of ${queueCount()} pending)` : undefined,
+        status: headerStatus(),
+      }}
       subject={
         <>
           {sandbox() ? (
@@ -358,6 +418,10 @@ export function PermissionRequestDialog({
               <TextLine wrap="truncate-middle">{`Server: ${identity[1]}`}</TextLine>
               <TextLine wrap="truncate-middle">{`Tool: ${identity[2]}`}</TextLine>
             </>
+          ) : inlineCommand() ? (
+            <TextLine bold color={ui.color('command')}>
+              {targetRows().join('\n')}
+            </TextLine>
           ) : (
             <TextLine bold color={command ? ui.color('command') : path ? ui.color('path') : undefined}>
               {path ? pathLabel() : targetRows()[0] || '(empty)'}
@@ -371,33 +435,24 @@ export function PermissionRequestDialog({
         </>
       }
       body={
-        <DialogBody
-          maxRows={Math.max(3, size.visibleRows + 1)}
-          wheelStep={edit ? 3 : 1}
-          active={!task.busy() && !amending()}
-        >
+        <DialogBody maxRows={Math.max(3, size.visibleRows + 1)} wheelStep={edit ? 3 : 1} active={!task.busy()}>
           {edit && request.diffPreview ? (
             <DiffView diff={request.diffPreview} width={width()} variant={createsFile(request) ? 'new' : 'update'} />
           ) : null}
           {extraTarget() ? <TextLine>{extraTarget()}</TextLine> : null}
           {command && cwdLabel() !== cwd ? <TextLine>{`Cwd: ${safeText(cwd)}`}</TextLine> : null}
           {justificationRows().length > 1 ? <TextLine>{justificationRows().slice(1).join('\n')}</TextLine> : null}
-          {argumentsRows() &&
-          (argumentsRows()!.length > 1 || firstArgument() !== `${argumentLabel}: ${request.review?.arguments}`) ? (
-            <TextLine>{`${argumentLabel}: ${request.review?.arguments}`}</TextLine>
-          ) : null}
+          {extraArguments() ? <TextLine>{extraArguments()!}</TextLine> : null}
           {identity ? <TextLine color={muted}>{target}</TextLine> : null}
           {request.subagent ? (
             <TextLine
               color={muted}
             >{`Subagent: ${request.subagent.agentType} · ${request.subagent.description}`}</TextLine>
           ) : null}
-          {trust && reason && !request.review?.arguments ? <TextLine color={muted}>{reason}</TextLine> : null}
+          {trust && reason && !argumentsRaw() ? <TextLine color={muted}>{reason}</TextLine> : null}
           {alwaysRule && compactRule() !== alwaysRule ? <TextLine color={muted}>{alwaysRule}</TextLine> : null}
-          {!trust && reason && justification !== reason ? (
-            <TextLine color={muted}>
-              {request.riskLevel === 'high' && !outside && !escalation ? `High risk · ${reason}` : reason}
-            </TextLine>
+          {!trust && reason && justification !== reason && reason !== argumentsRaw() ? (
+            <TextLine color={muted}>{reason}</TextLine>
           ) : null}
         </DialogBody>
       }
@@ -428,7 +483,9 @@ export function PermissionRequestDialog({
               {task.message()}
             </TextLine>
           ) : null}
-          {!amending() ? <KeyHint keys="Esc" label="to cancel · Tab to amend" essential /> : null}
+          {!amending() ? (
+            <KeyHint keys="Esc" label={canAmend ? 'to cancel · Tab to amend' : 'to cancel'} essential />
+          ) : null}
           {client.listToolGrants().length && !amending() && !compact() ? (
             <KeyHint keys="Ctrl+X" label="revoke grants" />
           ) : null}

@@ -1,12 +1,11 @@
 ────────────────────────────────────────
  Connect an account
  Step 2 of 4
- ╭────────────────────────────────────╮
- │ ⌕ Search providers                 │
- ╰────────────────────────────────────╯
- ❯ Skip for now            Connect a p…
+ ⌕ Search providers
+ ❯ Skip for now
+   Connect a provider later with /login
    Other
    Sample API
    Custom
-   Custom provider (Open…  Add OpenAI …
- Enter to select · Esc to close
+   Custom provider (OpenAI-compatible)
+ Enter to select · Esc back

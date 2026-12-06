@@ -42,6 +42,20 @@ export interface DraftBufferOptions {
   };
 }
 
+export function vimPendingLabel(state: VimState): string {
+  if (state.mode === 'INSERT') return '';
+  const {pending, count} = state;
+  if (!pending) return count ? String(count) : '';
+  if (pending.kind === 'operator') {
+    return `${pending.typed ? pending.count : ''}${pending.op}${count ? count : ''}`;
+  }
+  const prefixCount = pending.count > 1 ? String(pending.count) : '';
+  if (pending.kind === 'object' || pending.kind === 'find' || pending.kind === 'g') {
+    return `${pending.op ?? ''}${prefixCount}${pending.key}`;
+  }
+  return `${prefixCount}${pending.key}`;
+}
+
 export function useDraftBuffer(options: DraftBufferOptions) {
   const {client} = options;
   const [vimEnabled, setVimEnabled] = createSignal(client.editorMode() === 'vim');
@@ -341,6 +355,9 @@ export function useDraftBuffer(options: DraftBufferOptions) {
     vimEnabled,
     get vim() {
       return vim;
+    },
+    get vimPending() {
+      return vimEnabled() ? vimPendingLabel(vim) : '';
     },
     setVim: (next: VimState) => {
       vim = next;

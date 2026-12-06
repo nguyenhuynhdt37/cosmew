@@ -3,17 +3,18 @@
 exports[`History panel matches Ink plain-text frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Search prompts · project
-   newest prompt    ╭────────────────╮
- ❯ older line one … │ older line one │
-   oldest           │ older line two │
-                    │                │
-                    │                │
-                    │                │
-                    ╰────────────────╯
+   newest prompt
+ ❯ older line one older line two
+   oldest
  ╭────────────────────────────────────╮
- │ ⌕ old                              │
+ │ older line one                     │
+ │ older line two                     │
+ │                                    │
  ╰────────────────────────────────────╯
-  ↑/↓ to navigate · ctrl+s to change sc…"
+ ╭────────────────────────────────────╮
+ │ ⌕ old▏                             │
+ ╰────────────────────────────────────╯
+  ↑/↓ · ctrl+s · Enter · Esc"
 `;
 
 exports[`History panel matches Ink plain-text frame at 80 columns 1`] = `
@@ -27,7 +28,7 @@ exports[`History panel matches Ink plain-text frame at 80 columns 1`] = `
                                         │                                    │
                                         ╰────────────────────────────────────╯
  ╭────────────────────────────────────────────────────────────────────────────╮
- │ ⌕ old                                                                      │
+ │ ⌕ old▏                                                                     │
  ╰────────────────────────────────────────────────────────────────────────────╯
   ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
 `;
@@ -43,7 +44,7 @@ exports[`History panel matches Ink plain-text frame at 120 columns 1`] = `
                                                             │                                                        │
                                                             ╰────────────────────────────────────────────────────────╯
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ⌕ old                                                                                                              │
+ │ ⌕ old▏                                                                                                             │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
   ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
 `;

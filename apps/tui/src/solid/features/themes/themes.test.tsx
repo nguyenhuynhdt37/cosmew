@@ -310,3 +310,96 @@ test('a 40×15 shell keeps transcript header, sync choices and preview visible t
     await view.unmount();
   }
 });
+
+test('Sync with system keeps the dialog open after saving Day theme and Single mode closes on Enter', async () => {
+  const {routed} = await import('../models/testing');
+  const syncTheme = engine();
+  const fixture = dialogFixture();
+  const view = await routed(() => <ThemesDialog width={110} />, fixture, {
+    themeEngine: syncTheme,
+    width: 110,
+    rows: 40,
+  });
+  await view.press(TAB); // Day tab
+  await view.press(DOWN); // Light high contrast
+  await view.press('\r');
+  expect(syncTheme.getCommittedAppearance()).toMatchObject({
+    syncWithSystem: true,
+    lightTheme: 'github-light-high-contrast',
+  });
+  expect(view.frame()).toContain('Saved Day theme · Tab to choose Night · Esc done');
+  expect(view.frame()).toContain('Sync with system');
+
+  await view.press(TAB); // Night tab
+  await view.press(DOWN); // Dark high contrast
+  await view.press('\r');
+  expect(syncTheme.getCommittedAppearance()).toMatchObject({
+    syncWithSystem: true,
+    darkTheme: 'github-dark-high-contrast',
+  });
+  expect(view.frame()).toContain('Saved Night theme');
+  await view.press(ESC);
+  expect(view.frame()).not.toContain('Sync with system');
+
+  // Single mode still closes immediately on Enter
+  const singleTheme = engine();
+  const singleView = await routed(() => <ThemesDialog width={110} />, dialogFixture(), {
+    themeEngine: singleTheme,
+    width: 110,
+    rows: 40,
+  });
+  await singleView.press(DOWN);
+  await singleView.press('\r');
+  expect(singleTheme.getCommittedAppearance().theme).toBe('dark');
+  expect(singleView.frame()).not.toContain('Sync with system');
+});
+
+test('c toggles Code colors across Single, Day, and Night tabs and avoids duplicate rows in 40x15 tight mode', async () => {
+  const theme = engine();
+  const view = await render(theme, 110, 40);
+  try {
+    expect(theme.getCommittedAppearance().syntaxHighlighting).toBe(true);
+    await view.press('c');
+    expect(theme.getCommittedAppearance().syntaxHighlighting).toBe(false);
+    await view.press(TAB); // Day
+    await view.press('c');
+    expect(theme.getCommittedAppearance().syntaxHighlighting).toBe(true);
+    await view.press(TAB); // Night
+    await view.press('c');
+    expect(theme.getCommittedAppearance().syntaxHighlighting).toBe(false);
+  } finally {
+    await view.unmount();
+  }
+
+  // 40x15 tight mode in Single tab shows Code colors only in the header, leaving list rows for themes
+  const tightTheme = engine();
+  const tight = await render(tightTheme, 40, 15);
+  try {
+    expect(tight.frame()).toContain('Theme · Code colors On');
+    expect(tight.frame().match(/Code colors/g)).toHaveLength(1);
+    expect(tight.frame()).toContain('Auto');
+    expect(tight.frame()).toContain('Dark');
+    await tight.press('c');
+    expect(tightTheme.getCommittedAppearance().syntaxHighlighting).toBe(false);
+    expect(tight.frame()).toContain('Theme · Code colors Off');
+  } finally {
+    await tight.unmount();
+  }
+});
+
+test('ThemesDialog warns when a session override shadows global theme settings', async () => {
+  const theme = engine();
+  const {client} = dialogFixture();
+  await client.updateAppearance({theme: 'github-dark'}, 'project');
+  const view = await renderSolid(() => <ThemesDialog width={110} />, {
+    client,
+    themeEngine: theme,
+    width: 110,
+    rows: 40,
+  });
+  try {
+    expect(view.frame()).toContain('Session override is active');
+  } finally {
+    await view.unmount();
+  }
+});

@@ -1,5 +1,5 @@
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Review the parser limit
 

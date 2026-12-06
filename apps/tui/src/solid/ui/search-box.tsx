@@ -13,6 +13,10 @@ export interface SearchBoxProps {
   width?: number;
   /** Show the caret (the box owns the keyboard). */
   focused?: boolean;
+  /** Use a softer border when the search box is not active. */
+  mutedBorder?: boolean;
+  /** Handle pointer clicks on the search box. */
+  onClick?: () => void;
 }
 /** The bordered `⌕` search box of the command panels (spec 7): rounded frame in the selection colour. */
 export function SearchBox(props: SearchBoxProps) {
@@ -23,10 +27,11 @@ export function SearchBox(props: SearchBoxProps) {
   return (
     <Box
       borderStyle="round"
-      borderColor={ui.color('selected')}
+      borderColor={props.mutedBorder ? ui.color('dim') : ui.color('selected')}
       width={Math.max(6, props.width ?? size().columns - 4)}
       paddingX={1}
       minWidth={0}
+      onMouseDown={() => props.onClick?.()}
     >
       <Text color={color('foregroundMuted')}>{'⌕ '}</Text>
       {clean() ? (

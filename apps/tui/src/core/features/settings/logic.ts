@@ -12,6 +12,22 @@ export interface SettingRow {
   value: string;
 }
 
+const APPEARANCE_DESCRIPTIONS: readonly string[] = [
+  'Choose active color theme or system day/night sync',
+  'Select dark, light, or system-matched color mode',
+  'Background wallpaper setting (unavailable for built-in themes)',
+  'Enable or disable UI animations',
+  'Animation rendering mode (smooth vs grid)',
+  'Adjust animation playback speed multiplier',
+  'Adjust animation cell density',
+  'Adjust backdrop veil opacity behind animations',
+  'Minimize motion for reduced-motion preference',
+  'Pause animations when terminal window loses focus',
+  'Enable reactive visual effects while the agent works',
+  'Highlight syntax inside code blocks and diffs',
+  'Show or collapse the workspace sidebar panel',
+];
+
 /** The rows shown in /config, in the order the controller's index maps to. */
 export function settingsRows(appearance: AppearanceConfig, effectiveMode: 'dark' | 'light'): SettingRow[] {
   const a = appearance.animations;
@@ -61,6 +77,7 @@ export type ConfigurationAction =
   | 'effort'
   | 'sandbox'
   | 'permissions'
+  | 'keybindings'
   | 'sessions'
   | 'context'
   | 'status'
@@ -83,6 +100,32 @@ export interface ConfigurationRow extends SettingRow {
   action?: ConfigurationAction;
   disabled?: string;
   source?: string;
+  description?: string;
+  scope?: 'global' | 'session' | 'readonly';
+}
+
+export interface UntrustedSettingsSummary {
+  count: number;
+  scopes: string[];
+}
+
+export function untrustedSettingsSummary(
+  client: Pick<import('@cosmew/sdk').CosmewClient, 'permissionSettings'>,
+): UntrustedSettingsSummary {
+  try {
+    const snapshot = client.permissionSettings();
+    const pendingScopes = snapshot.pendingTrust.map(item =>
+      item.scope === 'project' ? 'shared project settings' : 'project local settings',
+    );
+    const untrustedFiles = snapshot.files
+      .filter(file => file.exists && !file.trusted)
+      .map(file => (file.scope === 'project' ? 'shared project settings' : `${file.scope} settings`));
+    const scopes = [...new Set([...pendingScopes, ...untrustedFiles])];
+    const count = Math.max(snapshot.pendingTrust.length, untrustedFiles.length);
+    return {count, scopes};
+  } catch {
+    return {count: 0, scopes: []};
+  }
 }
 
 export interface ConfigurationOverrides {
@@ -252,10 +295,8 @@ export function configurationRows(
 ): ConfigurationRow[] {
   const status = client.status();
   if (section === 'Appearance')
-    return settingsRows(appearance, effectiveMode).map((row, index) => ({
-      ...row,
-      action: `appearance-${index}` as const,
-      source: client.appearanceSource(
+    return settingsRows(appearance, effectiveMode).map((row, index) => {
+      const source = client.appearanceSource(
         index === 0
           ? 'theme'
           : index === 1
@@ -267,29 +308,87 @@ export function configurationRows(
                 : index === 12
                   ? 'sidebar'
                   : 'animations',
-      ),
-      ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
-    }));
+      );
+      return {
+        ...row,
+        action: `appearance-${index}` as const,
+        source,
+        scope: index === 2 ? 'readonly' : source === 'workspace' ? 'session' : 'global',
+        description: APPEARANCE_DESCRIPTIONS[index],
+        ...(index === 2 ? {disabled: 'Wallpaper is unavailable for the current themes.'} : {}),
+      };
+    });
   if (section === 'General') {
     const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes, desktopNotifications} = {
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
     const verification = overrides?.verificationMode ?? client.verification().settingsMode;
+    const untrusted = untrustedSettingsSummary(client);
     return [
-      {label: 'Auto-compact', value: autoCompact ? 'ON' : 'OFF', action: 'autoCompact', source: 'user'},
-      {label: 'Verbose', value: verbose ? 'ON' : 'OFF', action: 'verbose', source: 'user'},
-      {label: 'Show turn duration', value: showTurnDuration ? 'ON' : 'OFF', action: 'showTurnDuration', source: 'user'},
-      {label: 'Format edited files', value: autoFormat ? 'ON' : 'OFF', action: 'autoFormat', source: 'user'},
-      {label: 'Workspace', value: status.workspace, source: 'launch directory'},
+      ...(untrusted.count > 0
+        ? [
+            {
+              label: 'Untrusted repository settings',
+              value: `${untrusted.count} awaiting trust · Enter for /permissions`,
+              action: 'permissions' as const,
+              source: 'session',
+              scope: 'session' as const,
+              description: `Untrusted ${untrusted.scopes.join(', ')} ignored — press Enter to review in /permissions`,
+            },
+          ]
+        : []),
+      {
+        label: 'Auto-compact',
+        value: autoCompact ? 'ON' : 'OFF',
+        action: 'autoCompact',
+        source: 'user',
+        scope: 'global',
+        description: 'Automatically summarize older turns before hitting the context limit',
+      },
+      {
+        label: 'Verbose',
+        value: verbose ? 'ON' : 'OFF',
+        action: 'verbose',
+        source: 'user',
+        scope: 'global',
+        description: 'Expand tool calls, outputs, and thinking blocks in the transcript',
+      },
+      {
+        label: 'Show turn duration',
+        value: showTurnDuration ? 'ON' : 'OFF',
+        action: 'showTurnDuration',
+        source: 'user',
+        scope: 'global',
+        description: 'Display elapsed response time under completed turns',
+      },
+      {
+        label: 'Format edited files',
+        value: autoFormat ? 'ON' : 'OFF',
+        action: 'autoFormat',
+        source: 'user',
+        scope: 'global',
+        description: 'Format modified files with configured project formatters',
+      },
+      {
+        label: 'Workspace',
+        value: status.workspace,
+        source: 'launch directory',
+        scope: 'readonly',
+        description: 'Authorized project root for this session',
+      },
       {
         label: 'Active directory',
         value: status.workspace,
+        scope: 'readonly',
+        description: 'Working directory locked at launch',
         disabled: 'Changing directory requires a new CLI launch; workspace authorization is bound to this directory.',
       },
       {
         label: 'Shell',
         value: 'Runtime-selected shell',
+        scope: 'readonly',
+        description: 'Shell selected by runtime for command execution',
         disabled: 'There is no persistent shell-selection API. exec_command validates the shell for each invocation.',
       },
       {
@@ -297,24 +396,39 @@ export function configurationRows(
         value: desktopNotifications ? 'ON' : 'OFF',
         action: 'desktopNotifications',
         source: 'user',
+        scope: 'global',
+        description: 'Send desktop notifications when a turn finishes or awaits approval',
       },
-      {label: 'Language', value: 'English interface', disabled: 'Interface language selection is not implemented.'},
+      {
+        label: 'Language',
+        value: 'English interface',
+        scope: 'readonly',
+        description: 'Active TUI interface language',
+        disabled: 'Interface language selection is not implemented.',
+      },
       {
         label: 'Learn from mistakes',
         value: learnFromMistakes === false ? 'OFF' : 'ON',
         action: 'learnFromMistakes',
         source: 'user',
+        scope: 'global',
+        description: 'Save lessons from user corrections to memory',
       },
       {
         label: 'Terminal shortcuts',
         value: 'Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)',
+        action: 'keybindings',
         source: 'keymap',
+        scope: 'global',
+        description: 'Press Enter to edit ~/.cosmew/keybindings.json in $VISUAL/$EDITOR',
       },
       {
         label: 'Editor mode',
         value: overrides?.editorMode ?? client.editorMode(),
         action: 'editor-mode',
         source: 'user',
+        scope: 'global',
+        description: 'Switch composer input between normal and Vim keybindings',
       },
       {
         label: 'Verify before finishing',
@@ -322,6 +436,8 @@ export function configurationRows(
           verification[0]!.toUpperCase() + verification.slice(1) + ' · ' + VERIFICATION_MODE_DESCRIPTIONS[verification],
         action: 'verification',
         source: 'user',
+        scope: 'global',
+        description: 'Default verification mode before completing tasks',
       },
     ];
   }
@@ -332,115 +448,234 @@ export function configurationRows(
         value: status.activeProvider?.name ?? 'Not connected',
         action: 'accounts',
         source: 'account selection',
+        scope: 'global',
+        description: 'Manage connected providers and authentication',
       },
-      {label: 'Account', value: status.activeAccount?.alias ?? 'Not connected', action: 'accounts', source: 'user'},
+      {
+        label: 'Account',
+        value: status.activeAccount?.alias ?? 'Not connected',
+        action: 'accounts',
+        source: 'user',
+        scope: 'global',
+        description: 'Switch or manage the active provider account',
+      },
       {
         label: 'Default model',
         value: status.selection?.modelId ?? 'Not selected',
         action: 'models',
         source: 'user / session selection',
+        scope: 'global',
+        description: 'Select default model across sessions',
       },
       {
         label: 'Reasoning effort',
         value: status.reasoningEffort ?? 'Provider default',
         action: 'effort',
         source: 'per-model preference',
+        scope: 'global',
+        description: 'Set reasoning effort level for the active model',
         ...(!status.activeModel?.reasoningEfforts?.length
           ? {disabled: 'The active model does not advertise reasoning effort controls.'}
           : {}),
       },
-      {label: 'Endpoint / sign-in', value: 'Use secure provider connection flow', action: 'accounts'},
-      {label: 'Tools capability', value: status.activeModel?.capabilities.tools ?? 'Unknown', action: 'status'},
+      {
+        label: 'Endpoint / sign-in',
+        value: 'Use secure provider connection flow',
+        action: 'accounts',
+        scope: 'global',
+        description: 'Configure provider API keys, OAuth, or custom endpoints',
+      },
+      {
+        label: 'Tools capability',
+        value: status.activeModel?.capabilities.tools ?? 'Unknown',
+        action: 'status',
+        scope: 'readonly',
+        description: 'Tool calling support reported by the active model',
+      },
     ];
   if (section === 'Agent') {
     const budget = client.defaultTurnBudget();
     const current = overrides?.turnBudget ? overrides.turnBudget.value : client.turnBudget();
     const source = JSON.stringify(current) === JSON.stringify(budget.value) ? budget.source : 'session override';
+    const budgetScope = source === 'session override' ? 'session' : 'global';
     return [
-      {label: 'Mode', value: overrides?.mode ?? client.mode(), action: 'mode', source: 'session'},
+      {
+        label: 'Mode',
+        value: overrides?.mode ?? client.mode(),
+        action: 'mode',
+        source: 'session',
+        scope: 'session',
+        description: 'Agent interaction mode for this session (chat, plan, or review)',
+      },
       {
         label: 'Available tools',
         value: client.availableTools().join(', ') || 'None',
         action: 'permissions',
         source: 'effective authorization',
+        scope: 'session',
+        description: 'Tools allowed by the current mode and permission rules',
       },
-      {label: 'Execution owner', value: status.executionBackend?.label ?? 'No active model', action: 'status'},
-      {label: 'Request rounds', value: current?.maxSteps?.toString() ?? 'Unlimited', action: 'budget-steps', source},
-      {label: 'Tool calls', value: current?.maxToolCalls?.toString() ?? 'Unlimited', action: 'budget-calls', source},
+      {
+        label: 'Execution owner',
+        value: status.executionBackend?.label ?? 'No active model',
+        action: 'status',
+        scope: 'readonly',
+        description: 'Runtime owning the agent loop and tool calls',
+      },
+      {
+        label: 'Request rounds',
+        value: current?.maxSteps?.toString() ?? 'Unlimited',
+        action: 'budget-steps',
+        source,
+        scope: budgetScope,
+        description: 'Maximum agent reasoning rounds per turn',
+      },
+      {
+        label: 'Tool calls',
+        value: current?.maxToolCalls?.toString() ?? 'Unlimited',
+        action: 'budget-calls',
+        source,
+        scope: budgetScope,
+        description: 'Maximum tool invocations per turn',
+      },
       {
         label: 'Token budget',
         value: current?.maxTokens?.toLocaleString() ?? 'Unlimited',
         action: 'budget-tokens',
         source,
+        scope: budgetScope,
+        description: 'Maximum tokens spent per turn',
       },
       {
         label: 'Time budget',
         value: current?.maxDurationMs ? `${current.maxDurationMs / 1000}s` : 'Unlimited',
         action: 'budget-time',
         source,
+        scope: budgetScope,
+        description: 'Maximum wall-clock time allowed per turn',
       },
       {
         label: 'Estimated cost budget',
         value: current?.maxCostUSD ? `$${current.maxCostUSD}` : 'Unlimited',
         action: 'budget-cost',
         source,
+        scope: budgetScope,
+        description: 'Maximum estimated USD spend per turn',
       },
-      {label: 'Context / output limits', value: 'Model limits and automatic context management', action: 'context'},
+      {
+        label: 'Context / output limits',
+        value: 'Model limits and automatic context management',
+        action: 'context',
+        scope: 'readonly',
+        description: 'Inspect context window usage and output reserves',
+      },
     ];
   }
   if (section === 'Terminal & Security')
     return [
-      {label: 'Runtime ownership', value: status.executionBackend?.toolOwner ?? 'No active model', action: 'status'},
+      {
+        label: 'Runtime ownership',
+        value: status.executionBackend?.toolOwner ?? 'No active model',
+        action: 'status',
+        scope: 'readonly',
+        description: 'Component executing workspace tools',
+      },
       {
         label: 'Terminal availability',
         value: client.availableTools().includes('exec_command')
           ? 'exec_command available; approval and sandbox checked per invocation'
           : 'exec_command unavailable for this session',
         action: 'status',
+        scope: 'readonly',
+        description: 'Whether shell command execution is enabled',
       },
       {
         label: 'Permission mode',
         value: `${PERMISSION_MODE_LABELS[client.permissionMode()]} · sandbox ${client.status().sandbox.enabled ? 'on' : 'off'}`,
         action: 'permissions',
         source: 'session only',
+        scope: 'session',
+        description: 'Review session permission mode and repository trust',
       },
       {
         label: 'Workspace rules',
         value: 'Inspect effective allow / ask / deny rules',
         action: 'permissions',
         source: 'user settings',
+        scope: 'global',
+        description: 'Edit allow, ask, and deny permission rules',
       },
       {
         label: 'Pending approvals',
         value: `${client.listPermissions().filter(request => request.status === 'pending').length}`,
         action: 'permissions',
+        scope: 'session',
+        description: 'View pending tool approval requests',
       },
       {
         label: 'Sandbox',
         value: client.permissionSettings().sandbox.enabled ? 'Enabled' : 'No sandbox',
         action: 'sandbox',
+        scope: 'global',
+        description: 'Configure filesystem and network sandbox isolation',
       },
       {
         label: 'Native limitations',
         value: 'macOS detached descendants may be unconfirmed; Linux needs separate acceptance',
+        scope: 'readonly',
+        description: 'Platform sandbox containment caveats',
         disabled: 'Runtime acceptance is platform-specific. A completed call does not prove descendant containment.',
       },
     ];
   return [
-    {label: 'Active session', value: status.activeSessionId ?? 'No session yet', action: 'sessions'},
-    {label: 'Persistence', value: 'SQLite journal; completed and interrupted turns retained', source: 'built-in'},
-    {label: 'Resume', value: 'Select saved session', action: 'sessions'},
+    {
+      label: 'Active session',
+      value: status.activeSessionId ?? 'No session yet',
+      action: 'sessions',
+      scope: 'session',
+      description: 'Browse or switch the active conversation session',
+    },
+    {
+      label: 'Persistence',
+      value: 'SQLite journal; completed and interrupted turns retained',
+      source: 'built-in',
+      scope: 'readonly',
+      description: 'Durable session storage backend',
+    },
+    {
+      label: 'Resume',
+      value: 'Select saved session',
+      action: 'sessions',
+      scope: 'session',
+      description: 'Open /resume to restore an earlier session',
+    },
     {
       label: 'Resume behavior',
       value: 'Explicit selection through /resume',
+      scope: 'readonly',
+      description: 'Session restoration policy',
       disabled: 'Automatic resume preference is not implemented.',
     },
-    {label: 'History controls', value: 'New chats retain previous sessions; deletion is explicit', action: 'sessions'},
-    {label: 'Compaction', value: 'Automatic extractive context management', action: 'context'},
+    {
+      label: 'History controls',
+      value: 'New chats retain previous sessions; deletion is explicit',
+      action: 'sessions',
+      scope: 'session',
+      description: 'Manage saved session history',
+    },
+    {
+      label: 'Compaction',
+      value: 'Automatic extractive context management',
+      action: 'context',
+      scope: 'readonly',
+      description: 'Inspect automatic compaction buffer and context headroom',
+    },
     {
       label: 'Manual compaction',
       value: 'Use /compact while idle',
       action: 'context',
+      scope: 'session',
+      description: 'Inspect context budget before compacting',
     },
   ];
 }
@@ -473,13 +708,15 @@ function settingsSourcesField(
     const snapshot = client.permissionSettings();
     const labels = snapshot.files
       .filter(file => file.exists)
-      .map(file =>
-        file.scope === 'user'
-          ? 'User settings'
-          : file.scope === 'project'
-            ? 'Shared project settings'
-            : 'Project local settings',
-      );
+      .map(file => {
+        const name =
+          file.scope === 'user'
+            ? 'User settings'
+            : file.scope === 'project'
+              ? 'Shared project settings'
+              : 'Project local settings';
+        return file.trusted ? name : `${name} (untrusted)`;
+      });
     return {
       sources: labels.length ? [...new Set(labels)].join(', ') : 'Defaults',
       diagnostics: snapshot.diagnostics.slice(0, 3),
@@ -496,6 +733,7 @@ export function statusFields(
 ): SettingsFieldGroup[] {
   const status = client.status();
   const settings = settingsSourcesField(client);
+  const untrusted = untrustedSettingsSummary(client);
   return [
     {
       title: 'Workspace & access',
@@ -503,6 +741,9 @@ export function statusFields(
         ['Workspace', status.workspace],
         ['Permissions', `${PERMISSION_MODE_LABELS[status.permissionMode]} · ${status.pendingPermissions} pending`],
         ['Sandbox', status.sandbox.enabled ? 'ON' : 'OFF'],
+        ...(untrusted.count > 0
+          ? [['Settings trust', `Untrusted (${untrusted.scopes.join(', ')}) · Enter for /permissions`] as const]
+          : []),
       ],
     },
     {

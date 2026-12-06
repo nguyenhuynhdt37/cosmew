@@ -3,7 +3,17 @@ import {afterEach, describe, expect, spyOn, test} from 'bun:test';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {GoalEvent, GoalView, ModelEvent, WorkspaceDiffReport} from '@cosmew/contracts';
+import {Readable, Writable} from 'node:stream';
+import type {GoalEvent, GoalView, ModelEvent, ScheduledJobEvent, WorkspaceDiffReport} from '@cosmew/contracts';
+import {
+  CosmewIpcHost,
+  RemoteCosmewClient,
+  type BackendExitedEvent,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+} from '@cosmew/sdk';
+import {render} from '@opentui/solid';
+import {createTestRenderer} from '@opentui/core/testing';
 import {createEffect, createSignal} from 'solid-js';
 import {
   KeyRouter,
@@ -22,11 +32,13 @@ import {createExternalEditor, splitEditorCommand} from '../editor';
 import {useNotices} from '../features/notices';
 import {useTranscript} from '../features/transcript';
 import {SolidShell} from '../shell';
+import {redactBackendDraft, runSolidTui} from '../runtime';
 import {renderSolid} from '../testing/render-solid';
 import {DOWN, ENTER, ESC, openSolid} from '../testing/solid-session';
-import {settle} from '../testing/wait';
+import {settle, waitForFrame} from '../testing/wait';
+import {closedResult} from '../features/panels';
 import {Text, useDialogRows} from '../ui';
-import {CommandChoiceDialog, ShellOverlayLayer} from './command-choice-dialog';
+import {CommandChoiceDialog, ShellOverlayLayer, dismissalResult} from './command-choice-dialog';
 import {useShellCommands} from './use-shell-commands';
 import {useShellTelemetry} from './use-shell-telemetry';
 
@@ -218,13 +230,13 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
       await ui.executeSlashCommand('/hooks');
       await ui.waitFor('1 active hook');
       await ui.press('v'); // switch to Events view
-      await ui.waitFor('v handlers');
+      await ui.waitFor('v active hooks');
       await ui.press(ENTER); // inspect highlighted event
       await ui.waitFor('Esc back');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       await ui.press(ESC);
-      await ui.waitFor('v handlers');
+      await ui.waitFor('v active hooks');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       await ui.press(ESC);
@@ -632,13 +644,13 @@ describe('3. stopWork & diff:focus coordinate with local composer UI', () => {
       await settle(20);
       await view.press('\t');
       expect(view.frame()).not.toContain('Diff · Focused');
-      expect(view.frame()).not.toContain('esc prompt');
+      expect(view.frame()).not.toContain('tab prompt');
 
       // Clear draft so no completion is active -> Tab focuses DiffPanel, second Tab returns to prompt
       for (let i = 0; i < 20; i++) await view.press('\x7f');
       await view.press('\t');
       expect(view.frame()).toContain('Diff · Focused');
-      expect(view.frame()).toContain('esc prompt');
+      expect(view.frame()).toContain('tab prompt');
 
       await view.press('\t');
       expect(view.frame()).not.toContain('Diff · Focused');
@@ -759,6 +771,7 @@ describe('4. Shell commands, routing isolation, and /keybindings watch/save beha
           runSuspended: async () => true,
           markResumeDriftNotice: () => {},
           openDialog: route => {
+            if (route === 'diff') return false;
             overlay.open(route, () => <Text>{route}</Text>);
             shellCommands.recordOpened(route, route);
             recordedOpenPromptCheck.push({id: route, route});
@@ -1107,6 +1120,424 @@ describe('5. Dialog guards, telemetry timer unref, and quoted $EDITOR parsing', 
       else process.env.VISUAL = prevVisual;
       if (prevEditor === undefined) delete process.env.EDITOR;
       else process.env.EDITOR = prevEditor;
+    }
+  });
+});
+
+describe('6. Wave 2A shell UX, detailed modal review, notices pinning, and draft recovery', () => {
+  test('dismissalResult maps background-tasks to "Closed tasks" and diff to "Closed diff"', () => {
+    expect(dismissalResult('background-tasks', '/tasks')).toEqual(closedResult('/tasks', 'tasks'));
+    expect(dismissalResult('diff', '/diff')).toEqual(closedResult('/diff', 'diff'));
+  });
+
+  test('/diff below 110 columns prefers openDialog("diff") when registered and falls back to resize notice', async () => {
+    const {client} = dialogFixture();
+    let handleDiff = true;
+    const opened: string[] = [];
+    let shellCommands!: ReturnType<typeof useShellCommands>;
+    let transcript!: ReturnType<typeof useTranscript>;
+    let overlay!: ReturnType<typeof useOverlay>;
+
+    const view = await renderSolid(
+      () => {
+        overlay = useOverlay();
+        const notices = useNotices();
+        transcript = useTranscript(() => 80);
+        shellCommands = useShellCommands({
+          client,
+          theme: {
+            engine: {setTheme: () => {}} as never,
+            tokens: () => ({}) as never,
+            mode: () => 'dark',
+            color: () => '#ffffff',
+            animate: false,
+            setMode: () => {},
+          } as never,
+          overlay,
+          transcript,
+          notices,
+          ready: () => true,
+          isClosing: () => false,
+          isMounted: () => true,
+          isSubmissionBusy: () => false,
+          commandBusy: () => false,
+          shellCall: () => undefined,
+          showHero: () => false,
+          terminalColumns: () => 80,
+          diffOpen: () => false,
+          setDiffOpen: () => {},
+          setDiffFocused: () => {},
+          reset: () => {},
+          submit: async () => true,
+          requestExit: () => {},
+          editPlan: async () => undefined,
+          externalEditor: async () => undefined,
+          runSuspended: async () => true,
+          markResumeDriftNotice: () => {},
+          openDialog: route => {
+            if (!handleDiff) return false;
+            opened.push(route);
+            overlay.open(route, () => <Text>Diff modal</Text>);
+            shellCommands.recordOpened(route, route);
+            return true;
+          },
+          closeDialog: () => overlay.close(),
+        });
+        return <Text>probe</Text>;
+      },
+      {client, width: 80, rows: 24},
+    );
+    try {
+      await shellCommands.command('/diff');
+      expect(opened).toEqual(['diff']);
+      expect(overlay.active?.id).toBe('diff');
+      shellCommands.closeOverlay();
+      await view.flush();
+      expect((transcript.items.at(-1) as {notices?: string[]} | undefined)?.notices).toEqual(['Closed diff']);
+
+      handleDiff = false;
+      await shellCommands.command('/diff');
+      expect((transcript.items.at(-1) as {notices?: string[]} | undefined)?.notices?.join('\n')).toContain(
+        'Diff needs 110 columns',
+      );
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('ShellOverlayLayer shows overlayExitHint on fullScreen overlays and adjusts dialog rows', async () => {
+    const observedRows: Array<number | undefined> = [];
+    function Probe() {
+      const dialogRows = useDialogRows();
+      createEffect(() => {
+        observedRows.push(dialogRows());
+      });
+      return <Text>fullscreen-probe</Text>;
+    }
+    const [hint, setHint] = createSignal<string | undefined>();
+
+    function Harness() {
+      const overlay = useOverlay();
+      overlay.open('probe', () => <Probe />);
+      overlay.setFullScreen('probe', true);
+      return (
+        <ShellOverlayLayer
+          overlay={overlay}
+          columns={80}
+          rows={24}
+          detailed={false}
+          overlayExitHint={hint()}
+          textSelection={false}
+          selectionMessage=""
+        />
+      );
+    }
+
+    const view = await renderSolid(
+      () => (
+        <OverlayProvider>
+          <Harness />
+        </OverlayProvider>
+      ),
+      {width: 80, rows: 24},
+    );
+    try {
+      expect(observedRows.at(-1)).toBe(24);
+      setHint('Press Ctrl-C again to close');
+      await view.flush();
+      expect(view.frame()).toContain('⚠ Press Ctrl-C again to close');
+      expect(observedRows.at(-1)).toBe(23);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('DiffSidePanel hides during Ctrl+O detailed mode and restores when exiting detailed mode', async () => {
+    const {client} = dialogFixture({
+      getWorkspaceDiff: () => DIFF_REPORT,
+      refreshWorkspaceDiff: async () => DIFF_REPORT,
+    });
+    const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 32});
+    try {
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('source: Uncommitted'));
+      await view.press('\x0f'); // Ctrl+O
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Showing detailed transcript'));
+      expect(view.frame()).not.toContain('source: Uncommitted');
+      expect(view.frame()).toContain('─'.repeat(120));
+
+      await view.press('\x0f'); // Exit Ctrl+O
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('source: Uncommitted'));
+      expect(view.frame()).not.toContain('Showing detailed transcript');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('clicking transcript or composer exits DiffSidePanel focus immediately', async () => {
+    const {client} = dialogFixture({
+      getWorkspaceDiff: () => DIFF_REPORT,
+      refreshWorkspaceDiff: async () => DIFF_REPORT,
+    });
+    const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 32});
+    try {
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('source: Uncommitted'));
+      // Focus the diff panel via clicking a file inside the panel instead of Tab (avoid external panel.tsx focused keyhint issue).
+      const lines = view.frame().split('\n');
+      const diffRow = lines.findIndex(line => line.includes('changed.ts'));
+      expect(diffRow).toBeGreaterThanOrEqual(0);
+      const diffCol = lines[diffRow]!.indexOf('changed.ts');
+      await view.mockMouse.click(diffCol, diffRow);
+      await view.flush();
+      expect(view.frame()).toContain('Diff · Focused');
+
+      // Click empty transcript space on the left column -> clears DiffSidePanel focus
+      await view.mockMouse.click(2, 1);
+      await view.flush();
+      expect(view.frame()).not.toContain('Diff · Focused');
+
+      // Refocus diff panel, then click composer area -> clears DiffSidePanel focus
+      await view.mockMouse.click(diffCol, diffRow);
+      await view.flush();
+      expect(view.frame()).toContain('Diff · Focused');
+
+      const composerRow = view
+        .frame()
+        .split('\n')
+        .findIndex(line => line.includes('❯ '));
+      expect(composerRow).toBeGreaterThanOrEqual(0);
+      await view.mockMouse.click(4, composerRow);
+      await view.flush();
+      expect(view.frame()).not.toContain('Diff · Focused');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('Ctrl+O allows inspecting transcript while permission/question/plan modal stays mounted and resumes on Esc', async () => {
+    const {client} = dialogFixture({
+      startSession: () => ({id: '22222222-2222-4222-8222-222222222222', selection, messages: []}),
+      async *sendTurn(_id, _content, signal) {
+        await client.proposePlan('# Plan\n\n1. Inspect code.', signal);
+      },
+    });
+    client.createSession();
+    const ui = await openSolid(client, {width: 100, rows: 30});
+    try {
+      // 1) Permission overlay
+      const perm = client.enqueuePermissionRequest({
+        capability: 'fs.write',
+        action: 'Edit file',
+        target: 'src/app.ts',
+        reason: 'Apply fix',
+      });
+      await ui.waitFor('src/app.ts');
+      await ui.handleKey('Ctrl+O');
+      const detailedPerm = await ui.waitFor('⏸ Decision pending — press Esc or ctrl+o to return to prompt');
+      expect(detailedPerm).toContain('Showing detailed transcript');
+      expect(detailedPerm).not.toContain('1. Yes');
+      expect(client.listPendingPermissions()).toHaveLength(1);
+
+      await ui.press(ESC);
+      await ui.waitFor('src/app.ts');
+      expect(ui.frame()).toContain('1. Yes');
+      expect(client.listPendingPermissions()).toHaveLength(1);
+      client.resolvePermission(perm.approvalId, perm.scopeHash, 'deny');
+      await ui.flush();
+
+      // 2) Plan approval overlay
+      client.setPermissionMode('plan');
+      await ui.press('make a plan');
+      await ui.press(ENTER);
+      await ui.waitFor('Ready to code?');
+      await ui.handleKey('Ctrl+O');
+      const detailedPlan = await ui.waitFor('⏸ Decision pending — press Esc or ctrl+o to return to prompt');
+      expect(detailedPlan).toContain('Showing detailed transcript');
+      expect(client.pendingPlanApproval()).not.toBeNull();
+
+      await ui.handleKey('Ctrl+O');
+      await ui.waitFor('Ready to code?');
+      expect(client.pendingPlanApproval()).not.toBeNull();
+      await ui.press(ESC);
+      await ui.idle();
+    } finally {
+      await ui.close();
+    }
+  });
+
+  test('Notices stay pinned above composer when scrolled back and return to transcript tail at bottom', async () => {
+    let notify: ((event: ScheduledJobEvent) => void) | undefined;
+    const {client} = dialogFixture({
+      startSession: () => ({id: '22222222-2222-4222-8222-222222222222', selection, messages: []}),
+      observeScheduledJobs: listener => {
+        notify = listener;
+        return () => {
+          notify = undefined;
+        };
+      },
+      async *sendTurn() {
+        yield {
+          type: 'textDelta',
+          text: Array.from({length: 60}, (_, i) => `scroll-line-${i + 1}`).join('\n'),
+        };
+      },
+    });
+    client.createSession();
+    const ui = await openSolid(client, {width: 100, rows: 24});
+    try {
+      await ui.submit('generate lines');
+      await ui.waitFor('scroll-line-60');
+      await ui.press('\x1b[5~'); // PageUp -> scrollBack > 0
+      await ui.waitFor('Jump to bottom');
+
+      notify?.({
+        type: 'scheduled.failed',
+        job: {
+          id: 'job-pin',
+          sessionId: '22222222-2222-4222-8222-222222222222',
+          kind: 'schedule',
+          prompt: 'check',
+          intervalMs: 60000,
+          maxIterations: 1,
+          completedIterations: 1,
+          consecutiveErrors: 1,
+          status: 'failed',
+          createdAt: new Date().toISOString(),
+        },
+        message: 'Pinned scrollback warning',
+      });
+      const pinned = await ui.waitFor('Pinned scrollback warning');
+      const lines = pinned.split('\n');
+      const noticeRow = lines.findIndex(line => line.includes('Pinned scrollback warning'));
+      const ruleRow = lines.findIndex(line => /^─{20,}$/.test(line));
+      expect(noticeRow).toBeGreaterThanOrEqual(0);
+      expect(noticeRow).toBeLessThan(ruleRow);
+      expect(pinned.match(/Pinned scrollback warning/g)).toHaveLength(1);
+    } finally {
+      await ui.close();
+    }
+  });
+
+  test('inline mode and StartupGate distinguish ℹ text selection info from ⚠ warnings consistently', async () => {
+    // 1) StartupGate with Ctrl+Q shows ℹ Text selection enabled
+    const gateFixture = dialogFixture();
+    const gateView = await renderSolid(() => <SolidShell client={gateFixture.client} />, {
+      client: gateFixture.client,
+      width: 100,
+      rows: 24,
+    });
+    try {
+      await gateView.press('\x11'); // Ctrl+Q
+      await waitForFrame({lastFrame: gateView.frame}, frame => frame.includes('ℹ Text selection enabled'));
+      expect(gateView.frame()).toContain('Accessing workspace:');
+    } finally {
+      await gateView.unmount();
+    }
+
+    // 2) Inline mode (rows = 0) shows ⚠ Bypass active, ⚠ Chat only, and ℹ Text selection enabled
+    const {model} = await import('../../core/features/picker/test-fixture');
+    const inlineFixture = dialogFixture({
+      permissionMode: 'bypassPermissions',
+      cachedModels: () => [{...model, capabilities: {...model.capabilities, tools: 'unsupported'}}],
+    });
+    const inlineView = await renderSolid(() => <SolidShell rows={0} />, {
+      client: inlineFixture.client,
+      width: 120,
+      rows: 30,
+    });
+    try {
+      expect(inlineView.frame()).toContain('⚠ Bypass active · review with /permissions');
+      expect(inlineView.frame()).toContain('⚠ Chat only: project tools are unavailable');
+      await inlineView.press('\x11'); // Ctrl+Q
+      await waitForFrame({lastFrame: inlineView.frame}, frame => frame.includes('ℹ Text selection enabled'));
+      expect(inlineView.frame()).not.toContain('⚠ Text selection enabled');
+    } finally {
+      await inlineView.unmount();
+    }
+  });
+
+  test('redactBackendDraft and BACKEND_EXITED handler preserve and redact unsent composer draft', async () => {
+    expect(redactBackendDraft('')).toBeUndefined();
+    expect(redactBackendDraft('   \n  ')).toBeUndefined();
+    expect(
+      redactBackendDraft('Use sk-secretkey123456 and Bearer abcdefghijkl at https://alice:pass123@host.test'),
+    ).toBe('Use [REDACTED] and Bearer [REDACTED] at https://[REDACTED]@host.test');
+    expect(redactBackendDraft('token=supersecret999 api_key="my-secret-value"')).toBe(
+      'token=[REDACTED] api_key=[REDACTED]',
+    );
+    expect(redactBackendDraft('a'.repeat(200))).toHaveLength(160);
+    expect(redactBackendDraft('a'.repeat(200))!.endsWith('…')).toBe(true);
+
+    const {client} = dialogFixture({startSession: () => ({id: 'session-recover-1', selection, messages: []})});
+    for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
+    client.trustWorkspace();
+    client.createSession();
+
+    const backend = new Set<(message: RemoteClientMessage) => void>();
+    const frontend = new Set<(message: RemoteBackendMessage) => void>();
+    const exits = new Set<(event: BackendExitedEvent) => void>();
+    const host = new CosmewIpcHost(client, {
+      send: message => queueMicrotask(() => frontend.forEach(listener => listener(message))),
+      onMessage(listener) {
+        backend.add(listener);
+        return () => backend.delete(listener);
+      },
+    });
+    const prevExitCode = process.exitCode;
+    try {
+      const remote = await RemoteCosmewClient.connect({
+        send: message => queueMicrotask(() => backend.forEach(listener => listener(message))),
+        onMessage(listener) {
+          frontend.add(listener);
+          return () => frontend.delete(listener);
+        },
+        onExit(listener) {
+          exits.add(listener);
+          return () => exits.delete(listener);
+        },
+        close: () => frontend.clear(),
+      });
+      const testView = await createTestRenderer({width: 100, height: 30, consoleMode: 'disabled', exitSignals: []});
+      const mounted = Promise.withResolvers<void>();
+      let stderrText = '';
+      const runtimePromise = runSolidTui(
+        {
+          client: remote,
+          stdin: Object.assign(new Readable({read() {}}), {isTTY: true}),
+          stdout: Object.assign(new Writable({write: (_c, _e, d) => d()}), {isTTY: true}),
+          stderr: new Writable({
+            write(chunk, _e, done) {
+              stderrText += chunk.toString();
+              done();
+            },
+          }),
+        },
+        {
+          renderer: testView.renderer,
+          mount: tree => {
+            void render(tree, testView.renderer).then(mounted.resolve, mounted.reject);
+          },
+        },
+      );
+      try {
+        await mounted.promise;
+        await testView.flush();
+        await testView.mockInput.pressKeys(['Check sk-verysecretkey12345 please']);
+        await testView.flush();
+        for (const listener of exits) listener({exitCode: 1, signalCode: null, reason: 'crash'});
+        await runtimePromise;
+
+        expect(stderrText).toContain('BACKEND_EXITED');
+        expect(stderrText).toContain('Unsent draft (redacted): Check [REDACTED] please');
+        expect(stderrText).not.toContain('sk-verysecretkey12345');
+        expect(stderrText).toContain('cosmew --resume session-recover-1');
+      } finally {
+        await testView.dispose();
+        await runtimePromise.catch(() => {});
+        await remote.shutdown(10);
+      }
+    } finally {
+      process.exitCode = prevExitCode ?? 0;
+      await host.dispose();
     }
   });
 });

@@ -1,5 +1,6 @@
+▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ────────────────────────────────────────
  Trust settings
@@ -7,9 +8,8 @@
  Grants: allow WebSearch
  Trust only this settings content.
  Ask again when the file changes
- Grants: allow WebSearch
  add working directory /fixture/tools
    1. Yes, trust for this session
    2. Yes, always trust this content
  ❯ 3. No, skip this settings file
- Esc to cancel · Tab to amend
+ Esc to cancel

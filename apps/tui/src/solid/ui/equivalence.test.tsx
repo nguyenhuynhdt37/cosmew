@@ -292,6 +292,10 @@ test('ListPicker filters, navigates, rejects disabled selections and cancels', a
     expect(view.frame()).not.toContain('Beta');
     await view.press('\r');
     expect(selections).toEqual(['b', 'a']);
+    // First Esc clears the active filter query; second Esc invokes onCancel.
+    await view.press('\x1b');
+    expect(canceled).toBe(0);
+    expect(view.frame()).toContain('Beta');
     await view.press('\x1b');
     expect(canceled).toBe(1);
   } finally {

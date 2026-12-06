@@ -174,11 +174,10 @@ test('native transcript mounts a bounded tail and supports pages, end, sticky ap
     await view.flush();
     expect(scroll.scrollTop).toBe(detached);
     expect(view.frame()).toContain('Jump to bottom');
-    const chip = view
-      .frame()
-      .split('\n')
-      .findIndex(line => line.includes('Jump to bottom'));
-    await view.mockMouse.click(35, chip);
+    const frameLines = view.frame().split('\n');
+    const chip = frameLines.findIndex(line => line.includes('Jump to bottom'));
+    const chipCol = Math.max(0, (frameLines[chip]?.indexOf('Jump to bottom') ?? 0) + 1);
+    await view.mockMouse.click(chipCol, chip);
     await view.flush();
     expect(view.frame()).toContain('newest output');
     expect(view.frame()).not.toContain('Jump to bottom');

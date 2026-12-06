@@ -1,4 +1,3 @@
- ▀██▄██▀
 
 ❯ /resume
   ⎿  Resume cancelled
@@ -7,7 +6,7 @@
   ⎿  Closed agents
 
 ❯ /tasks
-  ⎿  Closed background-tasks
+  ⎿  Closed tasks
 
 ❯ /memory
   ⎿  Closed memory
@@ -16,7 +15,8 @@
   ⎿  Closed skills
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks   Skills   Agents
+  Extensions [MCP]  Plugins   Hooks   Skills   Agents
+  Tab/Shift+Tab switch tabs
   MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
   ❯ Paste a link or setup command…
     Browse recommended servers…

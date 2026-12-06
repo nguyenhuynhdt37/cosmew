@@ -1,6 +1,8 @@
 import {formatResumeVerificationNotice} from '@cosmew/contracts';
+import {parseMemoryCitations} from '@cosmew/sdk';
 import {callClient} from '../../../client-call';
-import {saveCommandText, type CommandAction, type CommandChoice} from './types';
+import {safeText} from '../../ui/text-layout';
+import {saveCommandText, type CommandAction, type CommandChoice, type CommandHost} from './types';
 
 const INIT_PROMPT = [
   'Analyze this repository and initialize a concise AGENTS.md at the current project root.',
@@ -11,18 +13,40 @@ const INIT_PROMPT = [
   'Otherwise write AGENTS.md through the normal file tools. Do not change any other files. Summarize the result.',
 ].join(' ');
 
-function copyChoices(text: string): Array<CommandChoice & {text: string}> {
+function cleanInlinePreview(raw: string): string {
+  return safeText(raw).replace(/\s+/g, ' ').trim();
+}
+
+function previewSnippet(lines: readonly string[], maxLength = 56): string {
+  for (const line of lines) {
+    const clean = cleanInlinePreview(line);
+    if (!clean) continue;
+    return clean.length > maxLength ? `${clean.slice(0, maxLength - 1)}…` : clean;
+  }
+  return '';
+}
+
+export function copyChoices(text: string): Array<CommandChoice & {text: string}> {
   const choices = [{id: 'full', label: 'Full response', text}];
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
     const fence = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/.exec(line);
     if (fence) {
+      const lang = cleanInlinePreview(fence[2] ?? '').split(' ')[0] ?? '';
       const body = [];
       const end = new RegExp(`^ {0,3}${fence[1]![0]}{${fence[1]!.length},}\\s*$`);
       while (index + 1 < lines.length && !end.test(lines[index + 1]!)) body.push(lines[++index]!);
       if (index + 1 < lines.length) index++;
-      if (body.length) choices.push({id: String(index), label: `Code block ${choices.length}`, text: body.join('\n')});
+      if (body.length) {
+        const preview = previewSnippet(body);
+        const title = lang ? `Code block ${choices.length} (${lang})` : `Code block ${choices.length}`;
+        choices.push({
+          id: String(index),
+          label: preview ? `${title} — ${preview}` : title,
+          text: body.join('\n'),
+        });
+      }
     } else if (/^ {0,3}>/.test(line)) {
       const body = [line.replace(/^ {0,3}> ?/, '')];
       while (index + 1 < lines.length && /^ {0,3}>/.test(lines[index + 1]!))
@@ -31,6 +55,45 @@ function copyChoices(text: string): Array<CommandChoice & {text: string}> {
     }
   }
   return choices;
+}
+
+function sessionResponses(host: CommandHost): string[] {
+  const messages = host.client.activeSession()?.messages;
+  if (!messages?.length) return [];
+  const turns: string[] = [];
+  let current = '';
+  let inAssistant = false;
+  const flush = () => {
+    if (!inAssistant) return;
+    const cleaned = safeText(parseMemoryCitations(current).content).trim();
+    if (cleaned) turns.push(cleaned);
+    current = '';
+    inAssistant = false;
+  };
+  for (const message of messages) {
+    if (message.role === 'tool') continue;
+    if (message.role === 'assistant') {
+      inAssistant = true;
+      if (message.content) current += message.content;
+      continue;
+    }
+    flush();
+  }
+  flush();
+  return turns.reverse();
+}
+
+function resolveCopyResponse(host: CommandHost, index: number): string | undefined {
+  const fromHost = host.responseText?.(index);
+  if (host.busy()) return fromHost;
+  const fromSession = sessionResponses(host);
+  if (!fromSession.length) return fromHost;
+  const hostFirst = host.responseText?.(1);
+  // If the shell host skipped a settled/interrupted reply that is present in session messages, prefer session order.
+  if (!hostFirst || (hostFirst !== fromSession[0] && fromSession.includes(hostFirst))) {
+    return fromSession[index - 1];
+  }
+  return fromHost;
 }
 
 /** One line for the transcript (ADR 0054); token counts are estimates. */
@@ -106,7 +169,7 @@ export const sessionHandlers = {
       host.notice('Usage: /copy [N]');
       return;
     }
-    const content = host.responseText?.(index);
+    const content = resolveCopyResponse(host, index);
     if (!content) {
       host.notice('No response to copy.');
       return;

@@ -210,8 +210,12 @@ test('native dialogs, panels, statuses and backgrounds retain the measured dark 
   trust.paint('─', '#dfc290');
   trust.paint('❯ No, exit', '#8abeb7');
   trust.paint('Cosmew remembers workspace consent', '#a9abae');
-  trust.paint('Enter to confirm · Esc to cancel', '#a9abae');
-  const permission = await frame(theme, () => <PermissionRequestDialog request={request} width={100} />, client);
+  trust.paint('choose · Enter confirm · Esc exit', '#a9abae');
+  const permission = await frame(
+    theme,
+    () => <PermissionRequestDialog request={request} width={100} onDenied={() => {}} />,
+    client,
+  );
   permission.paint('─', '#81a2be');
   permission.paint('Edit file', '#81a2be');
   permission.paint('a.txt', '#afb8d4');
@@ -225,7 +229,7 @@ test('native dialogs, panels, statuses and backgrounds retain the measured dark 
   question.paint('❯', '#8abeb7');
   const help = await frame(theme, () => <HelpDialog width={100} />, client);
   help.paint('▔', '#81a2be');
-  help.paint('←/→ to switch · Esc to close', '#a9abae');
+  help.paint('↑/↓/PgUp/PgDn scroll · ←/→ tabs · Esc close', '#a9abae');
   const settings = await frame(theme, () => <SettingsDialog width={100} />, client);
   settings.paint('▔', '#81a2be');
   settings.paint('╭', '#8abeb7');

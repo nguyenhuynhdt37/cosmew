@@ -408,7 +408,7 @@ test('scrolling with PgUp/PgDn keeps the bottom block pinned, shows the jump chi
     pinned(view.rows());
     expect(view.fullFrame()).not.toContain('Jump to bottom');
     view.stdin.write('\u001b[5~');
-    await waitFor(view.fullFrame, 'Jump to bottom · fn+↓ to scroll');
+    await waitFor(view.fullFrame, '↓ Jump to bottom (ctrl+end)');
     await settle();
     const scrolled = view.rows();
     pinned(scrolled);
@@ -1413,7 +1413,7 @@ test('normal transcript SGR toggles merged tools and thinking and offers the omi
   const view = await openExpansionFixture();
   try {
     const summary = 'Read 1 file, ran 1 shell command';
-    await waitFor(view.fullFrame, 'click or ctrl+o to expand');
+    await waitFor(view.fullFrame, 'click or alt+enter to expand');
     expect(view.fullFrame()).toContain('denied fixture');
     clickLine(view, summary, 4); // Shift-click belongs to terminal selection.
     await settle();

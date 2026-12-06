@@ -70,8 +70,16 @@ export function useShellCommands(options: ShellCommandsOptions) {
       return;
     }
     if (route === 'diff') {
-      if (options.terminalColumns() < 110) commandNotice(DIFF_PANEL_RESIZE_MESSAGE, prompt);
-      else {
+      if (options.terminalColumns() < 110) {
+        const previousPrompt = activeOpenPrompt;
+        activeOpenPrompt = prompt;
+        try {
+          if (options.openDialog('diff', args)) return;
+        } finally {
+          activeOpenPrompt = previousPrompt;
+        }
+        commandNotice(DIFF_PANEL_RESIZE_MESSAGE, prompt);
+      } else {
         const next = !options.diffOpen();
         options.setDiffOpen(next);
         if (!next) {

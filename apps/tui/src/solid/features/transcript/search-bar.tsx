@@ -1,14 +1,24 @@
 /** @jsxImportSource @opentui/solid */
-import {onCleanup} from 'solid-js';
-import {usePaste} from '@opentui/solid';
-import {backspaceUnicode, Box, Text, Rule} from '../../ui';
+import {Show, createComputed, createSignal} from 'solid-js';
+import {
+  applyCursorEditKey,
+  Box,
+  insertAtCursor,
+  Rule,
+  sanitizeInlineInput,
+  sliceCursorWindow,
+  snapCursor,
+  stringCells,
+  Text,
+  useInlinePaste,
+  useUiTheme,
+  type CursorEditState,
+} from '../../ui';
 import type {Key} from '../../core/key';
 import {createKeybindings} from '../../contexts/keymap';
-import {useInputEnabled} from '../../contexts/input-scope';
 import {safeText} from '../../../core/ui/text-layout';
-import {readClipboardText} from '../../../clipboard';
 
-const pasteTextDecoder = new TextDecoder();
+const MAX_QUERY_LENGTH = 512;
 
 export function SearchBar(props: {
   query: string;
@@ -19,47 +29,47 @@ export function SearchBar(props: {
   count?: number;
   readClipboard?: () => Promise<string | undefined>;
 }) {
-  const enabled = useInputEnabled();
-  let mounted = true;
-  let pastingClipboard = false;
-  onCleanup(() => {
-    mounted = false;
+  const ui = useUiTheme();
+  const [editState, setEditState] = createSignal<CursorEditState>({
+    text: props.query,
+    cursor: props.query.length,
   });
-  const appendText = (raw: string) => {
-    const clean = safeText(raw.replace(/\r\n|[\r\n]/g, ' '));
-    if (clean) props.onChange(props.query + clean);
+  createComputed(() => {
+    const external = props.query;
+    setEditState(prev => (prev.text === external ? prev : {text: external, cursor: external.length}));
+  });
+  const applyNext = (next?: CursorEditState) => {
+    if (!next) return;
+    const normalized: CursorEditState = {
+      text: next.text,
+      cursor: snapCursor(next.text, next.cursor),
+    };
+    setEditState(normalized);
+    if (normalized.text !== props.query) props.onChange(normalized.text);
   };
-  const pasteFromClipboard = () => {
-    if (pastingClipboard) return;
-    pastingClipboard = true;
-    const reader = props.readClipboard ?? readClipboardText;
-    void Promise.resolve()
-      .then(() => reader())
-      .then(text => {
-        if (mounted && enabled() && text) appendText(text);
-      })
-      .catch(() => {
-        /* Clipboard unavailable on this host; ignore silently. */
-      })
-      .finally(() => {
-        pastingClipboard = false;
-      });
-  };
-  usePaste(event => {
-    if (!enabled() || event.defaultPrevented || event.propagationStopped) return;
-    event.preventDefault();
-    event.stopPropagation();
-    appendText(pasteTextDecoder.decode(event.bytes));
+  const pasteFromClipboard = useInlinePaste({
+    active: () => true,
+    readClipboard: props.readClipboard,
+    onText: raw => {
+      const current = editState();
+      const normalized = raw.replace(/\r\n|[\r\n]/g, ' ');
+      const clean = current.cursor > 0 ? safeText(normalized) : sanitizeInlineInput(raw, true);
+      if (!clean) return;
+      applyNext(insertAtCursor(current, clean, false, MAX_QUERY_LENGTH));
+    },
   });
   const edit = (input: string, key: Key) => {
     if (key.eventType === 'release') return;
-    const lower = input.toLowerCase();
-    if (key.escape) props.onClose(false);
-    else if (key.return) props.onClose(true);
-    else if ((key.ctrl || key.super || key.meta) && lower === 'v') pasteFromClipboard();
-    else if (key.ctrl && lower === 'u') props.onChange('');
-    else if (key.backspace || key.delete) props.onChange(backspaceUnicode(props.query));
-    else if (!key.ctrl && !key.meta && !key.super && input) appendText(input);
+    if (key.escape) {
+      props.onClose(false);
+      return true;
+    }
+    if (key.return) {
+      props.onClose(true);
+      return true;
+    }
+    const result = applyCursorEditKey(editState(), input, key, MAX_QUERY_LENGTH, pasteFromClipboard);
+    if (result.next) applyNext(result.next);
     return true;
   };
   createKeybindings(
@@ -70,23 +80,46 @@ export function SearchBar(props: {
     {rawFirst: true, onKey: edit},
   );
   createKeybindings({}, {onKey: edit});
-  const hints = () =>
+  const badgeText = () => props.badge ?? (editState().text && props.count === 0 ? '0 matches' : undefined);
+  const isNoMatch = () => {
+    const status = badgeText();
+    return status === '0 matches' || status === 'no matches';
+  };
+  const trailingHints = () =>
     [
-      props.badge,
       props.width >= 70 && (props.count ?? 0) > 0 ? 'enter to keep' : null,
       props.width >= 50 ? 'esc to cancel' : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    ].filter((item): item is string => Boolean(item));
+  const rightCells = () => {
+    const parts = [badgeText(), ...trailingHints()].filter(Boolean);
+    return parts.length ? stringCells(parts.join(' · ')) + 4 : 2;
+  };
+  const inputCells = () => Math.max(4, props.width - 4 - rightCells());
+  const renderedInput = () => {
+    const current = editState();
+    if (!current.text) return undefined;
+    return sliceCursorWindow(current.text, current.cursor, inputCells());
+  };
   return (
     <Box flexDirection="column" width={props.width} flexShrink={0}>
       <Rule width={props.width} />
       <Box paddingLeft={2} width={props.width}>
         <Box flexGrow={1} flexShrink={1} width={0}>
-          <Text preserveWhitespace>{`⌕ ${props.query || 'Search transcript…'}`}</Text>
+          <Text preserveWhitespace>
+            {'⌕ '}
+            {renderedInput() ?? <Text dimColor>Search transcript…</Text>}
+          </Text>
         </Box>
         <Box flexShrink={0} paddingX={2}>
-          <Text dimColor>{hints()}</Text>
+          <Show when={badgeText()}>
+            {status => (
+              <Text color={isNoMatch() ? ui.color('warning') : undefined} dimColor={!isNoMatch()}>
+                {status()}
+              </Text>
+            )}
+          </Show>
+          {badgeText() && trailingHints().length ? <Text dimColor>{' · '}</Text> : null}
+          {trailingHints().length ? <Text dimColor>{trailingHints().join(' · ')}</Text> : null}
         </Box>
       </Box>
     </Box>

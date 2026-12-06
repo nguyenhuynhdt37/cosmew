@@ -2,12 +2,12 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 
   Commands · 2 matches
-  ❯ /model           Search and select …
-    /memory          List, read or dele…
+  ❯ /model   Search and select active m…
+    /memory  List, read or delete memor…
 ────────────────────────────────────────
 ❯ /mo
 ────────────────────────────────────────

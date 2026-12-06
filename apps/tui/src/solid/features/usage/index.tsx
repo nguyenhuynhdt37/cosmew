@@ -6,7 +6,7 @@ import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {Box, safeText, SectionHeader, Text, useUiTheme, wrapText} from '../../ui';
+import {Box, safeText, SectionHeader, Text, wrapText} from '../../ui';
 import {textRoles} from '../../ui/design';
 import {SettingsDialog} from '../settings';
 import {
@@ -165,7 +165,10 @@ export function Usage(props: UsageProps) {
       when={props.state.kind === 'context'}
       fallback={<SettingsDialog width={props.width} initialTab={props.state.kind === 'status' ? 'Status' : 'Usage'} />}
     >
-      <Show when={props.state.details} fallback={<ContextBlockView block={contextBlock(client)} width={props.width} />}>
+      <Show
+        when={props.state.details}
+        fallback={<ContextBlockView block={contextBlock(client)} width={props.width} showHint />}
+      >
         <ContextDetailsView
           rows={props.state.rows}
           offset={props.state.offset}
@@ -178,12 +181,15 @@ export function Usage(props: UsageProps) {
 }
 
 /** The `/context` grid and legend; also drawn inside the transcript, as Claude Code does. */
-export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
+export function ContextBlockView(props: {block: ContextBlock; width?: number; showHint?: boolean}) {
   const theme = useTheme();
-  const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
   const cellColor = (kind: ContextCellKind) =>
-    kind === 'free' || kind === 'buffer' ? muted() : kind === 'instructions' ? theme.color('info') : ui.color('rule');
+    kind === 'free' || kind === 'buffer'
+      ? muted()
+      : kind === 'instructions'
+        ? theme.color('info')
+        : theme.color('accent');
 
   const terminal = useTerminalSize();
   const width = () => props.width ?? terminal().columns;
@@ -225,8 +231,9 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
         fallback={
           <For each={props.block.categories}>
             {item => (
-              <Text color={cellColor(item.kind)} wrap="truncate-end">
-                {`${CONTEXT_GLYPH[item.kind]} ${labels()[item.kind]}: ${contextTokens(item.tokens)} (${item.percent}%)`}
+              <Text wrap="truncate-end">
+                <Text color={cellColor(item.kind)}>{CONTEXT_GLYPH[item.kind]}</Text>
+                {` ${labels()[item.kind]}: ${contextTokens(item.tokens)} (${item.percent}%)`}
               </Text>
             )}
           </For>
@@ -255,7 +262,11 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
                     const name = compactLegend() ? labels()[item().kind] : item().label;
                     const unit = compactLegend() ? '' : ' tokens';
                     return (
-                      <Text>{`${gap()}${CONTEXT_GLYPH[item().kind]} ${name}: ${contextTokens(item().tokens)}${unit} (${item().percent}%)`}</Text>
+                      <Text>
+                        {gap()}
+                        <Text color={cellColor(item().kind)}>{CONTEXT_GLYPH[item().kind]}</Text>
+                        {` ${name}: ${contextTokens(item().tokens)}${unit} (${item().percent}%)`}
+                      </Text>
                     );
                   }}
                 </Show>
@@ -290,6 +301,11 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number}) {
             : 'Provider framing excluded from estimate'
           : props.block.note}
       </Text>
+      <Show when={props.showHint}>
+        <Text color={muted()} wrap="truncate-end">
+          d toggle details · Esc close
+        </Text>
+      </Show>
     </Box>
   );
 }

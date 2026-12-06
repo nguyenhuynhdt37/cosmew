@@ -1,6 +1,6 @@
-import type {ToolResult, WorkspaceDiffFile} from '@cosmew/sdk';
+import type {ToolResult, WorkspaceDiffBase, WorkspaceDiffFile, WorkspaceDiffReport} from '@cosmew/sdk';
 import type {DiffLine} from '../../ui/diff-logic';
-import {graphemes, safeText, stringCells} from '../../ui/text-layout';
+import {graphemes, safeText, stringCells, wrapText} from '../../ui/text-layout';
 export interface ChangeReceipt {
   changes: {path: string; action: string; diff: string}[];
   diagnostics: string[];
@@ -171,4 +171,68 @@ export function clipDiffPath(path: string, width: number) {
     tail = segment + tail;
   }
   return width > 0 ? `…${tail}` : '';
+}
+
+export const DIFF_LAYERS = ['all', 'staged', 'unstaged', 'untracked'] as const;
+export type DiffLayer = (typeof DIFF_LAYERS)[number];
+
+/** Compute the next available comparison base and any skipped-base reason for inline notice display. */
+export function resolveNextDiffBase(
+  report: WorkspaceDiffReport,
+  direction: 1 | -1 = 1,
+  canChangeBase = true,
+): {base?: WorkspaceDiffBase; notice?: string} {
+  if (!report.capabilities || !canChangeBase) {
+    return {notice: report.message ?? DIFF_BASE_UNSUPPORTED};
+  }
+  const bases: WorkspaceDiffBase[] = ['session', 'uncommitted', 'branch'];
+  const start = bases.indexOf(report.base ?? 'session');
+  const skipped: string[] = [];
+  for (let step = 1; step <= bases.length; step++) {
+    const next = bases[(start + direction * step + bases.length) % bases.length]!;
+    const capability = report.capabilities[next];
+    if (capability.available) {
+      return {base: next, notice: skipped.length ? skipped.join('; ') : undefined};
+    }
+    skipped.push(`${DIFF_BASE_LABELS[next]} unavailable: ${capability.reason ?? 'Unsupported'}`);
+  }
+  const reasons = [...new Set(bases.map(base => report.capabilities![base].reason ?? 'Unsupported'))];
+  return {notice: reasons.length === 1 ? reasons[0]! : skipped.join('; ')};
+}
+
+/** Wrap a notice string into physical terminal lines matching `width` cells. */
+export function wrapDiffNotice(notice: string | undefined, width: number): string[] {
+  if (!notice) return [];
+  const clean = safeText(notice);
+  if (!clean.trim()) return [];
+  return wrapText(clean, Math.max(1, Math.floor(width)));
+}
+
+/** Balance file-list rows and diff viewport lines inside a bounded dialog body. */
+export function computeDiffDialogBodyLayout(options: {
+  availableRows: number;
+  fileCount: number;
+  hasFile: boolean;
+  hasGeneratedGroup: boolean;
+  expanded: boolean;
+}): {listRows: number; maxLines: number} {
+  const budget = Math.max(1, Math.floor(options.availableRows));
+  const generatedRows = options.hasGeneratedGroup ? 1 : 0;
+  if (options.expanded) {
+    return {listRows: 0, maxLines: Math.max(1, budget - (options.hasFile ? 2 : 0))};
+  }
+  if (!options.hasFile || options.fileCount <= 0) {
+    return {listRows: 1, maxLines: Math.max(1, budget - generatedRows - 1)};
+  }
+  const diffChrome = 2;
+  const room = Math.max(1, budget - diffChrome - generatedRows);
+  const minDiffRows = room >= 5 ? 3 : room >= 3 ? 2 : 1;
+  const maxListBudget = Math.max(1, Math.min(8, Math.floor(budget * 0.45), room - minDiffRows));
+  if (options.fileCount <= maxListBudget) {
+    const actualListRows = options.fileCount + generatedRows;
+    return {listRows: options.fileCount, maxLines: Math.max(1, budget - actualListRows - diffChrome)};
+  }
+  const listRows = maxListBudget >= 3 ? maxListBudget - 2 : 1;
+  const actualListRows = (maxListBudget >= 3 ? maxListBudget : 3) + generatedRows;
+  return {listRows, maxLines: Math.max(1, budget - actualListRows - diffChrome)};
 }

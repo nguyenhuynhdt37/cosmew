@@ -1,5 +1,5 @@
 import type {CliRenderer} from '@opentui/core';
-import type {Accessor} from 'solid-js';
+import {createEffect, on, onCleanup, type Accessor} from 'solid-js';
 import {callClient} from '../../client-call';
 import type {CosmewClient} from '../contexts/client';
 import {createKeybindings, type useKeyRouter} from '../contexts/keymap';
@@ -44,6 +44,7 @@ export interface ShellKeybindingsOptions {
   command: (raw: string) => Promise<boolean | void>;
   requestExit: () => void;
   gateExit?: () => void;
+  setOverlayExitHint?: (hint: string | undefined) => void;
 }
 
 export function useShellKeybindings(options: ShellKeybindingsOptions): void {
@@ -59,14 +60,35 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
   );
 
   let dialogPress: {key: string; at: number} | undefined;
+  let dialogPressTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearDialogPress = () => {
+    dialogPress = undefined;
+    clearTimeout(dialogPressTimer);
+    dialogPressTimer = undefined;
+    options.setOverlayExitHint?.(undefined);
+  };
+  createEffect(
+    on(
+      () => overlay.active?.id,
+      () => clearDialogPress(),
+      {defer: true},
+    ),
+  );
+  onCleanup(clearDialogPress);
+
   const dialogExit = (key: 'Ctrl-C' | 'Ctrl-D') => {
     const now = Date.now();
     if (dialogPress?.key === key && now - dialogPress.at < 1500) {
-      dialogPress = undefined;
+      clearDialogPress();
       options.closeOverlay();
     } else {
       dialogPress = {key, at: now};
-      notices.addNotice(`Press ${key} again to close`);
+      const message = `Press ${key} again to close`;
+      if (options.setOverlayExitHint) options.setOverlayExitHint(message);
+      else notices.addNotice(message);
+      clearTimeout(dialogPressTimer);
+      dialogPressTimer = setTimeout(clearDialogPress, 1500);
+      dialogPressTimer.unref?.();
     }
   };
 
@@ -111,16 +133,17 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
         if (!options.textSelection()) notices.addNotice('Mouse scrolling resumed.');
       },
       'app:interrupt': () => {
-        if (overlay.active) dialogExit('Ctrl-C');
+        if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
+        else if (overlay.active) dialogExit('Ctrl-C');
         else if (!options.ready()) options.gateExit?.();
-        else if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
         else if (submission.busy() || options.shellCall() || composer.busy || options.commands.size) stopWork();
         else if (composer.confirmExit()) options.requestExit();
       },
       'app:exit': () => {
+        if (options.detailed()) return false;
         if (overlay.active) dialogExit('Ctrl-D');
         else if (!options.ready()) options.gateExit?.();
-        else if (!options.detailed() && composer.pressEof()) options.requestExit();
+        else if (composer.pressEof()) options.requestExit();
       },
       'app:toggleTodos': () => {
         if (!overlay.active && !options.detailed()) plan.toggleTodos();
@@ -138,10 +161,10 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
     },
     Chat: {
       'chat:cancel': () => {
-        if (overlay.active) {
+        if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
+        else if (overlay.active) {
           if (!overlay.active.fullScreen) options.closeOverlay();
         } else if (!options.ready()) options.gateExit?.();
-        else if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
         else stopWork();
       },
       'chat:cycleMode': () => {
@@ -176,7 +199,7 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
       },
     },
   });
-  useOverlayDismissals(overlay, options.closeOverlay);
+  useOverlayDismissals(overlay, options.closeOverlay, () => options.detailed());
 
   options.router?.configure({
     onNotice: text => composer.flash(text, 1500),

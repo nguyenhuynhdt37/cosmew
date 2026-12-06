@@ -119,7 +119,7 @@ test('PanelTabs measures each tab and ignores title, gaps and inactive tabs', as
       onSelect={value => changes.push(value)}
     />
   ));
-  expect(view.frame()).toBe('Help  One   Two');
+  expect(view.frame()).toBe('Help [One]  Two');
   await view.click(1, 0);
   await view.click(10, 0);
   expect(changes).toEqual([]);

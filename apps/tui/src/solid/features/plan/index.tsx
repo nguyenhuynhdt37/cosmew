@@ -4,8 +4,14 @@ import type {PlanState, PlanItem} from '@cosmew/contracts';
 import {useClientState} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
 import {Box, Text, ResultLine, safeText} from '../../ui';
-import {PLAN_GLYPHS, activePlanLabel, planWindow} from '../../../core/features/plan/logic';
-export {PLAN_GLYPHS, activePlanLabel, planWindow, todosFromInput} from '../../../core/features/plan/logic';
+import {LIVE_PLAN_GLYPHS, activePlanLabel, planWindow} from '../../../core/features/plan/logic';
+export {
+  LIVE_PLAN_GLYPHS,
+  PLAN_GLYPHS,
+  activePlanLabel,
+  planWindow,
+  todosFromInput,
+} from '../../../core/features/plan/logic';
 export function usePlan() {
   const state = useClientState();
   const plan = createMemo(() => {
@@ -76,18 +82,31 @@ export function useTodoVisibility(initial = true) {
   };
 }
 export function TodoItems(props: {items: readonly PlanItem[]; width?: number}) {
+  const {color} = useTheme();
   return (
     <Box width={props.width} flexDirection="column" minWidth={0}>
       <For each={props.items}>
-        {item => (
-          <Text
-            bold={item.status === 'in_progress'}
-            dimColor={item.status === 'completed' || item.status === 'cancelled'}
-            strikethrough={item.status === 'completed' || item.status === 'cancelled'}
-          >
-            {PLAN_GLYPHS[item.status]} {safeText(item.step)}
-          </Text>
-        )}
+        {item => {
+          const text = item.status === 'in_progress' && item.activeForm ? item.activeForm : item.step;
+          const itemColor =
+            item.status === 'in_progress'
+              ? color('accent')
+              : item.status === 'completed'
+                ? color('success')
+                : item.status === 'cancelled'
+                  ? color('foregroundMuted')
+                  : undefined;
+          return (
+            <Text
+              color={itemColor}
+              bold={item.status === 'in_progress'}
+              dimColor={item.status === 'completed' || item.status === 'cancelled'}
+              strikethrough={item.status === 'completed' || item.status === 'cancelled'}
+            >
+              {LIVE_PLAN_GLYPHS[item.status]} {safeText(text)}
+            </Text>
+          );
+        }}
       </For>
     </Box>
   );

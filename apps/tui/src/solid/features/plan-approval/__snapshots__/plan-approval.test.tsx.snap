@@ -23,7 +23,7 @@ exports[`plan approval frame matches Ink at 80 columns 1`] = `
 
  Plan detail
  +29 more lines · PgUp/PgDn
- ❯ 1. Yes, and accept edits automatically
+ ❯ 1. Yes, and accept edits automatically (shift+tab)
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
  Enter to select · Esc to cancel
@@ -38,7 +38,7 @@ exports[`plan approval frame matches Ink at 120 columns 1`] = `
 
  Plan detail
  +29 more lines · PgUp/PgDn
- ❯ 1. Yes, and accept edits automatically
+ ❯ 1. Yes, and accept edits automatically (shift+tab)
    2. Yes, manually approve edits
    3. Tell Cosmew what to change
  Enter to select · Esc to cancel

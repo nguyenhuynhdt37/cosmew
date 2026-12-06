@@ -2,14 +2,14 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Explain the parser limit
 
 ✕ Policy blocked this request.
   Use /model to choose an allowed model.
-  Request failed [POLICY].
-
+  Request failed [POLICY] Selection or network policy denied the request.
+  Explicitly configure/select the target.
 
 
 

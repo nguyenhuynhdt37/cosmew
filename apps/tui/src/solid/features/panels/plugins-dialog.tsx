@@ -55,7 +55,18 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   });
   const plugins = () => snapshot().plugins;
   const marketplaces = () => snapshot().marketplaces ?? [];
-  const installedIds = createMemo(() => new Set(plugins().map(p => p.id)));
+  const installedIds = createMemo(() => {
+    const ids = new Set<string>();
+    for (const p of plugins()) {
+      ids.add(p.id);
+      if (p.source?.kind === 'marketplace') {
+        ids.add(`${p.source.pluginName}@${p.source.marketplace}`);
+      } else if (p.name) {
+        ids.add(p.name);
+      }
+    }
+    return ids;
+  });
 
   const stack = createDialogStack<PluginDialogStep>({kind: 'root'});
   const step = stack.current;
@@ -64,6 +75,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   const [mktCursor, setMktCursor] = createSignal(0);
   const [mktActionCursor, setMktActionCursor] = createSignal(0);
   const [mktRemoveCursor, setMktRemoveCursor] = createSignal(0);
+  const [cancelling, setCancelling] = createSignal(false);
   const [feedback, setFeedback] = createSignal<PluginFeedback | null>(null);
 
   const totalCatalogPlugins = createMemo(() => marketplaces().reduce((sum, m) => sum + m.plugins.length, 0));
@@ -120,11 +132,16 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   };
 
   createEffect(() => {
-    props.onSubflowChange?.(Boolean(stack.canPop() || rootList.filtering() || rootList.query()));
+    props.onSubflowChange?.(Boolean(task.busy() || stack.canPop() || rootList.filtering() || rootList.query()));
   });
 
   const focusInstalledPluginAndPromptTrust = (pluginId: string, list = plugins()) => {
-    const idx = list.findIndex(p => p.id === pluginId);
+    const idx = list.findIndex(
+      p =>
+        p.id === pluginId ||
+        (p.source?.kind === 'marketplace' && `${p.source.pluginName}@${p.source.marketplace}` === pluginId) ||
+        p.name === pluginId,
+    );
     if (idx >= 0) {
       rootList.setIndex(idx);
       const installed = list[idx];
@@ -136,16 +153,28 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   };
 
   const runAction = (action: PluginManagementAction, after?: (res: PluginManagementResult) => void) => {
+    if (task.busy()) return;
+    setCancelling(false);
     void task.run(async signal => {
       try {
         const res = await client.managePlugin(action, signal);
+        if (signal.aborted) {
+          setFeedback({text: 'Cancelled. Check plugin state before retrying.', tone: 'warning'});
+          return;
+        }
         setFeedback({text: res.message, tone: res.ok ? 'success' : 'error'});
         after?.(res);
       } catch (error) {
+        if (signal.aborted) {
+          setFeedback({text: 'Cancelled. Check plugin state before retrying.', tone: 'warning'});
+          return;
+        }
         setFeedback({
           text: error instanceof Error && error.message ? error.message : 'Plugin action failed.',
           tone: 'error',
         });
+      } finally {
+        setCancelling(false);
       }
     });
   };
@@ -231,6 +260,16 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   });
 
   const isTextEntryStep = () => step().kind === 'install' || step().kind === 'add-marketplace';
+
+  useKeymap(
+    {
+      close: () => {
+        setCancelling(true);
+        task.cancel();
+      },
+    },
+    {isActive: task.busy},
+  );
 
   useKeymap(
     {
@@ -348,13 +387,13 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
         overlay.close();
       },
     },
-    {isActive: () => !isTextEntryStep()},
+    {isActive: () => !task.busy() && !isTextEntryStep()},
   );
 
   createKeybindings(
     {},
     {
-      isActive: () => !isTextEntryStep(),
+      isActive: () => !task.busy() && !isTextEntryStep(),
       onKey: (input, key) => {
         const current = step().kind;
         if (
@@ -460,6 +499,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           cursor={rootList.index()}
           selected={selected()}
           busy={task.busy()}
+          cancelling={cancelling()}
           onMove={delta => rootList.move(delta)}
           onCursorChange={index => rootList.setIndex(index)}
         />
@@ -470,6 +510,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           width={size.width}
           feedback={feedback()}
           busy={task.busy()}
+          cancelling={cancelling()}
           onCancel={() => {
             setFeedback(null);
             stack.pop();
@@ -496,6 +537,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           width={size.width}
           feedback={feedback()}
           busy={task.busy()}
+          cancelling={cancelling()}
           onCancel={() => {
             setFeedback(null);
             stack.pop();
@@ -533,6 +575,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             selectedEntry={catalogList.selected()}
             installedIds={installedIds()}
             busy={task.busy()}
+            cancelling={cancelling()}
             onCursorChange={index => catalogList.setIndex(index)}
           />
         )}
@@ -545,6 +588,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             cursor={mktRemoveCursor()}
             feedback={feedback()}
             busy={task.busy()}
+            cancelling={cancelling()}
             onCursorChange={setMktRemoveCursor}
           />
         )}
@@ -558,6 +602,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             actions={mktActionsForSelected()}
             feedback={feedback()}
             busy={task.busy()}
+            cancelling={cancelling()}
             onCursorChange={setMktActionCursor}
           />
         )}
@@ -569,6 +614,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           cursor={clampedMktCursor()}
           items={mktManageItems()}
           busy={task.busy()}
+          cancelling={cancelling()}
           onCursorChange={setMktCursor}
         />
       </Match>
@@ -580,6 +626,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             cursor={confirmCursor()}
             feedback={feedback()}
             busy={task.busy()}
+            cancelling={cancelling()}
             onCursorChange={setConfirmCursor}
           />
         )}
@@ -594,6 +641,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             actions={pluginActions()}
             feedback={feedback()}
             busy={task.busy()}
+            cancelling={cancelling()}
             onCursorChange={setActionCursor}
           />
         )}

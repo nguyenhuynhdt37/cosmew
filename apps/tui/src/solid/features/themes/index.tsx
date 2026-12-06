@@ -25,6 +25,14 @@ import {firstChordLabel, initialTab, sideListWidth, slotMode, stepTab, themeLayo
 import {SAMPLE_DIFF, ThemePreview} from './preview';
 
 const SYNTAX_OPTION = 'syntax-highlighting';
+const THEME_APPEARANCE_KEYS = [
+  'theme',
+  'mode',
+  'syncWithSystem',
+  'lightTheme',
+  'darkTheme',
+  'syntaxHighlighting',
+] as const;
 
 /** Browsing themes changes only the nested preview scope. Enter alone commits to ThemeEngine. */
 export function ThemesDialog(
@@ -53,6 +61,7 @@ export function ThemesDialog(
   const [highlighted, setHighlighted] = createSignal(slotTheme(tab()));
   const moveTab = (step: 1 | -1) => {
     const next = stepTab(tab(), step);
+    task.setMessage('');
     setTab(next);
     setHighlighted(slotTheme(next));
   };
@@ -80,7 +89,7 @@ export function ThemesDialog(
   );
   const items = createMemo(() => {
     const values = themes().map(item => ({id: item.id, label: item.name, current: item.id === slotTheme(tab())}));
-    return onboarding || tab() !== 'single'
+    return onboarding || tight() || tab() !== 'single'
       ? values
       : [
           {
@@ -91,13 +100,28 @@ export function ThemesDialog(
           ...values,
         ];
   });
+  const sessionOverrideWarning = createMemo(() => {
+    if (onboarding) return '';
+    if (props.scope === 'project') return 'Scope: session override (applies to this project only).';
+    if (typeof client.appearanceSource !== 'function') return '';
+    const shadowed = THEME_APPEARANCE_KEYS.some(key => client.appearanceSource(key) === 'workspace');
+    return shadowed ? '⚠ Session override is active and shadows global theme settings.' : '';
+  });
+  const bannerNotice = createMemo(() => {
+    const clientNotices = typeof client.appearanceNotices === 'function' ? client.appearanceNotices().join(' ') : '';
+    return [sessionOverrideWarning(), clientNotices].filter(Boolean).join(' · ');
+  });
+  const displayMessage = () => [task.message(), bannerNotice()].filter(Boolean).join(' · ');
   const visibleRows = () =>
     Math.min(size.visibleRows, onboarding ? (compact() ? 4 : 10) : compact() ? 2 : side() ? 10 : 5);
   const previewLines = () =>
     tight()
       ? Math.max(
           1,
-          Math.min(4, dialogRows() - (5 + (tab() === 'single' ? 0 : 2) + visibleRows() + Number(!!task.message()))),
+          Math.min(
+            4,
+            dialogRows() - (5 + (tab() === 'single' ? 0 : 2) + visibleRows() + Number(Boolean(displayMessage()))),
+          ),
         )
       : undefined;
   const capability = engine.colorCapability;
@@ -105,6 +129,15 @@ export function ThemesDialog(
     tight()
       ? `Theme · Code colors ${appearance().syntaxHighlighting ? 'On' : 'Off'} · ${capability === 'none' ? 'No color' : capability === 'truecolor' ? 'Truecolor' : `${capability} colors`}`
       : 'Theme';
+  const toggleCodeColors = (announce = false) =>
+    void task.run(async signal => {
+      const next = !appearance().syntaxHighlighting;
+      await engine.updateAppearance({syntaxHighlighting: next}, props.scope);
+      if (!signal.aborted) {
+        const notices = client.appearanceNotices().join(' ');
+        task.setMessage(notices || (announce ? `Code colors: ${next ? 'On' : 'Off'}` : ''));
+      }
+    });
   const select = (item: {id: string}) =>
     void task.run(async signal => {
       if (item.id === SYNTAX_OPTION) {
@@ -112,12 +145,28 @@ export function ThemesDialog(
         if (!signal.aborted) task.setMessage(client.appearanceNotices().join(' '));
         return;
       }
-      if (tab() === 'single') await engine.setTheme(item.id, props.scope);
-      else await engine.setSync({enabled: true, [tab() === 'day' ? 'lightTheme' : 'darkTheme']: item.id}, props.scope);
+      const currentTab = tab();
+      if (currentTab === 'single') await engine.setTheme(item.id, props.scope);
+      else
+        await engine.setSync(
+          {enabled: true, [currentTab === 'day' ? 'lightTheme' : 'darkTheme']: item.id},
+          props.scope,
+        );
       if (!signal.aborted) {
         const notices = client.appearanceNotices();
-        if (props.onOnboardingSelect) props.onOnboardingSelect();
-        else if (notices.length) task.setMessage(notices.join(' '));
+        if (props.onOnboardingSelect) {
+          props.onOnboardingSelect();
+          return;
+        }
+        if (currentTab !== 'single') {
+          const confirmation =
+            currentTab === 'day'
+              ? 'Saved Day theme · Tab to choose Night · Esc done'
+              : 'Saved Night theme · Tab to choose Day · Esc done';
+          task.setMessage(notices.length ? `${notices.join(' ')} · ${confirmation}` : confirmation);
+          return;
+        }
+        if (notices.length) task.setMessage(notices.join(' '));
         else router.close();
       }
     });
@@ -134,6 +183,11 @@ export function ThemesDialog(
           )}
           onHighlight={item => {
             if (item.id !== SYNTAX_OPTION) setHighlighted(item.id);
+          }}
+          onTextKey={ch => {
+            if (onboarding || task.busy() || ch.toLowerCase() !== 'c') return false;
+            toggleCodeColors(true);
+            return true;
           }}
           hint={false}
           onSelect={select}
@@ -176,8 +230,8 @@ export function ThemesDialog(
           body={<DialogBody active={false}>{preview()}</DialogBody>}
           footer={
             <>
-              <Show when={task.message()}>
-                <TextLine color={color('warning')}>{task.message()}</TextLine>
+              <Show when={displayMessage()}>
+                <TextLine color={color('warning')}>{displayMessage()}</TextLine>
               </Show>
               <KeyHint keys="" label="To change this later, run /theme" />
               <KeyHint keys="Enter" label="to select" essential />
@@ -233,8 +287,8 @@ export function ThemesDialog(
             {preview()}
           </Box>
         </Show>
-        <Show when={task.message()}>
-          <TextLine color={color('warning')}>{task.message()}</TextLine>
+        <Show when={displayMessage()}>
+          <TextLine color={color('warning')}>{displayMessage()}</TextLine>
         </Show>
         <Show when={!tight()}>
           <Box height={1} />

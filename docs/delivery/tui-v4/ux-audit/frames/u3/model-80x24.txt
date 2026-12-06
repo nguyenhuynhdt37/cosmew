@@ -2,9 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
-
-
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -13,12 +11,14 @@
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
-  ←/→ effort: default
+  ←/→ effort: default (low · high)
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Search models or providers                                             │
   ╰──────────────────────────────────────────────────────────────────────────╯
     Sample API
-  ❯ ✔ sample-model  100k ctx · tools · low · high
+  ❯ ✔ sample-model                         100k ctx · tools · low · high
+    Other
+      + Connect custom or other provider…  Open provider setup and custom end…
 
   Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc
   close

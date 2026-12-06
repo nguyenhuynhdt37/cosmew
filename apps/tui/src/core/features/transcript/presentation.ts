@@ -3,6 +3,12 @@ import {createMemoryCitationCache} from './memory-citation-stream';
 import {leadingSlashCommand, type WrapRun} from '../../ui/text-layout';
 import {transcriptParts, type TranscriptItem as Item} from './logic';
 import {createPresentationCache} from './presentation-cache';
+import {formatElapsed} from '../../ui/spinner-logic';
+
+export function formatTurnDuration(ms: number): string {
+  if (ms > 0 && ms < 1000) return '<1s';
+  return formatElapsed(ms);
+}
 export function activityIds(item: Item): string[] {
   return transcriptParts(item).flatMap((part, index) =>
     part.kind === 'reasoning'
@@ -99,8 +105,10 @@ export function itemPresentation(item: Item): ItemPresentation {
     parts.forEach((part, index) => {
       if (part.kind === 'text') {
         const clean = citations.prefixes[textPart++]!.content;
-        const text = clean.slice(renderedTextLength);
+        let text = clean.slice(renderedTextLength);
         renderedTextLength = clean.length;
+        // Strip leading horizontal whitespace inherited from the prior text part's trimEnd() across hooks/tools.
+        if (text && (!/^\s/.test(part.text) || blocks.at(-1)?.kind === 'hook')) text = text.replace(/^[ \t]+/, '');
         if (text) blocks.push({kind: 'text', index, text, at: part.at});
       } else if (part.kind === 'reasoning') blocks.push({kind: 'reasoning', index, text: part.text});
       else if (part.kind === 'hook') {

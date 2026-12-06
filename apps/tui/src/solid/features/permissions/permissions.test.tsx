@@ -362,7 +362,9 @@ test('all permission kinds preserve wording, target, exact offered choices and e
       decisions: ['once'],
       diffPreview: capability === 'fs.write' ? '--- a/file.ts\n+++ b/file.ts\n@@ -1 +1 @@\n-old\n+new' : undefined,
     });
-    const view = await renderSolid(() => <PermissionsDialog width={80} visibleRows={10} />, {client: fixture.client});
+    const view = await renderSolid(() => <PermissionsDialog width={80} visibleRows={10} onDenied={() => {}} />, {
+      client: fixture.client,
+    });
     try {
       const frame = view.frame();
       expect(frame).toContain(title);
@@ -589,5 +591,210 @@ test('permission rules still refresh while the SDK is streaming an actual turn',
   } finally {
     await events.return?.();
     await view.unmount();
+  }
+});
+
+test('permission queue badge, NO SANDBOX session suffix, risk colors, and grant deduplication', async () => {
+  const {RGBA} = await import('@opentui/core');
+  const {ThemeEngine} = await import('../../../theme/theme');
+  const {PermissionRequestDialog} = await import('.');
+  const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+
+  // 1) NO SANDBOX escape/excluded -> error accent + (NO SANDBOX) on session option; disabled does not get suffix
+  for (const sandboxMode of ['escape', 'excluded', 'disabled'] as const) {
+    const fixture = dialogFixture();
+    const req = fixture.client.enqueuePermissionRequest({
+      capability: 'process.execute',
+      action: sandboxMode === 'disabled' ? 'exec_command' : 'exec_command · NO SANDBOX',
+      target: 'git status',
+      reason: 'Check status',
+      commandSandbox: sandboxMode,
+      decisions: ['once', 'session'],
+    });
+    const view = await renderSolid(
+      () => <PermissionRequestDialog request={req} pendingCount={3} width={80} onDenied={() => {}} />,
+      {client: fixture.client, themeEngine: theme, width: 80, rows: 24},
+    );
+    try {
+      const frame = view.frame();
+      expect(frame).toContain('(1 of 3 pending)');
+      if (sandboxMode === 'disabled') {
+        expect(frame).not.toContain('(NO SANDBOX)');
+      } else {
+        expect(frame).toContain('2. Yes, and don’t ask again for this scope during this session (NO SANDBOX)');
+        const ruleSpan = view
+          .captureSpans()
+          .lines.flatMap(line => line.spans)
+          .find(s => s.text.includes('─'));
+        expect(ruleSpan?.fg.equals(RGBA.fromHex(theme.getActiveTokens().error))).toBe(true);
+      }
+    } finally {
+      await view.unmount();
+    }
+  }
+
+  // Compact 40x12 NO SANDBOX still displays (NO SANDBOX) on session option without truncating it away
+  const compactSandbox = dialogFixture();
+  const compactReq = compactSandbox.client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'exec_command · NO SANDBOX',
+    target: 'git status',
+    reason: 'Host command',
+    commandSandbox: 'escape',
+    decisions: ['once', 'session'],
+  });
+  const compactView = await renderSolid(
+    () => (
+      <LiveDialog rows={12}>
+        <PermissionRequestDialog request={compactReq} width={40} onDenied={() => {}} />
+      </LiveDialog>
+    ),
+    {client: compactSandbox.client, width: 40, rows: 12},
+  );
+  try {
+    expect(compactView.frame()).toContain('2. Yes, this session (NO SANDBOX)');
+  } finally {
+    await compactView.unmount();
+  }
+
+  // 2) High-risk non-NO-SANDBOX request uses warning header status + warning accent
+  const highFixture = dialogFixture();
+  const highReq = highFixture.client.enqueuePermissionRequest({
+    capability: 'fs.read',
+    action: 'read',
+    target: 'secret.txt',
+    reason: 'Inspect secret config',
+    riskLevel: 'high',
+    decisions: ['once', 'session'],
+  });
+  const highView = await renderSolid(() => <PermissionRequestDialog request={highReq} width={80} />, {
+    client: highFixture.client,
+    themeEngine: theme,
+    width: 80,
+    rows: 24,
+  });
+  try {
+    expect(highView.frame()).toContain('High risk');
+    expect(highView.frame()).toContain('Esc to cancel');
+    expect(highView.frame()).not.toContain('Tab to amend');
+    const statusSpan = highView
+      .captureSpans()
+      .lines.flatMap(line => line.spans)
+      .find(s => s.text.includes('High risk'));
+    expect(statusSpan?.fg.equals(RGBA.fromHex(theme.getActiveTokens().warning))).toBe(true);
+  } finally {
+    await highView.unmount();
+  }
+
+  // 3) Deduplicates Grants:/Arguments: lines and hides Tab to amend for settings.trust even with onDenied
+  const trustFixture = dialogFixture();
+  const trustReq = trustFixture.client.enqueuePermissionRequest({
+    capability: 'settings.trust',
+    action: 'Trust repository local settings',
+    target: '/fixture/.cosmew/settings.local.json',
+    reason: 'Allows WebSearch',
+    review: {arguments: 'allow WebSearch\nadd working directory /fixture/tools'},
+    decisions: ['session', 'always'],
+  });
+  const trustView = await renderSolid(
+    () => <PermissionRequestDialog request={trustReq} width={80} onDenied={() => {}} />,
+    {client: trustFixture.client, width: 80, rows: 24},
+  );
+  try {
+    const frame = trustView.frame();
+    expect(frame.match(/Grants: allow WebSearch/g)).toHaveLength(1);
+    expect(frame).toContain('add working directory /fixture/tools');
+    expect(frame).toContain('Esc to cancel');
+    expect(frame).not.toContain('Tab to amend');
+  } finally {
+    await trustView.unmount();
+  }
+
+  // 4) Single-key JSON arguments in MCP request do not duplicate in body
+  const mcpFixture = dialogFixture();
+  const mcpReq = mcpFixture.client.enqueuePermissionRequest({
+    capability: 'mcp.call',
+    action: 'mcp__catalog__search',
+    target: 'mcp__catalog__search',
+    review: {arguments: '{\n  "query": "parser"\n}'},
+    reason: 'Search catalog',
+    decisions: ['once'],
+  });
+  const mcpView = await renderSolid(() => <PermissionRequestDialog request={mcpReq} width={80} />, {
+    client: mcpFixture.client,
+    width: 80,
+    rows: 24,
+  });
+  try {
+    const frame = mcpView.frame();
+    expect(frame.match(/"query": "parser"/g)).toHaveLength(1);
+  } finally {
+    await mcpView.unmount();
+  }
+});
+
+test('multi-line short commands stay contiguous without Cwd/Reason splitting them, and amend preserves draft and body scroll', async () => {
+  const {PermissionRequestDialog} = await import('.');
+  const fixture = dialogFixture();
+  const shortCmd = fixture.client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'exec_command',
+    target: 'git status\ngit diff --stat',
+    review: {cwd: '/workspace'},
+    reason: 'Inspect changes',
+    commandSandbox: 'disabled',
+    decisions: ['once', 'session'],
+  });
+  const shortView = await renderSolid(
+    () => <PermissionRequestDialog request={shortCmd} width={80} onDenied={() => {}} />,
+    {client: fixture.client, width: 80, rows: 24},
+  );
+  try {
+    const lines = shortView.frame().split('\n');
+    const firstCmd = lines.findIndex(line => line.includes('git status'));
+    const secondCmd = lines.findIndex(line => line.includes('git diff --stat'));
+    const cwdLine = lines.findIndex(line => line.includes('Cwd: /workspace'));
+    expect(secondCmd).toBe(firstCmd + 1);
+    expect(cwdLine).toBeGreaterThan(secondCmd);
+  } finally {
+    await shortView.unmount();
+  }
+
+  // Amend preserves draft across Tab/Esc toggles and keeps DialogBody PgDn scrolling working
+  const longFixture = dialogFixture();
+  const longReq = longFixture.client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'exec_command',
+    target: ['first-cmd-line', ...Array.from({length: 20}, (_, i) => `cmd-line-${i + 2}`), 'last-cmd-line'].join('\n'),
+    review: {cwd: '/workspace'},
+    reason: 'Long script',
+    commandSandbox: 'disabled',
+    decisions: ['once'],
+  });
+  const denied: string[] = [];
+  const longView = await renderSolid(
+    () => (
+      <LiveDialog rows={16}>
+        <PermissionRequestDialog request={longReq} width={80} visibleRows={3} onDenied={r => denied.push(r)} />
+      </LiveDialog>
+    ),
+    {client: longFixture.client, width: 80, rows: 16},
+  );
+  try {
+    await longView.press('\t');
+    await longView.press('Use safer flag');
+    expect(longView.frame()).toContain('Use safer flag');
+    // Body remains scrollable with PgDn while amending
+    await longView.press('\x1b[6~');
+    expect(longView.frame()).not.toContain('cmd-line-2');
+    // Esc exits amend without clearing draft; Tab reopens with draft preserved
+    await longView.press('\x1b');
+    expect(longView.frame()).toContain('1. Yes');
+    await longView.press('\t');
+    expect(longView.frame()).toContain('Use safer flag');
+    await longView.press('\r');
+    expect(denied).toEqual(['Use safer flag']);
+  } finally {
+    await longView.unmount();
   }
 });

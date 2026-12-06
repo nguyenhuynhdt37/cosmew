@@ -2,14 +2,14 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
   ⌕ Filter sessions…
     fixture
   ❯ Fix parser validation
-    Review test coverage
     sample-model · Review the parser …
+    Review test coverage
   Enter resume · Esc close
   ↑/↓ move · Ctrl+N new session

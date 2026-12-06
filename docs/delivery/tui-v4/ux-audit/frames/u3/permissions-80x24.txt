@@ -2,7 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -15,7 +15,7 @@
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Permissions
-   Rules   Mode & Trust   Blocked   Workspace
+  [Rules]  Mode & Trust   Blocked   Workspace
 
   Filter: [All] · Allow (0) · Ask (0) · Deny (0)  (c cycle)
 

@@ -2,15 +2,15 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Explain the parser limit
 
 ✕ Provider connection failed.
   Check the connection and retry.
   Up then Enter retries the request.
-  Request failed [TRANSPORT].
-
+  Request failed [TRANSPORT] Provider connection failed. Check endpoint, network
+   and TLS settings.
 
 
 

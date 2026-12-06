@@ -1,8 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, spyOn, test} from 'bun:test';
 import {renderSolid} from '../../testing/render-solid';
+import {LiveDialog} from '../../ui';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
-import {SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../core/features/sandbox/logic';
+import {
+  SANDBOX_MODES,
+  activeSandboxMode,
+  dependencyInstallHints,
+  dependencyRows,
+} from '../../../core/features/sandbox/logic';
 import {SandboxDialog} from '.';
 
 test('mode choices persist exact pairs and display active state', async () => {
@@ -59,13 +65,14 @@ test('Overrides changes fallback and Config displays saved exclusions/domains', 
   }
 });
 
-test('dependencies are only probed while enabled, with missing-only summary', async () => {
+test('dependencies are probed even while sandbox is off and display OS install commands', async () => {
   let probes = 0;
+  let currentPlatform: string = 'darwin';
   const fixture = dialogFixture({
     sandboxDependencies: async () => {
       probes++;
       return {
-        platform: 'darwin',
+        platform: currentPlatform,
         items: [
           {name: 'seatbelt', ok: true},
           {name: 'ripgrep', ok: false},
@@ -76,13 +83,17 @@ test('dependencies are only probed while enabled, with missing-only summary', as
   const view = await renderSolid(() => <SandboxDialog />, {client: fixture.client});
   try {
     await view.press('\t');
-    expect(view.frame()).toContain('dependencies are not needed');
-    expect(probes).toBe(0);
+    await view.flush();
+    expect(probes).toBe(1);
+    expect(view.frame()).toContain('Sandbox is OFF');
+    expect(view.frame()).toContain('seatbelt: ok (sandbox-exec)');
+    expect(view.frame()).toContain('ripgrep: missing (rg)');
+    expect(view.frame()).toContain('Sandbox dependencies not available: ripgrep');
+    expect(view.frame()).toContain('brew install ripgrep');
     fixture.client.updateSandbox({enabled: true});
     await Bun.sleep(0);
     await view.flush();
-    expect(view.frame()).toContain('seatbelt: ok');
-    expect(view.frame()).toContain('Sandbox dependencies not available: ripgrep');
+    expect(view.frame()).not.toContain('Sandbox is OFF');
     expect(
       dependencyRows({
         platform: 'linux',
@@ -164,3 +175,48 @@ for (const width of [40, 80, 120])
       await solid.unmount();
     }
   });
+
+test('dependencyInstallHints provides OS-specific apt/brew hints and Config tab scrolls via DialogBody arrowKeys on short terminals', async () => {
+  expect(
+    dependencyInstallHints({
+      platform: 'linux',
+      items: [
+        {name: 'ripgrep', ok: false},
+        {name: 'bwrap', ok: false},
+        {name: 'socat', ok: false},
+      ],
+    }),
+  ).toEqual(['Install missing tools: sudo apt install ripgrep bubblewrap socat']);
+  expect(
+    dependencyInstallHints({
+      platform: 'darwin',
+      items: [
+        {name: 'seatbelt', ok: true},
+        {name: 'ripgrep', ok: false},
+      ],
+    }),
+  ).toEqual(['Install missing tools: brew install ripgrep']);
+
+  const fixture = dialogFixture();
+  for (let i = 1; i <= 12; i++) {
+    fixture.client.updateSandbox({excludeCommand: `cmd-${String(i).padStart(2, '0')}`});
+  }
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={12}>
+        <SandboxDialog width={80} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 80, rows: 12},
+  );
+  try {
+    await view.press('\t\t\t'); // Switch to Config tab
+    expect(view.frame()).toContain('cmd-01');
+    expect(view.frame()).toContain('↑/↓ · PgUp/PgDn');
+    expect(view.frame()).not.toContain('cmd-12');
+    for (let i = 0; i < 12; i++) await view.press('\x1b[B'); // Down arrow scrolls Config
+    expect(view.frame()).toContain('cmd-12');
+  } finally {
+    await view.unmount();
+  }
+});

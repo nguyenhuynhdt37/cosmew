@@ -5,4 +5,5 @@ export interface WelcomeProps {
   version?: string;
   animationTime?: number;
   animate?: boolean;
+  onCommand?: (command: string) => void;
 }

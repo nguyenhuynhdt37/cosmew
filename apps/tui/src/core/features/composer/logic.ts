@@ -30,7 +30,14 @@ export function visualRows(value: string, width: number): VisualRow[] {
   }
   return rows;
 }
+export function isBashDraft(state: PasteState): boolean {
+  return state.value.startsWith('!') && !state.pastes.some(paste => paste.start === 0);
+}
+function minBashCursor(state: PasteState): number {
+  return isBashDraft(state) ? 1 : 0;
+}
 export function moveCursor(state: PasteState, direction: -1 | 1, selecting = false): PasteState {
+  const min = minBashCursor(state);
   const anchor = state.selectionAnchor;
   const selected = anchor !== undefined && anchor !== state.cursor;
   let cursor =
@@ -41,6 +48,7 @@ export function moveCursor(state: PasteState, direction: -1 | 1, selecting = fal
       : direction < 0
         ? previousGrapheme(state.value, state.cursor)
         : nextGrapheme(state.value, state.cursor);
+  if (direction < 0 || selected) cursor = Math.max(min, cursor);
   for (const paste of state.pastes)
     if (cursor > paste.start && cursor < paste.end) cursor = direction < 0 ? paste.start : paste.end;
   return {...state, cursor, selectionAnchor: selecting ? (anchor ?? state.cursor) : undefined};
@@ -113,7 +121,7 @@ export function editSpan(state: PasteState, action: EditAction): [number, number
   let to = cursor;
   switch (action) {
     case 'backspace':
-      from = moveCursor(state, -1).cursor;
+      from = isBashDraft(state) && cursor === 1 ? 0 : moveCursor(state, -1).cursor;
       break;
     case 'delete':
       to = moveCursor(state, 1).cursor;
@@ -137,16 +145,20 @@ export function editSpan(state: PasteState, action: EditAction): [number, number
     default:
       return undefined;
   }
+  if (isBashDraft(state) && cursor >= 1 && !(action === 'backspace' && cursor === 1)) {
+    from = Math.max(1, from);
+  }
   for (const paste of state.pastes) {
     if (from > paste.start && from < paste.end) from = paste.start;
     if (to > paste.start && to < paste.end) to = paste.end;
   }
-  return from === to ? undefined : [from, to];
+  return from >= to ? undefined : [from, to];
 }
 export function edit(state: PasteState, action: EditAction): PasteState {
   if (action === 'start' || action === 'end') {
     const {value, cursor} = state;
-    const start = cursor === 0 ? 0 : value.lastIndexOf('\n', cursor - 1) + 1;
+    const rawStart = cursor === 0 ? 0 : value.lastIndexOf('\n', cursor - 1) + 1;
+    const start = Math.max(minBashCursor(state), rawStart);
     const at = value.indexOf('\n', cursor);
     return {...state, cursor: action === 'start' ? start : at < 0 ? value.length : at, selectionAnchor: undefined};
   }
@@ -155,7 +167,7 @@ export function edit(state: PasteState, action: EditAction): PasteState {
 }
 /** Move the caret to `cursor`; with `selecting` the original position stays as the selection anchor. */
 export function moveTo(state: PasteState, cursor: number, selecting = false): PasteState {
-  let at = cursor;
+  let at = Math.max(minBashCursor(state), Math.min(state.value.length, cursor));
   for (const paste of state.pastes)
     if (at > paste.start && at < paste.end) at = cursor < state.cursor ? paste.start : paste.end;
   return {...state, cursor: at, selectionAnchor: selecting ? (state.selectionAnchor ?? state.cursor) : undefined};
@@ -163,7 +175,10 @@ export function moveTo(state: PasteState, cursor: number, selecting = false): Pa
 /** Logical line edges (not wrapped rows) for Shift+Home / Shift+End. */
 export function lineEdge(state: PasteState, edge: 'start' | 'end'): number {
   const {value, cursor} = state;
-  if (edge === 'start') return cursor === 0 ? 0 : value.lastIndexOf('\n', cursor - 1) + 1;
+  if (edge === 'start') {
+    const start = cursor === 0 ? 0 : value.lastIndexOf('\n', cursor - 1) + 1;
+    return Math.max(minBashCursor(state), start);
+  }
   const at = value.indexOf('\n', cursor);
   return at < 0 ? value.length : at;
 }
@@ -171,7 +186,7 @@ export function insertText(state: PasteState, text: string): PasteState {
   return replaceRange(state, state.cursor, state.selectionAnchor ?? state.cursor, text);
 }
 export function verticalMove(state: PasteState, direction: -1 | 1, width: number): PasteState | null {
-  const prefix = state.value.startsWith('!') ? 1 : 0;
+  const prefix = isBashDraft(state) ? 1 : 0;
   const displayValue = prefix ? state.value.slice(prefix) : state.value;
   const displayCursor = Math.max(0, state.cursor - prefix);
   const rows = visualRows(displayValue, width);

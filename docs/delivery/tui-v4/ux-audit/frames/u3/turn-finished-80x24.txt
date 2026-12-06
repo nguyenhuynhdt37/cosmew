@@ -1,10 +1,10 @@
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Review the parser limit
 
 ⏺ Checking parser limits…
 
-  Read 1 file (click or ctrl+o to expand)
+  Read 1 file (click or alt+enter to expand)
 
 ⏺ Update(src/parser.ts)
   ⎿  Added 1 line, removed 1 line

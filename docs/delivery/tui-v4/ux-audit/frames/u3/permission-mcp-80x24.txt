@@ -2,7 +2,10 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
+
+
+
 
 
 
@@ -13,9 +16,6 @@
  Server: catalog
  Tool: search
  Arguments: "query": "parser"
- Arguments: {
-   "query": "parser"
- }
  mcp__catalog__search
  Search the documentation catalog
  ❯ 1. Yes

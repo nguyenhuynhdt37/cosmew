@@ -65,6 +65,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   );
   const index = () => Math.max(0, Math.min(cursor(), filtered().length - 1));
   const highlighted = () => filtered()[index()];
+  const hasInlineDescription = () => compact() && !props.keepDescriptions && Boolean(highlighted()?.description);
   let lastHighlight: string | undefined;
   createEffect(() => {
     const item = highlighted();
@@ -78,7 +79,9 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
       1,
       Math.min(
         Math.floor(props.visibleRows),
-        compact() ? Math.max(1, dialogRows()! - (dialogRows()! < 12 ? 5 : 8)) : Infinity,
+        compact()
+          ? Math.max(1, dialogRows()! - (dialogRows()! < 12 ? 5 : 8) - Number(hasInlineDescription()))
+          : Infinity,
       ),
     );
   const top = () =>
@@ -119,6 +122,11 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     event.stopPropagation();
     appendQuery(pasteTextDecoder.decode(event.bytes));
   });
+  const clearSearch = () => {
+    setSearching(false);
+    setQuery('');
+    setCursor(0);
+  };
   useKeybindings(
     {
       Settings: {
@@ -141,9 +149,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
         },
         'settings:close': () => {
           if (!searching() && !query()) return false;
-          setSearching(false);
-          setQuery('');
-          setCursor(0);
+          clearSearch();
         },
       },
     },
@@ -162,13 +168,14 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           const item = highlighted();
           if (item && !item.disabled) props.onSelect(item);
         },
-        ...(props.onCancel
-          ? {
-              'select:cancel': () => {
-                props.onCancel?.();
-              },
-            }
-          : {}),
+        'select:cancel': () => {
+          if ((props.filterable || props.settingsKeys) && (Boolean(query()) || searching())) {
+            clearSearch();
+            return;
+          }
+          if (!props.onCancel) return false;
+          props.onCancel();
+        },
       },
     }),
     {isActive: () => props.isActive},
@@ -221,6 +228,20 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   const searchVisible = createMemo(
     () => props.filterable && Boolean(query() || searching() || (props.showSearch ?? props.items.length > 8)),
   );
+  const searchFocused = () => !props.settingsKeys || searching() || Boolean(query());
+  const searchPlaceholder = () =>
+    props.settingsKeys && !searching() && !query() ? 'Press / to filter…' : props.placeholder;
+  const activateSearch = () => {
+    if (enabled() && props.filterable && !searching()) setSearching(true);
+  };
+  const hintLabel = () => {
+    const base =
+      props.hint ||
+      (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close');
+    if (!props.filterable || !query()) return base;
+    const replaced = base.replace(/\bEsc(?:\s+to)?\s+(?:save and close|close|cancel|back)\b/gi, 'Esc clear');
+    return replaced !== base ? replaced : base.includes('Esc') ? base : `${base} · Esc clear`;
+  };
   const keepDetails = createMemo(() => !compact() || !!props.keepDescriptions);
   return (
     <Box
@@ -240,13 +261,20 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
         <Show
           when={!compact()}
           fallback={
-            <Text
-              color={theme.color('foregroundMuted')}
-              wrap="truncate-end"
-            >{`⌕ ${query() || props.placeholder}`}</Text>
+            <Box minWidth={0} onMouseDown={activateSearch}>
+              <Text color={theme.color(query() ? 'foreground' : 'foregroundMuted')} wrap="truncate-end">
+                {query() ? `⌕ ${query()}▏` : `⌕ ${safeText(searchPlaceholder())}`}
+              </Text>
+            </Box>
           }
         >
-          <SearchBox value={query()} placeholder={props.placeholder} width={width()} />
+          <SearchBox
+            value={query()}
+            placeholder={searchPlaceholder()}
+            width={width()}
+            focused={searchFocused()}
+            onClick={activateSearch}
+          />
         </Show>
       </Show>
       <Show when={props.heading}>
@@ -316,15 +344,15 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
                   </Show>
                 </Text>
               </Box>
+              <Show when={selected() && compact() && !props.keepDescriptions && item().description}>
+                <Text color={ui.color(item().descriptionTone ?? 'dim')} wrap="truncate-end">
+                  {`  ${safeText(item().description!).replace(/\n/g, ' ')}`}
+                </Text>
+              </Show>
             </Box>
           );
         }}
       </Index>
-      <Show when={compact() && !props.keepDescriptions && highlighted()?.description}>
-        <Text color={ui.color(highlighted()!.descriptionTone ?? 'dim')} wrap="truncate-end">
-          {`  ${safeText(highlighted()!.description!).replace(/\n/g, ' ')}`}
-        </Text>
-      </Show>
       <Show when={(top() > 0 && compact()) || below() > 0}>
         <Text color={theme.color('foregroundMuted')}>
           {`    ${[top() > 0 && compact() ? `↑ ${top()} more` : '', below() > 0 ? `↓ ${below()} more` : ''].filter(Boolean).join(' · ')}`}
@@ -334,13 +362,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
         <Show when={!compact()}>
           <Text> </Text>
         </Show>
-        <KeyHint
-          keys=""
-          label={
-            props.hint ||
-            (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close')
-          }
-        />
+        <KeyHint keys="" label={hintLabel()} />
       </Show>
     </Box>
   );

@@ -129,3 +129,39 @@ describe('MemoryDialog frame snapshots', () => {
     });
   }
 });
+
+test('Delete memory confirmation previews note content and defaults selection to Keep memory', async () => {
+  const calls: string[] = [];
+  const fixture = dialogFixture({
+    memories: () => [memory],
+    memoryDirectory: () => '/fixture-memory',
+    memoryAction: async action => {
+      calls.push(action);
+      return {
+        callId: 'm',
+        name: 'memory',
+        status: 'ok',
+        content: 'Important parser invariant note\nLine 2 of memory',
+      };
+    },
+  });
+  const view = await renderSolid(() => <MemoryDialog width={90} />, {client: fixture.client, width: 90, rows: 30});
+  try {
+    await view.press('\r');
+    await view.press('\x1b[B'); // Delete memory
+    await view.press('\r');
+    await Bun.sleep(10);
+    await view.flush();
+    expect(view.frame()).toContain('Delete memory?');
+    expect(view.frame()).toContain('Layout notes');
+    expect(view.frame()).toContain('Important parser invariant note');
+    expect(view.frame()).toContain('❯ Keep memory');
+
+    // Pressing Enter defaults to Keep memory (does not delete)
+    await view.press('\r');
+    expect(calls).toEqual(['read']);
+    expect(view.frame()).toContain('Open memory folder');
+  } finally {
+    await view.unmount();
+  }
+});

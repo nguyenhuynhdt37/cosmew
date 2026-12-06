@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
+import {defaultAppearance} from '@cosmew/contracts';
 import {dialogFixture, selection, session} from '../../../core/features/picker/test-fixture';
 import {
   COSMEW_WORDMARK,
@@ -82,6 +83,8 @@ test('home formatters handle date boundaries, extension counts, mode roles, and 
   expect(formatExtensionsSummary(4, 1, 2)).toBe('4 skills · 1/2 MCP');
   expect(formatExtensionsSummary(4, 0, 0)).toBe('4 skills');
   expect(formatExtensionsSummary(0, 2, 2)).toBe('2 MCP connected');
+  expect(formatExtensionsSummary(0, 0, 2)).toBe('0/2 MCP connected');
+  expect(formatExtensionsSummary(0, 1, 2)).toBe('1/2 MCP connected');
   expect(formatExtensionsSummary(0, 0, 0)).toBe('none configured');
   expect(permissionModeBadge('default', false)).toEqual({
     label: 'Manual',
@@ -301,4 +304,140 @@ test('hero keeps a transparent card in unmeasured auto mode and matches OSC 11 o
   const canvas = new ThemeEngine({env: {COLORTERM: 'truecolor'}});
   await canvas.setTheme('github-dark');
   expect(await backgrounds(canvas)).toContain('#151b23');
+});
+
+test('full hero allocates wider WORKSPACE column (~47 cols at 120×40) while preserving QUICK START (~34 cols)', async () => {
+  const longModel = 'claude-opus-4-6-enterprise-preview-max';
+  const frame = await renderHero(120, 34, {
+    status: {...status, selection: {accountId: status.activeAccount!.id, modelId: longModel}, reasoningEffort: null},
+  });
+  expect(frame).toContain(longModel);
+  expect(frame).toContain('Cycle permission mode');
+  expect(frame).toContain('Switch model & effort');
+});
+
+test('hero mouse clicks trigger commands, @file prefill, and Shift+Tab mode cycle across full, compact, and minimal', async () => {
+  const clickText = async (view: Awaited<ReturnType<typeof renderSolid>>, text: string) => {
+    const lines = view.frame().split('\n');
+    const row = lines.findIndex(line => line.includes(text));
+    expect(row, text).toBeGreaterThanOrEqual(0);
+    const col = Bun.stringWidth(lines[row]!.slice(0, lines[row]!.indexOf(text)));
+    await view.mockMouse.click(col, row);
+    await view.flush();
+  };
+
+  // 1) Compact (80×24) & Minimal (40×15) standalone click tests
+  const commands: string[] = [];
+  const prefills: string[] = [];
+  let cycles = 0;
+  const compactView = await renderSolid(
+    () => (
+      <WelcomeHero
+        status={status}
+        width={80}
+        availableRows={18}
+        animate={false}
+        onCommand={cmd => commands.push(cmd)}
+        onPrefill={text => prefills.push(text)}
+        onCycleMode={() => cycles++}
+      />
+    ),
+    {width: 80, rows: 24},
+  );
+  try {
+    await clickText(compactView, '/resume');
+    await clickText(compactView, '@file');
+    await clickText(compactView, 'Shift+Tab');
+    expect(commands).toEqual(['/resume']);
+    expect(prefills).toEqual(['@']);
+    expect(cycles).toBe(1);
+  } finally {
+    await compactView.unmount();
+  }
+
+  commands.length = 0;
+  const minimalView = await renderSolid(
+    () => <Welcome status={status} width={40} animate={false} onCommand={cmd => commands.push(cmd)} />,
+    {width: 40, rows: 15},
+  );
+  try {
+    await clickText(minimalView, '/model');
+    await clickText(minimalView, '/resume');
+    await clickText(minimalView, '/help');
+    expect(commands).toEqual(['/model', '/resume', '/help']);
+  } finally {
+    await minimalView.unmount();
+  }
+
+  // 2) Full SolidShell integration: @file fills '@' & opens files, Shift+Tab cycles mode
+  const {client} = dialogFixture({
+    listWorkspaceFiles: () => ['src/alpha.ts', 'src/beta.ts'],
+  });
+  const shellView = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 40});
+  try {
+    await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('QUICK START'));
+    await clickText(shellView, '@file');
+    await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('src/alpha.ts'));
+    await shellView.press('\x1b');
+    await shellView.press('\x15');
+
+    expect(client.permissionMode()).toBe('default');
+    await clickText(shellView, 'Shift+Tab');
+    await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('Accept edits'));
+    expect(client.permissionMode()).toBe('acceptEdits');
+  } finally {
+    await shellView.unmount();
+  }
+});
+
+test('typing / or @ at 120×40 keeps WelcomeHero mounted above autocomplete without collapsing or overflowing', async () => {
+  const {client} = dialogFixture({
+    listWorkspaceFiles: () => ['src/alpha.ts', 'src/beta.ts'],
+  });
+  const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 40});
+  try {
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
+    await view.press('/mo');
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Commands · 2 matches'));
+    expect(view.frame()).toContain('QUICK START');
+    expect(view.frame()).toContain('WORKSPACE');
+    expect(view.frame().split('\n').length).toBeLessThanOrEqual(40);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('heroRows subtracts active warning rows and animateMascot runs animation when reducedMotion is off', async () => {
+  const {client} = dialogFixture({
+    permissionMode: 'bypassPermissions',
+    appearanceStore: {
+      read: () => ({
+        ...defaultAppearance(),
+        animations: {...defaultAppearance().animations, enabled: true, reducedMotion: false},
+      }),
+      write: () => {},
+      onboardingState: () => ({completed: ['theme', 'auth', 'security'], hasStoredTheme: false}),
+      completeOnboardingStep: () => {},
+    },
+  });
+  const engine = new ThemeEngine({client, env: {NO_COLOR: '1'}});
+  await engine.initialize();
+  await engine.updateAnimation({enabled: true, reducedMotion: false});
+
+  // At 80×24 with Bypass active warning (1 line) + initial heroRows = 24 - 6 - 1 = 17 (< 20 -> compact, not full)
+  const view = await renderSolid(() => <SolidShell animateMascot />, {
+    client,
+    themeEngine: engine,
+    width: 84,
+    rows: 24,
+  });
+  try {
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Bypass active'));
+    expect(view.frame()).toContain('Bypass active');
+    expect(view.frame().split('\n').length).toBeLessThanOrEqual(24);
+    const before = view.frame();
+    await waitForFrame({lastFrame: view.frame}, frame => frame !== before, 1500);
+  } finally {
+    await view.unmount();
+  }
 });

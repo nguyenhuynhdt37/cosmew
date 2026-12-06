@@ -4,4 +4,4 @@
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
- Enter to continue
+ Enter to continue · Esc back

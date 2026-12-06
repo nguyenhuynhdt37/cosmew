@@ -8,8 +8,9 @@ import {ScrollCoordinates, rowWithin} from '../../ui/windowed-rows';
 import type {ScrollBoxRenderable} from '@opentui/core';
 import {createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show} from 'solid-js';
 import {readClipboardText} from '../../../clipboard';
+import type {SessionRecord, SubagentSummaryView} from '@cosmew/contracts';
 import type {CosmewClient} from '../../contexts/client';
-import {useClient, useClientState} from '../../contexts/client';
+import {useClient, useClientEvents, useClientState} from '../../contexts/client';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
@@ -27,6 +28,7 @@ import {
   useDialogRows,
   useUiTheme,
 } from '../../ui';
+import {formatElapsed} from '../../../core/features/agents/logic';
 import {taskStatusLabel, type VisibleTask} from '../../../core/features/background-tasks/tasks';
 import {
   childConversation,
@@ -129,6 +131,7 @@ function useAgentCompose(client: CosmewClient, agentId: string) {
 /** Full-height child conversation, rendered with consistent transcript styling and keymap. */
 export function AgentConversation(props: {
   task: VisibleTask;
+  fallbackChild?: SubagentSummaryView;
   width: number;
   onBack(): void;
   onStop(): void;
@@ -241,17 +244,60 @@ export function AgentConversation(props: {
     });
   });
 
+  const [remoteTick, setRemoteTick] = createSignal(0);
+  const bumpRemote = () => {
+    if (isRemoteClient(client)) setRemoteTick(n => n + 1);
+  };
+  useClientEvents({
+    subagent: bumpRemote,
+    interaction: bumpRemote,
+    reactive: event => {
+      if (['tool', 'streaming', 'done', 'error', 'interrupted'].includes(event.kind)) bumpRemote();
+    },
+  });
+  onCleanup(client.onBackgroundTaskEvent(bumpRemote));
+
+  const [now, setNow] = createSignal(Date.now());
   const currentOwned = createMemo(() => {
     state.revision();
-    return client.subagents().find(child => child.id === props.task.id);
+    return client.subagents().find(child => child.id === props.task.id) ?? props.fallbackChild;
   });
+  const isRunning = () => (currentOwned()?.status ?? props.task.status) === 'running';
+  createEffect(() => {
+    if (!isRunning()) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    (timer as {unref?: () => void}).unref?.();
+    onCleanup(() => clearInterval(timer));
+  });
+
+  const [cachedRemote, setCachedRemote] = createSignal<SessionRecord | undefined>(undefined);
+  createEffect(
+    on(
+      () => props.task.id,
+      () => setCachedRemote(undefined),
+    ),
+  );
   const [remoteRecord] = createResource(
-    () => (isRemoteClient(client) && currentOwned() ? `${currentOwned()!.id}:${currentOwned()!.status}` : false),
-    () => callClient(client, 'getSession', props.task.id).catch(() => undefined),
+    () => {
+      const owned = currentOwned();
+      if (!isRemoteClient(client) || !owned) return false as const;
+      return `${owned.id}:${owned.status}:${owned.toolCount}:${owned.steps.length}:${owned.summary.length}:${state.revision()}:${remoteTick()}`;
+    },
+    async key => {
+      const id = key.split(':')[0] || props.task.id;
+      const loaded = await callClient(client, 'getSession', id).catch(() => undefined);
+      if (loaded) setCachedRemote(loaded);
+      return loaded;
+    },
   );
   const data = createMemo(() => {
     const child = currentOwned();
-    const record = isRemoteClient(client) ? remoteRecord() : child ? client.getSession(child.id) : undefined;
+    const record = isRemoteClient(client)
+      ? (remoteRecord() ?? cachedRemote())
+      : child
+        ? client.getSession(child.id)
+        : undefined;
     const owned = child;
     return {
       owned,
@@ -375,6 +421,10 @@ export function AgentConversation(props: {
             },
             Footer: {
               'footer:messageAgent': () => {
+                if (!client.toolsEnabled()) {
+                  setDelivery('Cannot message agent: tools are disabled for the current model.');
+                  return;
+                }
                 const owned = data().owned;
                 if (owned && owned.status !== 'closed') {
                   setDelivery('');
@@ -446,9 +496,31 @@ export function AgentConversation(props: {
       overflow="hidden"
     >
       <Box height={3} flexShrink={0} flexDirection="column">
-        <TextLine width={props.width} wrap="truncate-end" bold>
-          {`← ${props.backLabel ?? 'Main chat'} / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · ${taskStatusLabel(props.task)}`}
-        </TextLine>
+        <Text wrap="truncate-end" bold>
+          {`← ${props.backLabel ?? 'Main chat'} / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · `}
+          <Text
+            color={theme.color(
+              props.task.interrupted || props.task.status === 'stopped'
+                ? 'foregroundMuted'
+                : props.task.status === 'done'
+                  ? 'success'
+                  : props.task.status === 'failed'
+                    ? 'error'
+                    : 'warning',
+            )}
+          >
+            {taskStatusLabel(props.task)}
+          </Text>
+          {(() => {
+            const owned = data().owned;
+            const elapsed = owned
+              ? formatElapsed(owned.createdAt, owned.finishedAt, now())
+              : props.task.startedAt && props.task.status === 'running'
+                ? formatElapsed(props.task.startedAt, null, now())
+                : '';
+            return elapsed ? ` · ${elapsed}` : '';
+          })()}
+        </Text>
         <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
           {props.task.description}
         </TextLine>
@@ -471,7 +543,15 @@ export function AgentConversation(props: {
           >
             <Show
               when={data().conversation.items.length > 0}
-              fallback={<Text dimColor>Waiting for agent activity…</Text>}
+              fallback={
+                <Text dimColor>
+                  {!client.toolsEnabled()
+                    ? 'Tools are disabled for the current model; no recorded transcript available.'
+                    : isRunning()
+                      ? 'Waiting for agent activity…'
+                      : 'No transcript entries recorded for this agent.'}
+                </Text>
+              }
             >
               <For each={data().conversation.items}>
                 {item => (
@@ -495,7 +575,7 @@ export function AgentConversation(props: {
         <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
           {delivery() ||
             props.message ||
-            `${data().owned?.toolCount ?? 0} tools · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
+            `${data().owned?.toolCount ?? 0} ${(data().owned?.toolCount ?? 0) === 1 ? 'tool' : 'tools'} · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
         </TextLine>
         <TextLine width={props.width} wrap="truncate-end">
           {composing()

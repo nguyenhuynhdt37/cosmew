@@ -6,7 +6,12 @@ import {Box, SearchBox, Text, TextLine, safeText, useUiTheme, type FilterableLis
 import {OptionList} from '../../ui/option-list';
 import {TextEntry} from '../../ui/picker-dialog';
 
-export type PluginFeedback = {text: string; tone: 'success' | 'error'};
+export type PluginFeedback = {text: string; tone: 'success' | 'error' | 'warning' | 'info'};
+
+export function pluginStatusTone(plugin: InstalledPluginView): 'success' | 'warning' | 'foregroundMuted' {
+  if (!plugin.enabled) return 'foregroundMuted';
+  return plugin.trustState === 'trusted' || plugin.trustState === 'no-exec' ? 'success' : 'warning';
+}
 
 export type PluginRootRow =
   | {kind: 'plugin'; plugin: InstalledPluginView}
@@ -179,6 +184,7 @@ export function PluginsMainView(props: {
   cursor: number;
   selected: InstalledPluginView | undefined;
   busy: boolean;
+  cancelling?: boolean;
   onMove: (delta: number) => void;
   onCursorChange: (index: number) => void;
 }) {
@@ -238,7 +244,45 @@ export function PluginsMainView(props: {
             items={props.windowed.items.map(row =>
               row.kind === 'action'
                 ? {id: row.id, label: row.label, numbered: false}
-                : {id: row.plugin.id, label: formatPluginRowLabel(row.plugin), numbered: false},
+                : {
+                    id: row.plugin.id,
+                    label: formatPluginRowLabel(row.plugin),
+                    content: () => {
+                      const plugin = row.plugin;
+                      const tone = pluginStatusTone(plugin);
+                      const glyph = !plugin.enabled
+                        ? '◯'
+                        : plugin.trustState === 'trusted' || plugin.trustState === 'no-exec'
+                          ? '●'
+                          : '⚠';
+                      const stateText =
+                        plugin.trustState === 'trust-changed'
+                          ? 'Trust changed'
+                          : plugin.trustState === 'untrusted'
+                            ? 'Needs trust'
+                            : plugin.enabled
+                              ? 'Enabled'
+                              : 'Disabled';
+                      const counts = [
+                        plugin.counts.skills ? `${plugin.counts.skills} skills` : '',
+                        plugin.counts.commands ? `${plugin.counts.commands} cmds` : '',
+                        plugin.counts.agents ? `${plugin.counts.agents} agents` : '',
+                        plugin.counts.hooks ? `${plugin.counts.hooks} hooks` : '',
+                        plugin.counts.mcpServers ? `${plugin.counts.mcpServers} mcp` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ');
+                      return (
+                        <Text wrap="wrap">
+                          <Text color={theme.color(tone)}>{glyph}</Text>
+                          {safeText(` ${plugin.id} v${plugin.version} · `)}
+                          <Text color={theme.color(tone)}>{stateText}</Text>
+                          {counts ? safeText(` (${counts})`) : ''}
+                        </Text>
+                      );
+                    },
+                    numbered: false,
+                  },
             )}
           />
         </Box>
@@ -283,7 +327,9 @@ export function PluginsMainView(props: {
       </Show>
       <TextLine color={muted()}>
         {props.busy
-          ? 'Working on plugins…'
+          ? props.cancelling
+            ? 'Cancelling…'
+            : 'Working on plugins… · Esc cancel'
           : props.filtering
             ? 'Type to filter · Enter finish · Esc clear'
             : !props.supported
@@ -302,12 +348,12 @@ export function InstallPluginView(props: {
   width: number;
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCancel: () => void;
   onSubmit: (path: string) => void;
 }) {
   const theme = useTheme();
   const ui = useUiTheme();
-  const muted = () => theme.color('foregroundMuted');
   return (
     <Box flexDirection="column" width="100%" minWidth={0}>
       <Text bold color={ui.color('rule')}>
@@ -315,6 +361,8 @@ export function InstallPluginView(props: {
       </Text>
       <TextEntry
         multiline
+        width={props.width}
+        isActive={!props.busy}
         label="Plugin source (owner/repo, name@marketplace, URL, or path)"
         examples="Examples: security-guidance@claude-plugins-official, obra/superpowers, ~/my-pack"
         onCancel={props.onCancel}
@@ -326,7 +374,9 @@ export function InstallPluginView(props: {
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Installing plugin…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Installing plugin… · Esc cancel'}
+        </TextLine>
       </Show>
     </Box>
   );
@@ -338,6 +388,7 @@ export function PluginUninstallConfirmView(props: {
   cursor: number;
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -356,7 +407,9 @@ export function PluginUninstallConfirmView(props: {
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Uninstalling plugin…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Uninstalling plugin… · Esc cancel'}
+        </TextLine>
       </Show>
       <OptionList
         width={props.width - 4}
@@ -380,28 +433,33 @@ export function PluginActionsView(props: {
   actions: readonly PluginActionItem[];
   feedback?: PluginFeedback | null;
   busy?: boolean;
+  cancelling?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
-  const warn = () => theme.color('warning');
+  const trustTone = () =>
+    props.plugin.trustState === 'trusted' || props.plugin.trustState === 'no-exec' ? 'success' : 'warning';
 
   return (
     <Box flexDirection="column" width="100%" minWidth={0}>
       <Text bold color={ui.color('rule')}>
         {`${safeText(props.plugin.id)} v${safeText(props.plugin.version)} · Actions`}
       </Text>
-      <TextLine
-        color={props.plugin.trustState === 'trusted' || props.plugin.trustState === 'no-exec' ? muted() : warn()}
-      >
-        {`SHA-256: ${props.plugin.contentHash ? props.plugin.contentHash.slice(0, 12) : 'invalid'} · ${props.plugin.trustState}`}
-      </TextLine>
+      <Text wrap="wrap">
+        <Text color={muted()}>
+          {`SHA-256: ${props.plugin.contentHash ? props.plugin.contentHash.slice(0, 12) : 'invalid'} · `}
+        </Text>
+        <Text color={theme.color(trustTone())}>{props.plugin.trustState}</Text>
+      </Text>
       <Show when={props.feedback}>
         {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
       </Show>
       <Show when={props.busy}>
-        <TextLine color={muted()}>Applying plugin action…</TextLine>
+        <TextLine color={theme.color('info')}>
+          {props.cancelling ? 'Cancelling…' : 'Applying plugin action… · Esc cancel'}
+        </TextLine>
       </Show>
       <Show when={props.plugin.grants.length > 0}>
         <Box flexDirection="column">

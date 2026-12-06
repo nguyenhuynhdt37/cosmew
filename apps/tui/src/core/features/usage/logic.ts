@@ -530,7 +530,7 @@ function mcpContextNote(client: UsageClient): string {
 }
 export const CONTEXT_GLYPH: Record<ContextCellKind, string> = {
   messages: '⛁',
-  instructions: '⛁',
+  instructions: '⛀',
   free: '⛶',
   buffer: '⛝',
 };

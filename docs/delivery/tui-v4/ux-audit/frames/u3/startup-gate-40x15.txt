@@ -8,4 +8,4 @@
  Cosmew remembers workspace consent.
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel
+ ↑/↓ choose · Enter confirm · Esc back

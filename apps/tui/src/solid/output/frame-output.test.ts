@@ -242,3 +242,34 @@ test('scrolled frames use one delivery and reuse the encoded byte buffer after w
     sink.destroy();
   }
 });
+
+test('OSC 12 cursor color and DECSCUSR cursor style retain scroll compaction and deduplicate repeats', () => {
+  const encoder = new FrameOutput();
+  const source = new FrameScreen(80, 24),
+    terminal = new FrameScreen(80, 24);
+  let lines = Array.from({length: 24}, (_, y) => `ime row ${y}`);
+  const paintWithImeCursor = (col: number) => {
+    const original = frame(lines).replace(
+      '\x1b[?2026l',
+      `\x1b[0m\x1b]12;#ffffff\x07\x1b[0 q\x1b[22;${col}H\x1b[?25h\x1b]22;default\x1b\\\x1b[?2026l`,
+    );
+    const optimized = encoder.frame(original, 80, 24);
+    source.write(original);
+    terminal.write(optimized);
+    expect(terminal.cells).toEqual(source.cells);
+    return optimized;
+  };
+  const first = paintWithImeCursor(4);
+  expect(first).toContain('\x1b]12;#ffffff\x07');
+  expect(first).toContain('\x1b[0 q');
+  lines = [...lines.slice(1), 'ime new line'];
+  const second = paintWithImeCursor(5);
+  expect(second).toContain('S\x1b[r');
+  expect(second).toContain('\x1b[22;5H');
+  expect(second).toContain('\x1b[?25h');
+  expect(second).not.toContain('\x1b]12;#ffffff\x07');
+  expect(second).not.toContain('\x1b[0 q');
+  expect(second).not.toContain('\x1b]22;default\x1b\\');
+  // An unknown OSC still disables optimization safely.
+  expect(encoder.frame(frame(['\x1b]8;;https://example.com\x1b\\x\x1b]8;;\x1b\\']), 80, 24)).toContain('example.com');
+});

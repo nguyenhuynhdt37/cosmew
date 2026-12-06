@@ -32,7 +32,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  ❯ Skip for now                         Connect a provider later with /login
    Custom
    Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthropic…
- Enter to select · Esc to close
+ Enter to select · Esc back
 
 ────────────────────────────────────────────────────────────────────────────────
  Security notes:
@@ -40,7 +40,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
- Enter to continue
+ Enter to continue · Esc back
 
 ────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
@@ -50,9 +50,10 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  Tools can read, edit, and run files.
  Trust grants no tool permissions.
  Cosmew remembers workspace consent.
+
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel"
+ ↑/↓ choose · Enter confirm · Esc back"
 `;
 
 exports[`onboarding resumes at Connect and goes through security before trust at 40 columns 1`] = `
@@ -79,7 +80,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  ❯ Skip for now            Connect a p…
    Custom
    Custom provider (Open…  Add OpenAI …
- Enter to select · Esc to close
+ Enter to select · Esc back
 
 ────────────────────────────────────────
  Security notes:
@@ -89,7 +90,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  approving them.
  Trusted code reduces prompt injection
  risk.
- Enter to continue
+ Enter to continue · Esc back
 
 ────────────────────────────────────────
  Accessing workspace:
@@ -99,9 +100,10 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  Tools can read, edit, and run files.
  Trust grants no tool permissions.
  Cosmew remembers workspace consent.
+
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel"
+ ↑/↓ choose · Enter confirm · Esc back"
 `;
 
 exports[`security notes match Ink at 40 columns 1`] = `

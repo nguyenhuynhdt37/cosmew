@@ -28,7 +28,7 @@ import {
   wrapText,
 } from '../../ui';
 import {OptionList, type OptionItem} from '../../ui/option-list';
-import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
+import {describeDialogError, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {
   verificationOptionsLine,
   verificationProgressLine,
@@ -60,6 +60,8 @@ type Row =
 const LIST_ROWS = 4;
 
 const modes = verificationModes.map(mode => ({kind: 'mode', mode}) as const);
+const isChoiceRow = (row: Row): row is Choice =>
+  row.kind === 'mode' || row.kind === 'requirement' || row.kind === 'finding';
 function choiceId(choice: Choice): string {
   switch (choice.kind) {
     case 'mode':
@@ -99,7 +101,7 @@ function statusLine(snapshot: VerificationSnapshot): string | undefined {
 export interface VerificationDialogProps extends DialogProps {
   onClose?: () => void;
   /** Re-check one requirement, or every check when no requirement is highlighted. */
-  onRecheck?: (criterionId?: string) => void;
+  onRecheck?: (criterionId?: string) => unknown;
 }
 
 export function VerificationDialog(props: VerificationDialogProps) {
@@ -135,6 +137,7 @@ export function VerificationDialog(props: VerificationDialogProps) {
   const [expandedId, setExpandedId] = createSignal<string>();
   const expanded = () => selected().kind !== 'mode' && expandedId() === choiceId(selected());
   const [detailOffset, setDetailOffset] = createSignal(0);
+  const [rechecking, setRechecking] = createSignal(false);
   const select = (choice: Choice) => {
     setExpandedId(undefined);
     setDetailOffset(0);
@@ -182,11 +185,14 @@ export function VerificationDialog(props: VerificationDialogProps) {
     const currentVerdict = verdict();
     if (!currentVerdict) {
       for (const text of [options && detailLine(options), status()]) if (text) rows.push({kind: 'line', text});
-      for (const message of [
-        'No verdict yet. The host checks requirements against tool results.',
-        'Fix `src/x.ts` and run `bun test tests/x.test.ts`',
-        'Sửa `src/x.ts` rồi chạy `bun test …`',
-      ]) {
+      const guidance =
+        mode === 'off'
+          ? [
+              'No verdict yet. The host checks requirements against tool results.',
+              'Select a mode above to enable checks.',
+            ]
+          : ['No verdict yet. The host checks requirements against tool results.', 'Run a turn or use /verify status.'];
+      for (const message of guidance) {
         for (const text of wrapText(message, width())) rows.push({kind: 'line', text});
       }
       return rows;
@@ -225,9 +231,13 @@ export function VerificationDialog(props: VerificationDialogProps) {
         for (const text of detailLines()) rows.push({kind: 'detail', text});
       }
     };
+    const allFindings = currentVerdict.exploratory?.findings ?? [];
     if (findings().length) {
       rows.push({kind: 'section', text: 'QA Subagent'});
       for (const finding of findings()) appendChoice(finding);
+      if (allFindings.length > LIST_ROWS) {
+        rows.push({kind: 'item', text: `… +${allFindings.length - LIST_ROWS} more`});
+      }
     }
     for (const [title, items] of [
       ['Observed evidence', diagnostic?.symptoms ?? []],
@@ -236,6 +246,9 @@ export function VerificationDialog(props: VerificationDialogProps) {
       if (!items.length) continue;
       rows.push({kind: 'section', text: title});
       for (const text of items.slice(0, LIST_ROWS)) rows.push({kind: 'item', text});
+      if (items.length > LIST_ROWS) {
+        rows.push({kind: 'item', text: `… +${items.length - LIST_ROWS} more`});
+      }
     }
     if (requirements().length) rows.push({kind: 'section', text: 'Requirements'});
     for (const requirement of requirements()) appendChoice(requirement);
@@ -272,16 +285,24 @@ export function VerificationDialog(props: VerificationDialogProps) {
     return lines;
   });
   const height = () =>
-    Math.max(1, (dialogRows() ?? terminal().rows) - 2 - footer().length - sectionGap() - Number(!!task.message()));
-  const selectedRow = createMemo(() => rows().indexOf(selected()));
+    Math.max(
+      1,
+      (dialogRows() ?? terminal().rows) - 2 - footer().length - sectionGap() - Number(rechecking() || !!task.message()),
+    );
+  const selectedRow = createMemo(() => {
+    const targetId = choiceId(selected());
+    return rows().findIndex(row => isChoiceRow(row) && choiceId(row) === targetId);
+  });
   const lastStart = () => Math.max(0, rows().length - height());
-  // Keep the highlighted row in view and reveal a few lines immediately on expansion.
+  // Keep the highlighted row (and its immediate section heading when stepping up) visible.
   const start = createMemo((previous: number) => {
-    if (selected().kind === 'mode') return 0;
     const at = selectedRow();
+    if (at < 0) return 0;
+    if (selected().kind === 'mode' && at < height()) return 0;
     const detailRows = detailLines().length;
     const preview = Math.min(selected().kind === 'finding' ? detailRows : Math.min(3, detailRows), height() - 1);
-    return Math.max(0, at + preview - height() + 1, Math.min(previous, at, lastStart()));
+    const headerRow = at > 0 && rows()[at - 1]?.kind === 'section' ? at - 1 : at;
+    return Math.max(0, at + preview - height() + 1, Math.min(previous, headerRow, lastStart()));
   }, 0);
   const detailScrollLimit = () => Math.max(0, selectedRow() + detailLines().length - height() + 1 - start());
   const offset = () => start() + Math.min(detailOffset(), detailScrollLimit());
@@ -292,7 +313,9 @@ export function VerificationDialog(props: VerificationDialogProps) {
       return;
     }
     const list = choices();
-    const next = Math.max(0, Math.min(list.length - 1, list.indexOf(selected()) + direction));
+    const currentId = choiceId(selected());
+    const currentIndex = list.findIndex(choice => choiceId(choice) === currentId);
+    const next = Math.max(0, Math.min(list.length - 1, currentIndex + direction));
     select(list[next]!);
   };
   const apply = (mode: VerificationMode, scope: 'session' | 'user') =>
@@ -300,14 +323,40 @@ export function VerificationDialog(props: VerificationDialogProps) {
       await callClient(state.client, 'setVerificationMode', mode, scope);
     });
   const recheck = () => {
-    if (!canRecheck()) return;
+    if (!canRecheck() || task.busy() || rechecking()) return;
     const choice = selected();
     const criterionId = choice.kind === 'requirement' ? choice.criterion.id : undefined;
-    if (props.onRecheck) props.onRecheck(criterionId);
-    else
-      void task.run(async () => {
-        await callClient(state.client, 'recheckVerification', criterionId);
-      });
+    if (props.onRecheck) {
+      setRechecking(true);
+      let result: unknown;
+      try {
+        result = props.onRecheck(criterionId);
+      } catch (error) {
+        setRechecking(false);
+        task.setMessage(describeDialogError(error));
+        return;
+      }
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void task.run(async () => {
+          try {
+            await result;
+          } finally {
+            setRechecking(false);
+          }
+        });
+      } else {
+        setRechecking(false);
+      }
+      return;
+    }
+    setRechecking(true);
+    void task.run(async signal => {
+      try {
+        await callClient(state.client, 'recheckVerification', criterionId, signal);
+      } finally {
+        setRechecking(false);
+      }
+    });
   };
   createKeybindings({
     Verification: {
@@ -335,12 +384,18 @@ export function VerificationDialog(props: VerificationDialogProps) {
   });
 
   const muted = () => color('foregroundMuted');
+  let lastWheelEvent: unknown;
+  const handleWheel = (direction: -1 | 1, event?: unknown) => {
+    if (event && event === lastWheelEvent) return;
+    if (event) lastWheelEvent = event;
+    move(direction);
+  };
   const renderChoice = (choice: Choice, item: OptionItem) => (
     <OptionList
       singleLine
-      cursor={selected() === choice ? 0 : -1}
+      cursor={choiceId(selected()) === choiceId(choice) ? 0 : -1}
       onCursorChange={() => select(choice)}
-      onWheel={move}
+      onWheel={direction => handleWheel(direction)}
       items={[{...item, numbered: false}]}
     />
   );
@@ -426,13 +481,20 @@ export function VerificationDialog(props: VerificationDialogProps) {
   };
   return (
     <Panel width={size.width} title="Verification" focused ruleStyle="dialog">
-      <Box flexDirection="column" width="100%" minWidth={0}>
+      <Box
+        flexDirection="column"
+        width="100%"
+        minWidth={0}
+        onMouseScroll={event => {
+          if (event.scroll) handleWheel(event.scroll.direction === 'up' ? -1 : 1, event);
+        }}
+      >
         <For each={visible()}>{renderRow}</For>
       </Box>
       <Box flexDirection="column" width="100%" minWidth={0} paddingTop={sectionGap()}>
-        <Show when={task.message()}>
-          <TextLine color={color('warning')} wrap="truncate-end">
-            {oneLine(task.message())}
+        <Show when={rechecking() || task.message()}>
+          <TextLine color={color(rechecking() ? 'info' : 'warning')} wrap="truncate-end">
+            {rechecking() ? 'Re-checking…' : oneLine(task.message())}
           </TextLine>
         </Show>
         <For each={footer()}>{label => <KeyHint keys="" label={label} />}</For>

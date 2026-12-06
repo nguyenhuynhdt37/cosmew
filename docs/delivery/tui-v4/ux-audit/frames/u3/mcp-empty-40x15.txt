@@ -1,4 +1,3 @@
-❯ /memory
   ⎿  Closed memory
 
 ❯ /skills
@@ -6,6 +5,7 @@
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Ext [MCP] Plug Hook Skill Agent
+  Tab/Shift+Tab switch tabs
   MCP servers give Cosmew extra tools,
   like GitHub, a browser or a
   database.

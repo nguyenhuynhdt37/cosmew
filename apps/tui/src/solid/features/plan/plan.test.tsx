@@ -28,7 +28,7 @@ test('pinned checklist renders all states, collapses settled plan and expands on
   const [expanded, setExpanded] = createSignal(false);
   const view = await renderSolid(() => <Plan plan={value()} width={50} expanded={expanded()} />);
   try {
-    for (const row of ['☒ Read', '☐ Code', '☐ Test', '☒ Skipped']) expect(view.frame()).toContain(row);
+    for (const row of ['✔ Read', '▸ Coding', '☐ Test', '✕ Skipped']) expect(view.frame()).toContain(row);
     setValue({...plan, items: plan.items.map(item => ({...item, status: 'cancelled'}))});
     await view.flush();
     expect(view.frame()).not.toContain('[----------]');
@@ -36,7 +36,7 @@ test('pinned checklist renders all states, collapses settled plan and expands on
     expect(view.frame()).toContain('0/4 completed · cancelled steps');
     setExpanded(true);
     await view.flush();
-    expect(view.frame()).toContain('☒ Code');
+    expect(view.frame()).toContain('✕ Code');
   } finally {
     await view.unmount();
   }
@@ -63,13 +63,13 @@ test('todo visibility toggles independently of durable plan state', async () => 
     return <>{visibility.todosVisible ? <Plan plan={plan} /> : <Text>hidden</Text>}</>;
   });
   try {
-    expect(view.frame()).toContain('☐ Code');
+    expect(view.frame()).toContain('▸ Coding');
     visibility.toggleTodos();
     await view.flush();
     expect(view.frame()).toBe('hidden');
     visibility.toggleTodos();
     await view.flush();
-    expect(view.frame()).toContain('☒ Read');
+    expect(view.frame()).toContain('✔ Read');
     expect(plan.items[1]?.status).toBe('in_progress');
   } finally {
     await view.unmount();
@@ -83,12 +83,12 @@ const wrapped: PlanState = {
     {step: 'gamma', status: 'pending'},
   ],
 };
-test('checklist uses hanging connector and checkbox glyphs', async () => {
+test('checklist uses hanging connector and distinct status glyphs', async () => {
   const view = await renderSolid(() => <Plan plan={wrapped} width={30} />);
   try {
     const lines = view.frame().split('\n');
-    expect(lines[0]).toBe('  ⎿  ☒ alpha');
-    expect(lines[1]).toBe('     ☐ beta step that is long');
+    expect(lines[0]).toBe('  ⎿  ✔ alpha');
+    expect(lines[1]).toBe('     ▸ beta step that is long');
     expect(lines[2]).toMatch(/^ {5}\S/);
     expect(lines.at(-1)).toBe('     ☐ gamma');
   } finally {

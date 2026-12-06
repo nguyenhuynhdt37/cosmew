@@ -50,17 +50,19 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     const expanded = override ?? expandPastes(snapshot);
     const content = expanded.trim();
     // The quick-note prefix must be visible in the draft, and the note must fit on one logical line.
-    const quickMemory = (override ?? snapshot.value).trimStart().startsWith('#') && !/[\r\n]/.test(expanded);
+    const rawDraft = override ?? snapshot.value;
+    const quickMemory = rawDraft.trimStart().startsWith('#') && !/[\r\n]/.test(expanded);
+    const bashCommand =
+      content.startsWith('!') &&
+      (override !== undefined ||
+        (rawDraft.trimStart().startsWith('!') && !snapshot.pastes.some(paste => paste.start === 0)));
     if (options.isAttaching()) {
       options.report('Image paste is still being prepared; draft kept.');
       return;
     }
     if (!content && !client.imageAttachments().length) return;
     const slashCommand = isSlashCommandInput(content);
-    if (
-      client.imageAttachments().length &&
-      (options.busy() || content.startsWith('!') || slashCommand || quickMemory)
-    ) {
+    if (client.imageAttachments().length && (options.busy() || bashCommand || slashCommand || quickMemory)) {
       options.report('Images need an idle chat message; draft kept.');
       return;
     }
@@ -82,7 +84,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       return;
     }
     if (options.busy()) {
-      if (content.startsWith('!') || quickMemory) {
+      if (bashCommand || quickMemory) {
         options.report('Shell and memory input cannot steer; draft kept. Wait or press Esc.');
         return;
       }
@@ -109,7 +111,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     if (accepting) return;
     accepting = true;
     try {
-      if (content.startsWith('!')) {
+      if (bashCommand) {
         const command = content.slice(1).trim();
         if (!command) {
           options.report('Shell mode: type a command after !.');
@@ -150,7 +152,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       } else if ((await options.onSubmit(content)) !== false) accepted(snapshot, content);
     } catch (error) {
       const code = error instanceof CosmewError ? error.code : 'ERROR';
-      if (content.startsWith('!')) options.onShellError?.(code);
+      if (bashCommand) options.onShellError?.(code);
       options.report(`Input failed [${code}]; draft kept.`);
     } finally {
       accepting = false;

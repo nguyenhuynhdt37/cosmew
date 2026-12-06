@@ -13,9 +13,16 @@ export interface NoticesProps {
 }
 const marks = {info: 'ℹ', success: '✓', warning: '⚠', error: '✕'} as const;
 
+function resolveNoticeSeverity(notice: Pick<TranscriptNotice, 'text' | 'severity' | 'ok'>): NoticeSeverity {
+  return (
+    notice.severity ??
+    (notice.ok == null ? (/^⚠|^warning\b/i.test(notice.text) ? 'warning' : 'info') : notice.ok ? 'success' : 'error')
+  );
+}
+
 export function NoticeLine(props: {text: string; severity?: NoticeSeverity; width?: number}) {
   const theme = useTheme();
-  const severity = () => props.severity ?? (/^⚠|^warning\b/i.test(props.text) ? 'warning' : 'info');
+  const severity = () => resolveNoticeSeverity({text: props.text, severity: props.severity});
   return (
     <Box width={props.width} minWidth={0}>
       <Text color={theme.color(statusRoles[severity()])} flexShrink={0}>
@@ -52,9 +59,15 @@ export function useNotices(limit = 16, {subscribeSubagents = true, durationMs = 
   onCleanup(clearTimers);
   const addNotice = (notice: string | Omit<TranscriptNotice, 'id'>) => {
     const input = typeof notice === 'string' ? {text: notice} : notice;
-    const item = {...input, id: crypto.randomUUID(), text: safeText(input.text)};
+    const item: TranscriptNotice = {...input, id: crypto.randomUUID(), text: safeText(input.text)};
+    const severity = resolveNoticeSeverity(item);
     setNotices(previous => {
-      const items = [...previous, item];
+      const remaining = previous.filter(other => {
+        const duplicate = other.text === item.text && resolveNoticeSeverity(other) === severity;
+        if (duplicate) clearTimer(other.id);
+        return !duplicate;
+      });
+      const items = [...remaining, item];
       const keep = Math.max(1, limit);
       items.slice(0, Math.max(0, items.length - keep)).forEach(dropped => clearTimer(dropped.id));
       return items.slice(-keep);

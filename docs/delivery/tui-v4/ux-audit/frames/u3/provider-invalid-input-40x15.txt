@@ -1,12 +1,12 @@
-██▄███▄██ /fixture
- ▀██▄██▀
 
 ❯ Explain the parser limit
 
 ✕ The request was rejected as invalid.
   Check /effort, /model or /doctor.
   Tool access was not changed.
-  Request failed [INVALID_INPUT].
+  Request failed [INVALID_INPUT] Invalid
+   configuration or request. Check help
+  and field formats.
 
 ────────────────────────────────────────
 ❯ Suggestion · Explain this codebase

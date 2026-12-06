@@ -1,5 +1,6 @@
 import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
 import type {FutrynClient} from '@cosmew/sdk';
+export {compactShortcutLine, fitShortcutWidths, twoColumnShortcutRows} from '../../../core/features/status/logic';
 /** Ten cells, same marks as the context report, so a percent is a bar instead of a buried number. */
 export function contextCells(percent: number | null, cells = 10): string {
   const room = Math.max(1, cells);

@@ -1,22 +1,22 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀
-
-
-
-
-
-
-
-
+    ╭──────────────────────────────────────────────────────────────────────╮
+    │                                                                      │
+    │                        █▄   ▄█                                       │
+    │                       ▄███████▄   Cosmew v0.2.0                      │
+    │                       ██▄███▄██   ● Ready                            │
+    │                        ▀██▄██▀                                       │
+    │  ──────────────────────────────────────────────────────────────────  │
+    │  Model   sample-model                                                │
+    │  Mode    Manual · sandbox off                                        │
+    │  Path    /fixture                                                    │
+    │  /model · /resume · /sandbox · @file · Shift+Tab                     │
+    │                                                                      │
+    ╰──────────────────────────────────────────────────────────────────────╯
 
 
 
   Commands · 2 matches
-  ❯ /model                           Search and select active model from discov…
-    /memory                          List, read or delete memories; /memory ope…
+  ❯ /model   Search and select active model from discovered or cached provider …
+    /memory  List, read or delete memories; /memory open opens the user memory …
 ────────────────────────────────────────────────────────────────────────────────
 ❯ /mo
 ────────────────────────────────────────────────────────────────────────────────

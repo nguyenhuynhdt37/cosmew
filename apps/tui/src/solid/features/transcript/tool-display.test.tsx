@@ -331,3 +331,50 @@ for (const [width, rows] of [
     }
   });
 }
+
+test('MCP tool calls format mcp__<server>__<tool> as MCP(server · tool) while preserving call.name', async () => {
+  const mcpCall = call('mcp__github__search_issues', {query: 'bug'});
+  const display = toolDisplay(mcpCall, result(mcpCall.name, 'Found 2 issues'));
+  expect(display.title).toBe('MCP(github · search_issues)');
+  expect(mcpCall.name).toBe('mcp__github__search_issues');
+  expect(toolDisplay(mcpCall, {...result(mcpCall.name, 'refused'), status: 'denied'}).lines[0]).toBe(
+    'MCP(github · search_issues) denied',
+  );
+
+  const view = await renderTranscript(() => (
+    <TranscriptItem
+      width={80}
+      item={{
+        id: 'mcp-turn',
+        role: 'assistant',
+        content: '',
+        toolCalls: [mcpCall],
+        toolResults: [result(mcpCall.name, 'Found 2 issues')],
+      }}
+    />
+  ));
+  await settle();
+  expect(view.lastFrame()).toContain('⏺ MCP(github · search_issues)');
+  expect(view.lastFrame()).not.toContain('mcp__github__search_issues');
+});
+
+test('turn duration formats sub-second non-zero durations as <1s while keeping 0s and >=1s intact', async () => {
+  const view = await renderTranscript(() => (
+    <Transcript
+      bounded
+      width={80}
+      animate={false}
+      formatTime={() => '11:00 PM'}
+      items={[
+        {id: 'subsec', role: 'assistant', content: 'Fast.', startedAt: 1000, durationMs: 420, finishedAt: 1420},
+        {id: 'zero', role: 'assistant', content: 'Zero.', startedAt: 2000, durationMs: 0, finishedAt: 2000},
+        {id: 'normal', role: 'assistant', content: 'Normal.', startedAt: 3000, durationMs: 1400, finishedAt: 4400},
+      ]}
+    />
+  ));
+  await settle();
+  const frame = view.lastFrame()!;
+  expect(frame).toContain('for <1s · done 11:00 PM');
+  expect(frame).toContain('for 0s · done 11:00 PM');
+  expect(frame).toContain('for 1s · done 11:00 PM');
+});

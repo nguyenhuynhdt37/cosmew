@@ -37,6 +37,46 @@ export const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,99}$/;
 /** Custom provider IDs (slugs for `[model_providers.<id>]`). */
 export const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 
+export function validateCustomDisplayName(raw: string): string | undefined {
+  const name = raw.trim();
+  if (!name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) {
+    return 'Enter a valid display name (1–100 characters).';
+  }
+  return undefined;
+}
+
+export function validateCustomProviderId(
+  raw: string,
+  editingId: string | undefined,
+  takenIds: Iterable<string>,
+): string | undefined {
+  const id = raw.trim();
+  if (!PROVIDER_ID.test(id)) {
+    return 'Provider ID must start with a letter/digit and use only letters, digits, ., _, or -.';
+  }
+  if (id !== editingId) {
+    for (const taken of takenIds) {
+      if (taken === id) return `Provider ID "${id}" already exists. Choose another slug.`;
+    }
+  }
+  return undefined;
+}
+
+export function validateEnvVarName(raw: string, custom = false): string | undefined {
+  if (ENV_NAME.test(raw.trim())) return undefined;
+  return custom
+    ? 'Enter an environment variable NAME (e.g. MY_GATEWAY_API_KEY), not the key value.'
+    : 'Enter the environment variable NAME (e.g. OPENAI_API_KEY), not its value.';
+}
+
+export function validateAccountAlias(raw: string): string | undefined {
+  const alias = raw.trim();
+  if (!alias || alias.length > 100 || /[\x00-\x1f\x7f]/.test(alias)) {
+    return 'Enter a valid account alias (1–100 characters).';
+  }
+  return undefined;
+}
+
 export function defaultEnvKeyForProvider(providerId?: string, provider?: Provider): string {
   if (provider?.envKey) return provider.envKey;
   return providerId ? (DEFAULT_ENV_KEYS[providerId] ?? '') : '';
@@ -164,20 +204,21 @@ export function connectionChoices(
             : item.provider.source === 'config'
               ? 'Custom'
               : 'Other';
+        const linkedText = linked.length > 1 ? `Connected (${linked.length})` : 'Connected';
+        const modelCountText = item.modelsDev
+          ? `${item.modelsDev.modelCount} model${item.modelsDev.modelCount === 1 ? '' : 's'}`
+          : undefined;
+        const description = connected
+          ? modelCountText
+            ? `${linkedText} · ${modelCountText}`
+            : linkedText
+          : (modelCountText ?? (item.provider.source === 'config' ? item.provider.baseURL : undefined));
         const pickerItem: PickerItem = {
           id: item.provider.id,
           label: connected ? `✓ ${item.provider.name}` : item.provider.name,
-          description: item.modelsDev
-            ? `${item.modelsDev.modelCount} model${item.modelsDev.modelCount === 1 ? '' : 's'}`
-            : connected
-              ? linked.length > 1
-                ? `Connected (${linked.length})`
-                : 'Connected'
-              : item.provider.source === 'config'
-                ? item.provider.baseURL
-                : undefined,
+          description,
           descriptionTone: connected ? 'success' : 'dim',
-          keywords: `${item.provider.id} ${item.provider.baseURL} ${item.providerIds?.join(' ') ?? ''} ${item.methods.map(m => m.name).join(' ')}`,
+          keywords: `${item.provider.id} ${item.provider.baseURL} ${item.providerIds?.join(' ') ?? ''} ${item.methods.map(m => m.name).join(' ')} ${connected ? 'connected' : ''}`,
           group,
         };
         if (group === 'Popular') popularItems.push(pickerItem);
@@ -306,14 +347,23 @@ export function connectionChoices(
           description: `${nameOf(a.providerId)} · ${a.status === 'logged-out' ? 'Signed out' : a.status}`,
         }));
 
-    case 'actions':
+    case 'actions': {
+      const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
+      const loggedOut = account?.status === 'logged-out';
       return [
+        {
+          id: 'use',
+          label: 'Use this account / Choose model',
+          description: loggedOut ? 'Sign in or reconnect first' : 'Select this account and choose a model',
+          disabled: loggedOut,
+        },
         {id: 'rename', label: 'Rename account'},
         {id: 'reconnect', label: 'Reconnect / replace credential'},
         {id: 'add', label: 'Add another account'},
         {id: 'logout', label: 'Sign out · delete local credential'},
         {id: 'remove', label: 'Remove account and local credential'},
       ];
+    }
 
     case 'confirm':
       return [

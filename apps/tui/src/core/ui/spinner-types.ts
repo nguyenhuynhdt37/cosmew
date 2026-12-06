@@ -14,6 +14,8 @@ export interface SpinnerProps {
   thinking?: boolean;
   /** Shows a tip beside the activity when both fit on one row. */
   tip?: string;
+  /** Static waiting label shown with a pause glyph instead of an animated spinner. */
+  waitingLabel?: string;
   width?: number;
   animate?: boolean;
 }

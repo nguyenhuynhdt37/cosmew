@@ -1,6 +1,17 @@
 import {expect, test} from 'bun:test';
 import {createPasteState, expandPastes, insertPaste} from '../paste/logic';
-import {edit, insertText, moveCursor, verticalMove, visualRows, wordLeft, wordRight} from './logic';
+import {
+  edit,
+  insertText,
+  isBashDraft,
+  lineEdge,
+  moveCursor,
+  moveTo,
+  verticalMove,
+  visualRows,
+  wordLeft,
+  wordRight,
+} from './logic';
 
 test('grapheme edits never split combining accents or emoji families and selections replace cleanly', () => {
   let state = createPasteState('A👩‍👩‍👧‍👦éB');
@@ -41,4 +52,28 @@ test('wordLeft and wordRight step across astral Unicode letters without splittin
   expect(wordRight(text, 3)).toBe(9);
   expect(wordLeft(text, 9)).toBe(4);
   expect(wordLeft(text, 4)).toBe(0);
+});
+
+test('bash mode (!) locks cursor floor at 1 across movements and edits while Backspace at 1 exits bash mode', () => {
+  const bash = createPasteState('!ls -la');
+  expect(isBashDraft(bash)).toBe(true);
+  expect(edit(bash, 'start').cursor).toBe(1);
+  expect(moveTo(bash, 0).cursor).toBe(1);
+  expect(lineEdge(bash, 'start')).toBe(1);
+  expect(moveCursor({...bash, cursor: 1}, -1).cursor).toBe(1);
+  expect(moveCursor({...bash, cursor: 3}, -1, true).cursor).toBe(2);
+
+  const mid = {...bash, cursor: 3};
+  expect(edit(mid, 'killStart')).toMatchObject({value: '! -la', cursor: 1});
+  expect(edit(mid, 'deleteWordBack')).toMatchObject({value: '! -la', cursor: 1});
+  expect(edit(mid, 'killWord')).toMatchObject({value: '! -la', cursor: 1});
+
+  // Backspace right after '!' exits bash mode naturally.
+  expect(edit({...bash, cursor: 1}, 'backspace')).toMatchObject({value: 'ls -la', cursor: 0});
+
+  // Collapsed paste whose expanded content starts with ! is not a bash draft.
+  const pasted = insertPaste(createPasteState(), '!echo hi\na\nb\nc\nd\ne');
+  expect(isBashDraft(pasted)).toBe(false);
+  expect(edit(pasted, 'start').cursor).toBe(0);
+  expect(expandPastes(edit(pasted, 'backspace'))).toBe('');
 });

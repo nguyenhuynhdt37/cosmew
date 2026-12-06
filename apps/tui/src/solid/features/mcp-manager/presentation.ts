@@ -1,4 +1,4 @@
-import type {McpManagedServer} from '@cosmew/sdk';
+import type {McpManagedServer, McpManagementAction} from '@cosmew/sdk';
 
 export type ServerStatusKind = 'disabled' | 'connected' | 'failed' | 'auth' | 'connecting' | 'stopped';
 export function serverStatus(server: McpManagedServer): {
@@ -26,6 +26,51 @@ export function serverRow(server: McpManagedServer): string {
 }
 
 export {suggestedServerName} from '@cosmew/sdk';
+
+export function mcpActionProgressText(action: McpManagementAction): string {
+  switch (action.type) {
+    case 'reconnect':
+      return 'Reconnecting and discovering tools…';
+    case 'enable':
+      return 'Connecting and discovering tools…';
+    case 'disable':
+      return 'Disconnecting server…';
+    case 'login':
+      return action.bearer ? 'Saving sign-in credentials…' : 'Waiting for browser sign-in…';
+    case 'logout':
+      return 'Signing out of server…';
+    case 'credentials':
+      return action.bearer === null ? 'Clearing bearer credential…' : 'Saving bearer credential…';
+    case 'doctor':
+      return 'Running connection diagnostics…';
+    case 'add':
+      return 'Saving server configuration…';
+    case 'edit':
+      return 'Updating server configuration…';
+    case 'remove':
+      return 'Removing server…';
+    case 'install':
+      return 'Installing MCP package…';
+    case 'update':
+      return 'Updating MCP package…';
+    case 'rollback':
+      return 'Rolling back MCP package…';
+    case 'search':
+      return 'Searching MCP registry…';
+    case 'recommended':
+      return 'Loading recommended servers…';
+    case 'parse':
+      return 'Reading setup…';
+    case 'import-scan':
+      return 'Scanning local configurations…';
+    case 'set-env':
+      return 'Saving environment variables…';
+    case 'set-headers':
+      return 'Saving HTTP headers…';
+    case 'secure-env':
+      return 'Moving secrets to keychain…';
+  }
+}
 
 export function remoteUrlError(value: string): string | undefined {
   try {

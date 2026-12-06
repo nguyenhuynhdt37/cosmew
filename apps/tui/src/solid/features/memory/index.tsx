@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
+import {createMemo, createSignal, For, Match, onCleanup, Show, Switch} from 'solid-js';
 import {lessonExplanation} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
-import {TextLine} from '../../ui';
+import {useTheme} from '../../contexts/theme';
+import {Box, safeText, TextLine} from '../../ui';
 import {
   Dialog,
   PickerDialog,
@@ -21,12 +22,19 @@ function DetailBackKey(props: {onBack: () => void}) {
 
 export function MemoryDialog(props: DialogProps) {
   const client = useClient();
+  const theme = useTheme();
   const {revision, refresh} = useDialogRefresh();
   const task = useDialogTask();
   const size = useDialogSize(props);
   const [selected, setSelected] = createSignal<string | null>(null);
   const [detail, setDetail] = createSignal<string | null>(null);
   const [deleting, setDeleting] = createSignal(false);
+  const [deletePreview, setDeletePreview] = createSignal<string | null>(null);
+  const previewCache = new Map<string, string>();
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
   const [showLessons, setShowLessons] = createSignal(false);
   const [lessonId, setLessonId] = createSignal<string>();
   const [seeEvidence, setSeeEvidence] = createSignal(false);
@@ -162,36 +170,67 @@ export function MemoryDialog(props: DialogProps) {
         </Dialog>
       </Match>
       <Match when={entry() && deleting() ? entry() : undefined}>
-        {e => (
-          <PickerDialog
-            title="Delete memory?"
-            width={size.width}
-            visibleRows={size.visibleRows}
-            filterable={false}
-            message={task.message()}
-            items={[
-              {id: 'cancel', label: 'Keep memory'},
-              {id: 'delete', label: `Delete ${e().name}`},
-            ]}
-            onCancel={() => {
-              task.setMessage('');
-              setDeleting(false);
-            }}
-            onSelect={item =>
-              void task.run(async signal => {
-                if (item.id === 'delete') {
-                  const result = await client.deleteMemory(e().name);
-                  if (signal.aborted) return;
-                  task.setMessage(result.content);
-                  if (result.status !== 'ok') return;
-                }
-                setSelected(null);
+        {e => {
+          const previewLines = () =>
+            (deletePreview() ?? '')
+              .split('\n')
+              .map(line => safeText(line).trimEnd())
+              .filter(Boolean)
+              .slice(0, 4);
+          return (
+            <PickerDialog
+              title="Delete memory?"
+              width={size.width}
+              visibleRows={size.visibleRows}
+              filterable={false}
+              initialItem="cancel"
+              rememberSelection={false}
+              message={task.message()}
+              items={[
+                {id: 'cancel', label: 'Keep memory'},
+                {id: 'delete', label: `Delete ${e().name}`},
+              ]}
+              onCancel={() => {
+                task.setMessage('');
+                setDeletePreview(null);
                 setDeleting(false);
-                refresh();
-              })
-            }
-          />
-        )}
+              }}
+              onSelect={item =>
+                void task.run(async signal => {
+                  if (item.id === 'delete') {
+                    const result = await client.deleteMemory(e().name);
+                    if (signal.aborted) return;
+                    task.setMessage(result.content);
+                    if (result.status !== 'ok') return;
+                    previewCache.delete(e().name);
+                  }
+                  setDeletePreview(null);
+                  setSelected(null);
+                  setDeleting(false);
+                  refresh();
+                })
+              }
+            >
+              <TextLine color={theme.color('warning')}>{`${e().name} · ${e().type} · ${memoryUsage(e())}`}</TextLine>
+              <TextLine color={theme.color('foregroundMuted')}>{e().description}</TextLine>
+              <Show when={previewLines().length > 0}>
+                <Box flexDirection="column" minWidth={0}>
+                  <For each={previewLines()}>
+                    {line => (
+                      <TextLine
+                        color={theme.color('foregroundMuted')}
+                        width={Math.max(8, size.width - 4)}
+                        wrap="truncate-end"
+                      >
+                        {`│ ${line}`}
+                      </TextLine>
+                    )}
+                  </For>
+                </Box>
+              </Show>
+            </PickerDialog>
+          );
+        }}
       </Match>
       <Match when={entry()}>
         {e => (
@@ -211,8 +250,24 @@ export function MemoryDialog(props: DialogProps) {
               setSelected(null);
             }}
             onSelect={item => {
-              if (item.id === 'delete') setDeleting(true);
-              else if (item.id === 'back') setSelected(null);
+              if (item.id === 'delete') {
+                const name = e().name;
+                const cached = previewCache.get(name) ?? null;
+                setDeletePreview(cached);
+                setDeleting(true);
+                if (cached === null) {
+                  void client
+                    .readMemory(name)
+                    .then(result => {
+                      if (!mounted) return;
+                      if (result.status === 'ok') {
+                        previewCache.set(name, result.content);
+                        if (deleting() && selected() === name) setDeletePreview(result.content);
+                      }
+                    })
+                    .catch(() => {});
+                }
+              } else if (item.id === 'back') setSelected(null);
               else
                 void task.run(async signal => {
                   const result = await client.readMemory(e().name);
@@ -221,6 +276,7 @@ export function MemoryDialog(props: DialogProps) {
                     task.setMessage(result.content);
                     return;
                   }
+                  previewCache.set(e().name, result.content);
                   setDetail(result.content);
                   refresh();
                 });

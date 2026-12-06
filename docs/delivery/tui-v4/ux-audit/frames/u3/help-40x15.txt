@@ -1,15 +1,15 @@
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ────────────────────────────────────────
 ❯ Type a message
 ────────────────────────────────────────
   Shortcuts · Esc close
   ! shell            / commands
-  @ files            shift+tab mode
+  @ files            ctrl+r history
+  ctrl+j newline     shift+tab mode
   shift+↑/↓ effort   ctrl+o transcript
   ctrl+t tasks       \ Enter newline
-  ctrl+shift+_ undo  ctrl+z suspend
-  opt+p model        ctrl+s stash
-  ctrl+g edit
-  PgUp/PgDn · +4 more lines
+  ctrl+shift+_ undo  ctrl+g edit
+  ctrl+z suspend     opt+p model
+  PgUp/PgDn · +6 more lines

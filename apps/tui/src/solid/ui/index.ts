@@ -17,3 +17,4 @@ export * from './search-box';
 export * from './truncate';
 export * from './dialog-stack';
 export * from './use-filterable-list';
+export * from './text-cursor';

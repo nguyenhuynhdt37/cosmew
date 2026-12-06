@@ -226,14 +226,14 @@ test('key hints and dispatch follow user remaps', async () => {
   }
 });
 
-test('40×15 keeps both empty examples and all actions visible', async () => {
+test('40×15 shows concise empty guidance without hardcoded examples and keeps actions visible', async () => {
   const {client} = dialogFixture();
   const view = await openSolid(client, {width: 40, rows: 15});
   try {
     await view.executeSlashCommand('/verify');
     const frame = await view.waitFor('No verdict yet');
-    expect(frame.replace(/\s+/g, ' ')).toContain('Fix `src/x.ts` and run `bun test tests/x.test.ts`');
-    expect(frame).toContain('Sửa `src/x.ts` rồi chạy `bun test …`');
+    expect(frame.replace(/\s+/g, ' ')).toContain('Select a mode above to enable checks.');
+    expect(frame).not.toContain('src/x.ts');
     expect(frame).toContain('↑↓ move');
     expect(frame).toContain('Enter apply/expand');
     expect(frame).toContain('d save default');
@@ -286,3 +286,79 @@ for (const sample of ['empty', 'pass'] as const) {
     expect(actual).toBe(readFileSync(path, 'utf8'));
   });
 }
+
+test('async onRecheck shows Re-checking… status, blocks double-trigger, and overflow lists show +N more', async () => {
+  let resolveRecheck!: () => void;
+  let calls = 0;
+  const richVerdict: VerificationVerdict = {
+    ...verdict,
+    status: 'fail',
+    stopReason: 'reported',
+    passed: 0,
+    required: 2,
+    criteria: [
+      {...verdict.criteria[0]!, id: 'c1', text: 'First requirement', status: 'fail'},
+      {...verdict.criteria[0]!, id: 'c2', text: 'Second requirement', status: 'pass'},
+    ],
+    diagnostic: {
+      symptoms: ['s1', 's2', 's3', 's4', 's5', 's6'],
+      reproSteps: [],
+      evidenceSnippets: [],
+      candidateModules: ['m1.ts', 'm2.ts', 'm3.ts', 'm4.ts', 'm5.ts'],
+    },
+    exploratory: {
+      status: 'fail',
+      scenariosPlanned: 5,
+      scenariosRun: 5,
+      summary: 'Multiple QA failures',
+      evidenceIds: [],
+      findings: Array.from({length: 6}, (_, i) => ({
+        scenario: `Scenario ${i + 1}`,
+        symptom: `Bug ${i + 1}`,
+        severity: 'blocking' as const,
+      })),
+    },
+  };
+  const client = fixtureWithVerdict(richVerdict);
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={40}>
+        <VerificationDialog
+          width={100}
+          onRecheck={() => {
+            calls++;
+            return new Promise<void>(resolve => {
+              resolveRecheck = resolve;
+            });
+          }}
+        />
+      </LiveDialog>
+    ),
+    {client, width: 100, rows: 40},
+  );
+  try {
+    const initial = view.frame();
+    expect(initial).toContain('… +2 more');
+    expect(initial).toContain('… +1 more');
+    await view.press('c');
+    expect(calls).toBe(1);
+    expect(view.frame()).toContain('Re-checking…');
+    // Double press while re-check is running must be ignored
+    await view.press('c');
+    expect(calls).toBe(1);
+    resolveRecheck();
+    await view.flush();
+    expect(view.frame()).not.toContain('Re-checking…');
+
+    // Smooth Up/Down traversal through modes (starts on Adaptive=2) -> 4 findings -> 2 requirements and back
+    for (let i = 0; i < 6; i++) await view.press('\x1b[B');
+    expect(view.frame()).toContain('❯ ✗ First requirement');
+    await view.press('\x1b[B');
+    expect(view.frame()).toContain('❯ ✔ Second requirement');
+    for (let i = 0; i < 9; i++) await view.press('\x1b[A');
+    expect(view.frame()).toContain('Default · Off');
+    expect(view.frame()).toContain('❯   Off');
+  } finally {
+    await view.unmount();
+  }
+});

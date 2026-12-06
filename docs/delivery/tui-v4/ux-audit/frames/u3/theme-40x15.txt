@@ -1,14 +1,14 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Theme · Code colors On · No color
   ◉ Single theme  ○ Sync with system
-      Code colors On
   ❯ ✔ Auto
-      ↓ 13 more
+      Dark
+      ↓ 12 more
   Preview · Auto
   ✓ Done · ! Warning · × Error · i In…
   ❯ fix the greeting

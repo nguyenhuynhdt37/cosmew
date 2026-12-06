@@ -10,6 +10,6 @@
  review-line-2
  +27 more lines · PgUp/PgDn
    1. Yes
-   2. Yes, for this session
+   2. Yes, this session (NO SANDBOX)
  ❯ 3. No
  Esc to cancel · Tab to amend

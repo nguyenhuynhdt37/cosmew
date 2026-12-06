@@ -269,7 +269,8 @@ test('model picker Ctrl+S and effort slider s apply only to this session without
   const before = JSON.stringify(fixture.settings);
   const view = await routed(() => <ModelsDialog />, fixture);
   await settle();
-  await key(view, '\u001b[C');
+  await key(view, '\u001b[C'); // default -> low
+  await key(view, '\u001b[C'); // low -> high
   await key(view, '\x13');
   expect(fixture.client.status().reasoningEffort).toBe('high');
   expect(JSON.stringify(fixture.settings)).toBe(before);
@@ -460,3 +461,57 @@ for (const Panel of [EffortDialog, ModelsDialog]) {
     });
   }
 }
+
+test('stepEffort cycles through default and all advertised levels in both directions without leaking active effort to other models', async () => {
+  const {stepEffort} = await import('../../../core/features/models/logic');
+  const levels = ['low', 'medium', 'high'];
+  expect(stepEffort(levels, 'default', 1)).toBe('low');
+  expect(stepEffort(levels, 'low', 1)).toBe('medium');
+  expect(stepEffort(levels, 'medium', 1)).toBe('high');
+  expect(stepEffort(levels, 'high', 1)).toBe('default');
+  expect(stepEffort(levels, 'default', -1)).toBe('high');
+  expect(stepEffort(levels, 'high', -1)).toBe('medium');
+  expect(stepEffort(levels, 'medium', -1)).toBe('low');
+  expect(stepEffort(levels, 'low', -1)).toBe('default');
+
+  const secondModel = {...model, id: 'second-model', name: 'Second Model', reasoningEfforts: ['low', 'medium', 'high']};
+  const fixture = dialogFixture({
+    cachedModels: () => [model, secondModel],
+    resolveSelection: () => selection,
+  });
+  await fixture.client.setReasoningEffort('high');
+  const view = await routed(() => <ModelsDialog />, fixture);
+  await settle();
+  expect(view.lastFrame()).toContain('←/→ effort: high');
+
+  // Moving highlight to another model must NOT leak the active model's 'high' effort
+  await key(view, down);
+  expect(view.lastFrame()).toContain('❯   second-model');
+  expect(view.lastFrame()).toContain('←/→ effort: default');
+
+  // Right arrow steps default -> low -> medium -> high -> default cleanly
+  await key(view, '\u001b[C');
+  expect(view.lastFrame()).toContain('←/→ effort: low');
+  await key(view, '\u001b[C');
+  expect(view.lastFrame()).toContain('←/→ effort: medium');
+  await key(view, '\u001b[C');
+  expect(view.lastFrame()).toContain('←/→ effort: high');
+  await key(view, '\u001b[C');
+  expect(view.lastFrame()).toContain('←/→ effort: default');
+  await key(view, '\u001b[D');
+  expect(view.lastFrame()).toContain('←/→ effort: high');
+});
+
+test('+ Connect custom or other provider pushes ConnectDialog and Esc returns to the same search filter in /model', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <ModelsDialog visibleRows={12} />, fixture);
+  await settle();
+  await key(view, 'custom');
+  expect(view.lastFrame()).toContain('❯   + Connect custom or other provider…');
+  await key(view, enter);
+  expect(view.lastFrame()).toContain('Connect a provider');
+  await key(view, esc);
+  expect(view.lastFrame()).toContain('Select model');
+  expect(view.lastFrame()).toContain('custom▏');
+  expect(view.lastFrame()).toContain('❯   + Connect custom or other provider…');
+});

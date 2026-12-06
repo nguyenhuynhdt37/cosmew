@@ -14,6 +14,7 @@ import {
   type TranscriptProps,
   type TranscriptItem,
 } from '.';
+import {TranscriptToggleKey} from './contexts';
 import {ActivityNavigation, type ActivityAnchor} from './activity';
 import {ScrollCoordinates, rowWithin} from './windowed-rows';
 import {DetailedFooter} from './detailed-footer';
@@ -239,7 +240,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const prompts = new Map<string, Renderable>();
   const activities = new Map<string, ActivityAnchor>();
   createEffect(() => props.onActivityFocus?.(focused()));
-  const expandHint = useBindingLabel('Global', 'app:toggleTranscript');
+  const expandHint = useBindingLabel('Transcript', 'transcript:toggleItem');
+  const bottomKey = useBindingLabel('Scroll', 'scroll:bottom');
   const toggle = (itemId: string, id: string) =>
     setExpanded(previous => {
       const next = new Map(previous),
@@ -390,6 +392,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     props.detailed;
     props.verbose;
     props.showTurnDuration;
+    query();
     highlight();
     for (const item of window.shown()) measureItem(item.id);
   });
@@ -496,11 +499,19 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         root.afterLayout(reveal);
         return;
       }
-      const excerpt = searchExcerpt(index()[found.itemIndex] ?? '', found, width());
-      const row =
-        rowWithin(node, root.content) +
-        wrapTextPreservingSpaces(excerpt.text.slice(0, excerpt.end), width()).split('\n').length -
-        1;
+      const fullText = index()[found.itemIndex] ?? '';
+      const bodyWidth = Math.max(1, width() - 2);
+      let relativeRow = 0;
+      if (fullText.length > 0 && node.height > 1) {
+        if (fullText.length <= 65536) {
+          const totalLines = wrapTextPreservingSpaces(fullText, bodyWidth).split('\n').length;
+          const matchLine = wrapTextPreservingSpaces(fullText.slice(0, found.end), bodyWidth).split('\n').length - 1;
+          relativeRow = totalLines > 1 ? Math.round((matchLine / (totalLines - 1)) * Math.max(0, node.height - 1)) : 0;
+        } else {
+          relativeRow = Math.round((found.end / fullText.length) * Math.max(0, node.height - 1));
+        }
+      }
+      const row = rowWithin(node, root.content) + relativeRow;
       if (row < root.scrollTop) runUserScroll(() => root.scrollTo(row));
       else if (row >= root.scrollTop + root.viewport.height)
         runUserScroll(() => root.scrollTo(Math.max(0, row - root.viewport.height + 2)));
@@ -707,28 +718,40 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 get compactExpandHint() {
                   return expandHint() === 'unbound' ? '(click)' : `(${expandHint()})`;
                 },
+                get collapseHint() {
+                  return expandHint() === 'unbound' ? '(click to collapse)' : `(click or ${expandHint()} to collapse)`;
+                },
+                get compactCollapseHint() {
+                  return '(collapse)';
+                },
+                get focusedCollapseHint() {
+                  return expandHint() === 'unbound' ? '(click to collapse)' : `(${expandHint()} to collapse)`;
+                },
               }}
             >
-              {props.children ? (
-                <Box ref={setLeading} flexDirection="column" flexShrink={0}>
-                  {props.children}
-                </Box>
-              ) : null}
-              {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
-              <Transcript
-                {...props}
-                items={window.range().shown}
-                width={width()}
-                bounded
-                virtualScroll={!props.inline}
-                isActive={false}
-                showAll={showAll()}
-                focusedId={focused()}
-                expandedByItem={expanded()}
-                searchMatch={highlight()}
-              />
-              {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
-              {props.trailing}
+              <TranscriptToggleKey.Provider value={expandHint}>
+                {props.children ? (
+                  <Box ref={setLeading} flexDirection="column" flexShrink={0}>
+                    {props.children}
+                  </Box>
+                ) : null}
+                {window.range().before > 0 ? <Box height={window.range().before} flexShrink={0} /> : null}
+                <Transcript
+                  {...props}
+                  items={window.range().shown}
+                  width={width()}
+                  bounded
+                  virtualScroll={!props.inline}
+                  isActive={false}
+                  showAll={showAll()}
+                  focusedId={focused()}
+                  expandedByItem={expanded()}
+                  searchMatch={highlight()}
+                  searchQuery={query() || undefined}
+                />
+                {window.range().after > 0 ? <Box height={window.range().after} flexShrink={0} /> : null}
+                {props.trailing}
+              </TranscriptToggleKey.Provider>
             </ActivityNavigation.Provider>
           </TranscriptMeasurements.Provider>
         </SearchAnchors.Provider>
@@ -781,9 +804,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           </scrollbox>
         </Show>
         {!props.inline && back() > 0 && !draggingSelection() ? (
-          <Box position="absolute" bottom={0} left={0} width="100%" justifyContent="center" onMouseUp={bottom}>
-            <Text inverse color={ui.color('dim')}>
-              {' Jump to bottom · fn+↓ to scroll '}
+          <Box position="absolute" bottom={0} right={1} onMouseUp={bottom}>
+            <Text inverse color={ui.color('dim')} wrap="truncate-end">
+              {` ↓ ${width() < 45 ? 'Bottom' : 'Jump to bottom'} (${bottomKey()}) `}
             </Text>
           </Box>
         ) : null}

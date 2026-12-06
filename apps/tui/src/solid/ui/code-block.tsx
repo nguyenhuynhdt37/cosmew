@@ -11,8 +11,12 @@ import type {CodeBlockProps} from '../../core/ui/code-block-types';
 export function CodeBlock(props: CodeBlockProps) {
   const theme = useTheme();
   const scroll = useContext(ScrollCoordinates);
-  const source = createMemo(() => safeText(props.code.slice(0, 262144)));
-  const lang = () => safeText(props.language ?? '').split(/\s/)[0] ?? '';
+  const rawCode = () => props.code ?? '';
+  const source = createMemo(() => safeText(rawCode().slice(0, 262144)));
+  const lang = () =>
+    safeText(props.language ?? '')
+      .trim()
+      .split(/\s+/)[0] ?? '';
   const rendered = useHighlightedCode(
     source,
     () => (['sh', 'zsh', 'shell'].includes(lang().toLowerCase()) ? 'bash' : lang().toLowerCase()),
@@ -22,14 +26,19 @@ export function CodeBlock(props: CodeBlockProps) {
   const digits = () => String(lines().length).length;
   const physical = createMemo(() => {
     if (!scroll || props.width === undefined) return [];
-    const width = Math.max(1, (props.width ?? 80) - (props.lineNumbers ? digits() + 3 : 0));
+    const columns = Math.max(1, Math.floor(props.width));
+    const width = Math.max(1, columns - (props.lineNumbers ? digits() + 3 : 0));
     return lines().flatMap((line, index) =>
       wrapHighlightedLine(line, width).map((runs, continuation) => ({index, continuation, runs})),
     );
   });
   return (
     <Box flexDirection="column" width={props.width} minWidth={0}>
-      {lang() && props.label !== false ? <Text color={theme.color('foregroundMuted')}>{lang()}</Text> : null}
+      {lang() && props.label !== false ? (
+        <Text wrap="truncate-end" color={theme.color('foregroundMuted')}>
+          {lang()}
+        </Text>
+      ) : null}
       {scroll && props.width !== undefined ? (
         <WindowedRows
           count={physical().length}
@@ -61,7 +70,9 @@ export function CodeBlock(props: CodeBlockProps) {
           {(line, index) => (
             <Box minWidth={0}>
               {props.lineNumbers ? (
-                <Text color={theme.color('foregroundSubtle')}>{String(index + 1).padStart(digits())} │ </Text>
+                <Box flexShrink={0}>
+                  <Text color={theme.color('foregroundSubtle')}>{String(index + 1).padStart(digits())} │ </Text>
+                </Box>
               ) : null}
               <Box minWidth={0} flexShrink={1}>
                 <Text wrap="wrap" color={props.foreground}>
@@ -72,7 +83,9 @@ export function CodeBlock(props: CodeBlockProps) {
           )}
         </Index>
       )}
-      {props.code.length > 262144 ? <Text>… code truncated at 262144 characters</Text> : null}
+      {rawCode().length > 262144 ? (
+        <Text color={theme.color('foregroundMuted')}>… code truncated at 262144 characters</Text>
+      ) : null}
     </Box>
   );
 }

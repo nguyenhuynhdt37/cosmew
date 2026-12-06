@@ -1,6 +1,6 @@
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ────────────────────────────────────────
  Bash command
@@ -10,6 +10,6 @@
  Reason: sandbox.excludedCommands
  Matches sandbox.excludedCommands.
    1. Yes
-   2. Yes, for this session
+   2. Yes, this session (NO SANDBOX)
  ❯ 3. No
  Esc to cancel · Tab to amend

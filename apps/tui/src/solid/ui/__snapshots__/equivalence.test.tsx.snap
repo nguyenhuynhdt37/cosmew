@@ -217,7 +217,7 @@ exports[`Ink/Solid native frames at 120 columns CodeBlock line numbers/wrapping 
 2 │ // This code line contains enough words to wrap in a narrow terminal display"
 `;
 
-exports[`Ink/Solid native frames at 120 columns Spinner elapsed/thinking/tip 1`] = `"✻ Crafting… (7s · ↓ 1.3k to...· thinking with high effort) · Tip: Send another message"`;
+exports[`Ink/Solid native frames at 120 columns Spinner elapsed/thinking/tip 1`] = `"✻ Crafting… (7s · ↓ 1.3k tokens · thinking with high effort)                                 · Tip: Send another message"`;
 
 exports[`Ink/Solid native frames at 120 columns Notices event and warning 1`] = `
 "ℹ Finished task
@@ -355,7 +355,7 @@ exports[`compact Panel remeasures controls after filtering and resizing 2`] = `
   Body 1
   Body 2
   Body 3
-  ⌕ Alpha
+  ⌕ Alpha▏
   ❯ Alpha
   Footer controls"
 `;
@@ -370,7 +370,7 @@ exports[`compact Panel remeasures controls after filtering and resizing 3`] = `
   Body 5
   Body 6
   Body 7
-  ⌕ Alpha
+  ⌕ Alpha▏
   ❯ Alpha
   Footer controls"
 `;
@@ -381,7 +381,7 @@ exports[`compact Panel remeasures controls after filtering and resizing 4`] = `
   Body 1
   Body 2
   Body 3
-  ⌕ Alpha
+  ⌕ Alpha▏
   ❯ Alpha
   Footer controls"
 `;

@@ -56,21 +56,42 @@ export function getCompletions(
   mcpPrompts: readonly McpPromptView[] = [],
 ): Completion[] {
   if (!context) return [];
-  const q = context.query.toLowerCase();
+  const q = context.query.normalize('NFC').toLowerCase();
   if (context.prefix === ':')
     return Object.entries(EMOJI).flatMap(([name, emoji]) =>
       name.startsWith(q) ? [{label: `:${name}:`, description: emoji, replacement: emoji, kind: 'emoji'}] : [],
     );
   if (context.prefix === '@') {
     const range = FILE_LINE_SUFFIX.exec(context.query);
-    const pathQuery = range?.[1]?.toLowerCase() ?? q;
+    const pathQuery = (range?.[1] ?? context.query).normalize('NFC').toLowerCase();
     const suffix = context.fileLineSuffix ?? range?.[2] ?? '';
     return files
-      .filter(file => file.toLowerCase().includes(pathQuery))
-      .map(file => {
+      .map(rawFile => {
+        const file = rawFile.normalize('NFC');
+        const lower = file.toLowerCase();
+        if (pathQuery && !lower.includes(pathQuery)) return null;
+        const slash = Math.max(lower.lastIndexOf('/'), lower.lastIndexOf('\\'));
+        const base = slash >= 0 ? lower.slice(slash + 1) : lower;
+        const rank = !pathQuery
+          ? 0
+          : base === pathQuery
+            ? 0
+            : base.startsWith(pathQuery)
+              ? 1
+              : base.includes(pathQuery)
+                ? 2
+                : lower.startsWith(pathQuery)
+                  ? 3
+                  : 4;
         const label = `@${file}${suffix}`;
-        return {label, description: 'Workspace file', replacement: label + ' ', kind: 'file'};
-      });
+        return {
+          rank,
+          item: {label, description: 'Workspace file', replacement: label + ' ', kind: 'file' as const},
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .sort((a, b) => a.rank - b.rank)
+      .map(entry => entry.item);
   }
   const reserved = (label: string) =>
     SLASH_COMMANDS.some(command => command.command === label || command.aliases.includes(label));
@@ -82,7 +103,28 @@ export function getCompletions(
       replacement: `${context.prefix}${skill.name} `,
       kind: 'skill',
     }));
-  if (context.prefix === '$') return skillItems.filter(item => item.label.slice(1).toLowerCase().startsWith(q));
+  if (context.prefix === '$') {
+    if (!q) return skillItems;
+    return skillItems
+      .map(item => {
+        const name = item.label.slice(1).normalize('NFC').toLowerCase();
+        const tokens = name.split(/[-_:./]+/).filter(Boolean);
+        const rank =
+          name === q
+            ? 0
+            : name.startsWith(q)
+              ? 1
+              : tokens.some(token => token.startsWith(q))
+                ? 2
+                : name.includes(q)
+                  ? 3
+                  : Infinity;
+        return {rank, item};
+      })
+      .filter(entry => entry.rank < Infinity)
+      .sort((a, b) => a.rank - b.rank)
+      .map(entry => entry.item);
+  }
   const names = new Set(skillItems.map(item => item.label));
   if (
     context.previousSkills &&

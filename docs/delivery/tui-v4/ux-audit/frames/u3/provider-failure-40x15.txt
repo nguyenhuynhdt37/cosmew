@@ -1,12 +1,12 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀
 
 ❯ Explain the parser limit
 
 ✕ Provider rate limit reached.
   Wait 3 s, then Up and Enter to retry.
-  Request failed [RATE_LIMIT].
+  Request failed [RATE_LIMIT] Provider
+  rate limit reached. Wait before
+  retrying or explicitly choose another
+  account.
 
 ────────────────────────────────────────
 ❯ Suggestion · Explain this codebase

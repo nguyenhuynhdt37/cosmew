@@ -2,14 +2,14 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Explain the parser limit
 
 ✕ Provider sign-in failed.
   Use /login or /model.
-  Request failed [AUTH].
-
+  Request failed [AUTH] Account credentials are missing, expired or could not be verified. Sign in again or check
+  provider access.
 
 
 

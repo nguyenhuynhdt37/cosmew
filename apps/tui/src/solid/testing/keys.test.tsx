@@ -481,7 +481,7 @@ test('/config switches the live composer between default and Vim editing', async
   const openEditorRow = async () => {
     await key(view, '/config');
     await key(view, '\r');
-    await waitForFrame(view, frame => frame.includes('Search settings'));
+    await waitForFrame(view, frame => frame.includes('Press / to filter…'));
     await key(view, '/');
     await key(view, 'Editor mode');
     await key(view, down);
@@ -492,8 +492,9 @@ test('/config switches the live composer between default and Vim editing', async
   await waitForFrame(view, frame => /Editor mode.*vim/.test(frame));
   expect(f.client.editorMode()).toBe('vim');
   await key(view, '\x1b');
-  if (view.lastFrame()?.includes('Search settings')) await key(view, '\x1b');
-  await waitForFrame(view, frame => frame.includes('-- INSERT --') && !frame.includes('Search settings'));
+  if (view.lastFrame()?.includes('Press / to filter…') || view.lastFrame()?.includes('Settings'))
+    await key(view, '\x1b');
+  await waitForFrame(view, frame => frame.includes('-- INSERT --') && !frame.includes('Settings'));
   await key(view, 'keep me');
   await key(view, '\x1b');
   await key(view, '\x1b');

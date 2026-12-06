@@ -4,7 +4,7 @@
   ⎿  Closed agents
 
 ❯ /tasks
-  ⎿  Closed background-tasks
+  ⎿  Closed tasks
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory

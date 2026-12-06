@@ -24,7 +24,8 @@ async function waitForFrame(view: Awaited<ReturnType<typeof renderGate>>, predic
   throw Error('Timed out: ' + view.frame());
 }
 import {StartupGate, useStartupGate} from '../startup-gate';
-import {nextStep} from '../../../core/features/onboarding/logic';
+import {nextStep, previousStep} from '../../../core/features/onboarding/logic';
+import {ESC} from '../../testing/solid-session';
 
 test('completed steps and an existing account determine the first missing step', () => {
   expect(nextStep([], false)).toBe('theme');
@@ -32,6 +33,10 @@ test('completed steps and an existing account determine the first missing step',
   expect(nextStep([], true)).toBe('theme');
   expect(nextStep(['theme'], true)).toBe('security');
   expect(nextStep(['theme', 'auth', 'security'], false)).toBeUndefined();
+  expect(previousStep(['theme', 'auth', 'security'], 'theme')).toBeUndefined();
+  expect(previousStep(['theme', 'auth', 'security'], 'auth')).toBe('theme');
+  expect(previousStep(['theme', 'auth', 'security'], 'security')).toBe('auth');
+  expect(previousStep(['theme', 'auth', 'security'], undefined)).toBe('security');
 });
 
 for (const width of [80, 40]) {
@@ -63,12 +68,12 @@ for (const width of [80, 40]) {
     const resumed = await renderGate(() => <Gate />, {fixture});
     const auth = await step(resumed, 'Connect', '❯ Skip for now');
     await resumed.press('\r');
-    const security = await step(resumed, 'Security notes:', 'Enter to continue');
+    const security = await step(resumed, 'Security notes:', 'Enter to continue · Esc back');
     expect(completed).toEqual(['theme', 'auth']);
     expect(resumed.lastFrame()).toContain('Cosmew can make mistakes.');
     expect(resumed.lastFrame()).toContain('prompt injection');
     await resumed.press('\r');
-    const trust = await step(resumed, 'Accessing workspace:', 'Enter to confirm');
+    const trust = await step(resumed, 'Accessing workspace:', 'Enter confirm · Esc back');
     expect([theme, auth, security, trust].join('\n\n')).toMatchSnapshot();
     await resumed.unmount();
     expect(completed).toEqual(['theme', 'auth', 'security']);
@@ -102,7 +107,10 @@ test('an existing account and stored theme see the security notes once', async (
     return <StartupGate state={state} width={80} />;
   }
   const view = await renderGate(() => <Gate />, {fixture});
-  await waitForFrame(view, frame => frame.includes('Security notes:') && frame.includes('Enter to continue'));
+  await waitForFrame(
+    view,
+    frame => frame.includes('Security notes:') && frame.includes('Enter to continue · Esc exit'),
+  );
   expect(view.frames.join('\n')).not.toMatch(/Let's get started|Skip for now/);
   await view.press('\r');
   await waitForFrame(view, frame => frame.includes('Accessing workspace:'));
@@ -132,3 +140,57 @@ for (const width of [40, 80, 120])
       await solid.unmount();
     }
   });
+
+test('Esc navigates backward across onboarding steps and exits only from the first step', async () => {
+  const completed: string[] = [];
+  let exits = 0;
+  const fixture = createClientFixture({
+    appearanceStore: {
+      read: defaultAppearance,
+      write: () => {},
+      onboardingState: () => ({completed, hasStoredTheme: false}),
+      completeOnboardingStep: step => {
+        completed.push(step);
+      },
+    },
+  });
+  function Gate() {
+    const gate = useStartupGate({
+      onReady() {},
+      onExit() {
+        exits++;
+      },
+    });
+    return <StartupGate state={gate} width={80} />;
+  }
+  const view = await renderGate(() => <Gate />, {fixture});
+  await waitForFrame(view, frame => frame.includes('Choose a theme'));
+
+  // Advance Step 1 -> Step 2 -> Step 3 -> Step 4
+  await view.press('\r');
+  await waitForFrame(view, frame => frame.includes('Connect an account'));
+  await view.press('\r');
+  await waitForFrame(view, frame => frame.includes('Security notes:') && frame.includes('Esc back'));
+  await view.press('\r');
+  await waitForFrame(view, frame => frame.includes('Accessing workspace:') && frame.includes('Esc back'));
+
+  // Esc steps back Step 4 -> Step 3 -> Step 2 (filters first) -> Step 1
+  await view.press(ESC);
+  await waitForFrame(view, frame => frame.includes('Security notes:'));
+  expect(exits).toBe(0);
+
+  await view.press(ESC);
+  await waitForFrame(view, frame => frame.includes('Connect an account'));
+  expect(exits).toBe(0);
+
+  // Typing a search query in Step 2: first Esc clears search, second Esc steps back to Step 1
+  await view.press('Custom');
+  await waitForFrame(view, frame => frame.includes('Custom▏') && !frame.includes('Skip for now'));
+  await view.press(ESC);
+  await waitForFrame(view, frame => frame.includes('Skip for now'));
+  expect(exits).toBe(0);
+
+  await view.press(ESC);
+  await waitForFrame(view, frame => frame.includes('Choose a theme'));
+  expect(exits).toBe(0);
+});

@@ -28,6 +28,7 @@ export interface ShellTelemetryOptions {
   ready: Accessor<boolean>;
   detailed: Accessor<boolean>;
   transcriptEmpty: () => boolean;
+  extraChromeRows?: () => number;
   setTerminalTitle?: (title: string) => void;
 }
 
@@ -138,7 +139,11 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
   });
 
   const showHero = createMemo(() => options.fullscreen() && !options.detailed() && options.transcriptEmpty());
-  const heroRows = () => Math.max(1, options.terminal().rows - 6 - (status().sessionTitle ? 1 : 0));
+  const heroRows = () =>
+    Math.max(
+      1,
+      options.terminal().rows - 6 - (status().sessionTitle ? 1 : 0) - Math.max(0, options.extraChromeRows?.() ?? 0),
+    );
   const heroContext = createMemo(
     () => {
       if (!showHero() || !options.ready()) return;

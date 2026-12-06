@@ -13,21 +13,27 @@ export const ACCEPT_EDITS_LABEL =
 export function offersAcceptEdits(request: PermissionPromptRequest, mode?: PermissionMode): boolean {
   return mode === 'default' && request.capability === 'fs.write' && request.decisions.includes('once');
 }
+export function isNoSandboxCommand(request: PermissionPromptRequest): boolean {
+  return request.commandSandbox === 'escape' || request.commandSandbox === 'excluded';
+}
 /** Number only decisions actually offered by the SDK; labels never widen their scope. */
 export function permissionChoices(request: PermissionPromptRequest, mode?: PermissionMode) {
   const choices: PermissionChoice[] = [];
   const trust = request.capability === 'settings.trust';
   const network = request.capability === 'network.connect' && !!request.alwaysRule?.startsWith('domain:');
+  const noSandbox = isNoSandboxCommand(request);
   if (request.decisions.includes('once')) choices.push({id: 'once', key: '', label: 'Yes'});
   if (offersAcceptEdits(request, mode)) choices.push({id: 'acceptEdits', key: '', label: ACCEPT_EDITS_LABEL});
-  if (request.decisions.includes('session'))
+  if (request.decisions.includes('session')) {
+    const base = trust
+      ? 'Yes, trust this content during this session'
+      : 'Yes, and don’t ask again for this scope during this session';
     choices.push({
       id: 'session',
       key: '',
-      label: trust
-        ? 'Yes, trust this content during this session'
-        : 'Yes, and don’t ask again for this scope during this session',
+      label: noSandbox ? `${base} (NO SANDBOX)` : base,
     });
+  }
   if (
     request.decisions.includes('always') &&
     (request.capability !== 'process.execute' || !isEscalation(request)) &&
@@ -51,10 +57,21 @@ export function permissionChoices(request: PermissionPromptRequest, mode?: Permi
   return choices.map((choice, index) => ({...choice, key: String(index + 1)}));
 }
 export function isEscalation(request: PermissionPromptRequest): boolean {
-  if (request.commandSandbox !== undefined)
-    return request.commandSandbox === 'escape' || request.commandSandbox === 'excluded';
+  if (request.commandSandbox !== undefined) return isNoSandboxCommand(request);
   // Older callers and terminal-input prompts may still use the display strings.
   return /NO SANDBOX|dangerouslyDisableSandbox|WITHOUT (?:the )?sandbox/i.test(`${request.action} ${request.reason}`);
+}
+export function permissionChoiceLabel(
+  choice: PermissionChoice,
+  request: PermissionPromptRequest,
+  terse: boolean,
+): string {
+  if (!terse) return choice.label;
+  if (request.capability === 'settings.trust' && choice.id === 'session') return 'Yes, trust for this session';
+  if (request.capability === 'settings.trust' && choice.id === 'always') return 'Yes, always trust this content';
+  if (request.alwaysRule?.startsWith('domain:') && choice.id === 'always') return 'Yes, always allow this domain';
+  if (choice.id === 'session' && isNoSandboxCommand(request)) return 'Yes, this session (NO SANDBOX)';
+  return COMPACT_LABELS[choice.id] ?? choice.label;
 }
 /** A write whose diff starts from `/dev/null` creates the file. */
 export function createsFile(request: PermissionPromptRequest): boolean {

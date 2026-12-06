@@ -2,10 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
-
-
-
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -19,6 +16,9 @@
     fixture
   ❯ Fix parser validation  sample-model · Review the parser limit
     Review test coverage   sample-model · Resize correctly
+
+    Preview · 1 message
+      Review the parser limit
 
   Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to
   close

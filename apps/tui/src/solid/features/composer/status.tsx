@@ -3,13 +3,16 @@ import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
 import {type PermissionMode} from '@cosmew/contracts';
 import {textWidth} from '../../../input/text';
 import {
+  compactShortcutLine,
   contextCells,
   contextLeft,
+  fitShortcutWidths,
   footerSuffix,
   formatTokens,
   modeLine,
   modeParts,
   shortcutWidths,
+  twoColumnShortcutRows,
 } from '../status/logic';
 import {compactUsage} from '../../../core/features/usage/logic';
 import {useTheme} from '../../contexts/theme';
@@ -46,7 +49,7 @@ export interface ComposerFooterProps {
   message?: string;
   exitKey?: string;
   remaining?: number | null;
-  context?: {usedTokens: number; modelLimitTokens: number | null};
+  context?: {usedTokens: number; modelLimitTokens: number | null; remainingUntilAutoCompact?: number | null};
   transcriptHint?: string;
   verificationChip?: string;
   goalChip?: {label: string; active: boolean};
@@ -61,6 +64,7 @@ const statusOrder = [
   'fast',
   'goal',
   'usage',
+  'compact',
   'interrupt',
   'shell',
   'effortCommand',
@@ -81,12 +85,13 @@ const compactModes: Record<PermissionMode, string> = {
 export function ComposerFooter(props: ComposerFooterProps) {
   const ui = useUiTheme();
   const theme = useTheme();
-  const inset = () => (props.width <= 2 || (props.busy && props.width <= 40) ? 0 : 2);
+  const inset = () => (props.width <= 2 || (props.busy && props.width < 36) ? 0 : 2);
   const contentWidth = () => Math.max(1, props.width - 2);
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
   const effort = createMemo(() => props.effort);
   const fastMode = createMemo(() => !!props.fastMode);
+  const compactRemaining = createMemo(() => props.remaining ?? props.context?.remainingUntilAutoCompact ?? null);
   const usage = createMemo(() => compactUsage(props.context, props.costUSD));
   const contextOnly = createMemo(() => compactUsage(props.context, null));
   const tokensOnly = createMemo(() =>
@@ -128,6 +133,10 @@ export function ComposerFooter(props: ComposerFooterProps) {
       const key = text(props.interruptKey ?? 'Esc').split('/')[0]!;
       if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
       if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
+    }
+    const compact = compactRemaining();
+    if (props.context && compact != null && compact <= 20) {
+      add('compact', [`compact in ${compact}%`, `${compact}% left`], theme.color('warning'));
     }
     if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
     const modelId = model();
@@ -191,12 +200,18 @@ export function ComposerFooter(props: ComposerFooterProps) {
         )}
       </Match>
       <Match when={props.shortcuts}>
-        {columns =>
-          props.width >= 96 ? (
+        {columns => {
+          const widths = createMemo(() => fitShortcutWidths(columns(), contentWidth()));
+          return props.width >= 96 ? (
             <Box width={props.width} paddingLeft={2}>
               <For each={columns()}>
                 {(column, index) => (
-                  <Box width={shortcutWidths(contentWidth())[index()]} flexDirection="column" minWidth={0}>
+                  <Box
+                    width={widths()[index()]}
+                    paddingRight={index() < columns().length - 1 ? 2 : 0}
+                    flexDirection="column"
+                    minWidth={0}
+                  >
                     <For each={column}>
                       {label => (
                         <Text color={ui.color('dim')} wrap="wrap">
@@ -210,8 +225,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
             </Box>
           ) : (
             <ShortcutList columns={columns()} width={props.width} />
-          )
-        }
+          );
+        }}
       </Match>
       <Match when={props.message}>
         {message => {
@@ -221,18 +236,18 @@ export function ComposerFooter(props: ComposerFooterProps) {
               <Box paddingLeft={pad()} width={props.width} minWidth={0}>
                 <NoticeLine width={Math.max(1, props.width - pad())} text={message()} />
               </Box>
-              <Show when={props.busy}>{statusLine()}</Show>
+              {statusLine()}
             </Box>
           );
         }}
       </Match>
-      <Match when={props.remaining != null && !props.context}>
+      <Match when={compactRemaining() != null && !props.context}>
         <Box width={props.width} paddingLeft={props.width >= 4 ? 2 : 0} justifyContent="flex-end" minWidth={0}>
           <Text
             color={ui.color('dim')}
             wrap={props.width < 20 ? 'truncate-end' : 'wrap'}
             minWidth={0}
-          >{`Context left until auto-compact: ${props.remaining}%`}</Text>
+          >{`Context left until auto-compact: ${compactRemaining()}%`}</Text>
         </Box>
       </Match>
     </Switch>
@@ -245,36 +260,17 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
   const padding = () => (props.width >= 6 ? 1 : 0);
   const width = () => Math.max(1, props.width - padding() * 4);
   const rows = createMemo(() => {
-    if (width() >= 76) {
-      const sizes = shortcutWidths(width());
-      return Array.from({length: Math.max(...props.columns.map(column => column.length))}, (_, row) =>
-        props.columns
-          .map((column, at) => {
-            const text = column[row] ?? '';
-            return text + ' '.repeat(Math.max(2, sizes[at]! - stringCells(text)));
-          })
-          .join('')
-          .trimEnd(),
-      );
+    if (props.width >= 64) {
+      return twoColumnShortcutRows(props.columns, width());
     }
-    const compact = props.columns
-      .flat()
-      .map(line =>
-        line
-          .replace(' for shell mode', ' shell')
-          .replace(' for commands', ' commands')
-          .replace(' for file paths', ' files')
-          .replace(' to clear input', ' clear / rewind')
-          .replace(' to see full transcript', ' transcript')
-          .replace(' to cycle modes', ' mode')
-          .replace(' to change effort', ' effort')
-          .replace(' to toggle tasks', ' tasks')
-          .replace(' to switch model', ' model')
-          .replace(' to stash prompt', ' stash')
-          .replace(' to edit in $EDITOR', ' edit')
-          .replace('backslash (\\) then enter for newline', '\\ Enter newline')
-          .replace(' to ', ' '),
-      );
+    const compact = props.columns.flat().map(compactShortcutLine);
+    // On sub-64 column terminals, promote editor shortcut above suspend on page 1 so common editing keys stay visible.
+    const editIdx = compact.findIndex(line => line.includes('edit'));
+    const suspendIdx = compact.findIndex(line => line.includes('suspend'));
+    if (editIdx > suspendIdx && suspendIdx >= 0) {
+      const [editLine] = compact.splice(editIdx, 1);
+      compact.splice(suspendIdx, 0, editLine!);
+    }
     const result: string[] = [];
     const columnWidth = Math.floor((width() - 2) / 2);
     const short = columnWidth >= 1 ? compact.filter(line => stringCells(line) <= columnWidth) : [];

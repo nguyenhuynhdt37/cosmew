@@ -2,11 +2,13 @@
 import {expect, test} from 'bun:test';
 import type {GoalEvent, GoalView} from '@cosmew/contracts';
 import {createSignal} from 'solid-js';
+import {shortcutColumns} from '../../../core/hooks/keymap/help';
+import {keymapStore} from '../../../core/hooks/keymap/store';
 import {createClientFixture, ESC, openSolid} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 import {ComposerFooter, contextLeft, footerSuffix, modeLine, shortcutWidths, type ComposerFooterProps} from '.';
 
-test('footer responds to mode, notice, shell and context changes without stacking the status', async () => {
+test('footer responds to mode, notice, shell and context changes while keeping status visible under idle notice', async () => {
   const [props, setProps] = createSignal<ComposerFooterProps>({mode: 'default', width: 100});
   const view = await renderSolid(() => <ComposerFooter {...props()} />, {width: 100});
   const change = async (next: ComposerFooterProps) => {
@@ -26,7 +28,8 @@ test('footer responds to mode, notice, shell and context changes without stackin
       expect(view.frame()).toStartWith('  ' + labels[mode]);
     }
     await change({mode: 'plan', width: 100, message: 'Esc again to clear'});
-    expect(view.frame()).toBe('  ℹ Esc again to clear');
+    expect(view.frame()).toContain('  ℹ Esc again to clear');
+    expect(view.frame()).toContain('  ⏸ plan mode on');
     await change({mode: 'default', width: 100, remaining: 10});
     expect(view.frame().trim()).toBe('Context left until auto-compact: 10%');
     await change({mode: 'plan', width: 100, busy: true, agents: 1});
@@ -232,4 +235,59 @@ test('footer suffix order, pluralisation and shortcut widths stay shared with In
   expect(footerSuffix({shells: 2})).toEqual(['2 shells', '↓ to manage']);
   expect(shortcutWidths(98)).toEqual([24, 35, 39]);
   expect(shortcutWidths(60)).toEqual([20, 20, 20]);
+});
+
+test('ComposerFooter shows warning auto-compact countdown with live context and balances 2-col (80) / 3-col (120) shortcuts', async () => {
+  const columns = shortcutColumns(keymapStore.get(), {efforts: true, mac: process.platform === 'darwin'});
+  const view80 = await renderSolid(() => <ComposerFooter mode="default" shortcuts={columns} width={80} />, {
+    width: 80,
+    rows: 24,
+  });
+  try {
+    const frame80 = view80.frame();
+    expect(frame80).toContain('Shortcuts · Esc close');
+    expect(frame80).not.toMatch(/toctrl|inputctrl/);
+    expect(frame80).not.toContain('ctrl+s to stash pro…');
+    expect(frame80.split('\n').every(line => Bun.stringWidth(line) <= 80)).toBe(true);
+  } finally {
+    await view80.unmount();
+  }
+
+  const view120 = await renderSolid(() => <ComposerFooter mode="default" shortcuts={columns} width={120} />, {
+    width: 120,
+    rows: 40,
+  });
+  try {
+    const frame120 = view120.frame();
+    expect(frame120).toContain('! for shell mode');
+    expect(frame120).toContain('ctrl+r to search history');
+    expect(frame120).toContain('ctrl+j for newline');
+    expect(frame120).toContain('ctrl+enter to send now');
+    expect(frame120).not.toMatch(/toctrl|inputctrl/);
+    expect(frame120.split('\n').every(line => Bun.stringWidth(line) <= 120)).toBe(true);
+  } finally {
+    await view120.unmount();
+  }
+
+  const [footerProps, setFooterProps] = createSignal<ComposerFooterProps>({
+    mode: 'default',
+    width: 100,
+    context: {usedTokens: 450000, modelLimitTokens: 500000, remainingUntilAutoCompact: 15},
+  });
+  const compactView = await renderSolid(() => <ComposerFooter {...footerProps()} />, {width: 100});
+  try {
+    expect(compactView.frame()).toContain('compact in 15%');
+    expect(compactView.frame()).toContain('450K  90%');
+    expect(compactView.frame()).not.toContain('Context left until auto-compact');
+    setFooterProps({
+      mode: 'default',
+      width: 38,
+      busy: true,
+      shells: 1,
+    });
+    await compactView.flush();
+    expect(compactView.frame()).toStartWith('  Manual');
+  } finally {
+    await compactView.unmount();
+  }
 });

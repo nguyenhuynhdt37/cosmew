@@ -2,13 +2,13 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Question 1/2 · Check types
-  ☐ Check types   ☐ Scope   Submit
+ [☐ Check types]  ☐ Scope   Submit
  Which parser checks should run? Review each description before selecting. Review each description before selecting.
  Review each description before selecting. Review each description before selecting. Review each description before
  selecting. Review each description before selecting. Review each description before selecting. Review each description
@@ -37,4 +37,4 @@
    7. Type something.
    Next
    8. Chat about this
- Enter select · ←/→ tabs · Esc cancel
+ Space toggle · Enter select · Tab/←/→ questions · Esc cancel

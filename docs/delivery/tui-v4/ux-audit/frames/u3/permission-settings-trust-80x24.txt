@@ -2,7 +2,8 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
+
 
 
 
@@ -15,10 +16,9 @@
  /fixture/.cosmew/settings.local.json
  Grants: allow WebSearch
  Trust only this settings content.
- Grants: allow WebSearch
  add working directory /fixture/tools
  Ask again when the file changes
    1. Yes, trust this content during this session
    2. Yes, always trust this content (by hash)
  ❯ 3. No, skip this settings file
- Esc to cancel · Tab to amend
+ Esc to cancel

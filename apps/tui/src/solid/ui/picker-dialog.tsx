@@ -1,21 +1,27 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, onCleanup, Show} from 'solid-js';
-import {usePaste, type JSX} from '@opentui/solid';
+import type {JSX} from '@opentui/solid';
 import {useTerminalSize} from '../contexts/terminal-size';
 import {useOverlay} from '../contexts/overlay';
 import {useClientEvents} from '../contexts/client';
-import {useInputEnabled} from '../contexts/input-scope';
-import {createKeybindings, useKeymap} from '../contexts/keymap';
+import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
 import {Box} from './primitives';
 import {DialogFrame} from './dialog-layout';
 import {Panel} from './panel';
-import {TextLine, safeText} from './text-line';
+import {TextLine, safeText, stringCells} from './text-line';
 import {KeyHint} from './key-hint';
 import {ListPicker, type PickerItem} from './list-picker';
 import {PanelTabs, type PanelTabsProps} from './panel-tabs';
-import {backspaceUnicode} from './use-filterable-list';
-import {readClipboardText} from '../../clipboard';
+import {
+  applyCursorEditKey,
+  clampGraphemeLength,
+  insertAtCursor,
+  sanitizeInlineInput,
+  sliceCursorWindow,
+  useInlinePaste,
+  type CursorEditState,
+} from './text-cursor';
 import {describeDialogError} from '../../core/features/picker/errors';
 export {describeDialogError} from '../../core/features/picker/errors';
 
@@ -95,33 +101,38 @@ export function Dialog(props: DialogViewProps) {
   );
 }
 
-export function PickerDialog<T extends PickerItem>(
-  props: DialogProps & {
-    title: string;
-    step?: string;
-    footer?: JSX.Element;
-    hint?: string | false;
-    filterable?: boolean;
-    showSearch?: boolean;
-    keepDescriptions?: boolean;
-    onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
-    onQueryChange?: (query: string) => void;
-    initialItem?: string;
-    placeholder?: string;
-    empty?: string;
-    numbered?: boolean;
-    cursor?: number;
-    onCursorChange?: (index: number) => void;
-    onHighlight?: (item: T) => void;
-    items: readonly T[];
-    onSelect(item: T): void;
-    onCancel?: () => void;
-    message?: string;
-    children?: JSX.Element;
-  },
-) {
+export type PickerDialogProps<T extends PickerItem = PickerItem> = DialogProps & {
+  title: string;
+  step?: string;
+  footer?: JSX.Element;
+  hint?: string | false;
+  filterable?: boolean;
+  showSearch?: boolean;
+  keepDescriptions?: boolean;
+  rememberSelection?: boolean;
+  onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
+  onQueryChange?: (query: string) => void;
+  initialItem?: string;
+  placeholder?: string;
+  empty?: string;
+  numbered?: boolean;
+  cursor?: number;
+  onCursorChange?: (index: number) => void;
+  onHighlight?: (item: T) => void;
+  items: readonly T[];
+  onSelect(item: T): void;
+  onCancel?: () => void;
+  message?: string;
+  children?: JSX.Element;
+};
+
+export function PickerDialog<T extends PickerItem>(props: PickerDialogProps<T>) {
   const size = useDialogSize(props);
   const router = useOverlay();
+  const remember = () =>
+    props.rememberSelection !== false &&
+    props.initialItem !== 'cancel' &&
+    (props.rememberSelection === true || props.items[0]?.id !== 'cancel');
   return (
     <Dialog
       title={props.title}
@@ -151,10 +162,13 @@ export function PickerDialog<T extends PickerItem>(
             onCursorChange={props.onCursorChange}
             initialCursor={Math.max(
               0,
-              props.items.findIndex(item => item.id === (props.initialItem ?? router.selections.get(props.title))),
+              props.items.findIndex(
+                item =>
+                  item.id === (props.initialItem ?? (remember() ? router.selections.get(props.title) : undefined)),
+              ),
             )}
             onHighlight={item => {
-              router.selections.set(props.title, item.id);
+              if (remember()) router.selections.set(props.title, item.id);
               props.onHighlight?.(item);
             }}
             visibleRows={size.visibleRows}
@@ -164,8 +178,6 @@ export function PickerDialog<T extends PickerItem>(
     </Dialog>
   );
 }
-
-const pasteTextDecoder = new TextDecoder();
 
 /** Mask a secret string while optionally showing at most the final N chars once length exceeds N. */
 export function maskSecretValue(value: string, revealLast = 0): string {
@@ -187,6 +199,10 @@ export function TextEntry(props: {
   label: string;
   onSubmit(value: string): unknown;
   onCancel?: () => void;
+  /** Disable keyboard, paste, and Esc input (for example while a parent task is busy). */
+  isActive?: boolean;
+  /** Optional available dialog width for cursor window slicing. */
+  width?: number;
   /** Clear the input after a valid submission unless the caller returns `false` (default `true`). */
   clearOnSubmit?: boolean;
   /** Optional synchronous validator; returning an error string preserves the current input. */
@@ -207,59 +223,43 @@ export function TextEntry(props: {
   readClipboard?: () => Promise<string | undefined>;
 }) {
   const theme = useTheme();
-  const [value, setValue] = createSignal(props.initialValue ?? '');
-  const [validationError, setValidationError] = createSignal('');
+  const terminal = useTerminalSize();
   const maxLength = () => props.maxLength ?? 2048;
-  const appendText = (raw: string, fromPaste: boolean) => {
-    const clean = fromPaste
-      ? sanitizePastedEntry(raw, Boolean(props.stripWhitespace))
-      : safeText(raw).replace(/[\r\n]/g, '');
-    if (!clean) return;
-    setValidationError('');
-    setValue(previous => {
-      const combined = previous + clean;
-      const normalized = fromPaste && props.stripWhitespace ? combined.trim() : combined;
-      return normalized.slice(0, maxLength());
-    });
-  };
-  let pastingClipboard = false;
+  const initialText = clampGraphemeLength(
+    sanitizeInlineInput(props.initialValue ?? '', Boolean(props.stripWhitespace)),
+    props.maxLength ?? 2048,
+  );
+  const [state, setState] = createSignal<CursorEditState>({text: initialText, cursor: initialText.length});
+  const [validationError, setValidationError] = createSignal('');
+  const active = () => props.isActive !== false;
   let submitting = false;
   let mounted = true;
+  const applyState = (next?: CursorEditState) => {
+    if (!next) return;
+    if (next.text !== state().text) setValidationError('');
+    setState(next);
+  };
+  const insertPasted = (raw: string) => {
+    const clean = sanitizePastedEntry(raw, Boolean(props.stripWhitespace));
+    if (!clean) return;
+    applyState(insertAtCursor(state(), clean, false, maxLength()));
+  };
   onCleanup(() => {
     mounted = false;
-    setValue('');
+    setState({text: '', cursor: 0});
   });
-  const pasteFromClipboard = () => {
-    if (pastingClipboard) return;
-    pastingClipboard = true;
-    const reader = props.readClipboard ?? readClipboardText;
-    void Promise.resolve()
-      .then(() => reader())
-      .then(text => {
-        if (mounted && text) appendText(text, true);
-      })
-      .catch(() => {
-        /* Clipboard unavailable on this host; ignore silently. */
-      })
-      .finally(() => {
-        pastingClipboard = false;
-      });
-  };
-  const pasteEnabled = useInputEnabled();
-  usePaste(event => {
-    if (!pasteEnabled() || event.defaultPrevented || event.propagationStopped) return;
-    event.preventDefault();
-    event.stopPropagation();
-    appendText(pasteTextDecoder.decode(event.bytes), true);
+  const pasteFromClipboard = useInlinePaste({
+    active: () => active() && !submitting,
+    readClipboard: props.readClipboard,
+    onText: insertPasted,
   });
   createKeybindings(
     {
       Select: {
         'select:accept': () => {
           if (submitting) return;
-          const raw = value();
+          const raw = state().text;
           const submitted = props.stripWhitespace ? raw.trim() : raw;
-          if (!props.allowEmpty && !submitted.trim()) return;
           if (props.validate) {
             const problem = props.validate(submitted);
             if (problem) {
@@ -267,6 +267,7 @@ export function TextEntry(props: {
               return;
             }
           }
+          if (!props.allowEmpty && !submitted.trim()) return;
           setValidationError('');
           let result: unknown;
           try {
@@ -280,7 +281,9 @@ export function TextEntry(props: {
             void Promise.resolve(result)
               .then(
                 resolved => {
-                  if (mounted && resolved !== false && props.clearOnSubmit !== false && value() === raw) setValue('');
+                  if (mounted && resolved !== false && props.clearOnSubmit !== false && state().text === raw) {
+                    setState({text: '', cursor: 0});
+                  }
                 },
                 error => {
                   if (mounted) setValidationError(describeDialogError(error));
@@ -291,7 +294,9 @@ export function TextEntry(props: {
               });
             return;
           }
-          if (result !== false && props.clearOnSubmit !== false && value() === raw) setValue('');
+          if (result !== false && props.clearOnSubmit !== false && state().text === raw) {
+            setState({text: '', cursor: 0});
+          }
         },
         ...(props.onCancel
           ? {
@@ -303,48 +308,48 @@ export function TextEntry(props: {
       },
     },
     {
+      isActive: active,
       onKey: (input, key) => {
-        if (key.eventType === 'release') return;
-        const lower = input.toLowerCase();
-        if ((key.ctrl || key.super || key.meta) && lower === 'v') {
-          pasteFromClipboard();
+        if (key.eventType === 'release' || submitting) return;
+        if (props.stripWhitespace && (input.length > 1 || /[\r\n]/.test(input))) {
+          insertPasted(input);
           return true;
         }
-        if (
-          key.ctrl ||
-          key.meta ||
-          key.super ||
-          key.escape ||
-          key.return ||
-          key.tab ||
-          key.upArrow ||
-          key.downArrow ||
-          key.leftArrow ||
-          key.rightArrow
-        )
-          return;
-        if (key.backspace || key.delete) {
-          setValidationError('');
-          setValue(previous => backspaceUnicode(previous));
-        } else if (input) appendText(input, input.length > 1 || /[\r\n]/.test(input));
-        else return;
-        return true;
+        const result = applyCursorEditKey(state(), input, key, maxLength(), pasteFromClipboard);
+        if (result.next) applyState(result.next);
+        return result.handled ? true : undefined;
       },
     },
   );
-  const display = () =>
-    props.hidden ? maskSecretValue(value(), props.revealLast ?? 0) : props.mask ? props.mask(value()) : value();
   const stacked = () => Boolean(props.multiline || props.examples !== undefined || props.label.length > 28);
+  const fieldWidth = () => {
+    const columns = props.width ?? (terminal().columns || 80);
+    const prefix = stacked() ? 2 : stringCells(safeText(props.label)) + 2;
+    return Math.max(8, columns - 4 - prefix);
+  };
+  const rendered = () => {
+    const current = state();
+    if (props.hidden) {
+      const masked = maskSecretValue(current.text, props.revealLast ?? 0);
+      return sliceCursorWindow(masked, masked.length, fieldWidth());
+    }
+    if (props.mask) {
+      const masked = props.mask(current.text);
+      const cursor = masked.length === current.text.length ? current.cursor : masked.length;
+      return sliceCursorWindow(masked, cursor, fieldWidth());
+    }
+    return sliceCursorWindow(current.text, current.cursor, fieldWidth());
+  };
   return (
     <>
-      <Show when={stacked()} fallback={<TextLine>{`${props.label}: ${display()}▏`}</TextLine>}>
+      <Show when={stacked()} fallback={<TextLine>{`${props.label}: ${rendered()}`}</TextLine>}>
         <TextLine color={theme.color('foregroundMuted')}>{props.label}</TextLine>
-        <TextLine>{`❯ ${display()}▏${!value() && props.placeholder ? `  ${safeText(props.placeholder)}` : ''}`}</TextLine>
+        <TextLine>{`❯ ${rendered()}${!state().text && props.placeholder ? `  ${safeText(props.placeholder)}` : ''}`}</TextLine>
         <Show when={props.examples}>
           {examples => <TextLine color={theme.color('foregroundMuted')}>{examples()}</TextLine>}
         </Show>
       </Show>
-      <Show when={validationError()}>{err => <TextLine color={theme.color('warning')}>{err()}</TextLine>}</Show>
+      <Show when={validationError()}>{err => <TextLine color={theme.color('error')}>{err()}</TextLine>}</Show>
       {props.hint ? <KeyHint keys="" label={props.hint} /> : <KeyHint keys="Enter Esc" label="save · close" />}
     </>
   );
@@ -356,10 +361,26 @@ export function Detail(props: {text: string; visibleRows?: number; onBack?: () =
   const limit = () => Math.max(1, props.visibleRows ?? 10);
   const max = () => Math.max(0, lines().length - limit());
   const start = () => Math.min(offset(), max());
-  useKeymap({
-    submit: () => props.onBack?.(),
-    previous: () => setOffset(Math.max(0, start() - 1)),
-    next: () => setOffset(Math.min(max(), start() + 1)),
+  const page = () => Math.max(1, limit() - 1);
+  const scrollTo = (next: number) => {
+    setOffset(Math.max(0, Math.min(max(), next)));
+  };
+  createKeybindings({
+    Select: {
+      'select:accept': () => props.onBack?.(),
+      'select:previous': stroke => {
+        if (stroke.key === 'j' || stroke.key === 'k') return false;
+        scrollTo(start() - 1);
+      },
+      'select:next': stroke => {
+        if (stroke.key === 'j' || stroke.key === 'k') return false;
+        scrollTo(start() + 1);
+      },
+      'select:pageUp': () => scrollTo(start() - page()),
+      'select:pageDown': () => scrollTo(start() + page()),
+      'select:first': () => scrollTo(0),
+      'select:last': () => scrollTo(max()),
+    },
   });
   return (
     <>
@@ -378,6 +399,18 @@ export function Detail(props: {text: string; visibleRows?: number; onBack?: () =
         </TextLine>
       </Box>
       <TextLine>{`${start() + 1}–${Math.min(lines().length, start() + limit())}/${lines().length}${props.text.length > 262144 ? ' · truncated' : ''}`}</TextLine>
+      <Show when={max() > 0 || props.onBack}>
+        <KeyHint
+          keys=""
+          label={
+            max() > 0
+              ? props.onBack
+                ? '↑/↓ · PgUp/PgDn · Home/End · Enter back'
+                : '↑/↓ · PgUp/PgDn · Home/End'
+              : 'Enter back'
+          }
+        />
+      </Show>
     </>
   );
 }

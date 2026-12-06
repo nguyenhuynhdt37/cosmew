@@ -324,7 +324,7 @@ test('Esc aborts once and drains pending operation before permitting another act
     await waitLoaded(view);
     await choose(view, 'remote');
     await choose(view, 'Connect');
-    expect(view.frame()).toContain('reconnect…');
+    expect(view.frame()).toContain('Reconnecting and discovering tools…');
     await view.press('\x1b');
     expect(signal?.aborted).toBe(true);
     expect(view.frame()).toContain('waiting for cleanup');
@@ -1029,5 +1029,117 @@ describe('McpManagerDialog Ink/Solid frame equivalence', () => {
         await solid.unmount();
       }
     });
+  }
+});
+
+test('single-key c/d/r navigation only fires at top-level list without active filter and never steals keys in detail or tools view', async () => {
+  const actions: McpManagementAction[] = [];
+  const connected: McpManagerSnapshot = {
+    ...snapshot,
+    servers: [
+      {
+        ...snapshot.servers[0]!,
+        name: 'docs',
+        connection: 'connected',
+        auth: {state: 'not-required'},
+        toolCount: 1,
+        tools: [{name: 'search_docs', description: 'Search docs'}],
+      },
+    ],
+  };
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => connected,
+    manageMcp: async action => {
+      actions.push(action);
+      return {snapshot: connected};
+    },
+  });
+  const view = await renderSolid(() => <McpManagerDialog width={90} />, {client: fixture.client, width: 90, rows: 30});
+  try {
+    await waitLoaded(view);
+    await choose(view, 'docs');
+    await view.press('d');
+    await view.press('r');
+    await view.press('c');
+    expect(view.frame()).toContain('View tools');
+    expect(view.frame()).not.toContain('Search official registry');
+
+    await choose(view, 'View tools');
+    await view.press('d');
+    await view.press('r');
+    expect(view.frame()).toContain('docs tools');
+    expect(view.frame()).toContain('search_docs');
+    expect(actions).toHaveLength(0);
+
+    await view.press('\x1b');
+    await view.press('\x1b');
+    await view.press('/docs');
+    await view.press(enter);
+    await view.press('d');
+    expect(view.frame()).toContain('1 of 1 servers');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('friendly progress text, Configuration diagnostics first item, mid-line cursor editing, and natural stdio args', async () => {
+  const {parseMcpArgsInput} = await import('./server-form');
+  expect(parseMcpArgsInput('-y @org/mcp --dir "my folder" --flag=\'a b\'')).toEqual({
+    ok: true,
+    args: ['-y', '@org/mcp', '--dir', 'my folder', '--flag=a b'],
+  });
+  expect(parseMcpArgsInput('["--port" "3000"]')).toEqual({ok: true, args: ['--port', '3000']});
+  expect(parseMcpArgsInput('--dir "unclosed').ok).toBe(false);
+
+  const actions: McpManagementAction[] = [];
+  let finishAction!: () => void;
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => ({...snapshot, problems: ['Invalid server entry']}),
+    manageMcp: async action => {
+      actions.push(action);
+      if (action.type === 'login' || action.type === 'disable') {
+        await new Promise<void>(resolve => {
+          finishAction = resolve;
+        });
+      }
+      return {snapshot};
+    },
+  });
+  const view = await renderSolid(() => <McpManagerDialog width={90} />, {client: fixture.client, width: 90, rows: 30});
+  try {
+    await waitLoaded(view);
+    // Configuration diagnostics appears at the very top before servers
+    expect(view.frame()).toContain('❯ Configuration diagnostics (1)');
+
+    await choose(view, 'remote');
+    await choose(view, 'Disable');
+    expect(view.frame()).toContain('Disconnecting server…');
+    finishAction();
+    await waitLoaded(view);
+
+    await choose(view, 'Advanced settings');
+    await choose(view, 'Sign in');
+    expect(view.frame()).toContain('Waiting for browser sign-in…');
+    finishAction();
+    await waitLoaded(view);
+
+    await view.press('\x1b');
+    await view.press('\x1b');
+    await choose(view, 'Set up manually');
+    await choose(view, 'Local server');
+    await view.press('nat-srv');
+    await view.press(enter);
+    // Mid-line cursor editing with Left arrow + Backspace + insert
+    await view.press('nodx');
+    await view.press('\x1b[D'); // Left before x
+    await view.press('e');
+    await view.press('\x1b[C'); // Right after x
+    await view.press('\x7f'); // Backspace deletes x -> 'node'
+    await view.press(enter);
+    await view.press('-y @example/srv --root "my dir"');
+    await view.press(enter);
+    expect(view.frame()).toContain('Add local nat-srv: node -y @example/srv --root my dir');
+  } finally {
+    await view.unmount();
   }
 });

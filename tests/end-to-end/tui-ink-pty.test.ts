@@ -130,7 +130,7 @@ test.skipIf(process.platform === 'win32')(
       await wait('draft beside diff');
       await send('\x03'); // Clear the draft before moving focus.
       await send('\t');
-      await wait('esc prompt');
+      await wait('tab prompt');
       const prompt = ['# Test plan', ...Array.from({length: 396}, (_, index) => `Check ${index}`)].join('\n');
       await send(`\x1b[200~${prompt}\x1b[201~`);
       await wait('❯ [Pasted text #1 +396 lines]');
@@ -139,7 +139,7 @@ test.skipIf(process.platform === 'win32')(
       expect(screen.text()).not.toContain('Diff · Focused');
       await send('\x15');
       await send('\t');
-      await wait('esc prompt');
+      await wait('tab prompt');
       await send('\x1b[B');
       await wait('B_CHANGE_00');
       await send('\x1b[A');
@@ -161,14 +161,14 @@ test.skipIf(process.platform === 'win32')(
       await send('\x1b[<0;100;6M');
       await wait('B_CHANGE_00');
       await send('\r');
-      await wait('esc back');
+      await wait('esc files');
       await send('\x1b[B'); // In detail, arrows scroll instead of selecting a file.
       await send('\x1b[<65;100;15M'.repeat(30));
       await wait('B_CHANGE_79');
       await send('\x1b[<64;100;15M'.repeat(30));
       await wait('B_CHANGE_00');
       await send('\x1b');
-      await wait('esc prompt');
+      await wait('tab prompt');
       await send('\x1b');
       await wait('tab focus');
 
@@ -804,7 +804,7 @@ test.skipIf(process.platform === 'win32')(
       };
       await wait('manual mode on');
       await wait('needle second');
-      const summary = 'Ran 1 shell command (click or ctrl+o to expand)';
+      const summary = 'Ran 1 shell command (click or alt+enter to expand)';
       const summaryRow = () => {
         const row = screen
           .text()
@@ -948,7 +948,7 @@ globalThis.fetch = async (input, init) => {
       expect(existsSync(state)).toBe(false);
       launch();
       await waitForPaint(['Choose a theme', 'Step 1 of 4', 'To change this later, run /theme', 'Enter to select']);
-      const auth = ['Connect an account', 'Step 2 of 4', 'Skip for now', 'Enter to select · Esc to close'];
+      const auth = ['Connect an account', 'Step 2 of 4', 'Skip for now', 'Enter to select · Esc back'];
       write('\r');
       await waitForPaint(auth);
       expect(completed()).toEqual(['theme']);
@@ -974,7 +974,7 @@ globalThis.fetch = async (input, init) => {
         'Step 4 of 4',
         'Trust grants no tool permissions.',
         'Yes, I trust this folder',
-        'Enter to confirm',
+        'Enter confirm',
       ]);
       expect(completed()).toEqual(completedOnboarding);
       // The cursor move may repaint only the pointer cell.
@@ -986,7 +986,7 @@ globalThis.fetch = async (input, init) => {
       write('/config');
       await waitForPaint(['/config']);
       write('\r');
-      await waitForPaint(['Settings', 'Search settings…', 'Esc to close']);
+      await waitForPaint(['Settings', 'Press / to filter…', 'Esc to close']);
       write('Theme');
       await waitForPaint(['Theme', '(Enter to choose)', 'Esc to close']);
       write('\x1b');

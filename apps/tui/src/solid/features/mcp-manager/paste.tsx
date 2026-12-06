@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {createSignal, Show} from 'solid-js';
 import type {McpImportCandidate, McpManagedServer, McpManagerSnapshot} from '@cosmew/sdk';
+import {maskPasteSnippetLine} from '../../../core/features/mcp-manager/setup';
 import {useClient} from '../../contexts/client';
-import {TextLine} from '../../ui';
-import {maskSecretValue} from '../picker';
+import {safeText, TextLine} from '../../ui';
 import {CandidateReview} from './review';
 import {
   SetupFrame,
@@ -35,11 +35,13 @@ export function PasteSetup(props: SetupProps) {
   const [cursor, setCursor] = createSignal(0);
 
   const lines = () => text().split('\n');
-  const masked = () =>
-    lines()
+  const maskedLines = () => lines().map(line => maskPasteSnippetLine(safeText(line)));
+  const previewText = () =>
+    maskedLines()
       .slice(-3)
-      .map(line => maskSecretValue(line))
+      .map(item => item.text)
       .join('\n  ');
+  const hasMaskedValues = () => maskedLines().some(item => item.masked);
   const submit = () => {
     if (!text().trim()) {
       setProblems(['Paste a link, command or setup snippet first.']);
@@ -108,9 +110,11 @@ export function PasteSetup(props: SetupProps) {
                   <TextLine>
                     Paste a URL, a command (npx …, uvx …, docker …), or the JSON from the server’s README.
                   </TextLine>
-                  <TextLine>{text() ? `❯ ${masked()}▏` : '❯ Paste here ▏'}</TextLine>
+                  <TextLine>{text() ? `❯ ${previewText()}▏` : '❯ Paste here ▏'}</TextLine>
                   <Show when={text()}>
-                    <TextLine>{`${lines().length} ${lines().length === 1 ? 'line' : 'lines'} entered · hidden for privacy`}</TextLine>
+                    <TextLine>
+                      {`${lines().length} ${lines().length === 1 ? 'line' : 'lines'} entered${hasMaskedValues() ? ' · sensitive values masked' : ''}`}
+                    </TextLine>
                   </Show>
                   <Show when={task.busy()}>
                     <TextLine>{task.cancelling() ? '◌ Cancelling…' : '◌ Reading setup…'}</TextLine>

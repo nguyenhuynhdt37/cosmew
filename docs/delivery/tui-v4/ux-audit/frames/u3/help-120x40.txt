@@ -2,8 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
-
+ ▀██▄██▀   /model · /resume · /help
 
 
 
@@ -30,11 +29,12 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Type a message
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ! for shell mode        esc esc to clear input             ctrl+shift+_ to undo
-  / for commands          shift+tab to cycle modes           ctrl+z to suspend
-  @ for file paths        shift+↑/↓ to change effort         opt+p to switch model
-                          ctrl+o to see full transcript      ctrl+s to stash prompt
-                          ctrl+t to toggle tasks             ctrl+g to edit in $EDITOR
-                          backslash (\) then enter for       ctrl+v to paste image
-                          newline                            ctrl+b to background task
-                                                             /keybindings to customize
+  ! for shell mode                   esc esc to clear input                         ctrl+shift+_ to undo
+  / for commands                     shift+tab to cycle modes                       ctrl+enter to send now
+  @ for file paths                   shift+↑/↓ to change effort                     ctrl+z to suspend
+  ctrl+r to search history           ctrl+o to see full transcript                  opt+p to switch model
+  ctrl+j for newline                 ctrl+t to toggle tasks                         ctrl+s to stash prompt
+                                     backslash (\) then enter for newline           ctrl+g to edit in $EDITOR
+                                                                                    ctrl+v to paste image
+                                                                                    ctrl+b to background task
+                                                                                    /keybindings to customize

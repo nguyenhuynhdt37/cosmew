@@ -159,3 +159,42 @@ test('subagent observer respects opt-out, minimum bound and disposal', async () 
   }
   expect(stops).toBe(2);
 });
+
+test('deduplicates notices with identical sanitized text and severity, refreshing position and timer', async () => {
+  let state!: ReturnType<typeof useNotices>;
+  const view = await renderSolid(
+    () => {
+      state = useNotices(4, {durationMs: 90});
+      return <Notices notices={state.notices()} width={60} />;
+    },
+    {client: createClientFixture().client, width: 60},
+  );
+  try {
+    state.addNotice('Copied to clipboard');
+    state.addNotice('Saved config');
+    await Bun.sleep(50);
+    // Duplicate with ANSI codes sanitizes to the same text + severity, moves to end, and refreshes the timer.
+    state.addNotice('\x1b[32mCopied to clipboard');
+    // Same text with a different severity stays separate.
+    state.addNotice({text: 'Copied to clipboard', severity: 'warning'});
+    await view.flush();
+
+    expect(state.notices().map(n => [n.text, n.severity])).toEqual([
+      ['Saved config', undefined],
+      ['Copied to clipboard', undefined],
+      ['Copied to clipboard', 'warning'],
+    ]);
+
+    // At t=105ms, the first 'Saved config' expired (t=0+90ms), while the refreshed 'Copied to clipboard' stays alive.
+    await Bun.sleep(55);
+    await view.flush();
+    expect(state.notices().map(n => n.text)).toEqual(['Copied to clipboard', 'Copied to clipboard']);
+
+    // After another 60ms, the refreshed notices expire cleanly too.
+    await Bun.sleep(60);
+    await view.flush();
+    expect(state.notices()).toEqual([]);
+  } finally {
+    await view.unmount();
+  }
+});

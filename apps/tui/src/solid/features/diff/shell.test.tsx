@@ -49,16 +49,17 @@ test('/diff at 120 columns opens the side panel beside the default transcript an
   }
 });
 
-test('/diff at 80 columns reports the panel width requirement and retains an editable composer', async () => {
+test('/diff at 80 columns opens the full-width Diff dialog and Esc returns to an editable composer', async () => {
   const {client} = fixture();
   const view = await renderSolid(() => <SolidShell />, {client, width: 80, rows: 36});
   try {
     await view.press('/diff');
     await view.press('\r');
-    expect(view.frame()).toContain(DIFF_PANEL_RESIZE_MESSAGE);
-    expect(view.frame()).not.toContain('/diff · all');
-    expect(view.frame()).not.toContain('first.ts content');
-    expect(view.frame()).not.toContain('source: Uncommitted');
+    expect(view.frame()).toContain('Diff');
+    expect(view.frame()).toContain('layer: all');
+    expect(view.frame()).toContain('first.ts');
+    expect(view.frame()).toContain('source: Uncommitted');
+    await view.press('\x1b');
     expect(view.frame()).toContain('shift+tab permissions');
     await view.press('draft');
     expect(view.frame()).toContain('❯ draft');
@@ -107,7 +108,7 @@ test('Tab focuses the panel, detail Escape returns to its list, and a second Esc
   const view = await renderSolid(() => <SolidShell initialCommand="/diff" />, {client, width: 120, rows: 36});
   try {
     await view.press('\t');
-    expect(view.frame()).toContain('esc prompt');
+    expect(view.frame()).toContain('tab prompt');
     await view.press('j');
     expect(view.frame()).toContain('2/2 second.ts');
     expect(view.frame()).not.toContain('❯ j');

@@ -7,7 +7,6 @@
      Strict · May block · Look for up-to-date evidence for every requirement b…
 
  No verdict yet. The host checks requirements against tool results.
- Fix `src/x.ts` and run `bun test tests/x.test.ts`
- Sửa `src/x.ts` rồi chạy `bun test …`
+ Select a mode above to enable checks.
 
  ↑↓ move · Enter apply/expand · d save default · Esc close

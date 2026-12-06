@@ -3,7 +3,7 @@ import {createSignal, Match, Show, Switch} from 'solid-js';
 import type {SkillVisibility} from '@cosmew/contracts';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box, Rule, useDialogRows} from '../../ui';
+import {Box, Rule, TextLine, useDialogRows} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 import {AgentsDialog} from '../agents';
@@ -30,12 +30,20 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const [mcpInitialAdd, setMcpInitialAdd] = createSignal(Boolean(props.initialMcpAdd));
   const [subflowLocked, setSubflowLocked] = createSignal(false);
   const [fullscreenChild, setFullscreenChild] = createSignal(false);
+  const [skillsFlushError, setSkillsFlushError] = createSignal('');
+  const [pendingTab, setPendingTab] = createSignal<ExtensionTab>();
 
   const selectTab = async (next: ExtensionTab) => {
     if (next === tab() || subflowLocked() || fullscreenChild()) return;
     if (tab() === 'Skills' && props.onFlushSkills) {
       const ok = await props.onFlushSkills();
-      if (!ok) return;
+      if (!ok) {
+        setPendingTab(next);
+        setSkillsFlushError('Could not save skill visibility.');
+        return;
+      }
+      setPendingTab(undefined);
+      setSkillsFlushError('');
     }
     if (tab() === 'MCP') setMcpInitialAdd(false);
     setSubflowLocked(false);
@@ -59,7 +67,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
     {isActive: () => !subflowLocked() && !fullscreenChild()},
   );
 
-  const innerRows = () => Math.max(1, size.visibleRows - 2);
+  const innerRows = () => Math.max(1, size.visibleRows - (fullscreenChild() ? 0 : subflowLocked() ? 2 : 3));
   const compact = () => size.width < 68;
   const compactLabels = () =>
     size.width < 48 ? {Plugins: 'Plug', Hooks: 'Hook', Skills: 'Skill', Agents: 'Agent'} : undefined;
@@ -95,6 +103,9 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
             onSelect={next => void selectTab(next as ExtensionTab)}
             isActive={!subflowLocked()}
           />
+          <Show when={!subflowLocked()}>
+            <TextLine color={theme.color('foregroundMuted')}>Tab/Shift+Tab switch tabs</TextLine>
+          </Show>
         </Show>
         <Switch>
           <Match when={tab() === 'MCP'}>
@@ -126,6 +137,19 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
               width={size.width}
               visibleRows={innerRows()}
               onChange={changes => props.onSkillChange?.(changes)}
+              onFlush={props.onFlushSkills}
+              saveError={skillsFlushError()}
+              onClearSaveError={() => {
+                setSkillsFlushError('');
+                setPendingTab(undefined);
+              }}
+              onRetrySuccess={() => {
+                const next = pendingTab();
+                setSkillsFlushError('');
+                setPendingTab(undefined);
+                if (next) setTab(next);
+              }}
+              onSubflowChange={setSubflowLocked}
             />
           </Match>
           <Match when={tab() === 'Agents'}>

@@ -1,8 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import {sessionDisplayCost, type SessionUsageDisplay} from '../../../core/features/usage/logic';
-import {createMemo, For, mergeProps, Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {createEffect, createMemo, For, mergeProps, onCleanup, Show} from 'solid-js';
+import {useRenderer, type JSX} from '@opentui/solid';
 import {nextGrapheme, textWidth} from '../../../input/text';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {useBindingLabel} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
@@ -20,7 +21,7 @@ import {
 } from '../../ui';
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
-import {editorName, visualRows} from '../../../core/features/composer/logic';
+import {editorName, isBashDraft, visualRows} from '../../../core/features/composer/logic';
 import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
 import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
 
@@ -40,7 +41,7 @@ export function QueuedMessages(props: {messages: readonly string[]; width: numbe
   const ui = useUiTheme();
   const terminal = useTerminalSize();
   const send = useBindingLabel('Chat', 'chat:sendNow');
-  const sendKey = () => send().split('/').at(-1) ?? '';
+  const sendKey = () => send().split('/')[0] ?? '';
   const limit = () => Math.max(1, Math.min(5, Math.floor((terminal().rows - 8) / 4)));
   const title = () => `Queued · ${props.messages.length}`;
   return (
@@ -81,7 +82,12 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
     const controller = props.controller;
     const prevKey = previous().split('/')[0]!;
     const nextKey = next().split('/')[0]!;
+    const sendKey = send().split('/')[0]!;
+    const completeKey = complete().split('/')[0]!;
+    const dismissKey = dismiss().split('/')[0]!;
     const newlineKey = newline().split('/')[0]!;
+    const modeKey = mode().split('/')[0]!;
+    const historyKey = history().split('/')[0]!;
     const compact = props.width < 56;
     const suggestions = [[prevKey, nextKey].filter(key => key !== 'unbound').join('/'), compact ? '' : 'select'];
     const enterAction =
@@ -94,25 +100,25 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
           : 'insert';
     const hints = controller.items.length
       ? [
-          [send(), enterAction],
-          [complete(), compact ? 'fill' : 'complete'],
+          [sendKey, enterAction],
+          [completeKey, compact ? 'fill' : 'complete'],
           suggestions,
-          [dismiss(), compact ? '' : 'dismiss'],
+          [dismissKey, compact ? '' : 'dismiss'],
         ]
       : controller.startupSuggestion
         ? [
-            [[complete(), '→'].filter(key => key !== 'unbound').join('/'), 'accept suggestion'],
-            [mode(), 'permissions'],
+            [[completeKey, '→'].filter(key => key !== 'unbound').join('/'), 'accept suggestion'],
+            [modeKey, 'permissions'],
             ['/', 'commands'],
             ...(controller.workspaceAccess ? [['@', 'files']] : []),
-            [history(), 'history'],
+            [historyKey, 'history'],
           ]
         : [
-            [send(), controller.busy ? 'queue' : props.bash ? 'run shell' : 'send'],
+            [sendKey, controller.busy ? 'queue' : props.bash ? 'run shell' : 'send'],
             [newlineKey, 'new line'],
-            [mode(), 'permissions'],
+            ...(!controller.busy ? [[modeKey, 'permissions']] : []),
             ...(!controller.draft.value && !controller.busy
-              ? [['/', 'commands'], ...(controller.workspaceAccess ? [['@', 'files']] : []), [history(), 'history']]
+              ? [['/', 'commands'], ...(controller.workspaceAccess ? [['@', 'files']] : []), [historyKey, 'history']]
               : []),
           ];
     const vimHint = controller.vimMode === 'INSERT' ? '-- INSERT --' : '';
@@ -192,7 +198,7 @@ export function ComposerView(props: ComposerViewProps) {
     return props.placeholder ?? (suggestion ? `Suggestion · ${suggestion}` : 'Type a message');
   };
   // `#` is only a dispatch prefix now: it keeps the normal prompt and rules (spec 2).
-  const mode = () => (props.controller.draft.value.startsWith('!') ? 'bash' : 'prompt');
+  const mode = () => (isBashDraft(props.controller.draft) ? 'bash' : 'prompt');
   const promptColor = () =>
     mode() === 'bash' ? ui.color('bashMode') : theme.color(props.controller.busy ? 'foregroundMuted' : 'foreground');
   const ruleColor = () => (mode() === 'bash' ? ui.color('bashMode') : undefined);
@@ -237,7 +243,71 @@ export function ComposerView(props: ComposerViewProps) {
   const multilineLabel = () =>
     `Multiline · line ${displayValue().slice(0, displayCursor()).split('\n').length}/${multiline()}`;
   const slot = () =>
-    props.controller.slotNotice || (props.controller.pasteDeletedHint ? 'ctrl+y to paste deleted text' : '');
+    props.controller.slotNotice ||
+    (!props.controller.exitKey && props.controller.pasteDeletedHint ? 'ctrl+y to paste deleted text' : '');
+
+  let renderer: ReturnType<typeof useRenderer> | undefined;
+  try {
+    renderer = useRenderer();
+  } catch {
+    renderer = undefined;
+  }
+  const inputEnabled = useInputEnabled(() => isActive());
+  const imeActive = () =>
+    outerWidth() >= 6 && inputEnabled() && !props.controller.search && !props.controller.shortcuts;
+  const imeCaret = createMemo(() => {
+    if (!imeActive()) return null;
+    const prefixCells = textWidth(marker());
+    if (!displayValue()) {
+      return {row: 0, col: Math.min(Math.max(0, outerWidth() - 1), prefixCells)};
+    }
+    const visRow = Math.max(0, cursorRow() - first());
+    const currentRow = visibleRows()[visRow];
+    const offset = currentRow ? Math.max(0, Math.min(currentRow.text.length, displayCursor() - currentRow.start)) : 0;
+    const beforeWidth = currentRow ? textWidth(safeText(currentRow.text.slice(0, offset))) : 0;
+    return {row: visRow, col: Math.min(Math.max(0, outerWidth() - 1), prefixCells + beforeWidth)};
+  });
+  let inputBox: {screenX: number; screenY: number; isDestroyed?: boolean} | undefined;
+  let ownedCursor = false;
+  let lastCursorKey = '';
+  const syncImeCursor = () => {
+    if (typeof renderer?.setCursorPosition !== 'function') return;
+    const caretPos = imeCaret();
+    if (!caretPos) {
+      if (ownedCursor) {
+        renderer.setCursorPosition(0, 0, false);
+        ownedCursor = false;
+        lastCursorKey = '';
+      }
+      return;
+    }
+    if (!inputBox || inputBox.isDestroyed) return;
+    const x = Math.trunc(inputBox.screenX) + caretPos.col + 1;
+    const y = Math.trunc(inputBox.screenY) + caretPos.row + 1;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) return;
+    const key = `${x}:${y}`;
+    if (ownedCursor && lastCursorKey === key) return;
+    renderer.setCursorPosition(x, y, true);
+    ownedCursor = true;
+    lastCursorKey = key;
+  };
+  createEffect(() => {
+    const caretPos = imeCaret();
+    if (!caretPos) {
+      if (ownedCursor && typeof renderer?.setCursorPosition === 'function') {
+        renderer.setCursorPosition(0, 0, false);
+        ownedCursor = false;
+        lastCursorKey = '';
+      }
+      return;
+    }
+    syncImeCursor();
+  });
+  onCleanup(() => {
+    if (ownedCursor && typeof renderer?.setCursorPosition === 'function') {
+      renderer.setCursorPosition(0, 0, false);
+    }
+  });
 
   return (
     <Show
@@ -253,13 +323,13 @@ export function ComposerView(props: ComposerViewProps) {
         fallback={
           <Show when={props.controller.search}>
             {search => {
-              const found = createMemo(
-                () =>
+              const found = createMemo(() => {
+                const needle = search().query.normalize('NFC').toLocaleLowerCase();
+                return (
                   props.controller.searchFound ??
-                  search().entries.filter(e =>
-                    e.content.toLocaleLowerCase().includes(search().query.toLocaleLowerCase()),
-                  ),
-              );
+                  search().entries.filter(e => e.content.normalize('NFC').toLocaleLowerCase().includes(needle))
+                );
+              });
               const matches = createMemo(() => found().map(e => e.content));
               const timestamps = createMemo(() => {
                 const items = found();
@@ -277,6 +347,12 @@ export function ComposerView(props: ComposerViewProps) {
                     selected={search().selected}
                     width={outerWidth()}
                     notice={props.controller.notice || undefined}
+                    onSelect={index => props.controller.searchSelect(index)}
+                    onAccept={index => {
+                      props.controller.searchSelect(index);
+                      props.controller.acceptSearch();
+                    }}
+                    onScroll={delta => props.controller.searchMove(delta)}
                   />
                 </Box>
               );
@@ -290,7 +366,15 @@ export function ComposerView(props: ComposerViewProps) {
             {props.activity}
           </Show>
           <Show when={!compactExit() && props.controller.items.length > 0}>
-            <Autocomplete items={props.controller.items} selected={props.controller.selected} width={outerWidth()} />
+            <Autocomplete
+              items={props.controller.items}
+              selected={props.controller.selected}
+              query={props.controller.completionQuery}
+              width={outerWidth()}
+              onSelect={index => props.controller.selectCompletion(index)}
+              onAccept={index => props.controller.acceptCompletionAt(index)}
+              onScroll={delta => props.controller.moveCompletion(delta)}
+            />
           </Show>
           <Show when={!compactExit() && !props.controller.items.length && (slot() || multiline() > 1)}>
             <Box width={outerWidth()} paddingX={2} justifyContent={slot() ? 'flex-end' : 'flex-start'} minWidth={0}>
@@ -307,7 +391,7 @@ export function ComposerView(props: ComposerViewProps) {
                 }
               >
                 <Show
-                  when={props.controller.pasteDeletedHint && !props.controller.slotNotice}
+                  when={!props.controller.exitKey && props.controller.pasteDeletedHint && !props.controller.slotNotice}
                   fallback={
                     <Text wrap="truncate-end" color={ui.color('dim')}>
                       {slot()}
@@ -332,7 +416,15 @@ export function ComposerView(props: ComposerViewProps) {
             </Box>
           </Show>
           <Rule width={outerWidth()} color={ruleColor()} />
-          <Box flexDirection="column" width={outerWidth()} minWidth={0}>
+          <Box
+            ref={node => {
+              inputBox = node;
+            }}
+            renderAfter={syncImeCursor}
+            flexDirection="column"
+            width={outerWidth()}
+            minWidth={0}
+          >
             <Show
               when={displayValue()}
               fallback={
@@ -370,12 +462,18 @@ export function ComposerView(props: ComposerViewProps) {
                     return points.slice(0, -1).map((start, part) => {
                       const end = points[part + 1]!;
                       const selected = row.start + start >= from && row.start + start < to;
+                      const isCaret = caret() && start === caretOffset();
                       const command = row.start + start >= commandStart() && row.start + start < commandEnd();
+                      const selectionBg = selected && !isCaret ? theme.color('selection') : undefined;
+                      const selectionFg =
+                        selected && !isCaret && !command ? theme.color('selectionForeground') : undefined;
                       return {
                         start,
                         text: safeText(row.text.slice(start, end)),
-                        tint: command ? ui.color('command') : undefined,
-                        inverse: selected || (caret() && start === caretOffset()),
+                        tint: command ? ui.color('command') : selectionFg,
+                        backgroundColor: selectionBg,
+                        inverse: isCaret,
+                        underline: selected && !isCaret && !theme.colors,
                       };
                     });
                   });
@@ -385,7 +483,12 @@ export function ComposerView(props: ComposerViewProps) {
                       <Text wrap="truncate-end" color={theme.color('foreground')}>
                         <For each={segments()}>
                           {segment => (
-                            <Text color={segment.tint} inverse={segment.inverse}>
+                            <Text
+                              color={segment.tint}
+                              backgroundColor={segment.backgroundColor}
+                              inverse={segment.inverse}
+                              underline={segment.underline}
+                            >
                               {segment.text}
                             </Text>
                           )}
@@ -418,15 +521,18 @@ export function ComposerView(props: ComposerViewProps) {
             }
             fallback={
               <Show
-                when={props.controller.vimMode && props.controller.vimMode !== 'NORMAL'}
+                when={!compactExit() && !props.controller.shortcuts && props.controller.vimMode}
                 fallback={
                   <Show when={!compactExit() && fullscreen() && !props.controller.shortcuts}>
                     <Text> </Text>
                   </Show>
                 }
               >
-                <Box width={outerWidth()} paddingLeft={2}>
+                <Box width={outerWidth()} paddingX={2} justifyContent="space-between" minWidth={0}>
                   <Text color={ui.color('dim')}>{`-- ${props.controller.vimMode} --`}</Text>
+                  <Show when={props.controller.vimPending}>
+                    {pending => <Text color={ui.color('dim')}>{pending()}</Text>}
+                  </Show>
                 </Box>
               </Show>
             }
@@ -475,7 +581,11 @@ export function ComposerView(props: ComposerViewProps) {
             effort={effort()}
             fastMode={props.controller.status.fastMode}
             costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
-            showHelp={isActive() && !props.controller.draft.value && !props.controller.vimMode}
+            showHelp={
+              isActive() &&
+              !props.controller.draft.value &&
+              (!props.controller.vimMode || props.controller.vimMode === 'NORMAL')
+            }
             agents={0}
             shells={props.controller.tasks.length ? 0 : props.controller.backgroundShells}
             width={outerWidth()}

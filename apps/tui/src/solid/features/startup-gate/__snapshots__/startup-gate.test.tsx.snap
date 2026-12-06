@@ -9,9 +9,10 @@ exports[`trust frame matches Ink at 40 columns 1`] = `
  Tools can read, edit, and run files.
  Trust grants no tool permissions.
  Cosmew remembers workspace consent.
+
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel"
+ ↑/↓ choose · Enter confirm · Esc exit"
 `;
 
 exports[`trust frame matches Ink at 80 columns 1`] = `
@@ -23,9 +24,10 @@ exports[`trust frame matches Ink at 80 columns 1`] = `
  Tools can read, edit, and run files.
  Trust grants no tool permissions.
  Cosmew remembers workspace consent.
+
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel"
+ ↑/↓ choose · Enter confirm · Esc exit"
 `;
 
 exports[`trust frame matches Ink at 120 columns 1`] = `
@@ -37,7 +39,8 @@ exports[`trust frame matches Ink at 120 columns 1`] = `
  Tools can read, edit, and run files.
  Trust grants no tool permissions.
  Cosmew remembers workspace consent.
+
  ❯ No, exit
    Yes, I trust this folder
- Enter to confirm · Esc to cancel"
+ ↑/↓ choose · Enter confirm · Esc exit"
 `;

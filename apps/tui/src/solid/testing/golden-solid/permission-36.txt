@@ -13,4 +13,4 @@
       this scope during this
       session
    3. No
- Esc to cancel · Tab to amend
+ Esc to cancel

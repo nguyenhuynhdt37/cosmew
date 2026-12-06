@@ -5,6 +5,13 @@ export const PLAN_GLYPHS: Record<PlanItem['status'], string> = {
   pending: '☐',
   cancelled: '☒',
 };
+/** Distinct status glyphs for the live pinned todo checklist. */
+export const LIVE_PLAN_GLYPHS: Record<PlanItem['status'], string> = {
+  completed: '✔',
+  in_progress: '▸',
+  pending: '☐',
+  cancelled: '✕',
+};
 export function activePlanLabel(plan: PlanState | null): string | undefined {
   const item = plan?.items.find(item => item.status === 'in_progress');
   return item?.activeForm ?? item?.step;

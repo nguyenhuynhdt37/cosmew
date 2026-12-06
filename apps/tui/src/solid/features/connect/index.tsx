@@ -2,12 +2,19 @@
 import {callClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
 import type {ProviderAuthChallenge} from '@cosmew/contracts';
+import {copyToClipboard} from '../../../clipboard';
 import {useClient} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {createDialogStack} from '../../ui';
 import {useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
-import {connectionChoices, describeProviderError, ENV_NAME} from '../../../core/features/connect/logic';
+import {
+  connectionChoices,
+  describeProviderError,
+  ENV_NAME,
+  validateAccountAlias,
+  validateEnvVarName,
+} from '../../../core/features/connect/logic';
 import {
   createEmptyCustomDraft,
   createInitialConnectProviderState,
@@ -18,6 +25,7 @@ import {
   activateCustomStep,
   startEditCustomProvider,
   submitCustomStep,
+  validateCustomStepInput,
   type CustomWizardContext,
 } from './custom-provider-wizard';
 import {
@@ -55,6 +63,7 @@ export interface ConnectDialogProps extends DialogProps {
   onboardingStep?: string;
   isStreaming?: boolean;
   readClipboard?: () => Promise<string | undefined>;
+  writeClipboard?: (text: string) => Promise<boolean> | boolean | void;
 }
 
 export function ConnectDialog(input: ConnectDialogProps) {
@@ -158,6 +167,36 @@ export function ConnectDialog(input: ConnectDialogProps) {
     }));
   };
 
+  const popBusyStep = (fallbackStep: ConnectStep, patch: Partial<ConnectProviderState> = {}) => {
+    task.setMessage('');
+    if (stepStack.current() === 'busy' && stepStack.canPop()) stepStack.pop();
+    else if (stepStack.current() !== fallbackStep) stepStack.replace(fallbackStep);
+    setState(s => ({
+      ...s,
+      draft: '',
+      query: '',
+      ...patch,
+      step: stepStack.current(),
+      history: stepStack.stack().slice(0, -1),
+    }));
+  };
+
+  const copySignInUrl = async (url: string) => {
+    try {
+      const copied = props.writeClipboard
+        ? await props.writeClipboard(url)
+        : await copyToClipboard(url, {
+            terminal: process.stdout?.isTTY ? sequence => process.stdout.write(sequence) : undefined,
+          });
+      if (!live.current) return;
+      task.setMessage(
+        copied !== false ? 'Sign-in URL copied to clipboard.' : 'Clipboard unavailable; copy the sign-in URL above.',
+      );
+    } catch {
+      if (live.current) task.setMessage('Clipboard unavailable; copy the sign-in URL above.');
+    }
+  };
+
   const goBack = () => {
     const st = state();
     if (st.step === 'busy' || task.busy()) {
@@ -190,6 +229,8 @@ export function ConnectDialog(input: ConnectDialogProps) {
       task.setMessage('');
       setState(s => ({
         ...s,
+        draft: '',
+        query: '',
         step: prev,
         history: stepStack.stack().slice(0, -1),
         authChallenge: undefined,
@@ -216,8 +257,19 @@ export function ConnectDialog(input: ConnectDialogProps) {
     {
       onKey: (ch, key) => {
         if (key.eventType === 'release') return;
-        if (key.ctrl && ch === 'a' && !task.busy() && (state().step === 'provider' || state().step === 'accounts')) {
-          const toAccounts = state().step === 'provider';
+        const st = state();
+        const authURL = st.authChallenge?.authorizationURL;
+        const lower = ch.toLowerCase();
+        if (
+          authURL &&
+          ((key.ctrl && !key.meta && !key.super && lower === 'y') ||
+            (st.step === 'busy' && !key.ctrl && !key.meta && !key.super && lower === 'c'))
+        ) {
+          void copySignInUrl(authURL);
+          return true;
+        }
+        if (key.ctrl && ch === 'a' && !task.busy() && (st.step === 'provider' || st.step === 'accounts')) {
+          const toAccounts = st.step === 'provider';
           replaceStep(toAccounts ? 'accounts' : 'provider', {
             history: toAccounts ? ['provider'] : [],
             accountId: undefined,
@@ -308,6 +360,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
     getState: state,
     pushStep,
     replaceStep,
+    popBusyStep,
     setTaskMessage: task.setMessage,
     aliasFor,
     onChanged,
@@ -333,6 +386,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
     onOnboardingDone,
     onConnected,
     pendingModelId,
+    hasOnOpenModels: Boolean(props.onOpenModels),
     openModels,
     closeDialog: () => router.close(),
     goBack,
@@ -404,19 +458,36 @@ export function ConnectDialog(input: ConnectDialogProps) {
       const st = state();
       if (st.step === 'secret' || st.step === 'env' || st.step === 'oauth') {
         const trimmed = value.trim();
-        if (st.step === 'env' && !ENV_NAME.test(trimmed)) {
-          task.setMessage('Enter the environment variable NAME (e.g. OPENAI_API_KEY), not its value.');
-          return;
+        if (st.step === 'env') {
+          setState(s => ({...s, draft: value}));
+          if (!ENV_NAME.test(trimmed)) {
+            task.setMessage('Enter the environment variable NAME (e.g. OPENAI_API_KEY), not its value.');
+            return;
+          }
         }
         await authenticateAccount(authCtx, st, trimmed, signal);
       } else if (await submitCustomStep(customCtx, st, value, signal)) {
         return;
       } else if (st.step === 'rename') {
-        await callClient(client, 'renameAccount', st.accountId!, value.trim());
+        const trimmed = value.trim();
+        const problem = validateAccountAlias(trimmed);
+        setState(s => ({...s, draft: value}));
+        if (problem) {
+          task.setMessage(problem);
+          return;
+        }
+        await callClient(client, 'renameAccount', st.accountId!, trimmed);
         replaceStep('accounts', {accountId: undefined});
         onChanged?.();
       }
     });
+
+  const validateInput = (value: string): string | undefined => {
+    const st = state();
+    if (st.step === 'env') return validateEnvVarName(value, false);
+    if (st.step === 'rename') return validateAccountAlias(value);
+    return validateCustomStepInput(client, st, value);
+  };
 
   const choices = createMemo(() => {
     revision();
@@ -457,6 +528,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
           message={message()}
           hintFor={hintFor}
           readClipboard={props.readClipboard}
+          validateInput={validateInput}
           busy={task.busy()}
           onCancel={goBack}
           onActivate={activate}

@@ -1,12 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 import {Box, KeyHint, SectionHeader, Text, safeText, useUiTheme} from '../../ui';
-import {Show} from 'solid-js';
+import {For, Show} from 'solid-js';
 import {useStatus} from '../../contexts/client';
 import {version} from '../../../../package.json';
 import {spacing} from '../../ui/design';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
-import {welcomePath} from './logic';
+import {activateHeroAction, welcomePath} from './logic';
 import type {WelcomeProps} from '../../../core/features/welcome/types';
 export type {WelcomeProps} from '../../../core/features/welcome/types';
 export {welcomePath} from './logic';
@@ -25,6 +25,12 @@ export function Welcome(props: WelcomeProps) {
         ? model()
         : `${model()}${props.status.reasoningEffort ? ` with ${props.status.reasoningEffort} effort` : ''} · ${props.status.activeAccount?.alias ?? 'no account'}`,
     ).replace(/\n/g, ' ');
+  const quickCommands = () => {
+    const room = textWidth();
+    if (room >= 23) return ['/model', '/resume', '/help'] as const;
+    if (room >= 15) return ['/resume', '/help'] as const;
+    return ['/help'] as const;
+  };
   const resolvedVersion = () => props.version ?? process.env.COSMEW_TUI_VERSION_OVERRIDE ?? version;
   return (
     <Box width={width()} marginBottom={spacing.inset}>
@@ -40,10 +46,36 @@ export function Welcome(props: WelcomeProps) {
           {welcomePath(props.status.workspace, textWidth())}
         </Text>
         <Show when={!connected()}>
-          <KeyHint keys="/login" label={textWidth() < 28 ? 'to connect' : 'to connect an account'} />
+          <Box onMouseDown={event => activateHeroAction(event, '/login', props.onCommand)}>
+            <KeyHint keys="/login" label={textWidth() < 28 ? 'to connect' : 'to connect an account'} />
+          </Box>
         </Show>
         <Show when={connected() && !props.status.selection}>
-          <KeyHint keys="/model" label="to choose a model" />
+          <Box onMouseDown={event => activateHeroAction(event, '/model', props.onCommand)}>
+            <KeyHint keys="/model" label="to choose a model" />
+          </Box>
+        </Show>
+        <Show when={connected() && props.status.selection}>
+          <Box height={1} width={textWidth()} flexDirection="row" overflow="hidden" flexShrink={0}>
+            <For each={quickCommands()}>
+              {(cmd, index) => (
+                <>
+                  <Show when={index() > 0}>
+                    <Text flexShrink={0} color={ui.color('dim')}>
+                      {' · '}
+                    </Text>
+                  </Show>
+                  <Text
+                    flexShrink={0}
+                    color={ui.color('command')}
+                    onMouseDown={event => activateHeroAction(event, cmd, props.onCommand)}
+                  >
+                    {cmd}
+                  </Text>
+                </>
+              )}
+            </For>
+          </Box>
         </Show>
       </Box>
     </Box>

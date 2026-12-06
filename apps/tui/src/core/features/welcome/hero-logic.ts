@@ -70,7 +70,8 @@ export function selectRecentSessions<T extends HeroSessionSummary>(
 export function formatExtensionsSummary(skillCount: number, mcpConnected: number, mcpTotal: number): string {
   const skills = skillCount > 0 ? `${skillCount} ${skillCount === 1 ? 'skill' : 'skills'}` : '';
   if (!mcpTotal) return skills || 'none configured';
-  if (!skills) return `${mcpConnected} MCP connected`;
+  if (!skills)
+    return mcpConnected === mcpTotal ? `${mcpConnected} MCP connected` : `${mcpConnected}/${mcpTotal} MCP connected`;
   const mcp = mcpConnected === mcpTotal ? mcpTotal : `${mcpConnected}/${mcpTotal}`;
   return `${skills} · ${mcp} MCP`;
 }

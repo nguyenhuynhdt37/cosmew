@@ -5,7 +5,7 @@ import {cleanup} from './test-harness';
 import type {WorkspaceDiffReport} from '@cosmew/contracts';
 import {renderFeature, settle} from './test-harness';
 import {DiffSidePanel, diffPanelLayout} from './panel';
-import {workspaceViewRows} from '../../../core/features/diff/logic';
+import {workspaceUnifiedDiff, workspaceViewRows} from '../../../core/features/diff/logic';
 afterEach(cleanup);
 const report: WorkspaceDiffReport = {
   workspace: '/w',
@@ -391,3 +391,163 @@ for (const width of [40, 80, 120]) {
     }
   });
 }
+
+test('wheel scroll on DiffSidePanel file list or diff body never calls onFocus; click calls onFocus', async () => {
+  const manyFiles: WorkspaceDiffReport = {
+    ...report,
+    files: Array.from({length: 12}, (_, index) => ({
+      path: `file-${index}.ts`,
+      status: 'modified' as const,
+      additions: 30,
+      deletions: 0,
+      lines: Array.from({length: 30}, (__, lineAt) => ({
+        type: 'add' as const,
+        oldLine: null,
+        newLine: lineAt + 1,
+        content: `file-${index}-row-${lineAt + 1}`,
+      })),
+    })),
+  };
+  let focuses = 0;
+  const view = await renderFeature(
+    () => (
+      <DiffSidePanel
+        report={manyFiles}
+        width={54}
+        height={24}
+        focused={false}
+        onFocus={() => {
+          focuses++;
+        }}
+      />
+    ),
+    {width: 54, rows: 24},
+  );
+  await settle();
+
+  // Wheel scroll inside file list (0-based row 4) updates selection without stealing focus.
+  await view.mockMouse.scroll(10, 4, 'down');
+  await view.flush();
+  expect(view.frame()).toContain('file-3-row-1');
+  expect(focuses).toBe(0);
+
+  // Wheel scroll inside diff body (0-based row 19) scrolls rows without stealing focus.
+  await view.mockMouse.scroll(10, 19, 'down');
+  await view.flush();
+  expect(view.frame()).not.toContain('file-3-row-1\n');
+  expect(view.frame()).toContain('file-3-row-4');
+  expect(focuses).toBe(0);
+
+  // Clicking on the diff body moves focus to the side panel.
+  await view.mockMouse.click(10, 19);
+  await view.flush();
+  expect(focuses).toBe(1);
+});
+
+test('DiffSidePanel renders truthful footers across all 3 states and keeps narrow widths bounded', async () => {
+  const [focused, setFocused] = createSignal(false);
+  const view = await renderFeature(() => <DiffSidePanel report={report} width={54} height={24} focused={focused()} />, {
+    width: 54,
+    rows: 24,
+  });
+  await settle();
+  expect(view.frame()).toContain('tab focus · ctrl+x b source');
+  expect(view.frame()).toContain('ctrl+↑/ctrl+↓ files');
+
+  setFocused(true);
+  await settle();
+  expect(view.frame()).toContain('↑/↓ files · enter open · c copy');
+  expect(view.frame()).toContain('ctrl+x b source · tab prompt');
+
+  await view.press('\r');
+  await settle();
+  expect(view.frame()).toContain('↑/↓/pgdn scroll · c copy · esc files');
+
+  await view.rerender(() => <DiffSidePanel report={report} width={32} height={24} focused />);
+  await settle();
+  for (const row of view.frame()!.split('\n')) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(32);
+});
+
+test('DiffSidePanel copies unified diff on c key and reports file notice when focused', async () => {
+  let copied = '';
+  let notice = '';
+  const [focused, setFocused] = createSignal(false);
+  const view = await renderFeature(() => (
+    <DiffSidePanel
+      report={report}
+      width={54}
+      height={24}
+      focused={focused()}
+      onCopy={text => {
+        copied = text;
+        return true;
+      }}
+      onNotice={text => {
+        notice = text;
+      }}
+    />
+  ));
+  await settle();
+  await view.press('c');
+  await settle();
+  expect(copied).toBe('');
+  expect(notice).toBe('');
+
+  setFocused(true);
+  await settle();
+  await view.press('c');
+  await settle();
+  expect(copied).toBe(workspaceUnifiedDiff(report.files[0]!));
+  expect(notice).toBe('Copied diff for a.txt');
+
+  await view.press('j');
+  await settle();
+  await view.press('c');
+  await settle();
+  expect(copied).toBe(workspaceUnifiedDiff(report.files[1]!));
+  expect(notice).toBe('Copied diff for b.txt');
+});
+
+test('wrapped multi-line baseNotice reserves exact physical rows without overflowing or hiding tail lines', async () => {
+  const longReason =
+    'Repository comparison is currently unavailable because the git merge-base calculation exceeded the configured local workspace timeout.';
+  const longFileReport: WorkspaceDiffReport = {
+    ...report,
+    base: 'uncommitted',
+    capabilities: {
+      session: {available: false, reason: 'Session diff disabled'},
+      uncommitted: {available: false, reason: 'Uncommitted disabled'},
+      branch: {available: false, reason: longReason},
+    },
+    files: [
+      {
+        ...report.files[0]!,
+        lines: Array.from({length: 40}, (_, index) => ({
+          type: 'add' as const,
+          oldLine: null,
+          newLine: index + 1,
+          content: `tail-check-row-${index + 1}`,
+        })),
+      },
+    ],
+  };
+  const view = await renderFeature(() => (
+    <DiffSidePanel report={longFileReport} width={54} height={22} focused onChangeBase={() => {}} />
+  ));
+  await settle();
+
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  const lines = view.frame()!.split('\n');
+  expect(lines).toHaveLength(22);
+  for (const row of lines) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(54);
+  expect(view.frame()).toContain('exceeded the configured local workspace');
+  expect(view.frame()).toContain('ctrl+x b source · tab prompt');
+
+  await view.press('\r');
+  await settle();
+  await view.press('G');
+  await settle();
+  expect(view.frame()).toContain('tail-check-row-40');
+});

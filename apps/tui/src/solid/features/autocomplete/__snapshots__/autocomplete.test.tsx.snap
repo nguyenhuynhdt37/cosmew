@@ -1,12 +1,12 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`Autocomplete captures the plain-text frame at 40 columns 1`] = `
-"  Commands · 6 matches
-    /sandbox         Configure sandbox …
-  ❯ /usage           Per-turn and sessi…
-    /context         Model limits, outp…
-    /effort          Set an effort adve…
-    /fast            Toggle fast mode (…"
+"  Commands · 6 matches          1–5 of 6
+    /sandbox  Configure sandbox Mode, D…
+  ❯ /usage    Per-turn and session usag…
+    /context  Model limits, output rese…
+    /effort   Set an effort advertised …
+    /fast     Toggle fast mode (~2× spe…"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 40 columns 2`] = `
@@ -17,12 +17,12 @@ exports[`Autocomplete captures the plain-text frame at 40 columns 2`] = `
 `;
 
 exports[`Autocomplete captures the plain-text frame at 80 columns 1`] = `
-"  Commands · 6 matches
-    /sandbox                         Configure sandbox Mode, Dependencies, Over…
-  ❯ /usage                           Per-turn and session usage with coverage a…
-    /context                         Model limits, output reserve, measured or …
-    /effort                          Set an effort advertised by the active pro…
-    /fast                            Toggle fast mode (~2× speed & usage on Ope…"
+"  Commands · 6 matches                                                  1–5 of 6
+    /sandbox  Configure sandbox Mode, Dependencies, Overrides and Config; /sand…
+  ❯ /usage    Per-turn and session usage with coverage and pricing provenance
+    /context  Model limits, output reserve, measured or estimated context
+    /effort   Set an effort advertised by the active provider/model
+    /fast     Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthr…"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 80 columns 2`] = `
@@ -33,12 +33,12 @@ exports[`Autocomplete captures the plain-text frame at 80 columns 2`] = `
 `;
 
 exports[`Autocomplete captures the plain-text frame at 120 columns 1`] = `
-"  Commands · 6 matches
-    /sandbox                            Configure sandbox Mode, Dependencies, Overrides and Config; /sandbox exclude "<…
-  ❯ /usage                              Per-turn and session usage with coverage and pricing provenance
-    /context                            Model limits, output reserve, measured or estimated context
-    /effort                             Set an effort advertised by the active provider/model
-    /fast                               Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)"
+"  Commands · 6 matches                                                                                          1–5 of 6
+    /sandbox  Configure sandbox Mode, Dependencies, Overrides and Config; /sandbox exclude "<pattern>" adds an exclusion
+  ❯ /usage    Per-turn and session usage with coverage and pricing provenance
+    /context  Model limits, output reserve, measured or estimated context
+    /effort   Set an effort advertised by the active provider/model
+    /fast     Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)"
 `;
 
 exports[`Autocomplete captures the plain-text frame at 120 columns 2`] = `

@@ -11,6 +11,15 @@ import {POPULAR_PROVIDER_PRIORITY} from '../connect/logic';
 
 export const levelsFor = (model?: ModelInfo | null) => model?.reasoningEfforts ?? [];
 
+/** Cycle reasoning effort cleanly across ['default', ...levels] in either direction. */
+export function stepEffort(levels: readonly string[], current: string | null | undefined, step: 1 | -1): string {
+  const cycle = ['default', ...levels.filter(level => level !== 'default')];
+  if (cycle.length <= 1) return 'default';
+  const at = current ? cycle.indexOf(current) : 0;
+  const index = at < 0 ? 0 : at;
+  return cycle[(index + step + cycle.length) % cycle.length]!;
+}
+
 function formatModelLimit(tokens: number): string {
   if (tokens >= 1_000_000) {
     if (tokens === 1_048_576 || tokens === 1_000_000) return '1M';
@@ -95,7 +104,7 @@ export const SUGGESTED_PROVIDER_MODELS: Readonly<Record<string, readonly {id: st
 };
 
 export interface ModelPickerEntry extends PickerItem {
-  kind: 'recent' | 'connected' | 'disconnected';
+  kind: 'recent' | 'connected' | 'disconnected' | 'connect';
   providerId: string;
   providerName: string;
   accountId?: string;
@@ -333,6 +342,17 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
       });
     }
   }
+
+  items.push({
+    id: 'connect:other',
+    kind: 'connect',
+    providerId: '',
+    providerName: 'Other',
+    label: '+ Connect custom or other provider…',
+    group: 'Other',
+    description: 'Open provider setup and custom endpoints',
+    keywords: 'connect custom provider other endpoint login add',
+  });
 
   return {items, hiddenNonCoding};
 }

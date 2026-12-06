@@ -1,12 +1,13 @@
 
-
+           /model · /resume · /help
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
  Status [Config] Usage Stats
  General                                                                                       Appearance scope: global
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ⌕ Search settings…                                                                                                 │
+ │ ⌕ Press / to filter…                                                                                               │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   General
  ❯ Auto-compact             ON
    Verbose                  OFF
    Show turn duration       ON
@@ -20,21 +21,20 @@
    Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode              normal
    Verify before finishing  Off · Finish without an extra verification step.
+   Models & Providers
    Provider                 Sample API
    Account                  Personal
    Default model            sample-model
    Reasoning effort         Provider default
    Endpoint / sign-in       Use secure provider connection flow
    Tools capability         supported
+   Agent
    Mode                     chat
    Available tools          None
    Execution owner          Cosmew agent · Cosmew tools
    Request rounds           Unlimited
    Tool calls               Unlimited
-   Token budget             Unlimited
-   Time budget              Unlimited
-   Estimated cost budget    Unlimited
-   Context / output limits  Model limits and automatic context management
-     ↓ 27 more
+     ↓ 31 more
+ Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, onCleanup, useContext, For} from 'solid-js';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {useKeymap} from '../../contexts/keymap';
+import {createKeybindings, useBindingLabel, useKeymap} from '../../contexts/keymap';
 import {keyLabels} from '../../../core/hooks/keymap/keymap';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {Box, Text} from '../../ui';
@@ -11,7 +11,7 @@ import {activityIds, liveTail, formatClock} from '../../../core/features/transcr
 import {DETAILED_RECENT_LIMIT} from '../../../core/features/transcript/show-all';
 import {createTranscriptItems} from './item-store';
 import type {TranscriptTailSource} from './use-transcript';
-import {TranscriptComputations} from './contexts';
+import {TranscriptComputations, TranscriptToggleKey} from './contexts';
 import {TranscriptItem} from './transcript-item';
 
 export {TranscriptComputations, SearchAnchors, TranscriptMeasurements, PromptAnchors} from './contexts';
@@ -66,6 +66,7 @@ export interface TranscriptProps {
   /** Virtual history owns its window and disables the legacy show-all window (B4/B7). */
   virtualScroll?: boolean;
   searchMatch?: {id: string; start: number; end: number; text: string};
+  searchQuery?: string;
   model?: string;
   formatTime?: (ms: number) => string;
 }
@@ -104,19 +105,33 @@ export function Transcript(props: TranscriptProps) {
     setFocus(id);
     props.onFocusChange?.(id);
   };
+  const inheritedToggleKey = useContext(TranscriptToggleKey);
+  const ownToggleKey = useBindingLabel('Transcript', 'transcript:toggleItem');
+  const toggleKeyLabel = () => inheritedToggleKey?.() ?? ownToggleKey();
+  const toggleSelected = () => {
+    const id = selected();
+    if (!id) return;
+    setExpanded(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   useKeymap(
     {
       previous: () => focus(-1),
       next: () => focus(1),
-      expand: () => {
-        const id = selected();
-        if (!id) return;
-        setExpanded(previous => {
-          const next = new Set(previous);
-          if (next.has(id)) next.delete(id);
-          else next.add(id);
-          return next;
-        });
+      expand: toggleSelected,
+    },
+    {isActive: () => !!props.isActive},
+  );
+  createKeybindings(
+    {
+      Transcript: {
+        'transcript:focusPrevious': () => focus(-1),
+        'transcript:focusNext': () => focus(1),
+        'transcript:toggleItem': toggleSelected,
       },
     },
     {isActive: () => !!props.isActive},
@@ -148,32 +163,35 @@ export function Transcript(props: TranscriptProps) {
           History · {live().length} of {store.ids().length} messages
         </Text>
       ) : null}
-      <For each={idsShown()}>
-        {id => {
-          const item = createMemo<Item>(previous => {
-            countComputation?.('item', id);
-            return store.item(id) ?? previous;
-          }, store.item(id)!);
-          return (
-            <TranscriptItem
-              item={item()}
-              width={width()}
-              focusedId={selected()?.startsWith(`${id}:`) ? selected() : undefined}
-              expandedIds={props.expandedByItem ? props.expandedByItem.get(id) : expandedIds()}
-              liveRows={props.liveRows}
-              showSpinner={props.showSpinner}
-              tailStream={props.tailStream}
-              animate={props.animate}
-              detailed={props.detailed}
-              verbose={props.verbose}
-              showTurnDuration={props.showTurnDuration}
-              searchMatch={props.searchMatch?.id === id ? props.searchMatch : undefined}
-              model={props.model}
-              formatTime={props.formatTime}
-            />
-          );
-        }}
-      </For>
+      <TranscriptToggleKey.Provider value={toggleKeyLabel}>
+        <For each={idsShown()}>
+          {id => {
+            const item = createMemo<Item>(previous => {
+              countComputation?.('item', id);
+              return store.item(id) ?? previous;
+            }, store.item(id)!);
+            return (
+              <TranscriptItem
+                item={item()}
+                width={width()}
+                focusedId={selected()?.startsWith(`${id}:`) ? selected() : undefined}
+                expandedIds={props.expandedByItem ? props.expandedByItem.get(id) : expandedIds()}
+                liveRows={props.liveRows}
+                showSpinner={props.showSpinner}
+                tailStream={props.tailStream}
+                animate={props.animate}
+                detailed={props.detailed}
+                verbose={props.verbose}
+                showTurnDuration={props.showTurnDuration}
+                searchMatch={props.searchMatch?.id === id ? props.searchMatch : undefined}
+                searchQuery={props.searchQuery}
+                model={props.model}
+                formatTime={props.formatTime}
+              />
+            );
+          }}
+        </For>
+      </TranscriptToggleKey.Provider>
     </Box>
   );
 }

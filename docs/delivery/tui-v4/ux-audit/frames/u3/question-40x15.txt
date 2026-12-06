@@ -1,5 +1,5 @@
 
-
+          /model · /resume · /help
 ────────────────────────────────────────
  Question 1/2 · Mode         [1] 2 Send
  How should the parser handle invalid
@@ -12,4 +12,4 @@
    2. Use the default
    3. Type something.
    4. Chat about this
- Enter select · ←/→ tabs · Esc cancel
+ Enter select · ←/→ · Esc cancel

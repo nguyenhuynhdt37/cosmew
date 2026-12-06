@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {onCleanup, Show} from 'solid-js';
 import type {CommandChoice} from '../../core/features/commands';
+import {InputScope} from '../contexts/input-scope';
 import type {OverlayRouter} from '../contexts/overlay';
 import {useTheme} from '../contexts/theme';
-import {cancelledResult, closedResult, commandResult} from '../features/panels';
+import {cancelledResult, closedResult} from '../features/panels';
 import {PickerDialog} from '../features/picker';
 import {Box, LiveDialog, TextLine, safeText} from '../ui';
 
@@ -46,7 +47,9 @@ export function dismissalResult(route: string, raw: string) {
     case 'logout':
       return cancelledResult(raw, 'Account');
     case 'diff':
-      return commandResult(raw, 'Diff panel hidden');
+      return closedResult(raw, 'diff');
+    case 'background-tasks':
+      return closedResult(raw, 'tasks');
     default:
       return closedResult(raw, route === 'settings' ? 'config' : route);
   }
@@ -116,6 +119,8 @@ export function ShellOverlayLayer(props: {
   columns: number;
   rows?: number;
   detailed: boolean;
+  hidden?: boolean;
+  overlayExitHint?: string;
   textSelection: boolean;
   selectionMessage: string;
 }) {
@@ -129,27 +134,41 @@ export function ShellOverlayLayer(props: {
         (props.overlay.active?.fullScreen
           ? 0
           : (props.overlay.active?.id === 'theme' && rows < 20 ? 5 : 1) + (props.detailed ? 2 : 0)) -
-        (props.textSelection ? 1 : 0),
+        (props.textSelection ? 1 : 0) -
+        (props.overlayExitHint ? 1 : 0),
     );
   };
   return (
     <Show when={props.overlay.active?.content} keyed>
       {content => (
-        <Box
-          flexDirection="column"
-          flexShrink={0}
-          position={props.overlay.active?.fullScreen ? 'absolute' : 'relative'}
-          top={0}
-          left={0}
-          width={props.columns}
-          overflow="hidden"
-          backgroundColor={theme.color('background')}
-        >
-          <Show when={props.textSelection}>
-            <TextLine color={theme.color('info')}>{props.selectionMessage}</TextLine>
-          </Show>
-          <LiveDialog rows={dialogRows()}>{typeof content === 'function' ? content() : content}</LiveDialog>
-        </Box>
+        <InputScope active={!props.hidden}>
+          <Box
+            flexDirection="column"
+            flexShrink={0}
+            position={!props.hidden && props.overlay.active?.fullScreen ? 'absolute' : 'relative'}
+            top={0}
+            left={0}
+            width={props.columns}
+            visible={!props.hidden}
+            maxHeight={props.hidden ? 0 : undefined}
+            overflow="hidden"
+            backgroundColor={theme.color('background')}
+          >
+            <Show when={props.overlayExitHint}>
+              {hint => (
+                <TextLine width={props.columns} wrap="truncate-end" color={theme.color('warning')}>
+                  {`⚠ ${hint()}`}
+                </TextLine>
+              )}
+            </Show>
+            <Show when={props.textSelection}>
+              <TextLine width={props.columns} wrap="truncate-end" color={theme.color('info')}>
+                {`ℹ ${props.selectionMessage}`}
+              </TextLine>
+            </Show>
+            <LiveDialog rows={dialogRows()}>{typeof content === 'function' ? content() : content}</LiveDialog>
+          </Box>
+        </InputScope>
       )}
     </Show>
   );

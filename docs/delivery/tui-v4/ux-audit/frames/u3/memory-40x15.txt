@@ -2,14 +2,14 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
   ❯ parser-layout
+    project · used 2 times · Parser o…
     Open memory folder
     Lessons
-    project · used 2 times · Parser o…
   ↑/↓ move · Enter select · Esc close

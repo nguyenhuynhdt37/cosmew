@@ -1,11 +1,11 @@
-██▄███▄██ /fixture
- ▀██▄██▀
 
+          /model · /resume · /help
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
  Status [Config] Usage Stats
  General       Appearance scope: global
- ⌕ Search settings…
+ ⌕ Press / to filter…
+   General
  ❯ Auto-compact         ON
    Verbose              OFF
    Show turn duration   ON

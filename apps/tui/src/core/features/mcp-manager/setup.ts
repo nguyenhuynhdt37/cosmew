@@ -120,6 +120,102 @@ export function fieldLabel(value: McpManagedValue): string {
   }
 }
 
+export function maskPasteSnippetLine(line: string): {text: string; masked: boolean} {
+  let masked = false;
+  let result = line;
+
+  // 1. JSON string key-value pairs where key or value looks like a secret.
+  result = result.replace(
+    /("((?:[^"\\]|\\.)*)"\s*:\s*)"((?:[^"\\]|\\.)*)"/g,
+    (full, prefix: string, key: string, val: string) => {
+      if (!val || shellReference(val)) return full;
+      if (isSecretKey(key) || isSecretValue(key, val)) {
+        masked = true;
+        return `${prefix}"•••"`;
+      }
+      return full;
+    },
+  );
+
+  // 2. URLs with embedded userinfo passwords or sensitive query parameters.
+  result = result.replace(
+    /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi,
+    (_full, left: string, _pass: string, at: string) => {
+      masked = true;
+      return `${left}•••${at}`;
+    },
+  );
+  result = result.replace(/([?&])([A-Za-z0-9_.-]+)=([^&\s"']+)/g, (full, sep: string, key: string, val: string) => {
+    if (!val || shellReference(val)) return full;
+    if (isSecretKey(key) || isSecretValue(key, val)) {
+      masked = true;
+      return `${sep}${key}=•••`;
+    }
+    return full;
+  });
+
+  // 3. Key=value or HTTP Header "Key: value" (avoiding protocol schemes like https://).
+  result = result.replace(
+    /\b([A-Za-z_][A-Za-z0-9_.-]{0,63}|--?[A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*(=|:(?!\/\/))\s*("([^"\\]|\\.)*"|'[^']*'|[^\s,;]+)/g,
+    (full, key: string, op: string, rawVal: string) => {
+      const cleanVal = rawVal.replace(/^["']|["']$/g, '');
+      if (!cleanVal || cleanVal === '•••' || shellReference(cleanVal)) return full;
+      if (isSecretKey(key) || isSecretValue(key, cleanVal)) {
+        masked = true;
+        const quote =
+          rawVal.startsWith('"') && rawVal.endsWith('"')
+            ? '"'
+            : rawVal.startsWith("'") && rawVal.endsWith("'")
+              ? "'"
+              : '';
+        return `${key}${op === '=' ? '=' : ': '}${quote}•••${quote}`;
+      }
+      return full;
+    },
+  );
+
+  // 4. Explicit auth schemes (Bearer/Basic/Token/ApiKey <secret>) or known token prefixes.
+  result = result.replace(
+    /\b(Bearer|Basic|Digest|Token|ApiKey)\s+([^\s"']+)/gi,
+    (full, scheme: string, token: string) => {
+      if (token === '•••' || shellReference(token)) return full;
+      masked = true;
+      return `${scheme} •••`;
+    },
+  );
+
+  // 5. Space-separated secret CLI flags (`--token <val>`, `--api-key <val>`) or standalone secret tokens.
+  const parts = result.split(/(\s+)/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const token = parts[i] ?? '';
+    if (!token || token === '•••') continue;
+    const prev = i >= 2 ? (parts[i - 2] ?? '') : '';
+    const unquoted = token.replace(/^["']|["']$/g, '');
+    if (prev.startsWith('-') && isSecretKey(prev) && unquoted && !shellReference(unquoted)) {
+      masked = true;
+      parts[i] =
+        token.startsWith('"') && token.endsWith('"')
+          ? '"•••"'
+          : token.startsWith("'") && token.endsWith("'")
+            ? "'•••'"
+            : '•••';
+      continue;
+    }
+    if (
+      !/^https?:\/\//i.test(unquoted) &&
+      !unquoted.startsWith('@') &&
+      !unquoted.includes('/') &&
+      isSecretValue('', unquoted)
+    ) {
+      masked = true;
+      parts[i] = '•••';
+    }
+  }
+  result = parts.join('');
+
+  return {text: result, masked};
+}
+
 export function addCandidate(draft: CandidateDraft): Extract<McpManagementAction, {type: 'add'}> {
   const {config} = draft.candidate;
   const fields = candidateFields(draft);

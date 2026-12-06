@@ -2,10 +2,9 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ℹ Esc again to clear
-
 
 
 
@@ -15,6 +14,7 @@
 ────────────────────────────────────────────────────────────────────────────────
  Rewind · Restore options
  Review the parser limit
+   src/parser.ts +1/-1
  Shell, MCP and subagent changes are not restored.
  ❯ 1. Restore code and conversation
    2. Restore conversation only

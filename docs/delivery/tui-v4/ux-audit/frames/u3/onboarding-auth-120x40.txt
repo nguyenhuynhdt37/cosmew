@@ -9,4 +9,4 @@
    Sample API
    Custom
    Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthropic endpoint
- Enter to select · Esc to close
+ Enter to select · Esc back

@@ -16,7 +16,19 @@ const useTextInput = (handler: NonNullable<import('../../contexts/keymap').Keybi
     },
   );
 import {useTheme} from '../../contexts/theme';
-import {Box, DialogBody, DialogFrame, KeyHint, ListPicker, TextLine, useDialogBodyRows} from '../../ui';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {
+  Box,
+  DialogBody,
+  DialogFrame,
+  KeyHint,
+  ListPicker,
+  safeText,
+  Text,
+  TextLine,
+  useDialogBodyRows,
+  useDialogRows,
+} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {describeDialogError, useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {reportRows} from '../../../core/features/usage/logic';
@@ -31,9 +43,11 @@ import {
   statusFields,
   statsFields,
   quotaAccounts,
+  untrustedSettingsSummary,
   type BudgetAction,
   type ConfigurationAction,
   type ConfigurationOverrides,
+  type ConfigurationRow,
   type SettingsSection,
   type SettingsTab,
 } from '../../../core/features/settings/logic';
@@ -59,10 +73,15 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const engine = theme.engine;
   const color = theme.color;
   const size = useDialogSize(props);
+  const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
+  const totalRows = () => dialogRows() ?? terminal().rows;
+  const showDetailLine = () => totalRows() >= 20;
   const {refresh, revision} = useDialogRefresh();
   const task = useDialogTask();
   const [tab, setTab] = createSignal<SettingsTab>(initialTab);
   const [cursor, setCursor] = createSignal(0);
+  const [highlightedIndex, setHighlightedIndex] = createSignal(0);
   const [scope, setScope] = createSignal<'global' | 'project'>('global');
   const [details, setDetails] = createSignal(false);
   const [activeSection, setActiveSection] = createSignal<SettingsSection>('General');
@@ -195,6 +214,20 @@ export function SettingsDialog(input: SettingsDialogProps) {
     },
     {isActive: () => tab() !== 'Config'},
   );
+  const untrusted = createMemo(() => {
+    revision();
+    return untrustedSettingsSummary(client);
+  });
+  useKeybindings(
+    {
+      Select: {
+        'select:accept': () => {
+          onNavigate('permissions');
+        },
+      },
+    },
+    {isActive: () => tab() === 'Status' && untrusted().count > 0 && !task.busy()},
+  );
   const activeAppearance = () => appearanceOverride() ?? engine.getActiveAppearance();
   const rows = createMemo(() => {
     revision();
@@ -206,6 +239,21 @@ export function SettingsDialog(input: SettingsDialogProps) {
         )
       : [];
   });
+  const highlightedRow = () => rows()[highlightedIndex()];
+  const hasShadowedAppearance = createMemo(() =>
+    rows().some(row => row.section === 'Appearance' && row.source === 'workspace'),
+  );
+  const formatRowScope = (row: ConfigurationRow & {section: SettingsSection}) => {
+    if (row.section === 'Appearance') {
+      if (scope() === 'project') return 'This session (session override)';
+      if (row.source === 'workspace') return 'Global (shadowed by session override)';
+      return 'Global';
+    }
+    if (row.source === 'session override') return 'This session (session override)';
+    if (row.scope === 'session' || row.source === 'session' || row.source === 'session only') return 'This session';
+    if (row.scope === 'readonly') return 'Read-only';
+    return 'Global';
+  };
   const fields = createMemo(() => {
     revision();
     return tab() === 'Status' ? statusFields(client) : tab() === 'Stats' ? statsFields(reportClient) : [];
@@ -387,7 +435,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     }
     void task.run(async () => {
       setInlineMessage(undefined);
-      if (input.isStreaming && action !== 'sandbox' && !action.startsWith('appearance-')) {
+      if (input.isStreaming && action !== 'sandbox' && action !== 'keybindings' && !action.startsWith('appearance-')) {
         setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
         return;
       }
@@ -407,6 +455,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     inlineMessage() ?? (task.message() ? {text: task.message(), tone: 'warning' as const} : undefined);
   const muted = () => color('foregroundMuted');
   const valueTone = (row: ReturnType<typeof rows>[number]) => {
+    if (row.label === 'Untrusted repository settings') return 'warning';
     if (row.action === 'sandbox') return row.value === 'Enabled' ? 'success' : 'warning';
     if (row.disabled || ['OFF', 'DISABLED', 'COLLAPSED'].includes(row.value)) return 'dim';
     if (['ON', 'ENABLED', 'VISIBLE'].includes(row.value)) return 'success';
@@ -435,9 +484,14 @@ export function SettingsDialog(input: SettingsDialogProps) {
               <TextLine color={muted()} wrap="truncate-end">
                 {narrow()
                   ? `Appearance scope: ${scope()}`
-                  : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : scope()}`}
+                  : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : hasShadowedAppearance() ? 'global (session override active)' : scope()}`}
               </TextLine>
             </Box>
+          </Show>
+          <Show when={(tab() === 'Config' || tab() === 'Status') && untrusted().count > 0}>
+            <TextLine wrap="truncate-end" color={color('warning')}>
+              {`⚠ Untrusted ${untrusted().scopes.join(', ')} — press Enter to review in /permissions`}
+            </TextLine>
           </Show>
         </>
       }
@@ -487,13 +541,17 @@ export function SettingsDialog(input: SettingsDialogProps) {
                   label: row.label,
                   description: row.value,
                   descriptionTone: valueTone(row),
+                  group: row.section,
                   section: row.section,
                 }))}
                 placeholder="Search settings…"
                 visibleRows={room()}
                 cursor={cursor()}
                 onCursorChange={setCursor}
-                onHighlight={item => setActiveSection(item.section)}
+                onHighlight={item => {
+                  setActiveSection(item.section);
+                  setHighlightedIndex(Number(item.id));
+                }}
                 hint={false}
                 onSelect={item => activate(Number(item.id))}
                 onStep={(item, delta) => step(Number(item.id), delta)}
@@ -507,6 +565,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
           when={tab() === 'Config'}
           fallback={
             <>
+              <Show when={tab() === 'Status' && untrusted().count > 0}>
+                <KeyHint keys="Enter" label="review untrusted settings in /permissions" />
+              </Show>
               <KeyHint keys={narrow() ? 'Tab' : 'Tab/Shift+Tab'} label="pages · Esc to close" />
               <Show when={tab() === 'Usage' || tab() === 'Status'}>
                 <KeyHint
@@ -517,6 +578,18 @@ export function SettingsDialog(input: SettingsDialogProps) {
             </>
           }
         >
+          <Show when={showDetailLine() && highlightedRow()}>
+            {row => (
+              <Box minWidth={0}>
+                <Text wrap="truncate-end">
+                  <Text bold color={color('accent')}>
+                    {safeText(formatRowScope(row()))}
+                  </Text>
+                  <Text color={muted()}>{` · ${safeText(row().description ?? row().value)}`}</Text>
+                </Text>
+              </Box>
+            )}
+          </Show>
           <Show when={statusMessage()}>
             {message => (
               <TextLine wrap="truncate-end" color={color(message().tone === 'error' ? 'error' : 'warning')}>
@@ -540,8 +613,8 @@ export function SettingsDialog(input: SettingsDialogProps) {
 
 function ConfigBody(props: {compact: boolean; children: (rows: () => number) => JSX.Element}) {
   const available = useDialogBodyRows();
-  // Leave room for the search box and list continuation markers.
-  const rows = () => Math.max(1, Math.min(30, available() - (props.compact ? 4 : 5)));
+  // Leave room for the search box, section group headers, and list continuation markers.
+  const rows = () => Math.max(1, Math.min(24, available() - (props.compact ? 4 : 8)));
   return (
     <Box flexDirection="column" maxHeight={available()} overflow="hidden">
       {props.children(rows)}

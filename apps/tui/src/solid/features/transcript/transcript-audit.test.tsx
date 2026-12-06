@@ -4,10 +4,12 @@ import {ScrollBoxRenderable, TextAttributes, type Renderable} from '@opentui/cor
 import type {WorkspaceDiffReport} from '@cosmew/contracts';
 import {createRoot, createSignal} from 'solid-js';
 import {findMatches, searchExcerpt} from '../../../core/features/transcript/search';
+import {ThemeEngine} from '../../../theme/theme';
 import {renderSolid} from '../../testing/render-solid';
 import {Box, Markdown} from '../../ui';
 import {DiffSidePanel, diffPanelLayout} from '../diff/panel';
 import {SearchBar} from './search-bar';
+import {Transcript} from '.';
 import {TranscriptViewport, useTranscriptViewport} from './viewport';
 import type {TranscriptItem} from '.';
 
@@ -433,6 +435,182 @@ test('TranscriptViewport does not snap back to bottom when scrolled slightly up 
 
     expect(view.frame()).toContain('Jump to bottom');
     expect(scroll.scrollTop).toBe(detachedTop);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('SearchBar supports cursor editing keys, caret windowing, and warning color for 0 matches', async () => {
+  const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await theme.initialize();
+  const [query, setQuery] = createSignal('hello world');
+  const [count, setCount] = createSignal<number | undefined>(0);
+  const view = await renderSolid(
+    () => <SearchBar query={query()} onChange={setQuery} onClose={() => {}} width={70} count={count()} />,
+    {width: 70, rows: 4, themeEngine: theme},
+  );
+  try {
+    await view.flush();
+    expect(view.frame()).toContain('⌕ hello world▏');
+    expect(view.frame()).toContain('0 matches');
+    const warnHex = theme.getActiveTokens().warning.toLowerCase();
+    const zeroMatchSpan = view
+      .captureSpans()
+      .lines.flatMap(line => line.spans)
+      .find(span => span.text.includes('0 matches'));
+    expect(zeroMatchSpan).toBeDefined();
+    const spanHex =
+      '#' +
+      zeroMatchSpan!.fg
+        .toInts()
+        .slice(0, 3)
+        .map(v => v.toString(16).padStart(2, '0'))
+        .join('');
+    expect(spanHex).toBe(warnHex);
+
+    // Ctrl+A moves caret to start; typing inserts at start; Delete removes next char.
+    await view.press('\x01');
+    expect(view.frame()).toContain('⌕ ▏hello world');
+    await view.press('X');
+    expect(query()).toBe('Xhello world');
+    await view.press('\x1b[3~'); // Delete
+    expect(query()).toBe('Xello world');
+
+    // Ctrl+E moves caret to end; Ctrl+W deletes trailing word; Ctrl+K kills from cursor to end.
+    await view.press('\x05');
+    await view.press('\x17'); // Ctrl+W
+    expect(query()).toBe('Xello ');
+    await view.press('\x1b[D'); // Left arrow
+    await view.press('\x1b[D');
+    await view.press('\x0b'); // Ctrl+K
+    expect(query()).toBe('Xell');
+    setCount(1);
+    await view.flush();
+    expect(view.frame()).not.toContain('0 matches');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Detailed search preserves rich Markdown/tool/code structure and auto-expands matching hidden tool output', async () => {
+  const longOutput = Array.from({length: 16}, (_, i) =>
+    i === 8 ? 'HIDDEN_TOOL_NEEDLE_ROW' : `log line ${i + 1}`,
+  ).join('\n');
+  const items: TranscriptItem[] = [
+    {id: 'u1', role: 'user', content: 'Inspect parser'},
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '# Findings\n\n```ts\nconst answer = "NEEDLE_IN_CODE";\n```',
+      parts: [
+        {kind: 'tools', callIds: ['sh-1']},
+        {kind: 'text', text: '# Findings\n\n```ts\nconst answer = "NEEDLE_IN_CODE";\n```'},
+      ],
+      toolCalls: [{id: 'sh-1', name: 'exec_command', input: {cmd: 'cat app.log'}}],
+      toolResults: [{callId: 'sh-1', name: 'exec_command', status: 'ok', exitCode: 0, content: longOutput}],
+    },
+  ];
+  const view = await renderSolid(
+    () => <TranscriptViewport items={items} width={90} rows={42} detailed animate={false} />,
+    {width: 90, rows: 42},
+  );
+  try {
+    expect(view.frame()).not.toContain('HIDDEN_TOOL_NEEDLE_ROW');
+    await view.press('/');
+    await view.press('HIDDEN_TOOL_NEEDLE_ROW');
+    await view.waitForFrame(frame => frame.includes('1 of 1') && frame.includes('HIDDEN_TOOL_NEEDLE_ROW'));
+    const frame = view.frame();
+    // Rich structures remain intact alongside the auto-expanded output and match excerpt.
+    expect(frame).toContain('⏺ Bash(cat app.log)');
+    expect(frame).toContain('Findings');
+    expect(frame).toContain('const answer = "NEEDLE_IN_CODE";');
+    expect(frame).toContain('Match:');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Focused item expand hints use alt+enter instead of Ctrl+O while keeping un-focused Update clean', async () => {
+  const items: TranscriptItem[] = [
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: 'Done',
+      parts: [
+        {kind: 'reasoning', text: 'THOUGHT_BODY'},
+        {kind: 'tools', callIds: ['edit-1']},
+        {kind: 'text', text: 'Done'},
+      ],
+      toolCalls: [{id: 'edit-1', name: 'edit', input: {path: 'src/parser.ts'}}],
+      toolResults: [
+        {
+          callId: 'edit-1',
+          name: 'edit',
+          status: 'ok',
+          content: JSON.stringify({
+            changes: [{path: 'src/parser.ts', action: 'update', diff: '@@ -1 +1 @@\n-old\n+new'}],
+          }),
+        },
+      ],
+    },
+  ];
+  const view = await renderSolid(() => <TranscriptViewport items={items} width={100} rows={24} animate={false} />, {
+    width: 100,
+    rows: 24,
+  });
+  try {
+    expect(view.frame()).not.toContain('ctrl+o');
+    expect(view.frame()).not.toContain('Update(src/parser.ts) (click');
+    await view.press('\x1b[1;3B'); // Alt+Down -> focus Thinking
+    expect(view.frame()).toContain('› ✻ Thinking… ▸ (click or alt+enter to expand)');
+    expect(view.frame()).not.toContain('(Ctrl+O)');
+    await view.press('\x1b\r'); // Alt+Enter -> expand
+    expect(view.frame()).toContain('THOUGHT_BODY');
+    expect(view.frame()).toContain('(alt+enter to collapse)');
+    await view.press('\x1b[1;3B'); // Alt+Down -> focus Update(src/parser.ts)
+    expect(view.frame()).toContain('› ⏺ Update(src/parser.ts) (click or alt+enter to expand)');
+  } finally {
+    await view.unmount();
+  }
+
+  // Standalone Transcript also binds alt+up/alt+down/alt+enter and displays alt+enter rather than (Ctrl+O).
+  const standalone = await renderSolid(() => <Transcript items={items} width={100} isActive animate={false} />, {
+    width: 100,
+    rows: 20,
+  });
+  try {
+    await standalone.press('\x1b[1;3A'); // Alt+Up -> focus Thinking
+    expect(standalone.frame()).toContain('› ✻ Thinking… ▸ (alt+enter to expand)');
+    expect(standalone.frame()).not.toContain('(Ctrl+O)');
+    await standalone.press('\x1b\r'); // Alt+Enter -> expand Thinking
+    expect(standalone.frame()).toContain('THOUGHT_BODY');
+    expect(standalone.frame()).toContain('(alt+enter to collapse)');
+  } finally {
+    await standalone.unmount();
+  }
+});
+
+test('Jump to bottom pill renders right-aligned at bottom-right without shrinking scroll viewport height', async () => {
+  const list: TranscriptItem[] = Array.from({length: 25}, (_, i) => ({
+    id: `msg-${i}`,
+    role: 'assistant',
+    content: `FULL_WIDTH_LINE_${String(i).padStart(2, '0')}_${'X'.repeat(55)}`,
+  }));
+  const view = await renderSolid(() => <TranscriptViewport items={list} width={80} rows={10} animate={false} />, {
+    width: 80,
+    rows: 10,
+  });
+  try {
+    await view.press('\x1b[5~'); // PageUp
+    const lines = view.frame().split('\n');
+    const bottomLine = lines.at(-1)!;
+    expect(bottomLine).toContain('↓ Jump to bottom (ctrl+end)');
+    expect(bottomLine.indexOf('↓ Jump to bottom')).toBeGreaterThan(20);
+    // Rows above the floating bottom-right pill retain full width cleanly.
+    const msgRow = lines.slice(0, -1).find(line => line.includes('FULL_WIDTH_LINE_'))!;
+    expect(msgRow).toBeDefined();
+    expect(msgRow).not.toContain('Jump to bottom');
+    expect(msgRow.trimEnd()).toEndWith('X');
   } finally {
     await view.unmount();
   }

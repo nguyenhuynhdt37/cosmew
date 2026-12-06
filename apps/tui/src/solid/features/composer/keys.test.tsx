@@ -102,7 +102,7 @@ test('Down can manage a foreground child even while a message is queued', async 
   }
 });
 
-test('Ctrl+D: text is edited, an empty input needs a second press within 800 ms', async () => {
+test('Ctrl+D: text is edited, an empty input needs a second press within 1500 ms', async () => {
   const view = await mount({initialValue: 'abc'});
   try {
     await key(view, '\x01'); // Ctrl+A
@@ -121,14 +121,14 @@ test('Ctrl+D: text is edited, an empty input needs a second press within 800 ms'
     // A slow second press only re-arms.
     setSystemTime(new Date(start + 2000));
     expect(controller.pressEof()).toBe(false);
-    setSystemTime(new Date(start + 3000));
+    setSystemTime(new Date(start + 3600));
     expect(controller.pressEof()).toBe(false);
   } finally {
     await view.unmount();
   }
 });
 
-test('Ctrl+C on text clears it for Ctrl+Y; an empty input shows the hint and exits on the second press within 800 ms', async () => {
+test('Ctrl+C on text clears it for Ctrl+Y; an empty input shows the hint and exits on the second press within 1500 ms', async () => {
   const view = await mount({initialValue: 'keep for later'});
   try {
     expect(controller.confirmExit()).toBe(false);
@@ -141,9 +141,9 @@ test('Ctrl+C on text clears it for Ctrl+Y; an empty input shows the hint and exi
     const start = Date.now();
     setSystemTime(new Date(start));
     expect(controller.confirmExit()).toBe(false);
-    setSystemTime(new Date(start + 900));
+    setSystemTime(new Date(start + 1600));
     expect(controller.confirmExit()).toBe(false); // too slow: only re-arms
-    setSystemTime(new Date(start + 1200));
+    setSystemTime(new Date(start + 2000));
     expect(controller.confirmExit()).toBe(true);
   } finally {
     await view.unmount();

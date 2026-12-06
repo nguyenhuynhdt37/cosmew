@@ -249,7 +249,11 @@ test('/copy selects an earlier reply and copies the chosen code block', async ()
     choose: async (title, choices, writeKey) => {
       expect(title).toBe('Copy response');
       expect(writeKey).toBe(true);
-      expect(choices.map(choice => choice.label)).toEqual(['Full response', 'Code block 1', 'Blockquote 2']);
+      expect(choices.map(choice => choice.label)).toEqual([
+        'Full response',
+        'Code block 1 (ts) — const value = 1;',
+        'Blockquote 2',
+      ]);
       return {id: choices[1]!.id, write: false};
     },
     copyText: async text => {

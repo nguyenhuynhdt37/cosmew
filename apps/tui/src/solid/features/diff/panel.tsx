@@ -2,14 +2,21 @@
 import {createMemo, createSignal, mergeProps} from 'solid-js';
 import {Box, Text} from '../../ui/primitives';
 import type {WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
-import {useKeybindings} from '../../contexts/keymap';
-import {useBindingLabel} from '../../contexts/keymap';
-import {useMouseTarget} from './mouse';
-import {MouseRow} from './mouse';
+import {useBindingLabel, useKeybindings} from '../../contexts/keymap';
+import {useInputEnabled} from '../../contexts/input-scope';
+import {useMouseTarget, MouseRow} from './mouse';
 import {DiffView, KeyHint, SectionHeader, TextLine} from '../../ui';
 import {graphemes, safeText, stringCells} from '../../ui/text-line';
 import {DiffFileList, useDiffFiles} from './file-list';
-import {diffFileStatusStyles, diffLanguage, workspaceViewRows} from '../../../core/features/diff/logic';
+import {
+  diffFileStatusStyles,
+  diffLanguage,
+  resolveNextDiffBase,
+  workspaceUnifiedDiff,
+  workspaceViewRows,
+  wrapDiffNotice,
+} from '../../../core/features/diff/logic';
+import {copyDiffText, type DiffCopyHandler} from './copy';
 import {useUiTheme} from '../../ui/ui-theme';
 import {useTheme} from '../../contexts/theme';
 
@@ -22,12 +29,7 @@ export {
   DIFF_FILE_STATUS_LABELS,
   diffPanelLayout,
 } from '../../../core/features/diff/logic';
-import {
-  DIFF_PANEL_WIDTH,
-  DIFF_BASE_UNSUPPORTED,
-  DIFF_BASE_LABELS,
-  DIFF_FILE_STATUS_LABELS,
-} from '../../../core/features/diff/logic';
+import {DIFF_PANEL_WIDTH, DIFF_BASE_LABELS, DIFF_FILE_STATUS_LABELS} from '../../../core/features/diff/logic';
 
 export interface DiffSidePanelProps {
   report: WorkspaceDiffReport;
@@ -41,6 +43,7 @@ export interface DiffSidePanelProps {
   onBlur?: () => void;
   onNotice?: (message: string) => void;
   onChangeBase?: (base: WorkspaceDiffBase) => void;
+  onCopy?: DiffCopyHandler;
 }
 /** Read-only current workspace pane. It never presents staged/unstaged layers as comparison bases. */
 export function DiffSidePanel(input: DiffSidePanelProps) {
@@ -67,44 +70,26 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
   };
   const selected = () => Math.min(index(), Math.max(0, files().length - 1));
   const file = () => files()[selected()];
-  const listRows = () => (expanded() ? 0 : Math.min(8, files().length, Math.max(1, rows() - 14)));
+  const noticeLines = createMemo(() => wrapDiffNotice(baseNotice(), inner()));
+  const noticeRows = () => noticeLines().length;
+  const listRows = () => (expanded() ? 0 : Math.min(8, files().length, Math.max(1, rows() - 14 - noticeRows())));
   const diffRows = createMemo(() => (file() ? workspaceViewRows(file()!) : []));
   const [physicalRows, setPhysicalRows] = createSignal(0);
   const listControls = () => (files().length > listRows() && !expanded() ? 2 : 0);
   const bodyRows = () =>
-    Math.max(
-      1,
-      rows() - listRows() - listControls() - (group().count && !expanded() ? 1 : 0) - 9 - (baseNotice() ? 1 : 0),
-    );
+    Math.max(1, rows() - listRows() - listControls() - (group().count && !expanded() ? 1 : 0) - 9 - noticeRows());
   const maxOffset = () => Math.max(0, physicalRows() - bodyRows());
   const move = (step: number) => {
     setIndex(value => Math.max(0, Math.min(files().length - 1, Math.min(value, files().length - 1) + step)));
     setOffset(0);
   };
-  const changeBase = (direction = 1) => {
-    if (!props.report.capabilities || !props.onChangeBase) {
-      setBaseNotice(props.report.message ?? DIFF_BASE_UNSUPPORTED);
-      return;
-    }
-    const bases: WorkspaceDiffBase[] = ['session', 'uncommitted', 'branch'];
-    const start = bases.indexOf(props.report.base ?? 'session');
-    const skipped: string[] = [];
-    for (let step = 1; step <= bases.length; step++) {
-      const next = bases[(start + direction * step + bases.length) % bases.length]!;
-      const capability = props.report.capabilities[next];
-      if (capability.available) {
-        setIndex(0);
-        setOffset(0);
-        const message = skipped.length ? skipped.join('; ') : undefined;
-        setBaseNotice(message);
-        props.onChangeBase(next);
-        return;
-      }
-      skipped.push(`${DIFF_BASE_LABELS[next]} unavailable: ${capability.reason ?? 'Unsupported'}`);
-    }
-    const reasons = [...new Set(bases.map(base => props.report.capabilities![base].reason ?? 'Unsupported'))];
-    const message = reasons.length === 1 ? reasons[0]! : skipped.join('; ');
-    setBaseNotice(message);
+  const changeBase = (direction: 1 | -1 = 1) => {
+    const resolution = resolveNextDiffBase(props.report, direction, Boolean(props.onChangeBase));
+    setBaseNotice(resolution.notice);
+    if (!resolution.base) return;
+    setIndex(0);
+    setOffset(0);
+    props.onChangeBase?.(resolution.base);
   };
   useKeybindings(
     {
@@ -127,6 +112,21 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     {
       DiffDialog: {
         'diff:toggleGenerated': toggleGroup,
+        'diff:copy': () => {
+          const current = file();
+          if (!current) return;
+          const text = workspaceUnifiedDiff(current);
+          if (!text) {
+            props.onNotice?.(`No diff text to copy for ${current.path}`);
+            return;
+          }
+          void copyDiffText(
+            text,
+            props.onCopy,
+            () => props.onNotice?.(`Copied diff for ${current.path}`),
+            () => props.onNotice?.('Clipboard unavailable.'),
+          );
+        },
         'diff:previousFile': () => (expanded() ? setOffset(value => Math.max(0, value - 1)) : move(-1)),
         'diff:nextFile': () => (expanded() ? setOffset(value => Math.min(maxOffset(), value + 1)) : move(1)),
         'diff:previousSource': () => changeBase(-1),
@@ -139,7 +139,10 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
           if (expanded()) {
             setExpanded(false);
             setOffset(0);
-          } else (props.onBlur ?? props.onClose)?.();
+            return true;
+          }
+          (props.onBlur ?? props.onClose)?.();
+          return true;
         },
         'diff:pageUp': () =>
           expanded()
@@ -158,24 +161,58 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     },
     {isActive: () => props.isActive && props.focused},
   );
+  const inputEnabled = useInputEnabled(() => props.isActive);
+  // Wheel events only scroll within the panel; mouse clicks move keyboard focus here.
   const mouse = useMouseTarget(
     event => {
-      if ('direction' in event) {
-        props.onFocus?.();
-        setOffset(value => Math.max(0, Math.min(maxOffset(), value + event.direction * 3)));
-      } else props.onFocus?.();
+      if ('direction' in event) setOffset(value => Math.max(0, Math.min(maxOffset(), value + event.direction * 3)));
+      else props.onFocus?.();
     },
     () => props.isActive,
   );
   const focusKey = useBindingLabel('DiffPanel', 'diff:focus');
   const scrollUpKey = useBindingLabel('DiffPanel', 'diff:scrollUp');
   const scrollDownKey = useBindingLabel('DiffPanel', 'diff:scrollDown');
-  const fileKey = useBindingLabel('DiffDialog', 'diff:nextFile');
+  const prevFileKey = useBindingLabel('DiffDialog', 'diff:previousFile');
+  const nextFileKey = useBindingLabel('DiffDialog', 'diff:nextFile');
   const openKey = useBindingLabel('DiffDialog', 'diff:open');
   const backKey = useBindingLabel('DiffDialog', 'diff:back');
-  const blurKey = useBindingLabel('DiffPanel', 'diff:blur');
+  const copyKey = useBindingLabel('DiffDialog', 'diff:copy');
   const sourceKey = useBindingLabel('DiffPanel', 'app:cycleDiffBase');
   const pageKey = useBindingLabel('DiffDialog', 'diff:pageDown');
+  const footerLines = createMemo((): [string, string] => {
+    if (!props.focused) {
+      return [
+        `${focusKey()} focus · ${sourceKey()} source`,
+        `${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]} files`,
+      ];
+    }
+    const arrows = `${prevFileKey().split('/')[0]}/${nextFileKey().split('/')[0]}`;
+    const width = inner();
+    if (expanded()) {
+      const line1 =
+        width >= 36
+          ? `${arrows}/${pageKey().toLowerCase()} scroll · ${copyKey()} copy · ${backKey()} files`
+          : width >= 28
+            ? `${arrows} scroll · ${copyKey()} copy · ${backKey()} files`
+            : `${arrows} · ${copyKey()} · ${backKey()} files`;
+      const line2 = width >= 28 ? `${sourceKey()} source · ${focusKey()} prompt` : `${focusKey()} prompt`;
+      return [line1, line2];
+    }
+    const line1 =
+      width >= 31
+        ? `${arrows} files · ${openKey()} open · ${copyKey()} copy`
+        : width >= 22
+          ? `${arrows} files · ${openKey()} · ${copyKey()} copy`
+          : `${arrows} · ${openKey()} · ${copyKey()}`;
+    const line2 =
+      width >= 28
+        ? `${sourceKey()} source · ${focusKey()} prompt`
+        : width >= 21
+          ? `${sourceKey()} · ${focusKey()} prompt`
+          : `${focusKey()} prompt`;
+    return [line1, line2];
+  });
   const pair = (left: string, right: string) => {
     const clean = safeText(left).replace(/\n/g, ' ');
     const available = Math.max(0, inner() - stringCells(right) - 1);
@@ -200,7 +237,16 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     return pair(label, right).slice(0, -right.length);
   };
   return (
-    <Box width={props.width} height={rows()} flexShrink={0} backgroundColor={ui.color('panel')} overflow="hidden">
+    <Box
+      width={props.width}
+      height={rows()}
+      flexShrink={0}
+      backgroundColor={ui.color('panel')}
+      overflow="hidden"
+      onMouseDown={() => {
+        if (inputEnabled()) props.onFocus?.();
+      }}
+    >
       <Box width={1} flexDirection="column" flexShrink={0}>
         <Text>{Array(rows()).fill('│').join('\n')}</Text>
       </Box>
@@ -230,10 +276,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
             rows={listRows()}
             width={inner()}
             isActive={props.isActive}
-            onMove={step => {
-              move(step);
-              props.onFocus?.();
-            }}
+            onMove={move}
             onSelect={at => {
               setIndex(at);
               setOffset(0);
@@ -284,27 +327,20 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
             ) : null}
           </Box>
         </Box>
-        {baseNotice() ? (
-          <TextLine width={inner()} color={ui.color('dim')}>
-            {baseNotice()!}
-          </TextLine>
+        {noticeLines().length ? (
+          <Box width={inner()} flexDirection="column" flexShrink={0}>
+            {noticeLines().map(line => (
+              <Text wrap="truncate-end" color={ui.color('dim')}>
+                {line}
+              </Text>
+            ))}
+          </Box>
         ) : null}
-        <Box width={inner()} overflow="hidden" flexShrink={0}>
-          {props.focused ? (
-            <KeyHint
-              keys={fileKey()}
-              label={`${expanded() ? 'scroll' : 'files'} · ${openKey()} ${expanded() ? 'list' : 'open'} · ${expanded() ? backKey() : blurKey()} ${expanded() ? 'back' : 'prompt'}`}
-            />
-          ) : (
-            <KeyHint keys={focusKey()} label={`focus · ${sourceKey()} source`} />
-          )}
+        <Box width={inner()} height={1} overflow="hidden" flexShrink={0}>
+          <KeyHint keys="" label={footerLines()[0]} />
         </Box>
-        <Box width={inner()} overflow="hidden" flexShrink={0}>
-          {props.focused ? (
-            <KeyHint keys={sourceKey()} label={`source · ${pageKey()} scroll`} />
-          ) : (
-            <KeyHint keys={`${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]}`} label="files" />
-          )}
+        <Box width={inner()} height={1} overflow="hidden" flexShrink={0}>
+          <KeyHint keys="" label={footerLines()[1]} />
         </Box>
       </Box>
     </Box>

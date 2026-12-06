@@ -2,14 +2,14 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Explain the parser limit
 
 ✕ The request was rejected as invalid.
   Check /effort, /model or /doctor.
   Tool access was not changed.
-  Request failed [INVALID_INPUT].
+  Request failed [INVALID_INPUT] Invalid configuration or request. Check help and field formats.
 
 
 

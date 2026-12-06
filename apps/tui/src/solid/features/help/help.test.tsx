@@ -30,17 +30,147 @@ test('help tabs show General, built-in Commands and Custom commands', async () =
   const {client} = dialogFixture();
   const view = await renderSolid(() => <HelpDialog />, {client, width: 110, rows: 60});
   try {
-    expect(view.frame()).toContain('General   Commands   Custom commands');
+    expect(view.frame()).toContain('[General]');
+    expect(view.frame()).toContain('Commands');
+    expect(view.frame()).toContain('Custom commands');
     expect(view.frame()).toContain('Shortcuts');
+    expect(view.frame()).toContain('↑/↓/PgUp/PgDn scroll · ←/→ tabs · Esc close');
     await view.press('\t');
-    expect(view.frame()).toContain('/theme');
+    expect(view.frame()).toContain('Workspace & Security');
+    expect(view.frame()).toContain('/sandbox');
+    expect(view.frame()).toContain('Filter commands');
+    expect(view.frame()).toContain('Type to filter · ↑/↓ move · Enter run · ←/→ tabs · Esc close');
     expect(view.frame()).not.toContain('Shortcuts');
     await view.press('\t');
     expect(view.frame()).toContain('No custom commands found');
     await view.press('\x1b[Z');
+    expect(view.frame()).toContain('/sandbox');
+    await view.press('theme');
     expect(view.frame()).toContain('/theme');
   } finally {
     await view.unmount();
+  }
+});
+
+test('help General tab scrolls cleanly in small terminals and reflects vim, efforts, and 2-column width', async () => {
+  const {account, model} = await import('../../../core/features/picker/test-fixture');
+  const noEffortFixture = dialogFixture({
+    cachedModels: () => [{...model, id: 'plain-model', name: 'Plain Model', reasoningEfforts: undefined}],
+    resolveSelection: () => ({accountId: account.id, modelId: 'plain-model'}),
+  });
+  noEffortFixture.client.setEditorMode('vim');
+
+  // 62 <= width < 96 uses a 2-column layout without spilling over width
+  const midRows = shortcutRows(80, undefined, {efforts: false, vim: false});
+  expect(midRows.length).toBeLessThan(20);
+  expect(midRows.some(line => /\S {2,}\S/.test(line))).toBe(true);
+  for (const line of shortcutRows(62, undefined, {efforts: true, vim: true})) {
+    expect(Bun.stringWidth(line)).toBeLessThanOrEqual(60);
+  }
+
+  // 3-column table at 100 columns always leaves >= 2 spaces between columns (never glues columns like "historyctrl+")
+  const wide100 = shortcutRows(100);
+  expect(wide100.join('\n')).not.toContain('historyctrl');
+  for (const line of wide100) {
+    const parts = line.trimEnd().split(/ {2,}/);
+    expect(parts.length).toBeGreaterThanOrEqual(1);
+    expect(line).not.toMatch(/history[^\s]/);
+  }
+
+  // 40x15 scrolls all the way to HELP_MORE and reflects vim + omitted efforts
+  const small = await renderSolid(() => <HelpDialog />, {client: noEffortFixture.client, width: 40, rows: 15});
+  try {
+    expect(small.frame()).toContain('PgUp/PgDn');
+    expect(small.frame()).not.toContain('shift+↑/↓ to change effort');
+    expect(small.frame()).not.toContain('docs/)');
+    const seen = [small.frame()];
+    for (let i = 0; i < 6 && !small.frame().includes('docs/)'); i++) {
+      await small.press('\x1b[6~'); // PageDown
+      seen.push(small.frame());
+    }
+    expect(small.frame()).toContain('docs/)');
+    expect(seen.join('\n')).toContain('visual');
+  } finally {
+    await small.unmount();
+  }
+});
+
+test('help Commands and Custom commands filter, group by category, and prefill required-argument commands', async () => {
+  const {client} = dialogFixture({
+    skills: () => ({
+      skills: [
+        {
+          path: '/fixture/.cosmew/skills/review/SKILL.md',
+          directory: '/fixture/.cosmew/skills/review',
+          shortPath: '.cosmew/skills/review/SKILL.md',
+          name: 'review',
+          description: 'Review changes',
+          source: 'project',
+          disableModelInvocation: false,
+        },
+        {
+          path: '/home/.cosmew/skills/notes/SKILL.md',
+          directory: '/home/.cosmew/skills/notes',
+          shortPath: '~/.cosmew/skills/notes/SKILL.md',
+          name: 'notes',
+          description: 'Manage notes',
+          source: 'user',
+          disableModelInvocation: false,
+        },
+      ],
+      warnings: [],
+      errors: [],
+    }),
+  });
+  const ran: string[] = [];
+  const drafted: string[] = [];
+  const view = await renderSolid(
+    () => <HelpDialog onCommand={cmd => ran.push(cmd)} onSelectDraft={draft => drafted.push(draft)} />,
+    {client, width: 100, rows: 30},
+  );
+  try {
+    await view.press('\t'); // Commands
+    expect(view.frame()).toContain('Workspace & Security');
+    await view.press('btw');
+    expect(view.frame()).toContain('/btw');
+    await view.press('\r');
+    expect(ran).toEqual([]);
+    expect(drafted).toEqual(['/btw ']);
+
+    await view.press('\x1b'); // Esc clears filter
+    await view.press('theme');
+    await view.press('\r');
+    expect(ran).toEqual(['/theme']);
+
+    await view.press('\x1b'); // clear 'theme'
+    await view.press('\t'); // Custom commands
+    expect(view.frame()).toContain('Filter custom commands');
+    expect(view.frame()).toContain('Project');
+    expect(view.frame()).toContain('User');
+    await view.press('notes');
+    expect(view.frame()).toContain('/notes');
+    expect(view.frame()).not.toContain('/review');
+    await view.press('\r');
+    expect(ran).toEqual(['/theme', '/notes']);
+  } finally {
+    await view.unmount();
+  }
+
+  // Without onSelectDraft, selecting a required-arg command does not invoke onCommand with empty args
+  const ranFallback: string[] = [];
+  const fallback = await renderSolid(() => <HelpDialog onCommand={cmd => ranFallback.push(cmd)} />, {
+    client,
+    width: 100,
+    rows: 30,
+  });
+  try {
+    await fallback.press('\t');
+    await fallback.press('batch');
+    await fallback.press('\r');
+    expect(ranFallback).toEqual([]);
+    expect(fallback.frame()).toContain('/batch requires arguments');
+  } finally {
+    await fallback.unmount();
   }
 });
 

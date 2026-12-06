@@ -306,3 +306,38 @@ test('plan uses measured light and dark selection and rule colours in native cel
     }
   }
 });
+
+test('plan approval displays proposal title/revision, keeps feedback preview across cursor moves, avoids false artifact unavailable notice with onEdit, and Shift+Tab on option 2 moves to option 1', async () => {
+  const {fixture, abort, pending} = setup({
+    savePlanProposal: (_id, proposal) => ({...proposal, title: 'Parser validation', revision: 2, path: undefined}),
+  });
+  const cancelled = pending.catch(error => error.code);
+  const view = await renderDialog(
+    () => <PlanApprovalDialog width={80} onEdit={async text => text} onCancel={() => abort.abort()} />,
+    {fixture},
+  );
+  await view.flush();
+  const initial = view.lastFrame()!;
+  expect(initial).toContain('Parser validation · Revision 2');
+  expect(initial).toContain('Yes, and accept edits automatically (shift+tab)');
+  expect(initial).not.toContain('Plan artifact unavailable in this host');
+
+  // Shift+Tab from option 2 moves cursor to option 1 without submitting
+  await view.press('\x1b[B');
+  expect(view.lastFrame()).toContain('❯ 2. Yes, manually approve edits');
+  await view.press('\x1b[Z');
+  expect(view.lastFrame()).toContain('❯ 1. Yes, and accept edits automatically');
+  expect(fixture.client.pendingPlanApproval()).not.toBeNull();
+  expect(fixture.client.permissionMode()).toBe('plan');
+
+  // Typing feedback on option 3 and moving back up keeps feedback preview visible
+  await view.press('\x1b[B');
+  await view.press('\x1b[B');
+  await view.press('Check edge cases');
+  await view.press('\x1b[A');
+  expect(view.lastFrame()).toContain('❯ 2. Yes, manually approve edits');
+  expect(view.lastFrame()).toContain('Feedback: Check edge cases');
+
+  abort.abort();
+  expect(await cancelled).toBe('CANCELLED');
+});

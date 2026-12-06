@@ -1,15 +1,15 @@
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ❯ Review the parser limit
 
 ⏺ Checking parser limits…
 
 ℹ Steering accepted.
-  Queued · 1      ctrl+x ctrl+s send now
+  Queued · 1         ctrl+enter send now
   ❯ Also check the boundary condition
 ✻ Working…
 ────────────────────────────────────────
 ❯ ↑ edit queued messages
 ────────────────────────────────────────
   enter queue · ctrl+j new line
-Manual · sample-model · Esc to interrupt
+  Manual · sample-mo… · Esc to interrupt

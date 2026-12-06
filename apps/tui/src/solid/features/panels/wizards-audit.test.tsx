@@ -661,8 +661,9 @@ describe('Skills, Sandbox, AgentCompose, Sessions, Memory, and Usage audit fixes
     }) as unknown as typeof fixture.client.updateSandbox);
     const view = await renderSolid(() => <SandboxDialog width={80} />, {client: fixture.client, width: 80, rows: 24});
     try {
-      const overridesX = view.frame().split('\n')[1]!.indexOf('Overrides') + 1;
-      await view.mockMouse.click(overridesX, 1);
+      const overridesRow = rowIndex(view, 'Overrides');
+      const overridesX = view.frame().split('\n')[overridesRow]!.indexOf('Overrides') + 1;
+      await view.mockMouse.click(overridesX, overridesRow);
       await view.flush();
       expect(view.frame()).toContain('Allow unsandboxed fallback');
       const strictRow = rowIndex(view, 'Strict sandbox mode');

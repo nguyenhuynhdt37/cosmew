@@ -116,25 +116,42 @@ test('standalone palette matches aliases and metadata, ranks command prefixes, a
   expect(closed).toBe(2);
 });
 
-test('busy palette keeps during-request commands and excludes unavailable and argument-only commands', async () => {
+test('busy palette keeps all commands visible, disables non-duringRequest ones with reason, and rejects gently', async () => {
   const [busy, setBusy] = createSignal(true);
   const picked: string[] = [];
+  let closed = 0;
   const view = await renderSessionView(
-    () => <CommandPaletteDialog width={120} busy={busy()} onSelect={id => picked.push(id)} onClose={() => {}} />,
+    () => <CommandPaletteDialog width={120} busy={busy()} onSelect={id => picked.push(id)} onClose={() => closed++} />,
     {width: 120, rows: 36},
   );
   await view.press('/model');
-  expect(view.frame()).toContain('No matches');
+  expect(view.frame()).toContain('/model');
+  expect(view.frame()).toContain('(busy — wait or Esc turn)');
+  expect(view.frame()).not.toContain('No matches');
   await view.press('\r');
   expect(picked).toEqual([]);
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('unavailable while busy');
+
+  // Esc clears non-empty query without closing palette; Esc again closes it
+  await view.press(escape);
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('Command Palette');
+
+  await view.press('/clear');
+  expect(view.frame()).toContain('/clear');
+  expect(view.frame()).toContain('(busy — wait or Esc turn)');
+  await clickText(view, '/clear', 'Clear Conversation');
+  expect(picked).toEqual([]);
+  expect(view.frame()).toContain('unavailable while busy');
 
   setBusy(false);
-  await show(view, '❯ /model');
-  await view.press('\x7f'.repeat('/model'.length));
+  await show(view, '❯ /clear');
+  await view.press('\x15'); // Ctrl+U clears query
   for (const excluded of ['/btw', '/batch', '/theme edit']) {
     await view.press(excluded);
     expect(view.frame()).toContain('No matches');
-    await view.press('\x7f'.repeat(excluded.length));
+    await view.press('\x15');
   }
 
   setBusy(true);
@@ -143,7 +160,7 @@ test('busy palette keeps during-request commands and excludes unavailable and ar
   await view.press('\r');
   expect(picked).toEqual(['/permissions']);
 
-  await view.press('\x7f'.repeat('/permissions'.length));
+  await view.press('\x15');
   const duringRequest = SLASH_COMMANDS.filter(def => def.duringRequest).map(def => def.command);
   for (const _ of duringRequest) await view.press('\r\x1b[B');
   expect(picked.slice(1)).toEqual(duringRequest);
@@ -171,7 +188,8 @@ test('Ctrl+C closes the palette without stopping an active turn', async () => {
     await view.press(altK);
     await show(view, 'Command Palette');
     await view.press('/model');
-    expect(view.frame()).toContain('No matches');
+    expect(view.frame()).toContain('/model');
+    expect(view.frame()).toContain('(busy — wait or Esc turn)');
     await view.press('\x03');
     expect(view.frame()).not.toContain('Command Palette');
     expect(client.isSending()).toBe(true);
@@ -179,6 +197,91 @@ test('Ctrl+C closes the palette without stopping an active turn', async () => {
     finish();
   }
   await show(view, 'Streaming test survived');
+});
+
+test('palette search supports cursor editing, Unicode backspace, clipboard paste, Esc clear, and dynamic shortcuts', async () => {
+  const {buildKeymap} = await import('../../../core/hooks/keymap/keymap');
+  const {keymapStore} = await import('../../../core/hooks/keymap/store');
+  let closed = 0;
+  let clipboardValue = 'paste';
+  keymapStore.set(
+    buildKeymap(
+      JSON.stringify({
+        bindings: [
+          {context: 'Chat', bindings: {'alt+p': null, 'ctrl+k': 'chat:modelPicker'}},
+          {context: 'Global', bindings: {'ctrl+y': 'command:/theme'}},
+        ],
+      }),
+    ),
+  );
+  try {
+    const view = await renderSessionView(
+      () => (
+        <CommandPaletteDialog
+          width={100}
+          busy={false}
+          readClipboard={async () => clipboardValue}
+          onSelect={() => {}}
+          onClose={() => closed++}
+        />
+      ),
+      {width: 100, rows: 36},
+    );
+
+    // Dynamic right-aligned shortcut badges from keymapStore + fixed composer shortcuts
+    await view.press('/model');
+    expect(view.frame()).toContain('ctrl+k');
+    await view.press('\x15'); // Ctrl+U
+    await view.press('/theme');
+    expect(view.frame()).toContain('ctrl+y');
+    await view.press('\x15');
+    await view.press('/rewind');
+    expect(view.frame()).toContain('esc esc');
+    await view.press('\x15');
+    await view.press('/help');
+    expect(view.frame()).toContain('?');
+    await view.press('\x15');
+
+    // Cursor editing: Left/Right/Home/End/Ctrl+A/E/U/K/W & Unicode Backspace
+    await view.press('alpha beta');
+    expect(view.frame()).toContain('alpha beta▏');
+    await view.press('\x1b[D\x1b[D\x1b[D\x1b[D'); // 4x Left -> before "beta"
+    expect(view.frame()).toContain('alpha ▏beta');
+    await view.press('\x1b[H'); // Home
+    expect(view.frame()).toContain('▏alpha beta');
+    await view.press('\x1b[F'); // End
+    expect(view.frame()).toContain('alpha beta▏');
+    await view.press('\x01'); // Ctrl+A
+    expect(view.frame()).toContain('▏alpha beta');
+    await view.press('\x05'); // Ctrl+E
+    expect(view.frame()).toContain('alpha beta▏');
+    await view.press('\x17'); // Ctrl+W deletes "beta"
+    expect(view.frame()).toContain('alpha ▏');
+    await view.press('mid tail');
+    await view.press('\x01' + '\x1b[C'.repeat(6)); // after "alpha "
+    await view.press('\x0b'); // Ctrl+K kills to end
+    expect(view.frame()).toContain('alpha ▏');
+    await view.press('\x15'); // Ctrl+U clears to start
+
+    // Unicode grapheme cluster Backspace
+    await view.press('a👨‍👩‍👧');
+    expect(view.frame()).toContain('a👨‍👩‍👧▏');
+    await view.press('\x7f');
+    expect(view.frame()).toContain('a▏');
+    expect(view.frame()).not.toContain('👨‍👩‍👧');
+    await view.press('\x7f');
+
+    // Ctrl+V clipboard paste + Esc clears query before closing on second Esc
+    await view.press('\x16');
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('paste▏'));
+    await view.press(escape);
+    expect(closed).toBe(0);
+    expect(view.frame()).toContain('▏Search commands');
+    await view.press(escape);
+    expect(closed).toBe(1);
+  } finally {
+    keymapStore.reset();
+  }
 });
 
 test('recent session title resumes the SDK session and replaces the hero with its transcript', async () => {

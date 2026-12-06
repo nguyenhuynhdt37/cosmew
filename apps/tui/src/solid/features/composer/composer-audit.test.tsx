@@ -1,9 +1,13 @@
 /** @jsxImportSource @opentui/solid */
+import {KeyEvent} from '@opentui/core';
+import {useRenderer} from '@opentui/solid';
 import {afterEach, expect, setSystemTime, test} from 'bun:test';
 import {createRoot, createSignal} from 'solid-js';
 import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 import {edit, verticalMove, wordLeft, wordRight} from '../../../core/features/composer/logic';
 import {createVimState, stepVim, type VimState} from '../../../core/features/composer/vim';
+import {ThemeEngine} from '../../../theme/theme';
+import {createClientFixture} from '../../testing';
 import {createPasteState} from '../paste';
 import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
@@ -472,5 +476,249 @@ test('ComposerFooter never overflows narrow terminal widths across all footer mo
         await view.unmount();
       }
     }
+  }
+});
+
+test('collapsed single-line paste starting with ! renders char count label and submits as text without running bash', async () => {
+  const sent: string[] = [];
+  let shellCalls = 0;
+  const fixture = createClientFixture({
+    runShellCommand: async () => {
+      shellCalls++;
+      throw new Error('collapsed paste must not invoke runShellCommand');
+    },
+  });
+  const longBashLookalike = `!echo safe ${'x'.repeat(1200)}`;
+  const view = await renderSolid(
+    () => (
+      <Harness
+        initialHistory={[]}
+        onSubmit={text => {
+          sent.push(text);
+        }}
+      />
+    ),
+    {client: fixture.client, width: 80},
+  );
+  try {
+    await view.mockInput.pasteBracketedText(longBashLookalike);
+    await view.flush();
+    expect(view.frame()).toContain('[Pasted text #1 · 1.2k chars]');
+    expect(view.frame()).not.toContain('! for shell mode');
+    await view.press('\r');
+    expect(shellCalls).toBe(0);
+    expect(sent).toEqual([longBashLookalike]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Vim NORMAL mode renders indicator and showcmd, opens ? on empty draft, styles VISUAL differently from caret, and ignores NFD single grapheme paste', async () => {
+  const fixture = dialogFixture();
+  fixture.client.setEditorMode('vim');
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await engine.initialize();
+  const view = await renderSolid(() => <Harness initialValue="hello world" onSubmit={() => {}} />, {
+    client: fixture.client,
+    width: 100,
+    themeEngine: engine,
+  });
+  try {
+    await view.press('\x1b');
+    expect(view.frame()).toContain('-- NORMAL --');
+
+    await view.press('2');
+    expect(view.frame()).toMatch(/-- NORMAL --\s+2/);
+    await view.press('d');
+    expect(view.frame()).toMatch(/-- NORMAL --\s+2d/);
+    await view.press('\x1b');
+
+    // Visual selection background differs from caret inverse styling.
+    await view.press('0');
+    await view.press('v');
+    await view.press('l');
+    expect(view.frame()).toContain('-- VISUAL --');
+    const draftLine = view.captureSpans().lines.find(line =>
+      line.spans
+        .map(span => span.text)
+        .join('')
+        .includes('hello'),
+    )!;
+    const selectionSpan = draftLine.spans.find(span => span.text === 'h');
+    const caretSpan = draftLine.spans.find(span => span.text === 'e');
+    expect(selectionSpan?.bg).toBeDefined();
+    expect(caretSpan).toBeDefined();
+    expect(selectionSpan!.attributes).not.toBe(caretSpan!.attributes);
+    await view.press('\x1b');
+
+    // Coalesced NFD Vietnamese grapheme must never auto-paste in NORMAL mode.
+    view.renderer.keyInput.emit(
+      'keypress',
+      new KeyEvent({
+        name: '',
+        sequence: 'a\u0301',
+        ctrl: false,
+        shift: false,
+        meta: false,
+        option: false,
+        super: false,
+        number: false,
+        raw: 'a\u0301',
+        eventType: 'press',
+        source: 'raw',
+      }),
+    );
+    await view.flush();
+    expect(controller.content).toBe('hello world');
+
+    // Clear draft while in NORMAL mode and open shortcuts with '?'.
+    await view.press('d');
+    await view.press('d');
+    expect(controller.content).toBe('');
+    await view.press('?');
+    expect(view.frame()).toContain('! for shell mode');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Composer updates renderer IME cursor position when active and hides it behind search popup', async () => {
+  const fixture = dialogFixture();
+  const calls: Array<{x: number; y: number; visible: boolean}> = [];
+  function ImeHarness() {
+    const renderer = useRenderer();
+    const original = renderer.setCursorPosition.bind(renderer);
+    renderer.setCursorPosition = (x: number, y: number, visible: boolean) => {
+      calls.push({x, y, visible});
+      original(x, y, visible);
+    };
+    return <Harness initialHistory={['alpha']} onSubmit={() => {}} />;
+  }
+  const view = await renderSolid(() => <ImeHarness />, {client: fixture.client, width: 80});
+  try {
+    const visibleBefore = calls.filter(call => call.visible);
+    expect(visibleBefore.length).toBeGreaterThan(0);
+    const startX = visibleBefore.at(-1)!.x;
+    expect(startX).toBeGreaterThanOrEqual(3);
+    expect(visibleBefore.at(-1)!.y).toBeGreaterThanOrEqual(1);
+
+    await view.press('ab');
+    const afterType = calls.filter(call => call.visible).at(-1)!;
+    expect(afterType.x).toBe(startX + 2);
+
+    await view.press('\x12'); // Ctrl+R popup obscures the input caret
+    expect(calls.at(-1)?.visible).toBe(false);
+
+    await view.press('\x1b');
+    expect(calls.at(-1)?.visible).toBe(true);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Ctrl+R blocks Shift+Tab, Ctrl+O and Ctrl+X chords while routing Ctrl+P and Ctrl+N', async () => {
+  const fixture = dialogFixture();
+  let modeCycles = 0;
+  let transcripts = 0;
+  let commands = 0;
+  function OuterHarness() {
+    createKeybindings({
+      Global: {
+        'app:toggleTranscript': () => {
+          transcripts++;
+        },
+        'app:commandPalette': () => {
+          commands++;
+        },
+      },
+      Chat: {
+        'chat:cycleMode': () => {
+          modeCycles++;
+        },
+      },
+    });
+    return <Harness initialHistory={['one', 'two', 'three']} onSubmit={() => {}} />;
+  }
+  const view = await renderSolid(() => <OuterHarness />, {client: fixture.client, width: 80});
+  try {
+    await view.press('\x12');
+    expect(controller.search?.selected).toBe(0);
+    await view.press('\x10'); // Ctrl+P moves to next older match
+    expect(controller.search?.selected).toBe(1);
+    await view.press('\x0e'); // Ctrl+N moves back to newer match
+    expect(controller.search?.selected).toBe(0);
+
+    await view.press('\x1b[Z'); // Shift+Tab
+    await view.press('\x0f'); // Ctrl+O
+    await view.press('\x18'); // Ctrl+X prefix
+    await view.press('p'); // would complete ctrl+x p if chord wasn't swallowed
+    expect(modeCycles).toBe(0);
+    expect(transcripts).toBe(0);
+    expect(commands).toBe(0);
+    expect(controller.search?.query).toBe('p');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Up preserves PasteEntry on queued retract, skips history when image chip is focused, and exit hint hides ctrl+y', async () => {
+  const multilineQueued = 'q1\nq2\nq3\nq4\nq5';
+  let waiting = [{steerId: 's1', content: multilineQueued}];
+  const fixture = createClientFixture({
+    startSession: () => ({id: 'audit-queue', selection, messages: []}),
+    prepareImage: async () => ({mime: 'image/png', data: PNG, name: 'clip.png'}),
+    queuedInput: () => waiting,
+    retractQueuedEntries: () => {
+      const taken = waiting;
+      waiting = [];
+      return taken.map(p => ({id: p.steerId, type: 'text' as const, content: p.content}));
+    },
+  });
+  fixture.client.createSession();
+  const submitted: string[] = [];
+  const view = await renderSolid(
+    () => (
+      <Harness
+        initialHistory={['older history prompt']}
+        onReadClipboardImage={async () => ({data: PNG, mediaType: 'image/png'})}
+        onSubmit={text => {
+          submitted.push(text);
+        }}
+      />
+    ),
+    {client: fixture.client, width: 80},
+  );
+  try {
+    // Retracting multi-line queued input preserves PasteEntry folding.
+    await view.press(ARROW.up);
+    await view.flush();
+    expect(controller.draft.pastes).toHaveLength(1);
+    expect(view.frame()).toContain('[Pasted text #1 +4 lines]');
+    await view.press('\r');
+    expect(submitted).toEqual([multilineQueued]);
+
+    // Focusing an image chip protects the current draft from history overwrite on Up.
+    await fixture.client.attachImage({mediaType: 'image/png', data: PNG});
+    await view.flush();
+    await view.press('keep draft');
+    await view.press('\x01'); // Ctrl+A to cursor 0
+    await view.press(ARROW.left); // focus [Image #1]
+    expect(controller.selectedImage).toBe(0);
+    await view.press(ARROW.up);
+    expect(controller.content).toBe('keep draft');
+    expect(controller.selectedImage).toBe(0);
+
+    // Exit confirmation hides the prior ctrl+y deleted-text hint.
+    await view.press('\x1b');
+    expect(controller.confirmExit()).toBe(false);
+    await view.flush();
+    expect(controller.content).toBe('');
+    expect(view.frame()).toContain('ctrl+y to paste deleted text');
+    expect(controller.confirmExit()).toBe(false);
+    await view.flush();
+    expect(view.frame()).toContain('Ctrl+C again to exit');
+    expect(view.frame()).not.toContain('ctrl+y to paste deleted text');
+  } finally {
+    await view.unmount();
   }
 });

@@ -2,7 +2,7 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀
+ ▀██▄██▀   /model · /resume · /help
 
 ❯ Review the parser limit
 
@@ -20,5 +20,5 @@
 ────────────────────────────────────────────────────────────────────────────────
 ❯ Type to queue
 ────────────────────────────────────────────────────────────────────────────────
-  enter queue · ctrl+j new line · shift+tab permissions
+  enter queue · ctrl+j new line
   ⏸ manual mode on · sample-model · ◐ default · Esc to interrupt · /effort

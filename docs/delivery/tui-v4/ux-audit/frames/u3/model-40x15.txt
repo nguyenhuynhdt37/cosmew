@@ -1,7 +1,5 @@
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
@@ -10,6 +8,8 @@
     Sample API
   ❯ ✔ sample-model
     100k ctx · tools · low · high
+    Other
+      + Connect custom or other provi…
   Type to search · Enter select · ←/→
   or Ctrl+E effort · Ctrl+R refresh ·
   Esc close

@@ -712,7 +712,7 @@ for (const [width, rows] of sizes) {
       if (name === 'tasks' || name === 'agents') fixture.client.createSession();
       await withShell(async ui => {
         await ui.executeSlashCommand(command);
-        const view = await capture(ui, name, name === 'diff' && width < 110 ? 'Diff needs 110 columns' : marker);
+        const view = await capture(ui, name, marker);
         for (const required of markers) expect(view).toContain(required);
         if (name === 'mcp') {
           if (width < 80) expect(view).toContain('↓ 3 more');
@@ -722,10 +722,15 @@ for (const [width, rows] of sizes) {
           }
         }
         if (name === 'config' && width >= 80) expect(view).toMatch(/Notifications +ON/);
-        if (name === 'diff' && width >= 110) {
+        if (name === 'diff') {
           expect(view).toContain('modified');
-          expect(view).toContain('tab focus · ctrl+x b source');
-          expect(view).not.toContain('[ ask ]');
+          if (width >= 110) {
+            expect(view).toContain('tab focus · ctrl+x b source');
+            expect(view).not.toContain('[ ask ]');
+          } else {
+            expect(view).toContain('layer: all');
+            expect(view).toContain('Diff');
+          }
         }
         if (name === 'tasks') {
           await ui.press(ENTER);
@@ -871,22 +876,22 @@ for (const [width, rows] of sizes) {
     });
     fixture.client.createSession();
     await withShell(async ui => {
-      await ui.executeSlashCommand('/agents');
-      await ui.type('Inspect rendering');
       const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(auditTime) + 5000);
       try {
+        await ui.executeSlashCommand('/agents');
+        await ui.type('Inspect rendering');
         await ui.press(ENTER);
         const menu = await capture(ui, 'agent-running-actions', 'Stop agent');
         expect(menu).toMatch(/❯ +View transcript/);
         expect(menu).not.toContain('Stop agent (unavailable)');
+        fixture.client.emitReactiveEvent('subagent.progress');
+        await ui.handleKey('Down');
+        expect(ui.frame()).toMatch(/❯ +Stop agent/);
+        await ui.press(ENTER);
+        expect(stopped).toBe(running.id);
       } finally {
         clock.mockRestore();
       }
-      fixture.client.emitReactiveEvent('subagent.progress');
-      await ui.handleKey('Down');
-      expect(ui.frame()).toMatch(/❯ +Stop agent/);
-      await ui.press(ENTER);
-      expect(stopped).toBe(running.id);
     }, fixture);
   });
 

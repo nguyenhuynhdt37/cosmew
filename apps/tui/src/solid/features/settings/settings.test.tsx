@@ -111,13 +111,13 @@ test('settings search treats Space as text, Escape clears search, and list navig
 test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and details retain their footer', async () => {
   const view = await render(() => <SettingsDialog />);
   expect(view.frame()).toContain('Status [Config] Usage Stats');
-  expect(view.frame()).toContain('⌕ Search settings…');
+  expect(view.frame()).toContain('⌕ Press / to filter…');
   expect(view.frame()).toContain('↑/↓ move · ←/→/Enter change · / search');
   expect(view.frame()).toContain('Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close');
   // Even after Up from the first Config row, ←/→ must never switch tabs.
   await key(view, up);
   await key(view, right);
-  expect(view.frame()).toContain('⌕ Search settings…');
+  expect(view.frame()).toContain('⌕ Press / to filter…');
   expect(view.frame()).toMatch(/Auto-compact +OFF/);
   // Tab switches Config -> Usage -> Stats -> Status -> Config.
   await key(view, tab);
@@ -139,7 +139,7 @@ test('Tab and Shift+Tab switch Settings pages, arrows never switch pages, and de
   await key(view, shiftTab);
   expect(view.frame()).toContain('Provider quota');
   await key(view, shiftTab);
-  expect(view.frame()).toContain('⌕ Search settings…');
+  expect(view.frame()).toContain('⌕ Press / to filter…');
   await key(view, shiftTab);
   expect(view.frame()).toContain('Provider:');
   expect(view.frame()).toContain('MCP servers:       None · /mcp');
@@ -218,8 +218,8 @@ test('←/→ change inline setting values in both directions and do nothing on 
   // Enumeration cycling in both directions (Mode: chat -> plan -> review -> plan -> chat).
   await key(view, '/');
   await key(view, 'Mode');
-  // Search matches Mode, Color Mode, Motion Mode, Editor mode — pick exact row by navigating to Mode.
-  for (let i = 0; i < 6 && !view.frame().includes('❯ Mode '); i++) await key(view, down);
+  // Search matches Mode, Color Mode, Motion Mode, Editor mode (and Models & Providers group) — pick exact row by navigating to Mode.
+  for (let i = 0; i < 12 && !view.frame().includes('❯ Mode '); i++) await key(view, down);
   expect(view.frame()).toMatch(/❯ Mode +chat/);
   await key(view, right);
   expect(view.frame()).toMatch(/❯ Mode +plan/);
@@ -561,9 +561,11 @@ test('Usage groups quota windows and can reach accounts with no reported quota i
   await key(view, down);
   expect(view.frame()).not.toBe(top);
   await key(view, '\x1b[6~');
+  await key(view, down);
   expect(view.frame()).toContain('Other provider / work');
   expect(view.frame()).toContain('Quota not reported');
   expect(view.frame()).toContain('Esc to close');
+  await key(view, '\x1b[5~');
   await key(view, '\x1b[5~');
   await key(view, '\x1b[5~');
   expect(view.frame()).toContain('Session usage');
@@ -661,4 +663,93 @@ test('the verification setting cycles through the user modes', async () => {
   expect(fixture.client.verification()).toMatchObject({mode: 'adaptive', settingsMode: 'adaptive'});
   await key(view, right);
   expect(fixture.client.verification()).toMatchObject({mode: 'off', settingsMode: 'off'});
+});
+
+test('Config shows section groups, one-line context descriptions and save scope when rows >= 20, and omits detail line at 40x15', async () => {
+  const fixture = dialogFixture();
+  const tall = await render(() => <SettingsDialog />, fixture, {width: 80, rows: 24});
+  expect(tall.frame()).toContain('Global · Automatically summarize older turns');
+  expect(tall.frame()).toMatch(/Notifications +ON/);
+
+  // Scope clarity: Mode is This session; Appearance with Ctrl+G becomes This session (session override)
+  await key(tall, '/');
+  await key(tall, 'Mode');
+  for (let i = 0; i < 12 && !tall.frame().includes('❯ Mode '); i++) await key(tall, down);
+  expect(tall.frame()).toContain('This session · Agent interaction mode');
+  await key(tall, esc);
+
+  await key(tall, ctrlG);
+  await key(tall, '/');
+  await key(tall, 'Theme');
+  expect(tall.frame()).toContain('This session (session override)');
+  await tall.unmount();
+
+  const compact = await render(() => <SettingsDialog />, fixture, {width: 40, rows: 15});
+  expect(compact.frame()).toContain('Appearance scope: global');
+  expect(compact.frame()).toContain('Auto-compact');
+  expect(compact.frame()).toContain('ON');
+  expect(compact.frame()).not.toContain('Automatically summarize older turns');
+  await compact.unmount();
+});
+
+test('Terminal shortcuts navigates directly to keybindings on Enter even while streaming', async () => {
+  const fixture = dialogFixture();
+  const navigated: string[] = [];
+  const view = await render(
+    () => <SettingsDialog isStreaming onNavigate={action => navigated.push(action)} />,
+    fixture,
+    {
+      width: 100,
+      rows: 30,
+    },
+  );
+  await key(view, '/');
+  await key(view, 'Terminal shortcuts');
+  expect(view.frame()).toContain('Press Enter to edit ~/.cosmew/keybindings.json');
+  await key(view, enter);
+  expect(navigated).toEqual(['keybindings']);
+});
+
+test('untrusted repository settings warn in both Config and Status and navigate to permissions on Enter', async () => {
+  const fixture = dialogFixture();
+  const snapshot = fixture.client.permissionSettings();
+  const original = fixture.client.permissionSettings.bind(fixture.client);
+  fixture.client.permissionSettings = () => ({
+    ...snapshot,
+    pendingTrust: [
+      {
+        scope: 'project',
+        path: '/fixture/.cosmew/settings.json',
+        hash: 'abc123',
+        grants: ['Allow Bash(npm test)'],
+      },
+    ],
+    files: snapshot.files.map(file => (file.scope === 'project' ? {...file, exists: true, trusted: false} : file)),
+  });
+
+  try {
+    const navigated: string[] = [];
+    const configView = await render(() => <SettingsDialog onNavigate={action => navigated.push(action)} />, fixture, {
+      width: 100,
+      rows: 30,
+    });
+    expect(configView.frame()).toContain('Untrusted shared project settings');
+    expect(configView.frame()).toContain('❯ Untrusted repository settings');
+    await key(configView, enter);
+    expect(navigated).toEqual(['permissions']);
+    await configView.unmount();
+
+    const statusView = await render(
+      () => <SettingsDialog initialTab="Status" onNavigate={action => navigated.push(action)} />,
+      fixture,
+      {width: 100, rows: 30},
+    );
+    expect(statusView.frame()).toContain('Untrusted shared project settings');
+    expect(statusView.frame()).toContain('Settings trust:');
+    await key(statusView, enter);
+    expect(navigated).toEqual(['permissions', 'permissions']);
+    await statusView.unmount();
+  } finally {
+    fixture.client.permissionSettings = original;
+  }
 });

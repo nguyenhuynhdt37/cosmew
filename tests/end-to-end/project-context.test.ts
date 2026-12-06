@@ -212,7 +212,7 @@ test.skipIf(process.platform === 'win32')(
     };
     try {
       await wait(() => screen.text().includes('Accessing workspace:'));
-      await wait(() => screen.text().includes('Enter to confirm'));
+      await wait(() => screen.text().includes('Enter confirm'));
       terminal.write('\x1b[A');
       await wait(() => screen.text().includes('❯ Yes, I trust this folder'));
       terminal.write('\r');

@@ -9,6 +9,7 @@ import {
 import {extend} from '@opentui/solid';
 import {Lexer, type Token, type Tokens} from 'marked';
 import type {ThemeValue} from '../contexts/theme';
+import type {MarkdownProps} from '../../core/ui/markdown-types';
 import {highlightedCode} from '../../core/ui/code-highlight';
 import {inlineRuns, type InlineStyle} from '../../core/ui/markdown-logic';
 import {safeText, stringCells, type WrapRun, wrapRuns} from '../../core/ui/text-layout';
@@ -40,26 +41,42 @@ function projectRows(
   width: number,
   theme: ThemeValue,
   foreground: string | undefined,
+  tone?: MarkdownProps['tone'],
 ): readonly Row[] | undefined {
-  const styled = (run: WrapRun<InlineStyle>, color?: string, bold?: boolean): TextChunk => {
+  const styled = (run: WrapRun<InlineStyle>, color?: string, bold?: boolean, underline?: boolean): TextChunk => {
     const style = run.style;
     const fg = (style?.colorToken && theme.color(style.colorToken)) ?? color;
     return {
       __isChunk: true,
       text: run.text,
       fg: fg ? parseColor(fg) : undefined,
-      attributes: createTextAttributes({...style, bold: bold || style?.bold}),
+      attributes: createTextAttributes({
+        ...style,
+        bold: bold || style?.bold,
+        underline: underline || style?.underline,
+      }),
     };
   };
-  const prose = (token: Tokens.Text | Tokens.Paragraph | Tokens.Heading, columns: number, heading = false) =>
+  const prose = (
+    token: Tokens.Text | Tokens.Paragraph | Tokens.Heading,
+    columns: number,
+    headingColor?: string,
+    heading?: boolean,
+    underline?: boolean,
+  ) =>
     wrapRuns(inlineRuns(token.tokens ?? Lexer.lexInline(token.text)), columns).map(row =>
-      row.length ? row.map(run => styled(run, heading ? theme.color('markdownHeading') : foreground, heading)) : blank,
+      row.length ? row.map(run => styled(run, heading ? headingColor : foreground, heading, underline)) : blank,
     );
   switch (token.type) {
     case 'text':
     case 'paragraph':
-    case 'heading':
-      return prose(token as Tokens.Text | Tokens.Paragraph | Tokens.Heading, width, token.type === 'heading');
+      return prose(token as Tokens.Text | Tokens.Paragraph, width);
+    case 'heading': {
+      const heading = token as Tokens.Heading;
+      const headingColor =
+        heading.depth >= 3 ? (tone === 'thinking' ? foreground : theme.color('info')) : theme.color('markdownHeading');
+      return prose(heading, width, headingColor, true, heading.depth === 1);
+    }
     case 'hr':
       return [[styled({text: '─'.repeat(width)}, theme.color('border'))]];
     case 'code':
@@ -94,21 +111,30 @@ export function createMarkdownRows() {
   let palette: ThemeValue['tokens'] | undefined;
   let highlighting: boolean | undefined;
   let foreground: string | undefined;
+  let lastTone: MarkdownProps['tone'];
   let blocks: Token[] = [];
   const rows: Row[] = [];
   const ends: number[] = [];
   let unsupported: Token | undefined;
-  return (tokens: readonly Token[], columns: number, colors: ThemeValue, prose: string | undefined) => {
+  return (
+    tokens: readonly Token[],
+    columns: number,
+    colors: ThemeValue,
+    prose: string | undefined,
+    tone?: MarkdownProps['tone'],
+  ) => {
     if (
       width !== columns ||
       palette !== colors.tokens ||
       highlighting !== colors.syntaxHighlighting ||
-      foreground !== prose
+      foreground !== prose ||
+      lastTone !== tone
     ) {
       width = columns;
       palette = colors.tokens;
       highlighting = colors.syntaxHighlighting;
       foreground = prose;
+      lastTone = tone;
       blocks = [];
       rows.length = ends.length = 0;
       unsupported = undefined;
@@ -129,7 +155,7 @@ export function createMarkdownRows() {
       const token = tokens[index]!;
       if (token.type === 'space') continue;
       if (token === unsupported) return;
-      const projected = projectRows(token, width, colors, prose);
+      const projected = projectRows(token, width, colors, prose, tone);
       if (!projected) {
         unsupported = token;
         return;

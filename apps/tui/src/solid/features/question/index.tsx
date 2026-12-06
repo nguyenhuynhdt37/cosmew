@@ -17,15 +17,17 @@ const OTHER_MAX_LENGTH = 2000;
 
 export interface QuestionDialogProps extends DialogProps {
   questionId?: string;
+  pendingCount?: number;
   readClipboard?: () => Promise<string | undefined>;
 }
 export function QuestionDialog(props: QuestionDialogProps) {
   const client = useFutrynClient();
   const state = useClientState();
-  const request = createMemo(() => {
+  const pending = createMemo(() => {
     state.revision();
-    return client.listPendingQuestions().find(q => !props.questionId || q.questionId === props.questionId);
+    return client.listPendingQuestions();
   });
+  const request = createMemo(() => pending().find(q => !props.questionId || q.questionId === props.questionId));
   return (
     <Show
       when={request()?.questionId}
@@ -36,22 +38,27 @@ export function QuestionDialog(props: QuestionDialogProps) {
         </Dialog>
       }
     >
-      {_id => <QuestionRequestDialog {...props} request={request()!} />}
+      {_id => (
+        <QuestionRequestDialog {...props} pendingCount={props.pendingCount ?? pending().length} request={request()!} />
+      )}
     </Show>
   );
 }
 const SUBMIT = 'Submit';
 export function QuestionRequestDialog({
   request,
+  pendingCount,
   dismissOnUnmount = true,
   readClipboard,
   ...props
 }: DialogProps & {
   request: PendingQuestion;
+  pendingCount?: number;
   dismissOnUnmount?: boolean;
   readClipboard?: () => Promise<string | undefined>;
 }) {
   const client = useFutrynClient();
+  const clientState = useClientState();
   const router = useOverlay();
   const owner = router.active?.content;
   const close = () => {
@@ -62,9 +69,17 @@ export function QuestionRequestDialog({
   const {color} = useTheme();
   const dialogRows = useDialogRows();
   const compact = () => (dialogRows() ?? 24) < 18 || size.width < 48;
+  const initialLiveCount = client.listPendingQuestions().length;
+  const queueCount = createMemo(() => {
+    clientState.revision();
+    const live = client.listPendingQuestions().length;
+    if (pendingCount === undefined) return live;
+    return live !== initialLiveCount ? live : pendingCount;
+  });
   const [state, setState] = createSignal(stateFor(request));
   const [cursors, setCursors] = createSignal<number[]>(request.questions.map(() => 0));
   const [otherCursors, setOtherCursors] = createSignal<number[]>(request.questions.map(() => 0));
+  const [typingOther, setTypingOther] = createSignal(false);
   const [review, setReview] = createSignal(false);
   const several = request.questions.length > 1;
   const dismiss = () => {
@@ -88,6 +103,10 @@ export function QuestionRequestDialog({
   const doneRow = () => (question().multiple ? otherRow() + 1 : -1);
   const rowCount = () => otherRow() + 1 + (question().multiple ? 1 : 0);
   const chatRow = () => rowCount();
+  const moveCursorTo = (value: number) => {
+    setCursor(value);
+    setTypingOther(value === otherRow());
+  };
   const update = (next: ReturnType<typeof answer>) =>
     setState(s => ({...s, answers: s.answers.map((a, i) => (i === s.tab ? next : a))}));
   const applyOtherEdit = (next?: {text: string; cursor: number}) => {
@@ -102,8 +121,10 @@ export function QuestionRequestDialog({
     if (task.busy()) return;
     const result = collect(request, state());
     if (!result.ok) {
-      setState(s => ({...s, tab: result.missing}));
+      const missingTab = result.missing;
+      setState(s => ({...s, tab: missingTab}));
       setReview(false);
+      setTypingOther((cursors()[missingTab] ?? 0) === request.questions[missingTab]?.options.length);
       task.setMessage('Answer every question, or Esc to dismiss.');
       return;
     }
@@ -115,8 +136,11 @@ export function QuestionRequestDialog({
   const goTo = (tab: number) => {
     if (task.busy()) return;
     task.setMessage('');
-    setReview(tab >= request.questions.length);
-    setState(s => ({...s, tab: Math.min(tab, request.questions.length - 1)}));
+    const nextReview = tab >= request.questions.length;
+    const nextTab = Math.min(tab, request.questions.length - 1);
+    setReview(nextReview);
+    setState(s => ({...s, tab: nextTab}));
+    setTypingOther(!nextReview && (cursors()[nextTab] ?? 0) === request.questions[nextTab]?.options.length);
   };
   /** One question() answered: the last (or only) one submits, otherwise move on. */
   const advance = (next: ReturnType<typeof answer>) => {
@@ -149,6 +173,11 @@ export function QuestionRequestDialog({
     }
     if (cursor() === doneRow()) return advance(answer());
     if (cursor() === otherRow()) {
+      if (!typingOther() && !answer().other.trim()) {
+        setTypingOther(true);
+        task.setMessage('');
+        return;
+      }
       if (!answer().other.trim()) {
         task.setMessage(
           question().multiple && answer().chosen.length
@@ -160,7 +189,11 @@ export function QuestionRequestDialog({
       const next = {...answer(), chosen: question().multiple ? answer().chosen : []};
       update(next);
       task.setMessage('');
-      return question().multiple ? undefined : advance(next);
+      if (question().multiple) {
+        moveCursorTo(doneRow());
+        return;
+      }
+      return advance(next);
     }
     const next = choose(question(), answer(), cursor());
     update(next);
@@ -170,20 +203,25 @@ export function QuestionRequestDialog({
   };
   const rows = () => (review() ? 2 : chatRow() + 1);
   const [reviewCursor, setReviewCursor] = createSignal(0);
+  const typing = () => !review() && cursor() === otherRow() && typingOther();
   useKeymap({
     close: () => {
       if (task.busy()) return;
+      if (typing()) {
+        setTypingOther(false);
+        return;
+      }
       dismiss();
     },
     previous: () => {
       if (task.busy()) return;
       if (review()) setReviewCursor(c => (c + 1) % 2);
-      else setCursor((cursor() + rows() - 1) % rows());
+      else moveCursorTo((cursor() + rows() - 1) % rows());
     },
     next: () => {
       if (task.busy()) return;
       if (review()) setReviewCursor(c => (c + 1) % 2);
-      else setCursor((cursor() + 1) % rows());
+      else moveCursorTo((cursor() + 1) % rows());
     },
     submit: () => {
       if (task.busy()) return;
@@ -194,7 +232,6 @@ export function QuestionRequestDialog({
       }
     },
   });
-  const typing = () => !review() && cursor() === otherRow();
   const pasteOtherFromClipboard = useInlinePaste({
     active: () => !task.busy() && typing(),
     readClipboard,
@@ -228,6 +265,42 @@ export function QuestionRequestDialog({
           if (result.next) applyOtherEdit(result.next);
           return result.handled ? true : undefined;
         }
+        if (!key.ctrl && !key.meta && !key.super && /^[1-9]$/.test(input)) {
+          const index = Number(input) - 1;
+          if (review()) {
+            if (index === 0) {
+              setReviewCursor(0);
+              submit();
+              return true;
+            }
+            if (index === 1) {
+              setReviewCursor(1);
+              dismiss();
+              return true;
+            }
+            return;
+          }
+          const optionsCount = question().options.length;
+          if (index < optionsCount) {
+            const next = choose(question(), answer(), index);
+            update(next);
+            if (!question().multiple) setOtherCursor(0);
+            task.setMessage('');
+            moveCursorTo(index);
+            if (!question().multiple) advance(next);
+            return true;
+          }
+          if (index === optionsCount) {
+            moveCursorTo(otherRow());
+            return true;
+          }
+          if (index === optionsCount + 1) {
+            moveCursorTo(chatRow());
+            dismiss();
+            return true;
+          }
+          return;
+        }
         if (
           !review() &&
           question().multiple &&
@@ -260,7 +333,7 @@ export function QuestionRequestDialog({
     {
       id: 'other',
       label: answer().other
-        ? cursor() === otherRow()
+        ? typing()
           ? sliceCursorWindow(answer().other, otherCursor(), Math.max(4, width() - 6 - (question().multiple ? 4 : 0)))
           : answer().other
         : 'Type something.',
@@ -292,6 +365,45 @@ export function QuestionRequestDialog({
       isActive={!task.busy()}
     />
   );
+  const footerHint = () => {
+    if (typing()) {
+      if (compact()) return {keys: 'Enter', label: 'confirm · Esc stop'};
+      return {
+        keys: 'Enter',
+        label: several ? 'confirm · Tab questions · Esc stop editing' : 'confirm · Esc stop editing',
+      };
+    }
+    if (review()) {
+      return {
+        keys: 'Enter',
+        label: compact() ? 'select · ←/→ · Esc cancel' : 'select · Tab/←/→ questions · Esc cancel',
+      };
+    }
+    if (question().multiple) {
+      if (compact()) {
+        return {
+          keys: 'Space',
+          label: several ? 'toggle · ←/→ · Esc cancel' : 'toggle · Enter · Esc cancel',
+        };
+      }
+      return {
+        keys: 'Space',
+        label: several
+          ? 'toggle · Enter select · Tab/←/→ questions · Esc cancel'
+          : 'toggle · Enter select · ↑/↓ move · Esc cancel',
+      };
+    }
+    if (compact()) {
+      return {
+        keys: 'Enter',
+        label: several ? 'select · ←/→ · Esc cancel' : 'select · ↑/↓ · Esc cancel',
+      };
+    }
+    return {
+      keys: 'Enter',
+      label: several ? 'select · Tab/←/→ questions · Esc cancel' : 'select · ↑/↓ move · Esc cancel',
+    };
+  };
   return (
     <DialogFrame
       width={size.width}
@@ -299,6 +411,7 @@ export function QuestionRequestDialog({
         title: review()
           ? 'Review your answers'
           : `Question ${position()} · ${truncateText(question().header, compact() ? (several ? 9 : 20) : 24)}`,
+        subtitle: queueCount() > 1 ? `(1 of ${queueCount()} pending)` : undefined,
       }}
       headerExtra={several && compact() ? tabBar(true) : undefined}
       ruleGlyph={dense() ? false : undefined}
@@ -346,8 +459,8 @@ export function QuestionRequestDialog({
               <OptionList
                 items={optionItems()}
                 cursor={cursor()}
-                onCursorChange={setCursor}
-                onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
+                onCursorChange={moveCursorTo}
+                onWheel={direction => moveCursorTo(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
                 isActive={!task.busy()}
                 singleLine
                 width={width()}
@@ -355,8 +468,8 @@ export function QuestionRequestDialog({
               <OptionList
                 items={[{id: 'chat', label: 'Chat about this'}]}
                 cursor={cursor() - chatRow()}
-                onCursorChange={() => setCursor(chatRow())}
-                onWheel={direction => setCursor(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
+                onCursorChange={() => moveCursorTo(chatRow())}
+                onWheel={direction => moveCursorTo(Math.max(0, Math.min(chatRow(), cursor() + direction)))}
                 isActive={!task.busy()}
                 start={otherRow() + 2}
                 width={width()}
@@ -370,13 +483,7 @@ export function QuestionRequestDialog({
           ) : null}
         </>
       }
-      footer={
-        <KeyHint
-          keys="Enter"
-          label={several ? 'select · ←/→ tabs · Esc cancel' : 'select · ↑/↓ move · Esc cancel'}
-          essential
-        />
-      }
+      footer={<KeyHint keys={footerHint().keys} label={footerHint().label} essential />}
     />
   );
 }

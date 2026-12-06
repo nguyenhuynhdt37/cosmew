@@ -79,6 +79,13 @@ export function HooksDialog(
     snapshot().untrustedRepoCount ?? Math.max(0, (snapshot().untrustedPendingCount ?? 0) - pluginUntrusted());
   const hookIssues = () => snapshot().diagnostics ?? [];
 
+  let handlerListRef: {filtering(): boolean; query(): string} | undefined;
+  let eventListRef: {filtering(): boolean; query(): string} | undefined;
+  const searchRows = () => {
+    const active = effectiveView() === 'events' ? eventListRef : handlerListRef;
+    return active && (active.filtering() || active.query()) ? 3 : 0;
+  };
+
   const bannerLines = () =>
     (snapshot().supported && snapshot().disabledReason ? 1 : 0) +
     (snapshot().supported && pluginUntrusted() > 0 ? 1 : 0) +
@@ -89,7 +96,10 @@ export function HooksDialog(
   const listRows = () =>
     Math.max(
       1,
-      Math.min(size.visibleRows, Math.max(2, (availableRows() ?? 24) - (size.width < 64 ? 8 : 9) - bannerLines())),
+      Math.min(
+        size.visibleRows,
+        Math.max(2, (availableRows() ?? 24) - (size.width < 64 ? 8 : 9) - bannerLines() - searchRows()),
+      ),
     );
 
   const handlerList = useFilterableList({
@@ -106,6 +116,9 @@ export function HooksDialog(
     match: (ev, q) => ev.toLocaleLowerCase().includes(q) || HOOK_EVENT_DESCRIPTIONS[ev].toLocaleLowerCase().includes(q),
     pageSize: listRows,
   });
+
+  handlerListRef = handlerList;
+  eventListRef = eventList;
 
   const activeList = () => (effectiveView() === 'events' ? eventList : handlerList);
 
@@ -272,11 +285,14 @@ export function HooksDialog(
             Hooks
           </Text>
         </Show>
-        <TextLine>
-          {snapshot().supported
-            ? `${hooks().length} active hook${hooks().length === 1 ? '' : 's'} on ${configuredEventsCount()}/${HOOK_EVENTS.length} events · ${snapshot().enabled === false ? 'paused' : 'active'}`
-            : 'Not implemented'}
-        </TextLine>
+        <Show when={snapshot().supported} fallback={<TextLine color={muted()}>Not implemented</TextLine>}>
+          <Text wrap="wrap">
+            {`${hooks().length} active hook${hooks().length === 1 ? '' : 's'} on ${configuredEventsCount()}/${HOOK_EVENTS.length} events · `}
+            <Text color={theme.color(snapshot().enabled === false ? 'warning' : 'success')}>
+              {snapshot().enabled === false ? 'paused' : 'active'}
+            </Text>
+          </Text>
+        </Show>
         <Show when={!snapshot().supported}>
           <TextLine>No hooks configured.</TextLine>
           <TextLine color={muted()}>Hook execution is not supported by this backend.</TextLine>
@@ -349,8 +365,22 @@ export function HooksDialog(
                         hook.onFailure === 'block' ? 'fail-closed' : '',
                       ].filter(Boolean);
                       const suffix = tags.length ? ` · ${tags.join(' · ')}` : '';
-                      const label = `[${scopeLabel}] ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
-                      return {id: String(handlerWin().start + index), label: safeText(label), numbered: false};
+                      const head = `[${scopeLabel}]`;
+                      const bodyLabel = ` ${hook.event}${hook.matcher ? ` (${hook.matcher})` : ''} · ${Math.round(hook.timeoutMs / 1000)}s${suffix}`;
+                      const label = `${head}${bodyLabel}`;
+                      const scopeTone =
+                        snapshot().enabled === false ? 'warning' : hook.onFailure === 'block' ? 'warning' : 'success';
+                      return {
+                        id: String(handlerWin().start + index),
+                        label: safeText(label),
+                        content: () => (
+                          <Text wrap="wrap">
+                            <Text color={theme.color(scopeTone)}>{safeText(head)}</Text>
+                            {safeText(bodyLabel)}
+                          </Text>
+                        ),
+                        numbered: false,
+                      };
                     })}
                   />
                 </Box>
@@ -366,7 +396,7 @@ export function HooksDialog(
           }
         >
           <Show when={size.width >= 64}>
-            <TextLine color={muted()}>{'  Event                 Inst  Act   Description'}</TextLine>
+            <TextLine color={muted()}>{'  Event                 Installed  Active  Description'}</TextLine>
           </Show>
           <Show when={eventList.query() && eventList.filtered().length === 0}>
             <TextLine color={warn()}>No matching hook events. Press Esc to clear filter.</TextLine>
@@ -387,11 +417,25 @@ export function HooksDialog(
                 items={eventWin().items.map(ev => {
                   const inst = installedCounts()[ev] ?? 0;
                   const act = activeCounts()[ev] ?? 0;
-                  const label =
+                  const counts =
                     size.width >= 64
-                      ? `${ev.padEnd(20)}  ${String(inst).padStart(4)}  ${String(act).padStart(4)}  ${HOOK_EVENT_DESCRIPTIONS[ev]}`
-                      : `${ev.padEnd(20)} ${inst}/${act}`;
-                  return {id: ev, label: safeText(label), numbered: false};
+                      ? `${String(inst).padStart(9)}  ${String(act).padStart(6)}`
+                      : `${inst} inst/${act} act`;
+                  const tail = size.width >= 64 ? `  ${HOOK_EVENT_DESCRIPTIONS[ev]}` : '';
+                  const label = `${ev.padEnd(20)}  ${counts}${tail}`;
+                  const countTone = act > 0 ? 'success' : inst > 0 ? 'warning' : 'foregroundMuted';
+                  return {
+                    id: ev,
+                    label: safeText(label),
+                    content: () => (
+                      <Text wrap="wrap">
+                        {`${ev.padEnd(20)}  `}
+                        <Text color={theme.color(countTone)}>{counts}</Text>
+                        {safeText(tail)}
+                      </Text>
+                    ),
+                    numbered: false,
+                  };
                 })}
               />
             </Box>
@@ -410,8 +454,8 @@ export function HooksDialog(
             : !snapshot().supported
               ? 'Hooks never grant permissions · Esc to close'
               : size.width < 64
-                ? `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'hooks' : 'events'} · Esc close`
-                : `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'handlers' : 'events'} · / filter${pluginUntrusted() > 0 && props.onOpenPlugins ? ' · b plugins' : ''}${repoUntrusted() > 0 && props.onOpenPermissions ? ' · p permissions' : ''} · Esc to close`}
+                ? `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'active hooks' : 'events'} · Esc close`
+                : `${effectiveView() === 'events' ? 'Enter inspect · ' : ''}v ${effectiveView() === 'events' ? 'active hooks' : 'events'} · / filter${pluginUntrusted() > 0 && props.onOpenPlugins ? ' · b plugins' : ''}${repoUntrusted() > 0 && props.onOpenPermissions ? ' · p permissions' : ''} · Esc to close`}
         </TextLine>
       </>
     );

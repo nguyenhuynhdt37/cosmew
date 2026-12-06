@@ -1,12 +1,12 @@
-██▄███▄██ /fixture
- ▀██▄██▀
 
 ❯ Explain the parser limit
 
 ✕ Provider connection failed.
   Check the connection and retry.
   Up then Enter retries the request.
-  Request failed [TRANSPORT].
+  Request failed [TRANSPORT] Provider
+  connection failed. Check endpoint,
+  network and TLS settings.
 
 ────────────────────────────────────────
 ❯ Suggestion · Explain this codebase

@@ -7,7 +7,7 @@ import {edit, verticalMove} from '../../../core/features/composer/logic';
 import type {Key} from '../../core/key';
 import {safeText} from '../../ui';
 import {recordHistory, useHistory} from '../history';
-import {createPasteState, expandPastes, type PasteState} from '../paste';
+import {createPasteState, expandPastes, insertPaste, replaceRange, type PasteState} from '../paste';
 
 export interface SearchState {
   query: string;
@@ -68,8 +68,8 @@ export function useHistorySearch(options: HistorySearchOptions) {
   const found = createMemo(() => {
     const state = searchFilter();
     if (!state) return [] as PromptHistoryEntry[];
-    const needle = state.query.toLocaleLowerCase();
-    return state.entries.filter(entry => entry.content.toLocaleLowerCase().includes(needle));
+    const needle = state.query.normalize('NFC').toLocaleLowerCase();
+    return state.entries.filter(entry => entry.content.normalize('NFC').toLocaleLowerCase().includes(needle));
   });
 
   const setSearchState = (next: SearchState) => {
@@ -117,6 +117,14 @@ export function useHistorySearch(options: HistorySearchOptions) {
     if (!current) return;
     const count = found().length;
     setSearchState({...current, selected: Math.max(0, Math.min(count - 1, current.selected + step))});
+  };
+
+  const searchSelect = (index: number) => {
+    const current = searchRef;
+    if (!current) return;
+    const count = found().length;
+    if (!count) return;
+    setSearchState({...current, selected: Math.max(0, Math.min(count - 1, index))});
   };
 
   const searchOpen = () => {
@@ -197,16 +205,36 @@ export function useHistorySearch(options: HistorySearchOptions) {
             shellOnlyWhenAlone: true,
           });
           if (!options.isMounted()) return;
-          const reclaimed = entries
+          const reclaimedEntries = entries
             .map(e => e.content)
-            .filter(content => !isSyntheticSystemNotification(content))
-            .join('\n');
-          if (reclaimed)
-            options.changeDraft(
-              createPasteState([reclaimed, expandPastes(options.getDraft())].filter(Boolean).join('\n')),
-              false,
-            );
-          else {
+            .filter(content => !isSyntheticSystemNotification(content));
+          if (reclaimedEntries.length) {
+            const latest = options.getDraft();
+            let nextState = createPasteState();
+            for (const [index, entryContent] of reclaimedEntries.entries()) {
+              if (index > 0) nextState = replaceRange(nextState, nextState.cursor, nextState.cursor, '\n');
+              const normalized = safeText(entryContent.replace(/\r\n?/g, '\n'));
+              if (!normalized.startsWith('!') && (normalized.length >= 1000 || normalized.split('\n').length >= 5)) {
+                nextState = insertPaste(nextState, entryContent);
+              } else {
+                nextState = replaceRange(nextState, nextState.cursor, nextState.cursor, normalized);
+              }
+            }
+            if (latest.value) {
+              const prefix = nextState.value ? `${nextState.value}\n` : '';
+              const shift = prefix.length;
+              nextState = {
+                value: `${prefix}${latest.value}`,
+                cursor: shift + latest.value.length,
+                pastes: [
+                  ...nextState.pastes,
+                  ...latest.pastes.map(paste => ({...paste, start: paste.start + shift, end: paste.end + shift})),
+                ],
+                nextPasteId: Math.max(nextState.nextPasteId, latest.nextPasteId),
+              };
+            }
+            options.changeDraft(nextState, false);
+          } else {
             if (waiting.some(text => text.startsWith('!')))
               options.report('Queued shell commands stay queued while other input is present.');
             options.rerender();
@@ -231,6 +259,8 @@ export function useHistorySearch(options: HistorySearchOptions) {
   const handleSearchKey = (text: string, key: Key): boolean => {
     if (!searchRef) return false;
     if (key.ctrl && !key.meta && text.toLowerCase() === 'u') searchQuery('');
+    else if (key.ctrl && !key.meta && text.toLowerCase() === 'p') searchMove(1);
+    else if (key.ctrl && !key.meta && text.toLowerCase() === 'n') searchMove(-1);
     else if (key.backspace || key.delete) searchQuery(edit(createPasteState(searchRef.query), 'backspace').value);
     else if (!key.ctrl && !key.meta && !key.escape && !key.return && !key.tab && text)
       searchQuery(searchRef.query + safeText(text));
@@ -253,6 +283,7 @@ export function useHistorySearch(options: HistorySearchOptions) {
     },
     searchQuery,
     searchMove,
+    searchSelect,
     searchOpen,
     closeSearch,
     acceptSearch,

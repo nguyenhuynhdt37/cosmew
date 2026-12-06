@@ -238,3 +238,66 @@ export function searchExcerpt(text: string, match: SearchMatch, width: number): 
     text: omitted + text.slice(start, tail) + (tail < text.length ? '\n…' : ''),
   };
 }
+
+export function findTextMatches(text: string, query: string): Array<{start: number; end: number}> {
+  if (!query || !text) return [];
+  const matches: SearchMatch[] = [];
+  const needle = query.toLowerCase();
+  collectMatches(text, 0, needle, matches, needle.normalize('NFC'));
+  return matches.map(({start, end}) => ({start, end}));
+}
+
+export function textMatchesQuery(text: string, query: string): boolean {
+  return findTextMatches(text, query).length > 0;
+}
+
+export function splitSearchHighlights(text: string, query: string): Array<{text: string; match: boolean}> {
+  if (!text) return [];
+  const found = findTextMatches(text, query);
+  if (!found.length) return [{text, match: false}];
+  const parts: Array<{text: string; match: boolean}> = [];
+  let cursor = 0;
+  for (const hit of found) {
+    if (hit.start > cursor) parts.push({text: text.slice(cursor, hit.start), match: false});
+    parts.push({text: text.slice(hit.start, hit.end), match: true});
+    cursor = hit.end;
+  }
+  if (cursor < text.length) parts.push({text: text.slice(cursor), match: false});
+  return parts;
+}
+
+/** Extract a single-line summary snippet around `[start, end)` without splitting surrogate pairs or combining marks. */
+export function singleLineSearchExcerpt(
+  text: string,
+  start: number,
+  end: number,
+  maxWidth = 80,
+): {before: string; hit: string; after: string} {
+  const lineStart = Math.max(0, text.lastIndexOf('\n', Math.max(0, start - 1)) + 1);
+  const nextNewline = text.indexOf('\n', end);
+  const lineEnd = nextNewline < 0 ? text.length : nextNewline;
+  const line = text.slice(lineStart, lineEnd);
+  const localStart = Math.max(0, start - lineStart);
+  const localEnd = Math.min(line.length, Math.max(localStart, end - lineStart));
+  const budget = Math.max(24, maxWidth - 10);
+  if (line.length <= budget) {
+    return {
+      before: line.slice(0, localStart),
+      hit: line.slice(localStart, localEnd),
+      after: line.slice(localEnd),
+    };
+  }
+  const matchLen = localEnd - localStart;
+  const context = Math.max(8, Math.floor((budget - matchLen) / 2));
+  let sliceStart = Math.max(0, localStart - context);
+  let sliceEnd = Math.min(line.length, localEnd + context);
+  if (/[\udc00-\udfff]/.test(line[sliceStart] ?? '')) sliceStart--;
+  while (sliceStart > 0 && isCombiningMarkAt(line, sliceStart)) sliceStart = stepBackCodePoint(line, sliceStart);
+  if (/[\ud800-\udbff]/.test(line[sliceEnd - 1] ?? '')) sliceEnd = Math.min(line.length, sliceEnd + 1);
+  while (sliceEnd < line.length && isCombiningMarkAt(line, sliceEnd)) sliceEnd += codePointLengthAt(line, sliceEnd);
+  return {
+    before: (sliceStart > 0 ? '…' : '') + line.slice(sliceStart, localStart),
+    hit: line.slice(localStart, localEnd),
+    after: line.slice(localEnd, sliceEnd) + (sliceEnd < line.length ? '…' : ''),
+  };
+}

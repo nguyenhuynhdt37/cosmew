@@ -69,6 +69,8 @@ const LINES: readonly Line[] = [
   {column: 0, fixed: '! for shell mode'},
   {column: 0, fixed: '/ for commands'},
   {column: 0, fixed: '@ for file paths'},
+  {column: 0, context: 'Global', action: 'history:search', text: 'to search history'},
+  {column: 0, context: 'Chat', action: 'chat:newline', text: 'for newline'},
   {
     column: 0,
     context: 'Transcript',
@@ -91,6 +93,7 @@ const LINES: readonly Line[] = [
   {column: 1, context: 'Global', action: 'app:toggleTodos', text: 'to toggle tasks'},
   {column: 1, fixed: '\\ then enter for newline'},
   {column: 2, context: 'Chat', action: 'chat:undo', text: 'to undo', alias: {'ctrl+_': 'ctrl+shift+_'}},
+  {column: 2, context: 'Chat', action: 'chat:sendNow', text: 'to send now'},
   {column: 2, context: 'Chat', action: 'chat:suspend', text: 'to suspend'},
   {column: 2, context: 'Chat', action: 'chat:modelPicker', text: 'to switch model'},
   {column: 2, context: 'Chat', action: 'chat:stash', text: 'to stash prompt'},

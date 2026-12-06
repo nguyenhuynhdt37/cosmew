@@ -154,7 +154,7 @@ test('review never inspects an unapproved workspace and session aliases use cano
   expect(c.tui.frame()).toContain('Resume session');
   await c.tui.handleKey('Escape');
   await c.tui.executeSlashCommand('/?');
-  expect(c.tui.frame()).toContain('General   Commands   Custom commands');
+  expect(c.tui.frame()).toContain('[General]  Commands   Custom commands');
 });
 
 test('analysis modes reject a mutation even when the model calls a hidden tool', async () => {

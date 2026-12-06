@@ -66,7 +66,8 @@ exports[`footer 3 matches Ink at 24 columns 1`] = `
 
 exports[`footer 4 matches Ink at 24 columns 1`] = `
 "frame
-  ℹ Esc again to clear"
+  ℹ Esc again to clear
+  ⏸ manual mode on"
 `;
 
 exports[`footer 5 matches Ink at 24 columns 1`] = `
@@ -168,7 +169,8 @@ exports[`footer 3 matches Ink at 40 columns 1`] = `
 
 exports[`footer 4 matches Ink at 40 columns 1`] = `
 "frame
-  ℹ Esc again to clear"
+  ℹ Esc again to clear
+  manual mode on"
 `;
 
 exports[`footer 5 matches Ink at 40 columns 1`] = `
@@ -178,12 +180,12 @@ exports[`footer 5 matches Ink at 40 columns 1`] = `
 
 exports[`footer 6 matches Ink at 40 columns 1`] = `
 "frame
-Plan · Esc to interrupt · ! shell"
+  Plan · Esc to interrupt · ! shell"
 `;
 
 exports[`footer 7 matches Ink at 40 columns 1`] = `
 "frame
-Plan · Esc to interrupt · ↓ to manage"
+  Plan · Esc to interrupt · ↓ to manage"
 `;
 
 exports[`footer 8 matches Ink at 40 columns 1`] = `
@@ -265,7 +267,8 @@ exports[`footer 3 matches Ink at 80 columns 1`] = `
 
 exports[`footer 4 matches Ink at 80 columns 1`] = `
 "frame
-  ℹ Esc again to clear"
+  ℹ Esc again to clear
+  ⏸ manual mode on"
 `;
 
 exports[`footer 5 matches Ink at 80 columns 1`] = `
@@ -296,8 +299,8 @@ exports[`footer 9 matches Ink at 80 columns 1`] = `
 exports[`footer 10 matches Ink at 80 columns 1`] = `
 "frame
   Shortcuts · Esc close
-  ctrl+c cancel            ctrl+g editor            shift+tab cycle
-  ctrl+d exit"
+  ctrl+c cancel                          ctrl+g editor
+  ctrl+d exit                            shift+tab cycle"
 `;
 
 exports[`header matches Ink at 120 columns 1`] = `
@@ -362,7 +365,8 @@ exports[`footer 3 matches Ink at 120 columns 1`] = `
 
 exports[`footer 4 matches Ink at 120 columns 1`] = `
 "frame
-  ℹ Esc again to clear"
+  ℹ Esc again to clear
+  ⏸ manual mode on"
 `;
 
 exports[`footer 5 matches Ink at 120 columns 1`] = `
@@ -392,6 +396,6 @@ exports[`footer 9 matches Ink at 120 columns 1`] = `
 
 exports[`footer 10 matches Ink at 120 columns 1`] = `
 "frame
-  ctrl+c cancel           ctrl+g editor                      shift+tab cycle
+  ctrl+c cancel                          ctrl+g editor                          shift+tab cycle
   ctrl+d exit"
 `;

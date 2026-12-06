@@ -1,7 +1,7 @@
  █▄   ▄█  Cosmew v0.2.0
 ▄███████▄ sample-model · Personal
 ██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ℹ Esc again to clear
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
@@ -9,7 +9,7 @@
   Restore the code and/or conversation
    to the point before…
     Review the parser limit
-      src/parser.ts +1 -1
+      7d ago · 1 file · src/parser.ts…
   ❯ Current state
   Enter review restore options · Esc
   cancel

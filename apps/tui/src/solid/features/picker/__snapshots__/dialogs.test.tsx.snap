@@ -28,7 +28,8 @@ Enter Esc save · close"
 exports[`detail matches Ink at 40 columns 1`] = `
 "one
 two
-1–2/3"
+1–2/3
+↑/↓ · PgUp/PgDn · Home/End"
 `;
 
 exports[`picker matches Ink at 80 columns, including pointer, current marker and description 1`] = `
@@ -57,7 +58,8 @@ Enter Esc save · close"
 exports[`detail matches Ink at 80 columns 1`] = `
 "one
 two
-1–2/3"
+1–2/3
+↑/↓ · PgUp/PgDn · Home/End"
 `;
 
 exports[`picker matches Ink at 120 columns, including pointer, current marker and description 1`] = `
@@ -86,5 +88,6 @@ Enter Esc save · close"
 exports[`detail matches Ink at 120 columns 1`] = `
 "one
 two
-1–2/3"
+1–2/3
+↑/↓ · PgUp/PgDn · Home/End"
 `;

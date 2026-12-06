@@ -10,6 +10,7 @@ import {
 } from '@cosmew/contracts';
 import type {ContextBlock} from '../usage/logic';
 import {storedResult, turnModelsForMessages} from './turn-models';
+import {formatMcpToolName} from './tool-display';
 
 export * from './tool-display';
 
@@ -397,7 +398,7 @@ export function transcriptPlainText(items: readonly TranscriptItem[]): string {
       else if (part.kind === 'tools')
         for (const id of part.callIds) {
           const call = item.toolCalls?.find(entry => entry.id === id);
-          if (call) lines.push(`* ${call.name}`);
+          if (call) lines.push(`* ${formatMcpToolName(call.name) ?? call.name}`);
         }
     }
     if (item.errorText) lines.push(item.errorText);

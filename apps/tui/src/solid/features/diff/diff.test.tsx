@@ -5,7 +5,7 @@ import {cleanup} from './test-harness';
 import {Text} from '../../ui/primitives';
 import type {ToolResult, WorkspaceDiffReport} from '@cosmew/contracts';
 import {renderFeature, settle, createClientFixture} from './test-harness';
-import {Diff, ToolDiff, changeReceipt, useDiff, workspaceUnifiedDiff} from './index';
+import {Diff, DiffDialog, ToolDiff, changeReceipt, useDiff, workspaceUnifiedDiff} from './index';
 afterEach(cleanup);
 const result: ToolResult = {
   callId: 'x',
@@ -430,4 +430,178 @@ test('an uncached source shows loading during inspection and retains the uncommi
   expect(state.report().base).toBe('uncommitted');
   finish({...report, base: 'uncommitted'});
   await pending;
+});
+
+for (const size of [
+  {width: 40, rows: 15},
+  {width: 80, rows: 24},
+] as const) {
+  test(`DiffDialog fits within ${size.width}x${size.rows} in both file-list and expanded modes`, async () => {
+    const manyFiles: WorkspaceDiffReport = {
+      ...report,
+      base: 'uncommitted',
+      capabilities: {session: {available: true}, uncommitted: {available: true}, branch: {available: true}},
+      totalAdditions: 20,
+      totalDeletions: 1,
+      files: Array.from({length: 20}, (_, index) => ({
+        path: `src/file-${index}.ts`,
+        status: index === 0 ? ('modified' as const) : ('added' as const),
+        layer: 'unstaged' as const,
+        additions: 1,
+        deletions: index === 0 ? 1 : 0,
+        lines: [
+          ...(index === 0 ? [{type: 'del' as const, oldLine: 1, newLine: null, content: 'before'}] : []),
+          ...Array.from({length: 12}, (__, lineAt) => ({
+            type: 'add' as const,
+            oldLine: null,
+            newLine: lineAt + 1,
+            content: `line-${index}-${lineAt + 1}`,
+          })),
+        ],
+      })),
+    };
+    const fixture = createClientFixture({
+      getWorkspaceDiff: options => ({...manyFiles, base: options?.base ?? 'uncommitted'}),
+      refreshWorkspaceDiff: async options => ({...manyFiles, base: options?.base ?? 'uncommitted'}),
+    });
+    fixture.client.setToolsEnabled(true);
+    const view = await renderFeature(() => <DiffDialog width={size.width} onClose={() => {}} />, {
+      fixture,
+      width: size.width,
+      rows: size.rows,
+    });
+    await settle();
+    await view.flush();
+    const listFrame = view.frame()!;
+    const listLines = listFrame.split('\n');
+    expect(listLines.length).toBeLessThanOrEqual(size.rows);
+    for (const line of listLines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(size.width);
+    expect(listFrame).toContain('Diff');
+    expect(listFrame).toContain('source: Uncommitted');
+    expect(listFrame).toContain('src/file-0.ts');
+    expect(listFrame).toContain('c copy');
+    expect(listFrame).toContain('esc');
+
+    await view.press('\r');
+    await settle();
+    await view.flush();
+    const expandedFrame = view.frame()!;
+    const expandedLines = expandedFrame.split('\n');
+    expect(expandedLines.length).toBeLessThanOrEqual(size.rows);
+    for (const line of expandedLines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(size.width);
+    expect(expandedFrame).toContain('esc files');
+    expect(expandedFrame).toContain('line-0-1');
+  });
+}
+
+test('DiffDialog supports base cycling, refresh, clipboard copy, and 2-level Escape', async () => {
+  const requested: string[] = [];
+  const notices: string[] = [];
+  let copied = '';
+  let closed = 0;
+  const supportedReport: WorkspaceDiffReport = {
+    ...report,
+    base: 'session',
+    capabilities: {
+      session: {available: true},
+      uncommitted: {available: true},
+      branch: {available: true},
+    },
+  };
+  const fixture = createClientFixture({
+    getWorkspaceDiff: options => ({...supportedReport, base: options?.base ?? 'uncommitted'}),
+    refreshWorkspaceDiff: async options => {
+      const base = options?.base ?? 'uncommitted';
+      requested.push(base);
+      return {...supportedReport, base};
+    },
+  });
+  fixture.client.setToolsEnabled(true);
+  const view = await renderFeature(
+    () => (
+      <DiffDialog
+        width={80}
+        initialBase="uncommitted"
+        onClose={() => {
+          closed++;
+        }}
+        onNotice={text => {
+          notices.push(text);
+        }}
+        onCopy={text => {
+          copied = text;
+          return true;
+        }}
+      />
+    ),
+    {fixture, width: 80, rows: 24},
+  );
+  await settle();
+  await view.flush();
+  expect(requested[0]).toBe('uncommitted');
+  expect(view.frame()).toContain('source: Uncommitted');
+
+  await view.press('r');
+  await settle();
+  expect(requested.length).toBeGreaterThanOrEqual(2);
+
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  await view.flush();
+  expect(requested.at(-1)).toBe('branch');
+  expect(view.frame()).toContain('source: Branch');
+
+  await view.press('c');
+  await settle();
+  expect(copied).toContain('a.ts\n-old\n+new');
+  expect(notices).toContain('Copied diff to clipboard.');
+
+  await view.press('\r');
+  await settle();
+  expect(view.frame()).not.toContain('❯ M a.ts');
+  expect(view.frame()).toContain('esc files');
+
+  await view.press('\x1b');
+  await settle();
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('❯ M a.ts');
+  expect(view.frame()).toContain('esc close');
+
+  await view.press('\x1b');
+  await settle();
+  expect(closed).toBe(1);
+});
+
+test('DiffDialog keeps 40x15 bounded when base-switch notice wraps onto multiple lines', async () => {
+  const unavailableReport: WorkspaceDiffReport = {
+    ...report,
+    base: 'uncommitted',
+    capabilities: {
+      session: {available: false, reason: 'Session baseline unavailable in this fixture'},
+      uncommitted: {available: false, reason: 'Uncommitted diff failed'},
+      branch: {available: false, reason: 'No local default branch configured for repository comparison'},
+    },
+  };
+  const fixture = createClientFixture({
+    getWorkspaceDiff: () => unavailableReport,
+    refreshWorkspaceDiff: async () => unavailableReport,
+  });
+  fixture.client.setToolsEnabled(true);
+  const view = await renderFeature(() => <DiffDialog width={40} onClose={() => {}} />, {
+    fixture,
+    width: 40,
+    rows: 15,
+  });
+  await settle();
+  await view.flush();
+  await view.press('\x18');
+  await view.press('b');
+  await settle();
+  await view.flush();
+  const lines = view.frame()!.split('\n');
+  expect(lines.length).toBeLessThanOrEqual(15);
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  expect(view.frame()).toContain('ctrl+x b');
+  expect(view.frame()).toContain('esc');
 });

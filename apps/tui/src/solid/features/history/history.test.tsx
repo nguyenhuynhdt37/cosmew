@@ -6,7 +6,8 @@ import {createSignal} from 'solid-js';
 import {settle} from '../../../solid/testing/wait';
 
 import {renderSolid} from '../../testing/render-solid';
-import {History, filterHistory, recordHistory, searchHistory} from './index';
+import {ThemeEngine} from '../../../theme/theme';
+import {History, filterHistory, recordHistory, searchHistory, splitQueryMatches} from './index';
 
 const normalize = (frame: string) =>
   frame
@@ -94,3 +95,57 @@ for (const width of [40, 80, 120]) {
     }
   });
 }
+
+test('History normalizes NFD/NFC queries, highlights query matches, uses truncate-start, stacks < 56 cols, and supports mouse', async () => {
+  const nfdPrompt = 'Ti\u0065\u0302\u0301ng Vi\u0065\u0323\u0302t git status';
+  const nfcQuery = 'ti\u1ebfng';
+  expect(filterHistory([nfdPrompt, 'other'], nfcQuery)).toEqual([0]);
+  expect(splitQueryMatches(nfdPrompt, nfcQuery)).toEqual([
+    {text: 'Ti\u1ebfng', match: true},
+    {text: ' Vi\u1ec7t git status', match: false},
+  ]);
+
+  const selected: number[] = [];
+  const accepted: number[] = [];
+  const scrolled: number[] = [];
+  const longQuery = 'prefix-part-that-clips-end-keyword';
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await engine.initialize();
+  const [activeIndex, setActiveIndex] = createSignal(0);
+  const view = await renderSolid(
+    () => (
+      <History
+        query={longQuery}
+        matches={['first prompt', 'second alpha prompt', 'third prompt']}
+        selected={activeIndex()}
+        width={48}
+        onSelect={index => {
+          selected.push(index);
+          setActiveIndex(index);
+        }}
+        onAccept={index => accepted.push(index)}
+        onScroll={delta => scrolled.push(delta)}
+      />
+    ),
+    {width: 48, themeEngine: engine},
+  );
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('end-keyword▏');
+    // Stacked layout at 48 cols puts preview below the list (no side-by-side border on list row).
+    const lines = frame.split('\n');
+    expect(lines[2]).not.toContain('╭');
+    expect(lines.every(line => Bun.stringWidth(line) <= 48)).toBe(true);
+
+    // Click row 1 (y=3: 0=rule, 1=header, 2=item0, 3=item1) selects it, clicking again accepts it.
+    await view.mockMouse.click(4, 3);
+    await view.flush();
+    expect(selected).toEqual([1]);
+    await view.mockMouse.click(4, 3);
+    expect(accepted).toEqual([1]);
+    await view.mockMouse.scroll(4, 2, 'down');
+    expect(scrolled).toEqual([1]);
+  } finally {
+    await view.unmount();
+  }
+});

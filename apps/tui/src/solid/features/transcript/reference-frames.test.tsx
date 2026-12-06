@@ -475,20 +475,37 @@ for (const width of [100, 40]) {
     );
     view.unmount();
   });
-  for (const [name, query, badge] of [
-    ['03-search-empty', '', undefined],
-    ['05-search-no-match', 'zz_transcript_no_match_98371', 'no matches'],
-  ] as const) {
-    test(`2.1.330 ${name} frame matches at ${width} columns`, async () => {
-      const {SearchBar} = await import('./search-bar');
-      const view = await renderTranscript(() => (
-        <SearchBar width={width} query={query} badge={badge} onChange={() => {}} onClose={() => {}} />
-      ));
-      await settle();
-      expect(frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean)).toEqual(
-        await viewerReference(width, name),
-      );
-      view.unmount();
-    });
-  }
+  test(`2.1.330 03-search-empty frame matches at ${width} columns`, async () => {
+    const {SearchBar} = await import('./search-bar');
+    const view = await renderTranscript(() => (
+      <SearchBar width={width} query="" onChange={() => {}} onClose={() => {}} />
+    ));
+    await settle();
+    expect(frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean)).toEqual(
+      await viewerReference(width, '03-search-empty'),
+    );
+    view.unmount();
+  });
+  test(`2.1.330 05-search-no-match renders cursor caret and bounded window at ${width} columns`, async () => {
+    const {SearchBar} = await import('./search-bar');
+    const view = await renderTranscript(() => (
+      <SearchBar
+        width={width}
+        query="zz_transcript_no_match_98371"
+        badge="no matches"
+        onChange={() => {}}
+        onClose={() => {}}
+      />
+    ));
+    await settle();
+    expect(frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean)).toEqual(
+      width === 40
+        ? ['─'.repeat(40), '  ⌕ …cript_no_match_98371▏  no matches']
+        : [
+            '─'.repeat(100),
+            '  ⌕ zz_transcript_no_match_98371▏                                       no matches · esc to cancel',
+          ],
+    );
+    view.unmount();
+  });
 }

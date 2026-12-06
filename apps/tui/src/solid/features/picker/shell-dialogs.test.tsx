@@ -165,3 +165,46 @@ test('Ctrl+C and Ctrl+D ask before closing a dialog; the second press denies its
     }
   }
 });
+
+test('shell routes /diff below 110 columns to DiffDialog and surfaces pendingCount for queued prompts', async () => {
+  const {client} = dialogFixture();
+  const view = await renderSolid(() => <SolidShell />, {client, width: 80, rows: 24});
+  try {
+    await view.press('/diff');
+    await view.press('\r');
+    await view.flush();
+    expect(view.frame()).toContain('Diff');
+    expect(view.frame()).toContain('source:');
+    await view.press('\x1b');
+    await view.flush();
+
+    const p1 = client.enqueuePermissionRequest({...request, target: 'one.ts', decisions: [...request.decisions]});
+    const p2 = client.enqueuePermissionRequest({...request, target: 'two.ts', decisions: [...request.decisions]});
+    await view.flush();
+    expect(view.frame()).toContain('(1 of 2 pending)');
+    await view.press('\x1b');
+    expect(client.listPermissions().find(item => item.approvalId === p1.approvalId)?.status).toBe('denied');
+    await view.flush();
+    expect(view.frame()).not.toContain('pending)');
+    await view.press('\x1b');
+    expect(client.listPermissions().find(item => item.approvalId === p2.approvalId)?.status).toBe('denied');
+
+    client.setUserInputAvailable(true);
+    const q1 = client.askUser([
+      {id: 'q1', header: 'Q1', question: 'First?', options: [{label: 'Yes', description: ''}]},
+    ]);
+    const q2 = client.askUser([
+      {id: 'q2', header: 'Q2', question: 'Second?', options: [{label: 'No', description: ''}]},
+    ]);
+    await view.flush();
+    expect(view.frame()).toContain('(1 of 2 pending)');
+    await view.press('\x1b');
+    expect(await q1).toEqual({kind: 'dismissed'});
+    await view.flush();
+    expect(view.frame()).not.toContain('pending)');
+    await view.press('\x1b');
+    expect(await q2).toEqual({kind: 'dismissed'});
+  } finally {
+    await view.unmount();
+  }
+});

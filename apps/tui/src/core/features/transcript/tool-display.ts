@@ -184,6 +184,11 @@ export function answeredQuestions(call: ToolCall, result?: ToolResult): string[]
   }
 }
 
+export function formatMcpToolName(name: string): string | undefined {
+  const match = /^mcp__(.+?)__(.+)$/.exec(name);
+  return match ? `MCP(${match[1]} · ${match[2]})` : undefined;
+}
+
 /** Presentation only: summaries come from results, never from proposed edits. */
 export function toolDisplay(
   call: ToolCall,
@@ -217,7 +222,8 @@ export function toolDisplay(
     request_user_input: 'Questions',
   };
   const answered = answeredQuestions(call, result);
-  const title = answered ? "Answered Cosmew's questions:" : (titles[call.name] ?? `${call.name}(${path})`);
+  const mcpTitle = formatMcpToolName(call.name);
+  const title = answered ? "Answered Cosmew's questions:" : (titles[call.name] ?? mcpTitle ?? `${call.name}(${path})`);
   const state = toolState(result, live);
   const status = state.startsWith('denied')
     ? 'denied'
@@ -235,7 +241,7 @@ export function toolDisplay(
       title,
       status,
       lines: [
-        `${titles[call.name]?.split('(')[0] ?? call.name} ${result?.code === 'APPROVAL_REVOKED' ? 'needs a new approval' : 'denied'}`,
+        `${titles[call.name]?.split('(')[0] ?? mcpTitle ?? call.name} ${result?.code === 'APPROVAL_REVOKED' ? 'needs a new approval' : 'denied'}`,
         ...(content ? [content] : []),
       ],
     };

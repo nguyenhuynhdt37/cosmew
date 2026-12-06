@@ -1,11 +1,11 @@
-██▄███▄██ /fixture
- ▀██▄██▀
+ ▀██▄██▀  /model · /resume · /help
 
 ❯ /resume
   ⎿  Resume cancelled
 
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Ext MCP Plug Hook Skill [Agent]
+  Tab/Shift+Tab switch tabs
   No child agents in this session.
   Ask Cosmew to delegate a task.
     Types
