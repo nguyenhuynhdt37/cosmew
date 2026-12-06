@@ -268,4 +268,35 @@ describe('npm multi-platform staging and wrapper execution', () => {
       );
     });
   });
+
+  test('publishStagedPackages forwards --otp to npm publish when provided', async () => {
+    await withTempDir(async dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      writeFileSync(join(binDir, 'cosmew-darwin-arm64'), 'bin-darwin-arm64', 'utf8');
+      stageNpmPackages({binDir, outDir, version: '0.4.0', allowPartial: true});
+
+      const recordedArgs: string[][] = [];
+      const results = await publishStagedPackages({
+        dir: outDir,
+        allowPartial: true,
+        otp: '123456',
+        pollIntervalMs: 5,
+        pollTimeoutMs: 500,
+        fetcher: async () => new Response('{"version":"0.4.0"}', {status: 200}),
+        execNpm: args => {
+          recordedArgs.push(args);
+          return {status: 0, stdout: 'ok', stderr: ''};
+        },
+      });
+
+      expect(results).toHaveLength(2);
+      for (const args of recordedArgs) {
+        const otpIndex = args.indexOf('--otp');
+        expect(otpIndex).toBeGreaterThanOrEqual(0);
+        expect(args[otpIndex + 1]).toBe('123456');
+      }
+    });
+  });
 });

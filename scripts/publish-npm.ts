@@ -23,6 +23,7 @@ export interface PublishNpmOptions {
   provenance?: boolean;
   registry?: string;
   allowPartial?: boolean;
+  otp?: string;
   pollTimeoutMs?: number;
   pollIntervalMs?: number;
   fetcher?: FetchLike;
@@ -91,7 +92,12 @@ export async function waitForRegistryVersion(
 }
 
 function defaultExecNpm(args: string[], cwd: string): {status: number | null; stdout: string; stderr: string} {
-  const res = spawnSync('npm', args, {cwd, encoding: 'utf8'});
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const res = spawnSync('npm', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: interactive ? 'inherit' : 'pipe',
+  });
   return {
     status: res.status,
     stdout: res.stdout ?? '',
@@ -145,11 +151,14 @@ export async function publishStagedPackages(options: PublishNpmOptions): Promise
     }
     const args = ['publish', '--access', 'public', '--tag', tag, '--registry', registry];
     if (options.provenance) args.push('--provenance');
+    if (options.otp) args.push('--otp', options.otp);
     if (options.dryRun) args.push('--dry-run');
 
     const res = execNpm(args, pkg.dir);
     if (res.status !== 0) {
-      throw new Error(`npm publish failed for ${pkg.name}@${pkg.version}: ${res.stderr || res.stdout}`);
+      throw new Error(
+        `npm publish failed for ${pkg.name}@${pkg.version}: ${res.stderr || res.stdout || `exit status ${String(res.status)}`}`,
+      );
     }
     return {name: pkg.name, version: pkg.version, status: options.dryRun ? 'dry-run' : 'published'};
   };
@@ -181,6 +190,7 @@ if (import.meta.main) {
       dir: {type: 'string', default: join(REPO_ROOT, 'dist', 'npm')},
       tag: {type: 'string'},
       registry: {type: 'string', default: DEFAULT_REGISTRY},
+      otp: {type: 'string'},
       'dry-run': {type: 'boolean', default: false},
       provenance: {type: 'boolean', default: false},
       'allow-partial': {type: 'boolean', default: false},
@@ -190,7 +200,7 @@ if (import.meta.main) {
 
   if (values.help) {
     process.stdout.write(
-      'Usage: bun scripts/publish-npm.ts [--dir dist/npm] [--tag latest|beta] [--registry URL] [--provenance] [--dry-run] [--allow-partial]\n',
+      'Usage: bun scripts/publish-npm.ts [--dir dist/npm] [--tag latest|beta] [--registry URL] [--otp CODE] [--provenance] [--dry-run] [--allow-partial]\n',
     );
     process.exit(0);
   }
@@ -199,6 +209,7 @@ if (import.meta.main) {
     dir: values.dir!,
     tag: values.tag,
     registry: values.registry,
+    otp: values.otp,
     dryRun: values['dry-run'],
     provenance: values.provenance,
     allowPartial: values['allow-partial'],
