@@ -70,21 +70,30 @@ export interface RunSelfUpdateResult {
   restartRequired?: boolean;
 }
 
+const WIN32_CMD_SHIMS = new Set(['npm', 'pnpm', 'yarn']);
+
+/** Resolve package manager shim names to `.cmd` on Windows so `spawn` can invoke them. */
+export function resolvePackageManagerExecutable(command: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32' && WIN32_CMD_SHIMS.has(command)) return `${command}.cmd`;
+  return command;
+}
+
 export function packageManagerUpgradeCommand(
   method: Exclude<InstallMethod, 'standalone' | 'source'>,
   targetVersion: string,
   packageName = COSMEW_NPM_PACKAGE,
+  platform: NodeJS.Platform = process.platform,
 ): {command: string; args: string[]} {
   const spec = `${packageName}@${targetVersion}`;
   switch (method) {
     case 'npm':
-      return {command: 'npm', args: ['install', '-g', spec]};
+      return {command: resolvePackageManagerExecutable('npm', platform), args: ['install', '-g', spec]};
     case 'bun':
       return {command: 'bun', args: ['add', '-g', spec]};
     case 'pnpm':
-      return {command: 'pnpm', args: ['add', '-g', spec]};
+      return {command: resolvePackageManagerExecutable('pnpm', platform), args: ['add', '-g', spec]};
     case 'yarn':
-      return {command: 'yarn', args: ['global', 'add', spec]};
+      return {command: resolvePackageManagerExecutable('yarn', platform), args: ['global', 'add', spec]};
     case 'homebrew':
       return {command: 'brew', args: ['upgrade', packageName]};
   }
@@ -104,14 +113,20 @@ export function parseSha256Sums(text: string): Map<string, string> {
   return out;
 }
 
-async function defaultRunCommand(request: {
-  command: string;
-  args: string[];
-  signal?: AbortSignal;
-  timeoutMs: number;
-}): Promise<{exitCode: number; stdout: string; stderr: string}> {
+export async function defaultRunCommand(
+  request: {
+    command: string;
+    args: string[];
+    signal?: AbortSignal;
+    timeoutMs: number;
+    platform?: NodeJS.Platform;
+  },
+  spawnImpl: typeof spawn = spawn,
+): Promise<{exitCode: number; stdout: string; stderr: string}> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(request.command, request.args, {
+    const baseCommand = request.command.replace(/\.cmd$/i, '');
+    const command = resolvePackageManagerExecutable(baseCommand, request.platform);
+    const child = spawnImpl(command, request.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
@@ -369,7 +384,8 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
   });
   const method: InstallMethod = options.method && options.method !== 'auto' ? options.method : detected.method;
 
-  let targetVersion = options.targetVersion?.trim().replace(/^v/, '');
+  const explicitTargetVersion = options.targetVersion?.trim();
+  let targetVersion = explicitTargetVersion?.replace(/^v/, '');
   if (targetVersion && !parseSemver(targetVersion)) {
     return {
       status: 'failed',
@@ -378,7 +394,19 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
       message: `Invalid target version "${options.targetVersion}". Expected SemVer (for example, 0.3.0).`,
     };
   }
+  if (explicitTargetVersion && method === 'homebrew') {
+    return {
+      status: 'failed',
+      currentVersion,
+      targetVersion,
+      installMethod: method,
+      message:
+        'Homebrew upgrades always install the latest formula version and do not support --version. ' +
+        'Run `cosmew update` without --version (or `brew upgrade cosmew`) to upgrade.',
+    };
+  }
 
+  let checkedLatestVersion: string | undefined;
   if (!targetVersion) {
     try {
       const check = await checkForUpdate({
@@ -393,6 +421,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
         installMethod: method,
       });
       targetVersion = check.latestVersion;
+      checkedLatestVersion = check.latestVersion;
       if (!options.force && !check.updateAvailable) {
         return {
           status: 'up-to-date',
@@ -432,7 +461,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
     };
   }
 
-  const runner = options.runner ?? defaultRunCommand;
+  const runner: CommandRunner = options.runner ?? (req => defaultRunCommand({...req, platform: options.platform}));
   try {
     let commandDisplay: string | undefined;
     if (method === 'standalone') {
@@ -446,7 +475,12 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
         signal: options.signal,
       });
     } else {
-      const cmd = packageManagerUpgradeCommand(method, targetVersion, COSMEW_NPM_PACKAGE);
+      const cmd = packageManagerUpgradeCommand(
+        method,
+        targetVersion,
+        COSMEW_NPM_PACKAGE,
+        options.platform ?? process.platform,
+      );
       commandDisplay = [cmd.command, ...cmd.args].join(' ');
       const res = await runner({
         command: cmd.command,
@@ -467,15 +501,17 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
       }
     }
 
-    try {
-      writeUpdateCache(stateDir, {
-        checkedAt: Date.now(),
-        channel,
-        latestVersion: targetVersion,
-        registry,
-      });
-    } catch {
-      /* Cache refresh is best-effort. */
+    if (checkedLatestVersion) {
+      try {
+        writeUpdateCache(stateDir, {
+          checkedAt: Date.now(),
+          channel,
+          latestVersion: checkedLatestVersion,
+          registry,
+        });
+      } catch {
+        /* Cache refresh is best-effort. */
+      }
     }
 
     const retiredBackends = options.retireBackends === false ? 0 : await retireIdleDetachedBackends(stateDir);

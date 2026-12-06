@@ -105,12 +105,12 @@ export class PermissionGateController {
   /** Domains the user allowed for this session or once, with the time of a once-answer (ADR 0061). */
   private readonly networkOnce = new Map<string, {allowed: boolean; at: number}>();
   private readonly networkAsks = new Map<string, Promise<boolean>>();
-  private readonly trustPrompts = new Map<string, {path: string; hash: string}>();
+  private readonly trustPrompts = new Map<string, {path: string; hash: string; key: string}>();
   private trustPromptsEnabled = true;
   private promptsAvailable = true;
   private sandboxBlockedOperations = 0;
   private readonly sandboxDeniedCalls = new Set<string>();
-  private readonly permissions = new Map<string, PermissionPromptRequest>();
+  private readonly permissions = new Map<string, {request: PermissionPromptRequest; sessionId: string | undefined}>();
   private readonly sessionGrants = new Map<string, string>();
   private readonly permissionWaiters = new Map<string, (resolution: PermissionPromptResolution) => void>();
   /** Workspace tools are offered only after the UI obtained folder consent (ADR 0014/0017). */
@@ -284,25 +284,86 @@ export class PermissionGateController {
     this.denyPendingPermissions();
   }
 
+  private denyRequest(request: PermissionPromptRequest): void {
+    if (request.status !== 'pending') return;
+    request.status = 'denied';
+    // Wake any tool call waiting on this prompt; a cleared or deleted session never grants.
+    const waiter = this.permissionWaiters.get(request.approvalId);
+    this.permissionWaiters.delete(request.approvalId);
+    waiter?.({
+      approvalId: request.approvalId,
+      scopeHash: request.scopeHash,
+      decision: 'deny',
+      resolvedAt: new Date().toISOString(),
+    });
+  }
+
   /** A policy change makes every unresolved authorization prompt stale, never an approval. */
   denyPendingPermissions(capability?: string): void {
     if (capability === undefined) this.host.cancelPlanApproval();
-    for (const request of this.permissions.values()) {
+    for (const {request} of this.permissions.values()) {
       if (capability !== undefined && request.capability !== capability) continue;
       // A trust prompt is about a file's content, not about the policy that just changed.
       if (request.capability === 'settings.trust') continue;
-      if (request.status === 'pending') {
-        request.status = 'denied';
-        // Wake any tool call waiting on this prompt; a cleared session never grants.
-        const waiter = this.permissionWaiters.get(request.approvalId);
-        this.permissionWaiters.delete(request.approvalId);
-        waiter?.({
-          approvalId: request.approvalId,
-          scopeHash: request.scopeHash,
-          decision: 'deny',
-          resolvedAt: new Date().toISOString(),
-        });
+      this.denyRequest(request);
+    }
+    this.prunePermissions();
+  }
+
+  deleteSessionPermissions(sessionId: string): void {
+    for (const [approvalId, entry] of [...this.permissions.entries()]) {
+      if (entry.sessionId !== sessionId || entry.request.capability === 'settings.trust') continue;
+      this.denyRequest(entry.request);
+      this.permissions.delete(approvalId);
+    }
+  }
+
+  private expireRequest(request: PermissionPromptRequest): void {
+    if (request.status === 'pending') request.status = 'expired';
+    const trust = this.trustPrompts.get(request.approvalId);
+    if (trust) {
+      this.trustPrompts.delete(request.approvalId);
+      if (request.capability === 'settings.trust') this.trustOffered.delete(trust.key);
+    }
+    const waiter = this.permissionWaiters.get(request.approvalId);
+    if (waiter) {
+      this.permissionWaiters.delete(request.approvalId);
+      waiter({
+        approvalId: request.approvalId,
+        scopeHash: request.scopeHash,
+        decision: 'deny',
+        resolvedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  private expireStaleRequests(excludeApprovalId?: string): boolean {
+    const now = Date.now();
+    let changed = false;
+    for (const {request} of this.permissions.values()) {
+      if (request.approvalId === excludeApprovalId) continue;
+      if (request.status === 'pending' && Date.parse(request.expiresAt) <= now) {
+        this.expireRequest(request);
+        changed = true;
       }
+    }
+    return changed;
+  }
+
+  private evictTerminalPermissions(): void {
+    for (const [approvalId, entry] of this.permissions) {
+      if (this.permissions.size <= MAX_PERMISSION_ENTRIES) break;
+      if (entry.request.status === 'pending') continue;
+      this.permissions.delete(approvalId);
+      this.trustPrompts.delete(approvalId);
+    }
+  }
+
+  private prunePermissions(excludeApprovalId?: string): void {
+    if (this.permissions.size <= MAX_PERMISSION_ENTRIES) return;
+    this.evictTerminalPermissions();
+    if (this.permissions.size > MAX_PERMISSION_ENTRIES && this.expireStaleRequests(excludeApprovalId)) {
+      this.evictTerminalPermissions();
     }
   }
 
@@ -429,13 +490,17 @@ export class PermissionGateController {
   }
 
   listPermissions(): PermissionPromptRequest[] {
-    const now = Date.now();
-    for (const req of this.permissions.values()) {
-      if (req.status === 'pending' && Date.parse(req.expiresAt) <= now) {
-        req.status = 'expired';
-      }
-    }
-    return [...this.permissions.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    if (this.expireStaleRequests()) this.prunePermissions();
+    const currentSessionId = this.host.currentSessionId();
+    return [...this.permissions.values()]
+      .filter(
+        entry =>
+          entry.request.capability === 'settings.trust' ||
+          entry.sessionId === undefined ||
+          entry.sessionId === currentSessionId,
+      )
+      .map(entry => entry.request)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
 
   listPendingPermissions(): PermissionPromptRequest[] {
@@ -524,8 +589,11 @@ export class PermissionGateController {
         : {}),
       status: this.sessionGrants.has(scopeHash) && offered.includes('session') ? 'approved_session' : 'pending',
     });
-    this.permissions.set(req.approvalId, req);
-    const sessionId = this.host.currentSessionId() ?? '';
+    const currentSessionId = this.host.currentSessionId();
+    const entrySessionId = input.capability === 'settings.trust' ? undefined : currentSessionId;
+    this.permissions.set(req.approvalId, {request: req, sessionId: entrySessionId});
+    this.prunePermissions(req.approvalId);
+    const sessionId = currentSessionId ?? '';
     if (req.status === 'pending') {
       // Defer notification until requestPermission has installed its waiter. A subscriber may
       // synchronously resolve the request (headless consumers have no polling timer).
@@ -544,12 +612,14 @@ export class PermissionGateController {
     scopeHash: string,
     decision: PermissionResolutionScope,
   ): PermissionPromptResolution {
-    const req = this.permissions.get(approvalId);
+    const req = this.permissions.get(approvalId)?.request;
     if (!req) throw new CosmewError('NOT_FOUND');
     if (req.scopeHash !== scopeHash) throw new CosmewError('POLICY');
     if (req.status !== 'pending') throw new CosmewError('POLICY');
     if (Date.parse(req.expiresAt) <= Date.now()) {
-      req.status = 'expired';
+      this.expireRequest(req);
+      this.prunePermissions();
+      this.host.notifyStateChange();
       throw new CosmewError('POLICY');
     }
     // Only what the prompt offered can be answered.
@@ -595,6 +665,7 @@ export class PermissionGateController {
       this.permissionWaiters.delete(approvalId);
       waiter(resolution);
     }
+    this.prunePermissions();
     this.host.emitReactiveEvent(decision === 'deny' ? 'error' : 'done', `Permission ${req.status}`);
     return resolution;
   }
@@ -706,11 +777,11 @@ export class PermissionGateController {
         resolve(decision);
       };
       const expire = () => {
-        if (request.status === 'pending') request.status = 'expired';
-        this.permissionWaiters.delete(request.approvalId);
-        this.trustPrompts.delete(request.approvalId);
+        const hadWaiter = this.permissionWaiters.has(request.approvalId);
+        this.expireRequest(request);
+        this.prunePermissions();
         this.host.notifyStateChange();
-        settle('deny');
+        if (!hadWaiter) settle('deny');
       };
       const onAbort = () => {
         if (request.status === 'pending') this.dismissPermissionDialog(request.approvalId);
@@ -785,6 +856,7 @@ export class PermissionGateController {
    */
   reviewSettingsTrust(): void {
     if (!this.toolsAllowed || !this.trustPromptsEnabled) return;
+    if (this.expireStaleRequests()) this.prunePermissions();
     for (const pending of this.settingsPort.snapshot().pendingTrust) {
       const key = `${pending.path}\0${pending.hash}`;
       if (this.trustOffered.has(key)) continue;
@@ -800,7 +872,7 @@ export class PermissionGateController {
         scopeKey: `settings:${pending.hash}`,
         decisions: ['session', 'always'],
       });
-      this.trustPrompts.set(request.approvalId, {path: pending.path, hash: pending.hash});
+      this.trustPrompts.set(request.approvalId, {path: pending.path, hash: pending.hash, key});
     }
   }
 
@@ -809,7 +881,7 @@ export class PermissionGateController {
    * closing a dialog never grants permission.
    */
   dismissPermissionDialog(approvalId: string): PermissionPromptResolution {
-    const req = this.permissions.get(approvalId);
+    const req = this.permissions.get(approvalId)?.request;
     if (!req) throw new CosmewError('NOT_FOUND');
     if (req.status === 'pending') {
       return this.resolvePermission(approvalId, req.scopeHash, 'deny');
@@ -842,6 +914,7 @@ const PLAN_REFUSED_KINDS: ReadonlySet<PermissionKind> = new Set([
 ]);
 /** A once/deny answer about a host is remembered this long so a command's connections do not re-prompt. */
 const NETWORK_ANSWER_TTL_MS = 30_000;
+const MAX_PERMISSION_ENTRIES = 100;
 
 /** In-memory settings for a client built without files (tests, embedding): no trust, no persistence. */
 function memoryPermissionSettings(): PermissionSettingsPort {

@@ -34,12 +34,18 @@ export async function authorizeRead(
   skillRead = false,
 ): Promise<Authorization> {
   const decision = readTargetDecision(options, file, skillRead);
+  const requestTarget =
+    file.kind === 'directory' && file.relative !== '/'
+      ? file.relative === '.'
+        ? '**'
+        : `${file.relative.replace(/\/+$/, '')}/**`
+      : file.relative;
   const result = await gateway.permission(
     decision,
     {
       tool,
       capability: 'fs.read',
-      target: file.relative,
+      target: requestTarget,
       reason: decision.reason,
       ...(decision.reason === 'outside-working-directories' ? {review: {outsideWorkspace: true}} : {}),
     },
@@ -128,6 +134,18 @@ export async function authorizeLspRule(
   return {gate: result.gate, revalidate};
 }
 
+function searchTargetDecision(options: ToolDispatcherOptions, file: ResolvedPath): PermissionDecision {
+  const decision = readTargetDecision(options, file);
+  if (decision.effect === 'ask' && decision.reason === 'outside-working-directories' && file.kind === 'directory') {
+    const dirTarget = file.relative === '/' ? '/' : `${file.relative.replace(/\/+$/, '')}/`;
+    const dirAbsolute = file.absolute === '/' ? '/' : `${file.absolute.replace(/\/+$/, '')}/`;
+    const dirRule = options.readPolicy?.(dirTarget, dirAbsolute);
+    if (dirRule === 'deny') return {effect: 'deny', reason: 'project-read-rule'};
+    if (dirRule === 'allow') return {effect: 'allow', reason: 'project-read-rule'};
+  }
+  return decision;
+}
+
 async function authorizeSearch(
   options: ToolDispatcherOptions,
   gateway: PermissionGateway,
@@ -136,7 +154,7 @@ async function authorizeSearch(
   audit: Audit,
   signal?: AbortSignal,
 ): Promise<Authorization> {
-  const decision = readTargetDecision(options, prepared.file);
+  const decision = searchTargetDecision(options, prepared.file);
   if (decision.effect === 'deny') {
     audit({target: prepared.file.relative, phase: 'decided', decision: 'deny', reason: decision.reason});
     return {
@@ -150,8 +168,31 @@ async function authorizeSearch(
       readDecision: decision,
     };
   }
-  if (outsideWorkingDirectories(options, prepared.file.absolute))
-    return authorizeRead(options, gateway, tool, prepared.file, audit, signal);
+  if (outsideWorkingDirectories(options, prepared.file.absolute) && decision.effect !== 'allow') {
+    const requestTarget =
+      prepared.file.kind === 'directory'
+        ? prepared.file.relative === '/'
+          ? '/**'
+          : `${prepared.file.relative.replace(/\/+$/, '')}/**`
+        : prepared.file.relative;
+    const result = await gateway.permission(
+      decision,
+      {
+        tool,
+        capability: 'fs.read',
+        target: requestTarget,
+        reason: decision.reason,
+        ...(decision.reason === 'outside-working-directories' ? {review: {outsideWorkspace: true}} : {}),
+      },
+      prepared.file.absolute,
+      prepared.file.relative,
+      audit,
+      readDenialMessage(decision.reason),
+      'The user denied reading this file.',
+      signal,
+    );
+    return {...result, readDecision: decision};
+  }
   // Listing returns names; grep independently authorizes every content read and skips asks.
   audit({target: prepared.file.relative, phase: 'decided', decision: 'allow', reason: prepared.reason});
   return {gate: null, viaSession: false, readDecision: decision};
@@ -372,16 +413,24 @@ export const searchPolicyHandler: PolicyHandler<PreparedSearch> = {
     return authorizeSearch(runtime.options, runtime.gateway, state.call.name, prepared, state.audit, state.signal);
   },
   revalidate(runtime, state, prepared, authorization) {
-    const denied = revalidateRead(
-      runtime.options,
-      prepared.file,
-      authorization.viaSession,
-      state.audit,
-      true,
-      undefined,
-      authorization.readDecision,
-    );
-    return denied ? state.finishAuthorization(prepared, denied) : null;
+    const again = resolveWorkspacePath(runtime.options, prepared.file.relative);
+    const current = searchTargetDecision(runtime.options, again);
+    if (
+      again.absolute !== prepared.file.absolute ||
+      again.kind !== prepared.file.kind ||
+      current.effect === 'deny' ||
+      (authorization.readDecision?.effect === 'allow' && current.effect === 'ask') ||
+      (authorization.viaSession && !runtime.options.grants.has('fs.read', prepared.file.absolute))
+    ) {
+      state.audit({target: prepared.file.relative, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+      return state.finishAuthorization(prepared, {
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Read access changed before execution.',
+        target: prepared.file.relative,
+      });
+    }
+    return null;
   },
   afterExecute(runtime, state, prepared, output) {
     if (state.observation && state.verification?.qaReadPaths) {

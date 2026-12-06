@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
@@ -839,39 +839,62 @@ export class SqliteConversations implements ConversationStore {
     }
   }
   fork(id: string, selection: Selection): SessionRecord {
-    return this.db
-      .transaction(() => {
-        const source = this.get(id);
-        if (!source) throw new FutrynError('NOT_FOUND');
-        const next = this.create(selection);
-        const messages = source.recovery?.messages ?? source.messages.map(toMessage);
-        this.copyContextPrefix(next, id, messages);
-        for (const message of messages) {
-          if (message.attachments?.length && message.toolCallId)
-            this.saveAttachments(next, message.toolCallId, message.attachments);
-        }
-        if (source.recovery?.task)
-          this.saveTask(next, {
-            ...source.recovery.task,
-            verifiedActions: source.recovery.task.verifiedActions.filter(a => !a.status.startsWith('verified:')),
-            state: 'unfinished',
-            pending: ['Revalidate prior artifact evidence in this workspace before making changes.'],
-          });
-        if (source.recovery?.compaction) {
-          const compaction = source.recovery.compaction;
-          const copied = this.recover(next).messages;
-          if (compaction.throughRevision >= 0 && compaction.throughRevision <= copied.length) {
-            const prefix = copied.slice(0, compaction.throughRevision);
-            const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-            const durableHash = hash(prefix.map(({attachments: _attachments, ...durable}) => durable));
-            const legacyHash = hash(prefix);
-            if (compaction.sourceHash === durableHash || compaction.sourceHash === legacyHash)
-              this.saveContextSnapshot(next, {...compaction, sourceHash: durableHash});
+    try {
+      return this.db
+        .transaction(() => {
+          const row = this.db.query('SELECT workspace FROM conversations WHERE id=?').get(id) as {
+            workspace: string | null;
+          } | null;
+          if (!row) throw new FutrynError('NOT_FOUND');
+          this.journal.abandonDead(id);
+          if (
+            this.db
+              .query("SELECT 1 FROM execution_turns WHERE conversation=? AND state IN ('pending','running')")
+              .get(id)
+          )
+            throw new FutrynError('POLICY');
+          const source = this.get(id);
+          if (!source) throw new FutrynError('NOT_FOUND');
+          const next = this.create(selection);
+          if (row.workspace !== null) {
+            this.db.query('UPDATE conversations SET workspace=? WHERE id=?').run(row.workspace, next);
+            this.invalidate(next);
           }
-        }
-        return this.get(next)!;
-      })
-      .immediate();
+          for (const directory of this.listInstructionDirectories(id)) {
+            this.addInstructionDirectory(next, directory);
+          }
+          const messages = source.recovery?.messages ?? source.messages.map(toMessage);
+          this.copyContextPrefix(next, id, messages);
+          for (const message of messages) {
+            if (message.attachments?.length && message.toolCallId)
+              this.saveAttachments(next, message.toolCallId, message.attachments);
+          }
+          if (source.recovery?.task)
+            this.saveTask(next, {
+              ...source.recovery.task,
+              verifiedActions: source.recovery.task.verifiedActions.filter(a => !a.status.startsWith('verified:')),
+              state: 'unfinished',
+              pending: ['Revalidate prior artifact evidence in this workspace before making changes.'],
+            });
+          if (source.recovery?.compaction) {
+            const compaction = source.recovery.compaction;
+            const copied = this.recover(next).messages;
+            if (compaction.throughRevision >= 0 && compaction.throughRevision <= copied.length) {
+              const prefix = copied.slice(0, compaction.throughRevision);
+              const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+              const durableHash = hash(prefix.map(({attachments: _attachments, ...durable}) => durable));
+              const legacyHash = hash(prefix);
+              if (compaction.sourceHash === durableHash || compaction.sourceHash === legacyHash)
+                this.saveContextSnapshot(next, {...compaction, sourceHash: durableHash});
+            }
+          }
+          return this.get(next)!;
+        })
+        .immediate();
+    } catch (error) {
+      if (error instanceof FutrynError) throw error;
+      throw new FutrynError('STORAGE');
+    }
   }
   /** Copied/synthetic context is not a new prompt submission and must not enter prompt history. */
   copyContextPrefix(id: string, fromId: string, prefix: readonly Message[]): number {
@@ -1397,10 +1420,38 @@ export class SqliteConversations implements ConversationStore {
       throw new FutrynError('STORAGE');
     }
   }
+  private unlinkUnreferencedPlanFiles(paths: readonly string[]): void {
+    try {
+      const database = this.db.query('PRAGMA database_list').get() as {file: string} | null;
+      if (!database?.file) return;
+      const plansDir = resolve(dirname(database.file), 'plans');
+      const dirStat = lstatSync(plansDir, {throwIfNoEntry: false});
+      if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
+      if (process.getuid && dirStat.uid !== process.getuid()) return;
+      for (const planPath of paths) {
+        try {
+          const target = resolve(planPath);
+          if (dirname(target) !== plansDir || !target.endsWith('.md')) continue;
+          const fileStat = lstatSync(target, {throwIfNoEntry: false});
+          if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+          unlinkSync(target);
+        } catch {
+          // Best-effort cleanup after commit; SQLite state is already removed.
+        }
+      }
+    } catch {
+      // Best-effort cleanup after commit.
+    }
+  }
   delete(id: string): boolean {
     try {
-      return this.db
+      const planPathsToDelete: string[] = [];
+      const deleted = this.db
         .transaction(() => {
+          const hasArchive = !!this.db
+            .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_output_archive'")
+            .get();
+          const candidatePaths = new Set<string>();
           const removeConversation = (targetId: string): boolean => {
             this.journal.abandonDead(targetId);
             if (
@@ -1413,11 +1464,25 @@ export class SqliteConversations implements ConversationStore {
               .query('SELECT id FROM subagent_sessions WHERE parent_conversation=?')
               .all(targetId) as {id: string}[];
             for (const child of children) removeConversation(child.id);
+            const planRow = this.db
+              .query('SELECT data FROM session_plan_approval WHERE conversation=?')
+              .get(targetId) as {data: string} | null;
+            if (planRow) {
+              try {
+                const parsed = JSON.parse(planRow.data) as {path?: unknown};
+                if (typeof parsed.path === 'string' && parsed.path) candidatePaths.add(parsed.path);
+              } catch {
+                // Corrupt plan metadata should not block session deletion.
+              }
+            }
             this.db.query('DELETE FROM subagent_sessions WHERE id=? OR parent_conversation=?').run(targetId, targetId);
             this.db.query('DELETE FROM next_turn_input WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM prompt_history WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM background_task_history WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM turn_checkpoints WHERE session_id=?').run(targetId);
+            this.db
+              .query('DELETE FROM rewind_events WHERE session_id=? OR target_session_id=?')
+              .run(targetId, targetId);
             this.db.query('DELETE FROM redo_snapshots WHERE target_session_id=?').run(targetId);
             this.db.query('DELETE FROM input_retractions WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM tool_attachments WHERE conversation=?').run(targetId);
@@ -1429,15 +1494,29 @@ export class SqliteConversations implements ConversationStore {
             this.db.query('DELETE FROM conversation_checkpoints WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM turn_receipts WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM messages WHERE conversation=?').run(targetId);
+            if (hasArchive) this.db.query('DELETE FROM tool_output_archive WHERE session=?').run(targetId);
             const res = this.db.query('DELETE FROM conversations WHERE id=?').run(targetId);
             this.shared.listRevision++;
             this.invalidate(targetId);
             this.journal.invalidate(targetId);
             return res.changes > 0;
           };
-          return removeConversation(id);
+          const ok = removeConversation(id);
+          if (ok && candidatePaths.size) {
+            for (const planPath of candidatePaths) {
+              const stillReferenced = this.db
+                .query(
+                  "SELECT 1 FROM session_plan_approval WHERE json_valid(data) AND json_extract(data, '$.path')=? LIMIT 1",
+                )
+                .get(planPath);
+              if (!stillReferenced) planPathsToDelete.push(planPath);
+            }
+          }
+          return ok;
         })
         .immediate();
+      if (deleted && planPathsToDelete.length) this.unlinkUnreferencedPlanFiles(planPathsToDelete);
+      return deleted;
     } catch (e) {
       if (e instanceof FutrynError) throw e;
       throw new FutrynError('STORAGE');

@@ -18,7 +18,11 @@ export class PatchError extends Error {
     super(message);
   }
 }
-const invalid = () => new PatchError('INVALID_PATCH', 'Malformed or unsupported patch syntax.');
+const invalid = (path?: string) =>
+  new PatchError(
+    'INVALID_PATCH',
+    path ? `Malformed or unsupported patch syntax. (${path})` : 'Malformed or unsupported patch syntax.',
+  );
 export function parsePatch(text: string): PatchOperation[] {
   if (text.includes('\0')) throw invalid();
   let lines = text.trim().split(/\r?\n/);
@@ -47,7 +51,7 @@ export function parsePatch(text: string): PatchOperation[] {
       const chunk: Chunk = {old: [], next: [], keep: [], eof: false};
       if (lines[i] === '@@') i++;
       else if (lines[i]?.startsWith('@@ ')) chunk.context = lines[i++]!.slice(3);
-      else if (chunks.length) throw invalid();
+      else if (chunks.length) throw invalid(path);
       let count = 0;
       while (i < lines.length - 1) {
         const line = lines[i]!;
@@ -65,15 +69,15 @@ export function parsePatch(text: string): PatchOperation[] {
           chunk.next.push(line === '' ? '' : content);
         } else if (sign === '-') chunk.old.push(content);
         else if (sign === '+') chunk.next.push(content);
-        else throw invalid();
+        else throw invalid(path);
         count++;
         i++;
       }
-      if (!count) throw invalid();
+      if (!count) throw invalid(path);
       chunks.push(chunk);
       if (chunk.eof) break;
     }
-    if (!chunks.length) throw invalid();
+    if (!chunks.length) throw invalid(path);
     operations.push({kind: 'update', path, move, chunks});
   }
   if (!operations.length || operations.length > 32) throw invalid();
@@ -92,6 +96,7 @@ function seek(
   start: number,
   eof = false,
   budget = {comparisons: 0, characters: 0},
+  path?: string,
 ): number {
   if (!pattern.length) return start;
   const from = eof ? Math.max(start, lines.length - pattern.length) : start;
@@ -102,7 +107,12 @@ function seek(
           budget.comparisons++;
           budget.characters += line.length + lines[i + j]!.length;
           if (budget.comparisons > 2000000 || budget.characters > 64 * 1024 * 1024)
-            throw new PatchError('PATCH_TOO_COMPLEX', 'Patch matching exceeds the verification budget.');
+            throw new PatchError(
+              'PATCH_TOO_COMPLEX',
+              path
+                ? `Patch matching exceeds the verification budget. (${path})`
+                : 'Patch matching exceeds the verification budget.',
+            );
           return normalize(line) === normalize(lines[i + j]!);
         })
       )
@@ -110,7 +120,7 @@ function seek(
   }
   return -1;
 }
-export function updateFile(content: string, chunks: Chunk[]): string {
+export function updateFile(content: string, chunks: Chunk[], path?: string): string {
   const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = bom ? content.slice(1) : content;
   const original = [...source.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/g)]
@@ -121,25 +131,26 @@ export function updateFile(content: string, chunks: Chunk[]): string {
   const budget = {comparisons: 0, characters: 0};
   const replacements: {at: number; count: number; lines: typeof original}[] = [];
   let cursor = 0;
-  for (const chunk of chunks) {
+  for (const [index, chunk] of chunks.entries()) {
+    const location = path ? `${path}, hunk #${index + 1}` : `hunk #${index + 1}`;
     if (chunk.context !== undefined) {
-      const at = seek(lines, [chunk.context], cursor, false, budget);
-      if (at < 0) throw new PatchError('PATCH_MISMATCH', 'Patch context was not found.');
+      const at = seek(lines, [chunk.context], cursor, false, budget, path);
+      if (at < 0) throw new PatchError('PATCH_MISMATCH', `Patch context was not found. (${location})`);
       cursor = at + 1;
     }
     let old = chunk.old,
       next = chunk.next,
       at = old.length
-        ? seek(lines, old, cursor, chunk.eof, budget)
+        ? seek(lines, old, cursor, chunk.eof, budget, path)
         : chunk.context !== undefined && !chunk.eof
           ? cursor
           : lines.length;
     if (at < 0 && old.at(-1) === '') {
       old = old.slice(0, -1);
       if (next.at(-1) === '') next = next.slice(0, -1);
-      at = seek(lines, old, cursor, chunk.eof, budget);
+      at = seek(lines, old, cursor, chunk.eof, budget, path);
     }
-    if (at < 0) throw new PatchError('PATCH_MISMATCH', 'Expected patch lines were not found.');
+    if (at < 0) throw new PatchError('PATCH_MISMATCH', `Expected patch lines were not found. (${location})`);
     const output = next.map(text => ({text, eol}));
     for (const [oi, ni] of chunk.keep) if (oi < old.length && ni < next.length) output[ni] = {...original[at + oi]!};
     replacements.push({at, count: old.length, lines: output});

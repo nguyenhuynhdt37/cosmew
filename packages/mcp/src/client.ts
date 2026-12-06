@@ -1,3 +1,4 @@
+import {coordinateMcpRefresh, extractOAuthRefreshToken, runWithMcpAuthContext} from './oauth';
 import {pinnedMcpOAuthFetch, validateMcpOAuthFetchTarget, type McpOAuthLookup} from './oauth-network';
 import {UnauthorizedError} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
@@ -49,7 +50,7 @@ export const MAX_MCP_PROMPTS = 64;
 
 // The SDK types callTool with its built-in result schema. Defaulting the optional wire name
 // to an empty string preserves that parsed result type while accepting URI-only links.
-const toolResultSchema = CallToolResultSchema.extend({
+export const toolResultSchema = CallToolResultSchema.extend({
   content: ContentBlockSchema.or(ResourceLinkSchema.extend({name: ResourceLinkSchema.shape.name.default('')}))
     .array()
     .default([]),
@@ -367,6 +368,7 @@ export class McpClient {
       const failOversize = () => {
         const error = new FutrynError('PROTOCOL');
         session.oversize ??= error;
+        if (this.session === session) this.session = undefined;
         attempt.abort(error);
         // Close the transport so SSE-backed requests reject immediately instead of idling until MCP_TIMEOUT_MS.
         void transport.close().catch(() => undefined);
@@ -396,10 +398,17 @@ export class McpClient {
           credentials: 'omit',
           signal,
         };
+        const refreshToken = extractOAuthRefreshToken(requestInit);
+        const dispatchFetch = (fetchSignal: AbortSignal) => {
+          const nextInit: RequestInit = {...requestInit, signal: fetchSignal};
+          return !sameOrigin && !this.options.fetch
+            ? pinnedMcpOAuthFetch(this.options.endpoint, target, nextInit, this.options.oauthLookup)
+            : fetchImpl(input, nextInit);
+        };
         const response =
-          !sameOrigin && !this.options.fetch
-            ? await pinnedMcpOAuthFetch(this.options.endpoint, target, requestInit, this.options.oauthLookup)
-            : await fetchImpl(input, requestInit);
+          refreshToken !== undefined && this.options.authProvider
+            ? await coordinateMcpRefresh(this.options.authProvider, signal, dispatchFetch, refreshToken)
+            : await dispatchFetch(signal);
         if (!response.body) return response;
         const reader = response.body.getReader();
         let total = 0;
@@ -436,10 +445,12 @@ export class McpClient {
       });
       const session: ClientSession = {client, transport};
       try {
-        await client.connect(transport, {
-          timeout: this.options.timeoutMs ?? MCP_TIMEOUT_MS,
-          signal: AbortSignal.any([this.lifetime.signal, attempt.signal]),
-        });
+        await runWithMcpAuthContext(this.options.authProvider, () =>
+          client.connect(transport, {
+            timeout: this.options.timeoutMs ?? MCP_TIMEOUT_MS,
+            signal: AbortSignal.any([this.lifetime.signal, attempt.signal]),
+          }),
+        );
         if (session.oversize) throw session.oversize;
         if (this.closed || attempt.signal.aborted) throw new FutrynError('CANCELLED');
         this.session = session;
@@ -475,10 +486,12 @@ export class McpClient {
     try {
       const http = await abortable(import('@modelcontextprotocol/sdk/client/streamableHttp.js'), combined);
       HttpError = http.StreamableHTTPError;
-      session = await abortable(this.connect(http.StreamableHTTPClientTransport, combined), combined);
-      if (session.oversize) throw session.oversize;
-      if (combined.aborted) throw new FutrynError('CANCELLED');
-      return await execute(session.client, combined);
+      return await runWithMcpAuthContext(this.options.authProvider, async () => {
+        session = await abortable(this.connect(http.StreamableHTTPClientTransport, combined), combined);
+        if (session.oversize) throw session.oversize;
+        if (combined.aborted) throw new FutrynError('CANCELLED');
+        return await execute(session.client, combined);
+      });
     } catch (error) {
       if (session?.oversize) throw session.oversize;
       if (error instanceof FutrynError && error.code === 'PROTOCOL') throw error;
@@ -603,9 +616,31 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+const TRUNCATED_OUTPUT_SUFFIX = '\n[output truncated]';
+const TRUNCATED_OUTPUT_SUFFIX_BYTES = Buffer.byteLength(TRUNCATED_OUTPUT_SUFFIX, 'utf8');
+
+function sliceUtf8Bytes(bytes: Buffer, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
+  let end = Math.min(bytes.length, maxBytes);
+  if (end === bytes.length) return bytes.toString('utf8');
+  let start = end;
+  while (start > 0 && (bytes[start]! & 0xc0) === 0x80) start--;
+  if (start < end) {
+    const lead = bytes[start]!;
+    const expectedLen =
+      lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
+    if (start + expectedLen > end) end = start;
+  }
+  return bytes.subarray(0, end).toString('utf8');
+}
+
 export function clip(text: string, maximum: number): string {
-  const bytes = Buffer.from(text);
-  return bytes.length <= maximum ? text : bytes.subarray(0, maximum - 24).toString('utf8') + '\n[output truncated]';
+  if (Number.isNaN(maximum) || maximum <= 0) return '';
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= maximum) return text;
+  const limit = Math.floor(maximum);
+  if (limit < 24) return sliceUtf8Bytes(bytes, limit);
+  return sliceUtf8Bytes(bytes, limit - TRUNCATED_OUTPUT_SUFFIX_BYTES) + TRUNCATED_OUTPUT_SUFFIX;
 }
 
 export interface RemoteTool {

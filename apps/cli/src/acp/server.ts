@@ -5,6 +5,7 @@ import {FutrynError, type PermissionPromptRequest, type PermissionResolutionScop
 import {parseSlashCommand, SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 import {version} from '../../package.json';
 import {verifyHeadlessSelection, waitForHeadlessMetadata} from '../bootstrap/headless';
+import {runWithMcpClient} from '../bootstrap/mcp-interactions';
 import type {Application} from '../bootstrap/startup';
 import {promptContent} from './prompt';
 import {AcpConnection, invalidParams, object, RpcError} from './rpc';
@@ -47,7 +48,12 @@ type Session = {
   turn?: Turn;
 };
 
-const option = (kind: 'allow_once' | 'allow_always' | 'reject_once', name: string) => ({optionId: kind, kind, name});
+const MAX_ACP_SESSIONS = 64;
+const option = (kind: 'allow_once' | 'allow_always' | 'reject_once', name: string, optionId: string = kind) => ({
+  optionId,
+  kind,
+  name,
+});
 const REJECT = option('reject_once', 'Deny');
 const unknownSession = () => new RpcError(-32002, 'Unknown ACP session');
 
@@ -96,13 +102,47 @@ function completedReason(finishReason: string, budgetStop: string | undefined) {
   return 'end_turn';
 }
 
-export function serveAcp(app: Application, input: Readable, output: Writable, signal?: AbortSignal): Promise<void> {
+export function serveAcp(
+  app: Application,
+  input: Readable,
+  output: Writable,
+  signal?: AbortSignal,
+  options?: {maxSessions?: number},
+): Promise<void> {
+  const maxSessions = Math.max(1, options?.maxSessions ?? MAX_ACP_SESSIONS);
   const rpc = new AcpConnection(input, output, value => app.redactor.text(value));
   const sessions = new Map<string, Session>();
   const loading = new Set<string>();
   const permissionTasks = new Set<Promise<void>>();
   let initialized = false;
   let clientNotices = false;
+
+  const touchSession = (session: Session) => {
+    if (!sessions.has(session.id)) return;
+    sessions.delete(session.id);
+    sessions.set(session.id, session);
+  };
+
+  const disposeSession = (session: Session) => {
+    session.stopObserving?.();
+    session.stopObserving = undefined;
+    session.consentController?.abort();
+    session.permissions.abort();
+    session.client.setToolsEnabled(false);
+    session.client.revokeToolGrants();
+    session.client.clearSessionView();
+    sessions.delete(session.id);
+  };
+
+  const evictIdleSessions = (limit: number, excludeId?: string) => {
+    if (sessions.size <= limit) return;
+    for (const [candidateId, candidate] of [...sessions.entries()]) {
+      if (sessions.size <= limit) break;
+      if (candidateId === excludeId) continue;
+      if (candidate.turn || candidate.consent || loading.has(candidateId)) continue;
+      disposeSession(candidate);
+    }
+  };
 
   const send = (sessionId: string, update: object) => rpc.notify('session/update', {sessionId, update});
   const notice = (sessionId: string, title: string, description: string) => {
@@ -133,7 +173,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       status: 'pending',
       content: [
         textContent(
-          'Allowing remembers folder consent. Individual tools follow Cosmew permissions. Denying keeps this session chat-only.',
+          'Allow for this session enables workspace tools without saving folder trust. Remembering saves folder consent. Denying keeps this session chat-only.',
         ),
       ],
     };
@@ -141,11 +181,23 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
     const answer = await selectedOption(
       id,
       toolCall,
-      [option('allow_once', 'Allow and remember this folder'), REJECT],
+      [
+        option('allow_once', 'Allow for this session', 'allow_session'),
+        option('allow_always', 'Allow and remember this folder', 'allow_once'),
+        REJECT,
+      ],
       signal,
     );
     let allowed = false;
-    if (answer === 'allow_once' && !signal.aborted) {
+    if (answer === 'allow_session' && !signal.aborted) {
+      try {
+        if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
+        client.setToolsEnabled(true);
+        allowed = true;
+      } catch {
+        notice(id, 'Workspace consent could not be saved', 'This session will continue in chat-only mode.');
+      }
+    } else if ((answer === 'allow_once' || answer === 'allow_always') && !signal.aborted) {
       try {
         if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
         client.trustWorkspace();
@@ -248,13 +300,14 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
     if (resumeId && loading.has(resumeId)) throw invalidParams('Session is already loading');
     if (resumeId) loading.add(resumeId);
     let session: Session | undefined;
+    let createdClient: FutrynClient | undefined;
     const existing = resumeId ? sessions.get(resumeId) : undefined;
     try {
       if (existing && (existing.client.workspace() !== cwd || existing.turn))
         throw existing.turn ? invalidParams('Session has an active turn') : unknownSession();
       const client: FutrynClient =
         existing?.client ??
-        app.createFutrynClient(
+        (createdClient = app.createFutrynClient(
           cwd,
           {},
           {
@@ -269,7 +322,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
               }
             },
           },
-        );
+        ));
       client.setSettingsTrustPrompts(false);
       client.setUserInputAvailable(false);
       client.setPromptsAvailable(true);
@@ -294,10 +347,12 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       const id = resumeId ?? client.createSession().id;
       launchMode(client); // Session creation resets the SDK mode to its settings default.
       session = existing ?? {id, client, permissions: new AbortController()};
+      sessions.delete(id);
+      evictIdleSessions(maxSessions - 1, id);
       sessions.set(id, session);
       if (load) {
         for (const message of client.activeSession()?.messages ?? []) {
-          if (message.role === 'tool') continue;
+          if (message.role !== 'user' && message.role !== 'assistant') continue;
           const kind = message.role === 'user' ? 'user_message_chunk' : 'agent_message_chunk';
           for (const update of chunks(kind, app.redactor.text(message.content), crypto.randomUUID())) {
             if (rpc.signal.aborted) throw new RpcError(-32603, 'ACP connection closed');
@@ -358,6 +413,13 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
         send(id, {sessionUpdate: 'available_commands_update', availableCommands: AVAILABLE_COMMANDS});
       });
       return {...(load ? {} : {sessionId: id}), modes: modeState(client)};
+    } catch (error) {
+      if (createdClient && !session) {
+        createdClient.setToolsEnabled(false);
+        createdClient.revokeToolGrants();
+        createdClient.clearSessionView();
+      }
+      throw error;
     } finally {
       if (resumeId) loading.delete(resumeId);
     }
@@ -365,6 +427,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
 
   async function prompt(session: Session, value: unknown) {
     if (session.turn) throw invalidParams('Session already has an active prompt');
+    touchSession(session);
     const {text, images, plainText} = promptContent(value);
     const {client, id} = session;
     const controller = new AbortController();
@@ -388,7 +451,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
         const message =
           command.definition.command === '/help'
             ? AVAILABLE_COMMANDS.map(entry => `/${entry.name} — ${entry.description}`).join('\n')
-            : (await client.compact(command.args, {signal})).compacted
+            : (await runWithMcpClient(client, () => client.compact(command.args, {signal}))).compacted
               ? 'Context compacted.'
               : 'No older context to compact.';
         if (signal.aborted) return {stopReason: 'cancelled'};
@@ -398,10 +461,12 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       for (const image of images) attached.push((await client.attachImage(image)).id);
       if (signal.aborted) return {stopReason: 'cancelled'};
       let finishReason = '';
-      for await (const event of client.sendMessage(text, {signal})) {
-        updates.event(event);
-        if (event.type === 'completed') finishReason = event.finishReason;
-      }
+      await runWithMcpClient(client, async () => {
+        for await (const event of client.sendMessage(text, {signal})) {
+          updates.event(event);
+          if (event.type === 'completed') finishReason = event.finishReason;
+        }
+      });
       if (signal.aborted) return {stopReason: 'cancelled'};
       return {stopReason: completedReason(finishReason, client.getSession(id)?.turns?.at(-1)?.stopReason)};
     } catch (error) {
@@ -419,6 +484,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       await Promise.allSettled(approvals);
       updates.finish();
       session.turn = undefined;
+      evictIdleSessions(maxSessions);
     }
   }
 
@@ -464,6 +530,7 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       if (method === 'session/prompt') return prompt(session, args.prompt);
       const mode = MODES.find(mode => mode.id === args.modeId);
       if (!mode) throw invalidParams('Unsupported Cosmew permission mode');
+      touchSession(session);
       const previousModeId = session.client.permissionMode();
       const currentModeId = session.client.setPermissionMode(mode.id);
       if (currentModeId !== previousModeId) {
@@ -474,10 +541,10 @@ export function serveAcp(app: Application, input: Readable, output: Writable, si
       return {};
     }, signal)
     .finally(async () => {
-      for (const session of sessions.values()) {
-        session.stopObserving?.();
-        session.client.setToolsEnabled(false);
+      const remaining = [...sessions.values()];
+      for (const session of remaining) {
+        disposeSession(session);
       }
-      await Promise.allSettled([...permissionTasks, ...[...sessions.values()].map(session => session.consent)]);
+      await Promise.allSettled([...permissionTasks, ...remaining.map(session => session.consent)]);
     });
 }

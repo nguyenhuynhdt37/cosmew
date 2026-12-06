@@ -47,6 +47,9 @@ interface ActiveRun {
   controller: AbortController;
   activeSince: number;
   elapsedBeforeRun: number;
+  turnCostBefore?: number;
+  seenFingerprints: Set<string>;
+  lastOpenFailureKey?: string;
   interruptError?: {error: unknown};
 }
 
@@ -126,11 +129,29 @@ function hostGate(evidence: GoalHostEvidence): GoalEvaluationResult | undefined 
   return undefined;
 }
 
+function sortedFailedChecks(evidence: GoalHostEvidence): string[] {
+  return evidence.openFailedChecks
+    .map(({command, exitCode, summary}) => `${command}:${exitCode}:${summary ?? ''}`)
+    .sort();
+}
+
 function fingerprint(evidence: GoalHostEvidence): string {
-  const checks = evidence.openFailedChecks.map(({command, exitCode}) => `${command}:${exitCode}`).sort();
+  const checks = sortedFailedChecks(evidence);
   const files = [...evidence.modifiedFiles].sort();
   return createHash('sha256')
     .update(JSON.stringify([files, checks, evidence.verificationStatus, evidence.lastErrorCode]))
+    .digest('hex');
+}
+
+function openFailureKey(evidence: GoalHostEvidence): string | undefined {
+  const hasFailure =
+    evidence.openFailedChecks.length > 0 ||
+    evidence.verificationStatus === 'failed' ||
+    evidence.verificationStatus === 'unverified_modified_oracle' ||
+    evidence.lastErrorCode !== undefined;
+  if (!hasFailure) return undefined;
+  return createHash('sha256')
+    .update(JSON.stringify([sortedFailedChecks(evidence), evidence.verificationStatus, evidence.lastErrorCode]))
     .digest('hex');
 }
 
@@ -138,7 +159,7 @@ function isRetryableEvaluationError(error: unknown): boolean {
   if (error instanceof FutrynError) {
     return error.code !== 'CANCELLED' && !TERMINAL_TURN_ERRORS.has(error.code) && error.retryable;
   }
-  return !(error instanceof Error && error.name === 'AbortError');
+  return !(error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
 }
 
 export class GoalRunner {
@@ -298,11 +319,23 @@ export class GoalRunner {
     const state = {
       ...run.state,
       ...changes,
-      elapsedMs: this.elapsed(run, now),
+      elapsedMs: Math.max(changes.elapsedMs ?? 0, this.elapsed(run, now)),
       updatedAt: new Date(now).toISOString(),
     };
     this.store.saveGoal(state);
     run.state = state;
+  }
+
+  private flushInFlightTurnCost(run: ActiveRun): number {
+    const before = run.turnCostBefore;
+    if (before === undefined || !this.options.getSessionCostUSD) return run.state.spentCostUSD;
+    const after = this.options.getSessionCostUSD(run.state.sessionId);
+    if (!Number.isFinite(after)) return run.state.spentCostUSD;
+    run.turnCostBefore = after;
+    const delta = after - before;
+    return delta > 0 && Number.isFinite(delta)
+      ? Math.min(Number.MAX_VALUE, run.state.spentCostUSD + delta)
+      : run.state.spentCostUSD;
   }
 
   private emit(type: GoalEvent['type'], state: GoalState, turn?: number): void {
@@ -322,7 +355,10 @@ export class GoalRunner {
   }
 
   private stop(run: ActiveRun, status: StopStatus, stopReason?: string, changes?: Partial<GoalState>): GoalView {
+    const spentCostUSD =
+      status === 'paused' && run.turnCostBefore !== undefined ? this.flushInFlightTurnCost(run) : undefined;
     this.save(run, {
+      ...(spentCostUSD !== undefined ? {spentCostUSD} : {}),
       ...changes,
       status,
       stopReason: stopReason === undefined ? undefined : bounded(stopReason),
@@ -365,6 +401,7 @@ export class GoalRunner {
       controller: new AbortController(),
       activeSince,
       elapsedBeforeRun: state.elapsedMs,
+      seenFingerprints: new Set(state.lastFingerprint ? [state.lastFingerprint] : []),
     };
     const onAbort = () => {
       if (run.state.status === 'active') this.interrupt(run, INTERRUPT_REASON);
@@ -404,6 +441,13 @@ export class GoalRunner {
       this.emit('goal.turn.started', state, turn);
       if (!this.isActive(run)) return;
       const costBefore = this.options.getSessionCostUSD?.(state.sessionId);
+      run.turnCostBefore = costBefore;
+      const timeoutSignal = Number.isFinite(state.maxDurationMs)
+        ? AbortSignal.timeout(Math.max(1, Math.min(0x7fff_ffff, state.maxDurationMs - state.elapsedMs)))
+        : undefined;
+      const turnSignal = timeoutSignal
+        ? AbortSignal.any([run.controller.signal, timeoutSignal])
+        : run.controller.signal;
       let outcome: GoalTurnResult;
       let threw = false;
       try {
@@ -411,20 +455,60 @@ export class GoalRunner {
           state.sessionId,
           turnPrompt(state, turn),
           {goal: toView(state), turn},
-          run.controller.signal,
+          turnSignal,
         );
       } catch (error) {
         threw = true;
         outcome = {text: '', errorCode: error instanceof FutrynError ? error.code : undefined};
       }
-      if (!this.isActive(run)) return;
+      if (!this.isActive(run)) {
+        if (run.state.status === 'paused') {
+          let pausedCost = run.state.spentCostUSD;
+          if (run.turnCostBefore !== undefined && this.options.getSessionCostUSD) {
+            pausedCost = this.flushInFlightTurnCost(run);
+          } else if (typeof outcome.costUSD === 'number' && Number.isFinite(outcome.costUSD) && outcome.costUSD > 0) {
+            pausedCost = Math.min(Number.MAX_VALUE, run.state.spentCostUSD + outcome.costUSD);
+          }
+          if (pausedCost !== run.state.spentCostUSD) {
+            this.save(run, {spentCostUSD: pausedCost});
+          }
+        }
+        run.turnCostBefore = undefined;
+        return;
+      }
 
       const costAfter = this.options.getSessionCostUSD?.(state.sessionId);
       const cost =
-        costBefore !== undefined && costAfter !== undefined ? costAfter - costBefore : (outcome.costUSD ?? 0);
+        run.turnCostBefore !== undefined && costAfter !== undefined
+          ? costAfter - run.turnCostBefore
+          : (outcome.costUSD ?? 0);
+      run.turnCostBefore = undefined;
       const spentCostUSD =
         cost > 0 && Number.isFinite(cost) ? Math.min(Number.MAX_VALUE, state.spentCostUSD + cost) : state.spentCostUSD;
-      this.save(run, {turnsCompleted: turn, spentCostUSD});
+      if (timeoutSignal?.aborted) {
+        const turnFinished = !threw && outcome.errorCode !== 'CANCELLED';
+        const elapsedMs = Math.max(this.elapsed(run, this.now()), state.maxDurationMs);
+        const turnsCompleted = turnFinished ? turn : state.turnsCompleted;
+        const budget =
+          budgetStopReason({...run.state, turnsCompleted, elapsedMs, spentCostUSD}) ??
+          `Reached maximum duration (${formatDurationMs(state.maxDurationMs)}).`;
+        this.stop(run, 'budget_limited', budget, {
+          turnsCompleted,
+          elapsedMs,
+          spentCostUSD,
+          lastVerdict: {
+            decision: 'blocked',
+            summary: budget,
+            source: 'budget',
+            evaluatedAt: new Date(this.now()).toISOString(),
+          },
+        });
+        return;
+      }
+      this.save(run, {
+        turnsCompleted: turn,
+        spentCostUSD,
+      });
 
       if (outcome.errorCode === 'CANCELLED') {
         this.stop(run, 'paused', 'Paused on cancellation.');
@@ -444,7 +528,7 @@ export class GoalRunner {
         evidence:
           !evidence.lastErrorCode && outcome.errorCode ? {...evidence, lastErrorCode: outcome.errorCode} : evidence,
       };
-      const verdict = await this.evaluate(run, input);
+      const verdict = await this.evaluate(run, input, timeoutSignal);
       if (!this.isActive(run) || !verdict) return;
       this.save(run, {lastVerdict: verdict});
       this.emit('goal.evaluated', run.state, turn);
@@ -462,7 +546,11 @@ export class GoalRunner {
     }
   }
 
-  private async evaluate(run: ActiveRun, input: GoalEvaluationInput): Promise<GoalVerdict | undefined> {
+  private async evaluate(
+    run: ActiveRun,
+    input: GoalEvaluationInput,
+    timeoutSignal?: AbortSignal,
+  ): Promise<GoalVerdict | undefined> {
     const mechanical = hostGate(input.evidence);
     if (mechanical) {
       return {...mechanical, source: 'host-oracle', evaluatedAt: new Date(this.now()).toISOString()};
@@ -474,17 +562,38 @@ export class GoalRunner {
       return undefined;
     }
 
-    const signal = run.controller.signal;
+    const signal = timeoutSignal ? AbortSignal.any([run.controller.signal, timeoutSignal]) : run.controller.signal;
+    const stopForDurationTimeout = () => {
+      const elapsedMs = Math.max(this.elapsed(run, this.now()), run.state.maxDurationMs);
+      const budget = `Reached maximum duration (${formatDurationMs(run.state.maxDurationMs)}).`;
+      this.stop(run, 'budget_limited', budget, {
+        elapsedMs,
+        lastVerdict: {
+          decision: 'blocked',
+          summary: budget,
+          source: 'budget',
+          evaluatedAt: new Date(this.now()).toISOString(),
+        },
+      });
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
       let result: GoalEvaluationResult;
       try {
         result = await evaluator.evaluate(input, signal);
       } catch (error) {
         if (!this.isActive(run)) return undefined;
-        if (!isRetryableEvaluationError(error)) break;
+        if (timeoutSignal?.aborted) {
+          stopForDurationTimeout();
+          return undefined;
+        }
+        if (signal.aborted || !isRetryableEvaluationError(error)) break;
         continue;
       }
       if (!this.isActive(run)) return undefined;
+      if (timeoutSignal?.aborted) {
+        stopForDurationTimeout();
+        return undefined;
+      }
       const verdict = goalVerdictSchema.safeParse({
         decision: result?.decision,
         summary: typeof result?.summary === 'string' ? bounded(result.summary) : result?.summary,
@@ -501,7 +610,15 @@ export class GoalRunner {
 
   private updateStagnation(run: ActiveRun, evidence: GoalHostEvidence): boolean {
     const lastFingerprint = fingerprint(evidence);
-    const repeated = evidence.modifiedFiles.length === 0 && lastFingerprint === run.state.lastFingerprint;
+    const failureKey = openFailureKey(evidence);
+    const sameState = lastFingerprint === run.state.lastFingerprint;
+    const hasFailure = failureKey !== undefined;
+    const revisitedFingerprint =
+      run.seenFingerprints.has(lastFingerprint) && (evidence.modifiedFiles.length === 0 || !sameState || hasFailure);
+    const sameFailures = hasFailure && failureKey === run.lastOpenFailureKey;
+    const repeated = (evidence.modifiedFiles.length === 0 && sameState) || revisitedFingerprint || sameFailures;
+    run.seenFingerprints.add(lastFingerprint);
+    run.lastOpenFailureKey = failureKey;
     const stagnationCount = repeated ? run.state.stagnationCount + 1 : 0;
     if (stagnationCount >= this.stagnationThreshold) {
       this.stop(run, 'blocked', 'Stopped after consecutive turns without progress (stagnation guard).', {

@@ -240,6 +240,18 @@ interface LoadState {
 }
 
 /** Workspace owns discovery and assembly; all file contents come from an authorized reader. */
+const isCanonicalRegularPath = (target: string, kind: 'file' | 'directory'): string | null => {
+  try {
+    const stat = lstatSync(target);
+    if (stat.isSymbolicLink() || (kind === 'directory' ? !stat.isDirectory() : !stat.isFile())) return null;
+    const real = realpathSync.native(target);
+    if (real !== target && real.normalize('NFC') !== target.normalize('NFC')) return null;
+    return real;
+  } catch {
+    return null;
+  }
+};
+
 export class ProjectContextLoader {
   private readonly budget: number;
   private readonly fileBudget: number;
@@ -298,36 +310,28 @@ export class ProjectContextLoader {
       if (!existsSync(base)) continue;
       const walk = (dir: string, depth: number) => {
         if (depth > MAX_PROJECT_RULE_DEPTH || found.length >= MAX_RULE_FILES) return;
-        let stat;
-        try {
-          stat = lstatSync(dir);
-          if (!stat.isDirectory() || realpathSync(dir) !== dir) return;
-        } catch {
-          return;
-        }
-        const relDir = relative(rootReal, dir).replace(/\\/g, '/');
+        let dirPath: string | null;
+        if (!(dirPath = isCanonicalRegularPath(dir, 'directory'))) return;
+        const relDir = relative(rootReal, dirPath).replace(/\\/g, '/');
         if (relDir.startsWith('..') || (relDir && ignoredDirectory(this.workspace, relDir))) return;
         let entries;
         try {
-          entries = readdirSync(dir, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name));
+          entries = readdirSync(dirPath, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name));
         } catch {
           return;
         }
         for (const item of entries) {
           if (found.length >= MAX_RULE_FILES) break;
           if (item.name.startsWith('.')) continue;
-          const child = join(dir, item.name);
+          const child = join(dirPath, item.name);
           if (item.isDirectory()) {
             walk(child, depth + 1);
             continue;
           }
           if (!item.isFile() || !item.name.toLowerCase().endsWith('.md')) continue;
-          try {
-            if (!lstatSync(child).isFile() || realpathSync(child) !== child) continue;
-          } catch {
-            continue;
-          }
-          const rel = relative(rootReal, child).replace(/\\/g, '/');
+          const realChild = isCanonicalRegularPath(child, 'file');
+          if (!realChild) continue;
+          const rel = relative(rootReal, realChild).replace(/\\/g, '/');
           if (!rel || rel.startsWith('..') || seenRel.has(rel)) continue;
           seenRel.add(rel);
           found.push(rel);

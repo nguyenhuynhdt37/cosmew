@@ -65,6 +65,7 @@ import {
   formatSubagentResultContent,
   formatSubagentToolCallTarget,
   parseSubagentResultContent,
+  truncateBalanced,
   type ParsedSubagentResult,
 } from './transcript-format';
 
@@ -73,6 +74,7 @@ export {
   formatSubagentToolCallTarget,
   formatSubagentResultContent,
   parseSubagentResultContent,
+  truncateBalanced,
   type ParsedSubagentResult,
 };
 
@@ -191,6 +193,24 @@ export function prepareForkedParentMessages(messages: readonly Message[]): Messa
   return forked;
 }
 
+interface PendingReservationEntry {
+  parentId: string;
+  limits: SubagentChildLimits;
+}
+
+// Track pre-registration reservations per shared SubagentScheduler so concurrent spawns
+// awaiting hooks/worktrees cannot oversubscribe the parent's remaining budget.
+const schedulerPendingReservations = new WeakMap<SubagentScheduler, Map<string, PendingReservationEntry>>();
+
+function getPendingReservationMap(scheduler: SubagentScheduler): Map<string, PendingReservationEntry> {
+  let map = schedulerPendingReservations.get(scheduler);
+  if (!map) {
+    map = new Map();
+    schedulerPendingReservations.set(scheduler, map);
+  }
+  return map;
+}
+
 interface PreparedChildSetup {
   cfg: HostAgentsConfig;
   childDepth: number;
@@ -199,6 +219,8 @@ interface PreparedChildSetup {
   inheritedLimits: SubagentChildLimits;
   resolved: {selection: Selection; modelInfo: ModelInfo; reasoningEffort?: string};
   slot: SlotReservation;
+  pendingReservationId: string;
+  releasePendingReservation(): void;
 }
 
 export class SubagentManager implements SubagentExecutionPort {
@@ -442,9 +464,10 @@ export class SubagentManager implements SubagentExecutionPort {
       }
     }
 
+    const parentReservationKey = parentIdOverride ?? parent.sessionId;
     const inherited = inheritChildLimits(
       parent.limits,
-      this.reservedForChildren(parentIdOverride ?? parent.sessionId),
+      this.reservedForChildren(parentReservationKey),
       cfg,
       profile.defaultBudget,
     );
@@ -495,6 +518,16 @@ export class SubagentManager implements SubagentExecutionPort {
       };
     }
 
+    const pendingMap = getPendingReservationMap(this.scheduler);
+    const pendingReservationId = crypto.randomUUID();
+    pendingMap.set(pendingReservationId, {parentId: parentReservationKey, limits: inherited.limits});
+    let reservationReleased = false;
+    const releasePendingReservation = () => {
+      if (reservationReleased) return;
+      reservationReleased = true;
+      pendingMap.delete(pendingReservationId);
+    };
+
     return {
       ok: true,
       value: {
@@ -505,6 +538,8 @@ export class SubagentManager implements SubagentExecutionPort {
         inheritedLimits: inherited.limits,
         resolved: resolvedModel.value,
         slot: slot.reservation,
+        pendingReservationId,
+        releasePendingReservation,
       },
     };
   }
@@ -615,7 +650,7 @@ export class SubagentManager implements SubagentExecutionPort {
       usage: eventUsage,
       durationMs,
       ...(errorCode ? {errorCode} : {}),
-      ...(includeSummaryInEvent ? {summary: summary.slice(0, 4000)} : {}),
+      ...(includeSummaryInEvent ? {summary: truncateBalanced(summary, 4000)} : {}),
       steps: task ? cloneTranscriptSteps(task.steps) : [],
       ...(background ? {background: true} : {}),
     });
@@ -719,7 +754,17 @@ export class SubagentManager implements SubagentExecutionPort {
     });
     if (!setupResult.ok) return setupResult.outcome;
 
-    const {cfg, childDepth, profile, parent, inheritedLimits, resolved, slot} = setupResult.value;
+    const {
+      cfg,
+      childDepth,
+      profile,
+      parent,
+      inheritedLimits,
+      resolved,
+      slot,
+      pendingReservationId,
+      releasePendingReservation,
+    } = setupResult.value;
     const {selection, modelInfo, reasoningEffort} = resolved;
     const forkContext = input.fork_context === true;
     const forkedPromptPrefix =
@@ -823,7 +868,9 @@ export class SubagentManager implements SubagentExecutionPort {
             startHookContext = [startHookContext, wtHook.additionalContext].filter(Boolean).join('\n\n');
           }
         }
-        const acquired = this.deps.worktrees!.acquire(agentId);
+        const acquiredRaw = this.deps.worktrees!.acquire(agentId) as
+          ReturnType<SubagentWorktreePort['acquire']> | Promise<ReturnType<SubagentWorktreePort['acquire']>>;
+        const acquired = acquiredRaw instanceof Promise ? await acquiredRaw : acquiredRaw;
         if (!acquired.ok) {
           this.deps.store.updateSubagentSession?.(agentId, {
             status: 'failed',
@@ -838,6 +885,41 @@ export class SubagentManager implements SubagentExecutionPort {
           };
         }
         worktree = acquired.worktree;
+      }
+
+      if (signal?.aborted || childAbort.signal.aborted || this.scheduler.closed) {
+        throw new FutrynError('CANCELLED');
+      }
+
+      // Re-verify parent caps after async hooks/worktree setup in case parent or siblings
+      // consumed additional budget while this spawn was waiting.
+      let effectiveLimits = inheritedLimits;
+      const latestParent = this.deps.getParentState();
+      if (latestParent.limits) {
+        const rechecked = inheritChildLimits(
+          latestParent.limits,
+          this.reservedForChildren(latestParent.sessionId, pendingReservationId),
+          cfg,
+          profile.defaultBudget,
+        );
+        if (!rechecked.ok) {
+          try {
+            this.deps.store.updateSubagentSession?.(agentId, {
+              status: 'failed',
+              finishedAt: new Date().toISOString(),
+              errorCode: 'AGENT_BUDGET_EXHAUSTED',
+            });
+          } catch {
+            /* best effort */
+          }
+          return {
+            status: 'error',
+            code: 'AGENT_BUDGET_EXHAUSTED',
+            content: rechecked.message,
+            target: description,
+          };
+        }
+        effectiveLimits = rechecked.limits;
       }
 
       const task: ActiveSubagentTask = {
@@ -858,7 +940,7 @@ export class SubagentManager implements SubagentExecutionPort {
         usage: null,
         turnUsage: null,
         steps: [],
-        reservation: inheritedLimits,
+        reservation: effectiveLimits,
         abortController: childAbort,
         inbox: [],
         waiters: 0,
@@ -867,6 +949,7 @@ export class SubagentManager implements SubagentExecutionPort {
         ...(isolated ? {isolation: 'worktree' as const} : {}),
       };
       this.scheduler.registerTask(task);
+      releasePendingReservation();
 
       emit({
         type: 'subagent.started',
@@ -923,7 +1006,7 @@ export class SubagentManager implements SubagentExecutionPort {
         },
         resume: false,
         contextNotes,
-        limits: inheritedLimits,
+        limits: effectiveLimits,
         ...(worktree ? {worktree} : {}),
       };
 
@@ -1018,6 +1101,14 @@ export class SubagentManager implements SubagentExecutionPort {
     } finally {
       signal?.removeEventListener('abort', onParentAbort);
       if (!handedOff) {
+        releasePendingReservation();
+        if (agentId) {
+          const active = this.scheduler.getTask(agentId);
+          if (active) {
+            active.reservation = undefined;
+            active.turnUsage = null;
+          }
+        }
         await closeWorktree();
         if (agentId) this.scheduler.removeTask(agentId);
         slot.release();
@@ -1026,14 +1117,18 @@ export class SubagentManager implements SubagentExecutionPort {
     }
   }
 
-  /** Limits promised to this parent's running children (reserved at spawn, released when they finish). */
-  private reservedForChildren(parentId: string) {
-    return reserveForChildren(
-      this.scheduler
-        .listTasks(parentId)
-        .filter(task => task.status === 'running' && !!task.reservation)
-        .map(task => ({limits: task.reservation, usage: task.turnUsage ?? null})),
-    );
+  /** Limits promised to this parent's running and pending children (reserved at spawn, released when they finish or abort). */
+  private reservedForChildren(parentId: string, excludePendingId?: string) {
+    const entries: Array<{limits?: SubagentChildLimits; usage: Usage | null}> = this.scheduler
+      .listTasks(parentId)
+      .filter(task => task.status === 'running' && !!task.reservation)
+      .map(task => ({limits: task.reservation, usage: task.turnUsage ?? null}));
+    const pendingMap = getPendingReservationMap(this.scheduler);
+    for (const [id, entry] of pendingMap) {
+      if (id === excludePendingId || entry.parentId !== parentId) continue;
+      entries.push({limits: entry.limits, usage: null});
+    }
+    return reserveForChildren(entries);
   }
 
   /** Folds a finished turn's usage into the parent, releases its reservation and stops siblings if the aggregate overran. */
@@ -1167,7 +1262,7 @@ export class SubagentManager implements SubagentExecutionPort {
       clearTextTimer();
       if (!textDirty || childSignal.aborted) return;
       textDirty = false;
-      const text = this.deps.redact(finalText.slice(responseStart)).slice(0, 4000);
+      const text = truncateBalanced(this.deps.redact(finalText.slice(responseStart)), 4000);
       if (!textStep && text) {
         textStep = {kind: 'text', text};
         task.steps.push(textStep);
@@ -1282,9 +1377,25 @@ export class SubagentManager implements SubagentExecutionPort {
     let slot: SlotReservation | undefined = firstSlot;
     task.done = (async () => {
       let context = firstContext;
-      const emit = (event: SubagentEvent) => this.deps.onBackgroundEvent?.(event);
+      const emit = (event: SubagentEvent) => {
+        try {
+          this.deps.onBackgroundEvent?.(event);
+        } catch {
+          /* observers cannot break the background child */
+        }
+      };
+      let worktreeDone = false;
+      let cachedWorktreeNote = '';
+      const closeWorktreeOnce = async () => {
+        if (worktreeDone || task.isolation !== 'worktree') return cachedWorktreeNote;
+        worktreeDone = true;
+        cachedWorktreeNote = await this.finishWorktree(task.agentId);
+        return cachedWorktreeNote;
+      };
+      let turnSettled = false;
       try {
         for (;;) {
+          turnSettled = false;
           const turnStarted = Date.now();
           const priorUsage = task.usage;
           task.turnUsage = null;
@@ -1359,13 +1470,13 @@ export class SubagentManager implements SubagentExecutionPort {
             priorTurnCount,
             continues,
             nextLimits,
-            closeWorktree: () =>
-              task.isolation === 'worktree' ? this.finishWorktree(task.agentId) : Promise.resolve(''),
+            closeWorktree: closeWorktreeOnce,
             rawSummary: summary,
             includeSummaryInEvent: true,
             background: true,
             emit,
           });
+          turnSettled = true;
           if (!continues) break;
 
           context = {
@@ -1378,7 +1489,87 @@ export class SubagentManager implements SubagentExecutionPort {
             limits: nextLimits,
           };
         }
+      } catch (unexpectedError) {
+        // Guard against unhandled rejections from store/parent/settlement helpers during background execution.
+        try {
+          task.reservation = undefined;
+          task.turnUsage = null;
+          task.currentTool = undefined;
+          const cancelled =
+            task.abortController.signal.aborted ||
+            (unexpectedError instanceof FutrynError && unexpectedError.code === 'CANCELLED');
+          const fallbackStatus: 'failed' | 'cancelled' = cancelled ? 'cancelled' : 'failed';
+          if (task.status === 'running') {
+            task.status = fallbackStatus;
+            task.finishedAt ??= Date.now();
+            task.errorCode ??= cancelled
+              ? 'CANCELLED'
+              : unexpectedError instanceof FutrynError
+                ? unexpectedError.code
+                : 'EXECUTION_FAILED';
+            if (!cancelled && !task.finalSummary) {
+              task.finalSummary = this.deps.redact(
+                unexpectedError instanceof FutrynError
+                  ? unexpectedError.message
+                  : 'The subagent encountered an unexpected error.',
+              );
+            }
+          }
+          const wtNote =
+            !worktreeDone && task.isolation === 'worktree' ? await closeWorktreeOnce() : cachedWorktreeNote;
+          if (wtNote && !(task.finalSummary ?? '').includes(wtNote)) {
+            task.finalSummary = [wtNote, task.finalSummary].filter(Boolean).join('\n\n');
+          }
+          const closed = task.cancelReason === 'close' || task.cancelReason === 'shutdown';
+          try {
+            this.deps.store.updateSubagentSession?.(task.agentId, {
+              status: closed && task.cancelReason === 'close' ? 'closed' : task.status,
+              finishedAt: new Date(task.finishedAt ?? Date.now()).toISOString(),
+              ...(task.errorCode ? {errorCode: task.errorCode} : {}),
+            });
+          } catch {
+            /* best-effort persistence during failure cleanup */
+          }
+          if (!turnSettled) {
+            const finalStatus = task.status === 'cancelled' ? 'cancelled' : 'failed';
+            emit({
+              type: 'subagent.finished',
+              callId: task.callId,
+              agentId: task.agentId,
+              agentType: task.agentType,
+              description: task.description,
+              status: finalStatus,
+              toolCount: task.toolCount,
+              usage: task.usage ?? null,
+              durationMs: Math.max(0, Date.now() - task.startedAt),
+              ...(task.errorCode ? {errorCode: task.errorCode} : {}),
+              ...(task.finalSummary ? {summary: truncateBalanced(task.finalSummary, 4000)} : {}),
+              steps: cloneTranscriptSteps(task.steps),
+              background: true,
+            });
+            if (!closed && task.cancelReason !== 'parent') {
+              this.notifyParent(task, finalStatus, task.finalSummary ?? '', task.errorCode);
+            }
+          }
+        } catch {
+          /* secondary cleanup failures must never reject task.done */
+        }
       } finally {
+        task.reservation = undefined;
+        task.turnUsage = null;
+        task.currentTool = undefined;
+        if (task.status === 'running') {
+          task.status = 'failed';
+          task.finishedAt ??= Date.now();
+          task.errorCode ??= 'EXECUTION_FAILED';
+        }
+        if (!worktreeDone && task.isolation === 'worktree') {
+          try {
+            await closeWorktreeOnce();
+          } catch {
+            /* best-effort worktree cleanup */
+          }
+        }
         slot?.release();
         slot = undefined;
         if (this.scheduler.closed) this.scheduler.removeTask(task.agentId);
@@ -1420,14 +1611,18 @@ export class SubagentManager implements SubagentExecutionPort {
     } catch {
       return; // never let a delivery failure break the child; the result stays readable via agent_wait / /agents
     }
-    this.deps.onNotice?.({
-      agentId: task.agentId,
-      parentSessionId: task.parentConversationId,
-      agentType: task.agentType,
-      description: task.description,
-      status,
-      delivery,
-    });
+    try {
+      this.deps.onNotice?.({
+        agentId: task.agentId,
+        parentSessionId: task.parentConversationId,
+        agentType: task.agentType,
+        description: task.description,
+        status,
+        delivery,
+      });
+    } catch {
+      /* observers cannot break the child */
+    }
   }
 
   private ownedRecord(agentId: string): {record: SubagentSessionRecord; parentId: string} | undefined {
@@ -1484,17 +1679,39 @@ export class SubagentManager implements SubagentExecutionPort {
     });
     if (!setupResult.ok) return setupResult.outcome;
 
-    const {cfg, profile, parent, inheritedLimits, resolved, slot} = setupResult.value;
+    const {cfg, profile, parent, inheritedLimits, resolved, slot, pendingReservationId, releasePendingReservation} =
+      setupResult.value;
     const {modelInfo, reasoningEffort} = resolved;
     let handedOff = false;
     let reopened = false;
+    let registeredTask: ActiveSubagentTask | undefined;
     try {
       let worktree: SubagentWorktree | undefined;
       if (record.isolation === 'worktree') {
-        const acquired = this.deps.worktrees!.acquire(id);
+        const acquiredRaw = this.deps.worktrees!.acquire(id) as
+          ReturnType<SubagentWorktreePort['acquire']> | Promise<ReturnType<SubagentWorktreePort['acquire']>>;
+        const acquired = acquiredRaw instanceof Promise ? await acquiredRaw : acquiredRaw;
         if (!acquired.ok) return {status: 'error', code: acquired.code, content: this.deps.redact(acquired.message)};
         worktree = acquired.worktree;
         reopened = true;
+      }
+      signal?.throwIfAborted();
+      if (this.scheduler.closed) {
+        return {status: 'error', code: 'CANCELLED', content: 'The session is closing; the message was not sent.'};
+      }
+      let effectiveLimits = inheritedLimits;
+      const latestParent = this.deps.getParentState();
+      if (latestParent.limits) {
+        const rechecked = inheritChildLimits(
+          latestParent.limits,
+          this.reservedForChildren(owned.parentId, pendingReservationId),
+          cfg,
+          profile.defaultBudget,
+        );
+        if (!rechecked.ok) {
+          return {status: 'error', code: 'AGENT_BUDGET_EXHAUSTED', content: rechecked.message};
+        }
+        effectiveLimits = rechecked.limits;
       }
       const inspected = this.inspectSubagent(id);
       const task2: ActiveSubagentTask = task ?? {
@@ -1522,7 +1739,7 @@ export class SubagentManager implements SubagentExecutionPort {
       };
       task2.status = 'running';
       task2.reasoningEffort = reasoningEffort;
-      task2.reservation = inheritedLimits;
+      task2.reservation = effectiveLimits;
       task2.background = true;
       task2.parentTurnId = parent.turnId ?? null;
       task2.cancelReason = undefined;
@@ -1533,6 +1750,8 @@ export class SubagentManager implements SubagentExecutionPort {
       task2.turnUsage = null;
       this.terminalSummaryCache.delete(id);
       this.scheduler.registerTask(task2);
+      registeredTask = task2;
+      releasePendingReservation();
       this.deps.store.updateSubagentSession?.(id, {status: 'running', finishedAt: null, errorCode: null});
       const context: ChildRunContext = {
         agentId: id,
@@ -1552,25 +1771,48 @@ export class SubagentManager implements SubagentExecutionPort {
         attribution: {agentId: id, agentType: record.agentType, description: record.description},
         resume: true,
         contextNotes: profile.custom ? [this.deps.redact(profile.custom.guidance)] : [],
-        limits: inheritedLimits,
+        limits: effectiveLimits,
         ...(worktree ? {worktree} : {}),
       };
-      this.deps.onBackgroundEvent?.({
-        type: 'subagent.started',
-        callId: record.callId,
-        agentId: id,
-        agentType: record.agentType,
-        description: record.description,
-        modelId: record.selection.modelId,
-        ...(reasoningEffort ? {reasoningEffort} : {}),
-        background: true,
-      });
+      try {
+        this.deps.onBackgroundEvent?.({
+          type: 'subagent.started',
+          callId: record.callId,
+          agentId: id,
+          agentType: record.agentType,
+          description: record.description,
+          modelId: record.selection.modelId,
+          ...(reasoningEffort ? {reasoningEffort} : {}),
+          background: true,
+        });
+      } catch {
+        /* observers cannot break resume */
+      }
       handedOff = true;
       this.startBackgroundLoop(task2, context, slot);
       this.notifyListeners(task2);
       return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'resumed'})};
     } finally {
       if (!handedOff) {
+        releasePendingReservation();
+        if (registeredTask) {
+          registeredTask.reservation = undefined;
+          registeredTask.turnUsage = null;
+          if (registeredTask.status === 'running') {
+            registeredTask.status = 'failed';
+            registeredTask.finishedAt ??= Date.now();
+            registeredTask.errorCode ??= 'EXECUTION_FAILED';
+            try {
+              this.deps.store.updateSubagentSession?.(id, {
+                status: 'failed',
+                finishedAt: new Date(registeredTask.finishedAt).toISOString(),
+                errorCode: registeredTask.errorCode,
+              });
+            } catch {
+              /* best-effort cleanup */
+            }
+          }
+        }
         slot.release();
         if (reopened) await this.finishWorktree(id);
       }
@@ -1616,7 +1858,7 @@ export class SubagentManager implements SubagentExecutionPort {
           ? {status: 'running'}
           : {
               status: task.status,
-              ...(task.finalSummary ? {summary: task.finalSummary.slice(0, 4000)} : {}),
+              ...(task.finalSummary ? {summary: truncateBalanced(task.finalSummary, 4000)} : {}),
               ...(task.errorCode ? {error: task.errorCode} : {}),
             };
       }
@@ -1625,7 +1867,7 @@ export class SubagentManager implements SubagentExecutionPort {
       const inspected = this.inspectSubagent(id);
       return {
         status: record.status,
-        ...(inspected?.summary ? {summary: inspected.summary.slice(0, 4000)} : {}),
+        ...(inspected?.summary ? {summary: truncateBalanced(inspected.summary, 4000)} : {}),
         ...(record.errorCode ? {error: record.errorCode} : {}),
       };
     };
@@ -1736,7 +1978,15 @@ export class SubagentManager implements SubagentExecutionPort {
     }
     const session = this.deps.store.get?.(agentId);
     const messages = session?.recovery?.messages ?? session?.messages ?? [];
-    const {steps, toolCount, lastAssistantText} = extractTranscriptSteps(messages, this.deps.redact);
+    let extracted = extractTranscriptSteps(messages, this.deps.redact);
+    if (!extracted.lastAssistantText && extracted.steps.length === 0 && session?.messages?.length) {
+      const committed = session.messages.filter(m => m.state === 'committed');
+      if (committed.length) {
+        const fallback = extractTranscriptSteps(committed, this.deps.redact);
+        if (fallback.lastAssistantText || fallback.steps.length > 0) extracted = fallback;
+      }
+    }
+    const {steps, toolCount, lastAssistantText} = extracted;
     let usage: Usage | null = null;
     for (const turn of session?.turns ?? []) {
       if (turn.usage) usage = combineUsage(usage, turn.usage);
@@ -1769,7 +2019,7 @@ export class SubagentManager implements SubagentExecutionPort {
             .map(step =>
               step.kind === 'tool' && step.status === 'running' ? {...step, status: 'error' as const} : step,
             ),
-      summary: live?.finalSummary ?? lastAssistantText.slice(0, 4000),
+      summary: live?.finalSummary ?? truncateBalanced(lastAssistantText, 4000),
     };
     if (!live && meta.status !== 'running') {
       if (this.terminalSummaryCache.has(agentId)) this.terminalSummaryCache.delete(agentId);

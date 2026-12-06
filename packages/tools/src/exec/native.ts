@@ -17,7 +17,7 @@ import {
   type ServiceProcess,
   type TerminalProbeControl,
 } from '@cosmew/contracts';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {WorkspaceDenied, WorkspaceRoot} from '@cosmew/workspace';
 import {spawn, type ChildProcess} from 'node:child_process';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
@@ -104,7 +104,11 @@ export class NativeCommandRuntime implements CommandRuntime {
   private readonly services = new Set<ChildProcess>();
   private readonly filters = new ProcessSupervisor();
 
-  constructor(private readonly options: NativeRuntimeOptions) {
+  constructor(
+    private readonly options: NativeRuntimeOptions & {
+      additionalDirectories?: readonly string[] | (() => readonly string[]);
+    },
+  ) {
     this.sandboxEnv = initNativeSandboxEnvironment(options);
     this.id = this.sandboxEnv.id;
     this.label = this.sandboxEnv.label;
@@ -332,6 +336,10 @@ export class NativeCommandRuntime implements CommandRuntime {
     return this.runSession(request, signal);
   }
 
+  runWithStdin(request: CommandRequest, stdin: string, signal?: AbortSignal): Promise<CommandOutcome> {
+    return this.runSession({...request, tty: false}, signal, undefined, stdin);
+  }
+
   runTerminalProbe(request: CommandRequest, control: TerminalProbeControl, signal?: AbortSignal) {
     return this.runSession({...request, tty: true}, signal, control);
   }
@@ -340,8 +348,10 @@ export class NativeCommandRuntime implements CommandRuntime {
     request: CommandRequest,
     signal?: AbortSignal,
     probe?: TerminalProbeControl,
+    initialStdin?: string,
   ): Promise<CommandOutcome> {
     if (this.closed || this.sandboxEnv.invalidWorkspaceReason) throw new FutrynError('UNSUPPORTED');
+    if (initialStdin?.includes('\u0000')) throw new FutrynError('INVALID_INPUT');
     const sandbox = request.sandbox ?? READ_ONLY;
     if (!sandbox.unsandboxed && !this.availability().ok) throw new FutrynError('UNSUPPORTED');
     signal?.throwIfAborted();
@@ -393,7 +403,7 @@ export class NativeCommandRuntime implements CommandRuntime {
 
     try {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
-      else this.startPipes(session, argv, cwd.absolute);
+      else this.startPipes(session, argv, cwd.absolute, initialStdin);
     } catch {
       if (session.tty && process.platform === 'win32') this.windowsPtyAvailable = false;
       throw new FutrynError('UNSUPPORTED');
@@ -511,7 +521,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   }
 
   /** Pipe session: a detached process group on POSIX (hidden console on Windows) so the whole tree can be stopped. */
-  private startPipes(session: NativeSession, argv: string[], cwd: string): void {
+  private startPipes(session: NativeSession, argv: string[], cwd: string, initialStdin?: string): void {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
       env: this.sessionEnv(session),
@@ -523,6 +533,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     session.pid = child.pid;
 
     child.stdin!.on('error', () => {});
+    if (initialStdin !== undefined) child.stdin!.end(initialStdin);
     child.stdout!.on('data', bytes => recordOutput(session, 'stdout', bytes));
     child.stderr!.on('data', bytes => recordOutput(session, 'stderr', bytes));
     child.once('error', () => {
@@ -639,7 +650,10 @@ export class NativeCommandRuntime implements CommandRuntime {
       kind,
       ...(session.ended ? {} : {sessionId: session.id}),
       ...(kind === 'spawn-failed' ? {sandboxFailed: true} : {}),
-      ...(!session.sandbox.unsandboxed && kind === 'exited' && likelySandboxDenied(exitCode, output)
+      ...(!session.sandbox.unsandboxed &&
+      kind === 'exited' &&
+      (likelySandboxDenied(exitCode, output) ||
+        (session.recentLogs ? likelySandboxDenied(exitCode, session.recentLogs.read()) : false))
         ? {sandboxDenied: true}
         : {}),
       exitCode,
@@ -794,15 +808,29 @@ export class NativeCommandRuntime implements CommandRuntime {
    * read-only and no network; the repository's own binaries may be launched only this way. Refused
    * when the sandbox is unavailable — there is no unsandboxed fallback.
    */
-  spawnService(argv: string[], cwd: string): ServiceProcess {
+  spawnService(argv: string[], cwd: string, additionalDirectories: readonly string[] = []): ServiceProcess {
     if (!this.availability().ok || !argv.length) throw new FutrynError('UNSUPPORTED');
     const workspace = new WorkspaceRoot(this.sandboxEnv.canonicalWorkspaceRoot);
-    const directory = workspace.resolve(cwd);
+    const configuredAdditional =
+      typeof this.options.additionalDirectories === 'function'
+        ? this.options.additionalDirectories()
+        : (this.options.additionalDirectories ?? []);
+    let directory;
+    try {
+      directory = workspace.resolve(cwd, [...configuredAdditional, ...additionalDirectories]);
+    } catch (error) {
+      if (error instanceof WorkspaceDenied) throw new FutrynError('POLICY');
+      throw error;
+    }
     if (directory.kind !== 'directory' || workspaceRetargeted(this.sandboxEnv)) throw new FutrynError('POLICY');
     // Keep a trusted leader until its group is killed; its PID cannot be reused before cleanup.
     // Descendants that create a new session remain unconfirmed on macOS.
     const supervised = ['/bin/sh', '-c', `trap 'kill -KILL 0' EXIT; "$@"; exit "$?"`, 'futryn-service', ...argv];
-    const wrapped = this.sandboxEnv.serviceSandbox!.wrap(supervised, READ_ONLY, directory.absolute);
+    const serviceSandbox =
+      directory.root !== this.sandboxEnv.canonicalWorkspaceRoot
+        ? {...READ_ONLY, writableRoots: [directory.root]}
+        : READ_ONLY;
+    const wrapped = this.sandboxEnv.serviceSandbox!.wrap(supervised, serviceSandbox, directory.absolute);
     const child = spawn(wrapped[0]!, wrapped.slice(1), {
       cwd: directory.absolute,
       env: this.env(false),

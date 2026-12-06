@@ -13,6 +13,7 @@ import {
 
 const MUTATING_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename', 'exec_command', 'write_stdin']);
 const AGENT_TOOLS: ReadonlySet<string> = new Set(AGENT_TOOL_NAMES);
+const SUBAGENT_BACKGROUND_CONTROL_TOOLS: ReadonlySet<string> = new Set(['agent_message', 'agent_wait', 'agent_close']);
 const ALWAYS_FORBIDDEN_TOOLS = new Set([
   'request_user_input',
   'memory',
@@ -341,10 +342,13 @@ function createToolPredicate(
   const forbidSet = new Set(profile.forbiddenTools);
   const restrictedReadOnly = Boolean(options.parentAnalysisOnly || profile.readOnly);
   const forbidAgentTools = options.depth >= options.maxDepth || profile.readOnly || forbidSet.has('agent');
+  // Background/resume child control tools only work from the root session (depth === 0).
+  const forbidBackgroundControlTools = options.depth > 0 || forbidAgentTools;
 
   return (toolName, capability) => {
     if (ALWAYS_FORBIDDEN_TOOLS.has(toolName) || forbidSet.has(toolName)) return false;
     if (forbidAgentTools && AGENT_TOOLS.has(toolName)) return false;
+    if (forbidBackgroundControlTools && SUBAGENT_BACKGROUND_CONTROL_TOOLS.has(toolName)) return false;
     if (restrictedReadOnly) {
       if (READ_ONLY_WRITE_TOOLS.has(toolName)) return false;
       if (options.parentAnalysisOnly && ANALYSIS_ONLY_EXEC_TOOLS.has(toolName)) return false;
@@ -365,7 +369,8 @@ function createToolPredicate(
 /**
  * Filter the parent's offered tool descriptors for a subagent. A subagent toolset can only narrow
  * the parent's tools: it never adds a tool the parent lacks, never exposes `request_user_input` or
- * `memory`, and withholds `agent` whenever `depth >= maxDepth` or the profile forbids it.
+ * `memory`, withholds `agent` whenever `depth >= maxDepth` or the profile forbids it, and withholds
+ * `agent_message`/`agent_wait`/`agent_close` whenever `depth > 0`.
  */
 export function filterSubagentTools(
   parentDescriptors: readonly ToolDescriptor[],

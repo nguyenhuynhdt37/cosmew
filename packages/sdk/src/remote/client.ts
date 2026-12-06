@@ -457,14 +457,16 @@ export class RemoteCosmewClient {
             this.publishedReactiveEvent = next.currentReactiveEvent;
             changed.add('currentReactiveEvent');
           }
-          if (changed.size === 0) return;
-          for (const listener of this.snapshotListeners) {
-            try {
-              listener(changed);
-            } catch {
-              /* UI observers cannot interrupt IPC delivery. */
-            }
+          if (
+            !Object.hasOwn(next, 'backgroundCurrentTask') &&
+            this.snapshot.backgroundCurrentTask !== undefined &&
+            !this.isForegroundActive()
+          ) {
+            this.snapshot.backgroundCurrentTask = undefined;
+            changed.add('backgroundCurrentTask');
           }
+          if (changed.size === 0) return;
+          this.notifySnapshotListeners(changed);
         }
         return;
       }
@@ -543,6 +545,23 @@ export class RemoteCosmewClient {
     }
   }
 
+  private isForegroundActive(): boolean {
+    const phase = this.snapshot.statusDefault?.phase;
+    return Boolean(
+      this.snapshot.isSending || (phase !== undefined && phase !== 'idle' && phase !== 'done' && phase !== 'error'),
+    );
+  }
+
+  private notifySnapshotListeners(changed: ReadonlySet<keyof RemoteStateSnapshot>): void {
+    for (const listener of this.snapshotListeners) {
+      try {
+        listener(changed);
+      } catch {
+        /* UI observers cannot interrupt IPC delivery. */
+      }
+    }
+  }
+
   private subscribeChannel(channel: SubscriptionChannel, listener: (...args: any[]) => void): () => void {
     let listeners = this.channelListeners.get(channel);
     if (!listeners) {
@@ -584,6 +603,17 @@ export class RemoteCosmewClient {
       if (this.snapshot) this.snapshot.editorMode = payload as EditorMode;
       this.emitChannel(channel);
       return;
+    }
+    if (channel === 'background.task') {
+      const event = payload as {type?: string; task?: BackgroundTask};
+      if (
+        event?.type === 'task.finished' &&
+        this.snapshot?.backgroundCurrentTask &&
+        event.task?.id === this.snapshot.backgroundCurrentTask.id
+      ) {
+        this.snapshot.backgroundCurrentTask = undefined;
+        this.notifySnapshotListeners(new Set(['backgroundCurrentTask']));
+      }
     }
     this.emitChannel(channel, payload, channel === 'goal');
   }
@@ -739,20 +769,18 @@ export class RemoteCosmewClient {
     return this.snapshotValue(this.snapshot.backgroundTasks);
   }
   backgroundCurrentTask(): BackgroundTask | undefined {
-    if (this.closed) return undefined;
-    const active =
-      this.snapshot.isSending ||
-      (this.snapshot.statusDefault?.phase !== undefined && this.snapshot.statusDefault.phase !== 'idle');
-    if (!active) return undefined;
-    void this.invokeRpc('backgroundCurrentTask', []).catch(() => undefined);
-    return {
-      id: 'foreground',
-      kind: 'shell',
-      description: 'foreground task',
-      status: 'running',
-      startedAt: new Date().toISOString(),
-      outputTail: '',
-    };
+    if (this.closed || this.exited) return undefined;
+    if (!this.isForegroundActive()) return undefined;
+    void (this.invokeRpc('backgroundCurrentTask', []) as Promise<BackgroundTask | undefined>)
+      .then(task => {
+        if (this.closed || this.exited) return;
+        const next = task ?? undefined;
+        if (Bun.deepEquals(this.snapshot.backgroundCurrentTask, next, true)) return;
+        this.snapshot.backgroundCurrentTask = next;
+        this.notifySnapshotListeners(new Set(['backgroundCurrentTask']));
+      })
+      .catch(() => undefined);
+    return this.snapshotValue(this.snapshot.backgroundCurrentTask);
   }
   status(projectScoped = false): ReturnType<FutrynClient['status']> {
     return this.snapshotValue(projectScoped ? this.snapshot.statusProject : this.snapshot.statusDefault);

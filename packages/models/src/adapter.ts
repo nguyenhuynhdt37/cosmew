@@ -2,7 +2,14 @@ import {generateText, streamText, NoOutputGeneratedError, NoSuchToolError, type 
 import {prepareToolSchemas} from './tool-schemas';
 import {parseRateLimitHeaders} from './limits';
 import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
-import {isCacheControlRejectionError, isEncryptedHistoryError, normalizeError, ProviderTransport, wait} from './http';
+import {
+  isCacheControlRejectionError,
+  isEncryptedHistoryError,
+  isPromptCacheRetentionRejectionError,
+  normalizeError,
+  ProviderTransport,
+  wait,
+} from './http';
 import {
   ANTHROPIC_WRITE_RATE,
   applyAnthropicCacheControl,
@@ -13,7 +20,6 @@ import {
   idleDeadline,
   isAnthropicWire,
   isChatWire,
-  isPromptCacheRetentionRejectionError,
   isResponsesWire,
   normalizeToolCall,
   normalizeWireUsage,
@@ -182,7 +188,13 @@ export function toModelMessages(messages: Message[], media: MediaOptions = {}): 
       out.push({
         role: 'assistant',
         content: [
-          ...(media.replayReasoning && !m.providerReplay && m.reasoning
+          // Bound Chat envelopes from the same Chat provider cannot cross model/account switches (ADR 0082),
+          // while histories from other providers/protocols preserve `reasoning` for DeepSeek Reasoner.
+          ...(media.replayReasoning &&
+          m.reasoning &&
+          (!m.providerReplay ||
+            m.providerReplay.protocol !== 'chat' ||
+            (media.replayBinding !== undefined && m.providerReplay.providerId !== media.replayBinding.providerId))
             ? [{type: 'reasoning' as const, text: m.reasoning}]
             : []),
           ...(m.content ? [{type: 'text' as const, text: m.content}] : []),
@@ -685,9 +697,6 @@ export class ProviderAdapter implements ModelPort {
     request: ModelRequest,
     signal?: AbortSignal,
   ): Promise<{text: string; calls: ToolCall[]; usage: Usage; finishReason: string; providerReplay?: ProviderReplay}> {
-    // OAuth Responses generation delegates to stream(), which owns its recovery retries.
-    const streamOwnsRecovery =
-      this.transport.provider.auth === 'oauth' && this.transport.provider.protocol === 'responses';
     const self = this;
     let generated!: {
       text: string;
@@ -696,21 +705,17 @@ export class ProviderAdapter implements ModelPort {
       finishReason: string;
       providerReplay?: ProviderReplay;
     };
-    for await (const result of this.withCompatibilityFallback(
-      request,
-      signal,
-      !streamOwnsRecovery,
-      async function* (attempt) {
-        const value = await self.doGenerate(
-          attempt.request,
-          signal,
-          attempt.disablePromptCacheRetention,
-          attempt.onPromptCacheRetentionSent,
-        );
-        attempt.markObservedOutput();
-        yield value;
-      },
-    )) {
+    for await (const result of this.withCompatibilityFallback(request, signal, true, async function* (attempt) {
+      const value = await self.doGenerate(
+        attempt.request,
+        signal,
+        attempt.disablePromptCacheRetention,
+        attempt.onPromptCacheRetentionSent,
+        attempt.markObservedOutput,
+      );
+      attempt.markObservedOutput();
+      yield value;
+    })) {
       generated = result;
     }
     return generated;
@@ -719,12 +724,22 @@ export class ProviderAdapter implements ModelPort {
   private async collectStream(
     request: ModelRequest,
     signal?: AbortSignal,
+    disablePromptCacheRetention = false,
+    onPromptCacheRetentionSent?: () => void,
+    onObservedOutput?: () => void,
   ): Promise<{text: string; calls: ToolCall[]; usage: Usage; finishReason: string; providerReplay?: ProviderReplay}> {
     let text = '';
     const calls: ToolCall[] = [];
     let providerReplay: ProviderReplay | undefined;
     let completion: {usage: Usage; finishReason: string} | undefined;
-    for await (const event of this.stream(request, signal)) {
+    for await (const event of this.doStream(
+      request,
+      signal,
+      true,
+      disablePromptCacheRetention,
+      onPromptCacheRetentionSent,
+    )) {
+      if (event.type !== 'started') onObservedOutput?.();
       if (event.type === 'responseDiscarded') {
         text = '';
         calls.length = 0;
@@ -749,10 +764,17 @@ export class ProviderAdapter implements ModelPort {
     signal?: AbortSignal,
     disablePromptCacheRetention = false,
     onPromptCacheRetentionSent?: () => void,
+    onObservedOutput?: () => void,
   ): Promise<{text: string; calls: ToolCall[]; usage: Usage; finishReason: string; providerReplay?: ProviderReplay}> {
     // ChatGPT plan inference requires stream=true and store=false, including validation probes.
     if (this.transport.provider.auth === 'oauth' && this.transport.provider.protocol === 'responses') {
-      return this.collectStream(request, signal);
+      return this.collectStream(
+        request,
+        signal,
+        disablePromptCacheRetention,
+        onPromptCacheRetentionSent,
+        onObservedOutput,
+      );
     }
     const options = await this.options(request, signal, disablePromptCacheRetention, onPromptCacheRetentionSent);
     let sseFallback = false;
@@ -789,7 +811,15 @@ export class ProviderAdapter implements ModelPort {
     } finally {
       options.controller.abort();
     }
-    if (sseFallback) return this.collectStream(request, signal);
+    if (sseFallback) {
+      return this.collectStream(
+        request,
+        signal,
+        disablePromptCacheRetention,
+        onPromptCacheRetentionSent,
+        onObservedOutput,
+      );
+    }
     throw new FutrynError('PROTOCOL');
   }
 }

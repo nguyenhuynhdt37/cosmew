@@ -96,7 +96,8 @@ const refuse = (code: string, content: string): ToolOutput => ({status: 'error',
 function position(text: string, line: number, character: number) {
   const lines = text.split('\n');
   const zeroLine = Math.min(line - 1, Math.max(0, lines.length - 1));
-  return {line: zeroLine, character: toUtf16Character(lines[zeroLine] ?? '', character)};
+  const rawLine = (lines[zeroLine] ?? '').replace(/\r$/, '');
+  return {line: zeroLine, character: toUtf16Character(rawLine, character)};
 }
 
 /** A location rendered under the read policy (see the module comment). */
@@ -128,8 +129,10 @@ function locationLine(
   let column = range.start.character + 1;
   if (decision.effect === 'allow' && file.kind === 'file') {
     try {
-      const text = new TextDecoder().decode(options.workspace.readBytes(file, 8 * 1024 * 1024).bytes);
-      const source = text.split('\n')[range.start.line] ?? '';
+      const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(
+        options.workspace.readBytes(file, 8 * 1024 * 1024).bytes,
+      );
+      const source = (text.split('\n')[range.start.line] ?? '').replace(/\r$/, '');
       column = toCodePointColumn(source, range.start.character);
       code = source.trim().slice(0, 200);
     } catch {
@@ -424,20 +427,19 @@ function workspaceEdits(
 
 function applyEdits(text: string, edits: TextEdit[]): string {
   const lines = text.split('\n');
-  const valid = (p: {line: number; character: number}) =>
-    p &&
-    Number.isInteger(p.line) &&
-    Number.isInteger(p.character) &&
-    p.line >= 0 &&
-    p.line < lines.length &&
-    p.character >= 0 &&
-    p.character <= lines[p.line]!.length &&
-    !(
+  const lineBody = (lineIndex: number) => (lines[lineIndex] ?? '').replace(/\r$/, '');
+  const valid = (p: {line: number; character: number}) => {
+    if (!p || !Number.isInteger(p.line) || !Number.isInteger(p.character)) return false;
+    if (p.line < 0 || p.line >= lines.length) return false;
+    const body = lineBody(p.line);
+    if (p.character < 0 || p.character > body.length) return false;
+    return !(
       p.character > 0 &&
-      p.character < lines[p.line]!.length &&
-      /[\uD800-\uDBFF]/.test(lines[p.line]![p.character - 1]!) &&
-      /[\uDC00-\uDFFF]/.test(lines[p.line]![p.character]!)
+      p.character < body.length &&
+      /[\uD800-\uDBFF]/.test(body[p.character - 1]!) &&
+      /[\uDC00-\uDFFF]/.test(body[p.character]!)
     );
+  };
   for (const edit of edits) {
     if (
       !edit ||
@@ -557,11 +559,11 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
               runtime,
               execute: async s => {
                 const outcome = await runtime.apply(plan, s);
-                if (outcome.status === 'ok' && ledger) {
+                if (ledger) {
                   for (const change of plan.changes) {
                     const key = change.snapshot.identity ?? change.snapshot.path;
-                    if (change.after === null) ledger.forget(key);
-                    else ledger.record(key, change.after);
+                    if (outcome.status === 'ok' && change.after !== null) ledger.record(key, change.after);
+                    else ledger.forget(key);
                   }
                 }
                 return outcome;

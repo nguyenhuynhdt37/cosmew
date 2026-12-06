@@ -22,6 +22,7 @@ export type LspStatus =
 interface Entry {
   spec: ServerSpec;
   root: string;
+  workingRoot: string;
   client?: LspClient;
   starting?: Promise<LspClient>;
   startingClient?: LspClient;
@@ -115,10 +116,11 @@ export class LspManager {
         reason: 'unavailable',
         message: 'Language servers need the native command sandbox, which is not available on this host.',
       };
-    const root = projectRoot(file.absolute, this.options.workspace.root, spec);
+    const workingRoot = file.root || this.options.workspace.root;
+    const root = projectRoot(file.absolute, this.options.workspace.root, spec, workingRoot);
     const entry = this.entries.get(`${spec.id}\0${root}`);
     if (entry?.failed) return {ok: false, reason: 'crashed', message: entry.failed};
-    if (!entry?.client && !spec.commands(root, this.options.workspace.root).length)
+    if (!entry?.client && !spec.commands(root, this.options.workspace.root, workingRoot).length)
       return {
         ok: false,
         reason: 'not-installed',
@@ -135,10 +137,14 @@ export class LspManager {
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     const status = this.status(file);
     if (!status.ok) throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: status.message});
+    const workingRoot = file.root || this.options.workspace.root;
     const key = `${status.spec.id}\0${status.root}`;
     let entry = this.entries.get(key);
     if (!entry)
-      this.entries.set(key, (entry = {spec: status.spec, root: status.root, restarts: 0, users: 0, lastUsed: 0}));
+      this.entries.set(
+        key,
+        (entry = {spec: status.spec, root: status.root, workingRoot, restarts: 0, users: 0, lastUsed: 0}),
+      );
     entry.users++;
     try {
       let client = entry.client;
@@ -154,7 +160,12 @@ export class LspManager {
       return await use(client, entry.spec);
     } finally {
       if (--entry.users === 0) {
-        if (entry.client && !this.closed) this.touch(entry);
+        if (entry.client && !entry.client.connection.closed && !this.closed) this.touch(entry);
+        else if (entry.client?.connection.closed && !entry.starting && !entry.stopping) {
+          clearTimeout(entry.idle);
+          entry.idle = undefined;
+          this.releaseSlot(entry);
+        }
         this.notifySlotChanged();
       }
     }
@@ -204,17 +215,22 @@ export class LspManager {
     if (admitted) await admitted;
     signal.throwIfAborted();
     if (entry.client) {
+      const dead = entry.client;
+      clearTimeout(entry.idle);
+      entry.idle = undefined;
+      this.unwatchClient(dead);
       // A crash: back off, then try again within the restart budget.
       if (entry.restarts >= LSP_LIMITS.maxRestarts) {
+        entry.client = undefined;
         entry.failed = `The ${entry.spec.id} language server crashed ${entry.restarts + 1} times and was not restarted.`;
         throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: entry.failed});
       }
+      entry.client = undefined;
       await Bun.sleep(LSP_LIMITS.restartBaseMs * 2 ** entry.restarts);
       signal.throwIfAborted();
       entry.restarts++;
-      entry.client = undefined;
     }
-    const commands = entry.spec.commands(entry.root, this.options.workspace.root);
+    const commands = entry.spec.commands(entry.root, this.options.workspace.root, entry.workingRoot);
     let lastError: unknown;
     for (const argv of commands) {
       signal.throwIfAborted();
@@ -234,7 +250,14 @@ export class LspManager {
         if (this.closed) throw new FutrynError('CANCELLED');
         entry.startingClient = undefined;
         entry.client = client;
-        client.connection.onClose(() => this.unwatchClient(client));
+        client.connection.onClose(() => {
+          this.unwatchClient(client);
+          if (entry.client === client && entry.users === 0 && !entry.starting && !entry.stopping) {
+            clearTimeout(entry.idle);
+            entry.idle = undefined;
+            this.releaseSlot(entry);
+          }
+        });
         this.touch(entry);
         return client;
       } catch (error) {

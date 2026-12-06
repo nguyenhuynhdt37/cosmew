@@ -22,6 +22,8 @@ function unwrapCosmewError(error: unknown): FutrynError | undefined {
   return undefined;
 }
 
+type InputRejectionFlag = 'encryptedHistory' | 'cacheControlRejected' | 'promptCacheRetentionRejected';
+
 function normalizedErrorFields(error: unknown): {message: string; markers: string[]} {
   if (!error || typeof error !== 'object') return {message: '', markers: []};
   const value = error as Record<string, unknown>;
@@ -56,18 +58,46 @@ export function normalizeError(
       (wrapped as unknown as {encryptedHistory?: boolean}).encryptedHistory = true;
     if (isCacheControlRejectionError(wrapped) || isCacheControlRejectionError(error))
       (wrapped as unknown as {cacheControlRejected?: boolean}).cacheControlRejected = true;
+    if (isPromptCacheRetentionRejectionError(wrapped) || isPromptCacheRetentionRejectionError(error))
+      (wrapped as unknown as {promptCacheRetentionRejected?: boolean}).promptCacheRetentionRejected = true;
     return wrapped;
   }
-  if (isEncryptedHistoryError(error)) {
+  const inputFlags: ReadonlyArray<readonly [InputRejectionFlag, boolean, RegExp, string]> = [
+    [
+      'encryptedHistory',
+      isEncryptedHistoryError(error),
+      encryptedHistoryMarker,
+      'This conversation contains encrypted history for the original account.',
+    ],
+    [
+      'cacheControlRejected',
+      isCacheControlRejectionError(error),
+      cacheControlRejectionMarker,
+      'Provider rejected cache_control prompt caching fields.',
+    ],
+    [
+      'promptCacheRetentionRejected',
+      isPromptCacheRetentionRejectionError(error),
+      PROMPT_CACHE_RETENTION_REJECTION_MARKER,
+      'Provider rejected prompt_cache_retention field.',
+    ],
+  ];
+  const matchedInputFlags = inputFlags.filter(([, matched]) => matched);
+  if (matchedInputFlags.length > 0) {
     const err = new FutrynError('INVALID_INPUT');
-    (err as unknown as {encryptedHistory?: boolean}).encryptedHistory = true;
-    if (error instanceof Error && error.message) err.message = error.message;
-    return err;
-  }
-  if (isCacheControlRejectionError(error)) {
-    const err = new FutrynError('INVALID_INPUT');
-    (err as unknown as {cacheControlRejected?: boolean}).cacheControlRejected = true;
-    if (error instanceof Error && error.message) err.message = error.message;
+    for (const [flag] of matchedInputFlags) {
+      (err as unknown as Partial<Record<InputRejectionFlag, boolean>>)[flag] = true;
+    }
+    let safeMessage: string | undefined;
+    if (error instanceof Error && error.message) {
+      safeMessage = sanitizeErrorText ? billingHint(error.message, sanitizeErrorText) : error.message;
+    }
+    if (safeMessage && matchedInputFlags.every(([, , marker]) => marker.test(safeMessage))) {
+      err.message = safeMessage;
+    } else {
+      const notes = matchedInputFlags.map(([, , , fallback]) => fallback).join(' ');
+      err.message = safeMessage ? `${notes} Provider says: ${safeMessage}` : notes;
+    }
     return err;
   }
   const fields = normalizedErrorFields(error);
@@ -127,9 +157,13 @@ const contextErrorCodes = new Set(['context_length_exceeded', 'context_window_ex
 
 export const encryptedHistoryMarker = /\b(?:encrypted history|reasoning\.encrypted_content|original account)\b/i;
 
-export function isEncryptedHistoryError(error: unknown): boolean {
+function matchesErrorMarker(
+  error: unknown,
+  flag: 'encryptedHistory' | 'cacheControlRejected' | 'promptCacheRetentionRejected',
+  marker: RegExp,
+): boolean {
   if (!error) return false;
-  if (typeof error === 'object' && (error as {encryptedHistory?: boolean}).encryptedHistory) return true;
+  if (typeof error === 'object' && (error as Record<string, unknown>)[flag]) return true;
   const message =
     error instanceof Error
       ? error.message
@@ -142,27 +176,36 @@ export function isEncryptedHistoryError(error: unknown): boolean {
     typeof error === 'object' && error !== null && 'responseBody' in (error as Record<string, unknown>)
       ? String((error as Record<string, unknown>).responseBody)
       : '';
-  return encryptedHistoryMarker.test(message) || encryptedHistoryMarker.test(body);
+  let dataText = '';
+  if (typeof error === 'object' && error !== null && 'data' in (error as Record<string, unknown>)) {
+    const data = (error as Record<string, unknown>).data;
+    if (typeof data === 'string') dataText = data;
+    else if (data && typeof data === 'object') {
+      try {
+        dataText = JSON.stringify(data);
+      } catch {
+        dataText = '';
+      }
+    }
+  }
+  return marker.test(message) || marker.test(body) || (dataText.length <= 8192 && marker.test(dataText));
+}
+
+export function isEncryptedHistoryError(error: unknown): boolean {
+  return matchesErrorMarker(error, 'encryptedHistory', encryptedHistoryMarker);
 }
 
 export const cacheControlRejectionMarker = /\b(?:cache_control|cache[ _-]?point|prompt[_ -]caching)\b/i;
 
 export function isCacheControlRejectionError(error: unknown): boolean {
-  if (!error) return false;
-  if (typeof error === 'object' && (error as {cacheControlRejected?: boolean}).cacheControlRejected) return true;
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : typeof error === 'object' && 'message' in (error as Record<string, unknown>)
-          ? String((error as Record<string, unknown>).message)
-          : '';
-  const body =
-    typeof error === 'object' && error !== null && 'responseBody' in (error as Record<string, unknown>)
-      ? String((error as Record<string, unknown>).responseBody)
-      : '';
-  return cacheControlRejectionMarker.test(message) || cacheControlRejectionMarker.test(body);
+  return matchesErrorMarker(error, 'cacheControlRejected', cacheControlRejectionMarker);
+}
+
+export const PROMPT_CACHE_RETENTION_REJECTION_MARKER = /\b(?:prompt_cache_retention|promptCacheRetention)\b/i;
+export const promptCacheRetentionRejectionMarker = PROMPT_CACHE_RETENTION_REJECTION_MARKER;
+
+export function isPromptCacheRetentionRejectionError(error: unknown): boolean {
+  return matchesErrorMarker(error, 'promptCacheRetentionRejected', PROMPT_CACHE_RETENTION_REJECTION_MARKER);
 }
 
 function errorFields(value: unknown) {
@@ -178,7 +221,7 @@ function errorFields(value: unknown) {
 /** Inspect small error bodies only. Cancel oversized bodies without buffering the rest. */
 async function readErrorFields(response: Response, onActivity?: () => void) {
   const reader = response.body?.getReader();
-  if (!reader) return errorFields(null);
+  if (!reader) return {...errorFields(null), rawBody: ''};
   let size = 0;
   let body = '';
   const decoder = new TextDecoder();
@@ -186,13 +229,20 @@ async function readErrorFields(response: Response, onActivity?: () => void) {
     for (;;) {
       const chunk = await reader.read();
       onActivity?.();
-      if (chunk.done) return errorFields(JSON.parse(body + decoder.decode()));
+      if (chunk.done) {
+        const rawBody = body + decoder.decode();
+        try {
+          return {...errorFields(JSON.parse(rawBody)), rawBody};
+        } catch {
+          return {message: rawBody, markers: [] as string[], rawBody};
+        }
+      }
       size += chunk.value.byteLength;
-      if (size > 8192) return errorFields(null);
+      if (size > 8192) return {...errorFields(null), rawBody: ''};
       body += decoder.decode(chunk.value, {stream: true});
     }
   } catch {
-    return errorFields(null);
+    return {...errorFields(null), rawBody: ''};
   } finally {
     void reader.cancel().catch(() => {});
   }
@@ -477,28 +527,51 @@ export class ProviderTransport {
     }
     onActivity?.();
     if (!response.ok) {
-      const contextStatus = response.status === 400 || response.status === 413;
+      const contextStatus = response.status === 400 || response.status === 413 || response.status === 422;
       let providerDetail: string | undefined;
-      if (contextStatus || [402, 403, 422, 429].includes(response.status)) {
-        const {message, markers} = await readErrorFields(response, onActivity);
+      if (contextStatus || [402, 403, 429].includes(response.status)) {
+        const {message, markers, rawBody} = await readErrorFields(response, onActivity);
         if (init.signal?.aborted) throw normalizeError(null, init.signal);
         if (contextStatus) {
           if (markers.some(marker => contextErrorCodes.has(marker))) throw new FutrynError('CONTEXT_LIMIT');
-          if (encryptedHistoryMarker.test(message) || markers.some(m => encryptedHistoryMarker.test(m))) {
+          const matchesError = (pattern: RegExp) =>
+            pattern.test(message) || markers.some(m => pattern.test(m)) || pattern.test(rawBody);
+          const safeHint = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
+          const inputRejections: ReadonlyArray<readonly [RegExp, InputRejectionFlag, string]> = [
+            [
+              encryptedHistoryMarker,
+              'encryptedHistory',
+              'This conversation contains encrypted history for the original account.',
+            ],
+            [
+              cacheControlRejectionMarker,
+              'cacheControlRejected',
+              'Provider rejected cache_control prompt caching fields.',
+            ],
+            [
+              promptCacheRetentionRejectionMarker,
+              'promptCacheRetentionRejected',
+              'Provider rejected prompt_cache_retention field.',
+            ],
+          ];
+          const matchedRejections = inputRejections.filter(([pattern]) => matchesError(pattern));
+          if (matchedRejections.length > 0) {
             const err = new FutrynError('INVALID_INPUT');
-            err.message = message || 'This conversation contains encrypted history for the original account.';
-            (err as unknown as {encryptedHistory?: boolean}).encryptedHistory = true;
+            const notes: string[] = [];
+            for (const [, flag, fallback] of matchedRejections) {
+              (err as unknown as Partial<Record<InputRejectionFlag, boolean>>)[flag] = true;
+              notes.push(fallback);
+            }
+            const joinedNotes = notes.join(' ');
+            err.message =
+              safeHint && matchedRejections.every(([pattern]) => pattern.test(safeHint))
+                ? safeHint
+                : safeHint
+                  ? `${joinedNotes} Provider says: ${safeHint}`
+                  : joinedNotes;
             throw err;
           }
-          if (cacheControlRejectionMarker.test(message) || markers.some(m => cacheControlRejectionMarker.test(m))) {
-            const err = new FutrynError('INVALID_INPUT');
-            err.message = message || 'Provider rejected cache_control prompt caching fields.';
-            (err as unknown as {cacheControlRejected?: boolean}).cacheControlRejected = true;
-            throw err;
-          }
-          providerDetail = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
-        } else if (response.status === 422) {
-          providerDetail = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
+          providerDetail = safeHint;
         } else if (
           response.status === 402 ||
           [...markers, message].some(text => billingMarker.test(text.replaceAll('_', ' ')))

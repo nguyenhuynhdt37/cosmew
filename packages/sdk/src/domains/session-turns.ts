@@ -75,6 +75,8 @@ export interface SessionTurnsHost {
   clearAllSessionModelState(): void;
   cancelPlanApproval(): void;
   deletePlanTitle(sessionId: string): void;
+  deleteSessionQuestions(sessionId: string): void;
+  deleteSessionPermissions(sessionId: string): void;
   pauseActiveGoal(reason: string): void;
   isVerificationRechecking(): boolean;
   hasVerificationRecord(sessionId: string): boolean;
@@ -245,11 +247,13 @@ export class SessionTurnsController {
   setAdditionalInstructions(text: string | undefined): void {
     if (text === undefined || !text.trim()) {
       this.extraInstructionsValue = undefined;
+      this.host.notifyStateChange();
       return;
     }
     const trimmed = text.trim();
     if (Buffer.byteLength(trimmed, 'utf8') > 16384 || trimmed.includes('\0')) throw new CosmewError('INVALID_INPUT');
     this.extraInstructionsValue = trimmed;
+    this.host.notifyStateChange();
   }
 
   setTurnBudget(budget: TurnBudget | null): TurnBudget | undefined {
@@ -407,6 +411,8 @@ export class SessionTurnsController {
     if (!deleted) return false;
     this.claimedNextTurn.delete(id);
     this.host.deletePlanTitle(id);
+    this.host.deleteSessionQuestions(id);
+    this.host.deleteSessionPermissions(id);
     this.host.deleteSessionFastMode(id);
     this.transientSessionModes.delete(id);
     this.host.deleteVerificationState(id);
@@ -971,6 +977,7 @@ export class SessionTurnsController {
     if (!this.host.ports.supersedeRequirement) throw new CosmewError('UNSUPPORTED');
     if (!this.currentSessionState) throw new CosmewError('NOT_FOUND');
     this.host.ports.supersedeRequirement(this.currentSessionState.id, id, byId);
+    this.host.notifyStateChange();
   }
 
   usage() {

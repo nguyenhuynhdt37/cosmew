@@ -7,6 +7,71 @@ const REDACTED = '[REDACTED]';
 const key = 'sk-';
 const whitespace = /\s/;
 const wordCharacter = /\w/;
+const BEARER_STOPWORD_MAX_LEN = 6;
+const BEARER_ENGLISH_STOPWORDS = new Set([
+  'about',
+  'and',
+  'any',
+  'are',
+  'around',
+  'but',
+  'can',
+  'could',
+  'for',
+  'from',
+  'had',
+  'has',
+  'have',
+  'her',
+  'his',
+  'into',
+  'its',
+  'may',
+  'might',
+  'must',
+  'not',
+  'off',
+  'onto',
+  'our',
+  'out',
+  'over',
+  'per',
+  'shall',
+  'should',
+  'than',
+  'that',
+  'the',
+  'their',
+  'them',
+  'then',
+  'there',
+  'these',
+  'they',
+  'this',
+  'too',
+  'under',
+  'upon',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'whom',
+  'whose',
+  'will',
+  'with',
+  'would',
+  'your',
+]);
+
+/** True when a token after `Bearer ` looks like a credential rather than ordinary English prose. */
+export function isBearerSecretToken(token: string): boolean {
+  if (!token) return false;
+  if (token.length < 3 && /^[a-z]+$/i.test(token)) return false;
+  return !BEARER_ENGLISH_STOPWORDS.has(token.toLowerCase());
+}
 
 function redactLiteral(secret: string, preserveLineBreaks: boolean): RedactionStage {
   // Failure links keep a partial literal match linear, even with repeated prefixes.
@@ -47,23 +112,45 @@ function redactLiteral(secret: string, preserveLineBreaks: boolean): RedactionSt
 }
 
 function redactBearer(): RedactionStage {
-  const label = /bearer|b(?:e(?:a(?:r(?:e)?)?)?)?(?![\s\S])/gi;
+  const label = /\bbearer|\bb(?:e(?:a(?:r(?:e)?)?)?)?(?![\s\S])/gi;
   const delimiter = /[\s"']/g;
-  let phase: 'scan' | 'label' | 'space' | 'value' = 'scan';
+  let phase: 'scan' | 'label' | 'space' | 'candidate' | 'value' = 'scan';
+  let previousWord = false;
   let prefix = '';
+  let tokenBuffer = '';
   return {
     push(chunk) {
-      const text = prefix + chunk;
+      const sentinel = phase === 'scan' || phase === 'label' ? (previousWord ? 'x' : ' ') : ' ';
+      const text = sentinel + prefix + chunk;
       prefix = '';
       const output: string[] = [];
-      let start = 0;
+      let start = 1;
       while (start < text.length) {
         if (phase === 'value') {
           delimiter.lastIndex = start;
           const end = delimiter.exec(text);
-          if (!end) break;
+          if (!end) {
+            start = text.length;
+            break;
+          }
           phase = 'scan';
           start = end.index;
+        } else if (phase === 'candidate') {
+          while (start < text.length && !whitespace.test(text[start]!) && text[start] !== '"' && text[start] !== "'") {
+            tokenBuffer += text[start]!;
+            start++;
+            if (tokenBuffer.length > BEARER_STOPWORD_MAX_LEN) {
+              output.push(REDACTED);
+              tokenBuffer = '';
+              phase = 'value';
+              break;
+            }
+          }
+          if (phase === 'value') continue;
+          if (start === text.length) break;
+          output.push(isBearerSecretToken(tokenBuffer) ? REDACTED : tokenBuffer);
+          tokenBuffer = '';
+          phase = 'scan';
         } else if (phase !== 'scan') {
           const afterLabel = start;
           while (start < text.length && whitespace.test(text[start]!)) start++;
@@ -74,8 +161,8 @@ function redactBearer(): RedactionStage {
           if (start === text.length) break;
           const char = text[start]!;
           if (phase === 'space' && char !== '"' && char !== "'") {
-            output.push(REDACTED);
-            phase = 'value';
+            phase = 'candidate';
+            tokenBuffer = '';
             continue;
           }
           phase = 'scan';
@@ -95,11 +182,22 @@ function redactBearer(): RedactionStage {
         phase = 'label';
         start = label.lastIndex;
       }
+      previousWord =
+        phase === 'label'
+          ? true
+          : phase === 'scan'
+            ? wordCharacter.test(text[text.length - prefix.length - 1] ?? '')
+            : false;
       return output.join('');
     },
     finish() {
-      const result = prefix;
+      let result = prefix;
+      if (phase === 'candidate' && tokenBuffer) {
+        result += isBearerSecretToken(tokenBuffer) ? REDACTED : tokenBuffer;
+      }
       prefix = '';
+      tokenBuffer = '';
+      previousWord = false;
       phase = 'scan';
       return result;
     },

@@ -22,7 +22,13 @@ import {ProgressQueue} from './progress-queue';
 import {authorizationDenial} from './runtime-verification';
 import {TurnCompletion, sampleAssistantMessage, type NextStep, type QaSummaryState} from './turn-completion';
 import {TurnProjector} from './turn-projector';
-import {JournalTextBuffer, TurnSampler, markNonPreemptivePending, publicTurnError} from './turn-sampler';
+import {
+  JournalTextBuffer,
+  TurnSampler,
+  isPreemptivePending,
+  markNonPreemptivePending,
+  publicTurnError,
+} from './turn-sampler';
 import {TurnTools} from './turn-tools';
 import {
   SAFETY_LIMITS,
@@ -155,6 +161,11 @@ export class TurnRun {
     };
     this.completion = new TurnCompletion({
       ...shared,
+      popLastAssistantStep: () => {
+        const last = this.steps.at(-1);
+        if (last?.role === 'assistant' && !last.toolCalls?.length) return this.steps.pop();
+        return undefined;
+      },
       getTools: () => this.tools,
       getRevision: () => this.revision,
       getWindow: () => this.projector.usableWindow,
@@ -320,8 +331,11 @@ export class TurnRun {
         return;
       }
       // Codex run_turn: pending input is drained into history before every request except the
-      // turn's first (whose fresh input is sampled first). Steering is information, not authority.
-      if (requests > 0) {
+      // turn's first (whose fresh input is sampled first). Preemptive steering already queued
+      // before request 0 is also folded in up front so we do not open and abort the first stream.
+      const shouldDeliverPending = () =>
+        requests > 0 ? this.turn.pending.length > 0 : this.turn.pending.some(isPreemptivePending);
+      if (shouldDeliverPending()) {
         if (this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
           outputContinuations = 0;
         }
@@ -355,7 +369,7 @@ export class TurnRun {
       }
       // Input accepted while this request was being prepared is delivered with it, keeping the
       // journal (steering before a non-first request) and the model-visible order identical.
-      if (requests > 0 && this.turn.pending.length) {
+      if (shouldDeliverPending()) {
         requests--;
         continue;
       }
@@ -527,6 +541,7 @@ export class TurnRun {
       this.deliveredSteering.add(item.steerId);
       this.steps.push(...skillBodies.map(content => messageSchema.parse({role: 'user', content})), item.message);
       if (!isSynthetic) {
+        this.tools.clearWriteDenial();
         if (!state.task) state.task = taskForRequest(item.message.content);
         else if (steerTask(state.task, item.message.content)) {
           this.completion.resetArtifactCorrections();
@@ -600,26 +615,18 @@ export class TurnRun {
 
   /** Journal a failed or cancelled turn and return the error the caller should see. */
   private failure(error: unknown): unknown {
-    const {host} = this;
-    const {state, store} = host;
     this.turn.accepting = false;
     this.deferPending();
     const reported = publicTurnError(error, this.signal);
     const cancelled = reported.code === 'CANCELLED';
 
     if (this.revision !== undefined && !this.completed) {
-      this.interruptReceipt(
+      this.settleInterrupted(
         cancelled ? 'cancelled' : 'failed',
         cancelled ? 'cancelled' : reported.code === 'CONTEXT_LIMIT' ? 'context_window' : this.failureStopReason(),
         reported.code,
+        cancelled ? 'cancelled' : error instanceof FutrynError ? error.code : 'failed',
       );
-      this.settled = true;
-      if (state.task) {
-        state.task.state = 'unfinished';
-        state.task.failures.push(cancelled ? 'cancelled' : error instanceof FutrynError ? error.code : 'failed');
-        store.saveTask?.(host.id, state.task);
-      }
-      if (!store.recover) state.messages.push(this.user, ...this.steps);
     }
 
     // Generic request errors do not identify which field was rejected. Keep the legacy
@@ -630,6 +637,24 @@ export class TurnRun {
   private failureStopReason(): TurnStopReason {
     const stop = this.stop;
     return stop === 'context_window' || stop === 'safety_limit' || stop === 'stalled' ? stop : 'failed';
+  }
+
+  private settleInterrupted(
+    outcome: 'cancelled' | 'failed',
+    stopReason: TurnStopReason,
+    errorCode: string,
+    taskFailure: string,
+  ): void {
+    const {host} = this;
+    const {state, store} = host;
+    this.interruptReceipt(outcome, stopReason, errorCode);
+    this.settled = true;
+    if (state.task) {
+      state.task.state = 'unfinished';
+      state.task.failures.push(taskFailure);
+      store.saveTask?.(host.id, state.task);
+    }
+    if (!store.recover) state.messages.push(this.user, ...this.steps);
   }
 
   private interruptReceipt(outcome: 'cancelled' | 'failed', stopReason: TurnStopReason, errorCode: string): void {
@@ -655,7 +680,7 @@ export class TurnRun {
     // The caller stopped iterating without an error (e.g. closed the stream): record a cancellation.
     if (this.revision !== undefined && !this.completed && !this.settled) {
       this.completion.endInterrupted('cancelled');
-      this.interruptReceipt('cancelled', 'cancelled', 'CANCELLED');
+      this.settleInterrupted('cancelled', 'cancelled', 'CANCELLED', 'cancelled');
     }
     if (this.revision !== undefined) {
       const recovery = store.recover?.(host.id);

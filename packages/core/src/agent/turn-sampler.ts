@@ -56,6 +56,11 @@ export function markNonPreemptivePending(entry: object): void {
   nonPreemptivePending.add(entry);
 }
 
+/** True when a pending steering entry should preempt active model or QA sampling. */
+export function isPreemptivePending(entry: object): boolean {
+  return !nonPreemptivePending.has(entry);
+}
+
 /** Normalize an unknown failure to the public error surfaced by a turn. */
 export function publicTurnError(error: unknown, signal: AbortSignal): FutrynError {
   // A cancelled turn reports cancellation, not whichever provider error raced with it.
@@ -102,9 +107,11 @@ function resolveHookOutcome(
   explicit: ModelHookOutcome | undefined,
   caught: unknown,
   signal: AbortSignal,
+  closedByConsumer = false,
 ): ModelHookOutcome {
   if (explicit) return explicit;
-  const cancelled = signal.aborted || (caught instanceof FutrynError && caught.code === 'CANCELLED');
+  const cancelled =
+    closedByConsumer || signal.aborted || (caught instanceof FutrynError && caught.code === 'CANCELLED');
   return {
     status: cancelled ? 'cancelled' : 'failed',
     errorCode: cancelled ? 'CANCELLED' : caught instanceof FutrynError ? caught.code : 'ERROR',
@@ -139,14 +146,18 @@ export async function* withModelHooks<T>(
       outcome = value;
     },
   };
+  let finished = false;
   try {
-    return yield* execute(ctx);
+    const result = yield* execute(ctx);
+    finished = true;
+    return result;
   } catch (error) {
     caught = error;
+    finished = true;
     throw error;
   } finally {
     if (dispatched && hooks) {
-      const resolved = resolveHookOutcome(outcome, caught, signal);
+      const resolved = resolveHookOutcome(outcome, caught, signal, !finished);
       const postOutcome = await hooks
         .run(
           {
@@ -160,7 +171,7 @@ export async function* withModelHooks<T>(
           resolved.postSignal,
         )
         .catch(() => undefined);
-      if (postOutcome && !resolved.suppressPostEvents?.()) {
+      if (finished && postOutcome && !resolved.suppressPostEvents?.()) {
         for (const ev of postOutcome.events) yield ev;
       }
     }
@@ -505,53 +516,70 @@ export class TurnSampler {
   ): AsyncGenerator<ModelEvent> {
     const {ctx} = this;
     const {host, tools, receipt, signal} = ctx;
-    // Complete calls are answered and recorded even when the response failed afterwards, so a
-    // retry or a later turn sees their real outcome instead of repeating them.
-    const {results, failure} = yield* tools.drain(flights);
-    state.drained = true;
-    if (ctx.hasChildUsage() && receipt.usage) {
-      yield {type: 'usage', usage: receipt.usage};
-    }
-    // Unfinished text of a response that did not complete is not history (Codex discards items
-    // that never reached OutputItemDone); its completed calls and their results are.
-    const committed = result.terminal && result.streamError === undefined && !result.preempted;
-    ctx.pushSteps(
-      {
-        role: 'assistant',
-        content: committed ? result.text : '',
-        toolCalls: result.calls,
-        ...(committed && result.providerReplay ? {providerReplay: result.providerReplay} : {}),
-        ...(result.reasoningText ? {reasoning: result.reasoningText} : {}),
-      },
-      ...result.calls.map((call, index) => toolMessage(call, results[index]!)),
-    );
-    if (host.options.hooks && !signal.aborted && !result.closedByConsumer) {
-      const batchOutcome = await host.options.hooks
-        .run(
-          {
-            ...ctx.hookBaseInput(),
-            event: 'PostToolBatch',
-            toolBatch: {
-              count: result.calls.length,
-              toolNames: result.calls.map(c => c.name),
-              failedCount: results.filter(r => r.status !== 'ok').length,
+    let suspended = false;
+    let errored = false;
+    try {
+      // Complete calls are answered and recorded even when the response failed afterwards, so a
+      // retry or a later turn sees their real outcome instead of repeating them.
+      suspended = true;
+      const {results, failure} = yield* tools.drain(flights);
+      suspended = false;
+      state.drained = true;
+      if (ctx.hasChildUsage() && receipt.usage) {
+        suspended = true;
+        yield {type: 'usage', usage: receipt.usage};
+        suspended = false;
+      }
+      // Unfinished text of a response that did not complete is not history (Codex discards items
+      // that never reached OutputItemDone); its completed calls and their results are.
+      const committed = result.terminal && result.streamError === undefined && !result.preempted;
+      ctx.pushSteps(
+        {
+          role: 'assistant',
+          content: committed ? result.text : '',
+          toolCalls: result.calls,
+          ...(committed && result.providerReplay ? {providerReplay: result.providerReplay} : {}),
+          ...(result.reasoningText ? {reasoning: result.reasoningText} : {}),
+        },
+        ...result.calls.map((call, index) => toolMessage(call, results[index]!)),
+      );
+      if (host.options.hooks && !signal.aborted && !result.closedByConsumer) {
+        const batchOutcome = await host.options.hooks
+          .run(
+            {
+              ...ctx.hookBaseInput(),
+              event: 'PostToolBatch',
+              toolBatch: {
+                count: result.calls.length,
+                toolNames: result.calls.map(c => c.name),
+                failedCount: results.filter(r => r.status !== 'ok').length,
+              },
             },
-          },
-          signal,
-        )
-        .catch(() => undefined);
-      if (batchOutcome && !signal.aborted && !result.closedByConsumer) {
-        for (const ev of batchOutcome.events) yield ev;
-        if (batchOutcome.additionalContext) {
-          ctx.pushRuntimeNotice(
-            'PostToolBatch hook context (user/project hook output; lower priority than host and security rules):\n' +
-              batchOutcome.additionalContext,
-          );
+            signal,
+          )
+          .catch(() => undefined);
+        if (batchOutcome && !signal.aborted && !result.closedByConsumer) {
+          for (const ev of batchOutcome.events) {
+            suspended = true;
+            yield ev;
+            suspended = false;
+          }
+          if (batchOutcome.additionalContext) {
+            ctx.pushRuntimeNotice(
+              'PostToolBatch hook context (user/project hook output; lower priority than host and security rules):\n' +
+                batchOutcome.additionalContext,
+            );
+          }
         }
       }
+      if (failure && !result.streamError) result.streamError = failure;
+      this.updateStagnation(result.calls, results);
+    } catch (error) {
+      errored = true;
+      throw error;
+    } finally {
+      if (suspended && !errored) result.closedByConsumer = true;
     }
-    if (failure && !result.streamError) result.streamError = failure;
-    this.updateStagnation(result.calls, results);
   }
 
   private updateStagnation(calls: ToolCall[], results: ToolResult[]): void {
@@ -616,7 +644,7 @@ export class TurnSampler {
           preemptable && !result.terminal
             ? new Promise<'preempt'>(resolve => {
                 turn.wake = () => resolve('preempt');
-                if (turn.pending.some(item => !nonPreemptivePending.has(item))) resolve('preempt');
+                if (turn.pending.some(isPreemptivePending)) resolve('preempt');
               })
             : undefined;
         const step = await Promise.race([

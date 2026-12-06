@@ -1,5 +1,5 @@
 import {createHash, createSign} from 'node:crypto';
-import {lstatSync, readFileSync} from 'node:fs';
+import {lstat, readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
@@ -109,6 +109,25 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
   return parsed as Record<string, unknown>;
 }
 
+async function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new FutrynError('CANCELLED');
+  if (!signal) return promise;
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new FutrynError('CANCELLED'));
+    signal.addEventListener('abort', onAbort, {once: true});
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Pure Node/Bun Google Cloud ADC token exchanger (zero dependency on `google-auth-library`).
  * Supports `service_account` (RS256 JWT bearer grant) and `authorized_user` (refresh_token grant).
@@ -116,9 +135,13 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
  */
 export class GoogleAdcTokenProvider {
   private readonly cache = new Map<string, {token: string; expiresAt: number}>();
+  private readonly inFlight = new Map<string, Promise<string>>();
+  private cacheEpoch = 0;
 
   invalidate(): void {
+    this.cacheEpoch++;
     this.cache.clear();
+    this.inFlight.clear();
   }
 
   async getAccessToken(options: GoogleAdcTokenOptions = {}): Promise<string> {
@@ -131,19 +154,24 @@ export class GoogleAdcTokenProvider {
     const path = resolveCredentialPath(options.credentialFile, env, homeDir);
     let stat;
     try {
-      stat = lstatSync(path);
+      stat = await lstat(path);
     } catch {
       throw new FutrynError('AUTH');
     }
+    if (options.signal?.aborted) throw new FutrynError('CANCELLED');
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_CREDENTIAL_FILE_BYTES) {
       throw new FutrynError('POLICY');
     }
 
     let rawText: string;
     try {
-      rawText = readFileSync(path, 'utf8');
+      rawText = await readFile(path, 'utf8');
     } catch {
       throw new FutrynError('AUTH');
+    }
+    if (options.signal?.aborted) throw new FutrynError('CANCELLED');
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_CREDENTIAL_FILE_BYTES) {
+      throw new FutrynError('POLICY');
     }
 
     const fingerprint = createHash('sha256')
@@ -207,43 +235,58 @@ export class GoogleAdcTokenProvider {
       throw new FutrynError('AUTH');
     }
 
-    const combined = AbortSignal.any([
-      ...(options.signal ? [options.signal] : []),
-      AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
-    ]);
-    let response: Response;
-    try {
-      response = await fetchImpl(tokenUri, {
-        method: 'POST',
-        headers: {'content-type': 'application/x-www-form-urlencoded'},
-        body: bodyParams.toString(),
-        redirect: 'error',
-        credentials: 'omit',
-        signal: combined,
+    let pending = this.inFlight.get(fingerprint);
+    if (!pending) {
+      const epoch = this.cacheEpoch;
+      pending = (async () => {
+        // Never bind a single caller's AbortSignal to the shared network refresh request.
+        const refreshSignal = AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS);
+        let response: Response;
+        try {
+          response = await fetchImpl(tokenUri, {
+            method: 'POST',
+            headers: {'content-type': 'application/x-www-form-urlencoded'},
+            body: bodyParams.toString(),
+            redirect: 'error',
+            credentials: 'omit',
+            signal: refreshSignal,
+          });
+        } catch {
+          if (refreshSignal.aborted) throw new FutrynError('TIMEOUT');
+          throw new FutrynError('TRANSPORT', true);
+        }
+
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          if (response.status === 400 || response.status === 401 || response.status === 403)
+            throw new FutrynError('AUTH');
+          if (response.status === 429) throw new FutrynError('RATE_LIMIT', true);
+          throw new FutrynError('TRANSPORT', response.status >= 500);
+        }
+
+        const payload = await readBoundedJson(response);
+        const accessToken = typeof payload.access_token === 'string' ? payload.access_token.trim() : '';
+        const expiresIn =
+          typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
+            ? Math.min(payload.expires_in, 86_400)
+            : 3600;
+        if (!accessToken || /[\r\n\x00-\x1f\x7f\s]/.test(accessToken)) throw new FutrynError('PROTOCOL');
+
+        if (this.cacheEpoch === epoch) {
+          this.cache.set(fingerprint, {token: accessToken, expiresAt: now() + expiresIn * 1000});
+        }
+        return accessToken;
+      })().finally(() => {
+        if (this.inFlight.get(fingerprint) === pending) {
+          this.inFlight.delete(fingerprint);
+        }
       });
-    } catch {
-      if (options.signal?.aborted) throw new FutrynError('CANCELLED');
-      if (combined.aborted) throw new FutrynError('TIMEOUT');
-      throw new FutrynError('TRANSPORT', true);
+      pending.catch(() => {});
+      this.inFlight.set(fingerprint, pending);
     }
 
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      if (response.status === 400 || response.status === 401 || response.status === 403) throw new FutrynError('AUTH');
-      if (response.status === 429) throw new FutrynError('RATE_LIMIT', true);
-      throw new FutrynError('TRANSPORT', response.status >= 500);
-    }
-
-    const payload = await readBoundedJson(response);
-    const accessToken = typeof payload.access_token === 'string' ? payload.access_token.trim() : '';
-    const expiresIn =
-      typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
-        ? Math.min(payload.expires_in, 86_400)
-        : 3600;
-    if (!accessToken || /[\r\n\x00-\x1f\x7f\s]/.test(accessToken)) throw new FutrynError('PROTOCOL');
-
+    const accessToken = await awaitWithAbort(pending, options.signal);
     options.onSecret?.(accessToken);
-    this.cache.set(fingerprint, {token: accessToken, expiresAt: now() + expiresIn * 1000});
     return accessToken;
   }
 }

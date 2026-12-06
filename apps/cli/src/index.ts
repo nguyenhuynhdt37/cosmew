@@ -1,40 +1,81 @@
 #!/usr/bin/env -S bun --config=/dev/null --no-env-file
 process.env.NODE_ENV ??= 'production';
 
+let stdoutBroken = false;
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error?.code === 'EPIPE' || (stdoutBroken && error?.code === 'ERR_STREAM_DESTROYED')) {
+    stdoutBroken = true;
+    process.exitCode = 0;
+    return;
+  }
+  if (process.stdout.listenerCount('error') <= 1) {
+    queueMicrotask(() => {
+      throw error;
+    });
+  }
+});
+
+const VERSION_FLAGS = new Set(['--version', '-v', '-V', 'version']);
+const HELP_FLAGS = new Set(['--help', '-h', 'help']);
+
 try {
   // A backend never loads the terminal renderer, JSX compiler or administration CLI.
-  if (process.argv[2] === '__backend') {
+  const rawArgs = process.argv.slice(2);
+  const versionFlag = rawArgs.find(arg => VERSION_FLAGS.has(arg));
+  const isBareVersion = rawArgs.length === 1 && VERSION_FLAGS.has(rawArgs[0]!);
+  const isVersionJson = rawArgs.length === 2 && Boolean(versionFlag) && rawArgs.includes('--json');
+  if (rawArgs[0] === '__backend') {
     const {runBackendHost} = await import('./backend-host');
-    await runBackendHost(process.argv.slice(3));
-  } else if (process.argv[2] === 'update' || process.argv[2] === 'upgrade') {
-    const {updateCli} = await import('./updater/cli');
-    process.exitCode = await updateCli(process.argv.slice(3));
-  } else if (process.argv.length === 3 && ['--version', '-v', '-V', 'version'].includes(process.argv[2]!)) {
+    await runBackendHost(rawArgs.slice(1));
+  } else if (isBareVersion || isVersionJson) {
     const {version} = await import('../package.json');
-    process.stdout.write(`cosmew ${version}\n`);
-  } else if (process.argv.length === 3 && ['--help', '-h', 'help'].includes(process.argv[2]!)) {
+    if (isVersionJson) {
+      const {CONTRACT_VERSION} = await import('@cosmew/contracts');
+      if (!stdoutBroken)
+        process.stdout.write(JSON.stringify({name: 'cosmew', version, contractVersion: CONTRACT_VERSION}) + '\n');
+    } else if (!stdoutBroken) {
+      process.stdout.write(`cosmew ${version}\n`);
+    }
+  } else if (rawArgs.length === 1 && HELP_FLAGS.has(rawArgs[0]!)) {
     const {CLI_HELP} = await import('./help-text');
-    process.stdout.write(CLI_HELP);
+    if (!stdoutBroken) process.stdout.write(CLI_HELP);
   } else {
-    const {interactiveLaunch} = await import('./interactive-options');
-    const launch = interactiveLaunch(process.argv.slice(2), Boolean(process.stdin.isTTY && process.stdout.isTTY));
-    if (launch) {
-      if (launch.bypassWarning) {
-        const {BYPASS_PERMISSIONS_WARNING} = await import('@cosmew/contracts');
-        process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
-      }
-      const {runTuiWithBackendProcess} = await import('./interactive-entry');
-      await runTuiWithBackendProcess(launch.options);
-    } else if (process.argv[2] === 'exec') {
+    const {extractSubcommand, interactiveLaunch} = await import('./interactive-options');
+    const subcommand = extractSubcommand(process.argv.slice(2));
+    if (subcommand?.name === 'update' || subcommand?.name === 'upgrade') {
+      const {updateCli} = await import('./updater/cli');
+      process.exitCode = await updateCli(subcommand.args);
+    } else if (subcommand?.name === 'exec') {
       (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
       const {execCli} = await import('./exec');
-      process.exitCode = await execCli(process.argv.slice(3));
-    } else {
+      process.exitCode = await execCli(subcommand.args);
+    } else if (subcommand) {
       await import('./main');
+    } else {
+      const launch = interactiveLaunch(process.argv.slice(2), Boolean(process.stdin.isTTY && process.stdout.isTTY));
+      if (launch) {
+        if (launch.bypassWarning) {
+          const {BYPASS_PERMISSIONS_WARNING} = await import('@cosmew/contracts');
+          process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
+        }
+        const {runTuiWithBackendProcess} = await import('./interactive-entry');
+        await runTuiWithBackendProcess(launch.options);
+      } else {
+        await import('./main');
+      }
     }
   }
+  if (stdoutBroken) process.exitCode = 0;
 } catch (error) {
-  const {reportCliFailure} = await import('./startup-error');
-  await reportCliFailure(error);
+  if (
+    stdoutBroken ||
+    (error as NodeJS.ErrnoException)?.code === 'EPIPE' ||
+    (error as NodeJS.ErrnoException)?.code === 'ERR_STREAM_DESTROYED'
+  ) {
+    process.exitCode = 0;
+  } else {
+    const {reportCliFailure} = await import('./startup-error');
+    await reportCliFailure(error);
+  }
 }
 export {};

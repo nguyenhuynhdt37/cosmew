@@ -21,6 +21,7 @@ import {LessonTurn} from '../context/lesson-turn';
 import {artifactEvidence, artifactWork, isPendingCheck, requiresHtmlDocument} from './progress';
 import {ProgressQueue} from './progress-queue';
 import {authorizationDenial} from './runtime-verification';
+import {isPreemptivePending} from './turn-sampler';
 import type {TurnTools} from './turn-tools';
 import {
   SAFETY_LIMITS,
@@ -85,6 +86,7 @@ export type CompletionResolution =
     };
 
 export interface TurnCompletionContext extends TurnSharedContext {
+  popLastAssistantStep(): Message | undefined;
   getTools(): TurnTools;
   getRevision(): number | undefined;
   getWindow(): number;
@@ -530,8 +532,20 @@ export class TurnCompletion {
     verdict: VerificationVerdict;
   }> {
     const {sample, next} = this.provisional!;
-    const finalSample: SampleResult = {...sample, text: '', providerReplay: undefined, reasoningText: ''};
+    let finalSample: SampleResult = {...sample, text: '', providerReplay: undefined, reasoningText: ''};
+    const mergeLastAssistantStep = () => {
+      if (finalSample.text !== '') return;
+      const last = this.ctx.popLastAssistantStep();
+      if (!last) return;
+      finalSample = {
+        ...finalSample,
+        text: last.content,
+        ...(last.providerReplay ? {providerReplay: last.providerReplay} : {}),
+        ...(last.reasoning ? {reasoningText: last.reasoning} : {}),
+      };
+    };
     if (saved) {
+      mergeLastAssistantStep();
       return {sample: finalSample, next, suffix: saved.suffix, verdict: saved.verdict};
     }
     await this.verification!.refresh(this.ctx.signal);
@@ -544,7 +558,7 @@ export class TurnCompletion {
         : draft.criteria.some(c => c.binding && c.flaky)
           ? {...draft, stopReason: 'flaky' as const}
           : draft;
-    // The original candidate already lives in steps and was streamed. Finish with the host line.
+    mergeLastAssistantStep();
     return {sample: finalSample, next, verdict};
   }
 
@@ -679,15 +693,40 @@ export class TurnCompletion {
 
   private async *reviewVerification(verification: VerificationTurn, draft: VerificationVerdict) {
     const {ctx} = this;
+    const {turn} = ctx;
+    const steerAbort = new AbortController();
+    const checkSteer = () => {
+      if (turn.pending.some(isPreemptivePending)) steerAbort.abort();
+    };
+    turn.wake = checkSteer;
+    checkSteer();
+    if (steerAbort.signal.aborted) {
+      if (turn.wake === checkSteer) turn.wake = undefined;
+      return undefined;
+    }
+    const reviewSignal = AbortSignal.any([ctx.signal, steerAbort.signal]);
     const args = [
       draft,
       ctx.host.selection,
-      ctx.signal,
+      reviewSignal,
       ctx.getWindow(),
       ctx.getMaxOutputTokens(),
       ctx.request.maxEstimatedCostUSD,
     ] as const;
-    if (!verification.hasQaProgress()) return await verification.review(...args);
+    const finalizeSteeredInterrupt = <T>(result: T): T => {
+      if (steerAbort.signal.aborted && !ctx.signal.aborted) {
+        verification.clearInterruptedReview(draft.generation);
+      }
+      return result;
+    };
+    if (!verification.hasQaProgress()) {
+      try {
+        return finalizeSteeredInterrupt(await verification.review(...args));
+      } finally {
+        steerAbort.abort();
+        if (turn.wake === checkSteer) turn.wake = undefined;
+      }
+    }
 
     const progress = new ProgressQueue();
     const review = verification
@@ -705,10 +744,12 @@ export class TurnCompletion {
         const settled = await Promise.race([review, progress.ready()]);
         if (settled) {
           while (progress.size) yield progress.take();
-          return settled.result;
+          return finalizeSteeredInterrupt(settled.result);
         }
       }
     } finally {
+      steerAbort.abort();
+      if (turn.wake === checkSteer) turn.wake = undefined;
       progress.clearWaiter();
     }
   }

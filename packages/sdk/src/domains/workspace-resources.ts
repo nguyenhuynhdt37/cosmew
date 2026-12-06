@@ -181,12 +181,16 @@ export class WorkspaceResourcesController {
     if (!this.host.toolsEnabled() || !this.host.ports.memoryAction) throw new CosmewError('UNSUPPORTED');
     const validated = memoryWriteSchema.safeParse(entry);
     if (!validated.success) throw new CosmewError('INVALID_INPUT');
-    return this.host.ports.memoryAction('write', validated.data.name, validated.data);
+    const result = await this.host.ports.memoryAction('write', validated.data.name, validated.data);
+    this.host.notifyStateChange();
+    return result;
   }
 
   async memoryAction(action: 'read' | 'delete', name: string): Promise<ToolResult> {
     if (!this.host.toolsEnabled() || !this.host.ports.memoryAction) throw new CosmewError('UNSUPPORTED');
-    return this.host.ports.memoryAction(action, name);
+    const result = await this.host.ports.memoryAction(action, name);
+    if (action === 'delete') this.host.notifyStateChange();
+    return result;
   }
 
   skills(): SkillsReport {

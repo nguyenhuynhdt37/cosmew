@@ -1,7 +1,10 @@
+import {realpathSync} from 'node:fs';
 import {isAbsolute, join, relative} from 'node:path';
 import type {CommandSandbox} from '@cosmew/contracts';
 import {SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES, SENSITIVE_HOME_PATHS} from '@cosmew/security';
 import type {NativeSandbox} from './native-sandbox';
+
+const PROTECTED_STATE_NAMES = 'cosmew|futryn|hannes';
 
 /**
  * macOS Seatbelt sandbox (ADR 0035), modelled on Codex `sandboxing/src/seatbelt.rs` and its
@@ -264,10 +267,15 @@ export class SeatbeltSandbox implements NativeSandbox {
     const {workspace, state, secrets, denied, home} = this.options;
     const ws = escapeRegex(workspace);
     const rules: string[] = [];
+    const ciNames = PROTECTED_STATE_NAMES.split('|').map(caseInsensitive).join('|');
+    const ciPatch = caseInsensitive('-patch-');
     for (const root of this.writableRoots(sandbox)) {
       const r = escapeRegex(root);
       rules.push(
-        `(deny file-read* file-write* (regex #"^${r}/(.*/)?\\.(cosmew|futryn|hannes)(/|$)") (regex #"^${r}/(.*/)?\\.(cosmew|futryn|hannes)-patch-"))`,
+        `(deny file-read* file-write* (regex #"^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})(/|$)") (regex #"^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})-patch-"))`,
+      );
+      rules.push(
+        `(deny file-read* file-write* (regex #"^${r}/(.*/)?\\.(${ciNames})(/|$)") (regex #"^${r}/(.*/)?\\.(${ciNames})${ciPatch}"))`,
       );
     }
     rules.push(...this.skillRules());
@@ -284,20 +292,63 @@ export class SeatbeltSandbox implements NativeSandbox {
     }
     // The default sensitive list. A workspace that lives inside one of these (a repository under
     // ~/.claude, say) is the user's explicit choice and stays reachable.
-    const sensitive = SENSITIVE_HOME_PATHS.map(path => join(home, path)).filter(
-      path => !(workspace === path || workspace.startsWith(path + '/')),
-    );
-    rules.push(`(deny file-read* file-write* ${sensitive.map(subpath).join(' ')})`);
+    const realPath = (p: string): string | undefined => {
+      try {
+        return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+      } catch {
+        return undefined;
+      }
+    };
+    const realWorkspace = realPath(workspace);
+    const realHome = realPath(home);
+    const prefixOf = (target: string) => (target === '/' ? '/' : target + '/');
+    const isInsideWorkspace = (target: string) =>
+      workspace === target ||
+      workspace.startsWith(prefixOf(target)) ||
+      (realWorkspace !== undefined && (realWorkspace === target || realWorkspace.startsWith(prefixOf(target))));
+
+    const sensitiveSet = new Set<string>();
+    for (const rel of SENSITIVE_HOME_PATHS) {
+      const logical = join(home, rel);
+      if (!isInsideWorkspace(logical)) sensitiveSet.add(logical);
+      if (realHome && realHome !== home) {
+        const viaRealHome = join(realHome, rel);
+        if (!isInsideWorkspace(viaRealHome)) sensitiveSet.add(viaRealHome);
+      }
+      const resolved = realPath(logical);
+      if (resolved && !isInsideWorkspace(resolved)) sensitiveSet.add(resolved);
+    }
+    if (sensitiveSet.size > 0) {
+      rules.push(`(deny file-read* file-write* ${[...sensitiveSet].map(subpath).join(' ')})`);
+    }
     if (denied?.length)
       rules.push(`(deny file-read* file-write* ${denied.map(path => `(literal ${quote(path)})`).join(' ')})`);
     // Secret-named files (.env, *.pem, id_rsa, .npmrc ...) anywhere under home except the project:
     // dev tools read the project's own `.env` themselves, so that one is hidden only on request.
+    // When workspace === home, still guard direct secret files directly under $HOME so user
+    // dotfiles ($HOME/.env, $HOME/.npmrc, ...) are not left wide open.
     const names = secretPatterns();
-    const homeRegex = escapeRegex(home);
     const exceptions = names.except.map(r => `(require-not (regex #"${r}"))`).join(' ');
-    rules.push(
-      `(deny file-read* file-write* (require-all (regex #"^${homeRegex}/") (require-not ${subpath(workspace)}) (require-any ${names.deny.map(r => `(regex #"${r}")`).join(' ')}) ${exceptions}))`,
-    );
+    const denyPattern = names.deny.map(r => `(regex #"${r}")`).join(' ');
+    const homeBases = realHome && realHome !== home ? [home, realHome] : [home];
+    for (const baseHome of homeBases) {
+      const homeAnchor = baseHome === '/' ? '' : escapeRegex(baseHome);
+      const workspaceEqualsHome = workspace === baseHome || (realWorkspace !== undefined && realWorkspace === baseHome);
+      const workspaceContainsHome = baseHome.startsWith(prefixOf(workspace));
+      if (workspaceEqualsHome) {
+        rules.push(
+          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/[^/]+$") (require-any ${denyPattern}) ${exceptions}))`,
+        );
+      } else if (workspaceContainsHome) {
+        rules.push(
+          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/") (require-any ${denyPattern}) ${exceptions}))`,
+        );
+      } else {
+        rules.push(
+          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/") (require-not ${subpath(workspace)}) (require-any ${denyPattern}) ${exceptions}))`,
+        );
+      }
+    }
     if (secrets) {
       const projectNames = secrets.deny.map(r => `(regex #"${r}")`).join(' ');
       const projectExceptions = secrets.except.map(r => `(require-not (regex #"${r}"))`).join(' ');

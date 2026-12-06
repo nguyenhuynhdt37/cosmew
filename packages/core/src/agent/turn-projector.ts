@@ -1271,6 +1271,8 @@ export class TurnProjector {
             window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
             outputLimit: host.options.outputLimit?.() ?? undefined,
             maxEstimatedCostUSD: request.maxEstimatedCostUSD,
+            reasoningEffort: request.reasoningEffort,
+            ...(this.forked?.usesReasoningEffort ? {supportsReasoning: true} : {}),
             signal,
             onUsage: usage => {
               lastUsage = usage;
@@ -1302,12 +1304,17 @@ export class TurnProjector {
     const before = this.estimate(input);
 
     if (inTurn) {
-      const currentInputs = [...this.carriedContext].flatMap(([message, blocks]) => [...blocks, message]);
-      if (this.openingContext.length) currentInputs.push(...this.openingContext, user);
+      const currentInputs = this.base
+        ? []
+        : [
+            ...[...this.carriedContext].flatMap(([message, blocks]) => [...blocks, message]),
+            ...(this.openingContext.length ? [...this.openingContext, user] : []),
+          ];
+      const currentSet = new Set(currentInputs);
       const retained = ledger
         ? []
         : retainRecentUserMessages(
-            input.filter((_, index) => !currentInputs.includes(source[index]!)),
+            input.filter((_, index) => !currentSet.has(source[index]!)),
             retainedUserBudget(this.window),
           );
       let messages = modelSnapshotMessages({summary: handoff, retainedUserRequests: retained});
@@ -1324,7 +1331,7 @@ export class TurnProjector {
         ledger
           ? foldedLedger(
               ledger,
-              inputs.filter((_, index) => index !== lastUserIndex),
+              inputs.filter((message, index) => index !== lastUserIndex && !currentSet.has(message)),
               this.window,
             )
           : [],
@@ -1333,7 +1340,7 @@ export class TurnProjector {
         messages[0] = {...messages[0]!, content: quoteHandoff(messages[0]!.content)};
       if (frame) messages.push(frame.message);
       messages.push(...currentInputs);
-      if (liveUser && !currentInputs.includes(liveUser)) messages.push(liveUser);
+      if (liveUser && !currentSet.has(liveUser)) messages.push(liveUser);
       // Keep the newest completed evidence round verbatim when it leaves ample headroom. Retain
       // the whole assistant/result group or nothing; never create orphaned tool messages.
       const recentStart = input.findLastIndex(message => message.role === 'assistant' && !!message.toolCalls?.length);

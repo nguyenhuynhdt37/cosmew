@@ -97,6 +97,9 @@ export async function summarizeWithModel(input: {
   outputLimit?: number;
   maxEstimatedCostUSD?: number;
   signal?: AbortSignal;
+  /** Model-reported reasoning support or current turn effort; summary requests use `'low'` when supported. */
+  reasoningEffort?: string;
+  supportsReasoning?: boolean;
   /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
   onUsage?: (usage: Usage) => void;
 }): Promise<SummaryResult> {
@@ -164,7 +167,15 @@ export async function summarizeWithModel(input: {
   let text = '';
   let usage: Usage | null = null;
   let finish: string | undefined;
-  try {
+  const compactionEffort =
+    input.reasoningEffort !== undefined
+      ? ['none', 'minimal', 'low'].includes(input.reasoningEffort)
+        ? input.reasoningEffort
+        : 'low'
+      : input.supportsReasoning
+        ? 'low'
+        : undefined;
+  const streamSummary = async (effort: string | undefined) => {
     const instructions = useCachedPrefix ? prefix?.instructions : input.additionalInstructions?.();
     if (useCachedPrefix) input.onCachePrefix?.();
     for await (const event of model.stream(
@@ -175,6 +186,7 @@ export async function summarizeWithModel(input: {
         tools: useCachedPrefix ? prefix!.tools : [],
         ...(useCachedPrefix ? {cacheKey: prefix!.cacheKey, toolChoice: 'none' as const} : {}),
         ...(instructions ? {instructions} : {}),
+        ...(effort ? {reasoningEffort: effort} : {}),
         maxOutputTokens,
         ...(input.maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD: input.maxEstimatedCostUSD} : {}),
       },
@@ -189,13 +201,34 @@ export async function summarizeWithModel(input: {
         finish = event.finishReason;
       } else if (event.type === 'toolCallComplete') throw new FutrynError('PROTOCOL');
     }
+  };
+  try {
+    try {
+      await streamSummary(compactionEffort);
+    } catch (error) {
+      // Some reasoning models advertise only higher efforts (e.g. ['high']) and reject 'low'.
+      if (
+        error instanceof FutrynError &&
+        error.code === 'UNSUPPORTED' &&
+        compactionEffort === 'low' &&
+        ((input.reasoningEffort !== undefined && input.reasoningEffort !== 'low') ||
+          (input.supportsReasoning && input.reasoningEffort === undefined)) &&
+        !text &&
+        !usage &&
+        !signal?.aborted
+      ) {
+        await streamSummary(input.reasoningEffort);
+      } else {
+        throw error;
+      }
+    }
   } finally {
     if (usage) input.onUsage?.(usage);
   }
   signal?.throwIfAborted();
-  if (finish === undefined || finish === 'length') throw new FutrynError('PROTOCOL');
   text = text.trim();
-  if (!text) throw new FutrynError('PROTOCOL');
+  const validLength = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/g, '').trim().length;
+  if (finish === undefined || !text || (finish === 'length' && validLength < 200)) throw new FutrynError('PROTOCOL');
   if (text.length > SUMMARY_MAX_CHARS) text = text.slice(0, SUMMARY_MAX_CHARS) + '\n[summary truncated]';
   return {text, usage};
 }

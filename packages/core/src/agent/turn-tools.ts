@@ -234,6 +234,12 @@ export class TurnTools {
     this.workspaceRoot = root;
   }
 
+  /** Reset turn-scoped write denial when a real user steering instruction arrives. */
+  clearWriteDenial(): void {
+    this.writeDenied = false;
+    this.deniedWriteTargets.clear();
+  }
+
   /** Only full evidence still present in the actual outgoing request can justify suppression.
    * A summary or clipped page is not the original result, even if it retained the call id.
    * Archive availability can change; absent full visible evidence, deliver the fresh read again.
@@ -340,6 +346,9 @@ export class TurnTools {
         'EXECUTION_UNKNOWN',
         `Execution was interrupted after ${seconds}s without a confirmed outcome. Inspect current state before another mutation; do not replay this call or restore its approval.`,
       );
+      if (capability === 'fs.write') {
+        this.appliedSteps.push({role: 'assistant', content: '', toolCalls: [call]}, toolMessage(call, unknown));
+      }
       try {
         this.settle(call, unknown);
       } catch {
@@ -422,24 +431,28 @@ export class TurnTools {
     const {progress} = this.options;
     const results: ToolResult[] = [];
     let failure: unknown;
-    for (const flight of flights) {
-      let outcome: {result: ToolResult; error?: unknown} | undefined;
-      void flight.settled.then(value => {
-        outcome = value;
-        progress.wake();
-      });
-      while (!outcome || progress.size) {
-        if (progress.size) {
-          yield progress.take();
-          continue;
+    try {
+      for (const flight of flights) {
+        let outcome: {result: ToolResult; error?: unknown} | undefined;
+        void flight.settled.then(value => {
+          outcome = value;
+          progress.wake();
+        });
+        while (!outcome || progress.size) {
+          if (progress.size) {
+            yield progress.take();
+            continue;
+          }
+          await progress.ready();
         }
-        await progress.ready();
+        results.push(outcome.result);
+        failure ??= outcome.error;
+        yield {type: 'toolResult', result: withoutAttachments(outcome.result)};
       }
-      results.push(outcome.result);
-      failure ??= outcome.error;
-      yield {type: 'toolResult', result: withoutAttachments(outcome.result)};
+      return {results, failure};
+    } finally {
+      progress.clearWaiter();
     }
-    return {results, failure};
   }
 
   /** A reason not to run this call at all: a used-up budget or an earlier denied write. */

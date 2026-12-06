@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {pinnedMcpOAuthFetch, validateMcpOAuthFetchTarget, type McpOAuthLookup} from './oauth-network';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {createServer, type Server} from 'node:http';
@@ -57,6 +58,7 @@ interface AuthRecord {
   discovery?: OAuthDiscoveryState;
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
+  tokenVersion?: number;
   expiresAt?: number;
   bearer?: string;
 }
@@ -71,6 +73,153 @@ interface Login {
   tokenAuthMethod: string;
 }
 const failed = () => new Error('MCP_OAUTH_FAILED');
+const MAX_OAUTH_REFRESH_RESPONSE_BYTES = 256 * 1024;
+const OAUTH_REFRESH_TIMEOUT_MS = 30_000;
+
+interface RefreshResponseSnapshot {
+  status: number;
+  statusText: string;
+  headers: [string, string][];
+  body: ArrayBuffer;
+}
+
+interface RefreshFlight {
+  generation: number;
+  abort: AbortController;
+  promise: Promise<RefreshResponseSnapshot>;
+}
+
+interface TokenBaseline {
+  tokens: OAuthTokens;
+  tokenVersion?: number;
+}
+
+interface TokenContext {
+  hasBaseline: boolean;
+  baseline?: TokenBaseline;
+}
+
+const boundProviderOwners = new WeakMap<
+  OAuthClientProvider,
+  {service: McpOAuthService; endpoint: string; generation: number}
+>();
+const OAuthResponseTokensSchema = OAuthTokensSchema.omit({issuer: true});
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
+
+function tokensMatch(a: OAuthTokens, b: OAuthTokens): boolean {
+  return a.access_token === b.access_token && a.refresh_token === b.refresh_token && a.issuer === b.issuer;
+}
+
+function baselineFromRecord(record: AuthRecord): TokenBaseline | undefined {
+  if (!record.tokens) return undefined;
+  return {tokens: structuredClone(record.tokens), tokenVersion: record.tokenVersion};
+}
+
+function baselinesMatch(record: AuthRecord, baseline: TokenBaseline): boolean {
+  if (!record.tokens) return false;
+  if (baseline.tokenVersion !== undefined && record.tokenVersion !== baseline.tokenVersion) return false;
+  return tokensMatch(record.tokens, baseline.tokens);
+}
+
+async function readBoundedRefreshResponse(response: Response): Promise<RefreshResponseSnapshot> {
+  const headers = Array.from(response.headers.entries());
+  if (!response.body) {
+    return {status: response.status, statusText: response.statusText, headers, body: new ArrayBuffer(0)};
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_OAUTH_REFRESH_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw failed();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+    body: toArrayBuffer(Buffer.concat(chunks)),
+  };
+}
+
+async function awaitRefreshWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw failed();
+  if (!signal) return await promise;
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(failed());
+    signal.addEventListener('abort', onAbort, {once: true});
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Return the refresh token from a POST `grant_type=refresh_token` body, or undefined for non-refresh requests. */
+export function extractOAuthRefreshToken(init?: RequestInit): string | undefined {
+  if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return undefined;
+  let params: URLSearchParams | undefined;
+  if (init?.body instanceof URLSearchParams) {
+    params = init.body;
+  } else if (typeof init?.body === 'string') {
+    params = new URLSearchParams(init.body);
+  }
+  if (!params || params.get('grant_type') !== 'refresh_token') return undefined;
+  return params.get('refresh_token') ?? '';
+}
+
+/** Isolate concurrent request token baselines when callers share a BoundProvider. */
+export function runWithMcpAuthContext<T>(
+  authProvider: OAuthClientProvider | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const owner = authProvider ? boundProviderOwners.get(authProvider) : undefined;
+  if (!owner) return fn();
+  return owner.service.runInTokenContext(fn);
+}
+
+/** Deduplicate concurrent network token refreshes per server key without binding a single caller's abort signal. */
+export async function coordinateMcpRefresh(
+  authProvider: OAuthClientProvider | undefined,
+  callerSignal: AbortSignal | undefined,
+  execute: (sharedSignal: AbortSignal) => Promise<Response>,
+  submittedRefreshToken?: string,
+): Promise<Response> {
+  const owner = authProvider ? boundProviderOwners.get(authProvider) : undefined;
+  if (!owner) {
+    const sharedSignal = callerSignal
+      ? AbortSignal.any([callerSignal, AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS)])
+      : AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS);
+    return await execute(sharedSignal);
+  }
+  return await owner.service.singleFlightRefresh(
+    owner.endpoint,
+    owner.generation,
+    callerSignal,
+    execute,
+    submittedRefreshToken,
+  );
+}
 
 /** Exact canonical identity; HTTP is supported only for loopback development servers. */
 export function canonicalMcpEndpoint(input: string | URL): string {
@@ -129,19 +278,114 @@ export class McpOAuthService {
   private readonly generations = new Map<string, number>();
   private readonly logins = new Map<string, Login>();
   private readonly issues = new Map<string, McpOAuthIssue>();
+  private readonly refreshFlights = new Map<string, RefreshFlight>();
+  private readonly tokenContexts = new AsyncLocalStorage<TokenContext>();
   private pending: Promise<void> = Promise.resolve();
   readonly fetch: FetchLike;
   constructor(private readonly options: McpOAuthOptions) {
     this.fetch = options.fetch ?? globalThis.fetch;
   }
+  runInTokenContext<T>(fn: () => Promise<T>): Promise<T> {
+    return this.tokenContexts.run({hasBaseline: false}, fn);
+  }
+  currentTokenContext(): TokenContext | undefined {
+    return this.tokenContexts.getStore();
+  }
   getProvider(endpoint: string): OAuthClientProvider {
     endpoint = canonicalMcpEndpoint(endpoint);
     let provider = this.providers.get(endpoint);
     if (!provider) {
-      provider = new BoundProvider(this, endpoint, this.generations.get(endpoint) ?? 0);
+      const generation = this.generations.get(endpoint) ?? 0;
+      provider = new BoundProvider(this, endpoint, generation);
+      boundProviderOwners.set(provider, {service: this, endpoint, generation});
       this.providers.set(endpoint, provider);
     }
     return provider;
+  }
+  async singleFlightRefresh(
+    serverKey: string,
+    generation: number,
+    callerSignal: AbortSignal | undefined,
+    execute: (sharedSignal: AbortSignal) => Promise<Response>,
+    submittedRefreshToken?: string,
+  ): Promise<Response> {
+    this.current(serverKey, generation);
+    if (callerSignal?.aborted) throw failed();
+    const existing = this.refreshFlights.get(serverKey);
+    let flight = existing && existing.generation === generation ? existing : undefined;
+    if (!flight) {
+      const abort = new AbortController();
+      const sharedSignal = AbortSignal.any([abort.signal, AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS)]);
+      const created: RefreshFlight = {
+        generation,
+        abort,
+        promise: Promise.resolve().then(async () => {
+          if (submittedRefreshToken) {
+            await this.pending.catch(() => {});
+            const current = await this.read(serverKey).catch(() => undefined);
+            const stored = current?.tokens;
+            const notExpired = current?.expiresAt === undefined || current.expiresAt > Date.now() + 5_000;
+            if (stored?.refresh_token && stored.refresh_token !== submittedRefreshToken && notExpired) {
+              const {issuer: _issuer, ...wireStored} = stored;
+              const payload: Record<string, unknown> = {...wireStored};
+              if (current?.expiresAt !== undefined) {
+                payload.expires_in = Math.max(1, Math.floor((current.expiresAt - Date.now()) / 1000));
+              }
+              return {
+                status: 200,
+                statusText: 'OK',
+                headers: [['content-type', 'application/json']] as Array<[string, string]>,
+                body: toArrayBuffer(new TextEncoder().encode(JSON.stringify(payload))),
+              };
+            }
+          }
+          const response = await execute(sharedSignal);
+          const snapshot = await readBoundedRefreshResponse(response);
+          if (snapshot.status >= 200 && snapshot.status < 300) {
+            try {
+              const parsed = OAuthResponseTokensSchema.safeParse(JSON.parse(new TextDecoder().decode(snapshot.body)));
+              if (parsed.success) {
+                await this.update(serverKey, generation, record => {
+                  const issuer = record.discovery && issuerOf(record.discovery);
+                  if (!issuer) return false;
+                  const nextTokens: OAuthTokens = {
+                    ...(submittedRefreshToken ? {refresh_token: submittedRefreshToken} : {}),
+                    ...parsed.data,
+                    issuer,
+                  };
+                  this.secrets(nextTokens);
+                  if (!record.tokens || !tokensMatch(record.tokens, nextTokens)) {
+                    record.tokenVersion = (record.tokenVersion ?? 0) + 1;
+                  }
+                  record.tokens = nextTokens;
+                  record.expiresAt =
+                    nextTokens.expires_in === undefined ? undefined : Date.now() + nextTokens.expires_in * 1000;
+                }).catch(() => {});
+              }
+            } catch {
+              /* Let the caller's SDK parse step handle malformed JSON bodies. */
+            }
+          }
+          return snapshot;
+        }),
+      };
+      created.promise = created.promise.finally(() => {
+        if (this.refreshFlights.get(serverKey) === created) {
+          this.refreshFlights.delete(serverKey);
+        }
+      });
+      created.promise.catch(() => {});
+      this.refreshFlights.set(serverKey, created);
+      flight = created;
+    }
+    const snapshot = await awaitRefreshWithAbort(flight.promise, callerSignal);
+    this.current(serverKey, generation);
+    const body = [204, 205, 304].includes(snapshot.status) ? null : snapshot.body.slice(0);
+    return new Response(body, {
+      status: snapshot.status,
+      statusText: snapshot.statusText,
+      headers: snapshot.headers,
+    });
   }
   async openURL(url: string, endpoint: string, signal?: AbortSignal) {
     await validateMcpOAuthFetchTarget(new URL(endpoint), new URL(url), this.options.lookup, signal);
@@ -194,15 +438,17 @@ export class McpOAuthService {
     this.options.registerSecret?.(tokens.access_token);
     if (tokens.refresh_token) this.options.registerSecret?.(tokens.refresh_token);
   }
-  update(endpoint: string, generation: number, change: (record: AuthRecord) => void): Promise<void> {
+  update(endpoint: string, generation: number, change: (record: AuthRecord) => boolean | void): Promise<void> {
     const operation = this.pending
       .catch(() => {})
       .then(async () => {
         this.current(endpoint, generation);
         const record = await this.read(endpoint);
-        change(record);
+        const shouldWrite = change(record);
         this.current(endpoint, generation);
-        await this.options.store.write(endpoint, record);
+        if (shouldWrite !== false) {
+          await this.options.store.write(endpoint, record);
+        }
       });
     this.pending = operation.catch(() => {});
     return operation;
@@ -360,27 +606,42 @@ export class McpOAuthService {
       login.redirect = `http://127.0.0.1:${address.port}/oauth/callback`;
       if (abort.signal.aborted) throw failed();
       timer = setTimeout(cancel, Math.max(0, login.expiresAt - Date.now()));
-      const fetchFn: FetchLike = (request, init) =>
-        this.fetchFor(endpoint, request, {
-          ...init,
-          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(10_000), ...(init?.signal ? [init.signal] : [])]),
-        });
+      const fetchFn: FetchLike = (request, init) => {
+        const refreshToken = extractOAuthRefreshToken(init);
+        const callerSignal = AbortSignal.any([
+          abort.signal,
+          AbortSignal.timeout(10_000),
+          ...(init?.signal ? [init.signal] : []),
+        ]);
+        if (refreshToken === undefined) {
+          return this.fetchFor(endpoint, request, {...init, signal: callerSignal});
+        }
+        return this.singleFlightRefresh(
+          endpoint,
+          this.generations.get(endpoint) ?? 0,
+          callerSignal,
+          sharedSignal => this.fetchFor(endpoint, request, {...init, signal: sharedSignal}),
+          refreshToken,
+        );
+      };
       const cancelled = new Promise<never>((_, reject) => {
         abort.signal.addEventListener('abort', () => reject(failed()), {once: true});
       });
       const discovery = await provider.discoveryState();
       const challenge = discovery ? {} : await Promise.race([this.probeChallenge(endpoint, fetchFn), cancelled]);
-      const result = await Promise.race([auth(provider, {serverUrl: endpoint, fetchFn, ...challenge}), cancelled]);
-      if (result === 'REDIRECT') {
-        const authorizationCode = await code;
-        if (abort.signal.aborted) throw failed();
-        login.stage = 'token-exchange-failed';
-        if (
-          (await Promise.race([auth(provider, {serverUrl: endpoint, authorizationCode, fetchFn}), cancelled])) !==
-          'AUTHORIZED'
-        )
-          throw failed();
-      }
+      await this.runInTokenContext(async () => {
+        const result = await Promise.race([auth(provider, {serverUrl: endpoint, fetchFn, ...challenge}), cancelled]);
+        if (result === 'REDIRECT') {
+          const authorizationCode = await code;
+          if (abort.signal.aborted) throw failed();
+          login.stage = 'token-exchange-failed';
+          if (
+            (await Promise.race([auth(provider, {serverUrl: endpoint, authorizationCode, fetchFn}), cancelled])) !==
+            'AUTHORIZED'
+          )
+            throw failed();
+        }
+      });
       this.issues.delete(endpoint);
     } catch (error) {
       if (abort.signal.aborted) throw failed();
@@ -398,6 +659,11 @@ export class McpOAuthService {
   async logout(input: string): Promise<McpLogoutResult> {
     const endpoint = canonicalMcpEndpoint(input);
     this.logins.get(endpoint)?.abort.abort();
+    const flight = this.refreshFlights.get(endpoint);
+    if (flight) {
+      this.refreshFlights.delete(endpoint);
+      flight.abort.abort();
+    }
     this.issues.delete(endpoint);
     this.generations.set(endpoint, (this.generations.get(endpoint) ?? 0) + 1);
     this.providers.delete(endpoint);
@@ -454,6 +720,8 @@ export class McpOAuthService {
 class BoundProvider implements OAuthClientProvider {
   private epoch?: string;
   private observed = false;
+  private refreshTokenSnapshot?: TokenBaseline;
+  private hasTokenSnapshot = false;
   private observe(record: AuthRecord) {
     if (this.observed && this.epoch !== record._storeEpoch) throw failed();
     this.epoch = record._storeEpoch;
@@ -519,7 +787,17 @@ class BoundProvider implements OAuthClientProvider {
   }
   async tokens() {
     this.check();
-    return this.observe(await this.service.read(this.endpoint)).tokens;
+    const record = this.observe(await this.service.read(this.endpoint));
+    const baseline = baselineFromRecord(record);
+    const ctx = this.service.currentTokenContext();
+    if (ctx) {
+      ctx.baseline = baseline;
+      ctx.hasBaseline = true;
+    } else {
+      this.refreshTokenSnapshot = baseline;
+      this.hasTokenSnapshot = true;
+    }
+    return record.tokens;
   }
   async discoveryState() {
     this.check();
@@ -560,14 +838,29 @@ class BoundProvider implements OAuthClientProvider {
     this.check();
     this.service.registerSecret(tokens.access_token);
     if (tokens.refresh_token) this.service.registerSecret(tokens.refresh_token);
-    return this.service.update(this.endpoint, this.generation, record => {
+    let savedBaseline: TokenBaseline | undefined;
+    await this.service.update(this.endpoint, this.generation, record => {
       this.check();
       this.observe(record);
       if (!record.discovery || !tokens.issuer || canonicalMcpEndpoint(tokens.issuer) !== issuerOf(record.discovery))
         throw failed();
+      if (record.tokens && tokensMatch(record.tokens, tokens)) {
+        savedBaseline = baselineFromRecord(record);
+        return false;
+      }
+      record.tokenVersion = (record.tokenVersion ?? 0) + 1;
       record.tokens = tokens;
       record.expiresAt = tokens.expires_in === undefined ? undefined : Date.now() + tokens.expires_in * 1000;
+      savedBaseline = baselineFromRecord(record);
     });
+    const ctx = this.service.currentTokenContext();
+    if (ctx) {
+      ctx.baseline = savedBaseline;
+      ctx.hasBaseline = true;
+    } else if (!this.hasTokenSnapshot) {
+      this.refreshTokenSnapshot = savedBaseline;
+      this.hasTokenSnapshot = true;
+    }
   }
   async validateResourceURL(server: string | URL, resource?: string) {
     this.check();
@@ -609,14 +902,39 @@ class BoundProvider implements OAuthClientProvider {
     return verifier;
   }
   invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery') {
+    const ctx = this.service.currentTokenContext();
+    const hasSnapshot = ctx ? ctx.hasBaseline : this.hasTokenSnapshot;
+    const snapshot = ctx ? ctx.baseline : this.refreshTokenSnapshot;
+    const clearSnapshot = () => {
+      if (ctx) {
+        ctx.baseline = undefined;
+        ctx.hasBaseline = false;
+      } else {
+        this.refreshTokenSnapshot = undefined;
+        this.hasTokenSnapshot = false;
+      }
+    };
     const login = this.login();
     if (login && (scope === 'all' || scope === 'verifier')) login.verifier = undefined;
     return this.service.update(this.endpoint, this.generation, record => {
       this.observe(record);
       if (scope === 'all' || scope === 'client') delete record.client;
-      if (scope === 'all' || scope === 'tokens') {
+      if (scope === 'all') {
         delete record.tokens;
+        delete record.tokenVersion;
         delete record.expiresAt;
+        clearSnapshot();
+      } else if (scope === 'tokens') {
+        const shouldClear =
+          !hasSnapshot || (snapshot !== undefined && (!record.tokens || baselinesMatch(record, snapshot)));
+        if (!shouldClear) {
+          clearSnapshot();
+          return false;
+        }
+        delete record.tokens;
+        delete record.tokenVersion;
+        delete record.expiresAt;
+        clearSnapshot();
       }
       if (scope === 'all' || scope === 'discovery') delete record.discovery;
     });

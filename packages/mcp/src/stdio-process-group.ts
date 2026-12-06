@@ -71,19 +71,29 @@ export class ProcessGroupStdioTransport implements Transport {
       child.stdout.on('error', error => this.onerror?.(error));
       child.stdout.on('data', (chunk: Buffer) => {
         if (this.finished) return;
-        const lastNewline = chunk.lastIndexOf(0x0a);
-        const projectedLineBytes =
-          lastNewline >= 0 ? chunk.byteLength - lastNewline - 1 : this.pendingLineBytes + chunk.byteLength;
-        const maxSingleChunk =
-          lastNewline >= 0
-            ? Math.max(projectedLineBytes, this.pendingLineBytes + chunk.indexOf(0x0a))
-            : projectedLineBytes;
-        if (maxSingleChunk > MAX_MCP_STDIO_LINE_BYTES) {
-          this.onerror?.(new Error('MCP stdio message exceeded maximum 4 MiB line limit.'));
-          void this.close();
-          return;
+        let lineBytes = this.pendingLineBytes;
+        let offset = 0;
+        for (;;) {
+          const newline = chunk.indexOf(0x0a, offset);
+          if (newline < 0) {
+            lineBytes += chunk.byteLength - offset;
+            if (lineBytes > MAX_MCP_STDIO_LINE_BYTES) {
+              this.onerror?.(new Error('MCP stdio message exceeded maximum 4 MiB line limit.'));
+              void this.close();
+              return;
+            }
+            break;
+          }
+          lineBytes += newline - offset;
+          if (lineBytes > MAX_MCP_STDIO_LINE_BYTES) {
+            this.onerror?.(new Error('MCP stdio message exceeded maximum 4 MiB line limit.'));
+            void this.close();
+            return;
+          }
+          lineBytes = 0;
+          offset = newline + 1;
         }
-        this.pendingLineBytes = projectedLineBytes;
+        this.pendingLineBytes = lineBytes;
         try {
           this.buffer.append(chunk);
           for (let message; (message = this.buffer.readMessage()) !== null;) this.onmessage?.(message);

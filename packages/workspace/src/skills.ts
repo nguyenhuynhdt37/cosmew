@@ -11,7 +11,7 @@ function resolveSystemRoot(): string {
   if (existsSync(localRoot)) return localRoot;
   if (import.meta.path.startsWith('/$bunfs/')) {
     try {
-      const execDir = dirname(realpathSync(process.execPath));
+      const execDir = dirname(realpathSync.native(process.execPath));
       for (const candidate of [resolve(execDir, 'skills'), resolve(execDir, '../skills')]) {
         if (existsSync(candidate)) return candidate;
       }
@@ -23,6 +23,19 @@ function resolveSystemRoot(): string {
 }
 
 const systemRoot = resolveSystemRoot();
+
+function canonicalRegularEntry(target: string, kind: 'file' | 'directory'): string | null {
+  try {
+    const stat = lstatSync(target);
+    if (stat.isSymbolicLink() || (kind === 'directory' ? !stat.isDirectory() : !stat.isFile())) return null;
+    const real = realpathSync.native(target);
+    if (real !== target && real.normalize('NFC') !== target.normalize('NFC')) return null;
+    return real;
+  } catch {
+    return null;
+  }
+}
+
 interface Entry {
   metadata: SkillMetadata;
   file: ResolvedPath;
@@ -69,7 +82,7 @@ export class SkillCatalog {
     const homePath = resolve(options.home ?? (process.env.HOME || homedir()));
     let home = homePath;
     try {
-      home = realpathSync(homePath);
+      home = realpathSync.native(homePath);
     } catch {
       /* Missing user roots do not disable project skills. */
     }
@@ -122,10 +135,12 @@ export class SkillCatalog {
           return;
         }
         try {
-          if (!lstatSync(directory).isDirectory() || realpathSync(directory) !== directory) return;
-          const path = join(directory, 'SKILL.md');
+          const canonicalDir = canonicalRegularEntry(directory, 'directory');
+          if (!canonicalDir) return;
+          const path = join(canonicalDir, 'SKILL.md');
           if (existsSync(path)) {
-            if (!lstatSync(path).isFile() || realpathSync(path) !== path) {
+            const canonicalFile = canonicalRegularEntry(path, 'file');
+            if (!canonicalFile) {
               this.errors.push({path, code: 'UNSAFE_SKILL_PATH'});
               return;
             }
@@ -218,26 +233,27 @@ export class SkillCatalog {
           return;
         }
         try {
-          if (!lstatSync(directory).isDirectory() || realpathSync(directory) !== directory) return;
-          const entries = readdirSync(directory, {withFileTypes: true})
+          const canonicalDir = canonicalRegularEntry(directory, 'directory');
+          if (!canonicalDir) return;
+          const entries = readdirSync(canonicalDir, {withFileTypes: true})
             .sort((a, b) => a.name.localeCompare(b.name))
             .filter(item => !item.name.startsWith('.') && !VENDORED_DIRECTORIES.includes(item.name.toLowerCase()));
           const ignoredChildren =
             scan.source === 'project' && entries.length
               ? ignoredDirectories(
                   repository,
-                  entries.map(item => relative(repo, join(directory, item.name))),
+                  entries.map(item => relative(repo, join(canonicalDir, item.name))),
                 )
               : undefined;
           for (const item of entries) {
-            const child = join(directory, item.name);
+            const child = join(canonicalDir, item.name);
             if (ignoredChildren?.has(relative(repo, child))) continue;
             if (item.isDirectory()) {
               walkCommands(child, depth + 1, [...prefixParts, item.name]);
               continue;
             }
             if (!item.isFile() || !item.name.toLowerCase().endsWith('.md')) continue;
-            if (!lstatSync(child).isFile() || realpathSync(child) !== child) {
+            if (!canonicalRegularEntry(child, 'file')) {
               this.errors.push({path: child, code: 'UNSAFE_SKILL_PATH'});
               continue;
             }
@@ -323,9 +339,8 @@ export class SkillCatalog {
     const entry = this.entries.get(name);
     if (!entry) throw new WorkspaceDenied('not-found');
     if (
-      realpathSync(entry.logical) !== entry.file.absolute ||
-      !lstatSync(entry.logical).isFile() ||
-      realpathSync(entry.metadata.directory) !== entry.root.root
+      canonicalRegularEntry(entry.logical, 'file') !== entry.file.absolute ||
+      canonicalRegularEntry(entry.metadata.directory, 'directory') !== entry.root.root
     )
       throw new WorkspaceDenied('outside-workspace');
     const file = entry.root.resolve(entry.fileName);

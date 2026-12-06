@@ -133,6 +133,7 @@ export function deriveContinuationLedger(
   const delivered = new Set(recovery.messages);
   const sourced = new Set<Message>();
   const deliveredSeqs = new Set(recovery.messageSources?.flatMap(source => ('seq' in source ? [source.seq] : [])));
+  const hasJournalSources = deliveredSeqs.size > 0;
   const inherited = new Map(
     recovery.messageSources?.flatMap(source =>
       'inherited' in source ? [[source.index, source.inherited] as const] : [],
@@ -263,6 +264,18 @@ export function deriveContinuationLedger(
     const replacement = all.get(`history:${source.supersededBy}`);
     if (replacement) (replacement.supersedes ??= []).push(`history:${index + 1}`);
   }
+  const messageSources = new Map<number, {seq?: number; historical?: true; text: string}>();
+  for (const source of recovery.messageSources ?? []) {
+    const message = recovery.messages[source.index];
+    if (!message) continue;
+    if ('seq' in source) {
+      messageSources.set(source.index, {seq: source.seq, text: message.content});
+    } else if (source.inherited.kind === 'historical') {
+      messageSources.set(source.index, {historical: true, text: message.content});
+    } else if (source.inherited.kind === 'user') {
+      messageSources.set(source.index, {seq: inheritedSequence(source.index), text: message.content});
+    }
+  }
   return {
     requirements: [...all.values()],
     checks,
@@ -272,6 +285,8 @@ export function deriveContinuationLedger(
     runtimeProbes,
     verificationLaunches,
     cursor,
+    messageSources,
+    deliveredSeqs: hasJournalSources ? deliveredSeqs : undefined,
   };
 
   function observeWorkspace(observation: VerificationWorkspaceObservation, seq: number, callId: string) {
@@ -391,23 +406,65 @@ export function continuationCursor(ledger: Ledger, window: number): Continuation
   };
 }
 
-/** Match occurrences, including repeated identical user content, rather than trusting summary text. */
-function requirementsInMessages(messages: readonly Message[], ledger: Ledger): Requirement[] {
-  const byText = new Map<string, Requirement[]>();
+/** Match occurrences, preferring aligned `recovery.messageSources` seq mapping and falling back from the tail. */
+function matchRequirementsInMessages(messages: readonly Message[], ledger: Ledger): (Requirement | undefined)[] {
+  const matched = new Array<Requirement | undefined>(messages.length);
+  const resolved = new Array<boolean>(messages.length).fill(false);
+  const usedIds = new Set<string>();
+  const bySeq = new Map<number, Requirement>();
   for (const entry of ledger.requirements) {
-    if (entry.status === 'needs-confirmation') continue;
+    if (entry.status !== 'needs-confirmation') bySeq.set(entry.seq, entry);
+  }
+
+  const sources = ledger.messageSources;
+  const sourcesAligned =
+    !!sources?.size &&
+    [...sources.entries()].every(
+      ([index, source]) => index < messages.length && messages[index]!.content === source.text,
+    );
+  if (sourcesAligned) {
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index]!;
+      if (!userRequirementText(message)) continue;
+      const source = sources!.get(index);
+      if (!source || source.text !== message.content) continue;
+      if (source.historical) {
+        resolved[index] = true;
+        continue;
+      }
+      if (source.seq !== undefined) {
+        const entry = bySeq.get(source.seq);
+        if (entry && entry.text === message.content) {
+          matched[index] = entry;
+          resolved[index] = true;
+          usedIds.add(entry.id);
+        }
+      }
+    }
+  }
+
+  const byText = new Map<string, Requirement[]>();
+  const deliveredSeqs = ledger.deliveredSeqs;
+  for (const entry of ledger.requirements) {
+    if (entry.status === 'needs-confirmation' || usedIds.has(entry.id)) continue;
+    // When journal messageSources exist, ignore requirements missing from recovery.messages
+    // unless matched via aligned index above, so an early-cancelled Turn 1 never shadows Turn 2.
+    if (deliveredSeqs && entry.source !== 'history' && !deliveredSeqs.has(entry.seq)) continue;
     const queue = byText.get(entry.text) ?? [];
     queue.push(entry);
     byText.set(entry.text, queue);
   }
-  const consumed = new Map<string, number>();
-  return messages.flatMap(message => {
-    if (!userRequirementText(message)) return [];
-    const index = consumed.get(message.content) ?? 0;
-    consumed.set(message.content, index + 1);
-    const entry = byText.get(message.content)?.[index];
-    return entry ? [entry] : [];
-  });
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (resolved[index] || !userRequirementText(message)) continue;
+    const entry = byText.get(message.content)?.pop();
+    if (entry) matched[index] = entry;
+  }
+  return matched;
+}
+
+function requirementsInMessages(messages: readonly Message[], ledger: Ledger): Requirement[] {
+  return matchRequirementsInMessages(messages, ledger).filter((entry): entry is Requirement => entry !== undefined);
 }
 
 function requirementItem(requirement: Requirement): LedgerItem {
@@ -526,14 +583,10 @@ export function quoteHandoff(content: string): string {
 export function hideSuperseded(messages: Message[], ledger: Ledger, folded: readonly Message[]): Message[] {
   const superseded = new Set(ledger.requirements.filter(entry => entry.status === 'superseded').map(entry => entry.id));
   if (!superseded.size) return messages;
-  const matched = requirementsInMessages([...folded, ...messages], ledger).slice(
-    requirementsInMessages(folded, ledger).length,
-  );
-  let cursor = 0;
-  return messages.map(message => {
-    if (!userRequirementText(message) || matched[cursor]?.text !== message.content) return message;
-    const entry = matched[cursor++]!;
-    if (!superseded.has(entry.id)) return message;
+  const matched = matchRequirementsInMessages([...folded, ...messages], ledger).slice(folded.length);
+  return messages.map((message, index) => {
+    const entry = matched[index];
+    if (!entry || !superseded.has(entry.id)) return message;
     return {role: 'user' as const, content: `${SUPERSEDED_HEADER}\nReplaced requirement ${entry.id}.`};
   });
 }

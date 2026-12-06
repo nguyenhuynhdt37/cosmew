@@ -452,6 +452,12 @@ export async function probeCustomProvider(options: ProbeCustomProviderOptions): 
 
   let workingProvider: Provider | undefined;
   let lastError: FutrynError | undefined;
+  const encodedApiKey = apiKey ? JSON.stringify(apiKey).slice(1, -1) : undefined;
+  const sanitizeErrorText = (text: string) => {
+    if (!apiKey) return text;
+    const redacted = text.replaceAll(apiKey, '[REDACTED]');
+    return encodedApiKey && encodedApiKey !== apiKey ? redacted.replaceAll(encodedApiKey, '[REDACTED]') : redacted;
+  };
 
   for (const protocol of orderedProtocols) {
     // Some Chat gateways stream successfully but reject the optional usage extension.
@@ -475,7 +481,15 @@ export async function probeCustomProvider(options: ProbeCustomProviderOptions): 
         ...(detectedCatalog === 'manual' ? {models: [selectedModel.id]} : {}),
       });
       try {
-        const transport = new ProviderTransport(candidate, probeAccount, probeVault, probePolicy, fetchImpl);
+        const transport = new ProviderTransport(
+          candidate,
+          probeAccount,
+          probeVault,
+          probePolicy,
+          fetchImpl,
+          undefined,
+          sanitizeErrorText,
+        );
         await drainStreamProbe(
           new ProviderAdapter(transport, selectedModel.id, selectedModel),
           selectedModel.id,
@@ -484,7 +498,7 @@ export async function probeCustomProvider(options: ProbeCustomProviderOptions): 
         workingProvider = candidate;
         break;
       } catch (error) {
-        const safe = normalizeError(error, probeSignal);
+        const safe = normalizeError(error, probeSignal, sanitizeErrorText);
         lastError = safe;
         if (options.signal?.aborted) throw new FutrynError('CANCELLED');
         if (STOP_PROBING_ERRORS.has(safe.code) || safe.code === 'TIMEOUT') throw safe;

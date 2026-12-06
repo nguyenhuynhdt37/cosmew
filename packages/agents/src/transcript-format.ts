@@ -4,6 +4,82 @@ const MAX_NOTIFICATION_SIBLINGS = 16;
 const MAX_FOREGROUND_SUMMARY_CHARS = 16_000;
 const FOREGROUND_SUMMARY_HEAD_CHARS = 12_000;
 const FOREGROUND_SUMMARY_TAIL_CHARS = 3_500;
+const WORKTREE_HANDOFF_PREFIX = 'Review handoff (base ';
+const WORKTREE_HANDOFF_FOOTER = 'Do not remove the worktree while any changes remain unresolved.';
+
+/**
+ * Truncate `text` to at most `maxChars` while preserving both the opening context (head)
+ * and final conclusion (tail), inserting `\n\n[... truncated N chars ...]\n\n` in between.
+ */
+export function truncateBalanced(text: string, maxChars: number): string {
+  const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 0;
+  if (limit === 0) return '';
+  if (text.length <= limit) return text;
+
+  if (text.startsWith(WORKTREE_HANDOFF_PREFIX)) {
+    const footerIdx = text.indexOf(WORKTREE_HANDOFF_FOOTER);
+    if (footerIdx !== -1) {
+      const handoffEnd = footerIdx + WORKTREE_HANDOFF_FOOTER.length;
+      if (handoffEnd < limit) {
+        const prefix = text.slice(0, handoffEnd);
+        const rest = text.slice(handoffEnd);
+        return prefix + truncateBalanced(rest, limit - prefix.length);
+      }
+      if (handoffEnd === limit) {
+        return text.slice(0, limit);
+      }
+    }
+  }
+
+  const makeMarker = (omitted: number) => `\n\n[... truncated ${omitted} chars ...]\n\n`;
+  let omitted = Math.max(1, text.length - limit);
+  let marker = makeMarker(omitted);
+  for (let i = 0; i < 4; i++) {
+    if (limit <= marker.length) break;
+    const budget = limit - marker.length;
+    const nextOmitted = text.length - budget;
+    if (nextOmitted === omitted) break;
+    omitted = nextOmitted;
+    marker = makeMarker(omitted);
+  }
+
+  if (limit <= marker.length) {
+    let sliced = text.slice(0, limit);
+    if (sliced.length > 0 && /[\uD800-\uDBFF]$/.test(sliced)) sliced = sliced.slice(0, -1);
+    return sliced;
+  }
+
+  const budget = limit - marker.length;
+  const headLen = Math.ceil(budget / 2);
+  const tailLen = budget - headLen;
+  let head = text.slice(0, headLen);
+  let tail = tailLen > 0 ? text.slice(text.length - tailLen) : '';
+
+  // Avoid splitting UTF-16 surrogate pairs at truncation boundaries.
+  if (head.length > 0 && /[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  if (tail.length > 0 && /^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
+
+  const actualOmitted = text.length - head.length - tail.length;
+  if (actualOmitted !== omitted) {
+    let adjustedMarker = makeMarker(actualOmitted);
+    while (head.length + adjustedMarker.length + tail.length > limit) {
+      const overflow = head.length + adjustedMarker.length + tail.length - limit;
+      if (tail.length >= overflow) {
+        tail = tail.slice(overflow);
+        if (tail.length > 0 && /^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
+      } else if (head.length > 0) {
+        head = head.slice(0, Math.max(0, head.length - overflow));
+        if (head.length > 0 && /[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+      } else {
+        break;
+      }
+      adjustedMarker = makeMarker(text.length - head.length - tail.length);
+    }
+    marker = adjustedMarker;
+  }
+
+  return `${head}${marker}${tail}`;
+}
 
 export function cloneTranscriptSteps(steps: readonly SubagentTranscriptStep[]): SubagentTranscriptStep[] {
   return steps.map(step => ({...step}));
@@ -32,7 +108,7 @@ export function formatSubagentNotification(options: {
         .trim()
         .slice(0, max),
     );
-  const body = esc(options.summary.trim().slice(0, 4000)) || '(no summary text returned)';
+  const body = esc(truncateBalanced(options.summary.trim(), 4000)) || '(no summary text returned)';
   const siblings = options.runningSiblings?.slice(0, MAX_NOTIFICATION_SIBLINGS) ?? [];
   const siblingBlock = siblings.length
     ? [
@@ -197,7 +273,7 @@ export function extractTranscriptSteps(
     }
   }
   if (lastAssistantText) {
-    steps.push({kind: 'text', text: lastAssistantText.slice(0, 4000)});
+    steps.push({kind: 'text', text: truncateBalanced(lastAssistantText, 4000)});
   }
   return {steps, toolCount, lastAssistantText};
 }

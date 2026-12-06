@@ -79,7 +79,9 @@ export class ApplyPatchRuntime {
       if ((expected === 'new') !== (snapshot.content === null))
         throw new PatchError(
           'PATCH_MISMATCH',
-          expected === 'new' ? 'A destination already exists.' : 'A patch source does not exist.',
+          expected === 'new'
+            ? `A destination already exists. (${target.key})`
+            : `A patch source does not exist. (${target.key})`,
         );
       const result: PatchChange = {
         snapshot,
@@ -96,8 +98,9 @@ export class ApplyPatchRuntime {
       else {
         const caseMove = op.move && caseOnlyMove(located.get(op.path)!, located.get(op.move)!) ? true : undefined;
         const {target, snapshot: before} = take(op.path, caseMove);
-        if (before.content === null) throw new PatchError('PATCH_MISMATCH', 'A patch source does not exist.');
-        const after = updateFile(before.content, op.chunks);
+        if (before.content === null)
+          throw new PatchError('PATCH_MISMATCH', `A patch source does not exist. (${target.key})`);
+        const after = updateFile(before.content, op.chunks, target.key);
         if (op.move) {
           const destination = change(op.move, after, 'new', caseMove);
           destination.moveFrom = before;
@@ -143,7 +146,7 @@ export class ApplyPatchRuntime {
     const alias = files.snapshot(target.path, target.base);
     if (alias.content === null) return;
     if (alias.dev !== source.snapshot.dev || alias.ino !== source.snapshot.ino)
-      throw new PatchError('PATCH_MISMATCH', 'A destination already exists.');
+      throw new PatchError('PATCH_MISMATCH', `A destination already exists. (${changeId(target)})`);
     destination.recaseFrom = source;
   }
 
@@ -222,7 +225,7 @@ export class ApplyPatchRuntime {
       const snapshot = files.snapshot(target.relative, target.base, exactName);
       if (target.key !== snapshot.path) snapshot.identity = target.key;
       if (snapshot.hash !== entry.afterHash || (snapshot.content !== null && snapshot.mode !== entry.afterMode))
-        throw new PatchError('CHECKPOINT_CONFLICT', 'A file changed after the checkpoint.');
+        throw new PatchError('CHECKPOINT_CONFLICT', `A file changed after the checkpoint. (${target.key})`);
       return {
         snapshot,
         after: entry.before,
@@ -306,7 +309,7 @@ export class ApplyPatchRuntime {
         exact.has(target.key) ||
         (previous !== undefined && caseMoves.get(target.key) !== previous && caseMoves.get(previous) !== target.key)
       )
-        throw new PatchError('INVALID_PATCH', 'Patch paths overlap or collide.');
+        throw new PatchError('INVALID_PATCH', `Patch paths overlap or collide. (${target.key})`);
       exact.add(target.key);
       touched.set(collision, target.key);
       if (

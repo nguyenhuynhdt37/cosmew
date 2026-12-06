@@ -1,5 +1,6 @@
 import {closeSync, constants, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {StringDecoder} from 'node:string_decoder';
 import {parseArgs} from 'node:util';
 import {
   BYPASS_PERMISSIONS_WARNING,
@@ -30,8 +31,10 @@ import {
   waitForHeadlessMetadata,
 } from './bootstrap/headless';
 import {writeMcpNotices} from './bootstrap/mcp';
+import {runWithMcpClient} from './bootstrap/mcp-interactions';
 import {ExecTimings} from './exec-timings';
 import {ChatInput} from './input';
+import {installStdoutEpipeGuard, isBrokenPipeError} from './startup-error';
 
 export {redactJsonValue} from './bootstrap/headless';
 
@@ -105,6 +108,37 @@ function loadJsonSchemaArg(raw: string): string {
   } finally {
     closeSync(fd);
   }
+}
+
+const MAX_STDIN_PROMPT_BYTES = 1_048_576;
+
+/** Read UTF-8 prompt input from a readable stream without splitting multibyte characters across chunks. */
+export async function readBoundedStdin(
+  stream: AsyncIterable<Buffer | Uint8Array | string> = process.stdin,
+  signal?: AbortSignal,
+  maxBytes = MAX_STDIN_PROMPT_BYTES,
+): Promise<string> {
+  const decoder = new StringDecoder('utf8');
+  let bytes = 0;
+  let text = '';
+  for await (const chunk of stream) {
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    const buf = Buffer.isBuffer(chunk)
+      ? chunk
+      : typeof chunk === 'string'
+        ? Buffer.from(chunk, 'utf8')
+        : Buffer.from(chunk);
+    bytes += buf.byteLength;
+    if (bytes > maxBytes) {
+      const limitError = new FutrynError('INVALID_INPUT');
+      limitError.message = 'Standard input exceeds the 1 MiB prompt limit.';
+      throw limitError;
+    }
+    text += decoder.write(buf);
+  }
+  text += decoder.end();
+  if (signal?.aborted) throw new FutrynError('CANCELLED');
+  return text;
 }
 
 export async function execCli(args: string[]): Promise<number> {
@@ -226,6 +260,7 @@ export async function execCli(args: string[]): Promise<number> {
   timings?.mark('cliParsedMs');
   const interactive = !!process.stdin.isTTY && options.prompt !== '-';
   const controller = new AbortController();
+  const epipe = installStdoutEpipeGuard(controller);
   try {
     return await withApplication<number>(
       {
@@ -234,15 +269,7 @@ export async function execCli(args: string[]): Promise<number> {
         destroyStdinOnInterrupt: options.prompt === '-',
         beforeStartup: async signal => {
           if (options.prompt === '-') {
-            const chunks: Buffer[] = [];
-            let bytes = 0;
-            for await (const chunk of process.stdin) {
-              bytes += Buffer.byteLength(chunk);
-              if (bytes > 1_048_576) throw new FutrynError('INVALID_INPUT');
-              chunks.push(Buffer.from(chunk));
-            }
-            if (signal.aborted) throw new FutrynError('CANCELLED');
-            options.prompt = Buffer.concat(chunks).toString('utf8');
+            options.prompt = await readBoundedStdin(process.stdin, signal);
             if (!options.prompt.trim()) return {done: true, result: 64};
           }
           timings?.mark('startupStartedMs');
@@ -259,8 +286,9 @@ export async function execCli(args: string[]): Promise<number> {
         },
       },
       async (app, signal) => runExec(app, options, signal, interactive, timings),
-    );
+    ).then(code => (epipe.broken ? 0 : code));
   } catch (error) {
+    if (epipe.broken || isBrokenPipeError(error)) return 0;
     const safe = controller.signal.aborted
       ? new FutrynError('CANCELLED')
       : error instanceof FutrynError
@@ -269,7 +297,8 @@ export async function execCli(args: string[]): Promise<number> {
     process.stderr.write(JSON.stringify(safe) + '\n');
     return safe.code === 'INVALID_INPUT' ? 64 : 1;
   } finally {
-    if (timings) process.stdout.write(JSON.stringify(timings.record()) + '\n');
+    if (timings && !epipe.broken) process.stdout.write(JSON.stringify(timings.record()) + '\n');
+    epipe.dispose();
   }
 }
 
@@ -315,441 +344,465 @@ export async function runExec(
   interactive = false,
   timings?: ExecTimings,
 ): Promise<number> {
-  let seq = 0;
-  // Off retains the existing JSONL envelope for chat and goal execution.
-  let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : '1.90';
-  const redact = (text: string) => app.redactor.text(text);
-  const emit = (event: WithoutEnvelope<HeadlessEvent>) => {
-    if (options.json)
-      process.stdout.write(JSON.stringify(redactJsonValue({...event, contractVersion, seq: ++seq}, redact)) + '\n');
-  };
-  const failed = (error: FutrynError) => {
-    emit({type: 'turn.failed', error: {code: error.code, message: error.message}});
-    if (!options.json) process.stderr.write(JSON.stringify(redactJsonValue(error, redact)) + '\n');
-  };
-  const goal =
-    options.goal === undefined
-      ? undefined
-      : goalStartSpecSchema.safeParse({
-          objective: options.goal,
-          ...(options.maxTurns !== undefined ? {maxTurns: Math.min(options.maxTurns, GOAL_LIMITS.maxTurnsCap)} : {}),
-          ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
-          ...(options.maxTimeMs !== undefined ? {maxDurationMs: options.maxTimeMs} : {}),
-        });
-  if (goal && (!goal.success || options.prompt !== undefined)) {
-    failed(new FutrynError('INVALID_INPUT'));
-    return 64;
-  }
-  let compiledSchema: CompiledOutputSchema | undefined;
-  if (options.jsonSchema !== undefined) {
-    try {
-      compiledSchema = compileOutputJsonSchema(options.jsonSchema);
-    } catch {
+  const epipeController = new AbortController();
+  const epipe = installStdoutEpipeGuard(epipeController);
+  try {
+    const runSignal = signal ? AbortSignal.any([signal, epipeController.signal]) : epipeController.signal;
+    let seq = 0;
+    // Off retains the existing JSONL envelope for chat and goal execution.
+    let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : '1.90';
+    const redact = (text: string) => app.redactor.text(text);
+    const writeStdout = (text: string) => {
+      if (!epipe.broken) process.stdout.write(text);
+    };
+    const emit = (event: WithoutEnvelope<HeadlessEvent>) => {
+      if (options.json)
+        writeStdout(JSON.stringify(redactJsonValue({...event, contractVersion, seq: ++seq}, redact)) + '\n');
+    };
+    const failed = (error: FutrynError) => {
+      emit({type: 'turn.failed', error: {code: error.code, message: error.message}});
+      if (!options.json && !epipe.broken) process.stderr.write(JSON.stringify(redactJsonValue(error, redact)) + '\n');
+    };
+    const goal =
+      options.goal === undefined
+        ? undefined
+        : goalStartSpecSchema.safeParse({
+            objective: options.goal,
+            ...(options.maxTurns !== undefined ? {maxTurns: Math.min(options.maxTurns, GOAL_LIMITS.maxTurnsCap)} : {}),
+            ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
+            ...(options.maxTimeMs !== undefined ? {maxDurationMs: options.maxTimeMs} : {}),
+          });
+    if (goal && (!goal.success || options.prompt !== undefined)) {
       failed(new FutrynError('INVALID_INPUT'));
       return 64;
     }
-  }
-  if (!options.workspace) {
-    failed(new FutrynError('POLICY'));
-    return goal ? 1 : 2;
-  }
-  let reusedVerification = false;
-  let firstModelFailure: ReturnType<typeof headlessSelectionFailure> | undefined;
-  const client = app.createFutrynClient(
-    options.workspace,
-    {},
-    {
-      exec: {
-        onFirstModelFailure: failure => {
-          if (!reusedVerification) return;
-          firstModelFailure = headlessSelectionFailure(failure);
-          return firstModelFailure.error;
+    let compiledSchema: CompiledOutputSchema | undefined;
+    if (options.jsonSchema !== undefined) {
+      try {
+        compiledSchema = compileOutputJsonSchema(options.jsonSchema);
+      } catch {
+        failed(new FutrynError('INVALID_INPUT'));
+        return 64;
+      }
+    }
+    if (!options.workspace) {
+      failed(new FutrynError('POLICY'));
+      return goal ? 1 : 2;
+    }
+    let reusedVerification = false;
+    let firstModelFailure: ReturnType<typeof headlessSelectionFailure> | undefined;
+    const client = app.createFutrynClient(
+      options.workspace,
+      {},
+      {
+        exec: {
+          onFirstModelFailure: failure => {
+            if (!reusedVerification) return;
+            firstModelFailure = headlessSelectionFailure(failure);
+            return firstModelFailure.error;
+          },
         },
       },
-    },
-  );
-  try {
-    if (options.resume) {
-      client.resumeSession(options.resume);
-    } else if (options.continueLatest) {
-      const latest = client.listSessions()[0];
-      if (latest) client.resumeSession(latest.id);
-    }
-  } catch {
-    failed(new FutrynError('NOT_FOUND'));
-    return goal ? 1 : 2;
-  }
-  try {
-    if (options.account) client.useAccount(options.account);
-    if (options.model) client.selectModel(options.model);
-    if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
-    if (client.verification().mode !== 'off') contractVersion = '1.98';
-  } catch {
-    failed(new FutrynError('AUTH'));
-    return goal ? 1 : 2;
-  }
-  if (options.addDirs?.length) {
+    );
     try {
-      for (const dir of options.addDirs) client.addAdditionalDirectory(dir, {persist: false});
+      if (options.resume) {
+        client.resumeSession(options.resume);
+      } else if (options.continueLatest) {
+        const latest = client.listSessions()[0];
+        if (latest) client.resumeSession(latest.id);
+      }
     } catch (error) {
-      failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
-      return error instanceof FutrynError && error.code === 'POLICY' ? (goal ? 1 : 2) : 64;
+      const resolved = error instanceof FutrynError ? error : new FutrynError('NOT_FOUND');
+      failed(resolved);
+      if (resolved.code === 'INVALID_INPUT') return 64;
+      if (resolved.code === 'STORAGE') return 1;
+      return goal ? 1 : 2;
     }
-  }
-  if (!goal && (options.maxTurns !== undefined || options.maxBudgetUsd !== undefined)) {
     try {
-      client.setTurnBudget({
-        ...(options.maxTurns !== undefined ? {maxSteps: options.maxTurns} : {}),
-        ...(options.maxBudgetUsd !== undefined ? {maxCostUSD: options.maxBudgetUsd} : {}),
-      });
-    } catch {
-      failed(new FutrynError('INVALID_INPUT'));
-      return 64;
+      if (options.account) client.useAccount(options.account);
+      if (options.model) client.selectModel(options.model);
+      if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
+      if (client.verification().mode !== 'off') contractVersion = '1.98';
+    } catch (error) {
+      const resolved = error instanceof FutrynError ? error : new FutrynError('AUTH');
+      failed(resolved);
+      if (resolved.code === 'INVALID_INPUT') return 64;
+      if (resolved.code === 'STORAGE') return 1;
+      return goal ? 1 : 2;
     }
-  }
-  const extraInstructionParts = [
-    options.systemPrompt?.trim(),
-    options.appendSystemPrompt?.trim(),
-    compiledSchema
-      ? `Output format requirement: your final answer MUST be a single raw JSON value (no prose, no markdown fences) strictly conforming to this JSON Schema:\n${JSON.stringify(compiledSchema.schema)}`
-      : undefined,
-  ].filter((part): part is string => !!part);
-  if (extraInstructionParts.length) {
-    try {
-      client.setAdditionalInstructions(extraInstructionParts.join('\n\n'));
-    } catch {
-      failed(new FutrynError('INVALID_INPUT'));
-      return 64;
-    }
-  }
-  timings?.mark('verifyStartedMs');
-  const forceVerification = options.verifyAccount || process.env.COSMEW_EXEC_VERIFY_ACCOUNT === 'always';
-  const verified = await verifyHeadlessSelection(client, signal, !forceVerification);
-  timings?.mark('verifyFinishedMs');
-  if (!verified.ok) {
-    failed(verified.error);
-    return goal ? 1 : verified.exitCode;
-  }
-  reusedVerification = verified.cached === true;
-  try {
-    // Await missing effort metadata only if it can affect the request. Cached levels or known
-    // lack of reasoning support suffice. With no preference, the provider default is usable.
-    // The exec client skips advisory enrichment on send so the resolved effort stays stable.
-    if (options.effort === undefined || options.effort === 'default')
-      await waitForHeadlessMetadata(client.refreshModelMetadata({effortOnly: true}), signal);
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
-    if (options.effort !== undefined || options.fast) await applyExecModelPreferences(client, options, signal);
-  } catch (error) {
-    failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
-    return signal?.aborted ? 1 : 64;
-  }
-  client.setToolsEnabled(true);
-  client.setUserInputAvailable(false);
-  // A headless run never asks about repository settings: untrusted ones stay tightening-only.
-  client.setSettingsTrustPrompts(false);
-  client.setPromptsAvailable(interactive);
-  const launchMode = options.permissions?.mode;
-  if (launchMode) client.setPermissionMode(launchMode);
-  // Warnings go to stderr: stdout stays the model's answer (or the JSON event stream).
-  if (client.permissionMode() === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
-  for (const pending of client.permissionSettings().pendingTrust)
-    process.stderr.write(
-      `Notice: ignoring the loosening parts of ${pending.path} (untrusted repository settings: ${pending.grants.join('; ')}). Approve it once in the TUI to use them.\n`,
-    );
-  if (!client.status().toolsEnabled) {
-    failed(new FutrynError('AUTH'));
-    return goal ? 1 : 2;
-  }
-  timings?.mark('mcpStartedMs');
-  try {
-    writeMcpNotices(await app.connectMcp(signal));
-  } catch (error) {
-    if (signal?.aborted) {
-      failed(error instanceof FutrynError ? error : new FutrynError('CANCELLED'));
-      return 1;
-    }
-    process.stderr.write('Notice: MCP servers were not started.\n');
-  } finally {
-    timings?.mark('mcpSettledMs');
-  }
-  if (client.verification().mode !== 'off' && (options.resume || options.continueLatest) && client.activeSession()) {
-    const recovered = await client.checkVerificationFreshness();
-    if (recovered.verdict) {
-      if (options.json)
-        emit({
-          type: 'verification',
-          phase: 'restored',
-          verdict: recovered.verdict,
-          freshness: recovered.freshness,
-        });
-      else {
-        const notice = formatResumeVerificationNotice(recovered);
-        if (notice) process.stderr.write(redact(notice) + '\n');
-      }
-    }
-  }
-  let input: ChatInput | undefined;
-  let approvals = Promise.resolve();
-  const unsubscribe = client.onInteractionEvent(event => {
-    emit(event);
-    if (event.type !== 'permission.requested') return;
-    const request = event.request;
-    approvals = approvals.then(async () => {
-      let decision: 'once' | 'deny' = 'deny';
-      if (interactive && !signal?.aborted) {
-        input ??= new ChatInput(signal);
-        try {
-          const prefix = request.subagent
-            ? `[Subagent ${request.subagent.agentType} (${request.subagent.description})] `
-            : '';
-          const answer = await input.ask(
-            app.redactor.text(`${prefix}${request.action} → ${request.target}. Allow once? [y/N]`),
-          );
-          if (/^y(?:es)?$/i.test(answer) && !signal?.aborted) decision = 'once';
-        } catch {
-          // EOF/cancellation refuses the operation.
-        }
-      }
+    if (options.addDirs?.length) {
       try {
-        client.resolvePermission(request.approvalId, request.scopeHash, decision);
-      } catch {
-        // Abort/expiry may already have settled it.
-      }
-    });
-  });
-  let fallbackUsed = false;
-  try {
-    if (goal?.success) {
-      const stopGoalEvents = client.observeGoal(event => emit({type: 'goal', event}));
-      try {
-        if (signal?.aborted) throw new FutrynError('CANCELLED');
-        timings?.mark('turnSubmittedMs');
-        client.startGoal(goal.data);
-        const final = await client.waitForGoal(signal);
-        if (!signal?.aborted && firstModelFailure) {
-          failed(firstModelFailure.error);
-          return 1;
-        }
-        const summary = redact(final?.stopReason ?? final?.lastVerdict?.summary ?? 'Goal result unavailable.');
-        if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, summary);
-        else if (!options.json) process.stdout.write(summary + '\n');
-        if (signal?.aborted) return 1;
-        if (final?.status === 'completed') return 0;
-        if (final?.status === 'blocked' || final?.status === 'budget_limited') return 4;
-        return 1;
-      } finally {
-        stopGoalEvents();
-      }
-    }
-    let gatingVerdict: VerificationVerdict | undefined;
-    let latestVerdict: VerificationVerdict | undefined;
-    const runTurn = async (message: string) => {
-      let sawToolActivity = false;
-      const execute = async () => {
-        let text = '';
-        let roundStart = 0;
-        let roundHadTools = false;
-        let provisionalText = '';
-        timings?.mark('turnSubmittedMs');
-        for await (const event of client.sendMessage(message, {
-          signal,
-          ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
-        })) {
-          if (event.type === 'started') {
-            // Text-only continuations extend the answer, including splits inside a JSON value.
-            // A tool round is commentary leading into a fresh answer.
-            if (roundHadTools) text = '';
-            roundStart = text.length;
-            roundHadTools = false;
-          }
-          if (event.type === 'verification.updated' && event.continuing) {
-            if (!compiledSchema && text) provisionalText += text + '\n\n';
-            text = '';
-          }
-          if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
-          if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
-            roundHadTools = true;
-            sawToolActivity = true;
-          }
-          if (event.type === 'textDelta') {
-            if (compiledSchema && event.source !== undefined) {
-              if (event.source !== 'host-verification')
-                process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
-            } else text += event.text;
-          }
-          if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
-          if (event.type === 'context.compacted' && !options.json)
-            process.stderr.write(
-              `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
-            );
-          if (event.type === 'verification.started')
-            emit({type: 'verification', phase: 'started', verdict: event.verdict});
-          else if (event.type === 'verification.updated') {
-            if (!options.json && event.verdict.qaActivity) {
-              const check = projectVerificationCheckStatus({
-                mode: event.verdict.mode,
-                settingsMode: event.verdict.mode,
-                verdict: event.verdict,
-              });
-              process.stderr.write(redact(check.shortLabel) + '\n');
-            }
-            emit({
-              type: 'verification',
-              phase: 'updated',
-              verdict: event.verdict,
-              ...(event.continuing ? {continuing: true} : {}),
-            });
-          } else if (event.type === 'verification.completed') {
-            const {verdict} = event;
-            latestVerdict = verdict;
-            if (
-              (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory)) ||
-              (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
-              (verdict.mode === 'adaptive' &&
-                verdict.criteria.some(
-                  criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
-                ))
-            )
-              gatingVerdict ??= verdict;
-            emit({type: 'verification', phase: 'completed', verdict});
-          } else emit(event);
-        }
-        return provisionalText + text;
-      };
-      try {
-        return await execute();
+        for (const dir of options.addDirs) client.addAdditionalDirectory(dir, {persist: false});
       } catch (error) {
-        const retryableForFallback =
-          error instanceof FutrynError && (error.code === 'RATE_LIMIT' || error.code === 'TRANSPORT');
-        if (
-          options.fallbackModel &&
-          !fallbackUsed &&
-          !sawToolActivity &&
-          !signal?.aborted &&
-          retryableForFallback &&
-          options.fallbackModel !== client.status().selection?.modelId
-        ) {
-          fallbackUsed = true;
-          process.stderr.write(
-            `Notice: primary model failed (${error.code}); retrying once with fallback model ${app.redactor.text(options.fallbackModel)}.\n`,
-          );
-          client.selectModel(options.fallbackModel);
-          return await execute();
-        }
-        throw error;
+        failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
+        return error instanceof FutrynError && error.code === 'POLICY' ? (goal ? 1 : 2) : 64;
       }
-    };
-    const drainBackgroundTasks = async (finalText: string) => {
-      let noticed = false;
-      let wake: (() => void) | undefined;
-      const notice = () => {
-        noticed = true;
-        wake?.();
-      };
-      const stopNotices = client.onSubagentNotice(notice);
-      const stopTaskNotices = client.onBackgroundTaskEvent(event => {
-        if (event.type === 'task.finished') notice();
-      });
-      const abortWake = () => wake?.();
-      signal?.addEventListener('abort', abortWake);
+    }
+    if (!goal && (options.maxTurns !== undefined || options.maxBudgetUsd !== undefined)) {
       try {
-        while (!signal?.aborted) {
-          let queued = client.takeQueuedMessage();
-          if (queued === undefined) {
-            const running = client.backgroundTasks().filter(task => task.status === 'running');
-            if (!running.length) break;
-            if (running.every(task => task.kind === 'shell' && task.tty)) {
-              // With only interactive terminals left, no one in exec can supply their input.
-              await Promise.all(running.map(task => client.stopBackgroundTask(task.id, {notifyParent: false})));
-              if (signal?.aborted) break;
-              // A terminal could have exited naturally before its stop took effect.
-              queued = client.takeQueuedMessage();
-              if (queued === undefined) break;
-            }
-          }
-          if (queued !== undefined) {
-            finalText = await runTurn(queued);
-            continue;
-          }
-          // Pipe shells and background subagents still deliver through the durable inbox.
-          await new Promise<void>(resolve => {
-            wake = resolve;
-            const timer = setTimeout(resolve, 500);
-            if (noticed) resolve();
-            void Promise.resolve().then(() => timer.unref?.());
+        client.setTurnBudget({
+          ...(options.maxTurns !== undefined ? {maxSteps: options.maxTurns} : {}),
+          ...(options.maxBudgetUsd !== undefined ? {maxCostUSD: options.maxBudgetUsd} : {}),
+        });
+      } catch {
+        failed(new FutrynError('INVALID_INPUT'));
+        return 64;
+      }
+    }
+    const extraInstructionParts = [
+      options.systemPrompt?.trim(),
+      options.appendSystemPrompt?.trim(),
+      compiledSchema
+        ? `Output format requirement: your final answer MUST be a single raw JSON value (no prose, no markdown fences) strictly conforming to this JSON Schema:\n${JSON.stringify(compiledSchema.schema)}`
+        : undefined,
+    ].filter((part): part is string => !!part);
+    if (extraInstructionParts.length) {
+      try {
+        client.setAdditionalInstructions(extraInstructionParts.join('\n\n'));
+      } catch {
+        failed(new FutrynError('INVALID_INPUT'));
+        return 64;
+      }
+    }
+    timings?.mark('verifyStartedMs');
+    const forceVerification = options.verifyAccount || process.env.COSMEW_EXEC_VERIFY_ACCOUNT === 'always';
+    const verified = await verifyHeadlessSelection(client, runSignal, !forceVerification);
+    timings?.mark('verifyFinishedMs');
+    if (!verified.ok) {
+      if (epipe.broken) return 0;
+      failed(verified.error);
+      return goal ? 1 : verified.exitCode;
+    }
+    reusedVerification = verified.cached === true;
+    try {
+      // Await missing effort metadata only if it can affect the request. Cached levels or known
+      // lack of reasoning support suffice. With no preference, the provider default is usable.
+      // The exec client skips advisory enrichment on send so the resolved effort stays stable.
+      if (options.effort === undefined || options.effort === 'default')
+        await waitForHeadlessMetadata(client.refreshModelMetadata({effortOnly: true}), runSignal);
+      if (runSignal.aborted) throw new FutrynError('CANCELLED');
+      if (options.effort !== undefined || options.fast) await applyExecModelPreferences(client, options, runSignal);
+    } catch (error) {
+      if (epipe.broken) return 0;
+      failed(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT'));
+      return runSignal.aborted ? 1 : 64;
+    }
+    client.setToolsEnabled(true);
+    client.setUserInputAvailable(false);
+    // A headless run never asks about repository settings: untrusted ones stay tightening-only.
+    client.setSettingsTrustPrompts(false);
+    client.setPromptsAvailable(interactive);
+    const launchMode = options.permissions?.mode;
+    if (launchMode) client.setPermissionMode(launchMode);
+    // Warnings go to stderr: stdout stays the model's answer (or the JSON event stream).
+    if (client.permissionMode() === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
+    for (const pending of client.permissionSettings().pendingTrust)
+      process.stderr.write(
+        `Notice: ignoring the loosening parts of ${pending.path} (untrusted repository settings: ${pending.grants.join('; ')}). Approve it once in the TUI to use them.\n`,
+      );
+    if (!client.status().toolsEnabled) {
+      failed(new FutrynError('AUTH'));
+      return goal ? 1 : 2;
+    }
+    timings?.mark('mcpStartedMs');
+    try {
+      writeMcpNotices(await app.connectMcp(runSignal));
+    } catch (error) {
+      if (epipe.broken) return 0;
+      if (runSignal.aborted) {
+        failed(error instanceof FutrynError ? error : new FutrynError('CANCELLED'));
+        return 1;
+      }
+      process.stderr.write('Notice: MCP servers were not started.\n');
+    } finally {
+      timings?.mark('mcpSettledMs');
+    }
+    if (client.verification().mode !== 'off' && (options.resume || options.continueLatest) && client.activeSession()) {
+      const recovered = await client.checkVerificationFreshness();
+      if (recovered.verdict) {
+        if (options.json)
+          emit({
+            type: 'verification',
+            phase: 'restored',
+            verdict: recovered.verdict,
+            freshness: recovered.freshness,
           });
-          wake = undefined;
-          noticed = false;
+        else {
+          const notice = formatResumeVerificationNotice(recovered);
+          if (notice) process.stderr.write(redact(notice) + '\n');
         }
-      } finally {
-        stopNotices();
-        stopTaskNotices();
-        signal?.removeEventListener('abort', abortWake);
       }
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
-      return finalText;
-    };
-    let finalText = await drainBackgroundTasks(await runTurn(options.prompt!));
-    const verdict = gatingVerdict ?? latestVerdict;
-    if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
-      const check = projectVerificationCheckStatus({
-        mode: verdict.mode,
-        settingsMode: client.verification().settingsMode,
-        verdict,
-      });
-      process.stderr.write(redact(`Verification (${verdict.mode}) ${check.shortLabel}. ${check.detail}`) + '\n');
     }
-    if (compiledSchema) {
-      const checkOutput = () => {
-        const extracted = extractStructuredJson(finalText);
-        if (!extracted.ok) return {ok: false as const, reason: extracted.reason};
-        const valid = compiledSchema.validate(extracted.value);
-        if (!valid.ok) return {ok: false as const, reason: valid.summary};
-        return {ok: true as const, canonicalText: extracted.canonicalText};
-      };
-      let checked = checkOutput();
-      if (!checked.ok && !signal?.aborted) {
-        const mode = client.verification().mode;
-        if (mode !== 'off') client.setVerificationMode('off', 'run');
+    let input: ChatInput | undefined;
+    let approvals = Promise.resolve();
+    const unsubscribe = client.onInteractionEvent(event => {
+      emit(event);
+      if (event.type !== 'permission.requested') return;
+      const request = event.request;
+      approvals = approvals.then(async () => {
+        let decision: 'once' | 'deny' = 'deny';
+        if (interactive && !runSignal.aborted) {
+          input ??= new ChatInput(runSignal);
+          try {
+            const prefix = request.subagent
+              ? `[Subagent ${request.subagent.agentType} (${request.subagent.description})] `
+              : '';
+            const answer = await input.ask(
+              app.redactor.text(`${prefix}${request.action} → ${request.target}. Allow once? [y/N]`),
+            );
+            if (/^y(?:es)?$/i.test(answer) && !runSignal.aborted) decision = 'once';
+          } catch {
+            // EOF/cancellation refuses the operation.
+          }
+        }
         try {
-          finalText = await drainBackgroundTasks(
-            await runTurn(
-              `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
-            ),
-          );
-        } finally {
-          if (mode !== 'off') client.setVerificationMode(mode, 'run');
+          client.resolvePermission(request.approvalId, request.scopeHash, decision);
+        } catch {
+          // Abort/expiry may already have settled it.
         }
-        checked = checkOutput();
+      });
+    });
+    let fallbackUsed = false;
+    try {
+      if (goal?.success) {
+        const stopGoalEvents = client.observeGoal(event => emit({type: 'goal', event}));
+        try {
+          if (runSignal.aborted) throw new FutrynError('CANCELLED');
+          timings?.mark('turnSubmittedMs');
+          client.startGoal(goal.data);
+          const final = await runWithMcpClient(client, () => client.waitForGoal(runSignal));
+          if (epipe.broken) return 0;
+          if (!runSignal.aborted && firstModelFailure) {
+            failed(firstModelFailure.error);
+            return 1;
+          }
+          const summary = redact(final?.stopReason ?? final?.lastVerdict?.summary ?? 'Goal result unavailable.');
+          if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, summary);
+          else if (!options.json) writeStdout(summary + '\n');
+          if (runSignal.aborted) return 1;
+          if (final?.status === 'completed') return 0;
+          if (final?.status === 'blocked' || final?.status === 'budget_limited') return 4;
+          return 1;
+        } finally {
+          stopGoalEvents();
+        }
       }
-      if (!checked.ok) {
-        const err = new FutrynError('PROTOCOL');
-        err.message = `Structured output failed JSON Schema validation: ${checked.reason}`;
-        throw err;
+      let gatingVerdict: VerificationVerdict | undefined;
+      let latestVerdict: VerificationVerdict | undefined;
+      const runTurn = async (message: string) => {
+        let sawToolActivity = false;
+        const execute = async () => {
+          let text = '';
+          let roundStart = 0;
+          let roundHadTools = false;
+          let provisionalText = '';
+          timings?.mark('turnSubmittedMs');
+          await runWithMcpClient(client, async () => {
+            for await (const event of client.sendMessage(message, {
+              signal: runSignal,
+              ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
+            })) {
+              if (event.type === 'started') {
+                // Text-only continuations extend the answer, including splits inside a JSON value.
+                // A tool round is commentary leading into a fresh answer.
+                if (roundHadTools) text = '';
+                roundStart = text.length;
+                roundHadTools = false;
+              }
+              if (event.type === 'verification.updated' && event.continuing) {
+                if (!compiledSchema && text) provisionalText += text + '\n\n';
+                text = '';
+              }
+              if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
+              if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
+                roundHadTools = true;
+                sawToolActivity = true;
+              }
+              if (event.type === 'textDelta') {
+                if (compiledSchema && event.source !== undefined) {
+                  if (event.source !== 'host-verification')
+                    process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
+                } else text += event.text;
+              }
+              if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
+              if (event.type === 'context.compacted' && !options.json)
+                process.stderr.write(
+                  `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
+                );
+              if (event.type === 'verification.started')
+                emit({type: 'verification', phase: 'started', verdict: event.verdict});
+              else if (event.type === 'verification.updated') {
+                if (!options.json && event.verdict.qaActivity) {
+                  const check = projectVerificationCheckStatus({
+                    mode: event.verdict.mode,
+                    settingsMode: event.verdict.mode,
+                    verdict: event.verdict,
+                  });
+                  process.stderr.write(redact(check.shortLabel) + '\n');
+                }
+                emit({
+                  type: 'verification',
+                  phase: 'updated',
+                  verdict: event.verdict,
+                  ...(event.continuing ? {continuing: true} : {}),
+                });
+              } else if (event.type === 'verification.completed') {
+                const {verdict} = event;
+                latestVerdict = verdict;
+                if (
+                  (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory)) ||
+                  (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
+                  (verdict.mode === 'adaptive' &&
+                    verdict.criteria.some(
+                      criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
+                    ))
+                )
+                  gatingVerdict ??= verdict;
+                emit({type: 'verification', phase: 'completed', verdict});
+              } else emit(event);
+            }
+          });
+          return provisionalText + text;
+        };
+        try {
+          return await execute();
+        } catch (error) {
+          const retryableForFallback =
+            error instanceof FutrynError && (error.code === 'RATE_LIMIT' || error.code === 'TRANSPORT');
+          if (
+            options.fallbackModel &&
+            !fallbackUsed &&
+            !sawToolActivity &&
+            !runSignal.aborted &&
+            retryableForFallback &&
+            options.fallbackModel !== client.status().selection?.modelId
+          ) {
+            fallbackUsed = true;
+            process.stderr.write(
+              `Notice: primary model failed (${error.code}); retrying once with fallback model ${app.redactor.text(options.fallbackModel)}.\n`,
+            );
+            client.selectModel(options.fallbackModel);
+            return await execute();
+          }
+          throw error;
+        }
+      };
+      const drainBackgroundTasks = async (finalText: string) => {
+        let noticed = false;
+        let wake: (() => void) | undefined;
+        const notice = () => {
+          noticed = true;
+          wake?.();
+        };
+        const stopNotices = client.onSubagentNotice(notice);
+        const stopTaskNotices = client.onBackgroundTaskEvent(event => {
+          if (event.type === 'task.finished') notice();
+        });
+        const abortWake = () => wake?.();
+        runSignal.addEventListener('abort', abortWake);
+        try {
+          while (!runSignal.aborted) {
+            let queued = client.takeQueuedMessage();
+            if (queued === undefined) {
+              const running = client.backgroundTasks().filter(task => task.status === 'running');
+              if (!running.length) break;
+              if (running.every(task => task.kind === 'shell' && task.tty)) {
+                // With only interactive terminals left, no one in exec can supply their input.
+                await Promise.all(running.map(task => client.stopBackgroundTask(task.id, {notifyParent: false})));
+                if (runSignal.aborted) break;
+                // A terminal could have exited naturally before its stop took effect.
+                queued = client.takeQueuedMessage();
+                if (queued === undefined) break;
+              }
+            }
+            if (queued !== undefined) {
+              finalText = await runTurn(queued);
+              continue;
+            }
+            // Pipe shells and background subagents still deliver through the durable inbox.
+            await new Promise<void>(resolve => {
+              wake = resolve;
+              const timer = setTimeout(resolve, 500);
+              if (noticed) resolve();
+              void Promise.resolve().then(() => timer.unref?.());
+            });
+            wake = undefined;
+            noticed = false;
+          }
+        } finally {
+          stopNotices();
+          stopTaskNotices();
+          runSignal.removeEventListener('abort', abortWake);
+        }
+        if (runSignal.aborted) throw new FutrynError('CANCELLED');
+        return finalText;
+      };
+      let finalText = await drainBackgroundTasks(await runTurn(options.prompt!));
+      const verdict = gatingVerdict ?? latestVerdict;
+      if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
+        const check = projectVerificationCheckStatus({
+          mode: verdict.mode,
+          settingsMode: client.verification().settingsMode,
+          verdict,
+        });
+        process.stderr.write(redact(`Verification (${verdict.mode}) ${check.shortLabel}. ${check.detail}`) + '\n');
       }
-      finalText = checked.canonicalText;
+      if (compiledSchema) {
+        const checkOutput = () => {
+          const extracted = extractStructuredJson(finalText);
+          if (!extracted.ok) return {ok: false as const, reason: extracted.reason};
+          const valid = compiledSchema.validate(extracted.value);
+          if (!valid.ok) return {ok: false as const, reason: valid.summary};
+          return {ok: true as const, canonicalText: extracted.canonicalText};
+        };
+        let checked = checkOutput();
+        if (!checked.ok && !runSignal.aborted) {
+          const mode = client.verification().mode;
+          if (mode !== 'off') client.setVerificationMode('off', 'run');
+          try {
+            finalText = await drainBackgroundTasks(
+              await runTurn(
+                `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+              ),
+            );
+          } finally {
+            if (mode !== 'off') client.setVerificationMode(mode, 'run');
+          }
+          checked = checkOutput();
+        }
+        if (!checked.ok) {
+          const err = new FutrynError('PROTOCOL');
+          err.message = `Structured output failed JSON Schema validation: ${checked.reason}`;
+          throw err;
+        }
+        finalText = checked.canonicalText;
+      }
+      if (epipe.broken) return 0;
+      const text = app.redactor.text(finalText);
+      if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
+      if (!options.json) writeStdout(text + '\n');
+      emit({type: 'turn.completed'});
+      return gatingVerdict ? 3 : 0;
+    } catch (error) {
+      if (epipe.broken || isBrokenPipeError(error)) return 0;
+      if (!runSignal.aborted && firstModelFailure) {
+        failed(firstModelFailure.error);
+        return firstModelFailure.exitCode;
+      }
+      failed(
+        runSignal.aborted
+          ? new FutrynError('CANCELLED')
+          : error instanceof FutrynError
+            ? error
+            : new FutrynError('STORAGE'),
+      );
+      return goal && !runSignal.aborted && error instanceof FutrynError && error.code === 'INVALID_INPUT' ? 64 : 1;
+    } finally {
+      unsubscribe();
+      input?.close();
+      await approvals;
     }
-    const text = app.redactor.text(finalText);
-    if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
-    if (!options.json) process.stdout.write(text + '\n');
-    emit({type: 'turn.completed'});
-    return gatingVerdict ? 3 : 0;
-  } catch (error) {
-    if (!signal?.aborted && firstModelFailure) {
-      failed(firstModelFailure.error);
-      return firstModelFailure.exitCode;
-    }
-    failed(
-      signal?.aborted
-        ? new FutrynError('CANCELLED')
-        : error instanceof FutrynError
-          ? error
-          : new FutrynError('STORAGE'),
-    );
-    return goal && !signal?.aborted && error instanceof FutrynError && error.code === 'INVALID_INPUT' ? 64 : 1;
   } finally {
-    unsubscribe();
-    input?.close();
-    await approvals;
+    epipe.dispose();
   }
 }

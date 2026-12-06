@@ -365,21 +365,26 @@ export function createHistoryController(deps: {
           return {checkpointId: id, scope, restored: false, code: result.code ?? 'RESTORE_FAILED'};
       }
       if (scope !== 'code') {
-        const previous = deps.conversations.get(sessionId);
-        if (!previous) throw new CosmewError('NOT_FOUND');
-        const next = deps.conversations.create(previous.selection);
-        deps.conversations.bindWorkspace(next, deps.canonicalWorkspace);
-        deps.conversations.copyContextPrefix(next, sessionId, target.messages);
-        deps.conversations.appendContext(
-          next,
-          {
-            role: 'user',
-            content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
-          },
-          {kind: 'historical'},
-        );
-        deps.checkpointStore.recordRewind(id, sessionId, next, scope);
-        return {checkpointId: id, scope, restored: true, sessionId: next};
+        return deps.db
+          .transaction(() => {
+            signal?.throwIfAborted();
+            const previous = deps.conversations.get(sessionId);
+            if (!previous) throw new CosmewError('NOT_FOUND');
+            const next = deps.conversations.create(previous.selection);
+            deps.conversations.bindWorkspace(next, deps.canonicalWorkspace);
+            deps.conversations.copyContextPrefix(next, sessionId, target.messages);
+            deps.conversations.appendContext(
+              next,
+              {
+                role: 'user',
+                content: `[Rewound conversation to checkpoint ${id}. Original execution evidence remains in session ${sessionId}. Scope: ${scope}. Inspect current files before making further changes.]`,
+              },
+              {kind: 'historical'},
+            );
+            deps.checkpointStore.recordRewind(id, sessionId, next, scope);
+            return {checkpointId: id, scope, restored: true, sessionId: next};
+          })
+          .immediate();
       }
       deps.checkpointStore.recordRewind(id, sessionId, sessionId, scope);
       return {checkpointId: id, scope, restored: true, sessionId};

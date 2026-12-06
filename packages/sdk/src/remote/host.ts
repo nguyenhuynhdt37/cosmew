@@ -36,6 +36,8 @@ const APPEARANCE_KEYS: readonly (keyof AppearanceConfig)[] = [
   'mode',
   'wallpaper',
   'animations',
+  'syntaxHighlighting',
+  'sidebar',
   'syncWithSystem',
   'lightTheme',
   'darkTheme',

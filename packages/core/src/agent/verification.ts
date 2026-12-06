@@ -84,13 +84,13 @@ function testCommand(text: string, allowWindowsPaths = true): string | undefined
   const script = packageScript.exec(text);
   if (script && verificationScript.test(text.slice(script[0].length))) return text;
   if (
-    /^(?:bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: run)?|jest|pytest|python(?:3)?(?:\.exe)? -m pytest|go test(?: -v)?(?: \.\/\.\.\.)?|cargo test)$/.test(
+    /^(?:bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: (?:run|--run))?|jest(?: --ci)?|pytest(?: -q)?|python(?:3)?(?:\.exe)? -m pytest(?: -q)?|go test(?: -v)?(?: \.\/\.\.\.)?|cargo test)$/.test(
       text,
     )
   )
     return text;
   const match =
-    /^(bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: run)?|jest|pytest|python(?:3)?(?:\.exe)? -m pytest) ([\w.\\/-]+(?: [\w.\\/-]+){0,7})$/.exec(
+    /^(bun(?:\.exe)? test|node(?:\.exe)? --test|vitest(?: (?:run|--run))?|jest(?: --ci)?|pytest(?: -q)?|python(?:3)?(?:\.exe)? -m pytest(?: -q)?) ([\w.\\/-]+(?: [\w.\\/-]+){0,7})$/.exec(
       text,
     );
   if (!match) return;
@@ -99,6 +99,24 @@ function testCommand(text: string, allowWindowsPaths = true): string | undefined
     const normalized = paths.map(normalizePath);
     if (normalized.every(path => !path.startsWith('-'))) return [match[1], ...normalized].join(' ');
   }
+}
+
+function testCommandKey(text: string, allowWindowsPaths = true): string | undefined {
+  const canonical = testCommand(text, allowWindowsPaths);
+  if (!canonical) return;
+  if (canonical === 'vitest' || canonical === 'vitest run' || canonical === 'vitest --run') return 'vitest run';
+  if (canonical.startsWith('vitest ')) {
+    const rest = canonical.replace(/^vitest (?:(?:run|--run) )?/, '');
+    return `vitest run ${rest}`;
+  }
+  if (canonical === 'jest' || canonical === 'jest --ci') return 'jest';
+  if (canonical.startsWith('jest --ci ')) return `jest ${canonical.slice('jest --ci '.length)}`;
+  if (/^go test(?: -v)?(?: \.\/\.\.\.)?$/.test(canonical)) return 'go test ./...';
+  if (canonical === 'pytest' || canonical === 'pytest -q') return 'pytest';
+  if (canonical.startsWith('pytest -q ')) return `pytest ${canonical.slice('pytest -q '.length)}`;
+  const pyModule = /^(python(?:3)?(?:\.exe)? -m pytest) -q(?: (.+))?$/.exec(canonical);
+  if (pyModule) return pyModule[2] ? `${pyModule[1]} ${pyModule[2]}` : pyModule[1];
+  return canonical;
 }
 
 function commandOracles(command: string | undefined): string[] {
@@ -540,7 +558,10 @@ export class VerificationTurn {
             c =>
               c.sourceId === parent.sourceId &&
               c.text === text &&
-              c.commands?.[0] === command &&
+              (c.commands?.[0] === command ||
+                (command !== undefined &&
+                  c.commands?.[0] !== undefined &&
+                  testCommandKey(c.commands[0]) === testCommandKey(command))) &&
               c.oracles.map(o => o.path).join('\n') === paths.join('\n'),
           )
         )
@@ -1377,36 +1398,56 @@ export class VerificationTurn {
     generation: number,
   ): VerificationEvidence[] {
     if (!ledger) return [];
+    const allowWindowsPaths = process.platform === 'win32';
     return commands.flatMap(command => {
       const informational = informationalCommand(command);
-      return boundedObservations(
-        ledger.checks
-          .filter(
-            check =>
-              check.seq > acceptedSeq &&
-              (check.verificationRoot || check.blocked) &&
-              (informational
-                ? check.command === command
-                : testCommand(check.command, process.platform === 'win32') === command) &&
-              check.status !== 'running',
-          )
-          .map(check => {
-            const item = {...checkEvidence(check, ledger, generation), command};
-            if (!informational || item.stale || check.blocked) return item;
+      const expectedKey = informational ? command : testCommandKey(command, true);
+      const matchesTarget = (check: Check) =>
+        informational
+          ? check.command === command
+          : expectedKey !== undefined && testCommandKey(check.command, allowWindowsPaths) === expectedKey;
+      let envEpoch = 0;
+      const itemEpochs = new WeakMap<VerificationEvidence, number>();
+      const items: VerificationEvidence[] = [];
+      for (const check of ledger.checks) {
+        if (check.seq <= acceptedSeq) continue;
+        if (matchesTarget(check)) {
+          if (!(check.verificationRoot || check.blocked) || check.status === 'running') continue;
+          const raw = {...checkEvidence(check, ledger, generation), command};
+          let item: VerificationEvidence;
+          if (!informational || raw.stale || check.blocked) {
+            item = raw;
+          } else {
             const probe = check.probe;
             const exitCode = probe?.target.command === command ? probe.observation.exitCode : null;
-            return typeof exitCode === 'number'
-              ? {
-                  ...item,
-                  status: 'pass' as const,
-                  reason: `The host observed the exact command run (exit code ${exitCode}).`,
-                }
-              : {...item, status: 'unknown' as const, reason: 'No completed host observation of the exact command.'};
-          }),
+            item =
+              typeof exitCode === 'number'
+                ? {
+                    ...raw,
+                    status: 'pass' as const,
+                    reason: `The host observed the exact command run (exit code ${exitCode}).`,
+                  }
+                : {...raw, status: 'unknown' as const, reason: 'No completed host observation of the exact command.'};
+          }
+          itemEpochs.set(item, envEpoch);
+          items.push(item);
+        } else if (
+          !check.blocked &&
+          !informationalCommand(check.command) &&
+          (check.status === 'passed' || (check.status === 'running' && !check.resolved))
+        ) {
+          // A distinct environment-changing command (e.g. dependency install or service launch) starts a new epoch
+          // so an earlier environment failure does not permanently mark the passing rerun flaky.
+          envEpoch++;
+        }
+      }
+      return boundedObservations(
+        items,
         4,
         item => item,
         () => command,
         item => item.status,
+        item => itemEpochs.get(item) ?? 0,
       );
     });
   }
@@ -1757,6 +1798,21 @@ export class VerificationTurn {
     this.serverBootstrapRequested = true;
     this.queueCorrection();
     return true;
+  }
+
+  clearInterruptedReview(generation: number): void {
+    if (this.lastQaGeneration === generation) {
+      this.lastQaGeneration = undefined;
+      this.lastQaTargetKey = undefined;
+    }
+    this.passiveReviewAttempted = false;
+    this.lastReviewTransportError = false;
+    if (
+      this.reviewed?.generation === generation &&
+      this.reviewed.finding.summary === 'The independent review stopped at its time or usage limit.'
+    ) {
+      this.reviewed = undefined;
+    }
   }
 
   async review(
@@ -2235,7 +2291,12 @@ export function verificationStatusLine(verdict: VerificationVerdict, redact = (t
   const details = verdict.criteria
     .filter(c => c.binding && c.status !== 'pass')
     .slice(0, 2)
-    .map(c => `${c.id} — ${c.reason}`)
+    .map(c => {
+      const label = clean(c.commands?.[0] ?? c.writePath ?? c.runtime?.kind ?? c.text, 60);
+      const reason = clean(c.reason, 180);
+      return label ? `${label} — ${reason}` : reason;
+    })
+    .filter(Boolean)
     .join(' ');
   const header = [
     qaBlocked

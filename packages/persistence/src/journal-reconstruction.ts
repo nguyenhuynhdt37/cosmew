@@ -396,15 +396,22 @@ class ResponseSegments {
    */
   close({superseded}: {superseded: boolean}): void {
     this.flushText();
+    const calls = this.segment.flatMap(message => message.toolCalls ?? []);
+    const toolMessages = this.segment.filter(message => message.role !== 'assistant');
+    const text = this.committed
+      ? this.segment
+          .filter(message => message.role === 'assistant')
+          .map(message => message.content)
+          .join('')
+      : !superseded && this.provisionalText
+        ? INCOMPLETE_PREFIX + this.provisionalText
+        : '';
+
+    let emittedAssistant = false;
     if (this.committed && this.responseOpen) {
       // The event journal proves completion and tool outcomes; private message.parts owns provider
       // state. Reattach only to a response with exactly the same visible text and ordered calls.
       // This keeps signatures out of user-facing event history without trusting a partial response.
-      const calls = this.segment.flatMap(message => message.toolCalls ?? []);
-      const text = this.segment
-        .filter(message => message.role === 'assistant')
-        .map(message => message.content)
-        .join('');
       const index = this.continuation.findIndex(
         message => message.content === text && JSON.stringify(message.toolCalls ?? []) === JSON.stringify(calls),
       );
@@ -415,14 +422,19 @@ class ResponseSegments {
           inheritedContinuation: _inherited,
           ...canonical
         } = this.continuation.splice(index, 1)[0]! as StoredMessage;
-        this.out.push(canonical, ...this.segment.filter(message => message.role !== 'assistant'));
-      } else this.out.push(...this.segment);
-    } else if (this.committed || !this.provisionalText) {
-      this.out.push(...this.segment);
-    } else {
-      this.out.push(...this.segment.filter(m => m.role !== 'assistant' || m.toolCalls));
-      if (!superseded) this.out.push({role: 'assistant', content: INCOMPLETE_PREFIX + this.provisionalText});
+        this.out.push(canonical);
+        emittedAssistant = true;
+      }
     }
+    if (!emittedAssistant && (text || calls.length)) {
+      this.out.push({
+        role: 'assistant',
+        content: text,
+        ...(calls.length ? {toolCalls: calls} : {}),
+      });
+    }
+    this.out.push(...toolMessages);
+
     this.responseOpen = false;
     this.segment = [];
     this.provisionalText = '';

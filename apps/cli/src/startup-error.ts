@@ -1,5 +1,59 @@
 import {CosmewError} from '@cosmew/contracts';
 import {terminalText} from '@cosmew/security';
+import {defaultStateDirectory} from './bootstrap/paths';
+
+const epipeGuards = new Set<{controller?: AbortController; markBroken: () => void; isBroken: () => boolean}>();
+let epipeListenerInstalled = false;
+
+export function isBrokenPipeError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
+}
+
+export function installStdoutEpipeGuard(controller?: AbortController): {
+  readonly broken: boolean;
+  dispose: () => void;
+} {
+  let broken = false;
+  if (!epipeListenerInstalled) {
+    epipeListenerInstalled = true;
+    process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+      if (
+        error?.code === 'EPIPE' ||
+        (error?.code === 'ERR_STREAM_DESTROYED' && [...epipeGuards].some(guard => guard.isBroken()))
+      ) {
+        process.exitCode = 0;
+        for (const guard of epipeGuards) {
+          guard.markBroken();
+          guard.controller?.abort();
+        }
+        return;
+      }
+      if (process.stdout.listenerCount('error') <= 1) {
+        queueMicrotask(() => {
+          throw error;
+        });
+      }
+    });
+  }
+  const entry = {
+    controller,
+    markBroken: () => {
+      broken = true;
+    },
+    isBroken: () => broken,
+  };
+  epipeGuards.add(entry);
+  return {
+    get broken() {
+      return broken;
+    },
+    dispose() {
+      epipeGuards.delete(entry);
+    },
+  };
+}
 
 export function startupFailureLines(error: CosmewError, stateDirectory = '~/.cosmew'): string[] {
   const code = `Error code ${error.code}`;
@@ -34,6 +88,12 @@ export function startupFailureLines(error: CosmewError, stateDirectory = '~/.cos
       ];
     case 'CANCELLED':
       return ['Cosmew startup was cancelled.', 'Run cosmew to start again.', code];
+    case 'INVALID_INPUT': {
+      const defaultMessage = new CosmewError('INVALID_INPUT').message;
+      const custom = error.message ? terminalText(error.message).replace(/\s+/g, ' ').trim().slice(0, 512) : '';
+      const detail = custom && custom !== defaultMessage ? custom : defaultMessage;
+      return [detail, 'Run cosmew --help to check the launch options.', code];
+    }
     default:
       return [new CosmewError(error.code).message, 'Run cosmew --help to check the launch options.', code];
   }
@@ -54,7 +114,13 @@ export async function reportCliFailure(error: unknown, exitCode?: number): Promi
       } catch {
         // A disconnected terminal can make restoration fail. Still report the startup error.
       }
-      diagnostic = '\r\n' + startupFailureLines(safe, process.env.COSMEW_HOME).join('\n') + '\n';
+      let stateDirectory: string | undefined;
+      try {
+        stateDirectory = defaultStateDirectory();
+      } catch {
+        stateDirectory = process.env.COSMEW_HOME;
+      }
+      diagnostic = '\r\n' + startupFailureLines(safe, stateDirectory).join('\n') + '\n';
     }
     process.stdin.destroy();
     await new Promise<void>(resolve => {

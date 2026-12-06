@@ -48,7 +48,7 @@ export class PlanAndQuestionsController {
   private readonly planListeners = new Set<(proposal: PlanProposal) => void>();
   private readonly questions = new Map<
     string,
-    {request: PendingQuestion; settle: (outcome: UserInputOutcome) => void}
+    {sessionId: string | undefined; request: PendingQuestion; settle: (outcome: UserInputOutcome) => void}
   >();
   private userInputAvailable = false;
 
@@ -56,6 +56,15 @@ export class PlanAndQuestionsController {
 
   deletePlanTitle(sessionId: string): void {
     this.pendingPlanTitle.delete(sessionId);
+    if (this.planApproval?.request.sessionId === sessionId) this.cancelPlanApproval();
+  }
+
+  dismissSessionQuestions(sessionId: string | undefined, includeUnscoped = false): void {
+    for (const [questionId, entry] of [...this.questions.entries()]) {
+      if (entry.sessionId === sessionId || (includeUnscoped && entry.sessionId === undefined)) {
+        this.settleQuestion(questionId, {kind: 'dismissed'});
+      }
+    }
   }
 
   /** The active session's plan (`update_plan`, ADR 0042), or null. */
@@ -324,7 +333,10 @@ export class PlanAndQuestionsController {
   }
 
   listPendingQuestions(): PendingQuestion[] {
-    return [...this.questions.values()].map(entry => structuredClone(entry.request));
+    const currentSessionId = this.host.currentSessionId();
+    return [...this.questions.values()]
+      .filter(entry => entry.sessionId === undefined || entry.sessionId === currentSessionId)
+      .map(entry => structuredClone(entry.request));
   }
 
   /**
@@ -336,7 +348,8 @@ export class PlanAndQuestionsController {
       return Promise.resolve({kind: 'unavailable', reason: 'no interactive user is attached (non-interactive run)'});
     if (signal?.aborted) return Promise.reject(new CosmewError('CANCELLED'));
     const questionId = crypto.randomUUID();
-    const sessionId = this.host.currentSessionId() ?? '';
+    const currentSessionId = this.host.currentSessionId();
+    const sessionId = currentSessionId ?? '';
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         this.questions.delete(questionId);
@@ -345,6 +358,7 @@ export class PlanAndQuestionsController {
       };
       signal?.addEventListener('abort', onAbort, {once: true});
       this.questions.set(questionId, {
+        sessionId: currentSessionId,
         request: {
           questionId,
           questions: questions.map(question => ({
@@ -372,7 +386,9 @@ export class PlanAndQuestionsController {
   /** Answer by question id; every question needs at least one answer (a label or free text). */
   answerQuestion(questionId: string, answers: UserAnswers): void {
     const entry = this.questions.get(questionId);
-    if (!entry) throw new CosmewError('NOT_FOUND');
+    const currentSessionId = this.host.currentSessionId();
+    if (!entry || (entry.sessionId !== undefined && entry.sessionId !== currentSessionId))
+      throw new CosmewError('NOT_FOUND');
     const clean: UserAnswers = {};
     for (const question of entry.request.questions) {
       const given = answers[question.id]?.answers
@@ -391,7 +407,10 @@ export class PlanAndQuestionsController {
 
   /** Closing the dialog is an answer too: the model continues without one. */
   dismissQuestion(questionId: string): void {
-    if (!this.questions.has(questionId)) throw new CosmewError('NOT_FOUND');
+    const entry = this.questions.get(questionId);
+    const currentSessionId = this.host.currentSessionId();
+    if (!entry || (entry.sessionId !== undefined && entry.sessionId !== currentSessionId))
+      throw new CosmewError('NOT_FOUND');
     this.settleQuestion(questionId, {kind: 'dismissed'});
   }
 

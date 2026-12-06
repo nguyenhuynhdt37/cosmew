@@ -233,6 +233,10 @@ export class HostConfigStore {
 export class TokenCommandRunner {
   /** One entry per provider, valid only for the exact destination and command it was fetched for. */
   private readonly cache = new Map<string, {fingerprint: string; token: string; at: number}>();
+  private readonly inFlight = new Map<
+    string,
+    {fingerprint: string; controller: AbortController; promise: Promise<string>; waiters: number; invalidated: boolean}
+  >();
   constructor(
     private readonly commands: (providerId: string) => TokenCommand | undefined,
     private readonly redact: (token: string) => void,
@@ -243,6 +247,7 @@ export class TokenCommandRunner {
   async token(provider: Provider, signal?: AbortSignal): Promise<string | undefined> {
     const command = this.commands(provider.id);
     if (!command) return undefined;
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
     // A token is bound to {id, base_url, command, args, env_key}: if the config changes any of them the
     // cached token is never sent to the new destination and the command runs again.
     const fingerprint = new Bun.CryptoHasher('sha256')
@@ -257,14 +262,70 @@ export class TokenCommandRunner {
     )
       return cached.token;
     this.cache.delete(provider.id);
-    const token = await this.run(command, signal);
-    this.cache.set(provider.id, {fingerprint, token, at: this.now()});
-    return token;
+
+    const key = `${provider.id}:${fingerprint}`;
+    let flight = this.inFlight.get(key);
+    if (!flight) {
+      const controller = new AbortController();
+      const created = {
+        fingerprint,
+        controller,
+        waiters: 0,
+        invalidated: false,
+        promise: Promise.resolve(''),
+      };
+      created.promise = this.run(command, controller.signal)
+        .then(token => {
+          if (!created.invalidated && command.refreshIntervalMs > 0 && this.inFlight.get(key) === created) {
+            this.cache.set(provider.id, {fingerprint, token, at: this.now()});
+          }
+          return token;
+        })
+        .finally(() => {
+          if (this.inFlight.get(key) === created) this.inFlight.delete(key);
+        });
+      // Prevent unhandled rejections if callers cancel before the subprocess settles.
+      created.promise.catch(() => {});
+      this.inFlight.set(key, created);
+      flight = created;
+    }
+
+    flight.waiters++;
+    try {
+      if (!signal) return await flight.promise;
+      return await new Promise<string>((resolve, reject) => {
+        const onAbort = () => reject(new FutrynError('CANCELLED'));
+        signal.addEventListener('abort', onAbort, {once: true});
+        flight.promise.then(
+          token => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(token);
+          },
+          error => {
+            signal.removeEventListener('abort', onAbort);
+            reject(error);
+          },
+        );
+      });
+    } finally {
+      flight.waiters--;
+      if (flight.waiters <= 0 && signal?.aborted) {
+        flight.controller.abort();
+        if (this.inFlight.get(key) === flight) this.inFlight.delete(key);
+      }
+    }
   }
 
   /** Forget the cached token, e.g. after a 401, so the next request reruns the command. */
   invalidate(providerId: string): void {
     this.cache.delete(providerId);
+    const prefix = `${providerId}:`;
+    for (const [key, flight] of this.inFlight) {
+      if (key.startsWith(prefix)) {
+        flight.invalidated = true;
+        this.inFlight.delete(key);
+      }
+    }
   }
 
   private async run(command: TokenCommand, signal?: AbortSignal): Promise<string> {

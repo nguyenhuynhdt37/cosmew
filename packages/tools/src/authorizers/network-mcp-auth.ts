@@ -6,7 +6,22 @@ import {sandboxConfig, type Audit, type ToolDispatcherOptions, type ToolOutput} 
 import type {PreparedTool} from '../handlers/types';
 import {readTargetDecision, resolveWorkspacePath} from '../working-roots';
 import {authorizeRead, revalidateRead} from './fs-auth';
-import type {Authorization, AuthRuntime, PolicyHandler} from './types';
+import type {Authorization, AuthRuntime, InvokePolicyState, PolicyHandler} from './types';
+
+const stateWriteSnapshots = new WeakMap<InvokePolicyState, {generation: number; policy?: 'allow' | 'ask' | 'deny'}>();
+const agentAuthSnapshots = new WeakMap<
+  InvokePolicyState,
+  {
+    generation: number;
+    sessionId: string | undefined;
+    agentPolicy?: 'allow' | 'ask' | 'deny';
+    toolPolicy?: 'allow' | 'ask' | 'deny';
+    grantKey?: string;
+  }
+>();
+
+const isAgentToolDenied = (options: ToolDispatcherOptions, toolName: string): boolean =>
+  options.toolPolicy?.('agent') === 'deny' || options.toolPolicy?.(toolName) === 'deny';
 
 type PreparedVerificationHttp = Extract<PreparedTool, {kind: 'verification-http'}>;
 type PreparedOutput = Extract<PreparedTool, {kind: 'output'}>;
@@ -465,6 +480,21 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
       state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'memory-read-only'});
       return {gate: restriction, viaSession: false};
     }
+    const policy = runtime.options.toolPolicy?.(state.call.name);
+    if (policy === 'deny') {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'tool-policy'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Memory edit denied by policy. Nothing was written or deleted.',
+          target: prepared.target,
+        },
+        viaSession: false,
+      };
+    }
+    const generation = runtime.options.grants.generationFor('agent.state.write');
+    stateWriteSnapshots.set(state, {generation, policy});
     // Always consult current policy, even after a session approval: project deny rules must win.
     // The adapter resolves normal edit policy without a prompt; untrusted asks.
     state.audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'agent-state-edit'});
@@ -477,6 +507,36 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
       state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
       return {
         gate: {status: 'denied', code: 'HOOK_BLOCKED', content: blockedReason, target: prepared.target},
+        viaSession: false,
+      };
+    }
+    const postRestriction = stateWriteRestriction(runtime.options);
+    if (postRestriction) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'memory-read-only'});
+      return {gate: postRestriction, viaSession: false};
+    }
+    if (runtime.options.grants.generationFor('agent.state.write') !== generation) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'approval-revoked'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'APPROVAL_REVOKED',
+          content: 'Permissions changed while approval was pending. No changes were made. Request access again.',
+          target: prepared.target,
+        },
+        viaSession: false,
+      };
+    }
+    const currentPolicy = runtime.options.toolPolicy?.(state.call.name);
+    if (currentPolicy === 'deny' || (currentPolicy === 'ask' && policy !== 'ask')) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Memory edit denied by policy or the user. Nothing was written or deleted.',
+          target: prepared.target,
+        },
         viaSession: false,
       };
     }
@@ -494,7 +554,24 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
   },
   prepareExecution(runtime, state) {
     const denied = stateWriteRestriction(runtime.options);
-    return denied ? state.finish(denied) : null;
+    if (denied) return state.finish(denied);
+    const snapshot = stateWriteSnapshots.get(state);
+    const currentPolicy = runtime.options.toolPolicy?.(state.call.name);
+    if (currentPolicy === 'deny' || (snapshot && currentPolicy === 'ask' && snapshot.policy !== 'ask')) {
+      return state.finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Memory edit denied by policy. Nothing was written or deleted.',
+      });
+    }
+    if (snapshot && runtime.options.grants.generationFor('agent.state.write') !== snapshot.generation) {
+      return state.finish({
+        status: 'denied',
+        code: 'APPROVAL_REVOKED',
+        content: 'Permissions changed before execution. No changes were made. Request access again.',
+      });
+    }
+    return null;
   },
 };
 
@@ -628,14 +705,61 @@ export const statePolicyHandler: PolicyHandler<PreparedState> = {
 
 export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
   async authorize(runtime, state, prepared) {
+    const sessionId = runtime.options.sessionId?.();
+    const agentPolicy = runtime.options.toolPolicy?.('agent');
+    const toolPolicy = runtime.options.toolPolicy?.(state.call.name);
+    const generation = runtime.options.grants.generationFor('agent.spawn');
     if (state.call.name !== 'agent_message') {
+      if (isAgentToolDenied(runtime.options, state.call.name)) {
+        state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'tool-policy'});
+        return {
+          gate: {
+            status: 'denied',
+            code: 'DENIED',
+            content: `${state.call.name} is denied by policy.`,
+            target: prepared.target,
+          },
+          viaSession: false,
+        };
+      }
+      const grantKey = `${state.call.name}:${prepared.target}`;
+      agentAuthSnapshots.set(state, {generation, sessionId, agentPolicy, toolPolicy, grantKey});
+      if (agentPolicy === 'ask' || toolPolicy === 'ask') {
+        const auth = await runtime.gateway.permission(
+          {effect: 'ask', reason: 'subagent'},
+          {
+            tool: state.call.name,
+            capability: 'agent.spawn',
+            target: prepared.target,
+            reason: 'subagent',
+            scopeKey: grantKey,
+          },
+          grantKey,
+          prepared.target,
+          state.audit,
+          `${state.call.name} is denied by policy.`,
+          `${state.call.name} permission declined.`,
+          state.signal,
+        );
+        return auth;
+      }
       state.audit({target: prepared.target, phase: 'decided', decision: 'allow', reason: 'subagent'});
       return {gate: null, viaSession: false};
     }
     const restriction = agentMessageRestriction(runtime.options);
     if (restriction) return {gate: restriction, viaSession: false};
-    const sessionId = runtime.options.sessionId?.();
-    const policy = runtime.options.toolPolicy?.(state.call.name);
+    if (agentPolicy === 'deny' || toolPolicy === 'deny') {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'tool-policy'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Subagent messages are denied by policy. Nothing was sent.',
+          target: prepared.target,
+        },
+        viaSession: false,
+      };
+    }
     const scopeKey = createHash('sha256')
       .update(
         JSON.stringify({
@@ -645,6 +769,7 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
         }),
       )
       .digest('hex');
+    agentAuthSnapshots.set(state, {generation, sessionId, agentPolicy, toolPolicy, grantKey: scopeKey});
     state.audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'subagent-message'});
     const {answer, blockedReason} = await runtime.gateway.requestUserApproval(
       {
@@ -664,11 +789,26 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
         viaSession: false,
       };
     }
-    const currentPolicy = runtime.options.toolPolicy?.(state.call.name);
+    if (runtime.options.grants.generationFor('agent.spawn') !== generation) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'approval-revoked'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'APPROVAL_REVOKED',
+          content: 'Permissions changed while approval was pending. Nothing was sent.',
+          target: prepared.target,
+        },
+        viaSession: false,
+      };
+    }
+    const currentAgentPolicy = runtime.options.toolPolicy?.('agent');
+    const currentMessagePolicy = runtime.options.toolPolicy?.('agent_message');
     const changed =
       sessionId !== runtime.options.sessionId?.() ||
-      currentPolicy === 'deny' ||
-      (currentPolicy === 'ask' && policy !== 'ask');
+      currentAgentPolicy === 'deny' ||
+      currentMessagePolicy === 'deny' ||
+      (currentAgentPolicy === 'ask' && agentPolicy !== 'ask') ||
+      (currentMessagePolicy === 'ask' && toolPolicy !== 'ask');
     const denied = agentMessageRestriction(runtime.options);
     state.audit({target: prepared.target, phase: 'decided', decision: answer, reason: 'user'});
     return {
@@ -684,7 +824,38 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
       viaSession: false,
     };
   },
-  prepareExecution(runtime, state) {
+  prepareExecution(runtime, state, _prepared, authorization) {
+    if (isAgentToolDenied(runtime.options, state.call.name)) {
+      return state.finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: `${state.call.name} is denied by policy.`,
+      });
+    }
+    const snapshot = agentAuthSnapshots.get(state);
+    if (snapshot) {
+      const currentAgentPolicy = runtime.options.toolPolicy?.('agent');
+      const currentToolPolicy = runtime.options.toolPolicy?.(state.call.name);
+      if (
+        snapshot.sessionId !== runtime.options.sessionId?.() ||
+        (currentAgentPolicy === 'ask' && snapshot.agentPolicy !== 'ask') ||
+        (currentToolPolicy === 'ask' && snapshot.toolPolicy !== 'ask') ||
+        (authorization.viaSession && snapshot.grantKey && !runtime.options.grants.has('agent.spawn', snapshot.grantKey))
+      ) {
+        return state.finish({
+          status: 'denied',
+          code: 'DENIED',
+          content: `${state.call.name} permission or session changed before execution.`,
+        });
+      }
+      if (runtime.options.grants.generationFor('agent.spawn') !== snapshot.generation) {
+        return state.finish({
+          status: 'denied',
+          code: 'APPROVAL_REVOKED',
+          content: 'Permissions changed before execution. Request access again.',
+        });
+      }
+    }
     if (state.call.name !== 'agent_message') return null;
     const denied = agentMessageRestriction(runtime.options);
     return denied ? state.finish(denied) : null;

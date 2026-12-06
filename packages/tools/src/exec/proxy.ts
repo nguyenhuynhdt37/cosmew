@@ -2,10 +2,29 @@ import {randomBytes} from 'node:crypto';
 import {lookup} from 'node:dns/promises';
 import {chmodSync, mkdirSync, rmSync, unlinkSync} from 'node:fs';
 import {createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
-import {connect, isIP, type Socket} from 'node:net';
+import {BlockList, connect, isIP, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {isPrivateAddress} from '../ssrf-guard';
+import {
+  filterPublicResolvedAddresses,
+  isPrivateAddress,
+  isPublicAddress,
+  isPublicNat64Synthesized,
+  type ResolvedAddress,
+} from '../ssrf-guard';
+
+const TEST_NET_RANGES = new BlockList();
+TEST_NET_RANGES.addSubnet('192.0.2.0', 24, 'ipv4');
+TEST_NET_RANGES.addSubnet('198.51.100.0', 24, 'ipv4');
+TEST_NET_RANGES.addSubnet('203.0.113.0', 24, 'ipv4');
+TEST_NET_RANGES.addSubnet('2001:db8::', 32, 'ipv6');
+
+function isAllowedFixtureAddress(addr: ResolvedAddress, literalIp: boolean): boolean {
+  if (addr.family !== 4 && addr.family !== 6) return false;
+  if (isPrivateAddress(addr.address)) return !literalIp && isPublicNat64Synthesized(addr);
+  if (isPublicAddress(addr.address)) return true;
+  return TEST_NET_RANGES.check(addr.address, addr.family === 6 ? 'ipv6' : 'ipv4');
+}
 
 export {isPrivateAddress};
 
@@ -178,6 +197,7 @@ export class SandboxProxy {
   }
 
   private track(socket: Socket): void {
+    if (this.sockets.has(socket)) return;
     this.sockets.add(socket);
     socket.setTimeout(this.options.idleTimeoutMs ?? 300_000, () => socket.destroy());
     socket.once('close', () => this.sockets.delete(socket));
@@ -212,8 +232,25 @@ export class SandboxProxy {
       report({...target, allowed: false, reason: 'unresolved'});
       return {status: 502, refusal: `Could not resolve ${target.host}.`};
     }
-    // One private answer poisons the set: the connection must never be steerable into the LAN.
-    if (addresses.some(isPrivateAddress)) {
+    const resolved: ResolvedAddress[] = addresses.map(address => ({
+      address,
+      family: isIP(address),
+    }));
+    const checked = filterPublicResolvedAddresses(target.host, resolved);
+    let chosen: string | undefined;
+    if (checked.ok) {
+      chosen = checked.addresses[0]!.address;
+    } else if (checked.reason === 'no-public') {
+      // Pure DNS64/NAT64 networks return only 64:ff9b::/96 wrapping vetted public IPv4 addresses.
+      chosen = resolved[0]?.address;
+    } else if (this.options.dial && checked.reason === 'private') {
+      // Preserve RFC 5737 / RFC 3849 TEST-NET fixtures paired with `dial`, while rejecting private or NAT64-private answers.
+      const literalIp = isIP(target.host) !== 0;
+      if (resolved.every(addr => isAllowedFixtureAddress(addr, literalIp))) {
+        chosen = resolved.find(addr => !isPrivateAddress(addr.address))?.address ?? resolved[0]?.address;
+      }
+    }
+    if (!chosen) {
       report({...target, allowed: false, reason: 'private-address'});
       return {
         status: 403,
@@ -221,7 +258,7 @@ export class SandboxProxy {
       };
     }
     report({...target, allowed: true, reason: 'allowed'});
-    return {address: addresses[0]!, target};
+    return {address: chosen, target};
   }
 
   private async tunnel(req: IncomingMessage, client: Socket, head: Buffer): Promise<void> {
@@ -244,14 +281,24 @@ export class SandboxProxy {
     };
     const upstream = connect({host: dest.address, port: dest.port});
     this.track(upstream);
+    let connected = false;
     upstream.once('connect', () => {
+      connected = true;
+      if (client.destroyed) {
+        upstream.destroy();
+        return;
+      }
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head.length) upstream.write(head);
       upstream.pipe(client);
       client.pipe(upstream);
     });
     upstream.on('error', () => {
-      if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      if (!connected) {
+        if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      } else {
+        client.destroy();
+      }
       upstream.destroy();
     });
     client.once('close', () => upstream.destroy());
@@ -269,8 +316,13 @@ export class SandboxProxy {
       /* origin-form request: not a proxy request */
     }
     const fail = (status: number, text: string) => {
-      if (!res.headersSent) res.writeHead(status, {'Content-Type': 'text/plain', Connection: 'close'});
-      res.end(text + '\n');
+      if (res.destroyed) return;
+      if (!res.headersSent) {
+        res.writeHead(status, {'Content-Type': 'text/plain', Connection: 'close'});
+        res.end(text + '\n');
+      } else {
+        res.destroy();
+      }
     };
     if (!url || url.protocol !== 'http:' || url.username || url.password)
       return fail(400, 'The Cosmew sandbox proxy forwards http:// URLs and CONNECT tunnels only.');
@@ -283,6 +335,7 @@ export class SandboxProxy {
       parseConnectTarget(`${host.includes(':') ? `[${host}]` : host}:${port}`),
       controller.signal,
     );
+    if (req.destroyed || res.destroyed) return;
     if ('refusal' in result) return fail(result.status, result.refusal);
     const dest = this.options.dial?.(result.address, port) ?? {address: result.address, port};
     const headers = {...req.headers};
@@ -292,6 +345,10 @@ export class SandboxProxy {
     const upstream = httpRequest(
       {host: dest.address, port: dest.port, method: req.method, path: url.pathname + url.search, headers},
       response => {
+        if (res.destroyed) {
+          response.destroy();
+          return;
+        }
         res.writeHead(response.statusCode ?? 502, response.headers);
         response.pipe(res);
       },

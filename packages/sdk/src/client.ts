@@ -239,6 +239,8 @@ export class FutrynClient {
       clearAllSessionModelState: () => this.accountsAndModels.clearAllSessionModelState(),
       cancelPlanApproval: () => this.planAndQuestions.cancelPlanApproval(),
       deletePlanTitle: sessionId => this.planAndQuestions.deletePlanTitle(sessionId),
+      deleteSessionQuestions: sessionId => this.planAndQuestions.dismissSessionQuestions(sessionId),
+      deleteSessionPermissions: sessionId => this.permissionGate.deleteSessionPermissions(sessionId),
       pauseActiveGoal: reason => this.automationAndExports.pauseActiveGoal(reason),
       isVerificationRechecking: () => this.verificationController.isRechecking(),
       hasVerificationRecord: sessionId => this.verificationController.hasRecordForSession(sessionId),
@@ -312,8 +314,10 @@ export class FutrynClient {
   }
 
   private clearSessionAuthorization(): void {
+    const sessionId = this.sessions.currentSession()?.id;
     this.workspaceResources.clearAttachments();
     this.permissionGate.clearAuthorization();
+    this.planAndQuestions.dismissSessionQuestions(sessionId, true);
   }
 
   private currentAccountId(): string | null {

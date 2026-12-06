@@ -208,7 +208,7 @@ export function openPrivateDatabase(directory: string): Database {
           END;
           PRAGMA user_version=16;`);
       }
-    })();
+    }).immediate();
     databasesWithSettingsRevision.add(db);
     return db;
   } catch (error) {

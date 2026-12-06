@@ -56,6 +56,7 @@ export class ProgressQueue {
   }
 
   publishHook(event: HookRanEvent): void {
+    if (this.events.length >= MAX_QUEUED_EVENTS) return;
     this.events.push(event);
     this.wake();
   }

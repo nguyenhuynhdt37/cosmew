@@ -100,31 +100,36 @@ export function replaceText(before: string, input: EditStep, maxCodeUnits?: numb
   const {old_string: from, new_string: to} = input;
   if (from === to) throw new PatchError('EDIT_NO_CHANGE', 'old_string and new_string are identical; nothing to edit.');
   if (!from) throw new PatchError('EDIT_NO_MATCH', 'old_string cannot be empty. Use write to replace the whole file.');
+  const bom = before.startsWith('\uFEFF') && !from.startsWith('\uFEFF') && !to.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const body = bom ? before.slice(1) : before;
   const normalize = (text: string) => text.replaceAll('\r\n', '\n');
   const fromLF = normalize(from);
   const toLF = normalize(to);
   // An explicit newline-only edit matches the raw bytes to let the caller change their spelling.
   const endingsOnly = fromLF === toLF;
-  const source = endingsOnly ? before : normalize(before);
+  const source = endingsOnly ? body : normalize(body);
   const search = endingsOnly ? from : fromLF;
   const matches = findEditMatches(source, search, endingsOnly ? to : toLF, {
     replaceAll: input.replace_all ?? false,
     exactOnly: endingsOnly,
   });
-  if (!matches.length)
+  if (!matches.length) {
+    const hasLinePrefix = /^\s*\d+\t/m.test(from);
     throw new PatchError(
       'EDIT_NO_MATCH',
       'old_string was not found in the file. Read the file again and copy the exact text, including whitespace, omitting Read line-number prefixes.' +
-        (toLF && normalize(before).includes(toLF) ? ' The replacement text is already present in the file.' : ''),
+        (hasLinePrefix ? ' Detected a line-number prefix (e.g. "12\\t") in old_string; strip it before editing.' : '') +
+        (toLF && normalize(body).includes(toLF) ? ' The replacement text is already present in the file.' : ''),
     );
-  const normalizedCRLFOffsets = endingsOnly ? [] : Array.from(before.matchAll(/\r\n/g), (m, i) => m.index - i);
+  }
+  const normalizedCRLFOffsets = endingsOnly ? [] : Array.from(body.matchAll(/\r\n/g), (m, i) => m.index - i);
   let removed = 0;
   const rawOffset = (offset: number) => {
     while (normalizedCRLFOffsets[removed] !== undefined && normalizedCRLFOffsets[removed]! < offset) removed++;
     return offset + removed;
   };
   const parts: string[] = [];
-  let length = 0;
+  let length = bom.length;
   const append = (part: string) => {
     // A lower bound on UTF-8 size that prevents replace_all from building an oversized string.
     length += part.length;
@@ -134,20 +139,20 @@ export function replaceText(before: string, input: EditStep, maxCodeUnits?: numb
   let end = 0;
   for (const match of matches) {
     const start = rawOffset(match.start);
-    append(before.slice(end, start));
+    append(body.slice(end, start));
     end = rawOffset(match.end);
     if (endingsOnly || !match.replacement.includes('\n')) append(match.replacement);
     else {
-      const regionEndings = before.slice(start, end).match(/\r?\n/g) ?? [];
-      const adjacent = before.indexOf('\n', end);
-      const nearest = adjacent === -1 ? before.lastIndexOf('\n', start - 1) : adjacent;
-      const fallback = regionEndings[0] ?? (nearest > 0 && before[nearest - 1] === '\r' ? '\r\n' : '\n');
+      const regionEndings = body.slice(start, end).match(/\r?\n/g) ?? [];
+      const adjacent = body.indexOf('\n', end);
+      const nearest = adjacent === -1 ? body.lastIndexOf('\n', start - 1) : adjacent;
+      const fallback = regionEndings[0] ?? (nearest > 0 && body[nearest - 1] === '\r' ? '\r\n' : '\n');
       let line = 0;
       append(match.replacement.replace(/\n/g, () => regionEndings[line++] ?? fallback));
     }
   }
-  append(before.slice(end));
-  const after = parts.join('');
+  append(body.slice(end));
+  const after = bom + parts.join('');
   if (after === before) throw new PatchError('EDIT_NO_CHANGE', 'The replacement leaves the file unchanged.');
   return after;
 }

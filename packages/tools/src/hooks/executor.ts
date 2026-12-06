@@ -14,7 +14,10 @@ import {
   HOOK_SHORT_TIMEOUT_EVENTS,
   HOOK_UNBLOCKABLE_EVENTS,
   validateHookHttpUrl,
+  type CommandOutcome,
+  type CommandRequest,
   type CommandRuntime,
+  type CommandSandbox,
   type ConfiguredHook,
   type HookAgentPort,
   type HookEventName,
@@ -28,7 +31,7 @@ import {
   type PermissionMode,
   type PermissionSettingsSnapshot,
 } from '@cosmew/contracts';
-import {matchesHookEventMatcher} from '@cosmew/security';
+import {MAX_COMMAND_CHARS, matchesHookEventMatcher} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, type SandboxConfig} from '../context';
 import {clipBytes} from '../limits';
 import {filterPublicResolvedAddresses, isPublicAddress, pinnedLookup, type ResolvedAddress} from '../ssrf-guard';
@@ -128,8 +131,61 @@ interface RawHookRun {
   errorSummary?: string;
 }
 
+interface StdinCapableCommandRuntime extends CommandRuntime {
+  runWithStdin(request: CommandRequest, stdin: string, signal?: AbortSignal): Promise<CommandOutcome>;
+}
+
+function hasPipeStdinRuntime(runtime: CommandRuntime): runtime is StdinCapableCommandRuntime {
+  return typeof (runtime as Partial<StdinCapableCommandRuntime>).runWithStdin === 'function';
+}
+
 function shellSingleQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function clipJsonStrings(value: unknown, maxChars: number, depth = 0): unknown {
+  if (typeof value === 'string') {
+    return value.length > maxChars ? value.slice(0, maxChars) : value;
+  }
+  if (depth > 4) return '[truncated]';
+  if (Array.isArray(value)) return value.slice(0, 20).map(item => clipJsonStrings(item, maxChars, depth + 1));
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = clipJsonStrings(v, maxChars, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function compactSandboxPayloadJson(rawJson: string, wrap: (json: string) => string): string | null {
+  if (wrap('{}').length > MAX_COMMAND_CHARS) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    const candidate = JSON.parse(rawJson);
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return '{}';
+    parsed = candidate as Record<string, unknown>;
+  } catch {
+    return '{}';
+  }
+  for (const limit of [8192, 2048, 512, 128, 32]) {
+    const clipped = JSON.stringify(clipJsonStrings(parsed, limit));
+    if (wrap(clipped).length <= MAX_COMMAND_CHARS) return clipped;
+  }
+  const reduced: Record<string, unknown> = {...parsed};
+  for (const key of ['tool_response', 'last_assistant_message', 'tool_input', 'prompt', 'error', 'message']) {
+    delete reduced[key];
+    const encoded = JSON.stringify(reduced);
+    if (wrap(encoded).length <= MAX_COMMAND_CHARS) return encoded;
+  }
+  const minimal = JSON.stringify({
+    hook_event_name: parsed.hook_event_name,
+    ...(typeof parsed.session_id === 'string' ? {session_id: parsed.session_id.slice(0, 128)} : {}),
+    ...(typeof parsed.tool_name === 'string' ? {tool_name: parsed.tool_name.slice(0, 128)} : {}),
+    truncated: true,
+  });
+  return wrap(minimal).length <= MAX_COMMAND_CHARS ? minimal : '{}';
 }
 
 function pluginDataDirectory(stateDirectory: string | undefined, pluginId: string | undefined): string | undefined {
@@ -291,6 +347,39 @@ function hookDisplayName(hook: ConfiguredHook): string {
 function summarize(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   return oneLine.length > MAX_HOOK_SUMMARY_CHARS ? oneLine.slice(0, MAX_HOOK_SUMMARY_CHARS - 3) + '...' : oneLine;
+}
+
+/** True when a plain-text hook echoed a valid JSON stdin object before appending plain text context. */
+function isPlainTextWithLeadingJson(trimmedStdout: string): boolean {
+  if (!trimmedStdout.startsWith('{')) return false;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < trimmedStdout.length; i++) {
+    const ch = trimmedStdout[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        const rest = trimmedStdout.slice(i + 1).trim();
+        if (!rest) return false;
+        try {
+          const parsed = JSON.parse(trimmedStdout.slice(0, i + 1));
+          return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function matcherTargetForInput(input: HookInput): string | undefined {
@@ -617,6 +706,8 @@ export class HookExecutor implements HookPort {
       const pluginDataDir =
         hook.scope === 'plugin' ? pluginDataDirectory(this.options.stateDirectory, hook.pluginId) : undefined;
       const handlerType = hook.handlerType ?? 'command';
+      const depthState = this.causalDepth.getStore();
+      const inCausalRecursion = Boolean(depthState && (depthState.evalDepth > 0 || depthState.mcpDepth > 0));
 
       if (handlerType === 'mcp_tool') {
         if (HOOK_NO_MCP_EVENTS.has(input.event)) {
@@ -651,6 +742,11 @@ export class HookExecutor implements HookPort {
       }
 
       if (handlerType === 'http') {
+        if (inCausalRecursion) {
+          const blocked = handleFailure(hook, name, 'Skipped recursive HTTP hook.');
+          if (blocked) return blocked;
+          continue;
+        }
         const effectiveHook = effectiveTimeoutMs === hook.timeoutMs ? hook : {...hook, timeoutMs: effectiveTimeoutMs};
         if (effectiveHook.async) {
           if (this.shuttingDown) continue;
@@ -766,6 +862,12 @@ export class HookExecutor implements HookPort {
         effectiveCommand === hook.command && effectiveTimeoutMs === hook.timeoutMs
           ? hook
           : {...hook, command: effectiveCommand, timeoutMs: effectiveTimeoutMs};
+
+      if (inCausalRecursion) {
+        const blocked = handleFailure(effectiveHook, name, 'Skipped recursive command hook.');
+        if (blocked) return blocked;
+        continue;
+      }
 
       if (effectiveHook.async) {
         if (this.shuttingDown) continue;
@@ -901,7 +1003,15 @@ export class HookExecutor implements HookPort {
     }
 
     if (raw.exitCode === 0) {
+      const trimmedStdout = safeStdout.trim();
       const parsed = parseHookJsonOutput(safeStdout);
+      const isLeadingJsonPlusText =
+        parsed === null && PLAIN_TEXT_CONTEXT_EVENTS.has(input.event) && isPlainTextWithLeadingJson(trimmedStdout);
+      const invalidJsonIgnored =
+        parsed === null &&
+        trimmedStdout.length > 0 &&
+        !isLeadingJsonPlusText &&
+        (trimmedStdout.startsWith('{') || !PLAIN_TEXT_CONTEXT_EVENTS.has(input.event));
       if (parsed?.blocked && canBlock) {
         const reason = clipBytes(parsed.reason || `Blocked by ${input.event} hook.`, MAX_HOOK_REASON_BYTES).text;
         events.push({
@@ -923,8 +1033,11 @@ export class HookExecutor implements HookPort {
       }
       const rawAdded =
         parsed?.additionalContext ??
-        (parsed === null && safeStdout.trim() && PLAIN_TEXT_CONTEXT_EVENTS.has(input.event)
-          ? safeStdout.trim()
+        (parsed === null &&
+        trimmedStdout &&
+        PLAIN_TEXT_CONTEXT_EVENTS.has(input.event) &&
+        (!trimmedStdout.startsWith('{') || isLeadingJsonPlusText)
+          ? trimmedStdout
           : undefined);
       const perHookLimit = Math.min(MAX_HOOK_CONTEXT_BYTES, hook.additionalContextLimit ?? DEFAULT_HOOK_CONTEXT_BYTES);
       const added = rawAdded ? clipBytes(rawAdded, perHookLimit).text : undefined;
@@ -933,9 +1046,11 @@ export class HookExecutor implements HookPort {
         ? summarize(added)
         : parsed?.blocked && parsed.reason
           ? summarize(parsed.reason)
-          : hook.statusMessage
-            ? summarize(this.options.redact(hook.statusMessage))
-            : 'ok';
+          : invalidJsonIgnored
+            ? 'Invalid JSON output ignored'
+            : hook.statusMessage
+              ? summarize(this.options.redact(hook.statusMessage))
+              : 'ok';
       events.push({
         type: 'hook.ran',
         event: input.event,
@@ -958,7 +1073,7 @@ export class HookExecutor implements HookPort {
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
     const depthState = this.causalDepth.getStore() ?? {mcpDepth: 0, evalDepth: 0};
-    if (depthState.mcpDepth > 0) {
+    if (depthState.mcpDepth > 0 || depthState.evalDepth > 0) {
       return {
         exitCode: null,
         stdout: '',
@@ -1060,6 +1175,10 @@ export class HookExecutor implements HookPort {
     sandbox: {enabled: boolean; allowedDomains: readonly string[]},
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
+    const depthState = this.causalDepth.getStore();
+    if (depthState && (depthState.mcpDepth > 0 || depthState.evalDepth > 0)) {
+      return {exitCode: null, stdout: '', stderr: '', timedOut: false, errorSummary: 'Skipped recursive HTTP hook.'};
+    }
     const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
     const rawUrl = expandPluginDataPlaceholders(hook.httpUrl ?? hook.command, preparedDataDir).trim();
     const urlCheck = validateHookHttpUrl(rawUrl);
@@ -1281,7 +1400,7 @@ export class HookExecutor implements HookPort {
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
     const depthState = this.causalDepth.getStore() ?? {mcpDepth: 0, evalDepth: 0};
-    if (depthState.evalDepth > 0) {
+    if (depthState.evalDepth > 0 || depthState.mcpDepth > 0) {
       return {
         exitCode: null,
         stdout: '',
@@ -1371,6 +1490,10 @@ export class HookExecutor implements HookPort {
     getPayloadJson: () => string,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
+    const depthState = this.causalDepth.getStore();
+    if (depthState && (depthState.mcpDepth > 0 || depthState.evalDepth > 0)) {
+      return {exitCode: null, stdout: '', stderr: '', timedOut: false, errorSummary: 'Skipped recursive command hook.'};
+    }
     const runtime = typeof this.options.commands === 'function' ? this.options.commands() : this.options.commands;
     if (!runtime) {
       return {
@@ -1393,8 +1516,12 @@ export class HookExecutor implements HookPort {
     }
     const modes = runtime.capabilities?.().modes ?? ['read-only'];
     const sandboxCfg = this.options.getSandboxConfig?.() ?? DEFAULT_SANDBOX_CONFIG;
-    const desired = sandboxCfg.readOnly ? 'read-only' : 'workspace-write';
-    const mode = modes.includes(desired) ? desired : modes.includes('read-only') ? 'read-only' : undefined;
+    const desired: CommandSandbox['mode'] = sandboxCfg.readOnly ? 'read-only' : 'workspace-write';
+    const mode: CommandSandbox['mode'] | undefined = modes.includes(desired)
+      ? desired
+      : modes.includes('read-only')
+        ? 'read-only'
+        : undefined;
     if (!mode) {
       return {
         exitCode: null,
@@ -1406,32 +1533,69 @@ export class HookExecutor implements HookPort {
     }
     let stdout = '';
     let stderr = '';
-    const wrappedCommand = `printf '%s' ${shellSingleQuote(getPayloadJson())} | sh -c ${shellSingleQuote(hook.command)}`;
+    const payloadJson = getPayloadJson();
+    const timeoutMs = Math.min(1_800_000, Math.max(1000, Math.round(hook.timeoutMs)));
+    const sandbox: CommandSandbox = {
+      mode,
+      network: false,
+      writableRoots: sandboxCfg.additionalDirectories,
+      denyRead: sandboxCfg.denyRead,
+      denyWrite: sandboxCfg.denyWrite,
+    };
+    const onOutput = (chunk: {stream: 'stdout' | 'stderr'; text: string}) => {
+      if (chunk.stream === 'stdout') {
+        if (Buffer.byteLength(stdout) < MAX_HOOK_OUTPUT_BYTES) stdout += chunk.text;
+      } else if (Buffer.byteLength(stderr) < MAX_HOOK_OUTPUT_BYTES) {
+        stderr += chunk.text;
+      }
+    };
+    const runViaStdin = hasPipeStdinRuntime(runtime);
+    const wrapCommand = (json: string) =>
+      `printf '%s' ${shellSingleQuote(json)} | sh -c ${shellSingleQuote(hook.command)}`;
+    let fallbackCommand: string | undefined;
+    if (!runViaStdin) {
+      fallbackCommand = wrapCommand(payloadJson);
+      if (fallbackCommand.length > MAX_COMMAND_CHARS) {
+        const compacted = compactSandboxPayloadJson(payloadJson, wrapCommand);
+        if (!compacted) {
+          return {
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            errorSummary: 'Hook command exceeds sandbox command length limit.',
+          };
+        }
+        fallbackCommand = wrapCommand(compacted);
+      }
+    }
     try {
-      const outcome = await runtime.run(
-        {
-          command: wrappedCommand,
-          cwd: this.options.workspace,
-          timeoutMs: hook.timeoutMs,
-          maxOutputBytes: MAX_HOOK_OUTPUT_BYTES,
-          shell: 'sh',
-          sandbox: {
-            mode,
-            network: false,
-            writableRoots: sandboxCfg.additionalDirectories,
-            denyRead: sandboxCfg.denyRead,
-            denyWrite: sandboxCfg.denyWrite,
-          },
-          onOutput: chunk => {
-            if (chunk.stream === 'stdout') {
-              if (Buffer.byteLength(stdout) < MAX_HOOK_OUTPUT_BYTES) stdout += chunk.text;
-            } else if (Buffer.byteLength(stderr) < MAX_HOOK_OUTPUT_BYTES) {
-              stderr += chunk.text;
-            }
-          },
-        },
-        signal,
-      );
+      const outcome = runViaStdin
+        ? await runtime.runWithStdin(
+            {
+              command: hook.command,
+              cwd: this.options.workspace,
+              timeoutMs,
+              maxOutputBytes: MAX_HOOK_OUTPUT_BYTES,
+              shell: 'sh',
+              sandbox,
+              onOutput,
+            },
+            payloadJson,
+            signal,
+          )
+        : await runtime.run(
+            {
+              command: fallbackCommand!,
+              cwd: this.options.workspace,
+              timeoutMs,
+              maxOutputBytes: MAX_HOOK_OUTPUT_BYTES,
+              shell: 'sh',
+              sandbox,
+              onOutput,
+            },
+            signal,
+          );
       if (outcome.kind === 'cancelled') throw new FutrynError('CANCELLED');
       if (outcome.sandboxFailed) {
         return {
@@ -1470,6 +1634,10 @@ export class HookExecutor implements HookPort {
     pluginDataDir: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
+    const depthState = this.causalDepth.getStore();
+    if (depthState && (depthState.mcpDepth > 0 || depthState.evalDepth > 0)) {
+      return {exitCode: null, stdout: '', stderr: '', timedOut: false, errorSummary: 'Skipped recursive command hook.'};
+    }
     const shell = this.options.shell ?? (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh');
     const argv =
       process.platform === 'win32' && !this.options.shell ? [shell, '/c', hook.command] : [shell, '-c', hook.command];

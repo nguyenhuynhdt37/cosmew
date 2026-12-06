@@ -167,7 +167,6 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/ultrareview', [], 'optional'),
   unavailableClaudeCommand('/update-config', [], 'optional'),
   unavailableClaudeCommand('/usage-credits'),
-  unavailableClaudeCommand('/verify', [], 'optional'),
   unavailableClaudeCommand('/voice', [], 'optional'),
   unavailableClaudeCommand('/web-setup'),
   unavailableClaudeCommand('/workflow-authoring'),

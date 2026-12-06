@@ -297,9 +297,14 @@ async function authorizeCommand(
     };
   }
   const grant = commandGrant(prepared);
-  let commandSandbox: ApprovalRequest['commandSandbox'] =
-    prepared.stdin?.launch.unsandboxed && !sandboxConfig(options).enabled ? 'disabled' : undefined;
-  let sandbox = prepared.stdin?.launch.unsandboxed ? 'sandbox off' : cmdRuntime.label;
+  const sandboxEnabled = sandboxConfig(options).enabled;
+  const stdinUnsandboxedEscape = prepared.stdin?.launch.unsandboxed === true && sandboxEnabled;
+  let commandSandbox: ApprovalRequest['commandSandbox'] = prepared.stdin?.launch.unsandboxed
+    ? sandboxEnabled
+      ? 'escape'
+      : 'disabled'
+    : undefined;
+  let sandbox = prepared.stdin?.launch.unsandboxed ? (sandboxEnabled ? 'NO SANDBOX' : 'sandbox off') : cmdRuntime.label;
   if (prepared.sandbox) {
     if (prepared.escalation || prepared.excluded) {
       commandSandbox = prepared.escalation ? 'escape' : 'excluded';
@@ -329,7 +334,7 @@ async function authorizeCommand(
       // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
       scopeKey: grant,
       reason: probeAsk ? 'verification-terminal-command' : decision.reason,
-      ...(prepared.escapeRequested || prepared.escalation ? {unsandboxed: true} : {}),
+      ...(prepared.escapeRequested || prepared.escalation || stdinUnsandboxedEscape ? {unsandboxed: true} : {}),
       ...(prepared.excluded ? {excluded: true} : {}),
       ...(prepared.classification?.dangerous ? {dangerous: true} : {}),
       ...(prepared.justification ? {justification: options.redact(prepared.justification)} : {}),

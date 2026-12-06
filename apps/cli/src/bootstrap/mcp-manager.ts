@@ -137,6 +137,10 @@ export class McpManager {
   private readonly oauthRequired = new Set<string>();
   private readonly changing = new Set<string>();
   private readonly loggedOut = new Set<string>();
+  private readonly loginControllers = new Map<
+    string,
+    {controller: AbortController; url: string; done: Promise<void>}
+  >();
   private lastIdentity = '';
   constructor(private readonly options: McpManagerOptions) {
     this.store = new FileMcpSettings(options.directory);
@@ -185,6 +189,17 @@ export class McpManager {
           : undefined;
       },
     });
+    const baseHubClose = this.hub.close.bind(this.hub);
+    this.hub.close = async () => {
+      this.abortPendingLogins();
+      await baseHubClose();
+    };
+  }
+
+  abortPendingLogins(): void {
+    for (const entry of this.loginControllers.values()) {
+      entry.controller.abort();
+    }
   }
   private register(specs: McpServerSpec[]) {
     for (const spec of specs) {
@@ -991,6 +1006,48 @@ export class McpManager {
     return {message: 'Connection checked. Inspect status and diagnostics.'};
   }
 
+  private async abortPendingLogin(name: string, includeSameUrl: boolean, signal?: AbortSignal): Promise<void> {
+    const waiters: Promise<void>[] = [];
+    const direct = this.loginControllers.get(name);
+    if (direct) {
+      direct.controller.abort();
+      waiters.push(direct.done);
+    }
+    if (includeSameUrl) {
+      let targetUrl = direct?.url;
+      if (!targetUrl) {
+        try {
+          const spec = this.read().servers.find(server => server.name === name);
+          if (spec?.transport === 'http') targetUrl = spec.url;
+        } catch {
+          /* Config problems are handled by the requested action. */
+        }
+      }
+      if (targetUrl) {
+        for (const [peerName, entry] of this.loginControllers) {
+          if (peerName !== name && entry.url === targetUrl) {
+            entry.controller.abort();
+            waiters.push(entry.done);
+          }
+        }
+      }
+    }
+    if (!waiters.length) return;
+    if (!signal) {
+      await Promise.allSettled(waiters);
+      return;
+    }
+    if (signal.aborted) throw new FutrynError('CANCELLED');
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(new FutrynError('CANCELLED'));
+      signal.addEventListener('abort', onAbort, {once: true});
+      Promise.allSettled(waiters).then(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+  }
+
   async perform(
     action: McpManagementAction,
     signal?: AbortSignal,
@@ -1012,21 +1069,49 @@ export class McpManager {
     }
     const name = action.name;
     if (!validMcpServerName(name)) throw new FutrynError('INVALID_INPUT');
+    if (
+      action.type === 'disable' ||
+      action.type === 'remove' ||
+      action.type === 'logout' ||
+      action.type === 'credentials'
+    ) {
+      await this.abortPendingLogin(name, action.type === 'logout', signal);
+    }
     if (this.changing.has(name)) throw new FutrynError('RUNTIME_UNAVAILABLE');
+    let loginController: AbortController | undefined;
+    let releaseLoginTracking: (() => void) | undefined;
+    if (action.type === 'login') {
+      loginController = new AbortController();
+      const done = new Promise<void>(resolve => {
+        releaseLoginTracking = resolve;
+      });
+      let url = '';
+      try {
+        const spec = this.read().servers.find(server => server.name === name);
+        if (spec?.transport === 'http') url = spec.url;
+      } catch {
+        /* Config problems are handled by loginServer. */
+      }
+      this.loginControllers.set(name, {controller: loginController, url, done});
+    }
     this.changing.add(name);
+    const effectiveSignal =
+      loginController && signal
+        ? AbortSignal.any([signal, loginController.signal])
+        : (loginController?.signal ?? signal);
     try {
       const handle = this.namedHandlers[action.type] as (
         action: NamedAction,
         signal: AbortSignal | undefined,
       ) => Promise<NamedActionOutcome>;
-      const outcome = await handle(action, signal);
+      const outcome = await handle(action, effectiveSignal);
       return {
         snapshot: await this.snapshot(),
         ...(outcome.message ? {message: outcome.message} : {}),
         ...(outcome.logout ? {logout: outcome.logout} : {}),
       };
     } catch (error) {
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (signal?.aborted || loginController?.signal.aborted) throw new FutrynError('CANCELLED');
       if (error instanceof FutrynError) throw error;
       if (error instanceof McpOAuthError) {
         const issue = new FutrynError('AUTH');
@@ -1045,6 +1130,11 @@ export class McpManager {
       throw safe;
     } finally {
       this.changing.delete(name);
+      if (loginController) {
+        const current = this.loginControllers.get(name);
+        if (current?.controller === loginController) this.loginControllers.delete(name);
+        releaseLoginTracking?.();
+      }
     }
   }
 }

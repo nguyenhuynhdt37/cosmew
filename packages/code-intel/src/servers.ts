@@ -15,7 +15,7 @@ export interface ServerSpec {
   /** LSP languageId per extension. */
   languageId(extension: string): string;
   /** Candidate command lines, in preference order; `bin:` = project node_modules/.bin, `path:` = PATH. */
-  commands(rootAbsolute: string, workspaceRoot: string): string[][];
+  commands(rootAbsolute: string, workspaceRoot: string, workingRoot?: string): string[][];
   /** How to install it, shown when nothing is found. */
   install: string;
 }
@@ -53,25 +53,35 @@ function isInsideWorkspace(target: string, workspaceRoot: string): boolean {
   return false;
 }
 
-const nodeBin = (root: string, workspace: string, name: string): string | null => {
+const insideDir = (candidate: string, root: string): boolean => {
+  const rel = relative(root, candidate);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+};
+
+const isInAnyRoot = (target: string, workspaceRoot: string, workingRoot?: string): boolean =>
+  isInsideWorkspace(target, workspaceRoot) ||
+  (Boolean(workingRoot) && workingRoot !== workspaceRoot && isInsideWorkspace(target, workingRoot!));
+
+const nodeBin = (root: string, workspace: string, name: string, workingRoot = workspace): string | null => {
+  const boundary = workingRoot || workspace;
   for (let dir = root; ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', '.bin', name);
     if (existsSync(candidate)) return candidate;
-    if (dir === workspace || dir === dirname(dir) || relative(workspace, dir).startsWith('..')) return null;
+    if (dir === boundary || dir === dirname(dir) || !insideDir(dir, boundary)) return null;
   }
 };
 
 /** An absolute program on PATH that is not inside the workspace (a repository cannot plant it). */
-export function trustedPathProgram(name: string, workspaceRoot: string): string | null {
+export function trustedPathProgram(name: string, workspaceRoot: string, workingRoot?: string): string | null {
   if (!name || /[/\\]/.test(name)) return null;
   const found = Bun.which(name);
   if (!found || !isAbsolute(found)) return null;
-  if (isInsideWorkspace(found, workspaceRoot)) return null;
+  if (isInAnyRoot(found, workspaceRoot, workingRoot)) return null;
   return found;
 }
 
 /** Resolve either a bare PATH program or an explicit absolute binary, always outside the workspace. */
-export function trustedServerProgram(program: string, workspaceRoot: string): string | null {
+export function trustedServerProgram(program: string, workspaceRoot: string, workingRoot?: string): string | null {
   if (!program || /[\x00-\x1f\x7f]/.test(program)) return null;
   if (isAbsolute(program)) {
     try {
@@ -79,12 +89,13 @@ export function trustedServerProgram(program: string, workspaceRoot: string): st
     } catch {
       return null;
     }
-    return isInsideWorkspace(program, workspaceRoot) ? null : program;
+    return isInAnyRoot(program, workspaceRoot, workingRoot) ? null : program;
   }
-  return trustedPathProgram(program, workspaceRoot);
+  return trustedPathProgram(program, workspaceRoot, workingRoot);
 }
 
-function typescriptMajor(root: string, workspace: string): number | null {
+function typescriptMajor(root: string, workspace: string, workingRoot = workspace): number | null {
+  const boundary = workingRoot || workspace;
   for (let dir = root; ; dir = dirname(dir)) {
     const manifest = join(dir, 'node_modules', 'typescript', 'package.json');
     if (existsSync(manifest)) {
@@ -96,7 +107,7 @@ function typescriptMajor(root: string, workspace: string): number | null {
         return null;
       }
     }
-    if (dir === workspace || dir === dirname(dir)) return null;
+    if (dir === boundary || dir === dirname(dir) || !insideDir(dir, boundary)) return null;
   }
 }
 
@@ -113,14 +124,14 @@ export const SERVERS: readonly ServerSpec[] = [
           : /\.[mc]?js$/.test(ext)
             ? 'javascript'
             : 'typescript',
-    commands(root, workspace) {
+    commands(root, workspace, workingRoot) {
       const out: string[][] = [];
       // TypeScript 7 (native) ships its own language server: `tsc --lsp --stdio`.
-      const tsc = nodeBin(root, workspace, 'tsc');
-      if (tsc && (typescriptMajor(root, workspace) ?? 0) >= 7) out.push([tsc, '--lsp', '--stdio']);
-      const local = nodeBin(root, workspace, 'typescript-language-server');
+      const tsc = nodeBin(root, workspace, 'tsc', workingRoot);
+      if (tsc && (typescriptMajor(root, workspace, workingRoot) ?? 0) >= 7) out.push([tsc, '--lsp', '--stdio']);
+      const local = nodeBin(root, workspace, 'typescript-language-server', workingRoot);
       if (local) out.push([local, '--stdio']);
-      const global = trustedPathProgram('typescript-language-server', workspace);
+      const global = trustedPathProgram('typescript-language-server', workspace, workingRoot);
       if (global) out.push([global, '--stdio']);
       return out;
     },
@@ -131,12 +142,12 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.py', '.pyi'],
     roots: ['pyproject.toml', 'pyrightconfig.json', 'setup.py', 'setup.cfg', 'requirements.txt'],
     languageId: () => 'python',
-    commands(root, workspace) {
+    commands(root, workspace, workingRoot) {
       const out: string[][] = [];
       for (const name of ['basedpyright-langserver', 'pyright-langserver']) {
-        const local = nodeBin(root, workspace, name);
+        const local = nodeBin(root, workspace, name, workingRoot);
         if (local) out.push([local, '--stdio']);
-        const global = trustedPathProgram(name, workspace);
+        const global = trustedPathProgram(name, workspace, workingRoot);
         if (global) out.push([global, '--stdio']);
       }
       return out;
@@ -148,8 +159,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.go'],
     roots: ['go.mod', 'go.work'],
     languageId: () => 'go',
-    commands(_root, workspace) {
-      const gopls = trustedPathProgram('gopls', workspace);
+    commands(_root, workspace, workingRoot) {
+      const gopls = trustedPathProgram('gopls', workspace, workingRoot);
       return gopls ? [[gopls]] : [];
     },
     install: 'go install golang.org/x/tools/gopls@latest',
@@ -159,8 +170,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.rs'],
     roots: ['Cargo.toml'],
     languageId: () => 'rust',
-    commands(_root, workspace) {
-      const ra = trustedPathProgram('rust-analyzer', workspace);
+    commands(_root, workspace, workingRoot) {
+      const ra = trustedPathProgram('rust-analyzer', workspace, workingRoot);
       return ra ? [[ra]] : [];
     },
     install: 'rustup component add rust-analyzer',
@@ -170,8 +181,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'],
     roots: ['compile_commands.json', 'CMakeLists.txt', 'meson.build', 'Makefile'],
     languageId: ext => (ext === '.c' || ext === '.h' ? 'c' : 'cpp'),
-    commands(_root, workspace) {
-      const clangd = trustedPathProgram('clangd', workspace);
+    commands(_root, workspace, workingRoot) {
+      const clangd = trustedPathProgram('clangd', workspace, workingRoot);
       return clangd ? [[clangd]] : [];
     },
     install: 'brew install llvm (or apt install clangd)',
@@ -181,8 +192,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.java'],
     roots: ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'],
     languageId: () => 'java',
-    commands(_root, workspace) {
-      const jdtls = trustedPathProgram('jdtls', workspace);
+    commands(_root, workspace, workingRoot) {
+      const jdtls = trustedPathProgram('jdtls', workspace, workingRoot);
       return jdtls ? [[jdtls]] : [];
     },
     install: 'brew install jdtls (or install Eclipse JDT Language Server)',
@@ -192,11 +203,13 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.cs'],
     roots: ['global.json', 'Directory.Build.props', 'Directory.Packages.props'],
     languageId: () => 'csharp',
-    commands(_root, workspace) {
+    commands(_root, workspace, workingRoot) {
       const out: string[][] = [];
-      const csharpLs = trustedPathProgram('csharp-ls', workspace);
+      const csharpLs = trustedPathProgram('csharp-ls', workspace, workingRoot);
       if (csharpLs) out.push([csharpLs]);
-      const omnisharp = trustedPathProgram('OmniSharp', workspace) ?? trustedPathProgram('omnisharp', workspace);
+      const omnisharp =
+        trustedPathProgram('OmniSharp', workspace, workingRoot) ??
+        trustedPathProgram('omnisharp', workspace, workingRoot);
       if (omnisharp) out.push([omnisharp, '--languageserver']);
       return out;
     },
@@ -207,8 +220,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.php'],
     roots: ['composer.json'],
     languageId: () => 'php',
-    commands(_root, workspace) {
-      const intelephense = trustedPathProgram('intelephense', workspace);
+    commands(_root, workspace, workingRoot) {
+      const intelephense = trustedPathProgram('intelephense', workspace, workingRoot);
       return intelephense ? [[intelephense, '--stdio']] : [];
     },
     install: 'npm i -g intelephense',
@@ -218,11 +231,11 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.rb', '.rake', '.gemspec'],
     roots: ['Gemfile', 'Rakefile', '.ruby-version'],
     languageId: () => 'ruby',
-    commands(_root, workspace) {
+    commands(_root, workspace, workingRoot) {
       const out: string[][] = [];
-      const rubyLsp = trustedPathProgram('ruby-lsp', workspace);
+      const rubyLsp = trustedPathProgram('ruby-lsp', workspace, workingRoot);
       if (rubyLsp) out.push([rubyLsp]);
-      const solargraph = trustedPathProgram('solargraph', workspace);
+      const solargraph = trustedPathProgram('solargraph', workspace, workingRoot);
       if (solargraph) out.push([solargraph, 'stdio']);
       return out;
     },
@@ -233,8 +246,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.swift'],
     roots: ['Package.swift'],
     languageId: () => 'swift',
-    commands(_root, workspace) {
-      const sourcekit = trustedPathProgram('sourcekit-lsp', workspace);
+    commands(_root, workspace, workingRoot) {
+      const sourcekit = trustedPathProgram('sourcekit-lsp', workspace, workingRoot);
       return sourcekit ? [[sourcekit]] : [];
     },
     install: 'Install Xcode Command Line Tools or Swift toolchain (includes sourcekit-lsp)',
@@ -244,8 +257,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.kt', '.kts'],
     roots: ['build.gradle.kts', 'build.gradle', 'settings.gradle.kts'],
     languageId: () => 'kotlin',
-    commands(_root, workspace) {
-      const kls = trustedPathProgram('kotlin-language-server', workspace);
+    commands(_root, workspace, workingRoot) {
+      const kls = trustedPathProgram('kotlin-language-server', workspace, workingRoot);
       return kls ? [[kls]] : [];
     },
     install: 'brew install kotlin-language-server',
@@ -255,8 +268,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.yaml', '.yml'],
     roots: ['.git', 'package.json'],
     languageId: () => 'yaml',
-    commands(_root, workspace) {
-      const yls = trustedPathProgram('yaml-language-server', workspace);
+    commands(_root, workspace, workingRoot) {
+      const yls = trustedPathProgram('yaml-language-server', workspace, workingRoot);
       return yls ? [[yls, '--stdio']] : [];
     },
     install: 'npm i -g yaml-language-server',
@@ -266,8 +279,8 @@ export const SERVERS: readonly ServerSpec[] = [
     extensions: ['.json', '.jsonc'],
     roots: ['package.json', 'tsconfig.json'],
     languageId: ext => (ext === '.jsonc' ? 'jsonc' : 'json'),
-    commands(_root, workspace) {
-      const jls = trustedPathProgram('vscode-json-language-server', workspace);
+    commands(_root, workspace, workingRoot) {
+      const jls = trustedPathProgram('vscode-json-language-server', workspace, workingRoot);
       return jls ? [[jls, '--stdio']] : [];
     },
     install: 'npm i -g vscode-langservers-extracted',
@@ -282,8 +295,8 @@ export function buildServerSpecs(custom: readonly CustomLspServerConfig[] = []):
     extensions: entry.extensions.map(ext => ext.toLowerCase()),
     roots: [...entry.roots],
     languageId: () => entry.languageId ?? entry.id,
-    commands(_root, workspace) {
-      const bin = trustedServerProgram(entry.command, workspace);
+    commands(_root, workspace, workingRoot) {
+      const bin = trustedServerProgram(entry.command, workspace, workingRoot);
       return bin ? [[bin, ...entry.args]] : [];
     },
     install: `Install "${entry.command}" outside the workspace or update [lsp.${entry.id}] in ~/.cosmew/config.toml`,
@@ -297,11 +310,44 @@ export function specFor(path: string, servers: readonly ServerSpec[] = SERVERS):
   return servers.find(spec => spec.extensions.includes(ext)) ?? null;
 }
 
-/** Nearest directory (from the file up to the workspace root) holding one of the spec's root markers. */
-export function projectRoot(fileAbsolute: string, workspaceRoot: string, spec: ServerSpec): string {
-  for (let dir = dirname(fileAbsolute); ; dir = dirname(dir)) {
-    if (spec.roots.some(marker => existsSync(join(dir, marker)) && statSync(join(dir, marker)).isFile())) return dir;
-    if (dir === workspaceRoot || dir === dirname(dir) || relative(workspaceRoot, dir).startsWith('..'))
-      return workspaceRoot;
+function hasRootMarker(dir: string, marker: string): boolean {
+  const target = join(dir, marker);
+  if (!existsSync(target)) return false;
+  if (marker === '.git') return true;
+  try {
+    return statSync(target).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Nearest directory (from the file up to the working/workspace root) holding one of the spec's root markers. */
+export function projectRoot(
+  fileAbsolute: string,
+  workspaceRoot: string,
+  spec: ServerSpec,
+  workingRoot?: string,
+): string {
+  const boundary = workingRoot || workspaceRoot;
+  const startRaw = dirname(fileAbsolute);
+  if (!isInsideWorkspace(startRaw, boundary)) return boundary;
+  let searchDir = startRaw;
+  let stopDir = boundary;
+  if (!insideDir(searchDir, stopDir)) {
+    try {
+      searchDir = realpathSync.native(startRaw);
+    } catch {
+      /* keep raw */
+    }
+    try {
+      stopDir = realpathSync.native(boundary);
+    } catch {
+      /* keep raw */
+    }
+    if (!insideDir(searchDir, stopDir)) return boundary;
+  }
+  for (let dir = searchDir; ; dir = dirname(dir)) {
+    if (spec.roots.some(marker => hasRootMarker(dir, marker))) return dir;
+    if (dir === stopDir || dir === dirname(dir) || !insideDir(dir, stopDir)) return boundary;
   }
 }

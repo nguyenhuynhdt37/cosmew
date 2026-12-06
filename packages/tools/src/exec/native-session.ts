@@ -75,6 +75,8 @@ export interface NativeSession {
   observer?: (chunk: CommandOutputChunk) => void;
   /** Output since the previous call, bounded per stream. */
   buffers: Record<Stream, HeadTailBuffer>;
+  decoders: Record<Stream, TextDecoder>;
+  tailDecoders: Record<Stream, TextDecoder>;
   capture?: CommandOutputCapture;
   snapshots?: Record<Stream, HeadTailBuffer>;
   recentLogs?: RecentCommandLogs;
@@ -130,6 +132,14 @@ export function createSession(request: CommandRequest, sandbox: CommandSandbox):
     observer: request.onOutput,
     budgets: {stdout: stdoutBudget, stderr: stderrBudget},
     buffers: {stdout: new HeadTailBuffer(stdoutBudget), stderr: new HeadTailBuffer(stderrBudget)},
+    decoders: {
+      stdout: new TextDecoder('utf-8', {fatal: false}),
+      stderr: new TextDecoder('utf-8', {fatal: false}),
+    },
+    tailDecoders: {
+      stdout: new TextDecoder('utf-8', {fatal: false}),
+      stderr: new TextDecoder('utf-8', {fatal: false}),
+    },
     capture: request.captureOutput ? new CommandOutputCapture() : undefined,
     snapshots: request.verificationRunMarker
       ? {stdout: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES), stderr: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES)}
@@ -145,19 +155,28 @@ export function recordOutput(session: NativeSession, stream: Stream, bytes: Buff
   session.capture?.push(bytes, stream);
   session.snapshots?.[stream].push(bytes);
   (session.recentLogs ??= new RecentCommandLogs()).push(bytes);
-  session.taskTail = (
-    session.taskTail + new TextDecoder().decode(bytes.subarray(Math.max(0, bytes.length - 8192)))
-  ).slice(-8192);
+  const tailText = session.tailDecoders[stream].decode(bytes.subarray(Math.max(0, bytes.length - 8192)), {
+    stream: true,
+  });
+  if (tailText) {
+    session.taskTail = (session.taskTail + tailText).slice(-8192);
+  }
   session.taskChanged?.();
   const limit = session.tty ? session.request.maxOutputBytes : session.budgets.stderr;
   if (session.streamed[stream] >= limit) return;
 
-  const text = new TextDecoder().decode(bytes.subarray(0, limit - session.streamed[stream]));
+  const remaining = limit - session.streamed[stream];
+  const truncated = bytes.length > remaining;
+  const text = session.decoders[stream].decode(truncated ? bytes.subarray(0, remaining) : bytes, {
+    stream: !truncated,
+  });
   session.streamed[stream] += bytes.length;
-  try {
-    session.observer?.({stream, text});
-  } catch {
-    session.observer = undefined;
+  if (text) {
+    try {
+      session.observer?.({stream, text});
+    } catch {
+      session.observer = undefined;
+    }
   }
 }
 
@@ -187,8 +206,36 @@ export function onLeaderExit(session: NativeSession, code: number | null, signal
 
 export function finishSession(session: NativeSession): void {
   if (session.ended) return;
+  for (const stream of ['stdout', 'stderr'] as const) {
+    const tailFlushed = session.tailDecoders[stream].decode();
+    if (tailFlushed) {
+      session.taskTail = (session.taskTail + tailFlushed).slice(-8192);
+    }
+    const limit = session.tty ? session.request.maxOutputBytes : session.budgets.stderr;
+    const flushed = session.decoders[stream].decode();
+    if (flushed && session.streamed[stream] < limit) {
+      try {
+        session.observer?.({stream, text: flushed});
+      } catch {
+        session.observer = undefined;
+      }
+    }
+  }
   session.ended = true;
   clearTimeout(session.lease);
+  try {
+    const terminal = session.ptyChild?.terminal;
+    if (terminal && !terminal.closed) terminal.close();
+  } catch {
+    /* already closed */
+  }
+  try {
+    if (session.pipeChild?.stdin && !session.pipeChild.stdin.destroyed) {
+      session.pipeChild.stdin.destroy();
+    }
+  } catch {
+    /* already closed */
+  }
   if (session.request.verificationRunMarker && session.exitObserved && !session.spawnFailed) {
     void checkVerificationDescendants(session).finally(session.markDone);
   } else session.markDone();

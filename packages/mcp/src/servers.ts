@@ -1,4 +1,4 @@
-import type {ChildProcess} from 'node:child_process';
+import {spawnSync, type ChildProcess} from 'node:child_process';
 import {basename} from 'node:path';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
@@ -26,6 +26,7 @@ import {
   getRemotePrompt,
   readRemoteResource,
   normalizeResult,
+  toolResultSchema,
 } from './client';
 import type {
   McpElicitationRequest,
@@ -546,7 +547,7 @@ export class McpHub {
         if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
         live =
           spec.transport === 'stdio'
-            ? await connectStdio(spec, options, startup, lifetime.signal, this.runtime)
+            ? await connectStdio(spec, options, startup, lifetime.signal)
             : await connectHttp(spec, options, startup, lifetime.signal);
         if (!current() || startup.aborted) {
           await live.close();
@@ -594,6 +595,7 @@ async function connectHttp(
   signal?: AbortSignal,
   ownedSignal?: AbortSignal,
 ): Promise<LiveServer> {
+  if (signal?.aborted || ownedSignal?.aborted) throw new FutrynError('CANCELLED');
   const client = new McpClient({
     endpoint: new URL(spec.url),
     serverName: spec.name,
@@ -611,11 +613,22 @@ async function connectHttp(
     onElicitation: options.onElicitation,
     onElicitationComplete: options.onElicitationComplete,
   });
+  const lifetime = new AbortController();
+  const close = () => {
+    lifetime.abort();
+    ownedSignal?.removeEventListener('abort', onAbort);
+    return client.close();
+  };
+  const onAbort = () => void close();
+  const mergeSignal = (callSignal?: AbortSignal) => {
+    const signals = [lifetime.signal, ...(ownedSignal ? [ownedSignal] : []), ...(callSignal ? [callSignal] : [])];
+    return signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+  };
+  ownedSignal?.addEventListener('abort', onAbort, {once: true});
   try {
-    const onAbort = () => void client.close();
-    ownedSignal?.addEventListener('abort', onAbort, {once: true});
-    const listed = await client.listTools(signal);
-    const listedPrompts = await client.listPrompts(signal).catch(() => [] as RemotePrompt[]);
+    const connectSignal = mergeSignal(signal);
+    const listed = await client.listTools(connectSignal);
+    const listedPrompts = await client.listPrompts(connectSignal).catch(() => [] as RemotePrompt[]);
     for (const warning of client.warnings) {
       if (options.warnings) pushUniqueServerWarning(options.warnings, warning);
     }
@@ -631,25 +644,28 @@ async function connectHttp(
       },
       tools,
       prompts,
-      call: async (tool, args, callSignal) => textOf(await client.call(tool, args, callSignal), spec.name, tool),
+      call: async (tool, args, callSignal) =>
+        textOf(await client.call(tool, args, mergeSignal(callSignal)), spec.name, tool),
       listResources: async callSignal =>
-        (await client.listResources(callSignal)).map(item => ({server: spec.name, ...item})),
+        (await client.listResources(mergeSignal(callSignal))).map(item => ({server: spec.name, ...item})),
       listResourceTemplates: async callSignal =>
-        (await client.listResourceTemplates(callSignal)).map(item => ({server: spec.name, ...item})),
-      readResource: (uri, callSignal) => client.readResource(uri, callSignal),
-      getPrompt: (name, args, callSignal) => client.getPrompt(name, args, callSignal),
+        (await client.listResourceTemplates(mergeSignal(callSignal))).map(item => ({server: spec.name, ...item})),
+      readResource: (uri, callSignal) => client.readResource(uri, mergeSignal(callSignal)),
+      getPrompt: (name, args, callSignal) => client.getPrompt(name, args, mergeSignal(callSignal)),
       refreshTools: async callSignal =>
-        expose(spec.name, await client.listTools(callSignal), options.redact, options.warnings),
+        expose(spec.name, await client.listTools(mergeSignal(callSignal)), options.redact, options.warnings),
       refreshPrompts: async callSignal =>
         exposePrompts(
           spec.name,
-          await client.listPrompts(callSignal).catch(() => [] as RemotePrompt[]),
+          await client.listPrompts(mergeSignal(callSignal)).catch(() => [] as RemotePrompt[]),
           options.redact,
         ),
       notifyRootsChanged: () => client.notifyRootsChanged(),
-      close: () => client.close(),
+      close: () => close(),
     };
   } catch (error) {
+    lifetime.abort();
+    ownedSignal?.removeEventListener('abort', onAbort);
     await client.close().catch(() => undefined);
     throw error;
   }
@@ -661,19 +677,27 @@ async function connectHttp(
  * killed synchronously, which works even when the event loop is already ending.
  */
 const liveStdioTransports = new Map<StdioClientTransport, number | null>();
+function killPidTree(pid: number): void {
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {stdio: 'ignore', windowsHide: true});
+    } catch {
+      /* Already exited or taskkill unavailable. */
+    }
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    /* Already exited. */
+  }
+}
 /** SIGKILL every stdio MCP child still alive; safe to call more than once. */
 export function killMcpChildren(): void {
   killMcpProcessGroups();
   // The SDK forgets the pid as soon as close() starts, so the pid is captured at start.
   for (const [transport, captured] of liveStdioTransports) {
     const pid = captured ?? transport.pid;
-    if (pid) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        /* Already exited. */
-      }
-    }
+    if (pid) killPidTree(pid);
   }
   liveStdioTransports.clear();
 }
@@ -686,7 +710,6 @@ async function connectStdio(
   options: InternalConnectOptions,
   signal?: AbortSignal,
   ownedSignal?: AbortSignal,
-  runtime = false,
 ): Promise<LiveServer> {
   const [{Client}, {getDefaultEnvironment, StdioClientTransport}] = await Promise.all([
     import('@modelcontextprotocol/sdk/client/index.js'),
@@ -696,9 +719,18 @@ async function connectStdio(
   ownedSignal?.throwIfAborted();
   const lifetime = new AbortController();
   let closing: Promise<void> | undefined;
+  let capturedPid: number | null = null;
+  let exited = false;
   const close = () => {
     lifetime.abort();
-    return (closing ??= client.close().catch(() => undefined));
+    return (closing ??= client
+      .close()
+      .catch(() => undefined)
+      .finally(() => {
+        if (process.platform === 'win32' && !exited && capturedPid) {
+          killPidTree(capturedPid);
+        }
+      }));
   };
   const onAbort = () => {
     void close();
@@ -709,10 +741,11 @@ async function connectStdio(
   let initializing = true;
   const env = {...getDefaultEnvironment(), ...spec.env};
   const recordExitCode = (code: number | null) => {
+    exited = true;
     if (initializing) startupExitCode = code;
   };
   const transport =
-    runtime && process.platform !== 'win32'
+    process.platform !== 'win32'
       ? new ProcessGroupStdioTransport(spec.command, spec.args, env, recordExitCode)
       : new StdioClientTransport({command: spec.command, args: spec.args, env, stderr: 'pipe'});
   const start = transport.start.bind(transport);
@@ -734,8 +767,10 @@ async function connectStdio(
         child?.prependOnceListener('close', recordExitCode);
       }
       await started;
-      if (transport instanceof StdioClientTransport && liveStdioTransports.has(transport))
+      if (transport instanceof StdioClientTransport && liveStdioTransports.has(transport)) {
+        capturedPid = transport.pid;
         liveStdioTransports.set(transport, transport.pid);
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT')
         throw new StdioStartupError(`command not found: ${basename(spec.command)}`);
@@ -868,7 +903,7 @@ async function callRemote(
   signal: AbortSignal,
 ): Promise<McpToolCallResult> {
   try {
-    const result = await client.callTool({name, arguments: args}, undefined, {timeout, signal});
+    const result = await client.callTool({name, arguments: args}, toolResultSchema, {timeout, signal});
     return textOf(normalizeResult(result, redact), server, name);
   } catch (error) {
     if (signal.aborted) throw new FutrynError('CANCELLED');

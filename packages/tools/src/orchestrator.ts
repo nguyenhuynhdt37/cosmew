@@ -657,7 +657,10 @@ export class ToolOrchestrator {
           return await finishFailure({
             status: 'error',
             code: 'TIMEOUT',
-            content: 'The search took longer than 30 seconds and was stopped. Narrow the path, glob or pattern.',
+            content:
+              call.name === 'grep' || call.name === 'glob'
+                ? 'The search took longer than 30 seconds and was stopped. Narrow the path, glob or pattern.'
+                : `Tool ${call.name} timed out.`,
           });
         return await finishFailure({status: 'error', code: 'EXECUTION_FAILED', content: 'The tool failed.'});
       } finally {

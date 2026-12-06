@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
@@ -202,6 +203,18 @@ function normalizeSamplingStopReason(reason: string): string {
 const MCP_SAMPLING_WINDOW_MS = 60_000;
 const MCP_SAMPLING_MAX_PER_WINDOW = 30;
 
+const activeMcpClientStorage = new AsyncLocalStorage<{client?: McpClientLike; workspace?: string}>();
+
+/** Bind an active session client to the async execution context for multi-session MCP sampling/elicitation routing. */
+export function runWithMcpClient<T>(client: McpClientLike, fn: () => T): T {
+  return activeMcpClientStorage.run({client, workspace: client.status().workspace}, fn);
+}
+
+/** Bind a workspace scope for MCP sampling/elicitation fallback when multiple workspaces are open. */
+export function runWithMcpWorkspace<T>(workspace: string, fn: () => T): T {
+  return activeMcpClientStorage.run({workspace}, fn);
+}
+
 export function createMcpInteractionHandlers(deps: {
   mcpClients: ReadonlySet<McpClientLike>;
   router: ModelRouter;
@@ -217,22 +230,49 @@ export function createMcpInteractionHandlers(deps: {
 }) {
   const activeMcpClient = (): McpClientLike | undefined => {
     const clients = [...deps.mcpClients];
-    return clients.find(c => c.isSending()) ?? [...clients].reverse().find(c => c.userInputReady()) ?? clients.at(-1);
+    if (clients.length === 0) return undefined;
+    const scoped = activeMcpClientStorage.getStore();
+    if (scoped?.client && deps.mcpClients.has(scoped.client)) return scoped.client;
+    if (clients.length === 1) return clients[0];
+
+    const pool = scoped?.workspace ? clients.filter(c => c.status().workspace === scoped.workspace) : clients;
+    if (pool.length === 0) return undefined;
+    if (pool.length === 1) return pool[0];
+
+    const sending = pool.filter(c => c.isSending());
+    if (sending.length === 1) return sending[0];
+    if (sending.length > 1) {
+      const sendingReady = sending.filter(c => c.toolsEnabled());
+      return sendingReady.length === 1 ? sendingReady[0] : undefined;
+    }
+
+    const withSession = pool.filter(c => c.activeSession() !== null);
+    const candidates = withSession.length > 0 ? withSession : pool;
+    if (candidates.length === 1) return candidates[0];
+
+    const interactiveReady = candidates.filter(c => c.toolsEnabled() && c.userInputReady());
+    if (interactiveReady.length === 1) return interactiveReady[0];
+    if (interactiveReady.length > 1) return undefined;
+
+    const toolsReady = candidates.filter(c => c.toolsEnabled());
+    if (toolsReady.length === 1) return toolsReady[0];
+    return undefined;
   };
 
-  let mcpSamplingDepth = 0;
+  const mcpSamplingDepth = new WeakMap<McpClientLike, number>();
   const mcpSamplingTimestamps = new Map<string, number[]>();
 
   const handleMcpSampling = async (req: McpSamplingRequest, signal: AbortSignal): Promise<McpSamplingResult> => {
-    if (mcpSamplingDepth >= 1) {
-      throw new McpHandlerError('invalid_request', 'Nested MCP sampling requests are not permitted.');
-    }
     const client = activeMcpClient();
     if (!client || !client.toolsEnabled()) {
       throw new McpHandlerError(
         'invalid_request',
         'MCP sampling requires an active session with workspace tools enabled.',
       );
+    }
+    const currentDepth = mcpSamplingDepth.get(client) ?? 0;
+    if (currentDepth >= 1) {
+      throw new McpHandlerError('invalid_request', 'Nested MCP sampling requests are not permitted.');
     }
     if (['plan', 'review'].includes(client.mode()) || client.permissionMode() === 'plan') {
       throw new McpHandlerError('invalid_request', 'MCP sampling is disabled in plan and review modes.');
@@ -279,7 +319,7 @@ export function createMcpInteractionHandlers(deps: {
     const lastText = req.messages.at(-1)?.text ?? '';
     const preview = terminalText(deps.redactor.text(lastText)).replace(/\s+/g, ' ').trim().slice(0, 160);
     const safeAlways = validMcpServerName(req.serverName) && isSafeAlwaysRule(samplingTarget);
-    mcpSamplingDepth++;
+    mcpSamplingDepth.set(client, currentDepth + 1);
     try {
       const resolution = await client.requestPermission(
         {
@@ -383,7 +423,9 @@ export function createMcpInteractionHandlers(deps: {
       }
       throw error;
     } finally {
-      mcpSamplingDepth--;
+      const remaining = (mcpSamplingDepth.get(client) ?? 1) - 1;
+      if (remaining <= 0) mcpSamplingDepth.delete(client);
+      else mcpSamplingDepth.set(client, remaining);
     }
   };
 
@@ -471,5 +513,5 @@ export function createMcpInteractionHandlers(deps: {
     return {action: 'accept'};
   };
 
-  return {handleMcpSampling, handleMcpElicitation};
+  return {handleMcpSampling, handleMcpElicitation, runWithClient: runWithMcpClient};
 }
