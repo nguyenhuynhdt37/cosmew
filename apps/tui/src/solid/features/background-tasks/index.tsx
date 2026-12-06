@@ -15,7 +15,7 @@ import {
   type DialogProps,
 } from '../../ui/picker-dialog';
 import {TaskOutput} from './output';
-import {sessionTasks, taskStatusLabel} from './tasks';
+import {sessionTasks, taskStatusLabel} from '../../../core/features/background-tasks/tasks';
 import {AgentConversation, type AgentPresentation} from './conversation';
 
 const marks = {running: '●', done: '✔', failed: '✘', stopped: '■'} as const;

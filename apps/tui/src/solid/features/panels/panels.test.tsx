@@ -7,8 +7,8 @@ import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {SearchBox, LiveDialog} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {Usage, useUsage} from '../usage';
-import {contextBlock, contextText, CONTEXT_COLUMNS, CONTEXT_ROWS} from '../usage/logic';
-import {shortcutRows, HELP_SHORTCUT_COLUMNS} from '../help/logic';
+import {contextBlock, contextText, CONTEXT_COLUMNS, CONTEXT_ROWS} from '../../../core/features/usage/logic';
+import {shortcutRows, HELP_SHORTCUT_COLUMNS} from '../../../core/features/help/logic';
 import {renderSolid} from '../../testing/render-solid';
 import {
   RewindDialog,

@@ -1,7 +1,6 @@
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
-  readOptimizationFlags,
   type CheckpointFile,
   type CheckpointRecord,
   type CheckpointView,
@@ -67,15 +66,13 @@ export class CheckpointStore {
       files: 0,
       restorable: true,
     };
-    const runtime = readOptimizationFlags().runtime;
     let data = JSON.stringify(record);
     // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
     // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
     const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
-    const plainData =
-      runtime && !record.messages.some(message => message.providerReplay)
-        ? data
-        : JSON.stringify({...record, messages: visible});
+    const plainData = !record.messages.some(message => message.providerReplay)
+      ? data
+      : JSON.stringify({...record, messages: visible});
     const replayHasSecret = record.messages.some(message =>
       message.providerReplay?.parts.some(part => part.type !== 'tool-call' && this.redact(part.text) !== part.text),
     );
@@ -88,12 +85,12 @@ export class CheckpointStore {
     ) {
       record.messages = [];
       record.restorable = false;
-      if (runtime) data = JSON.stringify(record);
+      data = JSON.stringify(record);
     }
     this.writeAndPrune(sessionId, () =>
       this.db
         .query('INSERT INTO turn_checkpoints(id,session_id,workspace,data) VALUES(?,?,?,?)')
-        .run(id, sessionId, workspace, runtime ? data : JSON.stringify(record)),
+        .run(id, sessionId, workspace, data),
     );
     return id;
   }
@@ -108,12 +105,12 @@ export class CheckpointStore {
     return !!value && typeof value === 'object' && Object.values(value).some(item => this.hasSecret(item));
   }
   private writeAndPrune(sessionId: string, write: () => unknown): void {
-    const update = () => {
-      write();
-      this.prune(sessionId);
-    };
-    if (readOptimizationFlags().runtime) this.db.transaction(update).immediate();
-    else update();
+    this.db
+      .transaction(() => {
+        write();
+        this.prune(sessionId);
+      })
+      .immediate();
   }
 
   private prune(sessionId: string): void {
@@ -146,11 +143,10 @@ export class CheckpointStore {
     return row ? (JSON.parse(row.data) as TurnCheckpoint) : undefined;
   }
   list(sessionId: string, workspace: string): CheckpointView[] {
-    if (readOptimizationFlags().runtime) {
-      // SQLite projects the existing JSON rows, keeping private preimages and transcripts out of JS.
-      const rows = this.db
-        .query(
-          `
+    // SQLite projects the existing JSON rows, keeping private preimages and transcripts out of JS.
+    const rows = this.db
+      .query(
+        `
         SELECT json_object(
           'id', data -> '$.id', 'sessionId', data -> '$.sessionId',
           'createdAt', data -> '$.createdAt', 'conversationIndex', data -> '$.conversationIndex',
@@ -159,24 +155,9 @@ export class CheckpointStore {
           'restorable', data -> '$.restorable'
         ) AS view FROM turn_checkpoints WHERE session_id=? AND workspace=? ORDER BY rowid
       `,
-        )
-        .all(sessionId, workspace) as {view: string}[];
-      return rows.map(row => JSON.parse(row.view) as CheckpointView);
-    }
-    return this.records(sessionId, workspace).map(
-      ({id, sessionId, createdAt, conversationIndex, prompt, promptId, text, fileChanges, files, restorable}) => ({
-        id,
-        sessionId,
-        createdAt,
-        conversationIndex,
-        prompt,
-        promptId,
-        text,
-        fileChanges,
-        files,
-        restorable,
-      }),
-    );
+      )
+      .all(sessionId, workspace) as {view: string}[];
+    return rows.map(row => JSON.parse(row.view) as CheckpointView);
   }
   private records(sessionId: string, workspace: string): TurnCheckpoint[] {
     return (
@@ -233,9 +214,7 @@ export class CheckpointStore {
             ...record,
             workspaceDiffSnapshot: {files: [], reason: 'Workspace baseline is unavailable or redacted.'},
           })
-        : readOptimizationFlags().runtime
-          ? data
-          : JSON.stringify({...record, workspaceDiffSnapshot: snapshot});
+        : data;
     this.writeAndPrune(record.sessionId, () =>
       this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(safe, id),
     );
@@ -266,15 +245,13 @@ export class CheckpointStore {
     };
     if (saved.workspaceDiffSnapshot && this.hasSecret(saved.workspaceDiffSnapshot))
       saved.workspaceDiffSnapshot = {files: [], reason: 'Workspace baseline is unavailable or redacted.'};
-    const runtime = readOptimizationFlags().runtime;
     let data = JSON.stringify(record);
     // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
     // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
     const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
-    const plainData =
-      runtime && !record.messages.some(message => message.providerReplay)
-        ? data
-        : JSON.stringify({...record, messages: visible});
+    const plainData = !record.messages.some(message => message.providerReplay)
+      ? data
+      : JSON.stringify({...record, messages: visible});
     const replayHasSecret = record.messages.some(message =>
       message.providerReplay?.parts.some(part => part.type !== 'tool-call' && this.redact(part.text) !== part.text),
     );
@@ -286,10 +263,10 @@ export class CheckpointStore {
     ) {
       record.restorable = false;
       record.changes = [];
-      if (runtime) data = JSON.stringify(record);
+      data = JSON.stringify(record);
     }
     this.writeAndPrune(record.sessionId, () =>
-      this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(runtime ? data : JSON.stringify(record), id),
+      this.db.query('UPDATE turn_checkpoints SET data=? WHERE id=?').run(data, id),
     );
   }
   complete(id: string): void {

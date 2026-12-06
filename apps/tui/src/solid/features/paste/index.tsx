@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {TextLine} from '../../ui';
-import {pasteLabel} from './logic';
+import {pasteLabel} from '../../../core/features/paste/logic';
 export {
   createPasteState,
   expandPastes,
@@ -9,7 +9,7 @@ export {
   replaceRange,
   type PasteEntry,
   type PasteState,
-} from './logic';
+} from '../../../core/features/paste/logic';
 
 export interface PasteProps {
   id: number;

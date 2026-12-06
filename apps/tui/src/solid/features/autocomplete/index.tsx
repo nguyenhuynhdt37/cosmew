@@ -2,8 +2,14 @@
 import {createMemo, createSignal, For, Show} from 'solid-js';
 import {Box, Pointer, SectionHeader, TextLine, safeText, truncatePath, truncateText, useUiTheme} from '../../ui';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
-import {menuWindow, type Completion} from './logic';
-export {completionContext, getCompletions, menuWindow, type Completion, type CompletionContext} from './logic';
+import {menuWindow, type Completion} from '../../../core/features/autocomplete/logic';
+export {
+  completionContext,
+  getCompletions,
+  menuWindow,
+  type Completion,
+  type CompletionContext,
+} from '../../../core/features/autocomplete/logic';
 
 export function useAutocomplete() {
   const [selected, setSelected] = createSignal<number | null>(null);

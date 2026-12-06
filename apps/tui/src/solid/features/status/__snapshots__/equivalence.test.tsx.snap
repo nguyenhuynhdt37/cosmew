@@ -15,30 +15,6 @@ exports[`welcome matches Ink at 24 columns 1`] = `
     /login to connect"
 `;
 
-exports[`context compaction matches Ink at 24 columns 1`] = `
-"frame
-Context ~850 / 1000
-tokens · [=========-]
-~85% · Near automatic
-compaction (85%);
-/compact"
-`;
-
-exports[`context unknown matches Ink at 24 columns 1`] = `
-"frame
-Context ~850 / not
-reported tokens · local
-estimate; window unknown"
-`;
-
-exports[`context manual compaction matches Ink at 24 columns 1`] = `
-"frame
-Context ~850 / 1000
-tokens · [=========-]
-~85% · /compact
-available"
-`;
-
 exports[`notices matches Ink at 24 columns 1`] = `
 "frame
 ℹ Background command
@@ -144,25 +120,6 @@ exports[`welcome matches Ink at 40 columns 1`] = `
  ▀██▄██▀  /login to connect an account"
 `;
 
-exports[`context compaction matches Ink at 40 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens ·
-[=========-] ~85% · Near automatic
-compaction (85%); /compact"
-`;
-
-exports[`context unknown matches Ink at 40 columns 1`] = `
-"frame
-Context ~850 / not reported tokens ·
-local estimate; window unknown"
-`;
-
-exports[`context manual compaction matches Ink at 40 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens ·
-[=========-] ~85% · /compact available"
-`;
-
 exports[`notices matches Ink at 40 columns 1`] = `
 "frame
 ℹ Background command completed with
@@ -262,22 +219,6 @@ exports[`welcome matches Ink at 80 columns 1`] = `
  ▀██▄██▀   /login to connect an account"
 `;
 
-exports[`context compaction matches Ink at 80 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens · [=========-] ~85% · Near automatic compaction
-(85%); /compact"
-`;
-
-exports[`context unknown matches Ink at 80 columns 1`] = `
-"frame
-Context ~850 / not reported tokens · local estimate; window unknown"
-`;
-
-exports[`context manual compaction matches Ink at 80 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens · [=========-] ~85% · /compact available"
-`;
-
 exports[`notices matches Ink at 80 columns 1`] = `
 "frame
 ℹ Background command completed with enough words to wrap in a small terminal
@@ -373,21 +314,6 @@ exports[`welcome matches Ink at 120 columns 1`] = `
 ▄███████▄  No account connected
 ██▄███▄██  /Users/test/a-long-workspace/日本語
  ▀██▄██▀   /login to connect an account"
-`;
-
-exports[`context compaction matches Ink at 120 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens · [=========-] ~85% · Near automatic compaction (85%); /compact"
-`;
-
-exports[`context unknown matches Ink at 120 columns 1`] = `
-"frame
-Context ~850 / not reported tokens · local estimate; window unknown"
-`;
-
-exports[`context manual compaction matches Ink at 120 columns 1`] = `
-"frame
-Context ~850 / 1000 tokens · [=========-] ~85% · /compact available"
 `;
 
 exports[`notices matches Ink at 120 columns 1`] = `

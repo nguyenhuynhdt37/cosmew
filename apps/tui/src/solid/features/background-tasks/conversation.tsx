@@ -13,7 +13,7 @@ import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
 import {Box, Rule, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
-import {taskStatusLabel, type VisibleTask} from './tasks';
+import {taskStatusLabel, type VisibleTask} from '../../../core/features/background-tasks/tasks';
 import {
   childConversation,
   type AgentComposeState,

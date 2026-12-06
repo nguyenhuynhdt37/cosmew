@@ -12,11 +12,11 @@ import {
   useDialogTask,
   type DialogProps,
 } from '../../ui/picker-dialog';
-import {typeRow, childRow} from './logic';
+import {typeRow, childRow} from '../../../core/features/agents/logic';
 import {AgentConversation} from '../background-tasks/conversation';
-import {sessionTasks} from '../background-tasks/tasks';
+import {sessionTasks} from '../../../core/features/background-tasks/tasks';
 
-export {transcriptLines, typeRow, childRow, formatDuration, tokenTotal} from './logic';
+export {transcriptLines, typeRow, childRow, formatDuration, tokenTotal} from '../../../core/features/agents/logic';
 
 export function AgentsDialog(
   props: DialogProps & {

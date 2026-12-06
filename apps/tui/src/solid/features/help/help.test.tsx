@@ -7,7 +7,7 @@ import {keymapStore} from '../../../core/hooks/keymap/store';
 import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
 import {HelpDialog} from '.';
-import {commandRows, shortcutRows} from './logic';
+import {commandRows, shortcutRows} from '../../../core/features/help/logic';
 
 test('help lists the SDK commands in order and generates shortcuts from user keybindings', () => {
   expect(commandRows().map(item => item.id)).toEqual(

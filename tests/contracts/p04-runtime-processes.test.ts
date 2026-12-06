@@ -1,4 +1,4 @@
-import {afterEach, beforeEach, expect, spyOn, test} from 'bun:test';
+import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,15 +7,6 @@ import type {ServiceProcess} from '@cosmew/contracts';
 import {McpHub, type McpServerSpec} from '@cosmew/mcp';
 import * as childProcess from 'node:child_process';
 import {createWorkspaceFingerprint, WorkspaceRoot} from '@cosmew/workspace';
-
-let previousRuntime: string | undefined;
-beforeEach(() => {
-  previousRuntime = process.env.COSMEW_OPT_RUNTIME;
-});
-afterEach(() => {
-  if (previousRuntime === undefined) delete process.env.COSMEW_OPT_RUNTIME;
-  else process.env.COSMEW_OPT_RUNTIME = previousRuntime;
-});
 
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 200; i++) {
@@ -26,7 +17,6 @@ const until = async (condition: () => boolean) => {
 };
 
 test('LSP caps warm servers and cancellation of queued work cannot evict an in-use child', async () => {
-  process.env.COSMEW_OPT_RUNTIME = 'on';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'p04-lsp-')));
   const workspace = new WorkspaceRoot(root);
   const spec: ServerSpec = {
@@ -100,8 +90,7 @@ test('LSP caps warm servers and cancellation of queued work cannot evict an in-u
   expect(killed).toBe(4);
 });
 
-test.each(['on', 'off'] as const)('MCP reconnect caps concurrent discoveries only with runtime %s', async mode => {
-  process.env.COSMEW_OPT_RUNTIME = mode;
+test('MCP reconnect caps concurrent discoveries', async () => {
   // Resolve specs through the real hub start path. A deliberately blocked spec must hold its slot.
   const specs: McpServerSpec[] = Array.from({length: 10}, (_, index) => ({
     name: 'fixture' + index,
@@ -127,7 +116,7 @@ test.each(['on', 'off'] as const)('MCP reconnect caps concurrent discoveries onl
     },
   });
   const pending = hub.reconnect(undefined, cancel.signal);
-  const expectedStarts = mode === 'on' ? 4 : specs.length;
+  const expectedStarts = 4;
   try {
     await until(() => started >= expectedStarts);
     expect(peak).toBe(expectedStarts);
@@ -145,44 +134,34 @@ test.each(['on', 'off'] as const)('MCP reconnect caps concurrent discoveries onl
 });
 
 test('LSP body fragments do not repeatedly copy the accumulated response', async () => {
-  const previous = process.env.COSMEW_OPT_RUNTIME;
+  let receive: (data: Uint8Array) => void = () => {};
+  const rpc = new JsonRpcConnection({
+    pid: undefined,
+    write() {},
+    onData(listener) {
+      receive = listener;
+    },
+    onExit() {},
+    kill() {},
+  });
+  const expected = '🌱'.repeat(8000);
+  const body = Buffer.from(JSON.stringify({jsonrpc: '2.0', id: 1, result: expected}));
+  const frame = Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
+  const result = rpc.request('hover', {});
+  const concat = spyOn(Buffer, 'concat');
   try {
-    for (const enabled of [false, true]) {
-      process.env.COSMEW_OPT_RUNTIME = enabled ? 'on' : 'off';
-      let receive: (data: Uint8Array) => void = () => {};
-      const rpc = new JsonRpcConnection({
-        pid: undefined,
-        write() {},
-        onData(listener) {
-          receive = listener;
-        },
-        onExit() {},
-        kill() {},
-      });
-      const expected = '🌱'.repeat(8000);
-      const body = Buffer.from(JSON.stringify({jsonrpc: '2.0', id: 1, result: expected}));
-      const frame = Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
-      const result = rpc.request('hover', {});
-      const concat = spyOn(Buffer, 'concat');
-      try {
-        for (let offset = 0; offset < frame.length; offset += 31) receive(frame.subarray(offset, offset + 31));
-        expect(concat).toHaveBeenCalledTimes(enabled ? 0 : Math.ceil(frame.length / 31));
-      } finally {
-        concat.mockRestore();
-        rpc.close('test finished');
-      }
-      expect(await result).toBe(expected);
-    }
+    for (let offset = 0; offset < frame.length; offset += 31) receive(frame.subarray(offset, offset + 31));
+    expect(concat).toHaveBeenCalledTimes(0);
   } finally {
-    if (previous === undefined) delete process.env.COSMEW_OPT_RUNTIME;
-    else process.env.COSMEW_OPT_RUNTIME = previous;
+    concat.mockRestore();
+    rpc.close('test finished');
   }
+  expect(await result).toBe(expected);
 });
 
 test.skipIf(process.platform === 'win32')(
   'closing POSIX stdio MCP terminates children in its process group',
   async () => {
-    process.env.COSMEW_OPT_RUNTIME = 'on';
     const root = mkdtempSync(join(tmpdir(), 'p04-mcp-group-'));
     const heartbeat = join(root, 'heartbeat');
     const childPid = join(root, 'pid');
@@ -235,7 +214,6 @@ test.skipIf(process.platform === 'win32')(
   'concurrent same-tick fingerprints share Git while fresh boundaries still sample edits',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'p04-fingerprint-')));
-    const previous = process.env.COSMEW_OPT_RUNTIME;
     const runGit = (...args: string[]) => {
       const result = Bun.spawnSync(['/usr/bin/git', ...args], {cwd: root});
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -245,35 +223,27 @@ test.skipIf(process.platform === 'win32')(
       writeFileSync(join(root, 'first.txt'), 'before');
       const spawn = spyOn(childProcess, 'execFile');
       try {
-        for (const enabled of [false, true]) {
-          process.env.COSMEW_OPT_RUNTIME = enabled ? 'on' : 'off';
-          const port = createWorkspaceFingerprint(root);
-          const signal = new AbortController().signal;
-          const readOracle = async () => undefined;
-          spawn.mockClear();
-          const [a, b] = await Promise.all([
-            port.capture([], readOracle, signal),
-            port.capture([], readOracle, signal),
-          ]);
-          expect(a).toMatchObject({coverage: 'complete', digest: b.digest});
-          expect(spawn).toHaveBeenCalledTimes(enabled ? 3 : 6);
+        const port = createWorkspaceFingerprint(root);
+        const signal = new AbortController().signal;
+        const readOracle = async () => undefined;
+        spawn.mockClear();
+        const [a, b] = await Promise.all([port.capture([], readOracle, signal), port.capture([], readOracle, signal)]);
+        expect(a).toMatchObject({coverage: 'complete', digest: b.digest});
+        expect(spawn).toHaveBeenCalledTimes(3);
 
-          const abort = new AbortController();
-          const cancelled = port.capture([], readOracle, abort.signal);
-          const peer = port.capture([], readOracle, signal);
-          abort.abort();
-          expect((await cancelled).coverage).toBe('unavailable');
-          expect((await peer).coverage).toBe('complete');
+        const abort = new AbortController();
+        const cancelled = port.capture([], readOracle, abort.signal);
+        const peer = port.capture([], readOracle, signal);
+        abort.abort();
+        expect((await cancelled).coverage).toBe('unavailable');
+        expect((await peer).coverage).toBe('complete');
 
-          writeFileSync(join(root, 'first.txt'), enabled ? 'updated on' : 'updated off');
-          expect((await port.capture([], readOracle, signal)).digest).not.toBe(a.digest);
-        }
+        writeFileSync(join(root, 'first.txt'), 'updated');
+        expect((await port.capture([], readOracle, signal)).digest).not.toBe(a.digest);
       } finally {
         spawn.mockRestore();
       }
     } finally {
-      if (previous === undefined) delete process.env.COSMEW_OPT_RUNTIME;
-      else process.env.COSMEW_OPT_RUNTIME = previous;
       rmSync(root, {recursive: true, force: true});
     }
   },

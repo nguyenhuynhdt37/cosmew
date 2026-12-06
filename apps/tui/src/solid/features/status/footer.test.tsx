@@ -3,17 +3,8 @@ import {expect, test} from 'bun:test';
 import type {GoalEvent, GoalView} from '@cosmew/contracts';
 import {createSignal} from 'solid-js';
 import {createClientFixture, ESC, openSolid} from '../../../solid/testing';
-import {Box, Text} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
-import {
-  ComposerFooter,
-  StatusLine,
-  contextLeft,
-  footerSuffix,
-  modeLine,
-  shortcutWidths,
-  type ComposerFooterProps,
-} from '.';
+import {ComposerFooter, contextLeft, footerSuffix, modeLine, shortcutWidths, type ComposerFooterProps} from '.';
 
 test('footer responds to mode, notice, shell and context changes without stacking the status', async () => {
   const [props, setProps] = createSignal<ComposerFooterProps>({mode: 'default', width: 100});
@@ -205,21 +196,6 @@ test('the shell updates goal progress from events and pauses the active goal on 
     await view.waitFor(goal.stopReason!);
   } finally {
     await view.close();
-  }
-});
-
-test('compatibility status export adds no rows', async () => {
-  const client = createClientFixture().client;
-  const view = await renderSolid(() => (
-    <Box flexDirection="column">
-      <Text>frame</Text>
-      <StatusLine status={client.status()} usage={client.usage()} context={client.context()} />
-    </Box>
-  ));
-  try {
-    expect(view.frame()).toBe('frame');
-  } finally {
-    await view.unmount();
   }
 });
 

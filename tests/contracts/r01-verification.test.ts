@@ -30,20 +30,21 @@ async function fixture(
 
 // Based on d2d3efe3 (contract 1.85) with the same scripted OpenAI Chat turn.
 // ADR 0162 refreshed the request hashes because exec_command guidance now allows known-safe reads in plan mode.
+// ADR 0170 refreshed the request hashes after compacting static tool descriptor and guidance wire bytes.
 const fastModeBaselines = [
   {
     fastMode: false,
     requests: [
-      '1a4d0a02093e642d84523c4078a3459747e851be2a339cd77a59f0c8805dc70e',
-      '9f6b13dec14f1d2b87211e713773b528442f631d8c01c62ce2d9b468292109bf',
+      'd0286d4af3dda45134011716c83df75db0718e22049d9cb0f70fb91c8a22cb96',
+      'a4b1a6e2294d311ee6ef002cea1deabe5c5dda62da79d8ad27fcb2d1a800daa5',
     ],
     events: 'dc39828773e6859a5ad6bf53048dbe55af6addef7fe91d195197785f9ffbcdfa',
   },
   {
     fastMode: true,
     requests: [
-      '818e6dbe2a91aef7c9315a7fcf40b1432c10795f749d44ee5a0c125f33f440e8',
-      '0543e63a0bd956d3e3ec81a95aeda87ea97375b540d1ca8350d5500756a089b9',
+      '20fabec5f49dfe377ef712211f65325292dea57935ae8021b8f4161d33ff64c5',
+      '34cf70d7943b533466c636d8b3ca6ba37098c0977b64e5f38899f95c7d5bbbdf',
     ],
     events: 'f00446228b1ff79b15f31fc39dd34933b9472ed48424c6884a10d1b713a8ca63',
   },

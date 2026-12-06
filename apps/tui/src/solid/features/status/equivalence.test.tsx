@@ -10,14 +10,12 @@ import {ThemeEngine} from '../../../theme/theme';
 import {renderSolid} from '../../testing/render-solid';
 import {Header} from '../header';
 import {Welcome} from '../welcome';
-import {ContextMeter} from '../context-meter';
 import {Notices} from '../notices';
 import {ComposerFooter, SandboxBanner, SessionModeBanner, type ComposerFooterProps} from '.';
 
 for (const width of [24, 40, 80, 120]) {
   const client = createClientFixture().client;
   const status = {...client.status(), workspace: '/Users/test/a-long-workspace/日本語'};
-  const context = {...client.context(), estimateTokens: 850, limitTokens: 1000, estimatedPercent: 85};
   const notices = [
     {
       id: 'a',
@@ -45,18 +43,6 @@ for (const width of [24, 40, 80, 120]) {
     {
       name: 'welcome',
       solid: () => <Welcome status={status} width={width} />,
-    },
-    {
-      name: 'context compaction',
-      solid: () => <ContextMeter context={context} width={width} />,
-    },
-    {
-      name: 'context unknown',
-      solid: () => <ContextMeter context={{...context, limitTokens: null, estimatedPercent: null}} width={width} />,
-    },
-    {
-      name: 'context manual compaction',
-      solid: () => <ContextMeter context={{...context, autoCompact: false}} width={width} />,
     },
     {
       name: 'notices',

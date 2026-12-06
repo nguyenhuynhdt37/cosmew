@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {sessionDisplayCost, type SessionUsageDisplay} from '../usage/logic';
+import {sessionDisplayCost, type SessionUsageDisplay} from '../../../core/features/usage/logic';
 import {createMemo, For, mergeProps, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {nextGrapheme, textWidth} from '../../../input/text';
@@ -20,12 +20,19 @@ import {
 } from '../../ui';
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
-import {editorName, visualRows} from './logic';
+import {editorName, visualRows} from '../../../core/features/composer/logic';
 import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
 import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
 
 export {useComposer, type ComposerController, type ComposerOptions, type SubmitAcceptance} from './use-composer';
-export {editorName, visualRows, moveCursor, edit, insertText, verticalMove} from './logic';
+export {
+  editorName,
+  visualRows,
+  moveCursor,
+  edit,
+  insertText,
+  verticalMove,
+} from '../../../core/features/composer/logic';
 export {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
 
 /** Keep a compact preview of queued messages so it cannot displace the active prompt. */

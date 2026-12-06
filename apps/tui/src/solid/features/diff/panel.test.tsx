@@ -5,7 +5,7 @@ import {cleanup} from './test-harness';
 import type {WorkspaceDiffReport} from '@cosmew/contracts';
 import {renderFeature, settle} from './test-harness';
 import {DiffSidePanel, diffPanelLayout} from './panel';
-import {workspaceViewRows} from './logic';
+import {workspaceViewRows} from '../../../core/features/diff/logic';
 afterEach(cleanup);
 const report: WorkspaceDiffReport = {
   workspace: '/w',

@@ -19,9 +19,9 @@ import {
   diffLanguage,
   workspaceUnifiedDiff,
   workspaceViewRows,
-} from './logic';
+} from '../../../core/features/diff/logic';
 import {Truncate} from './truncate';
-export * from './logic';
+export * from '../../../core/features/diff/logic';
 export * from './panel';
 export interface ToolDiffProps {
   result?: ToolResult;

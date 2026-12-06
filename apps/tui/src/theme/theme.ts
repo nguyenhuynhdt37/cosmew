@@ -31,7 +31,6 @@ import {
 } from './presets';
 import {GITHUB_PALETTES, GITHUB_THEME_IDS} from './github-palettes';
 import {importThemeManifest, validateHexColor, type ThemeImportResult} from './compat';
-import {WALLPAPER_SCENES, WallpaperEngine} from './wallpaper';
 import {isDarkBackground, type Rgb} from './terminal-background';
 
 export type TerminalColorCapability = 'truecolor' | '256' | '16' | 'none';
@@ -297,10 +296,6 @@ export class ThemeEngine {
   private readonly warnings: string[] = [];
   private readonly listeners = new Set<ThemeChangeListener>();
   private terminalBackground: string | null = null;
-  private _wallpaperEngine?: WallpaperEngine;
-  public get wallpaperEngine(): WallpaperEngine {
-    return (this._wallpaperEngine ??= new WallpaperEngine(() => this.getActiveTokens()));
-  }
   public readonly colorCapability: TerminalColorCapability;
 
   public constructor(options: ThemeEngineOptions = {}) {
@@ -749,7 +744,7 @@ export class ThemeEngine {
     if (wallpaper !== null) throw new FutrynError('UNSUPPORTED');
     return this.updateAppearance(
       {
-        wallpaper: wallpaper === 'clawd' ? 'futryn-spark' : wallpaper,
+        wallpaper: null,
         animations: {
           ...this.committedAppearance.animations,
           enabled,
@@ -968,8 +963,6 @@ export {
   BUILTIN_COLOR_THEMES,
   BUILTIN_LIVE_THEMES,
   THEME_TOKEN_KEYS,
-  WALLPAPER_SCENES,
-  WallpaperEngine,
   contrastRatio,
   defaultAnimationConfig,
   deriveTokensFromTriplet,

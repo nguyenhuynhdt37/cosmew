@@ -48,7 +48,7 @@ import {NoticeLine, Notices, useNotices} from './features/notices';
 import {DiffSidePanel, useDiff, diffPanelLayout, DIFF_PANEL_RESIZE_MESSAGE, changeReceipt} from './features/diff';
 import {TaskNotifications} from '../core/features/background-tasks/notifications';
 import {contextBlock} from './features/usage';
-import {sessionDisplayCost} from './features/usage/logic';
+import {sessionDisplayCost} from '../core/features/usage/logic';
 import {cancelledResult, closedResult, commandResult, RESULT_PREFIX} from './features/panels';
 import {PickerDialog} from './features/picker';
 import {copyToClipboard, readClipboardImage} from '../clipboard';

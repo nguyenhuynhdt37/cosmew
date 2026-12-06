@@ -140,7 +140,7 @@ test('schema 9 migration preserves known times and leaves unknown workspace prom
     const id = store.create(selection);
     store.append(id, {role: 'user', content: 'legacy unknown'}, 'committed');
     db.exec(
-      'DROP TABLE prompt_history; ALTER TABLE messages DROP COLUMN created_at; ALTER TABLE conversations DROP COLUMN workspace; PRAGMA user_version=9;',
+      'DROP INDEX IF EXISTS conversations_workspace; DROP TABLE prompt_history; ALTER TABLE messages DROP COLUMN created_at; ALTER TABLE conversations DROP COLUMN workspace; PRAGMA user_version=9;',
     );
     db.close();
     db = openPrivateDatabase(root);

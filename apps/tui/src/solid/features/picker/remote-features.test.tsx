@@ -19,8 +19,7 @@ import {QuestionDialog} from '../question';
 import {PlanApprovalDialog} from '../plan-approval';
 import {SettingsDialog} from '../settings';
 import {Composer} from '../composer';
-import {useSubagents} from '../subagents';
-import {TextLine} from '../../ui';
+import {AgentsDialog} from '../agents';
 import {child} from '../../../core/features/picker/test-fixture';
 
 async function connected(fixture = dialogFixture()) {
@@ -286,11 +285,7 @@ test('remote subagent observers read the snapshot following the event', async ()
   });
   fixture.client.createSession();
   const remote = await connected(fixture);
-  function Agents() {
-    const state = useSubagents();
-    return <TextLine>{state.agents.map(item => item.description).join(', ')}</TextLine>;
-  }
-  const view = await renderSolid(() => <Agents />, {client: remote.client, width: 100, rows: 40});
+  const view = await renderSolid(() => <AgentsDialog />, {client: remote.client, width: 100, rows: 40});
   try {
     expect(view.frame()).toContain('Inspect rendering');
     children = [{...child, description: 'Updated after snapshot'}];

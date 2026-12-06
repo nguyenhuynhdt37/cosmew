@@ -7,7 +7,7 @@ import {useTheme} from '../../contexts/theme';
 import {useUiTheme} from '../../ui/ui-theme';
 import {stringCells} from '../../ui/text-line';
 import {MouseRow, useMouseTarget} from './mouse';
-import {diffFileStatusStyles as statusStyles, clipDiffPath as clipPath} from './logic';
+import {diffFileStatusStyles as statusStyles, clipDiffPath as clipPath} from '../../../core/features/diff/logic';
 export function DiffFileRow(props: {
   file: WorkspaceDiffFile;
   width: number;

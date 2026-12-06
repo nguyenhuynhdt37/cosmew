@@ -2,10 +2,9 @@ import {expect, spyOn, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {CommandRuntime, ModelRequest} from '@cosmew/contracts';
+import type {CommandRuntime} from '@cosmew/contracts';
 import {promptCacheKey, ProviderAdapter} from '@cosmew/models';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {createExploratoryVerifier} from '../../apps/cli/src/bootstrap/verification-explorer';
 import {fixtureFetch, memoryVault} from '../fixtures';
 
 const parentTask = 'Inspect the workspace, then delegate the follow-up.';
@@ -271,48 +270,4 @@ test('agent_message resumes an eligible fork with its own cache key, role instru
   expect(resumed?.instructions).toContain('You are an explore subagent');
   expect(resumed?.tools.map(tool => tool.name)).not.toContain('write');
   expect(resumed?.messages.some(message => message.role === 'user' && message.content.endsWith(childTask))).toBe(true);
-});
-
-test('each QA run uses one non-empty cache key across its steps', async () => {
-  const requests: ModelRequest[] = [];
-  const verifier = createExploratoryVerifier({
-    async *stream(request) {
-      requests.push(request);
-      if (request.tools.length)
-        yield {type: 'toolCallComplete', call: {id: request.requestId, name: 'read', input: {path: 'note.txt'}}};
-      else yield {type: 'textDelta', text: '{"status":"unknown","summary":"No decisive evidence.","evidenceIds":[]}'};
-      yield {
-        type: 'completed',
-        finishReason: request.tools.length ? 'tool-calls' : 'stop',
-        usage: {inputTokens: 100, outputTokens: 10, costUSD: null},
-      };
-    },
-    tools: {
-      descriptors: () => [
-        {name: 'read', capability: 'fs.read', description: 'Read a file', inputSchema: {type: 'object'}},
-      ],
-      invoke: async call => ({callId: call.id, name: call.name, status: 'ok', content: 'Fixture evidence.'}),
-    },
-  });
-  const review = () =>
-    verifier.review(
-      {
-        selection: {accountId: 'fixture', modelId: 'fixture'},
-        observationPacket: 'Inspect the workspace.',
-        budget: {maxSteps: 3, maxToolCalls: 3, maxDurationMs: 10_000, maxTokens: 30_000},
-        qaMode: 'readonly',
-      },
-      new AbortController().signal,
-    );
-  await review();
-  expect(requests).toHaveLength(3);
-  const firstKey = requests[0]?.cacheKey;
-  expect(firstKey).toBeTruthy();
-  expect(requests.splice(0).map(request => request.cacheKey)).toEqual([firstKey, firstKey, firstKey]);
-  await review();
-  expect(requests).toHaveLength(3);
-  const secondKey = requests[0]?.cacheKey;
-  expect(secondKey).toBeTruthy();
-  expect(secondKey).not.toBe(firstKey);
-  expect(requests.map(request => request.cacheKey)).toEqual([secondKey, secondKey, secondKey]);
 });

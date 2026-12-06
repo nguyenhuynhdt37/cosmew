@@ -2,7 +2,7 @@ import {pathToFileURL} from 'node:url';
 import {dirname, extname, isAbsolute} from 'node:path';
 import {watch, type FSWatcher} from 'node:fs';
 import {ignoredDirectory} from '@cosmew/workspace';
-import {FutrynError, readOptimizationFlags, type ServiceProcess} from '@cosmew/contracts';
+import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
 import type {ResolvedPath, WorkspaceRoot} from '@cosmew/workspace';
 import {LspClient, type LspDiagnostic} from './client';
 import {SERVERS, projectRoot, specFor, type ServerSpec} from './servers';
@@ -59,7 +59,6 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 export class LspManager {
-  private readonly runtime = readOptimizationFlags().runtime;
   private readonly slots = new Set<Entry>();
   private slotChanged = Promise.withResolvers<void>();
   private readonly entries = new Map<string, Entry>();
@@ -133,14 +132,14 @@ export class LspManager {
     signal: AbortSignal | undefined,
     use: (client: LspClient, spec: ServerSpec) => Promise<T>,
   ): Promise<T> {
-    if (this.runtime && signal?.aborted) throw new FutrynError('CANCELLED');
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
     const status = this.status(file);
     if (!status.ok) throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: status.message});
     const key = `${status.spec.id}\0${status.root}`;
     let entry = this.entries.get(key);
     if (!entry)
       this.entries.set(key, (entry = {spec: status.spec, root: status.root, restarts: 0, users: 0, lastUsed: 0}));
-    if (this.runtime) entry.users++;
+    entry.users++;
     try {
       let client = entry.client;
       if (client && !client.connection.closed) this.touch(entry);
@@ -148,13 +147,13 @@ export class LspManager {
         const target = entry;
         target.starting ??= this.start(target).finally(() => {
           target.starting = undefined;
-          if (this.runtime && !target.client) this.releaseSlot(target);
+          if (!target.client) this.releaseSlot(target);
         });
         client = await raceAbort(target.starting, signal);
       }
       return await use(client, entry.spec);
     } finally {
-      if (this.runtime && --entry.users === 0) {
+      if (--entry.users === 0) {
         if (entry.client && !this.closed) this.touch(entry);
         this.notifySlotChanged();
       }
@@ -201,7 +200,7 @@ export class LspManager {
 
   private async start(entry: Entry): Promise<LspClient> {
     const signal = this.lifetime.signal;
-    const admitted = this.runtime ? this.reserveSlot(entry) : undefined;
+    const admitted = this.reserveSlot(entry);
     if (admitted) await admitted;
     signal.throwIfAborted();
     if (entry.client) {
@@ -235,7 +234,7 @@ export class LspManager {
         if (this.closed) throw new FutrynError('CANCELLED');
         entry.startingClient = undefined;
         entry.client = client;
-        if (this.runtime) client.connection.onClose(() => this.unwatchClient(client));
+        client.connection.onClose(() => this.unwatchClient(client));
         this.touch(entry);
         return client;
       } catch (error) {
@@ -255,14 +254,7 @@ export class LspManager {
     if (entry.idle) clearTimeout(entry.idle);
     entry.lastUsed = performance.now();
     entry.idle = setTimeout(() => {
-      if (this.runtime) {
-        if (entry.users === 0 && !entry.starting) void this.retire(entry);
-        return;
-      }
-      const client = entry.client;
-      entry.client = undefined;
-      entry.restarts = 0;
-      void client?.shutdown();
+      if (entry.users === 0 && !entry.starting) void this.retire(entry);
     }, this.options.idleMs ?? LSP_LIMITS.idleMs);
     (entry.idle as {unref?: () => void}).unref?.();
   }
@@ -353,7 +345,7 @@ export class LspManager {
       }
     }
     this.changed.clear();
-    if (this.runtime) this.stopUnusedWatcher();
+    this.stopUnusedWatcher();
   }
 
   /** One request about a file (already authorized by the dispatcher). */

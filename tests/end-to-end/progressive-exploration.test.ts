@@ -169,10 +169,10 @@ for (const protocol of ['chat', 'anthropic'] as const)
     expect(final.results[2]!.content).toContain('SERVICE_MARKER');
     // Host guidance sits in the system channel of every round and holds no repository text.
     for (const view of views) {
-      expect(view.system).toContain('Investigate progressively');
-      expect(view.system).not.toContain('The user set a work budget for this turn');
-      expect(view.system).not.toMatch(/at most \d+ (?:tool calls|request rounds)/);
-      expect(view.system).toContain('Keep working with tools');
+      expect(view.system).toContain('read only needed ranges, follow real refs, batch independent calls');
+      expect(view.system).not.toContain('Turn budget:');
+      expect(view.system).not.toMatch(/(?:at most|max) \d+ (?:tool calls|calls|request rounds|rounds)/);
+      expect(view.system).toContain('Keep using tools until done/blocked.');
       expect(view.system).not.toContain('verifyToken');
     }
     // UI events pair up the same way.
@@ -191,7 +191,7 @@ for (const protocol of ['chat', 'anthropic'] as const)
       'assistant',
     ]);
     for (let i = 1; i < 7; i += 2) expect(saved[i + 1]!.toolCallId).toBe(saved[i]!.toolCalls![0]!.id);
-    expect(JSON.stringify(saved)).not.toContain('Investigate progressively');
+    expect(JSON.stringify(saved)).not.toContain('read only needed ranges, follow real refs, batch independent calls');
   });
 
 test('negative: when routes.ts points elsewhere the model follows the new evidence, not service.ts', async () => {

@@ -16,11 +16,18 @@ import {
   reportRows,
   type ContextBlock,
   type ContextCellKind,
-  type ReportKind,
-} from './logic';
+} from '../../../core/features/usage/logic';
+import type {ReportKind} from '../../../core/features/usage/types';
 
-export {reportRows, compactTokens, contextDisplay, limitRows, contextBlock, contextText} from './logic';
-export type {ReportKind} from './logic';
+export {
+  reportRows,
+  compactTokens,
+  contextDisplay,
+  limitRows,
+  contextBlock,
+  contextText,
+} from '../../../core/features/usage/logic';
+export type {ReportKind} from '../../../core/features/usage/types';
 
 export function useUsage(options: {kind?: ReportKind; draft?: string; onClose(): void; isActive?: boolean}) {
   const client = useClient();

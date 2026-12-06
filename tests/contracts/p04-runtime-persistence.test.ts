@@ -6,18 +6,6 @@ import {join} from 'node:path';
 import {CheckpointStore, openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {selection} from '../../apps/tui/src/core/features/picker/test-fixture';
 
-function withRuntime<T>(enabled: boolean, run: () => T): T {
-  const key = 'COSMEW_OPT_RUNTIME';
-  const previous = process.env[key];
-  process.env[key] = enabled ? 'on' : 'off';
-  try {
-    return run();
-  } finally {
-    if (previous === undefined) delete process.env[key];
-    else process.env[key] = previous;
-  }
-}
-
 test('session summaries preserve ordering, title and state with one SELECT for 40 sessions', () => {
   using db = new Database(':memory:');
   db.exec(`
@@ -40,15 +28,24 @@ test('session summaries preserve ordering, title and state with one SELECT for 4
     db.run("INSERT INTO messages VALUES(?,1,'user',?,'committed',NULL)", [id, '  first\n  prompt ' + id]);
     db.run("INSERT INTO messages VALUES(?,2,'assistant',?,'pending',NULL)", [id, '  last\t message ' + id]);
   }
+  const expected = Array.from({length: 40}, (_, offset) => {
+    const i = 39 - offset;
+    return {
+      id: String(i),
+      title: i % 2 ? 'Title' : 'first prompt ' + i,
+      selection,
+      revision: 2,
+      messageCount: 1,
+      lastState: 'pending' as const,
+      preview: 'last message ' + i,
+    };
+  });
   const query = spyOn(db, 'query');
   try {
-    const legacy = withRuntime(false, () => store.list('/test'));
-    expect(query).toHaveBeenCalledTimes(41);
-    query.mockClear();
-    expect(withRuntime(true, () => store.list('/test'))).toEqual(legacy);
+    expect(store.list('/test')).toEqual(expected);
     expect(query).toHaveBeenCalledTimes(1);
     query.mockClear();
-    expect(store.listWithVerification('/test')).toEqual(legacy);
+    expect(store.listWithVerification('/test')).toEqual(expected);
     expect(query).toHaveBeenCalledTimes(2);
   } finally {
     query.mockRestore();
@@ -71,10 +68,10 @@ test('checkpoint capture keeps the durable preimage and serializes a replay-free
   };
   const stringify = spyOn(JSON, 'stringify');
   try {
-    withRuntime(false, () => store.capture(id, [change]));
-    expect(stringify).toHaveBeenCalledTimes(3);
+    store.capture(id, [change]);
+    expect(stringify).toHaveBeenCalledTimes(1);
     stringify.mockClear();
-    withRuntime(true, () => store.capture(id, [{...change, before: 'old input', afterHash: 'second'}]));
+    store.capture(id, [{...change, before: 'old input', afterHash: 'second'}]);
     expect(stringify).toHaveBeenCalledTimes(1);
   } finally {
     stringify.mockRestore();
@@ -82,7 +79,7 @@ test('checkpoint capture keeps the durable preimage and serializes a replay-free
   expect(new CheckpointStore(db).get(id)?.changes).toEqual([
     {...change, afterHash: 'second', additions: 2, deletions: 2},
   ]);
-  withRuntime(true, () => store.capture(id, [{...change, path: 'other.ts', before: 'TEST_SECRET'}]));
+  store.capture(id, [{...change, path: 'other.ts', before: 'TEST_SECRET'}]);
   expect(store.get(id)).toMatchObject({restorable: false, changes: []});
   expect(db.query('SELECT data FROM turn_checkpoints').values()[0]?.[0]).not.toContain('TEST_SECRET');
 });
@@ -93,10 +90,22 @@ test('checkpoint listings only parse the projected view and observe writes from 
   const writer = new CheckpointStore(db);
   const reader = new CheckpointStore(db);
   const id = writer.begin('session', '/test', 'prompt', [{role: 'user', content: 'x'.repeat(1_000_000)}]);
-  const legacy = withRuntime(false, () => reader.list('session', '/test'));
   const parse = spyOn(JSON, 'parse');
   try {
-    expect(withRuntime(true, () => reader.list('session', '/test'))).toEqual(legacy);
+    expect(reader.list('session', '/test')).toEqual([
+      {
+        id,
+        sessionId: 'session',
+        createdAt: expect.any(String),
+        conversationIndex: 1,
+        prompt: 'prompt',
+        promptId: id,
+        text: 'prompt',
+        fileChanges: [],
+        files: 0,
+        restorable: true,
+      },
+    ]);
     expect(parse.mock.calls.every(([value]) => value.length < 1024)).toBe(true);
   } finally {
     parse.mockRestore();
@@ -112,9 +121,7 @@ test('checkpoint listings only parse the projected view and observe writes from 
       deletions: 0,
     },
   ]);
-  expect(withRuntime(true, () => reader.list('session', '/test'))[0]?.fileChanges).toEqual([
-    {path: 'file.ts', additions: 1, deletions: 0},
-  ]);
+  expect(reader.list('session', '/test')[0]?.fileChanges).toEqual([{path: 'file.ts', additions: 1, deletions: 0}]);
 });
 
 test('media-bearing session projections evict together and rehydrate attachment bytes from SQLite', () => {
@@ -137,22 +144,16 @@ test('media-bearing session projections evict together and rehydrate attachment 
       );
       store.saveAttachments(id, 'call', [attachment]);
     }
-    for (const enabled of [false, true]) {
-      const reader = new SqliteConversations(db);
-      const query = spyOn(db, 'query');
-      try {
-        withRuntime(enabled, () => {
-          expect(reader.get(ids[0]!)?.messages[0]?.attachments).toEqual([attachment]);
-          expect(reader.get(ids[1]!)?.messages[0]?.attachments).toEqual([attachment]);
-          query.mockClear();
-          expect(reader.get(ids[0]!)?.messages[0]?.attachments).toEqual([attachment]);
-          expect(query.mock.calls.filter(([sql]) => sql.includes('FROM tool_attachments'))).toHaveLength(
-            enabled ? 1 : 0,
-          );
-        });
-      } finally {
-        query.mockRestore();
-      }
+    const reader = new SqliteConversations(db);
+    const query = spyOn(db, 'query');
+    try {
+      expect(reader.get(ids[0]!)?.messages[0]?.attachments).toEqual([attachment]);
+      expect(reader.get(ids[1]!)?.messages[0]?.attachments).toEqual([attachment]);
+      query.mockClear();
+      expect(reader.get(ids[0]!)?.messages[0]?.attachments).toEqual([attachment]);
+      expect(query.mock.calls.filter(([sql]) => sql.includes('FROM tool_attachments'))).toHaveLength(1);
+    } finally {
+      query.mockRestore();
     }
   } finally {
     rmSync(root, {recursive: true, force: true});
@@ -169,9 +170,7 @@ test('a pruning failure rolls back the checkpoint write and preserves the earlie
     CREATE TRIGGER deny_checkpoint_delete BEFORE DELETE ON turn_checkpoints
     BEGIN SELECT RAISE(ABORT, 'fixture prune rejected'); END;
   `);
-  expect(() => withRuntime(true, () => writer.begin('session', '/test', 'failed write', []))).toThrow(
-    'fixture prune rejected',
-  );
+  expect(() => writer.begin('session', '/test', 'failed write', [])).toThrow('fixture prune rejected');
   expect(writer.list('session', '/test')).toHaveLength(100);
   expect(writer.get(first)).toMatchObject({messages: [{role: 'user', content: 'retained'}], restorable: true});
 });

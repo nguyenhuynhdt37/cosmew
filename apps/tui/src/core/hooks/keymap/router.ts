@@ -133,10 +133,19 @@ export class KeyRouter {
   /** True when the key was consumed (a binding ran, a chord started or was cancelled, or a raw handler took it). */
   dispatch(input: string, key: Key): boolean {
     if (key.eventType === 'release') return false;
-    const stroke = fromInk(input, key);
+    return this.dispatchStroke(fromInk(input, key), () => ({input, key}));
+  }
+
+  /** Dispatch a normalized keystroke directly; raw key fields are materialized only when an `onKey` handler runs. */
+  dispatchStroke(stroke: Keystroke | undefined, getRaw: () => {input: string; key: Key}): boolean {
+    let cachedRaw: {input: string; key: Key} | undefined;
+    const raw = () => (cachedRaw ??= getRaw());
     const entries = this.entries();
     if (!stroke) {
-      for (const registration of this.raws()) if (registration.onKey?.(input, key, undefined)) return true;
+      for (const registration of this.raws()) {
+        const {input, key} = raw();
+        if (registration.onKey?.(input, key, undefined)) return true;
+      }
       return false;
     }
     const keymap = this.options.keymap();
@@ -159,7 +168,10 @@ export class KeyRouter {
       if (registration.rawFirst && registration.onKey && !first.has(registration)) {
         first.add(registration);
         // A text field takes printable keys before any single-letter binding of an outer context.
-        if (isPrintable(stroke) && registration.onKey(input, key, stroke)) return true;
+        if (isPrintable(stroke)) {
+          const {input, key} = raw();
+          if (registration.onKey(input, key, stroke)) return true;
+        }
       }
       if (this.runExact([entry], [stroke], stroke)) return true;
     }
@@ -167,8 +179,12 @@ export class KeyRouter {
       this.startPending([stroke]);
       return true;
     }
-    for (const registration of this.raws())
-      if (!registration.rawFirst && registration.onKey?.(input, key, stroke)) return true;
+    for (const registration of this.raws()) {
+      if (!registration.rawFirst && registration.onKey) {
+        const {input, key} = raw();
+        if (registration.onKey(input, key, stroke)) return true;
+      }
+    }
     return false;
   }
   /** A prefix only counts when this registration handles at least one chord that starts with it. */

@@ -46,7 +46,7 @@ const exceptions: Exception[] = [
     reason: 'The legacy state resolver names its existing directory candidate.',
   },
   {
-    files: /^apps\/tui\/src\/theme\/(?:compat|presets|theme|wallpaper)\.ts$|^packages\/contracts\/src\/models\.ts$/,
+    files: /^apps\/tui\/src\/theme\/(?:compat|presets|theme)\.ts$|^packages\/contracts\/src\/models\.ts$/,
     tokens: /futryn-spark|futryn-default|(['"])futryn\1/g,
     reason: 'Persisted theme ids and import/export sourceFormat values must remain readable.',
   },

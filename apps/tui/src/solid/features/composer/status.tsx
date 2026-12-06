@@ -11,7 +11,7 @@ import {
   modeParts,
   shortcutWidths,
 } from '../status/logic';
-import {compactUsage} from '../usage/logic';
+import {compactUsage} from '../../../core/features/usage/logic';
 import {useTheme} from '../../contexts/theme';
 import {
   Box,

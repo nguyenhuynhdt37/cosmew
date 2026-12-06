@@ -1,4 +1,4 @@
-import {FutrynError, readOptimizationFlags, type ServiceProcess} from '@cosmew/contracts';
+import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
 
 /**
  * JSON-RPC 2.0 over LSP base-protocol framing (`Content-Length` headers), ADR 0043. Bounded: a
@@ -12,7 +12,6 @@ export const LSP_REQUEST_TIMEOUT_MS = 10_000;
 type Pending = {resolve(value: unknown): void; reject(error: unknown): void; timer: ReturnType<typeof setTimeout>};
 
 export class JsonRpcConnection {
-  private readonly runtime = readOptimizationFlags().runtime;
   private buffer = Buffer.alloc(0);
   private offset = 0;
   private end = 0;
@@ -88,11 +87,9 @@ export class JsonRpcConnection {
   close(reason: string): void {
     if (this.closedReason) return;
     this.closedReason = reason;
-    if (this.runtime) {
-      this.buffer = Buffer.alloc(0);
-      this.frame = undefined;
-      this.offset = this.end = 0;
-    }
+    this.buffer = Buffer.alloc(0);
+    this.frame = undefined;
+    this.offset = this.end = 0;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(new FutrynError('RUNTIME_UNAVAILABLE'));
@@ -107,11 +104,6 @@ export class JsonRpcConnection {
   }
 
   private append(chunk: Uint8Array): void {
-    if (!this.runtime) {
-      this.buffer = Buffer.concat([this.buffer, Buffer.from(chunk)]);
-      this.end = this.buffer.length;
-      return;
-    }
     if (this.end + chunk.length > this.buffer.length) {
       const remaining = this.end - this.offset;
       const required = remaining + chunk.length;
@@ -149,20 +141,15 @@ export class JsonRpcConnection {
         const length = Number(match[1]);
         if (!Number.isSafeInteger(length) || length > MAX_BODY_BYTES) return this.fail('oversized body');
         frame = {bodyStart: end + 4, bodyEnd: end + 4 + length};
-        if (this.runtime) this.frame = frame;
+        this.frame = frame;
       }
       if (bytes.length < frame.bodyEnd) return;
       const body = bytes.toString('utf8', frame.bodyStart, frame.bodyEnd);
-      if (this.runtime) {
-        this.frame = undefined;
-        this.offset += frame.bodyEnd;
-        if (this.offset === this.end) {
-          this.offset = this.end = 0;
-          if (this.buffer.length > 65_536) this.buffer = Buffer.alloc(0);
-        }
-      } else {
-        this.buffer = bytes.subarray(frame.bodyEnd);
-        this.end = this.buffer.length;
+      this.frame = undefined;
+      this.offset += frame.bodyEnd;
+      if (this.offset === this.end) {
+        this.offset = this.end = 0;
+        if (this.buffer.length > 65_536) this.buffer = Buffer.alloc(0);
       }
       let message: {id?: number | string; method?: string; params?: unknown; result?: unknown; error?: unknown};
       try {

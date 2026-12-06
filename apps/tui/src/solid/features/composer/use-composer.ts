@@ -17,9 +17,8 @@ import {safeText} from '../../ui';
 import {completionContext, getCompletions, useAutocomplete, type Completion} from '../autocomplete';
 import {recordHistory, useHistory} from '../history';
 import {createPasteState, expandPastes, insertPaste, replaceRange, type PasteState} from '../paste';
-import {footerShortcutColumns} from '../help/logic';
+import {footerShortcutColumns} from '../../../core/features/help/logic';
 import {
-  createVimState,
   edit,
   editSpan,
   emojiShortcode,
@@ -27,15 +26,13 @@ import {
   lineEdge,
   moveCursor,
   moveTo,
-  reconcileVim,
   spanText,
-  stepVim,
   verticalMove,
-  vimSelection,
   wordLeft,
   wordRight,
   type EditAction,
-} from './logic';
+} from '../../../core/features/composer/logic';
+import {createVimState, reconcileVim, stepVim, vimSelection} from '../../../core/features/composer/vim';
 
 export type SubmitAcceptance = void | boolean;
 export interface ComposerOptions {

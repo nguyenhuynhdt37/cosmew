@@ -8,8 +8,8 @@ import {Box, ListPicker, Panel, TextLine} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogSize, type DialogProps} from '../picker';
 import {keymapStore} from '../../../core/hooks/keymap/store';
-import {commandRows, HELP_INTRO, HELP_MORE, shortcutRows} from './logic';
-export {commandRows, shortcutRows, HELP_SHORTCUT_COLUMNS} from './logic';
+import {commandRows, HELP_INTRO, HELP_MORE, shortcutRows} from '../../../core/features/help/logic';
+export {commandRows, shortcutRows, HELP_SHORTCUT_COLUMNS} from '../../../core/features/help/logic';
 export const helpItems = commandRows;
 export interface HelpDialogProps extends DialogProps {
   onCommand?: (command: string) => void;

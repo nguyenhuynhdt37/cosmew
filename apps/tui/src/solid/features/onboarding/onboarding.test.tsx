@@ -24,7 +24,7 @@ async function waitForFrame(view: Awaited<ReturnType<typeof renderGate>>, predic
   throw Error('Timed out: ' + view.frame());
 }
 import {StartupGate, useStartupGate} from '../startup-gate';
-import {nextStep} from './logic';
+import {nextStep} from '../../../core/features/onboarding/logic';
 
 test('completed steps and an existing account determine the first missing step', () => {
   expect(nextStep([], false)).toBe('theme');

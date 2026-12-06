@@ -11,16 +11,15 @@ import {keymapStore} from '../../core/hooks/keymap/store';
 import {keyLabels} from '../../core/hooks/keymap/keymap';
 import type {KeyContext} from '../../core/hooks/keymap/defaults';
 import type {Keystroke} from '../../core/hooks/keymap/keystroke';
-import {keyInput} from '../core/key';
+import {fromOpenTuiKey, keyInput} from '../core/key';
 import {useInputEnabled} from './input-scope';
 
 export type {ContextHandlers, Keystroke};
 const RouterContext = createContext<KeyRouter>();
 function listen(router: KeyRouter, active: Accessor<boolean>): void {
   useKeyboard(event => {
-    if (!active() || event.defaultPrevented || event.propagationStopped) return;
-    const {input, key} = keyInput(event);
-    if (router.dispatch(input, key)) {
+    if (!active() || event.defaultPrevented || event.propagationStopped || event.eventType === 'release') return;
+    if (router.dispatchStroke(fromOpenTuiKey(event), () => keyInput(event))) {
       event.preventDefault();
       event.stopPropagation();
     }

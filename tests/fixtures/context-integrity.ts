@@ -16,7 +16,7 @@ import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolDispatcherOptions} from '@cosmew/tools';
 import {ProjectContextLoader, WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
-import {createVerificationReviewer} from '../../apps/cli/src/bootstrap/verification-reviewer';
+import {createVerificationReviewer} from './verification-reviewer';
 
 interface WireMessage {
   role: string;

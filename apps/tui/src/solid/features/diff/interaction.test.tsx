@@ -4,8 +4,9 @@ import {createSignal} from 'solid-js';
 import {Box} from '../../ui/primitives';
 import {cleanup} from './test-harness';
 import type {WorkspaceDiffReport} from '@cosmew/sdk';
-import type {TerminalMouseEvent} from '../../../input/mouse-input';
 import type {SolidRender} from '../../testing/render-solid';
+type TerminalMouseEvent =
+  {direction: -1 | 1; column: number; row: number} | {kind: 'click'; column: number; row: number};
 import {renderFeature, settle} from './test-harness';
 import {DiffSidePanel} from './panel';
 import {Diff} from './index';

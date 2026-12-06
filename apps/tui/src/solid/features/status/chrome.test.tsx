@@ -8,7 +8,6 @@ import {renderSolid} from '../../testing/render-solid';
 import {Box, Text} from '../../ui';
 import {Header, useHeader} from '../header';
 import {Welcome, useWelcome, welcomePath} from '../welcome';
-import {ContextMeter, contextPercent, useContextMeter} from '../context-meter';
 import {SandboxBanner, SessionModeBanner, useStatusLine} from '.';
 
 test('compact chrome hooks track SDK status, draft, workspace gating, and sanitise terminal controls', async () => {
@@ -22,7 +21,6 @@ test('compact chrome hooks track SDK status, draft, workspace gating, and saniti
   const [width, setWidth] = createSignal(24);
   const [workspace, setWorkspace] = createSignal(false);
   let data!: ReturnType<typeof useStatusLine>;
-  let context!: ReturnType<typeof useContextMeter>;
   const engine = new ThemeEngine({env: {NO_COLOR: '1'}});
   await engine.updateAnimation({reducedMotion: true});
   const view = await renderSolid(
@@ -30,12 +28,10 @@ test('compact chrome hooks track SDK status, draft, workspace gating, and saniti
       const header = useHeader(),
         welcome = useWelcome();
       data = useStatusLine(draft, workspace);
-      context = useContextMeter(draft);
       return (
         <Box flexDirection="column">
           <Header status={header()} version="test" width={width()} preview />
           <Welcome status={welcome()} width={width()} />
-          <ContextMeter context={context()} width={width()} />
           <Text>{data().status.phase}</Text>
         </Box>
       );
@@ -57,10 +53,7 @@ test('compact chrome hooks track SDK status, draft, workspace gating, and saniti
     await view.flush();
     expect(gitReads).toBeGreaterThan(0);
     expect(data().branch).toBeUndefined();
-    const before = context();
     setDraft('a much longer draft '.repeat(500));
-    await view.flush();
-    expect(context().estimateTokens).toBeGreaterThan(before.estimateTokens);
     setWidth(60);
     client.emitReactiveEvent('thinking');
     await view.flush();
@@ -70,34 +63,6 @@ test('compact chrome hooks track SDK status, draft, workspace gating, and saniti
     await view.unmount();
     client.emitReactiveEvent('done');
     expect(gitReads).toBe(reads);
-  } finally {
-    await view.unmount();
-  }
-});
-
-test('context clamps invalid input and switches unknown, automatic, and manual compaction text live', async () => {
-  expect(contextPercent(-10)).toBe(0);
-  expect(contextPercent(110)).toBe(100);
-  expect(contextPercent(NaN)).toBeNull();
-  expect(contextPercent(Infinity)).toBeNull();
-  const base = createClientFixture().client.context();
-  const [context, setContext] = createSignal({
-    ...base,
-    estimateTokens: 850,
-    limitTokens: 1000 as number | null,
-    estimatedPercent: 85 as number | null,
-  });
-  const view = await renderSolid(() => <ContextMeter context={context()} />, {width: 120});
-  try {
-    expect(view.frame()).toContain('Near automatic compaction');
-    expect(view.frame()).toContain('~850');
-    setContext(c => ({...c, limitTokens: null, estimatedPercent: null}));
-    await view.flush();
-    expect(view.frame()).toContain('window unknown');
-    setContext(c => ({...c, estimatedPercent: 90, autoCompact: false}));
-    await view.flush();
-    expect(view.frame()).toContain('/compact available');
-    expect(view.frame()).not.toContain('Near automatic compaction');
   } finally {
     await view.unmount();
   }
@@ -231,7 +196,6 @@ test('chrome retains semantic theme colours for mascot, modes, warnings and fail
           ]}
           width={120}
         />
-        <ContextMeter context={{...client.context(), estimatedPercent: 90}} width={120} />
       </Box>
     ),
     {width: 120, themeEngine: engine},
@@ -255,7 +219,6 @@ test('chrome retains semantic theme colours for mascot, modes, warnings and fail
     colored('plan mode on', '#8abeb7');
     colored('bypass permissions on', tokens.error);
     colored('⚠', tokens.warning);
-    colored('Context ~', tokens.error);
     colored('✕', tokens.error);
     colored('✓', tokens.success);
   } finally {

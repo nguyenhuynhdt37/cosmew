@@ -2,8 +2,6 @@
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import {createEffect, createMemo, createSignal, onCleanup, type Accessor} from 'solid-js';
 import {useClientState, useClientEvents} from '../../contexts/client';
-import type {StatusLineProps} from '../../../core/features/status/types';
-export type {StatusLineProps} from '../../../core/features/status/types';
 export * from './logic';
 export function useStatusLine(
   draft: string | Accessor<string> = '',
@@ -58,9 +56,5 @@ export function useStatusLine(
     };
   });
   return data;
-}
-/** Compatibility export: the composer owns the single footer row. */
-export function StatusLine(_props: StatusLineProps) {
-  return null;
 }
 export {ComposerFooter, SandboxBanner, SessionModeBanner, type ComposerFooterProps} from '../composer/status';

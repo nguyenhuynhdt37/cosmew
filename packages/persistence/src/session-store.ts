@@ -15,7 +15,6 @@ import {dirname, join} from 'node:path';
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
-  readOptimizationFlags,
   recoveredVerification,
   attachmentSchema,
   combineUsage,
@@ -408,8 +407,7 @@ export class SqliteConversations implements ConversationStore {
     const withMedia = recovered.messages
       ? {...recovered, messages: this.withAttachments(id, recovered.messages)}
       : recovered;
-    if (readOptimizationFlags().runtime && withMedia.messages.some(message => message.attachments?.length))
-      this.retainMediaFor(id);
+    if (withMedia.messages.some(message => message.attachments?.length)) this.retainMediaFor(id);
     setBoundedCache(
       this.recoverCache,
       id,
@@ -1263,48 +1261,7 @@ export class SqliteConversations implements ConversationStore {
   }
 
   list(workspace?: string): SessionSummary[] {
-    if (readOptimizationFlags().runtime) return this.projectedSessions(workspace);
-    try {
-      const rows = this.db
-        .query(
-          `SELECT id, selection, revision, rowid, title FROM conversations WHERE id NOT IN (SELECT id FROM subagent_sessions)
-          ${workspace === undefined ? '' : 'AND workspace=?'}
-          ORDER BY COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.conversation = conversations.id), 0) DESC, rowid DESC LIMIT 200`,
-        )
-        .all(...(workspace === undefined ? [] : [workspace])) as {
-        id: string;
-        selection: string;
-        revision: number;
-        rowid: number;
-        title: string | null;
-      }[];
-      return rows.map(row => {
-        const selection = selectionSchema.parse(JSON.parse(row.selection));
-        const msgs = (
-          this.db
-            .query(
-              'SELECT revision, role, content, state, parts FROM messages WHERE conversation=? ORDER BY revision ASC',
-            )
-            .all(row.id) as StoredRow[]
-        ).map(decodeRow);
-        const firstUser = msgs.find(m => m.role === 'user')?.content ?? '';
-        const lastMsg = msgs.at(-1);
-        const title =
-          row.title?.trim() || firstUser.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${row.id.slice(0, 8)}`;
-        const preview = lastMsg ? lastMsg.content.replace(/\s+/g, ' ').trim().slice(0, 80) : 'No messages yet';
-        return {
-          id: row.id,
-          title,
-          selection,
-          revision: row.revision,
-          messageCount: msgs.filter(m => m.state === 'committed').length,
-          lastState: lastMsg?.state ?? 'idle',
-          preview,
-        };
-      });
-    } catch {
-      throw new FutrynError('STORAGE');
-    }
+    return this.projectedSessions(workspace);
   }
   /** Read quota-bearing sources without loading transcripts, attachments, or recovery journals. */
   listQuotaSources(workspace: string): Pick<UsageBreakdown, 'accountId' | 'providerId' | 'modelId' | 'quota'>[] {
@@ -1387,8 +1344,8 @@ export class SqliteConversations implements ConversationStore {
             .all(row.id) as StoredRow[]
         ).map(decodeRow);
       }
-      const media = readOptimizationFlags().runtime ? this.loadAttachments(id) : undefined;
-      if (media?.size) this.retainMediaFor(id);
+      const media = this.loadAttachments(id);
+      if (media.size) this.retainMediaFor(id);
       const recovery = rawRecovery.messages
         ? {...rawRecovery, messages: this.withAttachments(id, rawRecovery.messages, media)}
         : rawRecovery;
@@ -1461,6 +1418,7 @@ export class SqliteConversations implements ConversationStore {
             this.db.query('DELETE FROM prompt_history WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM background_task_history WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM turn_checkpoints WHERE session_id=?').run(targetId);
+            this.db.query('DELETE FROM redo_snapshots WHERE target_session_id=?').run(targetId);
             this.db.query('DELETE FROM input_retractions WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM tool_attachments WHERE conversation=?').run(targetId);
             this.db.query('DELETE FROM session_instructions WHERE conversation=?').run(targetId);

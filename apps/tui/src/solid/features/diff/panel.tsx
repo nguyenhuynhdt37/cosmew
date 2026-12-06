@@ -9,7 +9,7 @@ import {MouseRow} from './mouse';
 import {DiffView, KeyHint, SectionHeader, TextLine} from '../../ui';
 import {graphemes, safeText, stringCells} from '../../ui/text-line';
 import {DiffFileList, useDiffFiles} from './file-list';
-import {diffFileStatusStyles, diffLanguage, workspaceViewRows} from './logic';
+import {diffFileStatusStyles, diffLanguage, workspaceViewRows} from '../../../core/features/diff/logic';
 import {useUiTheme} from '../../ui/ui-theme';
 import {useTheme} from '../../contexts/theme';
 
@@ -21,8 +21,13 @@ export {
   DIFF_BASE_LABELS,
   DIFF_FILE_STATUS_LABELS,
   diffPanelLayout,
-} from './logic';
-import {DIFF_PANEL_WIDTH, DIFF_BASE_UNSUPPORTED, DIFF_BASE_LABELS, DIFF_FILE_STATUS_LABELS} from './logic';
+} from '../../../core/features/diff/logic';
+import {
+  DIFF_PANEL_WIDTH,
+  DIFF_BASE_UNSUPPORTED,
+  DIFF_BASE_LABELS,
+  DIFF_FILE_STATUS_LABELS,
+} from '../../../core/features/diff/logic';
 
 export interface DiffSidePanelProps {
   report: WorkspaceDiffReport;
