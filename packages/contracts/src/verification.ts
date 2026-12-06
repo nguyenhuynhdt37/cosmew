@@ -25,10 +25,7 @@ export const verificationBrowserEngineSchema = z.enum([
   'brave',
   'arc',
 ]);
-export const VERIFICATION_BROWSER_ENGINES = verificationBrowserEngineSchema.options;
-export type VerificationBrowserEngine = z.infer<typeof verificationBrowserEngineSchema>;
 export const verificationBrowserProfileSchema = z.enum(['isolated', 'persistent']);
-export type VerificationBrowserProfile = z.infer<typeof verificationBrowserProfileSchema>;
 export const verificationBrowserViewportSchema = z.strictObject({
   name: z
     .string()
@@ -39,11 +36,6 @@ export const verificationBrowserViewportSchema = z.strictObject({
   width: z.number().int().min(240).max(3840),
   height: z.number().int().min(240).max(2160),
 });
-export type VerificationBrowserViewport = z.infer<typeof verificationBrowserViewportSchema>;
-export const DEFAULT_QA_VIEWPORTS = [
-  {name: 'desktop', width: 1280, height: 800},
-  {name: 'mobile', width: 390, height: 844},
-] as const satisfies readonly VerificationBrowserViewport[];
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 function browserUrl(value: string, protocols: readonly string[], loopbackOnly: boolean): URL | undefined {
@@ -512,7 +504,6 @@ export const verificationProbeSchema = z.discriminatedUnion('kind', [
   uiProbe.extend({kind: z.literal('mobile')}),
 ]);
 export type VerificationProbe = z.infer<typeof verificationProbeSchema>;
-export type ProbeKind = VerificationProbe['kind'];
 
 const BROWSER_ACTIONS: Record<BrowserProbeAction, ReadonlySet<string>> = {
   navigate: new Set([

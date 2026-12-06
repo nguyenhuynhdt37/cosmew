@@ -204,12 +204,19 @@ function scanPluginFiles(pluginRoot: string): {files: ScannedFile[]; error?: str
   return {files};
 }
 
-/** Deterministic SHA-256 over the full sorted file tree and file contents of a plugin directory. */
-export function computePluginDirectoryHash(pluginRoot: string): {hash?: string; error?: string} {
-  const scanned = scanPluginFiles(pluginRoot);
-  if (scanned.error) return {error: scanned.error};
+function isRealEntry(abs: string, kind: 'file' | 'dir'): boolean {
+  try {
+    const stat = lstatSync(abs);
+    return !stat.isSymbolicLink() && (kind === 'file' ? stat.isFile() : stat.isDirectory());
+  } catch {
+    return false;
+  }
+}
+
+/** Computes a deterministic SHA-256 digest over sorted scanned plugin files and contents. */
+function hashScannedPluginFiles(files: readonly ScannedFile[]): string {
   const hasher = createHash('sha256');
-  for (const file of scanned.files) {
+  for (const file of files) {
     hasher.update(file.relPath);
     hasher.update('\0');
     hasher.update(String(file.size));
@@ -217,7 +224,14 @@ export function computePluginDirectoryHash(pluginRoot: string): {hash?: string; 
     hasher.update(readFileSync(file.absPath));
     hasher.update('\n');
   }
-  return {hash: hasher.digest('hex')};
+  return hasher.digest('hex');
+}
+
+/** Deterministic SHA-256 over the full sorted file tree and file contents of a plugin directory. */
+export function computePluginDirectoryHash(pluginRoot: string): {hash?: string; error?: string} {
+  const scanned = scanPluginFiles(pluginRoot);
+  if (scanned.error) return {error: scanned.error};
+  return {hash: hashScannedPluginFiles(scanned.files)};
 }
 
 function parseHooksObject(raw: unknown, pluginId: string, pluginRoot: string, diagnostics: string[]): ConfiguredHook[] {
@@ -371,11 +385,9 @@ function normalizePathList(
   label: string,
 ): string[] {
   const candidates: string[] = [];
-  if (raw === undefined) {
+  if (raw === undefined || typeof raw === 'boolean') {
     const def = join(pluginRoot, defaultRel);
-    if (existsSync(def) && !lstatSync(def).isSymbolicLink() && lstatSync(def).isDirectory()) {
-      candidates.push(def);
-    }
+    if (isRealEntry(def, 'dir')) candidates.push(def);
     return candidates;
   }
   const list = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : undefined;
@@ -415,6 +427,42 @@ function sanitizeOneLine(value: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function loadPluginJsonAsset<T>(
+  root: string,
+  rawField: unknown,
+  label: string,
+  candidates: readonly string[],
+  fallback: T,
+  diagnostics: string[],
+  parse: (raw: unknown) => T,
+): T {
+  if (typeof rawField === 'string') {
+    const resolved = resolveSafePluginSubpath(root, rawField.trim());
+    if (!resolved || !isRealEntry(resolved, 'file')) {
+      diagnostics.push(`Plugin ${label} file "${rawField}" is missing or unsafe.`);
+      return fallback;
+    }
+    try {
+      return parse(JSON.parse(readFileSync(resolved, 'utf8')));
+    } catch {
+      diagnostics.push(`Plugin ${label} file "${rawField}" is not valid JSON.`);
+      return fallback;
+    }
+  }
+  if (rawField !== undefined && typeof rawField !== 'boolean') return parse(rawField);
+  for (const candidate of candidates) {
+    const abs = join(root, candidate);
+    if (!isRealEntry(abs, 'file')) continue;
+    try {
+      return parse(JSON.parse(readFileSync(abs, 'utf8')));
+    } catch {
+      diagnostics.push(`Plugin ${candidate} is not valid JSON.`);
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 /**
  * Validate and parse a plugin directory into normalized metadata, assets, hooks, MCP specs, and SHA-256 hash.
  * Supports Cosmew (`plugin.json`, `.cosmew-plugin/plugin.json`), Claude Code (`.claude-plugin/plugin.json`),
@@ -426,23 +474,14 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
   const scanned = scanPluginFiles(canonicalRoot);
   if (scanned.error) throw new Error(scanned.error);
 
-  const hasher = createHash('sha256');
-  for (const file of scanned.files) {
-    hasher.update(file.relPath);
-    hasher.update('\0');
-    hasher.update(String(file.size));
-    hasher.update('\0');
-    hasher.update(readFileSync(file.absPath));
-    hasher.update('\n');
-  }
-  const contentHash = hasher.digest('hex');
+  const contentHash = hashScannedPluginFiles(scanned.files);
 
   let manifestPath: string | undefined;
   let manifestFormat: PluginFormatKind = 'cosmew';
   let manifestParser: 'json' | 'toml' = 'json';
   for (const candidate of MANIFEST_CANDIDATES) {
     const abs = join(canonicalRoot, candidate.rel);
-    if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
+    if (isRealEntry(abs, 'file')) {
       manifestPath = abs;
       manifestFormat = candidate.format;
       manifestParser = candidate.parser;
@@ -491,75 +530,29 @@ export function parsePluginDirectory(pluginDir: string, expectedId?: string): Pa
 
   const diagnostics: string[] = [];
   // Codex manifests may use boolean capability toggles (e.g., `skills = true`); treat booleans as default discovery.
-  const skillsField = typeof rawManifest.skills === 'boolean' ? undefined : rawManifest.skills;
-  const commandsField = typeof rawManifest.commands === 'boolean' ? undefined : rawManifest.commands;
-  const agentsField = typeof rawManifest.agents === 'boolean' ? undefined : rawManifest.agents;
-  const skillDirs = normalizePathList(skillsField, 'skills', canonicalRoot, diagnostics, 'skills');
-  const commandDirs = normalizePathList(commandsField, 'commands', canonicalRoot, diagnostics, 'commands');
-  const agentDirs = normalizePathList(agentsField, 'agents', canonicalRoot, diagnostics, 'agents');
+  const skillDirs = normalizePathList(rawManifest.skills, 'skills', canonicalRoot, diagnostics, 'skills');
+  const commandDirs = normalizePathList(rawManifest.commands, 'commands', canonicalRoot, diagnostics, 'commands');
+  const agentDirs = normalizePathList(rawManifest.agents, 'agents', canonicalRoot, diagnostics, 'agents');
 
-  let hooks: ConfiguredHook[] = [];
-  const rawHooksField = typeof rawManifest.hooks === 'boolean' ? undefined : rawManifest.hooks;
-  if (typeof rawHooksField === 'string') {
-    const hooksPath = resolveSafePluginSubpath(canonicalRoot, rawHooksField.trim());
-    if (
-      !hooksPath ||
-      !existsSync(hooksPath) ||
-      lstatSync(hooksPath).isSymbolicLink() ||
-      !lstatSync(hooksPath).isFile()
-    ) {
-      diagnostics.push(`Plugin hooks file "${rawHooksField}" is missing or unsafe.`);
-    } else {
-      try {
-        hooks = parseHooksObject(JSON.parse(readFileSync(hooksPath, 'utf8')), name, canonicalRoot, diagnostics);
-      } catch {
-        diagnostics.push(`Plugin hooks file "${rawHooksField}" is not valid JSON.`);
-      }
-    }
-  } else if (rawHooksField !== undefined) {
-    hooks = parseHooksObject(rawHooksField, name, canonicalRoot, diagnostics);
-  } else {
-    for (const candidate of [join('hooks', 'hooks.json'), join('.codex-plugin', 'hooks.json'), 'hooks.json']) {
-      const abs = join(canonicalRoot, candidate);
-      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
-        try {
-          hooks = parseHooksObject(JSON.parse(readFileSync(abs, 'utf8')), name, canonicalRoot, diagnostics);
-        } catch {
-          diagnostics.push(`Plugin ${candidate} is not valid JSON.`);
-        }
-        break;
-      }
-    }
-  }
+  const hooks = loadPluginJsonAsset<ConfiguredHook[]>(
+    canonicalRoot,
+    rawManifest.hooks,
+    'hooks',
+    [join('hooks', 'hooks.json'), join('.codex-plugin', 'hooks.json'), 'hooks.json'],
+    [],
+    diagnostics,
+    raw => parseHooksObject(raw, name, canonicalRoot, diagnostics),
+  );
 
-  let rawMcpServers: Record<string, unknown> = {};
-  const rawMcpField = rawManifest.mcpServers ?? rawManifest.mcp_servers;
-  if (typeof rawMcpField === 'string') {
-    const mcpPath = resolveSafePluginSubpath(canonicalRoot, rawMcpField.trim());
-    if (!mcpPath || !existsSync(mcpPath) || lstatSync(mcpPath).isSymbolicLink() || !lstatSync(mcpPath).isFile()) {
-      diagnostics.push(`Plugin MCP file "${rawMcpField}" is missing or unsafe.`);
-    } else {
-      try {
-        rawMcpServers = parseRawMcpServers(JSON.parse(readFileSync(mcpPath, 'utf8')), canonicalRoot, diagnostics);
-      } catch {
-        diagnostics.push(`Plugin MCP file "${rawMcpField}" is not valid JSON.`);
-      }
-    }
-  } else if (rawMcpField !== undefined && typeof rawMcpField !== 'boolean') {
-    rawMcpServers = parseRawMcpServers(rawMcpField, canonicalRoot, diagnostics);
-  } else {
-    for (const candidate of ['.mcp.json', 'mcp.json', join('.codex', 'mcp.json')]) {
-      const abs = join(canonicalRoot, candidate);
-      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
-        try {
-          rawMcpServers = parseRawMcpServers(JSON.parse(readFileSync(abs, 'utf8')), canonicalRoot, diagnostics);
-        } catch {
-          diagnostics.push(`Plugin ${candidate} is not valid JSON.`);
-        }
-        break;
-      }
-    }
-  }
+  const rawMcpServers = loadPluginJsonAsset<Record<string, unknown>>(
+    canonicalRoot,
+    rawManifest.mcpServers ?? rawManifest.mcp_servers,
+    'MCP',
+    ['.mcp.json', 'mcp.json', join('.codex', 'mcp.json')],
+    {},
+    diagnostics,
+    raw => parseRawMcpServers(raw, canonicalRoot, diagnostics),
+  );
 
   const grants: PluginGrantSummary[] = [
     ...hooks.map(hook => {
@@ -653,7 +646,7 @@ export function parseMarketplaceDirectory(repoDir: string): ParsedMarketplaceCat
   let format: 'cosmew' | 'claude' | 'codex' = 'cosmew';
   for (const candidate of MARKETPLACE_CANDIDATES) {
     const abs = join(canonicalRoot, candidate.rel);
-    if (existsSync(abs) && !lstatSync(abs).isSymbolicLink() && lstatSync(abs).isFile()) {
+    if (isRealEntry(abs, 'file')) {
       manifestAbs = abs;
       manifestRel = candidate.rel.split(sep).join('/');
       format = candidate.format;
@@ -778,15 +771,26 @@ export function parseMarketplaceDirectory(repoDir: string): ParsedMarketplaceCat
           ...(rawSha ? {sha: rawSha} : {}),
         };
         sourceSummary = url ? `${url}#${subpath}` : `./${subpath}`;
-      } else if (kind === 'github') {
-        const url = typeof rawSource.repo === 'string' ? normalizeGithubRepoSpec(rawSource.repo) : undefined;
+      } else if (kind === 'github' || kind === 'url' || kind === 'git') {
+        const isGithub = kind === 'github';
+        const url = isGithub
+          ? typeof rawSource.repo === 'string'
+            ? normalizeGithubRepoSpec(rawSource.repo)
+            : undefined
+          : typeof rawSource.url === 'string'
+            ? normalizeMarketplaceGitUrl(rawSource.url)
+            : undefined;
         if (!url) {
-          diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid github repo.`);
+          diagnostics.push(
+            `Ignored marketplace entry "${entryName}" with ${isGithub ? 'invalid github repo' : 'invalid git URL'}.`,
+          );
           continue;
         }
         const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
         if (typeof rawSource.path === 'string' && !subpath) {
-          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe github subpath.`);
+          diagnostics.push(
+            `Ignored marketplace entry "${entryName}" with ${isGithub ? 'unsafe github subpath' : 'unsafe subpath'}.`,
+          );
           continue;
         }
         source = {
@@ -796,26 +800,9 @@ export function parseMarketplaceDirectory(repoDir: string): ParsedMarketplaceCat
           ...(rawRef ? {ref: rawRef} : {}),
           ...(rawSha ? {sha: rawSha} : {}),
         };
-        sourceSummary = `${rawSource.repo}${subpath ? `/${subpath}` : ''}`;
-      } else if (kind === 'url' || kind === 'git') {
-        const url = typeof rawSource.url === 'string' ? normalizeMarketplaceGitUrl(rawSource.url) : undefined;
-        if (!url) {
-          diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid git URL.`);
-          continue;
-        }
-        const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
-        if (typeof rawSource.path === 'string' && !subpath) {
-          diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe subpath.`);
-          continue;
-        }
-        source = {
-          kind: 'git-url',
-          url,
-          ...(subpath ? {subpath} : {}),
-          ...(rawRef ? {ref: rawRef} : {}),
-          ...(rawSha ? {sha: rawSha} : {}),
-        };
-        sourceSummary = `${url}${subpath ? `#${subpath}` : ''}`;
+        sourceSummary = isGithub
+          ? `${rawSource.repo}${subpath ? `/${subpath}` : ''}`
+          : `${url}${subpath ? `#${subpath}` : ''}`;
       } else {
         diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported source kind "${kind}".`);
         continue;

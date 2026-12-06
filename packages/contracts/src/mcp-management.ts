@@ -165,3 +165,13 @@ export interface McpManagementResult {
     remoteStatus: 'revoked' | 'unsupported' | 'failed' | 'not-needed';
   };
 }
+
+export interface McpServersSnapshot {
+  servers: {
+    name: string;
+    status: McpConnectionState;
+    toolCount: number;
+    source: string;
+  }[];
+  supported: {stdioManagement: boolean; oauthManagement: boolean};
+}

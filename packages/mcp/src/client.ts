@@ -260,10 +260,64 @@ function isTlsFailure(error: unknown): boolean {
 }
 
 const MAX_MCP_WARNINGS = 64;
+const MAX_MCP_DISCOVERY_PAGES = 4;
 
 function pushUniqueWarning(warnings: string[], message: string): void {
   if (warnings.length >= MAX_MCP_WARNINGS || warnings.includes(message)) return;
   warnings.push(message);
+}
+
+interface McpPaginationConfig<T> {
+  client: Client;
+  method: string;
+  listKey: string;
+  timeout: number;
+  signal: AbortSignal;
+  warnings: string[];
+  maxItems: number;
+  itemLimitWarning: string;
+  pageOrCursorLimitWarning: string;
+  ignoreMethodNotFound?: boolean;
+  parseItem(raw: unknown, warnings: string[]): T | undefined;
+}
+
+async function paginateMcpCursor<T>(config: McpPaginationConfig<T>): Promise<T[]> {
+  const items: T[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_MCP_DISCOVERY_PAGES; page++) {
+    let listed: Record<string, unknown>;
+    try {
+      listed = await config.client.request(
+        {method: config.method, params: cursor ? {cursor} : undefined},
+        ResultSchema,
+        {timeout: config.timeout, signal: config.signal},
+      );
+    } catch (error) {
+      if (config.ignoreMethodNotFound && isMcpMethodNotFound(error)) return [];
+      throw error;
+    }
+    const rawItems = listed[config.listKey];
+    if (!Array.isArray(rawItems)) throw new FutrynError('PROTOCOL');
+    for (const raw of rawItems) {
+      const item = config.parseItem(raw, config.warnings);
+      if (item === undefined) continue;
+      if (items.length >= config.maxItems) {
+        pushUniqueWarning(config.warnings, config.itemLimitWarning);
+        return items;
+      }
+      items.push(item);
+    }
+    const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
+    if (!next) return items;
+    if (items.length >= config.maxItems || page === MAX_MCP_DISCOVERY_PAGES - 1 || cursors.has(next)) {
+      pushUniqueWarning(config.warnings, config.pageOrCursorLimitWarning);
+      return items;
+    }
+    cursors.add(next);
+    cursor = next;
+  }
+  return items;
 }
 
 /**
@@ -591,53 +645,33 @@ export async function discoverResources(
   redact: (text: string) => string,
   warnings: string[],
 ): Promise<RemoteResource[]> {
-  const resources: RemoteResource[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 4; page++) {
-    let listed: Record<string, unknown>;
-    try {
-      listed = await client.request({method: 'resources/list', params: cursor ? {cursor} : undefined}, ResultSchema, {
-        timeout,
-        signal,
-      });
-    } catch (error) {
-      if (isMcpMethodNotFound(error)) return [];
-      throw error;
-    }
-    if (!Array.isArray(listed.resources)) throw new FutrynError('PROTOCOL');
-    for (const raw of listed.resources) {
+  return paginateMcpCursor({
+    client,
+    method: 'resources/list',
+    listKey: 'resources',
+    timeout,
+    signal,
+    warnings,
+    maxItems: MAX_MCP_RESOURCES,
+    itemLimitWarning: `MCP resource discovery truncated at ${MAX_MCP_RESOURCES} resources.`,
+    pageOrCursorLimitWarning: `MCP resource discovery truncated (${MAX_MCP_RESOURCES} resources, 4 pages or repeated cursor).`,
+    ignoreMethodNotFound: true,
+    parseItem(raw, listWarnings) {
       const parsed = ResourceSchema.safeParse(raw);
       if (!parsed.success) {
-        pushUniqueWarning(warnings, 'A resource was skipped: invalid resource metadata.');
-        continue;
-      }
-      if (resources.length >= MAX_MCP_RESOURCES) {
-        pushUniqueWarning(warnings, `MCP resource discovery truncated at ${MAX_MCP_RESOURCES} resources.`);
-        return resources;
+        pushUniqueWarning(listWarnings, 'A resource was skipped: invalid resource metadata.');
+        return undefined;
       }
       const item = parsed.data;
-      resources.push({
+      return {
         uri: clip(redact(item.uri), 2048),
         name: clip(redact(item.name), 256),
         ...(item.description !== undefined ? {description: clip(redact(item.description), 500)} : {}),
         ...(item.mimeType !== undefined ? {mimeType: clip(redact(item.mimeType), 128)} : {}),
         ...(typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? {size: item.size} : {}),
-      });
-    }
-    const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
-    if (!next) return resources;
-    if (resources.length >= MAX_MCP_RESOURCES || page === 3 || cursors.has(next)) {
-      pushUniqueWarning(
-        warnings,
-        `MCP resource discovery truncated (${MAX_MCP_RESOURCES} resources, 4 pages or repeated cursor).`,
-      );
-      return resources;
-    }
-    cursors.add(next);
-    cursor = next;
-  }
-  return resources;
+      };
+    },
+  });
 }
 
 /** Bound resource template discovery visibly; servers without templates return an empty list. */
@@ -648,53 +682,32 @@ export async function discoverResourceTemplates(
   redact: (text: string) => string,
   warnings: string[],
 ): Promise<RemoteResourceTemplate[]> {
-  const templates: RemoteResourceTemplate[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 4; page++) {
-    let listed: Record<string, unknown>;
-    try {
-      listed = await client.request(
-        {method: 'resources/templates/list', params: cursor ? {cursor} : undefined},
-        ResultSchema,
-        {timeout, signal},
-      );
-    } catch (error) {
-      if (isMcpMethodNotFound(error)) return [];
-      throw error;
-    }
-    if (!Array.isArray(listed.resourceTemplates)) throw new FutrynError('PROTOCOL');
-    for (const raw of listed.resourceTemplates) {
+  return paginateMcpCursor({
+    client,
+    method: 'resources/templates/list',
+    listKey: 'resourceTemplates',
+    timeout,
+    signal,
+    warnings,
+    maxItems: MAX_MCP_RESOURCES,
+    itemLimitWarning: `MCP resource template discovery truncated at ${MAX_MCP_RESOURCES} templates.`,
+    pageOrCursorLimitWarning: `MCP resource template discovery truncated (${MAX_MCP_RESOURCES} templates, 4 pages or repeated cursor).`,
+    ignoreMethodNotFound: true,
+    parseItem(raw, listWarnings) {
       const parsed = ResourceTemplateSchema.safeParse(raw);
       if (!parsed.success) {
-        pushUniqueWarning(warnings, 'A resource template was skipped: invalid template metadata.');
-        continue;
-      }
-      if (templates.length >= MAX_MCP_RESOURCES) {
-        pushUniqueWarning(warnings, `MCP resource template discovery truncated at ${MAX_MCP_RESOURCES} templates.`);
-        return templates;
+        pushUniqueWarning(listWarnings, 'A resource template was skipped: invalid template metadata.');
+        return undefined;
       }
       const item = parsed.data;
-      templates.push({
+      return {
         uriTemplate: clip(redact(item.uriTemplate), 2048),
         name: clip(redact(item.name), 256),
         ...(item.description !== undefined ? {description: clip(redact(item.description), 500)} : {}),
         ...(item.mimeType !== undefined ? {mimeType: clip(redact(item.mimeType), 128)} : {}),
-      });
-    }
-    const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
-    if (!next) return templates;
-    if (templates.length >= MAX_MCP_RESOURCES || page === 3 || cursors.has(next)) {
-      pushUniqueWarning(
-        warnings,
-        `MCP resource template discovery truncated (${MAX_MCP_RESOURCES} templates, 4 pages or repeated cursor).`,
-      );
-      return templates;
-    }
-    cursors.add(next);
-    cursor = next;
-  }
-  return templates;
+      };
+    },
+  });
 }
 
 /** Read one MCP server resource strictly via MCP JSON-RPC. Valid images/PDFs become attachments; other binary blobs are omitted. */
@@ -769,30 +782,22 @@ export async function discoverPrompts(
 ): Promise<RemotePrompt[]> {
   const capabilities = client.getServerCapabilities();
   if (capabilities && !capabilities.prompts) return [];
-  const prompts: RemotePrompt[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 4; page++) {
-    let listed: Record<string, unknown>;
-    try {
-      listed = await client.request({method: 'prompts/list', params: cursor ? {cursor} : undefined}, ResultSchema, {
-        timeout,
-        signal,
-      });
-    } catch (error) {
-      if (isMcpMethodNotFound(error)) return [];
-      throw error;
-    }
-    if (!Array.isArray(listed.prompts)) throw new FutrynError('PROTOCOL');
-    for (const raw of listed.prompts) {
+  return paginateMcpCursor({
+    client,
+    method: 'prompts/list',
+    listKey: 'prompts',
+    timeout,
+    signal,
+    warnings,
+    maxItems: MAX_MCP_PROMPTS,
+    itemLimitWarning: `MCP prompt discovery truncated at ${MAX_MCP_PROMPTS} prompts.`,
+    pageOrCursorLimitWarning: `MCP prompt discovery truncated (${MAX_MCP_PROMPTS} prompts, 4 pages or repeated cursor).`,
+    ignoreMethodNotFound: true,
+    parseItem(raw, listWarnings) {
       const parsed = PromptSchema.safeParse(raw);
       if (!parsed.success) {
-        pushUniqueWarning(warnings, 'A prompt was skipped: invalid prompt metadata.');
-        continue;
-      }
-      if (prompts.length >= MAX_MCP_PROMPTS) {
-        pushUniqueWarning(warnings, `MCP prompt discovery truncated at ${MAX_MCP_PROMPTS} prompts.`);
-        return prompts;
+        pushUniqueWarning(listWarnings, 'A prompt was skipped: invalid prompt metadata.');
+        return undefined;
       }
       const item = parsed.data;
       const args: RemotePromptArgument[] = (item.arguments ?? []).slice(0, 16).map(arg => ({
@@ -800,25 +805,13 @@ export async function discoverPrompts(
         ...(arg.description !== undefined ? {description: clip(redact(arg.description), 300)} : {}),
         ...(arg.required === true ? {required: true} : {}),
       }));
-      prompts.push({
+      return {
         name: item.name,
         ...(item.description !== undefined ? {description: clip(redact(item.description), 500)} : {}),
         arguments: args,
-      });
-    }
-    const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
-    if (!next) return prompts;
-    if (prompts.length >= MAX_MCP_PROMPTS || page === 3 || cursors.has(next)) {
-      pushUniqueWarning(
-        warnings,
-        `MCP prompt discovery truncated (${MAX_MCP_PROMPTS} prompts, 4 pages or repeated cursor).`,
-      );
-      return prompts;
-    }
-    cursors.add(next);
-    cursor = next;
-  }
-  return prompts;
+      };
+    },
+  });
 }
 
 /** Expand one MCP server prompt via `prompts/get`. Content is redacted, bounded, and treated as untrusted data. */
@@ -912,47 +905,35 @@ export async function discoverTools(
   signal: AbortSignal,
   warnings: string[],
 ): Promise<RemoteTool[]> {
-  const tools: RemoteTool[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 4; page++) {
-    const listed = await client.request({method: 'tools/list', params: cursor ? {cursor} : undefined}, ResultSchema, {
-      timeout,
-      signal,
-    });
-    if (!Array.isArray(listed.tools)) throw new FutrynError('PROTOCOL');
-    for (let i = 0; i < listed.tools.length; i++) {
-      const parsed = ToolSchema.safeParse(listed.tools[i]);
+  return paginateMcpCursor({
+    client,
+    method: 'tools/list',
+    listKey: 'tools',
+    timeout,
+    signal,
+    warnings,
+    maxItems: 64,
+    itemLimitWarning: 'MCP tool discovery truncated at 64 tools.',
+    pageOrCursorLimitWarning: 'MCP tool discovery truncated (64 tools, 4 pages or repeated cursor).',
+    parseItem(raw, listWarnings) {
+      const parsed = ToolSchema.safeParse(raw);
       if (!parsed.success) {
-        pushUniqueWarning(warnings, 'A tool was skipped: invalid tool metadata or input schema.');
-        continue;
+        pushUniqueWarning(listWarnings, 'A tool was skipped: invalid tool metadata or input schema.');
+        return undefined;
       }
       const tool = parsed.data;
       if (tool.execution?.taskSupport === 'required') {
-        pushUniqueWarning(warnings, 'A task-only MCP tool was skipped (unsupported).');
-        continue;
+        pushUniqueWarning(listWarnings, 'A task-only MCP tool was skipped (unsupported).');
+        return undefined;
       }
-      if (tools.length === 64) {
-        pushUniqueWarning(warnings, 'MCP tool discovery truncated at 64 tools.');
-        return tools;
-      }
-      tools.push({
+      return {
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
         readOnlyHint: tool.annotations?.readOnlyHint === true,
-      });
-    }
-    const next = typeof listed.nextCursor === 'string' ? listed.nextCursor : undefined;
-    if (!next) return tools;
-    if (tools.length >= 64 || page === 3 || cursors.has(next)) {
-      pushUniqueWarning(warnings, 'MCP tool discovery truncated (64 tools, 4 pages or repeated cursor).');
-      return tools;
-    }
-    cursors.add(next);
-    cursor = next;
-  }
-  return tools;
+      };
+    },
+  });
 }
 
 /** Redact decoded JSON leaves, never serialized JSON syntax. Keys are data too. */

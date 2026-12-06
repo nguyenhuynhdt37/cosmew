@@ -13,6 +13,15 @@ import {
 
 const MUTATING_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename', 'exec_command', 'write_stdin']);
 const AGENT_TOOLS: ReadonlySet<string> = new Set(AGENT_TOOL_NAMES);
+const ALWAYS_FORBIDDEN_TOOLS = new Set([
+  'request_user_input',
+  'memory',
+  'enter_plan_mode',
+  'write_plan',
+  'exit_plan_mode',
+]);
+const READ_ONLY_WRITE_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename']);
+const ANALYSIS_ONLY_EXEC_TOOLS = new Set(['exec_command', 'write_stdin']);
 
 export interface AgentProfile {
   id: SubagentType;
@@ -324,6 +333,35 @@ export function effectiveSubagentSandbox<T extends NarrowableSandbox>(parent: T,
   };
 }
 
+function createToolPredicate(
+  profile: AgentProfile,
+  options: {depth: number; maxDepth: number; parentAnalysisOnly?: boolean},
+): (toolName: string, capability?: ToolDescriptor['capability']) => boolean {
+  const allowSet = profile.allowedTools ? new Set(profile.allowedTools) : null;
+  const forbidSet = new Set(profile.forbiddenTools);
+  const restrictedReadOnly = Boolean(options.parentAnalysisOnly || profile.readOnly);
+  const forbidAgentTools = options.depth >= options.maxDepth || profile.readOnly || forbidSet.has('agent');
+
+  return (toolName, capability) => {
+    if (ALWAYS_FORBIDDEN_TOOLS.has(toolName) || forbidSet.has(toolName)) return false;
+    if (forbidAgentTools && AGENT_TOOLS.has(toolName)) return false;
+    if (restrictedReadOnly) {
+      if (READ_ONLY_WRITE_TOOLS.has(toolName)) return false;
+      if (options.parentAnalysisOnly && ANALYSIS_ONLY_EXEC_TOOLS.has(toolName)) return false;
+      if (
+        capability === 'mcp.call' ||
+        toolName.startsWith('mcp__') ||
+        toolName === 'tool_search' ||
+        toolName === 'mcp_resource'
+      ) {
+        return false;
+      }
+    }
+    if (allowSet && !allowSet.has(toolName)) return false;
+    return true;
+  };
+}
+
 /**
  * Filter the parent's offered tool descriptors for a subagent. A subagent toolset can only narrow
  * the parent's tools: it never adds a tool the parent lacks, never exposes `request_user_input` or
@@ -334,37 +372,8 @@ export function filterSubagentTools(
   profile: AgentProfile,
   options: {depth: number; maxDepth: number; parentAnalysisOnly?: boolean},
 ): ToolDescriptor[] {
-  const allowSet = profile.allowedTools ? new Set(profile.allowedTools) : null;
-  const forbidSet = new Set(profile.forbiddenTools);
-  forbidSet.add('request_user_input');
-  forbidSet.add('memory');
-  forbidSet.add('enter_plan_mode');
-  forbidSet.add('write_plan');
-  forbidSet.add('exit_plan_mode');
-  if (options.depth >= options.maxDepth || profile.readOnly || profile.forbiddenTools.includes('agent'))
-    for (const name of AGENT_TOOL_NAMES) forbidSet.add(name);
-  if (options.parentAnalysisOnly || profile.readOnly) {
-    for (const writeTool of ['edit', 'write', 'apply_patch', 'lsp_rename']) {
-      forbidSet.add(writeTool);
-    }
-    if (options.parentAnalysisOnly) {
-      forbidSet.add('exec_command');
-      forbidSet.add('write_stdin');
-    }
-  }
-  return parentDescriptors.filter(descriptor => {
-    if (forbidSet.has(descriptor.name)) return false;
-    if (
-      (options.parentAnalysisOnly || profile.readOnly) &&
-      (descriptor.capability === 'mcp.call' ||
-        descriptor.name.startsWith('mcp__') ||
-        descriptor.name === 'tool_search' ||
-        descriptor.name === 'mcp_resource')
-    )
-      return false;
-    if (allowSet && !allowSet.has(descriptor.name)) return false;
-    return true;
-  });
+  const allowed = createToolPredicate(profile, options);
+  return parentDescriptors.filter(descriptor => allowed(descriptor.name, descriptor.capability));
 }
 
 export function isToolAllowedForProfile(
@@ -372,28 +381,7 @@ export function isToolAllowedForProfile(
   profile: AgentProfile,
   options: {depth: number; maxDepth: number; parentAnalysisOnly?: boolean},
 ): boolean {
-  if (
-    toolName === 'request_user_input' ||
-    toolName === 'memory' ||
-    toolName === 'enter_plan_mode' ||
-    toolName === 'write_plan' ||
-    toolName === 'exit_plan_mode'
-  )
-    return false;
-  if (
-    AGENT_TOOLS.has(toolName) &&
-    (options.depth >= options.maxDepth || profile.readOnly || profile.forbiddenTools.includes('agent'))
-  ) {
-    return false;
-  }
-  if (profile.forbiddenTools.includes(toolName)) return false;
-  if (profile.allowedTools && !profile.allowedTools.includes(toolName)) return false;
-  if (options.parentAnalysisOnly || profile.readOnly) {
-    if (toolName.startsWith('mcp__') || toolName === 'tool_search' || toolName === 'mcp_resource') return false;
-    if (['edit', 'write', 'apply_patch', 'lsp_rename'].includes(toolName)) return false;
-    if (options.parentAnalysisOnly && (toolName === 'exec_command' || toolName === 'write_stdin')) return false;
-  }
-  return true;
+  return createToolPredicate(profile, options)(toolName);
 }
 
 /**

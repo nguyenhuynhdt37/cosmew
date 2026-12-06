@@ -13,6 +13,7 @@ import {
 } from '@cosmew/contracts';
 import {ProviderAdapter} from './adapter';
 import {normalizeModel, parseCatalogPage, readCatalogPages} from './catalog';
+import {validateBaseURL} from './host-config';
 import {normalizeError, ProviderTransport, retryAfter, statusError} from './http';
 
 export interface ParsedQuickProviderInput {
@@ -53,23 +54,14 @@ const PROBE_TIMEOUT_MS = 20_000;
  * `validateEndpoint`: HTTPS only (loopback HTTP allowed), no credentials, query, or fragment.
  */
 export function validateQuickBaseURL(raw: string): string {
-  if (CONTROL_CHARS.test(raw.trim())) throw new FutrynError('INVALID_INPUT');
-  let url: URL;
+  const trimmed = raw.trim();
+  if (CONTROL_CHARS.test(trimmed)) throw new FutrynError('INVALID_INPUT');
   try {
-    url = new URL(raw.trim());
-  } catch {
-    throw new FutrynError('INVALID_INPUT');
+    return validateBaseURL(trimmed);
+  } catch (error) {
+    const policy = error instanceof Error && (error as {policyViolation?: boolean}).policyViolation === true;
+    throw new FutrynError(policy ? 'POLICY' : 'INVALID_INPUT');
   }
-  const loopback = LOOPBACK_HOSTS.has(url.hostname);
-  if (
-    url.username ||
-    url.password ||
-    /[?#]/.test(url.href) ||
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
-  ) {
-    throw new FutrynError('POLICY');
-  }
-  return url.href.replace(/\/$/, '');
 }
 
 /**

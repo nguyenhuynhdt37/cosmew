@@ -110,10 +110,31 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
-class Invalid extends Error {}
-const fail = (message: string): never => {
-  throw new Invalid(message);
+class Invalid extends Error {
+  constructor(
+    message: string,
+    readonly policyViolation = false,
+  ) {
+    super(message);
+  }
+}
+const fail = (message: string, policyViolation = false): never => {
+  throw new Invalid(message, policyViolation);
 };
+
+function defaultCatalogForProtocol(protocol: Provider['protocol']): Provider['catalog'] {
+  if (protocol === 'anthropic') return 'anthropic';
+  if (protocol === 'gemini') return 'gemini';
+  if (protocol === 'bedrock') return 'bedrock';
+  if (protocol === 'vertex' || protocol === 'vertex-anthropic') return 'manual';
+  return 'openai';
+}
+
+function defaultAuthForProtocol(protocol: Provider['protocol'], hasEnvKey: boolean): Provider['auth'] {
+  if (protocol === 'bedrock') return hasEnvKey ? 'api-key' : 'aws-sigv4';
+  if (protocol === 'vertex' || protocol === 'vertex-anthropic') return hasEnvKey ? 'api-key' : 'google-adc';
+  return 'api-key';
+}
 
 /** Public, credential-free HTTP(S) base URL; plain HTTP only for loopback. Path prefixes are kept. */
 export function validateBaseURL(value: unknown, field = 'base_url'): string {
@@ -124,10 +145,10 @@ export function validateBaseURL(value: unknown, field = 'base_url'): string {
   } catch {
     return fail(`${field} is not a URL`);
   }
-  if (url.username || url.password) return fail(`${field} must not contain credentials`);
-  if (/[?#]/.test(url.href)) return fail(`${field} must not contain a query or fragment (use query_params)`);
+  if (url.username || url.password) return fail(`${field} must not contain credentials`, true);
+  if (/[?#]/.test(url.href)) return fail(`${field} must not contain a query or fragment (use query_params)`, true);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url.hostname)))
-    return fail(`${field} must use https (http only for localhost)`);
+    return fail(`${field} must use https (http only for localhost)`, true);
   return url.href.replace(/\/$/, '');
 }
 
@@ -346,16 +367,7 @@ function convert(id: string, raw: unknown): HostProviderEntry {
       fail('models must be a list of model ids');
     models = raw.models as string[];
   }
-  let catalog: Provider['catalog'] =
-    protocol.data === 'anthropic'
-      ? 'anthropic'
-      : protocol.data === 'gemini'
-        ? 'gemini'
-        : protocol.data === 'bedrock'
-          ? 'bedrock'
-          : protocol.data === 'vertex' || protocol.data === 'vertex-anthropic'
-            ? 'manual'
-            : 'openai';
+  let catalog: Provider['catalog'] = defaultCatalogForProtocol(protocol.data);
   if (raw.catalog !== undefined) {
     if (!(CATALOGS as readonly unknown[]).includes(raw.catalog)) fail(`catalog must be one of ${CATALOGS.join(', ')}`);
     catalog = raw.catalog as Provider['catalog'];
@@ -388,15 +400,7 @@ function convert(id: string, raw: unknown): HostProviderEntry {
       ? (raw.auth_mode as Provider['auth'])
       : raw.requires_auth === false
         ? 'none'
-        : protocol.data === 'bedrock'
-          ? raw.env_key
-            ? 'api-key'
-            : 'aws-sigv4'
-          : protocol.data === 'vertex' || protocol.data === 'vertex-anthropic'
-            ? raw.env_key
-              ? 'api-key'
-              : 'google-adc'
-            : 'api-key';
+        : defaultAuthForProtocol(protocol.data, Boolean(raw.env_key));
 
   if (resolvedAuth === 'aws-sigv4' && protocol.data !== 'bedrock')
     fail('auth_mode = "aws-sigv4" requires wire_api = "bedrock"');
@@ -682,30 +686,12 @@ export function renderProviderToml(entry: HostProviderEntry): string {
     provider.streamUsage === false
   )
     lines.push('stream_usage = false');
-  const defaultCatalog =
-    provider.protocol === 'anthropic'
-      ? 'anthropic'
-      : provider.protocol === 'gemini'
-        ? 'gemini'
-        : provider.protocol === 'bedrock'
-          ? 'bedrock'
-          : provider.protocol === 'vertex' || provider.protocol === 'vertex-anthropic'
-            ? 'manual'
-            : 'openai';
+  const defaultCatalog = defaultCatalogForProtocol(provider.protocol);
   if (provider.catalog !== defaultCatalog && !(provider.catalog === 'manual' && provider.models?.length))
     lines.push(`catalog = ${tomlString(provider.catalog)}`);
   if (provider.envKey) lines.push(`env_key = ${tomlString(provider.envKey)}`);
   if (provider.envKeyInstructions) lines.push(`env_key_instructions = ${tomlString(provider.envKeyInstructions)}`);
-  const defaultAuth =
-    provider.protocol === 'bedrock'
-      ? provider.envKey
-        ? 'api-key'
-        : 'aws-sigv4'
-      : provider.protocol === 'vertex' || provider.protocol === 'vertex-anthropic'
-        ? provider.envKey
-          ? 'api-key'
-          : 'google-adc'
-        : 'api-key';
+  const defaultAuth = defaultAuthForProtocol(provider.protocol, Boolean(provider.envKey));
   if (provider.auth === 'none') lines.push('requires_auth = false');
   else if (!command && provider.auth !== 'oauth' && provider.auth !== 'command' && provider.auth !== defaultAuth)
     lines.push(`auth_mode = ${tomlString(provider.auth)}`);

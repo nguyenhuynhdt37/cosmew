@@ -140,6 +140,51 @@ interface LiveServer {
  * composition root parsed out of the user file. Results are redacted text (and validated media).
  * The hub does not decide permissions: ToolDispatcher does, before `call`.
  */
+interface DebouncedRefreshState {
+  refreshing: boolean;
+  pending: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+function createDebouncedRefresh(
+  delayMs: number,
+  isCurrent: () => boolean,
+  state: DebouncedRefreshState,
+  run: () => Promise<boolean>,
+): () => void {
+  return () => {
+    if (!isCurrent()) return;
+    if (state.refreshing) {
+      state.pending = true;
+      return;
+    }
+    if (state.timer) return;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      if (!isCurrent()) return;
+      if (state.refreshing) {
+        state.pending = true;
+        return;
+      }
+      state.refreshing = true;
+      void (async () => {
+        try {
+          do {
+            state.pending = false;
+            if (!isCurrent()) break;
+            if (!(await run())) break;
+          } while (state.pending && isCurrent());
+        } catch {
+          /* Keep the existing connected session intact when dynamic refresh fails. */
+        } finally {
+          state.refreshing = false;
+        }
+      })();
+    }, delayMs);
+    state.timer.unref?.();
+  };
+}
+
 interface ServerEntry {
   identity: string;
   spec: McpServerSpec;
@@ -152,12 +197,8 @@ interface ServerEntry {
   pending?: Promise<void>;
   stopping?: Promise<void>;
   autoReconnectAfter?: number;
-  refreshingTools?: boolean;
-  pendingToolsRefresh?: boolean;
-  toolsRefreshTimer?: ReturnType<typeof setTimeout>;
-  refreshingPrompts?: boolean;
-  pendingPromptsRefresh?: boolean;
-  promptsRefreshTimer?: ReturnType<typeof setTimeout>;
+  toolsRefresh?: DebouncedRefreshState;
+  promptsRefresh?: DebouncedRefreshState;
   warnings: string[];
 }
 
@@ -380,6 +421,10 @@ export class McpHub {
   private async stop(entry: ServerEntry): Promise<void> {
     entry.generation++;
     entry.lifetime?.abort();
+    if (entry.toolsRefresh?.timer) clearTimeout(entry.toolsRefresh.timer);
+    if (entry.promptsRefresh?.timer) clearTimeout(entry.promptsRefresh.timer);
+    entry.toolsRefresh = undefined;
+    entry.promptsRefresh = undefined;
     const live = entry.live;
     const pending = entry.pending;
     entry.live = undefined;
@@ -415,6 +460,11 @@ export class McpHub {
     const startup = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
     const current = () =>
       !this.closed && entry.enabled && entry.generation === generation && this.entries.get(entry.spec.name) === entry;
+    const isLiveCurrent = () => current() && Boolean(entry.live);
+    const toolsRefreshState: DebouncedRefreshState = {refreshing: false, pending: false};
+    const promptsRefreshState: DebouncedRefreshState = {refreshing: false, pending: false};
+    entry.toolsRefresh = toolsRefreshState;
+    entry.promptsRefresh = promptsRefreshState;
     const options: InternalConnectOptions = {
       ...this.options,
       warnings: entry.warnings,
@@ -446,8 +496,40 @@ export class McpHub {
         }
         this.options.onStatusChange?.();
       },
-      onToolsListChanged: () => this.scheduleToolsRefresh(entry, generation),
-      onPromptsListChanged: () => this.schedulePromptsRefresh(entry, generation),
+      onToolsListChanged: createDebouncedRefresh(
+        LIST_CHANGED_DEBOUNCE_MS,
+        isLiveCurrent,
+        toolsRefreshState,
+        async () => {
+          const live = entry.live!;
+          const previousSignature = JSON.stringify(live.tools);
+          const nextTools = await live.refreshTools(entry.lifetime?.signal);
+          if (!isLiveCurrent()) return false;
+          entry.live!.tools = nextTools;
+          entry.status = {...entry.status, tools: nextTools.length};
+          if (JSON.stringify(nextTools) !== previousSignature) {
+            // Bump toolsEpoch so any in-flight approval bound to the previous tool catalog is invalidated (TOCTOU guard).
+            entry.toolsEpoch++;
+            this.options.onToolsChanged?.();
+          }
+          this.options.onStatusChange?.();
+          return true;
+        },
+      ),
+      onPromptsListChanged: createDebouncedRefresh(
+        LIST_CHANGED_DEBOUNCE_MS,
+        isLiveCurrent,
+        promptsRefreshState,
+        async () => {
+          const live = entry.live!;
+          const nextPrompts = await live.refreshPrompts(entry.lifetime?.signal);
+          if (!isLiveCurrent()) return false;
+          entry.live!.prompts = nextPrompts;
+          entry.status = {...entry.status, prompts: nextPrompts.length};
+          this.options.onStatusChange?.();
+          return true;
+        },
+      ),
       onResourcesListChanged: () => {
         if (current()) this.options.onStatusChange?.();
       },
@@ -503,88 +585,6 @@ export class McpHub {
     })();
     entry.pending = pending;
     return pending;
-  }
-
-  private scheduleToolsRefresh(entry: ServerEntry, generation: number): void {
-    const isCurrent = () =>
-      !this.closed && entry.enabled && entry.generation === generation && this.entries.get(entry.spec.name) === entry;
-    if (!isCurrent() || !entry.live) return;
-    if (entry.refreshingTools) {
-      entry.pendingToolsRefresh = true;
-      return;
-    }
-    if (entry.toolsRefreshTimer) return;
-    entry.toolsRefreshTimer = setTimeout(() => {
-      entry.toolsRefreshTimer = undefined;
-      if (!isCurrent() || !entry.live) return;
-      if (entry.refreshingTools) {
-        entry.pendingToolsRefresh = true;
-        return;
-      }
-      entry.refreshingTools = true;
-      void (async () => {
-        try {
-          do {
-            entry.pendingToolsRefresh = false;
-            if (!isCurrent() || !entry.live) break;
-            const previousSignature = JSON.stringify(entry.live.tools);
-            const nextTools = await entry.live.refreshTools(entry.lifetime?.signal);
-            if (!isCurrent() || !entry.live) break;
-            entry.live.tools = nextTools;
-            entry.status = {...entry.status, tools: nextTools.length};
-            if (JSON.stringify(nextTools) !== previousSignature) {
-              // Bump toolsEpoch so any in-flight approval bound to the previous tool catalog is invalidated (TOCTOU guard).
-              entry.toolsEpoch++;
-              this.options.onToolsChanged?.();
-            }
-            this.options.onStatusChange?.();
-          } while (entry.pendingToolsRefresh && isCurrent());
-        } catch {
-          /* Dynamic refresh failures keep the existing connected session intact until reconnect. */
-        } finally {
-          entry.refreshingTools = false;
-        }
-      })();
-    }, LIST_CHANGED_DEBOUNCE_MS);
-    entry.toolsRefreshTimer.unref?.();
-  }
-
-  private schedulePromptsRefresh(entry: ServerEntry, generation: number): void {
-    const isCurrent = () =>
-      !this.closed && entry.enabled && entry.generation === generation && this.entries.get(entry.spec.name) === entry;
-    if (!isCurrent() || !entry.live) return;
-    if (entry.refreshingPrompts) {
-      entry.pendingPromptsRefresh = true;
-      return;
-    }
-    if (entry.promptsRefreshTimer) return;
-    entry.promptsRefreshTimer = setTimeout(() => {
-      entry.promptsRefreshTimer = undefined;
-      if (!isCurrent() || !entry.live) return;
-      if (entry.refreshingPrompts) {
-        entry.pendingPromptsRefresh = true;
-        return;
-      }
-      entry.refreshingPrompts = true;
-      void (async () => {
-        try {
-          do {
-            entry.pendingPromptsRefresh = false;
-            if (!isCurrent() || !entry.live) break;
-            const nextPrompts = await entry.live.refreshPrompts(entry.lifetime?.signal);
-            if (!isCurrent() || !entry.live) break;
-            entry.live.prompts = nextPrompts;
-            entry.status = {...entry.status, prompts: nextPrompts.length};
-            this.options.onStatusChange?.();
-          } while (entry.pendingPromptsRefresh && isCurrent());
-        } catch {
-          /* Ignore transient prompt refresh errors. */
-        } finally {
-          entry.refreshingPrompts = false;
-        }
-      })();
-    }, LIST_CHANGED_DEBOUNCE_MS);
-    entry.promptsRefreshTimer.unref?.();
   }
 }
 

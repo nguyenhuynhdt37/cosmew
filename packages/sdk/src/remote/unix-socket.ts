@@ -2,7 +2,6 @@ import {chmodSync, lstatSync, mkdirSync, unlinkSync} from 'node:fs';
 import {createConnection, createServer, type Socket} from 'node:net';
 import {dirname, isAbsolute, relative} from 'node:path';
 import {TextDecoder} from 'node:util';
-import {readOptimizationFlags} from '@cosmew/contracts';
 import type {
   BackendExitedEvent,
   RemoteBackendMessage,
@@ -44,7 +43,6 @@ function socketAddress(path: string): string {
 }
 
 export function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes = MAX_FRAME_BYTES) {
-  const runtime = readOptimizationFlags().runtime;
   const listeners = new Set<(message: Incoming) => void>();
   const decoder = new TextDecoder('utf-8', {fatal: true});
   let pending = Buffer.alloc(0);
@@ -101,8 +99,8 @@ export function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes = 
       if (socket.destroyed) throw new Error('Backend socket is closed.');
       const frame = JSON.stringify(message) + '\n';
       const bytes = Buffer.byteLength(frame);
-      if (runtime && bytes - 1 > maxFrameBytes) throw new IpcFrameTooLargeError();
-      if (bytes - 1 > maxFrameBytes || socket.writableLength + bytes > 2 * (maxFrameBytes + 1)) {
+      if (bytes - 1 > maxFrameBytes) throw new IpcFrameTooLargeError();
+      if (socket.writableLength + bytes > 2 * (maxFrameBytes + 1)) {
         socket.destroy();
         throw new Error('Backend socket write exceeds frame or queue limit.');
       }

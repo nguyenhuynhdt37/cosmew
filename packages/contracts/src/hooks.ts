@@ -1,3 +1,5 @@
+import {z} from 'zod';
+
 /** Supported lifecycle hook events (ADR 0120, ADR 0164, ADR 0165). Hooks never carry permission grants. */
 export const HOOK_EVENTS = [
   'PreToolUse',
@@ -508,358 +510,341 @@ export interface ParsedHookHandler {
   configured: ConfiguredHook;
 }
 
+const hookStatusMessageSchema = z
+  .string({error: 'ignored hook with invalid statusMessage'})
+  .max(MAX_HOOK_STATUS_MESSAGE_CHARS, {error: 'ignored hook with invalid statusMessage'})
+  .refine(value => !/[\u0000-\u001f]/.test(value), {error: 'ignored hook with invalid statusMessage'})
+  .transform(value => value.trim() || undefined);
+
+const HOOK_CONTEXT_LIMIT_MSG = `ignored hook with invalid additionalContextLimit (${MIN_HOOK_CONTEXT_LIMIT_BYTES}..${MAX_HOOK_CONTEXT_LIMIT_BYTES})`;
+const hookContextLimitSchema = z
+  .number({error: HOOK_CONTEXT_LIMIT_MSG})
+  .int({error: HOOK_CONTEXT_LIMIT_MSG})
+  .min(MIN_HOOK_CONTEXT_LIMIT_BYTES, {error: HOOK_CONTEXT_LIMIT_MSG})
+  .max(MAX_HOOK_CONTEXT_LIMIT_BYTES, {error: HOOK_CONTEXT_LIMIT_MSG});
+
+const hookOnFailureSchema = z.enum(['continue', 'block'], {
+  error: 'ignored hook with invalid onFailure (must be "continue" or "block")',
+});
+
+const MCP_IDENTIFIER_MSG = 'ignored mcp_tool hook with invalid server or tool identifier';
+const mcpIdentifierSchema = (pattern: RegExp) =>
+  z
+    .string({error: MCP_IDENTIFIER_MSG})
+    .regex(pattern, {error: MCP_IDENTIFIER_MSG})
+    .refine(value => !FORBIDDEN_HOOK_KEYS.has(value), {error: MCP_IDENTIFIER_MSG});
+
+const hookMcpServerSchema = mcpIdentifierSchema(HOOK_MCP_SERVER_NAME);
+const hookMcpToolSchema = mcpIdentifierSchema(HOOK_MCP_TOOL_NAME);
+
+const UNBLOCKABLE_ASYNC_MSG = 'ignored hook (onFailure: "block" requires a synchronous blocking-capable event)';
+
+function hookTimeoutBounds(event: HookEventName, type: HookHandlerType) {
+  const isShort = HOOK_SHORT_TIMEOUT_EVENTS.has(event);
+  return {
+    defaultSec: isShort ? 3 : type === 'agent' ? 60 : type === 'prompt' ? 30 : 10,
+    maxSec: isShort ? 5 : type === 'agent' ? 120 : 60,
+    rejectMaxSec: type === 'agent' ? 120 : 60,
+  };
+}
+
+function pickSharedHookFields(v: {
+  timeout?: number;
+  async?: boolean;
+  statusMessage?: string;
+  onFailure?: HookFailurePolicy;
+  additionalContextLimit?: number;
+}) {
+  return {
+    ...(v.timeout !== undefined ? {timeout: v.timeout} : {}),
+    ...(v.async ? {async: true} : {}),
+    ...(v.statusMessage ? {statusMessage: v.statusMessage} : {}),
+    ...(v.onFailure ? {onFailure: v.onFailure} : {}),
+    ...(v.additionalContextLimit !== undefined ? {additionalContextLimit: v.additionalContextLimit} : {}),
+  };
+}
+
+function sanitizeHookHeaders(
+  rawHeaders: Record<string, unknown>,
+  transformString?: (text: string) => string,
+): {ok: true; headers?: Record<string, string>} | {ok: false; message: string} {
+  const entries = Object.entries(rawHeaders);
+  if (entries.length > MAX_HOOK_HEADERS) {
+    return {ok: false, message: `ignored http hook with too many headers (max ${MAX_HOOK_HEADERS})`};
+  }
+  const out: Record<string, string> = {};
+  for (const [key, val] of entries) {
+    if (
+      !HOOK_HEADER_NAME.test(key) ||
+      FORBIDDEN_HOOK_KEYS.has(key) ||
+      FORBIDDEN_HTTP_HEADERS.has(key.toLowerCase()) ||
+      typeof val !== 'string' ||
+      val.length > MAX_HOOK_HEADER_VALUE_CHARS ||
+      /[\r\n\u0000]/.test(val)
+    ) {
+      return {ok: false, message: `ignored http hook with invalid header "${key}"`};
+    }
+    const transformed = transformString ? transformString(val) : val;
+    if (/[\r\n\u0000]/.test(transformed) || transformed.length > MAX_HOOK_HEADER_VALUE_CHARS) {
+      return {ok: false, message: `ignored http hook with invalid header "${key}"`};
+    }
+    out[key] = transformed;
+  }
+  return {ok: true, headers: Object.keys(out).length > 0 ? out : undefined};
+}
+
+function sanitizeHookMcpInput(
+  rawInput: Record<string, unknown>,
+  transformString?: (text: string) => string,
+): {ok: true; input: Record<string, unknown>} | {ok: false; message: string} {
+  const sanitized = sanitizeHookInputValue(rawInput, transformString);
+  if (!sanitized.ok || !isPlainRecord(sanitized.value)) {
+    return {ok: false, message: `ignored mcp_tool hook (${sanitized.ok ? 'invalid input' : sanitized.reason})`};
+  }
+  if (JSON.stringify(sanitized.value).length > MAX_HOOK_MCP_INPUT_BYTES) {
+    return {ok: false, message: 'ignored mcp_tool hook with oversized input'};
+  }
+  return {ok: true, input: sanitized.value};
+}
+
+function createHookHandlerSchema(options: ParseHookHandlerOptions) {
+  const {event, maxCommandChars, timeoutMode, transformString} = options;
+  const trimTransform = (text: string) => {
+    const trimmed = text.trim();
+    return transformString ? transformString(trimmed) : trimmed;
+  };
+  const textField = (requiredMsg: string, invalidMsg: string, maxChars: number, postTrim = false) =>
+    z
+      .string({error: requiredMsg})
+      .transform(v => {
+        const next = trimTransform(v);
+        return postTrim ? next.trim() : next;
+      })
+      .refine(v => v.length > 0 && v.length <= maxChars && !v.includes('\u0000'), {error: invalidMsg});
+
+  const baseShapeFor = (type: HookHandlerType) => {
+    const bounds = hookTimeoutBounds(event, type);
+    const timeoutMsg = `ignored hook with invalid timeout (must be 1..${bounds.rejectMaxSec} seconds)`;
+    return {
+      async: z
+        .boolean({error: 'ignored hook with non-boolean async'})
+        .refine(v => type === 'command' || type === 'http' || !v, {error: `ignored ${type} hook with async: true`})
+        .optional(),
+      onFailure: hookOnFailureSchema
+        .refine(v => v !== 'block' || !HOOK_UNBLOCKABLE_EVENTS.has(event), {error: UNBLOCKABLE_ASYNC_MSG})
+        .optional(),
+      statusMessage: hookStatusMessageSchema.optional(),
+      additionalContextLimit: hookContextLimitSchema.optional(),
+      timeout: z
+        .number({error: timeoutMsg})
+        .refine(Number.isFinite, {error: timeoutMsg})
+        .refine(v => timeoutMode !== 'reject' || (v >= 1 && v <= bounds.rejectMaxSec), {error: timeoutMsg})
+        .transform(v => Math.min(bounds.maxSec, Math.max(1, v)))
+        .optional(),
+    };
+  };
+
+  const commandSchema = z
+    .object({
+      type: z.literal('command'),
+      ...baseShapeFor('command'),
+      command: textField(
+        'ignored command hook without command string',
+        'ignored hook with empty or invalid command',
+        maxCommandChars,
+      ),
+      commandWindows: textField(
+        'ignored hook with invalid commandWindows',
+        'ignored hook with empty or invalid commandWindows',
+        maxCommandChars,
+      ).optional(),
+    })
+    .transform((v): HookCommandDefinition => ({
+      type: 'command',
+      command: v.command,
+      ...(v.commandWindows ? {commandWindows: v.commandWindows} : {}),
+      ...pickSharedHookFields(v),
+    }));
+
+  const httpSchema = z
+    .object({
+      type: z.literal('http'),
+      ...baseShapeFor('http'),
+      url: z.string({error: 'ignored http hook without url string'}).transform((rawUrl, ctx) => {
+        const check = validateHookHttpUrl(trimTransform(rawUrl).trim());
+        if (!check.ok) {
+          ctx.addIssue({code: 'custom', message: `ignored http hook (${check.reason})`});
+          return z.NEVER;
+        }
+        return check.url.href;
+      }),
+      headers: z
+        .custom<Record<string, unknown>>(isPlainRecord, {error: 'ignored http hook with non-object headers'})
+        .transform((rawHeaders, ctx) => {
+          const res = sanitizeHookHeaders(rawHeaders, transformString);
+          if (!res.ok) {
+            ctx.addIssue({code: 'custom', message: res.message});
+            return z.NEVER;
+          }
+          return res.headers;
+        })
+        .optional(),
+      allowedEnvVars: z
+        .array(z.unknown(), {error: 'ignored http hook with invalid allowedEnvVars'})
+        .max(MAX_HOOK_ALLOWED_ENV_VARS, {error: 'ignored http hook with invalid allowedEnvVars'})
+        .pipe(
+          z.array(
+            z
+              .string({error: 'ignored http hook with invalid allowedEnvVars entry'})
+              .regex(HOOK_ENV_VAR_NAME, {error: 'ignored http hook with invalid allowedEnvVars entry'}),
+          ),
+        )
+        .transform(items => {
+          const vars = [...new Set(items)];
+          return vars.length > 0 ? vars : undefined;
+        })
+        .optional(),
+    })
+    .transform((v): HookHttpDefinition => ({
+      type: 'http',
+      url: v.url,
+      ...(v.headers ? {headers: v.headers} : {}),
+      ...(v.allowedEnvVars ? {allowedEnvVars: v.allowedEnvVars} : {}),
+      ...pickSharedHookFields(v),
+    }));
+
+  const buildModelEvalSchema = <T extends 'prompt' | 'agent'>(type: T) => {
+    const payloadSchema = z.object({
+      prompt: textField(
+        `ignored ${type} hook without prompt string`,
+        `ignored ${type} hook with empty or invalid prompt`,
+        MAX_HOOK_PROMPT_CHARS,
+        true,
+      ),
+      model: z
+        .string({error: `ignored ${type} hook with invalid model`})
+        .max(MAX_HOOK_MODEL_CHARS, {error: `ignored ${type} hook with invalid model`})
+        .refine(v => !/[\u0000-\u001f\u007f]/.test(v), {error: `ignored ${type} hook with invalid model`})
+        .transform(v => v.trim())
+        .refine(v => v.length > 0, {error: `ignored ${type} hook with empty model`})
+        .optional(),
+    });
+    return z
+      .object({
+        type: z.literal(type),
+        ...baseShapeFor(type),
+        prompt: z.unknown().optional(),
+        model: z.unknown().optional(),
+      })
+      .transform((v, ctx): HookPromptDefinition | HookAgentDefinition => {
+        if (HOOK_NO_MODEL_EVAL_EVENTS.has(event)) {
+          ctx.addIssue({code: 'custom', message: `ignored ${type} hook on ${event}`});
+          return z.NEVER;
+        }
+        const parsed = payloadSchema.safeParse({prompt: v.prompt, model: v.model});
+        if (!parsed.success) {
+          ctx.addIssue({code: 'custom', message: parsed.error.issues[0]!.message});
+          return z.NEVER;
+        }
+        return {
+          type,
+          prompt: parsed.data.prompt,
+          ...(parsed.data.model ? {model: parsed.data.model} : {}),
+          ...pickSharedHookFields(v),
+        };
+      });
+  };
+
+  const mcpPayloadSchema = z.object({
+    server: hookMcpServerSchema,
+    tool: hookMcpToolSchema,
+    input: z
+      .custom<Record<string, unknown>>(isPlainRecord, {error: 'ignored mcp_tool hook with non-object input'})
+      .transform((val, ctx) => {
+        const res = sanitizeHookMcpInput(val, transformString);
+        if (!res.ok) {
+          ctx.addIssue({code: 'custom', message: res.message});
+          return z.NEVER;
+        }
+        return res.input;
+      })
+      .optional(),
+  });
+
+  const mcpSchema = z
+    .object({
+      type: z.literal('mcp_tool'),
+      ...baseShapeFor('mcp_tool'),
+      server: z.unknown().optional(),
+      tool: z.unknown().optional(),
+      input: z.unknown().optional(),
+    })
+    .transform((v, ctx): HookMcpToolDefinition => {
+      if (HOOK_NO_MCP_EVENTS.has(event)) {
+        ctx.addIssue({code: 'custom', message: `ignored mcp_tool hook on ${event}`});
+        return z.NEVER;
+      }
+      const parsed = mcpPayloadSchema.safeParse({server: v.server, tool: v.tool, input: v.input});
+      if (!parsed.success) {
+        ctx.addIssue({code: 'custom', message: parsed.error.issues[0]!.message});
+        return z.NEVER;
+      }
+      return {
+        type: 'mcp_tool',
+        server: parsed.data.server,
+        tool: parsed.data.tool,
+        ...(parsed.data.input ? {input: parsed.data.input} : {}),
+        ...pickSharedHookFields(v),
+      };
+    });
+
+  return z
+    .discriminatedUnion(
+      'type',
+      [commandSchema, mcpSchema, httpSchema, buildModelEvalSchema('prompt'), buildModelEvalSchema('agent')],
+      {error: () => 'ignored hook (expected type "command", "mcp_tool", "http", "prompt", or "agent")'},
+    )
+    .superRefine((val, ctx) => {
+      if ('async' in val && val.onFailure === 'block' && val.async) {
+        ctx.addIssue({code: 'custom', message: UNBLOCKABLE_ASYNC_MSG});
+      }
+    });
+}
+
 /** Validates and normalizes one hook handler (`command`, `mcp_tool`, `http`, `prompt`, or `agent`) for settings and plugins. */
 export function parseHookHandlerDefinition(
   raw: unknown,
   options: ParseHookHandlerOptions,
   diagnostics: string[],
 ): ParsedHookHandler | undefined {
-  const {event, labelPrefix, maxCommandChars, timeoutMode, transformString} = options;
+  const {event, labelPrefix} = options;
   if (!isPlainRecord(raw)) {
     diagnostics.push(`${labelPrefix}: ignored non-object hook definition`);
     return undefined;
   }
-  const type = raw.type === undefined && typeof raw.command === 'string' ? 'command' : raw.type;
-  if (type !== 'command' && type !== 'mcp_tool' && type !== 'http' && type !== 'prompt' && type !== 'agent') {
-    diagnostics.push(
-      `${labelPrefix}: ignored hook (expected type "command", "mcp_tool", "http", "prompt", or "agent")`,
-    );
+  const normalizedRaw: Record<string, unknown> = {...raw};
+  if (normalizedRaw.type === undefined && typeof normalizedRaw.command === 'string') {
+    normalizedRaw.type = 'command';
+  }
+  if (normalizedRaw.commandWindows === undefined && normalizedRaw.command_windows !== undefined) {
+    normalizedRaw.commandWindows = normalizedRaw.command_windows;
+  }
+  const result = createHookHandlerSchema(options).safeParse(normalizedRaw);
+  if (!result.success) {
+    diagnostics.push(`${labelPrefix}: ${result.error.issues[0]!.message}`);
     return undefined;
   }
-
-  let isAsync = false;
-  if (raw.async !== undefined) {
-    if (typeof raw.async !== 'boolean') {
-      diagnostics.push(`${labelPrefix}: ignored hook with non-boolean async`);
-      return undefined;
-    }
-    isAsync = raw.async;
-  }
-  if (type !== 'command' && type !== 'http' && isAsync) {
-    diagnostics.push(`${labelPrefix}: ignored ${type} hook with async: true`);
-    return undefined;
-  }
-
-  let onFailure: HookFailurePolicy | undefined;
-  if (raw.onFailure !== undefined) {
-    if (raw.onFailure !== 'continue' && raw.onFailure !== 'block') {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid onFailure (must be "continue" or "block")`);
-      return undefined;
-    }
-    onFailure = raw.onFailure;
-  }
-  if (onFailure === 'block' && (isAsync || HOOK_UNBLOCKABLE_EVENTS.has(event))) {
-    diagnostics.push(`${labelPrefix}: ignored hook (onFailure: "block" requires a synchronous blocking-capable event)`);
-    return undefined;
-  }
-
-  let statusMessage: string | undefined;
-  if (raw.statusMessage !== undefined) {
-    if (
-      typeof raw.statusMessage !== 'string' ||
-      raw.statusMessage.length > MAX_HOOK_STATUS_MESSAGE_CHARS ||
-      /[\u0000-\u001f]/.test(raw.statusMessage)
-    ) {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid statusMessage`);
-      return undefined;
-    }
-    const trimmed = raw.statusMessage.trim();
-    if (trimmed) statusMessage = trimmed;
-  }
-
-  let additionalContextLimit: number | undefined;
-  if (raw.additionalContextLimit !== undefined) {
-    if (
-      typeof raw.additionalContextLimit !== 'number' ||
-      !Number.isInteger(raw.additionalContextLimit) ||
-      raw.additionalContextLimit < MIN_HOOK_CONTEXT_LIMIT_BYTES ||
-      raw.additionalContextLimit > MAX_HOOK_CONTEXT_LIMIT_BYTES
-    ) {
-      diagnostics.push(
-        `${labelPrefix}: ignored hook with invalid additionalContextLimit (${MIN_HOOK_CONTEXT_LIMIT_BYTES}..${MAX_HOOK_CONTEXT_LIMIT_BYTES})`,
-      );
-      return undefined;
-    }
-    additionalContextLimit = raw.additionalContextLimit;
-  }
-
-  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : type === 'agent' ? 120 : 60;
-  const rejectMaxSec = type === 'agent' ? 120 : 60;
-  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 3 : type === 'agent' ? 60 : type === 'prompt' ? 30 : 10;
-  let timeoutSec: number | undefined;
-  let timeoutMs = defaultSec * 1000;
-  if (raw.timeout !== undefined) {
-    if (typeof raw.timeout !== 'number' || !Number.isFinite(raw.timeout)) {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..${rejectMaxSec} seconds)`);
-      return undefined;
-    }
-    if (timeoutMode === 'reject' && (raw.timeout < 1 || raw.timeout > rejectMaxSec)) {
-      diagnostics.push(`${labelPrefix}: ignored hook with invalid timeout (must be 1..${rejectMaxSec} seconds)`);
-      return undefined;
-    }
-    const clampedSec = Math.min(maxSec, Math.max(1, raw.timeout));
-    timeoutSec = clampedSec;
-    timeoutMs = Math.round(clampedSec * 1000);
-  }
-
-  const shared = {
-    ...(isAsync ? {async: true} : {}),
-    ...(statusMessage ? {statusMessage} : {}),
-    ...(onFailure ? {onFailure} : {}),
-    ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
-  };
-
-  const commonConfigured = {
-    scope: options.scope,
-    ...(options.pluginId ? {pluginId: options.pluginId} : {}),
-    ...(options.pluginRoot ? {pluginRoot: options.pluginRoot} : {}),
-    event,
-    ...(options.matcher ? {matcher: options.matcher} : {}),
-    ...shared,
-    timeoutMs,
-  };
-
-  if (type === 'command') {
-    if (typeof raw.command !== 'string') {
-      diagnostics.push(`${labelPrefix}: ignored command hook without command string`);
-      return undefined;
-    }
-    const rawCmd = raw.command.trim();
-    const command = transformString ? transformString(rawCmd) : rawCmd;
-    if (!command || command.length > maxCommandChars || command.includes('\u0000')) {
-      diagnostics.push(`${labelPrefix}: ignored hook with empty or invalid command`);
-      return undefined;
-    }
-    const rawWin = raw.commandWindows ?? raw.command_windows;
-    let commandWindows: string | undefined;
-    if (rawWin !== undefined) {
-      if (typeof rawWin !== 'string') {
-        diagnostics.push(`${labelPrefix}: ignored hook with invalid commandWindows`);
-        return undefined;
-      }
-      const transformedWin = transformString ? transformString(rawWin.trim()) : rawWin.trim();
-      if (!transformedWin || transformedWin.length > maxCommandChars || transformedWin.includes('\u0000')) {
-        diagnostics.push(`${labelPrefix}: ignored hook with empty or invalid commandWindows`);
-        return undefined;
-      }
-      commandWindows = transformedWin;
-    }
-    const definition: HookCommandDefinition = {
-      type: 'command',
-      command,
-      ...(commandWindows ? {commandWindows} : {}),
-      ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
-      ...shared,
-    };
-    return {
-      definition,
-      configured: {
-        ...commonConfigured,
-        handlerType: 'command',
-        command,
-        ...(commandWindows ? {commandWindows} : {}),
-      },
-    };
-  }
-
-  if (type === 'http') {
-    if (typeof raw.url !== 'string') {
-      diagnostics.push(`${labelPrefix}: ignored http hook without url string`);
-      return undefined;
-    }
-    const transformedUrl = (transformString ? transformString(raw.url.trim()) : raw.url.trim()).trim();
-    const urlCheck = validateHookHttpUrl(transformedUrl);
-    if (!urlCheck.ok) {
-      diagnostics.push(`${labelPrefix}: ignored http hook (${urlCheck.reason})`);
-      return undefined;
-    }
-    let headers: Record<string, string> | undefined;
-    if (raw.headers !== undefined) {
-      if (!isPlainRecord(raw.headers)) {
-        diagnostics.push(`${labelPrefix}: ignored http hook with non-object headers`);
-        return undefined;
-      }
-      const entries = Object.entries(raw.headers);
-      if (entries.length > MAX_HOOK_HEADERS) {
-        diagnostics.push(`${labelPrefix}: ignored http hook with too many headers (max ${MAX_HOOK_HEADERS})`);
-        return undefined;
-      }
-      const normalizedHeaders: Record<string, string> = {};
-      for (const [key, val] of entries) {
-        if (
-          !HOOK_HEADER_NAME.test(key) ||
-          FORBIDDEN_HOOK_KEYS.has(key) ||
-          FORBIDDEN_HTTP_HEADERS.has(key.toLowerCase()) ||
-          typeof val !== 'string' ||
-          val.length > MAX_HOOK_HEADER_VALUE_CHARS ||
-          /[\r\n\u0000]/.test(val)
-        ) {
-          diagnostics.push(`${labelPrefix}: ignored http hook with invalid header "${key}"`);
-          return undefined;
-        }
-        const transformedVal = transformString ? transformString(val) : val;
-        if (/[\r\n\u0000]/.test(transformedVal) || transformedVal.length > MAX_HOOK_HEADER_VALUE_CHARS) {
-          diagnostics.push(`${labelPrefix}: ignored http hook with invalid header "${key}"`);
-          return undefined;
-        }
-        normalizedHeaders[key] = transformedVal;
-      }
-      if (Object.keys(normalizedHeaders).length > 0) headers = normalizedHeaders;
-    }
-    let allowedEnvVars: string[] | undefined;
-    if (raw.allowedEnvVars !== undefined) {
-      if (!Array.isArray(raw.allowedEnvVars) || raw.allowedEnvVars.length > MAX_HOOK_ALLOWED_ENV_VARS) {
-        diagnostics.push(`${labelPrefix}: ignored http hook with invalid allowedEnvVars`);
-        return undefined;
-      }
-      const vars: string[] = [];
-      for (const item of raw.allowedEnvVars) {
-        if (typeof item !== 'string' || !HOOK_ENV_VAR_NAME.test(item)) {
-          diagnostics.push(`${labelPrefix}: ignored http hook with invalid allowedEnvVars entry`);
-          return undefined;
-        }
-        if (!vars.includes(item)) vars.push(item);
-      }
-      if (vars.length > 0) allowedEnvVars = vars;
-    }
-    const cleanHref = urlCheck.url.href;
-    const definition: HookHttpDefinition = {
-      type: 'http',
-      url: cleanHref,
-      ...(headers ? {headers} : {}),
-      ...(allowedEnvVars ? {allowedEnvVars} : {}),
-      ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
-      ...shared,
-    };
-    return {
-      definition,
-      configured: {
-        ...commonConfigured,
-        handlerType: 'http',
-        command: cleanHref,
-        httpUrl: cleanHref,
-        ...(headers ? {httpHeaders: headers} : {}),
-        ...(allowedEnvVars ? {allowedEnvVars} : {}),
-      },
-    };
-  }
-
-  if (type === 'prompt' || type === 'agent') {
-    if (HOOK_NO_MODEL_EVAL_EVENTS.has(event)) {
-      diagnostics.push(`${labelPrefix}: ignored ${type} hook on ${event}`);
-      return undefined;
-    }
-    if (typeof raw.prompt !== 'string') {
-      diagnostics.push(`${labelPrefix}: ignored ${type} hook without prompt string`);
-      return undefined;
-    }
-    const rawPrompt = raw.prompt.trim();
-    const promptText = (transformString ? transformString(rawPrompt) : rawPrompt).trim();
-    if (!promptText || promptText.length > MAX_HOOK_PROMPT_CHARS || promptText.includes('\u0000')) {
-      diagnostics.push(`${labelPrefix}: ignored ${type} hook with empty or invalid prompt`);
-      return undefined;
-    }
-    let model: string | undefined;
-    if (raw.model !== undefined) {
-      if (
-        typeof raw.model !== 'string' ||
-        raw.model.length > MAX_HOOK_MODEL_CHARS ||
-        /[\u0000-\u001f\u007f]/.test(raw.model)
-      ) {
-        diagnostics.push(`${labelPrefix}: ignored ${type} hook with invalid model`);
-        return undefined;
-      }
-      const trimmedModel = raw.model.trim();
-      if (!trimmedModel) {
-        diagnostics.push(`${labelPrefix}: ignored ${type} hook with empty model`);
-        return undefined;
-      }
-      model = trimmedModel;
-    }
-    const definition: HookPromptDefinition | HookAgentDefinition =
-      type === 'prompt'
-        ? {
-            type: 'prompt',
-            prompt: promptText,
-            ...(model ? {model} : {}),
-            ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
-            ...(statusMessage ? {statusMessage} : {}),
-            ...(onFailure ? {onFailure} : {}),
-            ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
-          }
-        : {
-            type: 'agent',
-            prompt: promptText,
-            ...(model ? {model} : {}),
-            ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
-            ...(statusMessage ? {statusMessage} : {}),
-            ...(onFailure ? {onFailure} : {}),
-            ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
-          };
-    return {
-      definition,
-      configured: {
-        ...commonConfigured,
-        handlerType: type,
-        command: summarizePromptText(promptText),
-        promptTemplate: promptText,
-        ...(model ? {hookModel: model} : {}),
-      },
-    };
-  }
-
-  if (HOOK_NO_MCP_EVENTS.has(event)) {
-    diagnostics.push(`${labelPrefix}: ignored mcp_tool hook on ${event}`);
-    return undefined;
-  }
-  if (
-    typeof raw.server !== 'string' ||
-    !HOOK_MCP_SERVER_NAME.test(raw.server) ||
-    FORBIDDEN_HOOK_KEYS.has(raw.server) ||
-    typeof raw.tool !== 'string' ||
-    !HOOK_MCP_TOOL_NAME.test(raw.tool) ||
-    FORBIDDEN_HOOK_KEYS.has(raw.tool)
-  ) {
-    diagnostics.push(`${labelPrefix}: ignored mcp_tool hook with invalid server or tool identifier`);
-    return undefined;
-  }
-  let mcpInput: Record<string, unknown> | undefined;
-  if (raw.input !== undefined) {
-    if (!isPlainRecord(raw.input)) {
-      diagnostics.push(`${labelPrefix}: ignored mcp_tool hook with non-object input`);
-      return undefined;
-    }
-    const sanitized = sanitizeHookInputValue(raw.input, transformString);
-    if (!sanitized.ok || !isPlainRecord(sanitized.value)) {
-      diagnostics.push(`${labelPrefix}: ignored mcp_tool hook (${sanitized.ok ? 'invalid input' : sanitized.reason})`);
-      return undefined;
-    }
-    if (JSON.stringify(sanitized.value).length > MAX_HOOK_MCP_INPUT_BYTES) {
-      diagnostics.push(`${labelPrefix}: ignored mcp_tool hook with oversized input`);
-      return undefined;
-    }
-    mcpInput = sanitized.value;
-  }
-  const definition: HookMcpToolDefinition = {
-    type: 'mcp_tool',
-    server: raw.server,
-    tool: raw.tool,
-    ...(mcpInput ? {input: mcpInput} : {}),
-    ...(timeoutSec !== undefined ? {timeout: timeoutSec} : {}),
-    ...(statusMessage ? {statusMessage} : {}),
-    ...(onFailure ? {onFailure} : {}),
-    ...(additionalContextLimit !== undefined ? {additionalContextLimit} : {}),
-  };
+  const definition = result.data;
   return {
     definition,
-    configured: {
-      ...commonConfigured,
-      handlerType: 'mcp_tool',
-      command: `mcp__${raw.server}__${raw.tool}`,
-      mcpServer: raw.server,
-      mcpTool: raw.tool,
-      ...(mcpInput ? {mcpInput} : {}),
-    },
+    configured: hookDefinitionToConfigured(
+      options.scope,
+      event,
+      options.matcher,
+      definition,
+      options.pluginId,
+      options.pluginRoot,
+    ),
   };
 }
 
@@ -869,19 +854,15 @@ export function hookDefinitionToConfigured(
   event: HookEventName,
   matcher: string | undefined,
   hook: HookHandlerDefinition,
+  pluginId?: string,
+  pluginRoot?: string,
 ): ConfiguredHook {
-  const defaultSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event)
-    ? 3
-    : hook.type === 'agent'
-      ? 60
-      : hook.type === 'prompt'
-        ? 30
-        : 10;
-  const maxSec = HOOK_SHORT_TIMEOUT_EVENTS.has(event) ? 5 : hook.type === 'agent' ? 120 : 60;
-  const rawTimeout = hook.timeout ?? defaultSec;
-  const timeoutMs = Math.round(Math.min(maxSec, Math.max(1, rawTimeout)) * 1000);
+  const bounds = hookTimeoutBounds(event, hook.type);
+  const timeoutMs = Math.round(Math.min(bounds.maxSec, Math.max(1, hook.timeout ?? bounds.defaultSec)) * 1000);
   const shared = {
     scope,
+    ...(pluginId ? {pluginId} : {}),
+    ...(pluginRoot ? {pluginRoot} : {}),
     event,
     ...(matcher ? {matcher} : {}),
     ...(hook.statusMessage ? {statusMessage: hook.statusMessage} : {}),
@@ -947,14 +928,4 @@ export function describeHookFlags(hook: {
   const model = hook.model ?? hook.hookModel;
   if (model) flags.push(`model: ${model}`);
   return flags;
-}
-
-export interface McpServersSnapshot {
-  servers: {
-    name: string;
-    status: import('./mcp-management').McpConnectionState;
-    toolCount: number;
-    source: string;
-  }[];
-  supported: {stdioManagement: boolean; oauthManagement: boolean};
 }

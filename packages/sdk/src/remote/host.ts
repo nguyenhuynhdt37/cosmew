@@ -1,18 +1,19 @@
 import {
   CosmewError,
-  readOptimizationFlags,
   type Attachment,
   sanitizeNotificationText,
   type AppearanceConfig,
   type DesktopNotificationEvent,
+  type InteractionEvent,
   type ModelEvent,
   type ModelInfo,
   type Message,
   type PermissionResolutionScope,
   type PlanApprovalResolution,
+  type PlanProposal,
   type UserAnswers,
 } from '@cosmew/contracts';
-import type {FutrynClient, GoalTurnExecutionResult} from '../client';
+import type {FutrynClient, GoalTurnExecutionResult, ReactiveAgentEvent} from '../client';
 import {
   REMOTE_IPC_PROTOCOL_VERSION,
   decodeWireValue,
@@ -91,7 +92,6 @@ function recentPermissions(permissions: RemoteStateSnapshot['permissions']) {
 export function buildRemoteSnapshot(
   client: FutrynClient,
   metadata: (sessionId?: string) => SnapshotMetadata = () => readSnapshotMetadata(client),
-  runtime = readOptimizationFlags().runtime,
   resolveContext: (sessionId?: string) => RemoteStateSnapshot['context'] = () => client.context(''),
 ): RemoteStateSnapshot {
   const accounts = safeCall(() => client.listAccounts(), []);
@@ -125,7 +125,7 @@ export function buildRemoteSnapshot(
     initialPermissionMode: client.initialPermissionMode(),
     permissionRules: client.permissionRules(),
     permissionSettings: client.permissionSettings(),
-    permissions: runtime ? recentPermissions(client.listPermissions()) : client.listPermissions(),
+    permissions: recentPermissions(client.listPermissions()),
     pendingPermissions: client.listPendingPermissions(),
     toolGrants: client.listToolGrants(),
     toolsEnabled: client.toolsEnabled(),
@@ -135,7 +135,7 @@ export function buildRemoteSnapshot(
     additionalInstructions: client.additionalInstructions(),
     currentTurnId: client.currentTurnId(),
     isSending: client.isSending(),
-    activeSession: runtime ? transcriptView(activeSession) : activeSession,
+    activeSession: transcriptView(activeSession),
     imageAttachments: client.imageAttachments(),
     queuedMessages: client.queuedMessages(),
     queuedInput: client.queuedInput(),
@@ -307,7 +307,6 @@ export class CosmewIpcHost {
   private eventSeq = 0;
   private reverseSeq = 0;
   private connectionSeq = 0;
-  private readonly runtime = readOptimizationFlags().runtime;
   private snapshotMetadata?: {sessionId?: string; expires: number; value: SnapshotMetadata};
   private cachedStreamContext?: {sessionId?: string; expires: number; value: RemoteStateSnapshot['context']};
   private snapshotScheduled = false;
@@ -421,7 +420,6 @@ export class CosmewIpcHost {
     const state = buildRemoteSnapshot(
       this.client,
       sessionId => {
-        if (!this.runtime) return readSnapshotMetadata(this.client);
         const cached = this.snapshotMetadata;
         if (!refresh && cached && cached.sessionId === sessionId && cached.expires > performance.now())
           return cached.value;
@@ -429,9 +427,8 @@ export class CosmewIpcHost {
         this.snapshotMetadata = {sessionId, value, expires: performance.now() + SNAPSHOT_METADATA_MS};
         return value;
       },
-      this.runtime,
       sessionId => {
-        if (!this.runtime || refresh || this.activeStreams.size === 0) {
+        if (refresh || this.activeStreams.size === 0) {
           this.cachedStreamContext = undefined;
           return this.client.context('');
         }
@@ -511,76 +508,75 @@ export class CosmewIpcHost {
     });
   }
 
+  private handleReactiveEvent(event: ReactiveAgentEvent): void {
+    const {kind, detail} = event;
+    if (
+      (detail === 'state-changed' && !this.activeStreams.size) ||
+      kind === 'memory.extracted' ||
+      kind === 'lesson.learned'
+    )
+      this.snapshotMetadata = undefined;
+    const deltaPhase = (kind === 'streaming' || kind === 'reasoning') && detail !== 'state-changed';
+    // The stream itself carries each fragment. A repeated activity label has
+    // no new state for the TUI and must not interrupt a pending text batch.
+    if (deltaPhase && this.activeStreams.size) {
+      if (this.streamPhase?.kind === kind && this.streamPhase.detail === detail) return;
+      this.streamPhase = {kind, detail};
+    } else this.streamPhase = undefined;
+    this.emitEvent('reactive', event);
+    if (!deltaPhase) this.scheduleSnapshot();
+  }
+
+  private handleInteractionEvent(event: InteractionEvent): void {
+    this.emitEvent('interaction', event);
+    this.scheduleSnapshot();
+    // Detached UIs resolve the backend's pending snapshot entries directly.
+    // Their socket lifetime does not own any approval or question.
+    if (this.options.detachOnDisconnect) return;
+    for (const connection of this.clients.keys()) {
+      if (event.type === 'permission.requested' && connection.uiHandlers.permission) {
+        void this.dispatchPermissionReverseRpc(connection, event.request);
+        break;
+      }
+      if (event.type === 'question.asked' && connection.uiHandlers.question) {
+        void this.dispatchQuestionReverseRpc(connection, event.request);
+        break;
+      }
+    }
+  }
+
+  private handlePlanProposed(proposal: PlanProposal): void {
+    this.emitEvent('plan.proposed', proposal);
+    this.scheduleSnapshot();
+    if (this.options.detachOnDisconnect) return;
+    const connection = [...this.clients.keys()].find(client => client.uiHandlers.plan);
+    if (connection) void this.dispatchPlanReverseRpc(connection, proposal);
+  }
+
   private attachClientSubscriptions(): void {
     if (this.subscribed) return;
     this.subscribed = true;
-    this.unsubscribers.push(
-      this.client.onReactiveEvent(event => {
-        const {kind, detail} = event;
-        if (
-          (detail === 'state-changed' && !this.activeStreams.size) ||
-          kind === 'memory.extracted' ||
-          kind === 'lesson.learned'
-        )
-          this.snapshotMetadata = undefined;
-        const deltaPhase = (kind === 'streaming' || kind === 'reasoning') && detail !== 'state-changed';
-        // The stream itself carries each fragment. A repeated activity label has
-        // no new state for the TUI and must not interrupt a pending text batch.
-        if (deltaPhase && this.activeStreams.size) {
-          if (this.streamPhase?.kind === kind && this.streamPhase.detail === detail) return;
-          this.streamPhase = {kind, detail};
-        } else this.streamPhase = undefined;
-        this.emitEvent('reactive', event);
-        if (!deltaPhase) this.scheduleSnapshot();
-      }),
-      this.client.onInteractionEvent(event => {
-        this.emitEvent('interaction', event);
-        this.scheduleSnapshot();
-        // Detached UIs resolve the backend's pending snapshot entries directly.
-        // Their socket lifetime does not own any approval or question.
-        if (this.options.detachOnDisconnect) return;
-        for (const connection of this.clients.keys()) {
-          if (event.type === 'permission.requested' && connection.uiHandlers.permission) {
-            void this.dispatchPermissionReverseRpc(connection, event.request);
-            break;
-          }
-          if (event.type === 'question.asked' && connection.uiHandlers.question) {
-            void this.dispatchQuestionReverseRpc(connection, event.request);
-            break;
-          }
-        }
-      }),
-      this.client.onPlanProposed(proposal => {
-        this.emitEvent('plan.proposed', proposal);
-        this.scheduleSnapshot();
-        if (this.options.detachOnDisconnect) return;
-        const connection = [...this.clients.keys()].find(client => client.uiHandlers.plan);
-        if (connection) void this.dispatchPlanReverseRpc(connection, proposal);
-      }),
-      this.client.onSubagentNotice(notice => {
-        this.emitEvent('subagent.notice', notice);
-        this.scheduleSnapshot();
-      }),
-      this.client.onBackgroundTaskEvent(event => {
-        this.emitEvent('background.task', event);
-        this.scheduleSnapshot();
-      }),
-      this.client.onHookRan(event => {
-        this.emitEvent('hook.ran', event);
-      }),
-      this.client.observeScheduledJobs(event => {
-        this.emitEvent('scheduled.job', event);
-        this.scheduleSnapshot();
-      }),
-      this.client.observeGoal(event => {
-        this.emitEvent('goal', event);
-        this.scheduleSnapshot();
-      }),
-      this.client.subscribeEditorMode(() => {
-        this.emitEvent('editor.mode', this.client.editorMode());
-        this.scheduleSnapshot();
-      }),
-    );
+    const forward =
+      (channel: RemoteEventChannel, snapshot = true, mapPayload?: () => unknown) =>
+      (payload: unknown) => {
+        this.emitEvent(channel, mapPayload ? mapPayload() : payload);
+        if (snapshot) this.scheduleSnapshot();
+      };
+    const bindings: [keyof FutrynClient, (payload: never) => void][] = [
+      ['onReactiveEvent', event => this.handleReactiveEvent(event)],
+      ['onInteractionEvent', event => this.handleInteractionEvent(event)],
+      ['onPlanProposed', proposal => this.handlePlanProposed(proposal)],
+      ['onSubagentNotice', forward('subagent.notice')],
+      ['onBackgroundTaskEvent', forward('background.task')],
+      ['onHookRan', forward('hook.ran', false)],
+      ['observeScheduledJobs', forward('scheduled.job')],
+      ['observeGoal', forward('goal')],
+      ['subscribeEditorMode', forward('editor.mode', true, () => this.client.editorMode())],
+    ];
+    for (const [method, listener] of bindings) {
+      const subscribe = this.client[method] as ((cb: (payload: never) => void) => () => void) | undefined;
+      if (typeof subscribe === 'function') this.unsubscribers.push(subscribe.call(this.client, listener));
+    }
   }
 
   private invokeReverse(
@@ -896,7 +892,7 @@ export class CosmewIpcHost {
     try {
       const result = await (fn as (...callArgs: unknown[]) => unknown).apply(this.client, args);
       if (entry.mutatesState || this.snapshotDirty) this.pushSnapshotNow(entry.mutatesState);
-      const wireResult = this.runtime ? wireSafeSessionResult(message.method, result) : result;
+      const wireResult = wireSafeSessionResult(message.method, result);
       this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(wireResult)});
     } catch (error) {
       if (this.snapshotDirty) this.pushSnapshotNow();
@@ -983,7 +979,7 @@ export class CosmewIpcHost {
     let seq = 0;
     const session = this.options.detachOnDisconnect ? this.client.activeSession() : null;
     const active: ActiveStream = {
-      history: this.runtime ? transcriptView(session) : session,
+      history: transcriptView(session),
       controller,
       cancelled: false,
       prompt: this.options.detachOnDisconnect
@@ -993,7 +989,7 @@ export class CosmewIpcHost {
       replayBytes: 0,
       ...batchStreamDeltas(event => {
         const value =
-          this.runtime && event.type === 'toolResult' && event.result.attachments?.length
+          event.type === 'toolResult' && event.result.attachments?.length
             ? {...event, result: {...event.result, attachments: attachmentLabels(event.result.attachments)}}
             : event;
         const item: StreamItem = {
