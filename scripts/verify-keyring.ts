@@ -9,13 +9,22 @@ if (scriptEnvironment('VERIFY_KEYRING') !== '1') {
 }
 const vault = new SecureVault();
 const key = crypto.randomUUID();
-const secret = crypto.randomUUID();
+const shortSecret = crypto.randomUUID();
+const longOAuthSecret = JSON.stringify({
+  v: 1,
+  access: 'eyJhbGciOiJSUzI1NiJ9.' + 'a'.repeat(3200),
+  refresh: 'rt_' + 'b'.repeat(320),
+  expires: 1_900_000_000_000,
+  clientID: 'smoke-client',
+});
 let created = false;
 try {
-  await vault.set(key, secret);
+  await vault.set(key, shortSecret);
   created = true;
-  const read = await vault.get({kind: 'keyring', key});
-  if (read !== secret) throw new Error('Keyring roundtrip failed');
+  if ((await vault.get({kind: 'keyring', key})) !== shortSecret) throw new Error('Keyring short roundtrip failed');
+  await vault.set(key, longOAuthSecret);
+  if ((await vault.get({kind: 'keyring', key})) !== longOAuthSecret)
+    throw new Error('Keyring multipart roundtrip failed');
   await vault.delete({kind: 'keyring', key});
   created = false;
   const removed = await vault.get({kind: 'keyring', key});
@@ -23,7 +32,8 @@ try {
     JSON.stringify({
       platform: process.platform,
       backend: 'OS keyring',
-      roundtrip: true,
+      shortRoundtrip: true,
+      multipartRoundtrip: true,
       deleted: removed === undefined,
     }),
   );

@@ -35,6 +35,34 @@ try {
     } finally {
       await handle.close();
     }
+    if (rawArgs.includes('--keyring')) {
+      const {SecureVault} = await import('@cosmew/security');
+      const vault = new SecureVault();
+      const key = crypto.randomUUID();
+      const makeRecord = (size: number) =>
+        JSON.stringify({
+          v: 1,
+          access: 'a'.repeat(size),
+          refresh: 'r'.repeat(256),
+          expires: 1_900_000_000_000,
+          clientID: 'smoke-client',
+        });
+      const initial = makeRecord(3200);
+      const rotated = makeRecord(3800);
+      const short = crypto.randomUUID();
+      try {
+        await vault.set(key, initial);
+        if ((await vault.get({kind: 'keyring', key})) !== initial) throw new Error('Keyring initial roundtrip failed');
+        await vault.set(key, rotated);
+        if ((await vault.get({kind: 'keyring', key})) !== rotated) throw new Error('Keyring rotated roundtrip failed');
+        await vault.set(key, short);
+        if ((await vault.get({kind: 'keyring', key})) !== short) throw new Error('Keyring short overwrite failed');
+        await vault.delete({kind: 'keyring', key});
+        if ((await vault.get({kind: 'keyring', key})) !== undefined) throw new Error('Keyring delete failed');
+      } finally {
+        await vault.delete({kind: 'keyring', key}).catch(() => undefined);
+      }
+    }
     if (!stdoutBroken) process.stdout.write('backend-smoke ok\n');
   } else if (isBareVersion || isVersionJson) {
     const {version} = await import('../package.json');
