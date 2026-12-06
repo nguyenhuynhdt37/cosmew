@@ -168,6 +168,29 @@ const stubUnusedOpentuiParserAssets: BunPlugin = {
 };
 
 /**
+ * `@opentui/core` statically imports both glibc and `-musl` Linux bindings via `await import(...)`.
+ * On glibc Linux runners (`bun-linux-x64`, `bun-linux-arm64`), `bun install` skips `libc: "musl"`
+ * optional packages; stub unresolvable `-musl` specifiers while keeping real bindings if installed.
+ */
+export const stubUnavailableOpentuiMusl: BunPlugin = {
+  name: 'stub-unavailable-opentui-musl',
+  setup(build) {
+    build.onResolve({filter: /^@opentui\/core-linux-(?:x64|arm64)-musl$/}, ({path: specifier, importer}) => {
+      try {
+        Bun.resolveSync(specifier, importer ? dirname(importer) : REPO_ROOT);
+        return undefined;
+      } catch {
+        return {path: specifier, namespace: 'cosmew-stub'};
+      }
+    });
+    build.onLoad({filter: /^@opentui\/core-linux-(?:x64|arm64)-musl$/, namespace: 'cosmew-stub'}, () => ({
+      contents: 'export default "";',
+      loader: 'js',
+    }));
+  },
+};
+
+/**
  * Compile one standalone Cosmew CLI binary using `Bun.build(..., {compile})`.
  * SolidJS TUI modules are pre-transformed at compile time; dev-only Babel preloads are stubbed.
  */
@@ -190,7 +213,13 @@ export async function buildBinary(options: {
     },
     minify: options.minify ?? true,
     sourcemap: 'none',
-    plugins: [stubRuntimeSolidPreload, solidPlugin, stubOptionalDevtools, stubUnusedOpentuiParserAssets],
+    plugins: [
+      stubRuntimeSolidPreload,
+      solidPlugin,
+      stubOptionalDevtools,
+      stubUnusedOpentuiParserAssets,
+      stubUnavailableOpentuiMusl,
+    ],
   });
 
   if (!built.success) {

@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
-import {BINARY_TARGETS, parseBuildBinaryCliArgs} from '../../scripts/build-binary';
+import {BINARY_TARGETS, parseBuildBinaryCliArgs, stubUnavailableOpentuiMusl} from '../../scripts/build-binary';
 import {
   generateWrapperBinSource,
   MAIN_NPM_PACKAGE,
@@ -179,6 +179,46 @@ describe('npm multi-platform staging and wrapper execution', () => {
     expect(values.smoke).toBe(true);
     expect(values.checksum).toBe(false);
     expect(values.minify).toBe(true);
+  });
+
+  test('stubUnavailableOpentuiMusl stubs missing -musl OpenTUI bindings to cosmew-stub', () => {
+    type ResolveHook = {
+      filter: RegExp;
+      cb: (args: {path: string; importer: string}) => {path: string; namespace?: string} | undefined;
+    };
+    type LoadHook = {
+      filter: RegExp;
+      namespace?: string;
+      cb: () => {contents: string; loader: string};
+    };
+    const resolves: ResolveHook[] = [];
+    const loads: LoadHook[] = [];
+
+    stubUnavailableOpentuiMusl.setup({
+      onResolve(opts: {filter: RegExp}, cb: ResolveHook['cb']) {
+        resolves.push({filter: opts.filter, cb});
+      },
+      onLoad(opts: {filter: RegExp; namespace?: string}, cb: LoadHook['cb']) {
+        loads.push({filter: opts.filter, namespace: opts.namespace, cb});
+      },
+    } as unknown as Parameters<typeof stubUnavailableOpentuiMusl.setup>[0]);
+
+    expect(resolves).toHaveLength(1);
+    expect(loads).toHaveLength(1);
+    const resolveHook = resolves[0]!;
+    const loadHook = loads[0]!;
+    expect(loadHook.namespace).toBe('cosmew-stub');
+
+    for (const specifier of ['@opentui/core-linux-arm64-musl', '@opentui/core-linux-x64-musl']) {
+      expect(resolveHook.filter.test(specifier)).toBe(true);
+      expect(loadHook.filter.test(specifier)).toBe(true);
+      expect(resolveHook.cb({path: specifier, importer: ''})).toEqual({
+        path: specifier,
+        namespace: 'cosmew-stub',
+      });
+    }
+    expect(resolveHook.filter.test('@opentui/core-linux-arm64')).toBe(false);
+    expect(loadHook.cb()).toEqual({contents: 'export default "";', loader: 'js'});
   });
 
   test('publishStagedPackages publishes platform packages and verifies registry visibility before wrapper', async () => {

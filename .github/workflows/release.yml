@@ -66,11 +66,11 @@ jobs:
     name: Build binary (${{ matrix.target }})
     needs: verify
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - target: darwin-arm64
-            os: macos-14
+            os: macos-latest
             filename: cosmew-darwin-arm64
           - target: darwin-x64
             os: macos-15-intel
