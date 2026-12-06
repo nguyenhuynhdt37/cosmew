@@ -1,9 +1,13 @@
 /** @jsxImportSource @opentui/solid */
+import {usePaste} from '@opentui/solid';
 import {For, Show} from 'solid-js';
 import type {McpManagedServer, McpManagementAction} from '@cosmew/sdk';
+import {readClipboardText} from '../../../clipboard';
 import type {Key} from '../../../core/hooks/keymap/key';
 import {setupNameError} from '../../../core/features/mcp-manager/setup';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {backspaceUnicode, safeText, TextLine} from '../../ui';
+import {sanitizePastedEntry} from '../picker';
 import {remoteUrlError, suggestedServerName} from './presentation';
 
 export type McpForm = {
@@ -29,6 +33,7 @@ export interface McpFormCallbacks {
   ask: (action: McpManagementAction, summary: string) => void;
   existingNames: () => string[];
   setMessage: (msg: string) => void;
+  setNoticeTone?: (tone: 'info' | 'success' | 'error') => void;
 }
 
 export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCallbacks): void {
@@ -127,11 +132,26 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
           );
         }
       } catch {
+        cb.setNoticeTone?.('error');
         cb.setMessage('Invalid replacement. Use a credential-free HTTP URL or executable and JSON string arguments.');
       }
     },
     false,
     server.transport === 'http' ? [endpoint] : ['', ''],
+    {
+      validate: (values, at) => {
+        if (server.transport === 'http') return remoteUrlError(values[0]!);
+        if (at === 0 && !values[0]?.trim()) return 'Enter the executable to start.';
+        if (at === 1) {
+          try {
+            const args: unknown = values[1] ? JSON.parse(values[1]) : [];
+            if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string')) throw new Error();
+          } catch {
+            return 'Arguments must be a JSON array of strings, for example ["--port", "3000"].';
+          }
+        }
+      },
+    },
   );
 }
 
@@ -175,12 +195,66 @@ export function submitMcpFormStep(
   if (opts.hasConfirmation()) opts.onConfirmedForm(currentForm);
 }
 
+const pasteDecoder = new TextDecoder();
+let readingFormClipboard = false;
+
+/** Append typed or pasted text to the active MCP form field with sanitization and length bounds. */
+export function appendMcpFormText(
+  raw: string,
+  setForm: (updater: (current: McpForm | undefined) => McpForm | undefined) => void,
+  fromPaste = false,
+): void {
+  setForm(current => {
+    if (!current) return current;
+    const clean = fromPaste ? sanitizePastedEntry(raw, Boolean(current.secret)) : safeText(raw).replace(/[\r\n]+/g, '');
+    if (!clean) return current;
+    const values = [...current.values];
+    const combined = values[current.at]! + clean;
+    values[current.at] = (fromPaste && current.secret ? combined.trim() : combined).slice(0, 4096);
+    return {...current, values};
+  });
+}
+
 export function handleMcpFormKey(
   text: string,
   key: Key,
   setForm: (updater: (current: McpForm | undefined) => McpForm | undefined) => void,
   setMessage: (msg: string) => void,
+  opts?: {
+    isActive?: () => boolean;
+    isMounted?: () => boolean;
+    readClipboard?: () => Promise<string | undefined>;
+  },
 ): boolean | undefined {
+  if ((key.ctrl || key.super || key.meta) && text.toLowerCase() === 'v') {
+    if (readingFormClipboard) return true;
+    readingFormClipboard = true;
+    const reader = opts?.readClipboard ?? readClipboardText;
+    void Promise.resolve()
+      .then(() => reader())
+      .then(clipboard => {
+        if ((opts?.isMounted ? opts.isMounted() : true) && (opts?.isActive ? opts.isActive() : true) && clipboard) {
+          setMessage('');
+          appendMcpFormText(clipboard, setForm, true);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        readingFormClipboard = false;
+      });
+    return true;
+  }
+  if (key.ctrl && text.toLowerCase() === 'u') {
+    setMessage('');
+    setForm(current => {
+      if (!current) return current;
+      const values = [...current.values];
+      values[current.at] = '';
+      return {...current, values};
+    });
+    return true;
+  }
+  if (key.ctrl || key.meta || key.super) return;
   if (key.tab) {
     setMessage('');
     setForm(current =>
@@ -191,19 +265,28 @@ export function handleMcpFormKey(
     return true;
   }
   if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
-  setForm(current => {
-    if (!current) return current;
-    const values = [...current.values];
-    values[current.at] =
-      key.backspace || key.delete
-        ? backspaceUnicode(values[current.at]!)
-        : (values[current.at] + safeText(text).replace(/\n/g, '')).slice(0, 4096);
-    return {...current, values};
-  });
+  if (key.backspace || key.delete) {
+    setForm(current => {
+      if (!current) return current;
+      const values = [...current.values];
+      values[current.at] = backspaceUnicode(values[current.at]!);
+      return {...current, values};
+    });
+    return true;
+  }
+  if (!text) return;
+  appendMcpFormText(text, setForm, false);
   return true;
 }
 
-export function McpServerFormView(props: {form: McpForm}) {
+export function McpServerFormView(props: {form: McpForm; isActive?: boolean; onPaste?: (raw: string) => void}) {
+  const enabled = useInputEnabled(() => props.isActive !== false);
+  usePaste(event => {
+    if (!enabled() || !props.onPaste || event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    props.onPaste(pasteDecoder.decode(event.bytes));
+  });
   return (
     <>
       <For each={props.form.labels}>

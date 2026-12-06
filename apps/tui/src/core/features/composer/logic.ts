@@ -55,7 +55,7 @@ export type EditAction =
   | 'killWord'
   | 'killWordForward'
   | 'deleteWordBack';
-const WORD = /[\p{L}\p{N}]/u;
+const WORD = /[\p{L}\p{N}\p{M}]/u;
 function prevChar(value: string, at: number): {ch: string; step: number} {
   if (at >= 2) {
     const low = value.charCodeAt(at - 1);
@@ -171,13 +171,16 @@ export function insertText(state: PasteState, text: string): PasteState {
   return replaceRange(state, state.cursor, state.selectionAnchor ?? state.cursor, text);
 }
 export function verticalMove(state: PasteState, direction: -1 | 1, width: number): PasteState | null {
-  const rows = visualRows(state.value, width);
-  const row = rows.findLastIndex(item => item.start <= state.cursor);
+  const prefix = state.value.startsWith('!') ? 1 : 0;
+  const displayValue = prefix ? state.value.slice(prefix) : state.value;
+  const displayCursor = Math.max(0, state.cursor - prefix);
+  const rows = visualRows(displayValue, width);
+  const row = rows.findLastIndex(item => item.start <= displayCursor);
   const target = rows[row + direction];
   if (!target) return null;
-  const column = textWidth(state.value.slice(rows[row]!.start, state.cursor));
+  const column = textWidth(displayValue.slice(rows[row]!.start, displayCursor));
   let cells = 0,
-    cursor = target.start;
+    cursor = prefix + target.start;
   for (const {segment} of graphemes(target.text)) {
     cells += textWidth(segment);
     if (cells > column) break;

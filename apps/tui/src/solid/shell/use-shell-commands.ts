@@ -3,7 +3,12 @@ import {parseMemoryCitations, parseSlashCommand} from '@cosmew/sdk';
 import {copyToClipboard} from '../../clipboard';
 import {routeCommand, type CommandHost} from '../../core/features/commands';
 import {keymapStore} from '../../core/hooks/keymap/store';
-import {ensureKeybindingsFile, keybindingsPath, loadKeybindings} from '../../core/hooks/keymap/user-config';
+import {
+  cosmewKeybindingsPath,
+  ensureKeybindingsFile,
+  keybindingsPath,
+  loadKeybindings,
+} from '../../core/hooks/keymap/user-config';
 import type {TuiUpdateCheck, TuiUpdateResult} from '../../types';
 import type {CosmewClient} from '../contexts/client';
 import type {OverlayRouter} from '../contexts/overlay';
@@ -32,6 +37,7 @@ export interface ShellCommandsOptions {
   terminalColumns: () => number;
   diffOpen: () => boolean;
   setDiffOpen: (value: boolean | ((prev: boolean) => boolean)) => void;
+  setDiffFocused?: (value: boolean) => void;
   reset: () => void;
   submit: (text: string, label?: string) => Promise<boolean>;
   requestExit: () => void;
@@ -49,54 +55,74 @@ export interface ShellCommandsOptions {
 export function useShellCommands(options: ShellCommandsOptions) {
   const {client, theme, overlay, transcript, notices} = options;
   const commands = new Map<AbortController, Promise<unknown>>();
-  let routing: string | undefined;
+  let activeOpenPrompt: string | undefined;
   let opened: {id: string; route: string; raw: string} | undefined;
 
-  const commandNotice = (text: string) => {
-    if (routing && !options.isSubmissionBusy() && !options.shellCall()) transcript.addCommand(routing, safeText(text));
+  const commandNotice = (text: string, prompt?: string) => {
+    if (prompt && !options.isSubmissionBusy() && !options.shellCall()) transcript.addCommand(prompt, safeText(text));
     else notices.addNotice(text);
   };
 
-  const open = (route: string, args?: string) => {
+  const openRoute = (route: string, args?: string, prompt?: string) => {
     if (options.isClosing() || (!options.ready() && route !== 'connect' && route !== 'models')) return;
     if (route === 'context' && !options.isSubmissionBusy() && !options.shellCall()) {
-      transcript.addContext(routing ?? '/context', contextBlock(client));
+      transcript.addContext(prompt ?? '/context', contextBlock(client));
       return;
     }
     if (route === 'diff') {
-      if (options.terminalColumns() < 110) commandNotice(DIFF_PANEL_RESIZE_MESSAGE);
+      if (options.terminalColumns() < 110) commandNotice(DIFF_PANEL_RESIZE_MESSAGE, prompt);
       else {
-        options.setDiffOpen(value => !value);
-        if (!options.diffOpen()) commandNotice('Diff panel hidden');
+        const next = !options.diffOpen();
+        options.setDiffOpen(next);
+        if (!next) {
+          options.setDiffFocused?.(false);
+          commandNotice('Diff panel hidden', prompt);
+        }
       }
       return;
     }
     if (route === 'keybindings') {
       void (async () => {
-        const file = keybindingsPath();
-        if (ensureKeybindingsFile(file)) notices.addNotice(`Created ${file} from the template.`);
-        // The editor adapter edits a private copy; publish only to this user-owned keybindings file.
-        const {readFile, writeFile} = await import('node:fs/promises');
-        const text = await readFile(file, 'utf8');
+        const target = cosmewKeybindingsPath();
+        const source = keybindingsPath();
+        if (source === target && ensureKeybindingsFile(target))
+          notices.addNotice(`Created ${target} from the template.`);
+        // The editor adapter edits a private copy; publish only to this user-owned Cosmew keybindings file.
+        const {mkdir, readFile, writeFile} = await import('node:fs/promises');
+        const {dirname} = await import('node:path');
+        const text = await readFile(source, 'utf8');
         let edited: string | undefined;
         if (options.onEdit)
           await options.runSuspended(async () => {
             edited = await options.onEdit!(text);
           });
         else edited = await options.externalEditor(text);
-        if (edited !== undefined) await writeFile(file, edited, {mode: 0o600});
-        keymapStore.set(loadKeybindings(file));
+        if (edited !== undefined) {
+          await mkdir(dirname(target), {recursive: true, mode: 0o700});
+          await writeFile(target, edited, {mode: 0o600});
+          keymapStore.set(loadKeybindings(target));
+        } else if (source === target) {
+          keymapStore.set(loadKeybindings(target));
+        }
       })().catch(() => notices.addNotice('Could not open keybindings in the editor.'));
       return;
     }
-    if (!options.openDialog(route, args)) commandNotice(`Not implemented: ${safeText(route)}`);
+    const previousPrompt = activeOpenPrompt;
+    activeOpenPrompt = prompt;
+    try {
+      if (!options.openDialog(route, args)) commandNotice(`Not implemented: ${safeText(route)}`, prompt);
+    } finally {
+      activeOpenPrompt = previousPrompt;
+    }
   };
+
+  const open = (route: string, args?: string) => openRoute(route, args);
 
   const command = async (raw: string) => {
     if (!options.ready() || options.isClosing()) return false;
     const abort = new AbortController();
     const value = raw.trim() === '?' ? '/help' : raw;
-    routing = value.trim();
+    const prompt = value.trim();
     let id: string | undefined;
     let commandSession: string | undefined;
     let resetToHero = false;
@@ -105,12 +131,12 @@ export function useShellCommands(options: ShellCommandsOptions) {
       client,
       signal: abort.signal,
       busy: options.commandBusy,
-      open,
+      open: (route, args) => openRoute(route, args, prompt),
       notice: text => {
         options.markResumeDriftNotice(text);
         if (resetToHero) notices.addNotice(text);
         else if (id) lines.push(safeText(text));
-        else commandNotice(text);
+        else commandNotice(text, prompt);
       },
       reset: () => {
         options.reset();
@@ -141,7 +167,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
       beforeWork: async () => {
         if (options.isSubmissionBusy() || options.shellCall()) return;
         commandSession = client.activeSession()?.id;
-        id = transcript.beginCommand(safeText(value.trim()));
+        id = transcript.beginCommand(safeText(prompt));
         await new Promise<void>(resolve => setImmediate(resolve));
         abort.signal.throwIfAborted();
       },
@@ -159,7 +185,6 @@ export function useShellCommands(options: ShellCommandsOptions) {
         else if (abort.signal.aborted || lines.includes('Review cancelled: conversation changed.'))
           notices.addNotice('Command cancelled: conversation changed.');
       }
-      if (routing === value.trim()) routing = undefined;
     }
   };
 
@@ -185,7 +210,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
     closeOverlay,
     recordOpened: (id: string, route: string) => {
       transcript.flush();
-      opened = routing ? {id, route, raw: routing} : undefined;
+      opened = activeOpenPrompt ? {id, route, raw: activeOpenPrompt} : undefined;
     },
   };
 }

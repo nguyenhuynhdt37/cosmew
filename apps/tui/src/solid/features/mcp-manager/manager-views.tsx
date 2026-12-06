@@ -387,6 +387,7 @@ export function McpManagerBody(props: {
   noticeTone: 'info' | 'success' | 'error';
   progress: Accessor<string>;
   enterAction: string;
+  onPasteForm?: (raw: string) => void;
 }) {
   const theme = useTheme();
   return (
@@ -482,7 +483,7 @@ export function McpManagerBody(props: {
           />
         }
       >
-        {currentForm => <McpServerFormView form={currentForm()} />}
+        {currentForm => <McpServerFormView form={currentForm()} isActive={!props.busy} onPaste={props.onPasteForm} />}
       </Show>
       <Show when={!props.form && props.windowed.below > 0}>
         <TextLine>{`  ↓ ${props.windowed.below} more`}</TextLine>

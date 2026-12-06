@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {createSignal, For, Show} from 'solid-js';
-import {Box, Rule, Text, TextLine, safeText, useUiTheme} from '../../ui';
+import {Box, Rule, Text, TextLine, safeText, truncateText, useUiTheme} from '../../ui';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {historyAge, recordHistory} from './logic';
 export {filterHistory, historyAge, recordHistory, searchHistory} from './logic';
@@ -52,13 +52,13 @@ export function History(props: HistoryProps) {
     safeText(props.matches[index()] ?? '')
       .split('\n')
       .slice(0, visible())
-      .map(line => line.slice(0, Math.max(1, previewWidth() - 4)));
+      .map(line => truncateText(line, Math.max(1, previewWidth() - 4)));
 
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
       <Rule width={total()} glyph="▔" />
       <Box paddingLeft={1}>
-        <Text bold>{`Search prompts · ${props.scope ?? 'everywhere'}`}</Text>
+        <Text bold wrap="truncate-end">{`Search prompts · ${props.scope ?? 'everywhere'}`}</Text>
       </Box>
       <Box paddingLeft={1} minWidth={0}>
         <Box flexDirection="column" width={listWidth()} minWidth={0}>
@@ -103,10 +103,17 @@ export function History(props: HistoryProps) {
         </Box>
       </Box>
       <Box paddingLeft={1} width={total()} minWidth={0}>
-        <Box borderStyle="round" borderColor={ui.color('dim')} width={total() - 2} paddingX={1}>
+        <Box borderStyle="round" borderColor={ui.color('dim')} width={total() - 2} paddingX={1} minWidth={0}>
           <Text color={ui.color('dim')}>{'⌕ '}</Text>
-          <Show when={props.query} fallback={<Text color={ui.color('dim')}>Filter history…</Text>}>
-            <Text>{safeText(props.query)}</Text>
+          <Show
+            when={props.query}
+            fallback={
+              <Text color={ui.color('dim')} wrap="truncate-end">
+                Filter history…
+              </Text>
+            }
+          >
+            <Text wrap="truncate-end">{truncateText(safeText(props.query), Math.max(1, total() - 8))}</Text>
           </Show>
         </Box>
       </Box>

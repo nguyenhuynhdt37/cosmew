@@ -1,4 +1,4 @@
-import {mixHex} from '../../theme/presets';
+import {mixHex, resolveReadableRuleColor} from '../../theme/presets';
 import {useTheme} from '../contexts/theme';
 import {createMemo} from 'solid-js';
 /** Presentation aliases only: the existing ThemeEngine owns mode, customization and NO_COLOR. */
@@ -47,6 +47,7 @@ export function useUiTheme() {
       return tokens();
     },
     color: (token: keyof ReturnType<typeof tokens>) => (theme.colors ? tokens()[token] : undefined),
+    readableRule: () => (theme.colors ? resolveReadableRuleColor(theme.tokens) : undefined),
     diffTint: (token: 'diffAdded' | 'diffRemoved') =>
       theme.colors ? mixHex(theme.tokens.backgroundPanel, theme.tokens[token], light() ? 0.12 : 0.16) : undefined,
     diffHunk: () => (theme.colors ? mixHex(theme.tokens.syntaxFunction, theme.tokens.diffAdded, 0.25) : undefined),

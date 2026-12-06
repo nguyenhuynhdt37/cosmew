@@ -24,6 +24,7 @@ export interface ComposerSubmitOptions {
   onShellOutput?: NonNullable<Parameters<SdkClient['runShellCommand']>[1]>['onOutput'];
   onSendQueuedNow?: () => void;
   dismissMenu: () => void;
+  clearSelectedImage?: () => void;
   report: (message: string) => void;
   setNotice: (message: string) => void;
   rerender: () => void;
@@ -40,6 +41,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
   const accepted = (snapshot: PasteState, content: string) => {
     if (!options.isMounted()) return;
     acceptanceSequence++;
+    options.clearSelectedImage?.();
     options.onAccepted(snapshot, content);
   };
 

@@ -28,6 +28,7 @@ export interface McpServerActionContext {
   clearFilter: () => void;
   setCursor: (index: number) => void;
   setMessage: (msg: string) => void;
+  setNoticeTone?: (tone: 'info' | 'success' | 'error') => void;
   justAdded: () => readonly string[];
 }
 
@@ -54,6 +55,8 @@ export function bearerChoice(server: McpManagedServer, ctx: McpServerActionConte
             `Replace secure credential for ${server.name}?`,
           ),
         true,
+        undefined,
+        {validate: values => (!values[0]?.trim() ? 'Enter a bearer credential.' : undefined)},
       ),
   };
 }
@@ -73,6 +76,8 @@ export function authenticationChoice(server: McpManagedServer, ctx: McpServerAct
         values =>
           ctx.ask({type: 'login', name: server.name, bearer: values[0]!}, `Save GitHub token for ${server.name}?`),
         true,
+        undefined,
+        {validate: values => (!values[0]?.trim() ? 'Enter a GitHub personal access token.' : undefined)},
       );
     },
   };
@@ -98,6 +103,7 @@ export function fixMcpProblem(server: McpManagedServer, ctx: McpServerActionCont
         ask: ctx.ask,
         existingNames: ctx.existingNames,
         setMessage: ctx.setMessage,
+        setNoticeTone: ctx.setNoticeTone,
       });
   }
 }
@@ -108,6 +114,7 @@ export function buildAdvancedServerChoices(server: McpManagedServer, ctx: McpSer
     ask: ctx.ask,
     existingNames: ctx.existingNames,
     setMessage: ctx.setMessage,
+    setNoticeTone: ctx.setNoticeTone,
   };
   return [
     ...(server.transport === 'http'

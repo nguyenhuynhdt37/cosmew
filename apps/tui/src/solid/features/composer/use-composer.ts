@@ -1,5 +1,5 @@
 import type {RemoteCosmewClient} from '@cosmew/sdk';
-import {createEffect, createMemo, createSignal, onCleanup} from 'solid-js';
+import {createEffect, createMemo, createSignal, on, onCleanup} from 'solid-js';
 import {parseSlashCommand} from '@cosmew/sdk';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {useClientEvents, useClientState, type CosmewClient} from '../../contexts/client';
@@ -139,10 +139,13 @@ export function useComposer(options: ComposerOptions) {
     busy,
     isMounted: () => mounted,
     isSearchOpen: historySearch.isOpen,
+    tick,
+    reactiveRevision,
     rerender,
     report,
     flashSlot,
     pasteText: text => {
+      images.setSelectedImage(null);
       if (historySearch.isOpen()) {
         historySearch.searchQuery((historySearch.search()?.query ?? '') + safeText(text.replace(/\r\n?/g, '\n')));
         return;
@@ -153,6 +156,16 @@ export function useComposer(options: ComposerOptions) {
     onReadClipboardImage: options.onReadClipboardImage,
     onReadDroppedImages: options.onReadDroppedImages,
   });
+
+  createEffect(
+    on(
+      () => status().activeSessionId,
+      () => {
+        images.setSelectedImage(null);
+      },
+      {defer: true},
+    ),
+  );
 
   const submitController = useComposerSubmit({
     client,
@@ -171,10 +184,12 @@ export function useComposer(options: ComposerOptions) {
     onShellOutput: options.onShellOutput,
     onSendQueuedNow: options.onSendQueuedNow,
     dismissMenu: () => completions.menu.setDismissed(true),
+    clearSelectedImage: () => images.setSelectedImage(null),
     report,
     setNotice,
     rerender,
     onAccepted: (snapshot, content) => {
+      images.setSelectedImage(null);
       historySearch.record(content);
       setNotice('');
       draftBuffer.resetAfterSubmit(snapshot);
@@ -300,11 +315,11 @@ export function useComposer(options: ComposerOptions) {
   /** Wire to Shell.onInterrupt; Shell is the sole owner of Esc. */
   const interrupt = () => {
     if (dismissShortcuts()) return true;
-    if (draftBuffer.applyVim('escape')) return true;
     if (images.selectedImage() !== null) {
       images.setSelectedImage(null);
       return true;
     }
+    if (draftBuffer.applyVim('escape')) return true;
     if (submitController.abortShell()) return true;
     if (busy()) return false; // Host owns the active generation AbortController.
     if (historySearch.isOpen()) {
@@ -452,6 +467,9 @@ export function useComposer(options: ComposerOptions) {
     },
     get search() {
       return historySearch.search();
+    },
+    get searchFound() {
+      return historySearch.found();
     },
     get slotNotice() {
       return slotNotice();

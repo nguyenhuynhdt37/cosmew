@@ -46,6 +46,18 @@ export function contrastRatio(hexA: string, hexB: string): number {
   return (bright + 0.05) / (dark + 0.05);
 }
 
+/**
+ * Promote muted frame/title border colors on themes where `border` blends into the panel surface
+ * while keeping accessible themes (such as the default system palette) unchanged.
+ */
+export function resolveReadableRuleColor(tokens: ThemeTokens): string {
+  const minSurfaceContrast = (fg: string) =>
+    Math.min(contrastRatio(fg, tokens.background), contrastRatio(fg, tokens.backgroundPanel));
+  if (minSurfaceContrast(tokens.border) >= 3) return tokens.border;
+  if (minSurfaceContrast(tokens.accent) >= 4.5) return tokens.accent;
+  return minSurfaceContrast(tokens.foreground) >= minSurfaceContrast(tokens.accent) ? tokens.foreground : tokens.accent;
+}
+
 export function deriveTokensFromTriplet(
   bg: string,
   text: string,
@@ -270,21 +282,42 @@ const EXTRA_THEMES = ['dark-ansi', 'light-ansi'].map(id => {
       tokens,
       mode === 'dark'
         ? {
+            accent: '#00ffff',
+            accentForeground: '#000000',
+            borderFocused: '#00ffff',
+            cursor: '#00ffff',
+            error: '#ff0000',
+            warning: '#ffff00',
+            success: '#00ff00',
             info: '#00ffff',
+            diffAdded: '#00ffff',
+            diffRemoved: '#ff0000',
             markdownHeading: '#ffff00',
             markdownCode: '#00ff00',
             syntaxKeyword: '#ff00ff',
             syntaxString: '#00ff00',
             syntaxFunction: '#00ffff',
+            scrollbar: '#808080',
           }
         : {
+            accent: '#0000ff',
+            accentForeground: '#ffffff',
+            border: '#008080',
+            borderFocused: '#0000ff',
+            cursor: '#0000ff',
+            error: '#800000',
+            warning: '#800080',
+            success: '#008000',
             info: '#000080',
+            diffAdded: '#0000ff',
+            diffRemoved: '#800000',
             markdownHeading: '#800000',
             markdownCode: '#008000',
             syntaxKeyword: '#800080',
             syntaxString: '#008000',
             syntaxComment: '#000080',
             syntaxFunction: '#008080',
+            scrollbar: '#808080',
           },
     );
   }

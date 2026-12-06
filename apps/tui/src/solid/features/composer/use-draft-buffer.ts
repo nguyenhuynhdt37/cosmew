@@ -215,6 +215,7 @@ export function useDraftBuffer(options: DraftBufferOptions) {
     const before = vim;
     if (before.mode === 'INSERT' && token !== 'escape' && token !== 'enter') return false;
     const result = stepVim(before, current, token, options.inputWidth());
+    if (result.consumed === false) return false;
     vim = result.state;
     if (result.state.mode !== 'INSERT' || before.mode !== 'INSERT') insertUndo = false;
     if (result.draft !== current) change(result.draft, false, false, false, true);

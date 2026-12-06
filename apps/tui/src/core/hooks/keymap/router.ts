@@ -159,8 +159,14 @@ export class KeyRouter {
         this.startPending(chord);
         return true;
       }
-      this.cancelPending(stroke.key === 'escape' && !stroke.ctrl && !stroke.alt ? undefined : 'Chord cancelled');
-      return true;
+      const isEmergencyInterrupt =
+        stroke.ctrl && !stroke.alt && !stroke.shift && !stroke.super && (stroke.key === 'c' || stroke.key === 'd');
+      if (isEmergencyInterrupt) {
+        this.cancelPending();
+      } else {
+        this.cancelPending(stroke.key === 'escape' && !stroke.ctrl && !stroke.alt ? undefined : 'Chord cancelled');
+        return true;
+      }
     }
     const first = new Set<Registration>();
     for (const entry of entries) {

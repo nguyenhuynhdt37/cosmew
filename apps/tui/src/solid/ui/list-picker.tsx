@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, Index, mergeProps, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, Index, mergeProps, onCleanup, Show} from 'solid-js';
+import {usePaste} from '@opentui/solid';
 import {isPrintable} from '../../core/hooks/keymap/keystroke';
 import type {Keystroke} from '../../core/hooks/keymap/keystroke';
 import {useInputEnabled} from '../contexts/input-scope';
@@ -14,8 +15,12 @@ import {safeText, stringCells, truncateText} from './text-line';
 import {markPanelControl} from './panel-controls';
 import {KeyHint} from './key-hint';
 import {useTerminalSize} from '../contexts/terminal-size';
+import {backspaceUnicode} from './use-filterable-list';
+import {readClipboardText} from '../../clipboard';
 export type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
 import type {PickerItem, ListPickerProps} from '../../core/ui/list-picker-types';
+
+const pasteTextDecoder = new TextDecoder();
 export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   const props = mergeProps(
     {
@@ -80,10 +85,47 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     Math.max(0, Math.min(index() - (compact() ? Math.floor(rows() / 2) : rows() - 1), filtered().length - rows()));
   const move = (to: number) => setCursor(Math.max(0, Math.min(filtered().length - 1, to)));
   const letter = (stroke: Keystroke) => props.filterable && isPrintable(stroke);
+  const appendQuery = (raw: string) => {
+    const clean = safeText(raw).replace(/[\r\n]/g, '');
+    if (!clean) return false;
+    if (props.settingsKeys) setSearching(true);
+    setQuery(value => (value + clean).slice(0, 512));
+    setCursor(0);
+    return true;
+  };
+  let pastingClipboard = false;
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
+  const pasteFromClipboard = () => {
+    if (pastingClipboard) return;
+    pastingClipboard = true;
+    void Promise.resolve()
+      .then(() => readClipboardText())
+      .then(text => {
+        if (mounted && enabled() && props.filterable && text) appendQuery(text);
+      })
+      .catch(() => {
+        /* Clipboard unavailable on this host; ignore silently. */
+      })
+      .finally(() => {
+        pastingClipboard = false;
+      });
+  };
+  usePaste(event => {
+    if (!enabled() || !props.filterable || event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    appendQuery(pasteTextDecoder.decode(event.bytes));
+  });
   useKeybindings(
     {
       Settings: {
-        'settings:search': () => setSearching(true),
+        'settings:search': () => {
+          if (searching() || Boolean(query())) return false;
+          setSearching(true);
+        },
         'settings:toggle': stroke => {
           if (stroke.key === 'space' && searching()) return false;
           const item = highlighted();
@@ -136,10 +178,15 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     {
       isActive: () => props.isActive,
       onKey: (input, key) => {
+        if (key.eventType === 'release') return;
+        if (props.filterable && (key.ctrl || key.super || key.meta) && input.toLowerCase() === 'v') {
+          pasteFromClipboard();
+          return true;
+        }
         if (
-          key.eventType === 'release' ||
           key.ctrl ||
           key.meta ||
+          key.super ||
           key.escape ||
           key.return ||
           key.upArrow ||
@@ -152,18 +199,12 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
         if (props.onTextKey?.(input, query(), highlighted())) return true;
         if (!props.filterable) return;
         if (key.backspace || key.delete) {
-          setQuery(value => Array.from(value).slice(0, -1).join(''));
+          setQuery(value => backspaceUnicode(value));
           setCursor(0);
           return true;
         }
         if (input) {
-          const clean = safeText(input).replace(/\n/g, '');
-          if (clean) {
-            if (props.settingsKeys) setSearching(true);
-            setQuery(value => (value + clean).slice(0, 512));
-            setCursor(0);
-            return true;
-          }
+          if (appendQuery(input)) return true;
         }
       },
     },

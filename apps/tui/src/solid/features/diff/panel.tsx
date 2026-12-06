@@ -111,8 +111,14 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
       DiffPanel: {
         'app:cycleDiffBase': () => changeBase(),
         'diff:changeBase': () => changeBase(),
-        'diff:scrollUp': () => move(-1),
-        'diff:scrollDown': () => move(1),
+        'diff:scrollUp': stroke => {
+          if (!props.focused && (stroke.alt || (!stroke.ctrl && !stroke.super))) return false;
+          move(-1);
+        },
+        'diff:scrollDown': stroke => {
+          if (!props.focused && (stroke.alt || (!stroke.ctrl && !stroke.super))) return false;
+          move(1);
+        },
       },
     },
     {isActive: () => props.isActive},

@@ -16,10 +16,11 @@ export interface PanelTabsProps {
 export function PanelTabs(props: PanelTabsProps) {
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
+  const tabAccent = () => ui.readableRule();
   return (
     <Box flexWrap="wrap">
       {props.title ? (
-        <Text bold color={ui.color('rule')}>
+        <Text bold color={tabAccent()}>
           {safeText(props.title)}
         </Text>
       ) : null}
@@ -33,8 +34,9 @@ export function PanelTabs(props: PanelTabsProps) {
           >
             <Text
               bold={tab === props.selected}
-              inverse={tab === props.selected}
-              color={tab === props.selected ? ui.color('rule') : undefined}
+              inverse={tab === props.selected && !ui.colors}
+              color={tab === props.selected ? (ui.colors ? ui.tokens.background : undefined) : undefined}
+              backgroundColor={tab === props.selected ? tabAccent() : undefined}
             >
               {props.compact
                 ? tab === props.selected

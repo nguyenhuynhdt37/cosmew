@@ -4,6 +4,7 @@ import {callClient} from '../../client-call';
 import type {CosmewClient} from '../contexts/client';
 import {createKeybindings, type useKeyRouter} from '../contexts/keymap';
 import type {OverlayRouter} from '../contexts/overlay';
+import {completionContext} from '../features/autocomplete';
 import type {ComposerController} from '../features/composer';
 import type {useNotices} from '../features/notices';
 import type {usePermissions} from '../features/permissions';
@@ -69,11 +70,37 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
     }
   };
 
-  const stopWork = () => {
+  const pauseActiveGoal = () => {
     if (typeof client.goal === 'function' && client.goal()?.status === 'active')
       void callClient(client, 'pauseGoal', 'Paused on Esc; run /goal resume to continue.').catch(() => {});
-    if (!composer.interrupt()) submission.cancel();
-    if (!submission.busy() && !options.shellCall()) for (const abort of options.commands.keys()) abort.abort();
+  };
+
+  const stopWork = () => {
+    if (composer.shortcuts || composer.selectedImage !== null) {
+      composer.interrupt();
+      return;
+    }
+    if (options.shellCall()) {
+      composer.interrupt();
+      return;
+    }
+    if (!submission.busy()) {
+      if (composer.search || composer.items.length > 0) {
+        composer.interrupt();
+        return;
+      }
+      if (options.commands.size > 0) {
+        pauseActiveGoal();
+        for (const abort of options.commands.keys()) abort.abort();
+        return;
+      }
+      pauseActiveGoal();
+      composer.interrupt();
+      return;
+    }
+    if (composer.interrupt()) return;
+    pauseActiveGoal();
+    submission.cancel();
   };
 
   createKeybindings({
@@ -111,8 +138,9 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
     },
     Chat: {
       'chat:cancel': () => {
-        if (overlay.active) options.closeOverlay();
-        else if (!options.ready()) options.gateExit?.();
+        if (overlay.active) {
+          if (!overlay.active.fullScreen) options.closeOverlay();
+        } else if (!options.ready()) options.gateExit?.();
         else if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
         else stopWork();
       },
@@ -124,8 +152,22 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
     DiffPanel: {
       'diff:focus': stroke => {
         if (!options.diffVisible() || overlay.active || options.detailed()) return false;
+        if (options.diffFocused()) {
+          options.setDiffFocused(false);
+          return;
+        }
         const plainTab = stroke.key === 'tab' && !stroke.ctrl && !stroke.alt && !stroke.shift && !stroke.super;
-        if (plainTab && (composer.items.length || /^\s*\//.test(composer.draft.value))) return false;
+        const ctx = completionContext(composer.draft.value, composer.draft.cursor);
+        const completionActive =
+          !composer.search &&
+          !composer.shortcuts &&
+          composer.selectedTask === undefined &&
+          (!composer.vimMode || composer.vimMode === 'INSERT') &&
+          (composer.items.length > 0 ||
+            Boolean(composer.completionError) ||
+            /^\s*\//.test(composer.draft.value) ||
+            Boolean(ctx?.midPrompt && !ctx.query));
+        if (plainTab && completionActive) return false;
         options.setDiffFocused(true);
       },
       'diff:blur': () => {

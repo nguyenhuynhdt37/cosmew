@@ -2,6 +2,7 @@
 import {callClient} from '../../hooks/client-call';
 import {createEffect, createSignal, onCleanup, type Accessor} from 'solid-js';
 import type {JSX} from '@opentui/solid';
+import type {PermissionPromptRequest} from '@cosmew/contracts';
 import {useClientEvents, useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
 import {PermissionRequestDialog, PermissionRulesDialog} from '../permissions';
@@ -212,11 +213,33 @@ export function useFeatureDialogs(options: {
     }
   };
   const modal = (id: string | undefined) => !!id && /^(permission|question|plan):/.test(id);
+  let pinnedApprovalId: string | undefined;
+  const nextWaitingPermission = (waiting: readonly PermissionPromptRequest[]) => {
+    // Pick the oldest pending prompt (FIFO): SDK sorts newest-first when timestamps differ,
+    // and keeps insertion order (`waiting[0]` oldest) when timestamps match within the same ms.
+    let oldest = waiting[0];
+    if (!oldest) return undefined;
+    let oldestAt = Date.parse(oldest.createdAt);
+    for (let i = 1; i < waiting.length; i++) {
+      const candidate = waiting[i]!;
+      const candidateAt = Date.parse(candidate.createdAt);
+      if (Number.isFinite(candidateAt) && (!Number.isFinite(oldestAt) || candidateAt < oldestAt)) {
+        oldest = candidate;
+        oldestAt = candidateAt;
+      }
+    }
+    return oldest;
+  };
   const reconcile = () => {
     if (!options.ready()) return;
     const active = overlay.active;
     const waiting = client.listPendingPermissions();
-    const permission = waiting.find(request => active?.id === `permission:${request.approvalId}`) ?? waiting.at(-1);
+    const activePermission = waiting.find(request => active?.id === `permission:${request.approvalId}`);
+    const pinnedPermission = pinnedApprovalId
+      ? waiting.find(request => request.approvalId === pinnedApprovalId)
+      : undefined;
+    const permission = activePermission ?? pinnedPermission ?? nextWaitingPermission(waiting);
+    pinnedApprovalId = permission?.approvalId;
     const question = client.listPendingQuestions()[0];
     const proposal = client.pendingPlanApproval();
     const present = (id: string, content: () => JSX.Element) => {
@@ -233,12 +256,16 @@ export function useFeatureDialogs(options: {
           dismissOnUnmount={!options.detachOnExit}
           onDenied={async reason => {
             if (!reason.trim()) return;
-            const result = await callClient(client, 'submitWhileBusy', `Permission denied. User feedback: ${reason}`);
-            options.notice(
-              result.disposition === 'rejected'
-                ? 'Denial feedback was not accepted; resend after the turn.'
-                : 'Denial feedback accepted.',
-            );
+            try {
+              const result = await callClient(client, 'submitWhileBusy', `Permission denied. User feedback: ${reason}`);
+              options.notice(
+                result.disposition === 'rejected'
+                  ? 'Denial feedback was not accepted; resend after the turn.'
+                  : 'Denial feedback accepted.',
+              );
+            } catch {
+              options.notice('Denial feedback could not be delivered.');
+            }
           }}
         />
       ));
@@ -285,8 +312,11 @@ export function useFeatureDialogs(options: {
       return;
     }
     if (id?.startsWith('plan:')) options.cancelTurn();
-    if (options.detachOnExit && id?.startsWith('permission:'))
-      await callClient(client, 'dismissPermissionDialog', id.slice('permission:'.length)).catch(() => {});
+    if (id?.startsWith('permission:')) {
+      const closingId = id.slice('permission:'.length);
+      if (pinnedApprovalId === closingId) pinnedApprovalId = undefined;
+      if (options.detachOnExit) await callClient(client, 'dismissPermissionDialog', closingId).catch(() => {});
+    }
     if (options.detachOnExit && id?.startsWith('question:'))
       await callClient(client, 'dismissQuestion', id.slice('question:'.length)).catch(() => {});
     if (overlay.active?.id !== id) return;

@@ -1,4 +1,4 @@
-import {createSignal} from 'solid-js';
+import {createEffect, createSignal} from 'solid-js';
 import {CosmewError} from '@cosmew/contracts';
 import type {CosmewClient as SdkClient} from '@cosmew/sdk';
 import {callClient} from '../../hooks/client-call';
@@ -11,6 +11,8 @@ export interface ImageAttachmentOptions {
   busy: () => boolean;
   isMounted: () => boolean;
   isSearchOpen: () => boolean;
+  tick?: () => number;
+  reactiveRevision?: () => unknown;
   rerender: () => void;
   report: (message: string) => void;
   flashSlot: (message: string, ms?: number) => void;
@@ -30,6 +32,16 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
   let attaching = false;
   let imagePasteGeneration = 0;
 
+  createEffect(() => {
+    options.tick?.();
+    options.reactiveRevision?.();
+    const count = client.imageAttachments().length;
+    const current = selectedImage();
+    if (current === null) return;
+    if (count === 0) setSelectedImage(null);
+    else if (current >= count) setSelectedImage(count - 1);
+  });
+
   const imagePasteOwner = () => {
     const {activeSessionId, activeAccount, activeModel} = client.status();
     return JSON.stringify([imagePasteGeneration, activeSessionId, activeAccount?.id, activeModel?.id]);
@@ -45,6 +57,7 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
   const pasteDroppedImages = (text: string) => {
     const read = options.onReadDroppedImages;
     if (!read || options.busy() || attaching || options.isSearchOpen() || !looksLikeImageDrop(text)) {
+      setSelectedImage(null);
       options.pasteText(text);
       return;
     }
@@ -75,7 +88,10 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
       } finally {
         attaching = false;
       }
-      if (remaining) options.pasteText(remaining);
+      if (remaining) {
+        setSelectedImage(null);
+        options.pasteText(remaining);
+      }
       if (attached)
         notice = `Attached ${attached} ${attached === 1 ? 'image' : 'images'}.${notice ? ` ${notice}` : ''}`;
       if (notice) options.report(notice);
@@ -115,21 +131,25 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
     const imgIndex = selectedImage();
     if (imgIndex !== null) {
       const images = client.imageAttachments();
-      if (key.leftArrow || key.rightArrow)
+      if (!images.length) {
+        setSelectedImage(null);
+      } else if (key.leftArrow || key.rightArrow) {
         setSelectedImage(at => Math.max(0, Math.min(images.length - 1, (at ?? 0) + (key.leftArrow ? -1 : 1))));
-      else if (key.backspace || key.delete) {
-        const image = images[imgIndex];
+        return true;
+      } else if (key.backspace || key.delete) {
+        const safeIndex = Math.min(imgIndex, images.length - 1);
+        const image = images[safeIndex];
         if (image)
           void callClient(client, 'removeImageAttachment', image.id)
             .then(() => options.rerender())
             .catch(() => options.report('Image could not be removed.'));
-        setSelectedImage(images.length > 1 ? Math.min(imgIndex, images.length - 2) : null);
+        setSelectedImage(images.length > 1 ? Math.min(safeIndex, images.length - 2) : null);
         options.rerender();
+        return true;
       } else {
         setSelectedImage(null);
         if (key.escape || key.downArrow) return true;
       }
-      if (key.leftArrow || key.rightArrow || key.backspace || key.delete) return true;
     }
     if (!key.ctrl && !key.meta && key.leftArrow && cursor === 0 && client.imageAttachments().length) {
       setSelectedImage(client.imageAttachments().length - 1);
@@ -144,6 +164,7 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
     isAttaching: () => attaching,
     bumpGeneration: () => {
       imagePasteGeneration++;
+      setSelectedImage(null);
     },
     pasteDroppedImages,
     pasteClipboardImage,

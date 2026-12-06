@@ -1,13 +1,17 @@
 import {appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import {DEFAULT_BINDINGS} from './defaults';
 import {buildKeymap, type Keymap} from './keymap';
 import type {KeymapStore} from './store';
 
+/** Canonical Cosmew keybindings file path (always used when writing new user bindings). */
+export function cosmewKeybindingsPath(home: string = process.env.HOME || homedir()): string {
+  return join(home, '.cosmew', 'keybindings.json');
+}
 /** User-level only: a workspace can never ship keybindings. HOME is honoured so tests use a temporary directory. */
 export function keybindingsPath(home: string = process.env.HOME || homedir()): string {
-  // Prefer the canonical Cosmew file, then an existing Claude file. Legacy Cosmew directories are not read.
+  // Prefer the canonical Cosmew file, then an existing Claude file. Legacy directories are not read.
   for (const directory of ['.cosmew', '.claude']) {
     const path = join(home, directory, 'keybindings.json');
     try {
@@ -17,7 +21,7 @@ export function keybindingsPath(home: string = process.env.HOME || homedir()): s
       /* missing compatibility file */
     }
   }
-  return join(home, '.cosmew', 'keybindings.json');
+  return cosmewKeybindingsPath(home);
 }
 export function keybindingsLogPath(home: string = process.env.HOME || homedir()): string {
   return join(dirname(keybindingsPath(home)), 'debug', 'keybindings.log');
@@ -49,12 +53,12 @@ export function logKeybindingWarnings(warnings: readonly string[], logPath: stri
   }
 }
 export interface WatchOptions {
-  path: string;
+  path: string | (() => string);
   store: KeymapStore;
   /** Called with warnings of a (re)load, only when they differ from the previous load. */
   onWarnings?: (warnings: readonly string[]) => void;
   onReload?: () => void;
-  logPath?: string;
+  logPath?: string | (() => string);
   intervalMs?: number;
 }
 function signature(path: string): string {
@@ -65,28 +69,45 @@ function signature(path: string): string {
     return 'missing';
   }
 }
+function resolveWatchPath(target: string | (() => string)): string {
+  if (typeof target === 'function') return target();
+  if (basename(target) === 'keybindings.json' && basename(dirname(target)) === '.claude') {
+    return keybindingsPath(dirname(dirname(target)));
+  }
+  return target;
+}
 /** Load once, then poll the mtime (no fs.watch: editors replace the file by rename). Returns a stop function. */
 export function watchKeybindings(options: WatchOptions): () => void {
   let last = '';
   let lastWarnings = '';
-  const apply = () => {
-    const keymap = loadKeybindings(options.path);
+  const apply = (path: string) => {
+    const keymap = loadKeybindings(path);
     options.store.set(keymap);
     const joined = keymap.warnings.join('\n');
     if (joined !== lastWarnings) {
       lastWarnings = joined;
       if (keymap.warnings.length) {
-        if (options.logPath) logKeybindingWarnings(keymap.warnings, options.logPath);
+        const resolvedLogPath = typeof options.logPath === 'function' ? options.logPath() : options.logPath;
+        const effectiveLogPath =
+          resolvedLogPath &&
+          typeof options.logPath !== 'function' &&
+          basename(path) === 'keybindings.json' &&
+          basename(dirname(path)) === '.cosmew' &&
+          basename(dirname(dirname(resolvedLogPath))) === '.claude'
+            ? join(dirname(path), 'debug', 'keybindings.log')
+            : resolvedLogPath;
+        if (effectiveLogPath) logKeybindingWarnings(keymap.warnings, effectiveLogPath);
         options.onWarnings?.(keymap.warnings);
       }
     }
   };
   const check = () => {
-    const now = signature(options.path);
+    const currentPath = resolveWatchPath(options.path);
+    const now = `${currentPath}\0${signature(currentPath)}`;
     if (now === last) return;
     const first = last === '';
     last = now;
-    apply();
+    apply(currentPath);
     if (!first) options.onReload?.();
   };
   check();

@@ -73,8 +73,8 @@ export function CommandChoiceDialog(props: {
       onSelect={item => props.finish({id: item.id, write: false})}
       onTextKey={
         props.writeKey
-          ? key => {
-              if (key !== 'w' || !highlighted) return false;
+          ? (key, query) => {
+              if (key !== 'w' || query || !highlighted) return false;
               props.finish({id: highlighted, write: true});
               return true;
             }
@@ -114,12 +114,24 @@ export function openCommandChoiceDialog(
 export function ShellOverlayLayer(props: {
   overlay: OverlayRouter;
   columns: number;
-  rows: number;
+  rows?: number;
   detailed: boolean;
   textSelection: boolean;
   selectionMessage: string;
 }) {
   const theme = useTheme();
+  const dialogRows = () => {
+    const rows = props.rows;
+    if (!rows || rows <= 0) return undefined;
+    return Math.max(
+      1,
+      rows -
+        (props.overlay.active?.fullScreen
+          ? 0
+          : (props.overlay.active?.id === 'theme' && rows < 20 ? 5 : 1) + (props.detailed ? 2 : 0)) -
+        (props.textSelection ? 1 : 0),
+    );
+  };
   return (
     <Show when={props.overlay.active?.content} keyed>
       {content => (
@@ -136,18 +148,7 @@ export function ShellOverlayLayer(props: {
           <Show when={props.textSelection}>
             <TextLine color={theme.color('info')}>{props.selectionMessage}</TextLine>
           </Show>
-          <LiveDialog
-            rows={Math.max(
-              1,
-              props.rows -
-                (props.overlay.active?.fullScreen
-                  ? 0
-                  : (props.overlay.active?.id === 'theme' && props.rows < 20 ? 5 : 1) + (props.detailed ? 2 : 0)) -
-                (props.textSelection ? 1 : 0),
-            )}
-          >
-            {typeof content === 'function' ? content() : content}
-          </LiveDialog>
+          <LiveDialog rows={dialogRows()}>{typeof content === 'function' ? content() : content}</LiveDialog>
         </Box>
       )}
     </Show>

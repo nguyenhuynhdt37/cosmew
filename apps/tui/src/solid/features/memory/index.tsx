@@ -2,6 +2,7 @@
 import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
 import {lessonExplanation} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
+import {useKeymap} from '../../contexts/keymap';
 import {TextLine} from '../../ui';
 import {
   Dialog,
@@ -12,6 +13,11 @@ import {
   useDialogTask,
   type DialogProps,
 } from '../../ui/picker-dialog';
+
+function DetailBackKey(props: {onBack: () => void}) {
+  useKeymap({close: props.onBack});
+  return null;
+}
 
 export function MemoryDialog(props: DialogProps) {
   const client = useClient();
@@ -81,7 +87,8 @@ export function MemoryDialog(props: DialogProps) {
             visibleRows={size.visibleRows}
             onBack={() => setSeeEvidence(false)}
           />
-          <TextLine>Enter back · ↑↓ scroll · Esc close</TextLine>
+          <DetailBackKey onBack={() => setSeeEvidence(false)} />
+          <TextLine>Enter back · ↑↓ scroll · Esc back</TextLine>
         </Dialog>
       </Match>
       <Match when={showLessons() && lesson()}>
@@ -90,6 +97,7 @@ export function MemoryDialog(props: DialogProps) {
             title={`Lesson · ${entry().level} · ${scope(entry())}`}
             width={size.width}
             visibleRows={size.visibleRows}
+            filterable={false}
             message={task.message() || lessonExplanation(entry())}
             items={[
               {id: 'evidence', label: 'View evidence', description: `${entry().stats.detections} detections`},
@@ -98,6 +106,10 @@ export function MemoryDialog(props: DialogProps) {
               {id: 'reset', label: 'Reset lesson'},
               {id: 'back', label: 'Back to lessons'},
             ]}
+            onCancel={() => {
+              task.setMessage('');
+              setLessonId(undefined);
+            }}
             onSelect={item => {
               if (item.id === 'back') setLessonId(undefined);
               else if (item.id === 'evidence') setSeeEvidence(true);
@@ -130,6 +142,10 @@ export function MemoryDialog(props: DialogProps) {
             })),
             {id: '__back', label: 'Back to memories'},
           ]}
+          onCancel={() => {
+            task.setMessage('');
+            setShowLessons(false);
+          }}
           onSelect={item => (item.id === '__back' ? setShowLessons(false) : setLessonId(item.id))}
         />
       </Match>
@@ -141,7 +157,8 @@ export function MemoryDialog(props: DialogProps) {
           message={task.message()}
         >
           <Detail text={detail()!} visibleRows={size.visibleRows} onBack={() => setDetail(null)} />
-          <TextLine>Enter back · ↑↓ scroll · Esc close</TextLine>
+          <DetailBackKey onBack={() => setDetail(null)} />
+          <TextLine>Enter back · ↑↓ scroll · Esc back</TextLine>
         </Dialog>
       </Match>
       <Match when={entry() && deleting() ? entry() : undefined}>
@@ -150,11 +167,16 @@ export function MemoryDialog(props: DialogProps) {
             title="Delete memory?"
             width={size.width}
             visibleRows={size.visibleRows}
+            filterable={false}
             message={task.message()}
             items={[
               {id: 'cancel', label: 'Keep memory'},
               {id: 'delete', label: `Delete ${e().name}`},
             ]}
+            onCancel={() => {
+              task.setMessage('');
+              setDeleting(false);
+            }}
             onSelect={item =>
               void task.run(async signal => {
                 if (item.id === 'delete') {
@@ -177,12 +199,17 @@ export function MemoryDialog(props: DialogProps) {
             title={e().name}
             width={size.width}
             visibleRows={size.visibleRows}
+            filterable={false}
             message={task.message()}
             items={[
               {id: 'read', label: 'Read memory'},
               {id: 'delete', label: 'Delete memory'},
               {id: 'back', label: 'Back to memories'},
             ]}
+            onCancel={() => {
+              task.setMessage('');
+              setSelected(null);
+            }}
             onSelect={item => {
               if (item.id === 'delete') setDeleting(true);
               else if (item.id === 'back') setSelected(null);

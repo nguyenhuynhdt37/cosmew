@@ -101,7 +101,7 @@ export function SkillsDialog(
             setSortByTokens(value => !value);
             return true;
           }
-          if (key === ' ' && item) {
+          if (key === ' ' && !query && item) {
             toggle(item.skill);
             return true;
           }

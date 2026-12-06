@@ -278,19 +278,54 @@ function Blocks(props: {
                             </Box>
                           }
                         >
-                          <Box flexDirection="column">
+                          <Box flexDirection="column" width={props.width} minWidth={0}>
                             <Index each={table().rows}>
                               {cells => (
-                                <Box flexDirection="column" marginBottom={1}>
+                                <Box flexDirection="column" marginBottom={1} minWidth={0}>
                                   <Index each={cells()}>
-                                    {(cell, col) => (
-                                      <Text color={prose()}>
-                                        <Text bold color={color('markdownHeading')}>
-                                          {safeText(decode(table().header[col]?.text ?? ''))}
-                                        </Text>
-                                        : <Inline tokens={cell().tokens} />
-                                      </Text>
-                                    )}
+                                    {(cell, col) => {
+                                      const header = () => safeText(decode(table().header[col]?.text ?? ''));
+                                      const labelWidth = () => stringCells(header()) + 2;
+                                      const inlineSameRow = () => props.width - labelWidth() >= 3;
+                                      const innerWidth = () =>
+                                        inlineSameRow() ? Math.max(1, props.width - labelWidth()) : props.width;
+                                      return (
+                                        <Show
+                                          when={inlineSameRow()}
+                                          fallback={
+                                            <Box flexDirection="column" width={props.width} minWidth={0}>
+                                              <Text color={prose()}>
+                                                <Text bold color={color('markdownHeading')}>
+                                                  {header()}
+                                                </Text>
+                                                :
+                                              </Text>
+                                              <Box width={innerWidth()} minWidth={0}>
+                                                <Text color={prose()}>
+                                                  <Inline tokens={cell().tokens} width={innerWidth()} />
+                                                </Text>
+                                              </Box>
+                                            </Box>
+                                          }
+                                        >
+                                          <Box width={props.width} minWidth={0}>
+                                            <Box flexShrink={0}>
+                                              <Text color={prose()}>
+                                                <Text bold color={color('markdownHeading')}>
+                                                  {header()}
+                                                </Text>
+                                                {': '}
+                                              </Text>
+                                            </Box>
+                                            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                                              <Text color={prose()}>
+                                                <Inline tokens={cell().tokens} width={innerWidth()} />
+                                              </Text>
+                                            </Box>
+                                          </Box>
+                                        </Show>
+                                      );
+                                    }}
                                   </Index>
                                 </Box>
                               )}

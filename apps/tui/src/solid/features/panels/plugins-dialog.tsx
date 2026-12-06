@@ -15,6 +15,7 @@ import {
   MarketplaceBrowserView,
   MarketplaceInspectView,
   MarketplaceManageView,
+  MarketplaceRemoveConfirmView,
   OFFICIAL_CLAUDE_MARKETPLACE,
   submitMarketplaceBrowse,
 } from './plugins-marketplace';
@@ -25,6 +26,7 @@ import {
   PluginActionsView,
   PluginsMainView,
   PluginUninstallConfirmView,
+  type PluginFeedback,
   type PluginRootRow,
 } from './plugin-detail';
 
@@ -36,7 +38,8 @@ type PluginDialogStep =
   | {kind: 'add-marketplace'}
   | {kind: 'browse-marketplace'; marketplace: string}
   | {kind: 'manage-marketplaces'}
-  | {kind: 'inspect-marketplace'; marketplace: string};
+  | {kind: 'inspect-marketplace'; marketplace: string}
+  | {kind: 'confirm-remove-marketplace'; marketplace: string};
 
 export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflowChange?: (locked: boolean) => void}) {
   const client = useClient();
@@ -60,7 +63,8 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   const [confirmCursor, setConfirmCursor] = createSignal(0);
   const [mktCursor, setMktCursor] = createSignal(0);
   const [mktActionCursor, setMktActionCursor] = createSignal(0);
-  const [feedback, setFeedback] = createSignal<string | null>(null);
+  const [mktRemoveCursor, setMktRemoveCursor] = createSignal(0);
+  const [feedback, setFeedback] = createSignal<PluginFeedback | null>(null);
 
   const totalCatalogPlugins = createMemo(() => marketplaces().reduce((sum, m) => sum + m.plugins.length, 0));
 
@@ -110,7 +114,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
   const clampedMktCursor = () => Math.min(mktCursor(), Math.max(0, mktManageItems().length - 1));
   const inspectedMkt = () => {
     const current = step();
-    return current.kind === 'inspect-marketplace'
+    return current.kind === 'inspect-marketplace' || current.kind === 'confirm-remove-marketplace'
       ? marketplaces().find(m => m.name === current.marketplace)
       : undefined;
   };
@@ -135,10 +139,13 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
     void task.run(async signal => {
       try {
         const res = await client.managePlugin(action, signal);
-        setFeedback(res.message);
+        setFeedback({text: res.message, tone: res.ok ? 'success' : 'error'});
         after?.(res);
       } catch (error) {
-        setFeedback(error instanceof Error && error.message ? error.message : 'Plugin action failed.');
+        setFeedback({
+          text: error instanceof Error && error.message ? error.message : 'Plugin action failed.',
+          tone: 'error',
+        });
       }
     });
   };
@@ -184,9 +191,14 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
     const sel = selected();
     if (!sel) return [];
     return buildPluginActions(sel, {
-      onCloseActions: () => stack.pop(),
+      onCloseActions: () => {
+        setFeedback(null);
+        stack.pop();
+      },
+      onDoneAction: () => stack.pop(),
       onRunAction: runAction,
       onRequestUninstall: () => {
+        setFeedback(null);
         setConfirmCursor(0);
         stack.replace({kind: 'confirm-uninstall'});
       },
@@ -198,18 +210,23 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
     if (!mkt) return [];
     return buildMarketplaceInspectActions(mkt, {
       onBrowse: name => {
+        setFeedback(null);
         stack.reset({kind: 'root'});
         openMarketplaceBrowser(name);
       },
-      onRefresh: name => {
-        stack.pop();
-        runAction({type: 'marketplace_refresh', name});
-      },
+      onRefresh: name =>
+        runAction({type: 'marketplace_refresh', name}, res => {
+          if (res.ok) stack.pop();
+        }),
       onRemove: name => {
-        stack.pop();
-        runAction({type: 'marketplace_remove', name});
+        setFeedback(null);
+        setMktRemoveCursor(0);
+        stack.push({kind: 'confirm-remove-marketplace', marketplace: name});
       },
-      onBack: () => stack.pop(),
+      onBack: () => {
+        setFeedback(null);
+        stack.pop();
+      },
     });
   });
 
@@ -220,6 +237,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
       previous: () => {
         const current = step().kind;
         if (current === 'confirm-uninstall') setConfirmCursor(n => Math.max(0, n - 1));
+        else if (current === 'confirm-remove-marketplace') setMktRemoveCursor(n => Math.max(0, n - 1));
         else if (current === 'actions') setActionCursor(n => Math.max(0, n - 1));
         else if (current === 'inspect-marketplace') setMktActionCursor(n => Math.max(0, n - 1));
         else if (current === 'browse-marketplace') catalogList.move(-1);
@@ -229,6 +247,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
       next: () => {
         const current = step().kind;
         if (current === 'confirm-uninstall') setConfirmCursor(n => Math.min(1, n + 1));
+        else if (current === 'confirm-remove-marketplace') setMktRemoveCursor(n => Math.min(1, n + 1));
         else if (current === 'actions') setActionCursor(n => Math.min(Math.max(0, pluginActions().length - 1), n + 1));
         else if (current === 'inspect-marketplace')
           setMktActionCursor(n => Math.min(Math.max(0, mktActionsForSelected().length - 1), n + 1));
@@ -240,6 +259,20 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
       submit: () => {
         if (task.busy()) return;
         const current = step().kind;
+        if (current === 'confirm-remove-marketplace') {
+          const mkt = inspectedMkt();
+          if (mktRemoveCursor() === 1 && mkt) {
+            runAction({type: 'marketplace_remove', name: mkt.name}, res => {
+              if (res.ok) {
+                stack.pop();
+                stack.pop();
+              }
+            });
+            return;
+          }
+          setFeedback(null);
+          return void stack.pop();
+        }
         if (current === 'inspect-marketplace') return void mktActionsForSelected()[mktActionCursor()]?.run();
         if (current === 'browse-marketplace') {
           return submitMarketplaceBrowse({
@@ -247,6 +280,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             activeMarketplace: activeMarketplace(),
             installedIds: installedIds(),
             onOpenInstalled: name => {
+              setFeedback(null);
               stack.pop();
               catalogList.setQuery('');
               rootList.clearFilter();
@@ -267,24 +301,37 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           const item = mktManageItems()[clampedMktCursor()];
           if (!item) return;
           if (item.kind === 'mkt') {
+            setFeedback(null);
             setMktActionCursor(0);
             stack.push({kind: 'inspect-marketplace', marketplace: item.marketplace.name});
           } else if (item.action === 'add_official') addOfficialMarketplace();
-          else if (item.action === 'add') stack.push({kind: 'add-marketplace'});
-          else if (item.action === 'refresh_all') runAction({type: 'marketplace_refresh'});
-          else if (item.action === 'back') stack.pop();
+          else if (item.action === 'add') {
+            setFeedback(null);
+            stack.push({kind: 'add-marketplace'});
+          } else if (item.action === 'refresh_all') runAction({type: 'marketplace_refresh'});
+          else if (item.action === 'back') {
+            setFeedback(null);
+            stack.pop();
+          }
           return;
         }
         if (rootList.filtering()) return void rootList.setFiltering(false);
         if (current === 'confirm-uninstall') {
           const sel = selected();
-          if (confirmCursor() === 1 && sel) runAction({type: 'uninstall', id: sel.id});
+          if (confirmCursor() === 1 && sel) {
+            runAction({type: 'uninstall', id: sel.id}, res => {
+              if (res.ok) stack.pop();
+            });
+            return;
+          }
+          setFeedback(null);
           return void stack.pop();
         }
         if (current === 'actions') return void pluginActions()[actionCursor()]?.run();
         const row = rootList.selected();
         if (!row) return;
         if (row.kind === 'plugin') {
+          setFeedback(null);
           setActionCursor(0);
           stack.push({kind: 'actions'});
         } else triggerRootAction(row.action);
@@ -293,7 +340,10 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
         if (step().kind === 'browse-marketplace' && (catalogList.filtering() || catalogList.query())) {
           return void catalogList.clearFilter();
         }
-        if (stack.canPop()) return void stack.pop();
+        if (stack.canPop()) {
+          setFeedback(null);
+          return void stack.pop();
+        }
         if (rootList.filtering() || rootList.query()) return void rootList.clearFilter();
         overlay.close();
       },
@@ -313,6 +363,7 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           current === 'actions' ||
           current === 'confirm-uninstall' ||
           current === 'inspect-marketplace' ||
+          current === 'confirm-remove-marketplace' ||
           key.eventType === 'release' ||
           key.ctrl ||
           key.meta ||
@@ -332,7 +383,10 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             marketplaces: marketplaces(),
             activeMarketplace: activeMarketplace(),
             catalogList,
-            onSwitchMarketplace: name => openMarketplaceBrowser(name),
+            onSwitchMarketplace: name => {
+              setFeedback(null);
+              openMarketplaceBrowser(name);
+            },
             onRefreshMarketplace: name => runAction({type: 'marketplace_refresh', name}),
           });
         }
@@ -340,7 +394,10 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
         if (current === 'manage-marketplaces') {
           return handleMarketplaceManageKey({
             input,
-            onAdd: () => stack.push({kind: 'add-marketplace'}),
+            onAdd: () => {
+              setFeedback(null);
+              stack.push({kind: 'add-marketplace'});
+            },
             onRefreshAll: () => runAction({type: 'marketplace_refresh'}),
           });
         }
@@ -377,7 +434,8 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           return true;
         }
         if (lower === 'u' && sel) return (runAction({type: 'update', id: sel.id}), true);
-        if (lower === 'x' && sel) return (setConfirmCursor(0), stack.push({kind: 'confirm-uninstall'}), true);
+        if (lower === 'x' && sel)
+          return (setFeedback(null), setConfirmCursor(0), stack.push({kind: 'confirm-uninstall'}), true);
         if (lower === 'r') return (runAction({type: 'reload'}), true);
       },
     },
@@ -410,37 +468,54 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
       <Match when={step().kind === 'install'}>
         <InstallPluginView
           width={size.width}
-          onCancel={() => stack.pop()}
+          feedback={feedback()}
+          busy={task.busy()}
+          onCancel={() => {
+            setFeedback(null);
+            stack.pop();
+          }}
           onSubmit={path => {
             const sourcePath = path.trim();
-            stack.pop();
-            if (sourcePath) {
-              runAction({type: 'install', sourcePath}, res => {
-                if (res.ok && res.plugin) {
-                  rootList.clearFilter();
-                  focusInstalledPluginAndPromptTrust(res.plugin.id, res.snapshot.plugins);
-                }
-              });
+            if (!sourcePath) {
+              setFeedback({text: 'Enter a plugin source to install.', tone: 'error'});
+              return;
             }
+            runAction({type: 'install', sourcePath}, res => {
+              if (!res.ok) return;
+              stack.pop();
+              if (res.plugin) {
+                rootList.clearFilter();
+                focusInstalledPluginAndPromptTrust(res.plugin.id, res.snapshot.plugins);
+              }
+            });
           }}
         />
       </Match>
       <Match when={step().kind === 'add-marketplace'}>
         <AddMarketplaceView
           width={size.width}
-          onCancel={() => stack.pop()}
+          feedback={feedback()}
+          busy={task.busy()}
+          onCancel={() => {
+            setFeedback(null);
+            stack.pop();
+          }}
           onSubmit={source => {
             const target = source.trim();
-            stack.pop();
-            if (target) {
-              runAction({type: 'marketplace_add', source: target}, res => {
-                const nextList = res.snapshot.marketplaces ?? marketplaces();
-                if (res.ok && nextList.length > 0) {
-                  stack.reset({kind: 'root'});
-                  openMarketplaceBrowser(nextList[nextList.length - 1]?.name);
-                }
-              });
+            if (!target) {
+              setFeedback({text: 'Enter a marketplace source to add.', tone: 'error'});
+              return;
             }
+            runAction({type: 'marketplace_add', source: target}, res => {
+              if (!res.ok) return;
+              const nextList = res.snapshot.marketplaces ?? marketplaces();
+              if (nextList.length > 0) {
+                stack.reset({kind: 'root'});
+                openMarketplaceBrowser(nextList[nextList.length - 1]?.name);
+              } else {
+                stack.pop();
+              }
+            });
           }}
         />
       </Match>
@@ -462,6 +537,18 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
           />
         )}
       </Match>
+      <Match when={step().kind === 'confirm-remove-marketplace' && inspectedMkt() ? inspectedMkt() : undefined}>
+        {mkt => (
+          <MarketplaceRemoveConfirmView
+            marketplace={mkt()}
+            width={size.width}
+            cursor={mktRemoveCursor()}
+            feedback={feedback()}
+            busy={task.busy()}
+            onCursorChange={setMktRemoveCursor}
+          />
+        )}
+      </Match>
       <Match when={step().kind === 'inspect-marketplace' && inspectedMkt() ? inspectedMkt() : undefined}>
         {mkt => (
           <MarketplaceInspectView
@@ -469,6 +556,8 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             width={size.width}
             cursor={mktActionCursor()}
             actions={mktActionsForSelected()}
+            feedback={feedback()}
+            busy={task.busy()}
             onCursorChange={setMktActionCursor}
           />
         )}
@@ -489,6 +578,8 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             plugin={sel()}
             width={size.width}
             cursor={confirmCursor()}
+            feedback={feedback()}
+            busy={task.busy()}
             onCursorChange={setConfirmCursor}
           />
         )}
@@ -501,6 +592,8 @@ export function PluginsDialog(props: DialogProps & {embedded?: boolean; onSubflo
             availableRows={availableRows() ?? 24}
             cursor={actionCursor()}
             actions={pluginActions()}
+            feedback={feedback()}
+            busy={task.busy()}
             onCursorChange={setActionCursor}
           />
         )}

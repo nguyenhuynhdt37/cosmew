@@ -1,21 +1,25 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
+import {usePaste, type JSX} from '@opentui/solid';
 import type {McpCatalogItem, McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
+import {readClipboardText} from '../../../clipboard';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {Box, Panel, useDialogRows, useFilterableList} from '../../ui';
-import {useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
+import {sanitizePastedEntry, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
 import {useMcpImportSources} from './discovery';
 import {PasteSetup} from './paste';
 import {ImportSetup} from './import';
 import {EnvEditor} from './env-editor';
 import {DiscardForm} from './setup-ui';
-import {handleMcpFormKey, submitMcpFormStep, type McpForm} from './server-form';
+import {appendMcpFormText, handleMcpFormKey, submitMcpFormStep, type McpForm} from './server-form';
 import {fixMcpProblem, McpConfirmationDialog, type McpChoice, type McpServerActionContext} from './server-detail';
 import {buildMcpDialogChoices, McpManagerBody, useMcpManagerActions} from './manager-views';
+
+const mcpPasteDecoder = new TextDecoder();
 
 type View = 'Configured' | 'Discover' | 'Recommended';
 
@@ -127,7 +131,7 @@ export function McpManagerDialog(
       openForm(['Search official registry'], values => actions.run({type: 'search', query: values[0]!}));
   };
 
-  const formCallbacks = {openForm, ask, existingNames, setMessage};
+  const formCallbacks = {openForm, ask, existingNames, setMessage, setNoticeTone};
   const actionContext: McpServerActionContext = {
     run: actions.run,
     ask,
@@ -139,6 +143,7 @@ export function McpManagerDialog(
     clearFilter: () => list.clearFilter(),
     setCursor: index => list.setIndex(index),
     setMessage,
+    setNoticeTone,
     justAdded,
   };
 
@@ -342,13 +347,53 @@ export function McpManagerDialog(
     {isActive: () => !isFallback() && !flow() && !discardForm()},
   );
 
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
+  const dialogActive = () => !isFallback() && !flow() && !discardForm();
+  const pasteEnabled = useInputEnabled(() => dialogActive() && !task.busy());
+  usePaste(event => {
+    if (!pasteEnabled() || form() || !list.filtering() || !canFilter()) return;
+    if (event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const clean = sanitizePastedEntry(mcpPasteDecoder.decode(event.bytes), false);
+    if (clean) list.appendQuery(clean);
+  });
+
   createKeybindings(
     {},
     {
-      isActive: () => !isFallback() && !flow() && !discardForm(),
+      isActive: dialogActive,
       onKey: (text, key) => {
-        if (task.busy() || key.eventType === 'release' || key.ctrl || key.meta || key.escape || key.return) return;
-        if (form()) return handleMcpFormKey(text, key, setForm, setMessage);
+        if (task.busy() || key.eventType === 'release' || key.escape || key.return) return;
+        if (form()) {
+          return handleMcpFormKey(text, key, setForm, setMessage, {
+            isActive: () => dialogActive() && !task.busy() && Boolean(form()),
+            isMounted: () => mounted,
+          });
+        }
+        if ((key.ctrl || key.super || key.meta) && text.toLowerCase() === 'v' && list.filtering() && canFilter()) {
+          void readClipboardText()
+            .then(clipboard => {
+              if (
+                !mounted ||
+                !dialogActive() ||
+                task.busy() ||
+                form() ||
+                !list.filtering() ||
+                !canFilter() ||
+                !clipboard
+              )
+                return;
+              const clean = sanitizePastedEntry(clipboard, false);
+              if (clean) list.appendQuery(clean);
+            })
+            .catch(() => undefined);
+          return true;
+        }
+        if (key.ctrl || key.meta || key.super) return;
         if (!confirmation()) {
           if (list.filtering() && canFilter()) {
             if (key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
@@ -407,6 +452,7 @@ export function McpManagerDialog(
     props.onSubflowChange?.(
       Boolean(
         selected() ||
+        catalog() ||
         adding() ||
         problemsView() ||
         form() ||
@@ -414,6 +460,7 @@ export function McpManagerDialog(
         flow() ||
         discardForm() ||
         list.filtering() ||
+        list.query() ||
         view() !== 'Configured',
       ),
     );
@@ -507,6 +554,10 @@ export function McpManagerDialog(
       noticeTone={noticeTone()}
       progress={actions.progress}
       enterAction={enterAction()}
+      onPasteForm={raw => {
+        setMessage('');
+        appendMcpFormText(raw, setForm, true);
+      }}
     />
   );
 

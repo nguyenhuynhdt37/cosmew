@@ -108,6 +108,52 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
     });
   };
 
+  const wrappedVim = new WeakMap<
+    Record<string, (stroke: Keystroke) => boolean>,
+    Record<string, (stroke: Keystroke) => boolean>
+  >();
+  const wrapVim = (bindings: Record<string, (stroke: Keystroke) => boolean>) => {
+    let wrapped = wrappedVim.get(bindings);
+    if (wrapped) return wrapped;
+    wrapped = Object.fromEntries(
+      Object.entries(bindings).map(([action, handler]) => [
+        action,
+        (stroke: Keystroke) => {
+          if (!hasShortcutsRef() && !historySearch.isOpen()) {
+            if (images.selectedImage() !== null) {
+              if (
+                stroke.key === 'backspace' ||
+                stroke.key === 'delete' ||
+                stroke.key === 'escape' ||
+                stroke.key === 'left' ||
+                stroke.key === 'right' ||
+                stroke.key === 'down'
+              ) {
+                return false;
+              }
+              if (stroke.key !== 'enter') images.setSelectedImage(null);
+            } else if (
+              stroke.key === 'left' &&
+              !stroke.ctrl &&
+              !stroke.alt &&
+              !stroke.super &&
+              draftBuffer.current.cursor === 0 &&
+              client.imageAttachments().length > 0 &&
+              !draftBuffer.vim.pending &&
+              !draftBuffer.vim.count &&
+              draftBuffer.vim.mode === 'NORMAL'
+            ) {
+              return false;
+            }
+          }
+          return handler(stroke);
+        },
+      ]),
+    );
+    wrappedVim.set(bindings, wrapped);
+    return wrapped;
+  };
+
   createKeybindings(
     {
       Global: {
@@ -117,7 +163,8 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
         'app:toggleTodos': guarded(() => controls.bridge(options.onToggleTasks, 'task visibility is not connected')),
       },
       get Vim() {
-        return draftBuffer.vimBindings();
+        const bindings = draftBuffer.vimBindings();
+        return bindings ? wrapVim(bindings) : undefined;
       },
       Chat: {
         'chat:submit': guarded(() => enter()),

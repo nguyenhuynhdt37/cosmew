@@ -1,11 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 import {useWorkspaceReportClient} from '../../hooks/workspace-report';
+import {isRemoteClient} from '../../hooks/client-call';
 import {createEffect, createSignal, For, Show} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {Box, SectionHeader, Text, useUiTheme} from '../../ui';
+import {Box, safeText, SectionHeader, Text, useUiTheme, wrapText} from '../../ui';
 import {textRoles} from '../../ui/design';
 import {SettingsDialog} from '../settings';
 import {
@@ -47,16 +48,45 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
 
   // Settings owns Status/Usage keys; only /context scrolls here.
   const own = () => (options.isActive ?? true) && kind() === 'context';
+  const safeReportClient = isRemoteClient(reportClient)
+    ? reportClient
+    : new Proxy(reportClient, {
+        get(target, key, receiver) {
+          if (key === 'getWorkspaceDiff') {
+            return () => {
+              try {
+                return target.getWorkspaceDiff();
+              } catch {
+                return null;
+              }
+            };
+          }
+          const value = Reflect.get(target, key, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+  const currentRows = () => {
+    status();
+    return reportRows(safeReportClient, kind(), draft(), details());
+  };
+  const maxRowOffset = () => Math.max(0, currentRows().length - 1);
   useKeymap(
     {
       previous: () => setOffset(n => Math.max(0, n - 1)),
-      next: () => setOffset(n => n + 1),
+      next: () => setOffset(n => Math.min(maxRowOffset(), n + 1)),
       submit: () => options.onClose(),
     },
     {isActive: own},
   );
   createKeybindings(
-    {},
+    {
+      Select: {
+        'select:pageUp': () => void setOffset(n => Math.max(0, n - 8)),
+        'select:pageDown': () => void setOffset(n => Math.min(maxRowOffset(), n + 8)),
+        'select:first': () => void setOffset(0),
+        'select:last': () => void setOffset(maxRowOffset()),
+      },
+    },
     {
       isActive: own,
       onKey: (input, key) => {
@@ -67,7 +97,7 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
           return true;
         }
         if (key.pageDown) {
-          setOffset(n => n + 8);
+          setOffset(n => Math.min(maxRowOffset(), n + 8));
           return true;
         }
         if (key.pageUp) {
@@ -84,8 +114,7 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
     },
     /** Plain report rows (headless callers, tests); computed on demand, the panels draw their own views. */
     get rows() {
-      status();
-      return reportRows(reportClient, kind(), draft(), details());
+      return currentRows();
     },
     get details() {
       return details();
@@ -102,6 +131,33 @@ export interface UsageProps {
   visibleRows?: number;
 }
 
+function ContextDetailsView(props: {rows: readonly string[]; offset: number; width?: number; visibleRows?: number}) {
+  const theme = useTheme();
+  const terminal = useTerminalSize();
+  const muted = () => theme.color('foregroundMuted');
+  const width = () => props.width ?? terminal().columns;
+  const limit = () => Math.max(4, props.visibleRows ?? Math.max(6, (terminal().rows || 24) - 6));
+  const lines = () => {
+    const maxWidth = Math.max(10, width() - 4);
+    return props.rows.flatMap(row => {
+      const clean = safeText(row);
+      return clean ? wrapText(clean, maxWidth) : [''];
+    });
+  };
+  const maxOffset = () => Math.max(0, lines().length - limit());
+  const start = () => Math.min(props.offset, maxOffset());
+  const end = () => Math.min(lines().length, start() + limit());
+  return (
+    <Box flexDirection="column" paddingLeft={2} width={props.width}>
+      <SectionHeader title="Context · details" />
+      <For each={lines().slice(start(), end())}>{line => <Text wrap="truncate-end">{line || ' '}</Text>}</For>
+      <Text color={muted()} wrap="truncate-end">
+        {`${lines().length ? start() + 1 : 0}–${end()}/${lines().length} · d summary · ↑/↓ scroll · Enter/Esc close`}
+      </Text>
+    </Box>
+  );
+}
+
 export function Usage(props: UsageProps) {
   const client = useClient();
   return (
@@ -109,7 +165,14 @@ export function Usage(props: UsageProps) {
       when={props.state.kind === 'context'}
       fallback={<SettingsDialog width={props.width} initialTab={props.state.kind === 'status' ? 'Status' : 'Usage'} />}
     >
-      <ContextBlockView block={contextBlock(client)} width={props.width} />
+      <Show when={props.state.details} fallback={<ContextBlockView block={contextBlock(client)} width={props.width} />}>
+        <ContextDetailsView
+          rows={props.state.rows}
+          offset={props.state.offset}
+          width={props.width}
+          visibleRows={props.visibleRows}
+        />
+      </Show>
     </Show>
   );
 }

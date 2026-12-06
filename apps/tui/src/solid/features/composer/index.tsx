@@ -202,6 +202,12 @@ export function ComposerView(props: ComposerViewProps) {
   const commandStart = () => slashCommand()?.[1]?.length ?? 0;
   const commandEnd = () => slashCommand()?.[0].length ?? 0;
   const displayCursor = () => Math.max(0, props.controller.draft.cursor - (mode() === 'prompt' ? 0 : 1));
+  const placeholder = createMemo(() => {
+    const text = safeText(hint());
+    if (!text) return {first: ' ', rest: ''};
+    const end = nextGrapheme(text, 0);
+    return {first: text.slice(0, end), rest: text.slice(end)};
+  });
   const marker = () => (mode() === 'bash' ? '! ' : '❯ ');
   // Reserve a cell at the wrap edge for the caret.
   const rows = createMemo(() => visualRows(displayValue(), innerWidth() - 1));
@@ -247,18 +253,26 @@ export function ComposerView(props: ComposerViewProps) {
         fallback={
           <Show when={props.controller.search}>
             {search => {
-              const found = () =>
-                search().entries.filter(e =>
-                  e.content.toLocaleLowerCase().includes(search().query.toLocaleLowerCase()),
-                );
+              const found = createMemo(
+                () =>
+                  props.controller.searchFound ??
+                  search().entries.filter(e =>
+                    e.content.toLocaleLowerCase().includes(search().query.toLocaleLowerCase()),
+                  ),
+              );
+              const matches = createMemo(() => found().map(e => e.content));
+              const timestamps = createMemo(() => {
+                const items = found();
+                return items.some(e => e.timestamp) ? items.map(e => e.timestamp) : undefined;
+              });
               return (
                 <Box flexDirection="column" width={outerWidth()} minWidth={0}>
                   <QueuedMessages messages={props.controller.queued} width={outerWidth()} />
                   {props.activity}
                   <History
                     query={search().query}
-                    matches={found().map(e => e.content)}
-                    timestamps={found().some(e => e.timestamp) ? found().map(e => e.timestamp) : undefined}
+                    matches={matches()}
+                    timestamps={timestamps()}
                     scope={search().scope}
                     selected={search().selected}
                     width={outerWidth()}
@@ -325,8 +339,8 @@ export function ComposerView(props: ComposerViewProps) {
                 <Text wrap="truncate-end">
                   <Text color={promptColor()}>{marker()}</Text>
                   <Text color={theme.color('foregroundSubtle')}>
-                    <Text inverse={isActive()}>{safeText(hint()).slice(0, 1) || ' '}</Text>
-                    {truncateText(safeText(hint()).slice(1), Math.max(1, outerWidth() - 3))}
+                    <Text inverse={isActive()}>{placeholder().first}</Text>
+                    {truncateText(placeholder().rest, Math.max(1, outerWidth() - 2 - textWidth(placeholder().first)))}
                   </Text>
                 </Text>
               }

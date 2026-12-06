@@ -14,6 +14,7 @@ import {TextLine, safeText} from './text-line';
 import {KeyHint} from './key-hint';
 import {ListPicker, type PickerItem} from './list-picker';
 import {PanelTabs, type PanelTabsProps} from './panel-tabs';
+import {backspaceUnicode} from './use-filterable-list';
 import {readClipboardText} from '../../clipboard';
 import {describeDialogError} from '../../core/features/picker/errors';
 export {describeDialogError} from '../../core/features/picker/errors';
@@ -184,8 +185,12 @@ export function sanitizePastedEntry(raw: string, stripWhitespace: boolean): stri
 
 export function TextEntry(props: {
   label: string;
-  onSubmit(value: string): void;
+  onSubmit(value: string): unknown;
   onCancel?: () => void;
+  /** Clear the input after a valid submission unless the caller returns `false` (default `true`). */
+  clearOnSubmit?: boolean;
+  /** Optional synchronous validator; returning an error string preserves the current input. */
+  validate?: (value: string) => string | undefined;
   hidden?: boolean;
   /** When `hidden` is true, reveal the last N characters once length > N (e.g. 4 for API keys). */
   revealLast?: number;
@@ -203,12 +208,14 @@ export function TextEntry(props: {
 }) {
   const theme = useTheme();
   const [value, setValue] = createSignal(props.initialValue ?? '');
+  const [validationError, setValidationError] = createSignal('');
   const maxLength = () => props.maxLength ?? 2048;
   const appendText = (raw: string, fromPaste: boolean) => {
     const clean = fromPaste
       ? sanitizePastedEntry(raw, Boolean(props.stripWhitespace))
       : safeText(raw).replace(/[\r\n]/g, '');
     if (!clean) return;
+    setValidationError('');
     setValue(previous => {
       const combined = previous + clean;
       const normalized = fromPaste && props.stripWhitespace ? combined.trim() : combined;
@@ -216,6 +223,7 @@ export function TextEntry(props: {
     });
   };
   let pastingClipboard = false;
+  let submitting = false;
   let mounted = true;
   onCleanup(() => {
     mounted = false;
@@ -248,11 +256,42 @@ export function TextEntry(props: {
     {
       Select: {
         'select:accept': () => {
-          const submitted = props.stripWhitespace ? value().trim() : value();
-          if (props.allowEmpty || submitted.trim()) {
-            setValue('');
-            props.onSubmit(submitted);
+          if (submitting) return;
+          const raw = value();
+          const submitted = props.stripWhitespace ? raw.trim() : raw;
+          if (!props.allowEmpty && !submitted.trim()) return;
+          if (props.validate) {
+            const problem = props.validate(submitted);
+            if (problem) {
+              setValidationError(problem);
+              return;
+            }
           }
+          setValidationError('');
+          let result: unknown;
+          try {
+            result = props.onSubmit(submitted);
+          } catch (error) {
+            setValidationError(describeDialogError(error));
+            return;
+          }
+          if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+            submitting = true;
+            void Promise.resolve(result)
+              .then(
+                resolved => {
+                  if (mounted && resolved !== false && props.clearOnSubmit !== false && value() === raw) setValue('');
+                },
+                error => {
+                  if (mounted) setValidationError(describeDialogError(error));
+                },
+              )
+              .finally(() => {
+                submitting = false;
+              });
+            return;
+          }
+          if (result !== false && props.clearOnSubmit !== false && value() === raw) setValue('');
         },
         ...(props.onCancel
           ? {
@@ -284,8 +323,10 @@ export function TextEntry(props: {
           key.rightArrow
         )
           return;
-        if (key.backspace || key.delete) setValue(previous => Array.from(previous).slice(0, -1).join(''));
-        else if (input) appendText(input, input.length > 1 || /[\r\n]/.test(input));
+        if (key.backspace || key.delete) {
+          setValidationError('');
+          setValue(previous => backspaceUnicode(previous));
+        } else if (input) appendText(input, input.length > 1 || /[\r\n]/.test(input));
         else return;
         return true;
       },
@@ -303,6 +344,7 @@ export function TextEntry(props: {
           {examples => <TextLine color={theme.color('foregroundMuted')}>{examples()}</TextLine>}
         </Show>
       </Show>
+      <Show when={validationError()}>{err => <TextLine color={theme.color('warning')}>{err()}</TextLine>}</Show>
       {props.hint ? <KeyHint keys="" label={props.hint} /> : <KeyHint keys="Enter Esc" label="save · close" />}
     </>
   );

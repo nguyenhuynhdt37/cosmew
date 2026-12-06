@@ -81,7 +81,7 @@ const compactModes: Record<PermissionMode, string> = {
 export function ComposerFooter(props: ComposerFooterProps) {
   const ui = useUiTheme();
   const theme = useTheme();
-  const inset = () => (props.busy && props.width <= 40 ? 0 : 2);
+  const inset = () => (props.width <= 2 || (props.busy && props.width <= 40) ? 0 : 2);
   const contentWidth = () => Math.max(1, props.width - 2);
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
@@ -161,7 +161,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
   });
 
   const statusLine = () => (
-    <Box width={props.width} paddingLeft={inset()} flexShrink={0}>
+    <Box width={props.width} paddingLeft={inset()} flexShrink={0} minWidth={0}>
       <Text color={ui.color('dim')} minWidth={0} wrap="truncate-end">
         <For each={parts()}>
           {(part, index) => (
@@ -179,12 +179,14 @@ export function ComposerFooter(props: ComposerFooterProps) {
     <Switch fallback={statusLine()}>
       <Match when={props.exitKey}>
         {key => (
-          <Box paddingLeft={props.width >= 20 ? 2 : 0} width={props.width} flexShrink={0}>
-            <KeyHint
-              keys={props.width < 24 ? `Press ${key().replace('+', '-')}` : key()}
-              label={props.width < 24 ? 'again' : 'again to exit'}
-              essential
-            />
+          <Box paddingLeft={props.width >= 20 ? 2 : 0} width={props.width} flexShrink={0} minWidth={0}>
+            <Text wrap="truncate-end" minWidth={0}>
+              <KeyHint
+                keys={props.width < 24 ? `Press ${key().replace('+', '-')}` : key()}
+                label={props.width < 24 ? 'again' : 'again to exit'}
+                essential
+              />
+            </Text>
           </Box>
         )}
       </Match>
@@ -212,18 +214,25 @@ export function ComposerFooter(props: ComposerFooterProps) {
         }
       </Match>
       <Match when={props.message}>
-        {message => (
-          <Box flexDirection="column" width={props.width}>
-            <Box paddingLeft={2} width={props.width}>
-              <NoticeLine width={contentWidth()} text={message()} />
+        {message => {
+          const pad = () => (props.width >= 4 ? 2 : 0);
+          return (
+            <Box flexDirection="column" width={props.width} minWidth={0}>
+              <Box paddingLeft={pad()} width={props.width} minWidth={0}>
+                <NoticeLine width={Math.max(1, props.width - pad())} text={message()} />
+              </Box>
+              <Show when={props.busy}>{statusLine()}</Show>
             </Box>
-            <Show when={props.busy}>{statusLine()}</Show>
-          </Box>
-        )}
+          );
+        }}
       </Match>
       <Match when={props.remaining != null && !props.context}>
-        <Box width={props.width} paddingLeft={2} justifyContent="flex-end">
-          <Text color={ui.color('dim')}>{`Context left until auto-compact: ${props.remaining}%`}</Text>
+        <Box width={props.width} paddingLeft={props.width >= 4 ? 2 : 0} justifyContent="flex-end" minWidth={0}>
+          <Text
+            color={ui.color('dim')}
+            wrap={props.width < 20 ? 'truncate-end' : 'wrap'}
+            minWidth={0}
+          >{`Context left until auto-compact: ${props.remaining}%`}</Text>
         </Box>
       </Match>
     </Switch>
@@ -233,7 +242,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
 function ShortcutList(props: {columns: readonly (readonly string[])[]; width: number}) {
   const terminal = useTerminalSize();
   const [offset, setOffset] = createSignal(0);
-  const width = () => Math.max(1, props.width - 4);
+  const padding = () => (props.width >= 6 ? 1 : 0);
+  const width = () => Math.max(1, props.width - padding() * 4);
   const rows = createMemo(() => {
     if (width() >= 76) {
       const sizes = shortcutWidths(width());
@@ -267,12 +277,13 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
       );
     const result: string[] = [];
     const columnWidth = Math.floor((width() - 2) / 2);
-    const short = compact.filter(line => stringCells(line) <= columnWidth);
+    const short = columnWidth >= 1 ? compact.filter(line => stringCells(line) <= columnWidth) : [];
     for (let at = 0; at < short.length; at += 2) {
       const left = short[at]!;
       result.push(short[at + 1] ? left + ' '.repeat(columnWidth + 2 - stringCells(left)) + short[at + 1] : left);
     }
-    for (const line of compact) if (stringCells(line) > columnWidth) result.push(...wrapText(line, width()));
+    for (const line of compact)
+      if (columnWidth < 1 || stringCells(line) > columnWidth) result.push(...wrapText(line, width()));
     return result;
   });
   const available = () => Math.max(2, terminal().rows - 7);
@@ -296,26 +307,33 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
   return (
     <Box
       width={props.width}
-      paddingX={1}
+      paddingX={padding()}
+      minWidth={0}
       flexDirection="column"
       onMouseScroll={event => {
         if (event.scroll) scroll(event.scroll.direction === 'up' ? -1 : 1);
       }}
     >
       <DialogFrame
-        width={Math.max(1, props.width - 2)}
+        width={Math.max(1, props.width - padding() * 2)}
         ruleGlyph={false}
         header={{title: 'Shortcuts · Esc close'}}
         body={
           <For each={rows().slice(first(), first() + limit())}>
             {label => (
-              <Text color={ui.color('dim')} wrap="truncate-end">
+              <Text color={ui.color('dim')} wrap="truncate-end" minWidth={0}>
                 {label}
               </Text>
             )}
           </For>
         }
-        footer={clipped() ? <KeyHint keys="PgUp/PgDn" label={`· +${rows().length - limit()} more lines`} /> : undefined}
+        footer={
+          clipped() ? (
+            <Text wrap="truncate-end" minWidth={0}>
+              <KeyHint keys="PgUp/PgDn" label={`· +${rows().length - limit()} more lines`} />
+            </Text>
+          ) : undefined
+        }
       />
     </Box>
   );

@@ -61,6 +61,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
     // Streaming publishes drive the spinner when possible. Only a quiet
     // stream needs its own wakeup, and it only mutates the activity label.
     heartbeat = setTimeout(pulseActivity, interval);
+    heartbeat.unref?.();
   };
 
   const nextUsage = createMemo(
@@ -123,6 +124,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
     };
     if (deferredFromOverlay) {
       const timer = setTimeout(apply, 0);
+      timer.unref?.();
       onCleanup(() => {
         cancelled = true;
         clearTimeout(timer);

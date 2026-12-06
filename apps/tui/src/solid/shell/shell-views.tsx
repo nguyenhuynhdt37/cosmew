@@ -15,6 +15,7 @@ import {TranscriptViewport} from '../features/transcript/viewport';
 import {Welcome, WelcomeHero} from '../features/welcome';
 import {heroLayout} from '../../core/features/welcome/hero-logic';
 import type {SessionUsageDisplay} from '../../core/features/usage/logic';
+import {splitEditorCommand} from '../editor';
 import {Box, Spinner, TextLine, spinnerTip} from '../ui';
 
 export interface ShellTranscriptPaneProps {
@@ -115,7 +116,9 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
               )}
               onExitDetailed={props.onExitDetailed}
               editorName={
-                (process.env.VISUAL || process.env.EDITOR || '').trim().split(/\s+/)[0]?.split('/').pop() || undefined
+                splitEditorCommand(process.env.VISUAL || process.env.EDITOR || '')[0]
+                  ?.split(/[\\/]/)
+                  .pop() || undefined
               }
               onOpenEditor={() => {
                 if (!(process.env.VISUAL || process.env.EDITOR || '').trim()) {
@@ -195,7 +198,7 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
         <DiffSidePanel
           report={props.diff.report()}
           width={props.diffPanelWidth}
-          height={Math.max(1, props.terminal().rows - 6)}
+          height={props.terminal().rows > 0 ? Math.max(1, props.terminal().rows - 6) : undefined}
           isActive={!props.overlay.active && !props.detailed()}
           focused={props.diffHasFocus()}
           onFocus={() => props.onSetDiffFocused(true)}

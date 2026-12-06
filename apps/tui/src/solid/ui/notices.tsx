@@ -59,14 +59,14 @@ export function useNotices(limit = 16, {subscribeSubagents = true, durationMs = 
       items.slice(0, Math.max(0, items.length - keep)).forEach(dropped => clearTimer(dropped.id));
       return items.slice(-keep);
     });
-    if (durationMs > 0)
-      timers.set(
-        item.id,
-        setTimeout(() => {
-          timers.delete(item.id);
-          setNotices(items => items.filter(other => other.id !== item.id));
-        }, durationMs),
-      );
+    if (durationMs > 0) {
+      const timer = setTimeout(() => {
+        timers.delete(item.id);
+        setNotices(items => items.filter(other => other.id !== item.id));
+      }, durationMs);
+      (timer as {unref?: () => void}).unref?.();
+      timers.set(item.id, timer);
+    }
   };
   useEvents({
     subagent: notice => {

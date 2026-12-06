@@ -11,9 +11,13 @@ import {useTheme} from '../../contexts/theme';
 import {DialogBody, DialogFrame, KeyHint, TextLine, safeText, truncateText, useDialogRows, wrapText} from '../../ui';
 import {Dialog, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
+import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} from './text-cursor';
 export {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
+const OTHER_MAX_LENGTH = 2000;
+
 export interface QuestionDialogProps extends DialogProps {
   questionId?: string;
+  readClipboard?: () => Promise<string | undefined>;
 }
 export function QuestionDialog(props: QuestionDialogProps) {
   const client = useFutrynClient();
@@ -40,8 +44,13 @@ const SUBMIT = 'Submit';
 export function QuestionRequestDialog({
   request,
   dismissOnUnmount = true,
+  readClipboard,
   ...props
-}: DialogProps & {request: PendingQuestion; dismissOnUnmount?: boolean}) {
+}: DialogProps & {
+  request: PendingQuestion;
+  dismissOnUnmount?: boolean;
+  readClipboard?: () => Promise<string | undefined>;
+}) {
   const client = useFutrynClient();
   const router = useOverlay();
   const owner = router.active?.content;
@@ -55,13 +64,16 @@ export function QuestionRequestDialog({
   const compact = () => (dialogRows() ?? 24) < 18 || size.width < 48;
   const [state, setState] = createSignal(stateFor(request));
   const [cursors, setCursors] = createSignal<number[]>(request.questions.map(() => 0));
+  const [otherCursors, setOtherCursors] = createSignal<number[]>(request.questions.map(() => 0));
   const [review, setReview] = createSignal(false);
   const several = request.questions.length > 1;
-  const dismiss = () =>
+  const dismiss = () => {
+    if (task.busy()) return;
     void task.run(async () => {
       await callClient(client, 'dismissQuestion', request.questionId);
       if (!client.listPendingQuestions().length) close();
     });
+  };
   onCleanup(() => {
     if (dismissOnUnmount && client.listPendingQuestions().some(q => q.questionId === request.questionId))
       void callClient(client, 'dismissQuestion', request.questionId).catch(() => {});
@@ -70,66 +82,111 @@ export function QuestionRequestDialog({
   const answer = () => state().answers[state().tab]!;
   const cursor = () => cursors()[state().tab] ?? 0;
   const setCursor = (value: number) => setCursors(all => all.map((c, i) => (i === state().tab ? value : c)));
+  const otherCursor = () => otherCursors()[state().tab] ?? answer().other.length;
+  const setOtherCursor = (value: number) => setOtherCursors(all => all.map((c, i) => (i === state().tab ? value : c)));
   const otherRow = () => question().options.length;
   const doneRow = () => (question().multiple ? otherRow() + 1 : -1);
   const rowCount = () => otherRow() + 1 + (question().multiple ? 1 : 0);
   const chatRow = () => rowCount();
   const update = (next: ReturnType<typeof answer>) =>
     setState(s => ({...s, answers: s.answers.map((a, i) => (i === s.tab ? next : a))}));
-  const submit = () =>
+  const applyOtherEdit = (next?: {text: string; cursor: number}) => {
+    if (!next) return;
+    if (next.text !== answer().other) {
+      update({...answer(), other: next.text});
+      if (task.message()) task.setMessage('');
+    }
+    setOtherCursor(next.cursor);
+  };
+  const submit = () => {
+    if (task.busy()) return;
+    const result = collect(request, state());
+    if (!result.ok) {
+      setState(s => ({...s, tab: result.missing}));
+      setReview(false);
+      task.setMessage('Answer every question, or Esc to dismiss.');
+      return;
+    }
     void task.run(async () => {
-      const result = collect(request, state());
-      if (!result.ok) {
-        setState(s => ({...s, tab: result.missing}));
-        setReview(false);
-        task.setMessage('Answer every question, or Esc to dismiss.');
-        return;
-      }
       await callClient(client, 'answerQuestion', request.questionId, result.answers);
       if (!client.listPendingQuestions().length) close();
     });
+  };
   const goTo = (tab: number) => {
+    if (task.busy()) return;
+    task.setMessage('');
     setReview(tab >= request.questions.length);
     setState(s => ({...s, tab: Math.min(tab, request.questions.length - 1)}));
   };
   /** One question() answered: the last (or only) one submits, otherwise move on. */
   const advance = (next: ReturnType<typeof answer>) => {
+    if (task.busy()) return;
     const answers = state().answers.map((a, i) => (i === state().tab ? next : a));
     if (!several) {
       const result = collect(request, {...state(), answers});
-      if (!result.ok) return;
+      if (!result.ok) {
+        task.setMessage('Select an option or type an answer, or Esc to dismiss.');
+        return;
+      }
       void task.run(async () => {
         await callClient(client, 'answerQuestion', request.questionId, result.answers);
         if (!client.listPendingQuestions().length) close();
       });
-    } else goTo(state().tab + 1);
+    } else {
+      if (!answersFor(question(), next).length) {
+        task.setMessage('Select an option or type an answer, or Esc to dismiss.');
+        return;
+      }
+      task.setMessage('');
+      goTo(state().tab + 1);
+    }
   };
   const activate = () => {
-    if (review()) return;
+    if (task.busy() || review()) return;
     if (cursor() === chatRow()) {
       dismiss();
       return;
     }
     if (cursor() === doneRow()) return advance(answer());
     if (cursor() === otherRow()) {
-      if (!answer().other.trim()) return;
+      if (!answer().other.trim()) {
+        task.setMessage(
+          question().multiple && answer().chosen.length
+            ? 'Type a custom answer or select Next to continue.'
+            : 'Type an answer or select an option, or Esc to dismiss.',
+        );
+        return;
+      }
       const next = {...answer(), chosen: question().multiple ? answer().chosen : []};
       update(next);
+      task.setMessage('');
       return question().multiple ? undefined : advance(next);
     }
     const next = choose(question(), answer(), cursor());
     update(next);
+    if (!question().multiple) setOtherCursor(0);
+    task.setMessage('');
     if (!question().multiple) advance(next);
   };
   const rows = () => (review() ? 2 : chatRow() + 1);
   const [reviewCursor, setReviewCursor] = createSignal(0);
   useKeymap({
     close: () => {
+      if (task.busy()) return;
       dismiss();
     },
-    previous: () => (review() ? setReviewCursor(c => (c + 1) % 2) : setCursor((cursor() + rows() - 1) % rows())),
-    next: () => (review() ? setReviewCursor(c => (c + 1) % 2) : setCursor((cursor() + 1) % rows())),
+    previous: () => {
+      if (task.busy()) return;
+      if (review()) setReviewCursor(c => (c + 1) % 2);
+      else setCursor((cursor() + rows() - 1) % rows());
+    },
+    next: () => {
+      if (task.busy()) return;
+      if (review()) setReviewCursor(c => (c + 1) % 2);
+      else setCursor((cursor() + 1) % rows());
+    },
     submit: () => {
+      if (task.busy()) return;
       if (!review()) return activate();
       if (reviewCursor() === 0) submit();
       else {
@@ -138,8 +195,15 @@ export function QuestionRequestDialog({
     },
   });
   const typing = () => !review() && cursor() === otherRow();
+  const pasteOtherFromClipboard = useInlinePaste({
+    active: () => !task.busy() && typing(),
+    readClipboard,
+    onText: raw =>
+      applyOtherEdit(insertAtCursor({text: answer().other, cursor: otherCursor()}, raw, true, OTHER_MAX_LENGTH)),
+  });
   // Tabs: Tab / Shift+Tab always switch question(); ←/→ too, unless the free-text row is being typed into.
   const switchTab = (stroke: {key: string}, step: 1 | -1) => {
+    if (task.busy()) return;
     if (!several || (typing() && (stroke.key === 'left' || stroke.key === 'right'))) return false;
     const count = request.questions.length + 1;
     const at = review() ? request.questions.length : state().tab;
@@ -152,21 +216,32 @@ export function QuestionRequestDialog({
     {},
     {
       onKey: (input, key) => {
-        if (key.eventType === 'release' || key.ctrl || key.meta) return;
+        if (key.eventType === 'release' || task.busy()) return;
+        if (typing()) {
+          const result = applyCursorEditKey(
+            {text: answer().other, cursor: otherCursor()},
+            input,
+            key,
+            OTHER_MAX_LENGTH,
+            pasteOtherFromClipboard,
+          );
+          if (result.next) applyOtherEdit(result.next);
+          return result.handled ? true : undefined;
+        }
         if (
-          !typing() ||
-          key.escape ||
-          key.return ||
-          key.tab ||
-          key.upArrow ||
-          key.downArrow ||
-          key.leftArrow ||
-          key.rightArrow
-        )
-          return;
-        if (key.backspace || key.delete) update({...answer(), other: Array.from(answer().other).slice(0, -1).join('')});
-        else if (input)
-          update({...answer(), other: (answer().other + safeText(input).replace(/\n/g, '')).slice(0, 2000)});
+          !review() &&
+          question().multiple &&
+          cursor() < otherRow() &&
+          !key.ctrl &&
+          !key.meta &&
+          !key.super &&
+          input === ' '
+        ) {
+          const next = choose(question(), answer(), cursor());
+          update(next);
+          task.setMessage('');
+          return true;
+        }
       },
     },
   );
@@ -184,7 +259,11 @@ export function QuestionRequestDialog({
     })),
     {
       id: 'other',
-      label: answer().other ? `${answer().other}${cursor() === otherRow() ? '▏' : ''}` : 'Type something.',
+      label: answer().other
+        ? cursor() === otherRow()
+          ? sliceCursorWindow(answer().other, otherCursor(), Math.max(4, width() - 6 - (question().multiple ? 4 : 0)))
+          : answer().other
+        : 'Type something.',
       muted: !answer().other,
       prefix: question().multiple && answer().other ? '[✔] ' : undefined,
     },

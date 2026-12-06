@@ -251,7 +251,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     if (background) engine.applyTerminalBackground(background);
     if (!runtime && !renderer) engine.applyTerminalBackground(await queryTerminalBackground({stdin, stdout}));
     if (stopping) return;
-    stopKeybindings = watchKeybindings({path: keybindingsPath(), store: keymapStore, logPath: keybindingsLogPath()});
+    stopKeybindings = watchKeybindings({
+      path: () => keybindingsPath(),
+      store: keymapStore,
+      logPath: () => keybindingsLogPath(),
+    });
     if (!renderer && !hostMultiplexer()) output = frameOutputStream(stdout as NodeJS.WriteStream);
     renderer ??= await createCliRenderer({
       stdin: stdin as NodeJS.ReadStream,

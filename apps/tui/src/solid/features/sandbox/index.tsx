@@ -8,7 +8,7 @@ import {useClient as useFutrynClient, useClientState} from '../../contexts/clien
 import {createKeybindings as useKeybindings} from '../../contexts/keymap';
 import {Panel, TextLine} from '../../ui';
 import {useTheme} from '../../contexts/theme';
-import {useDialogSize, type DialogProps} from '../picker';
+import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {SANDBOX_TABS, SANDBOX_MODES, activeSandboxMode, dependencyRows} from '../../../core/features/sandbox/logic';
 
 export function SandboxDialog(props: DialogProps) {
@@ -16,6 +16,7 @@ export function SandboxDialog(props: DialogProps) {
   const {color} = useTheme();
   const state = useClientState();
   const size = useDialogSize(props);
+  const task = useDialogTask();
   const sandbox = createMemo(() => {
     state.revision();
     return client.permissionSettings().sandbox;
@@ -41,28 +42,36 @@ export function SandboxDialog(props: DialogProps) {
     });
   });
   const moveTab = (delta: number) => {
+    if (task.busy()) return;
     setTab(at => (at + delta + SANDBOX_TABS.length) % SANDBOX_TABS.length);
     setCursor(0);
   };
   const count = () => (tab() === 0 ? 3 : tab() === 2 ? 2 : 1);
-  useKeybindings({
-    Tabs: {'tabs:next': () => moveTab(1), 'tabs:previous': () => moveTab(-1)},
-    Select: {
-      'select:next': () => void setCursor(at => (at + 1) % count()),
-      'select:previous': () => void setCursor(at => (at + count() - 1) % count()),
-      'select:accept': () => {
-        void (async () => {
-          try {
-            if (tab() === 0) await callClient(client, 'updateSandbox', SANDBOX_MODES[cursor()]!.patch);
-            else if (tab() === 2) await callClient(client, 'updateSandbox', {allowUnsandboxedCommands: cursor() === 0});
-            setError('');
-          } catch {
-            setError('Could not save user sandbox settings.');
-          }
-        })();
+  const applySelection = () => {
+    const activeTab = tab();
+    const activeCursor = cursor();
+    if (activeTab !== 0 && activeTab !== 2) return;
+    void task.run(async () => {
+      try {
+        if (activeTab === 0) await callClient(client, 'updateSandbox', SANDBOX_MODES[activeCursor]!.patch);
+        else await callClient(client, 'updateSandbox', {allowUnsandboxedCommands: activeCursor === 0});
+        setError('');
+      } catch {
+        setError('Could not save user sandbox settings.');
+      }
+    });
+  };
+  useKeybindings(
+    {
+      Tabs: {'tabs:next': () => moveTab(1), 'tabs:previous': () => moveTab(-1)},
+      Select: {
+        'select:next': () => void setCursor(at => (at + 1) % count()),
+        'select:previous': () => void setCursor(at => (at + count() - 1) % count()),
+        'select:accept': applySelection,
       },
     },
-  });
+    {isActive: () => !task.busy()},
+  );
 
   const selectableItems = () =>
     tab() === 0
@@ -102,27 +111,24 @@ export function SandboxDialog(props: DialogProps) {
           labels={narrow() ? {Dependencies: 'Deps'} : undefined}
           tabs={SANDBOX_TABS}
           selected={SANDBOX_TABS[tab()]!}
+          isActive={!task.busy()}
           onSelect={value => {
-            setTab(SANDBOX_TABS.indexOf(value as (typeof SANDBOX_TABS)[number]));
-            setCursor(0);
+            if (task.busy()) return;
+            const next = SANDBOX_TABS.indexOf(value as (typeof SANDBOX_TABS)[number]);
+            if (next >= 0) {
+              setTab(next);
+              setCursor(0);
+            }
           }}
         />
         <Show when={tab() === 0 || tab() === 2}>
-          <Box
-            flexDirection="column"
-            onMouseScroll={event => {
-              if (event.scroll)
-                setCursor(at => Math.max(0, Math.min(count() - 1, at + (event.scroll?.direction === 'up' ? -1 : 1))));
-            }}
-          >
-            <OptionList
-              width={size.width - 2}
-              cursor={cursor()}
-              onCursorChange={setCursor}
-              isActive={false}
-              items={selectableItems()}
-            />
-          </Box>
+          <OptionList
+            width={size.width - 2}
+            cursor={cursor()}
+            onCursorChange={setCursor}
+            isActive={!task.busy()}
+            items={selectableItems()}
+          />
         </Show>
         <Show when={tab() === 1}>
           <Box flexDirection="column">

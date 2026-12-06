@@ -34,6 +34,7 @@ import {
   OVERSCAN_ROWS,
   MIN_VIRTUAL_ITEMS,
   estimatedHeight,
+  isCompatibleCachedHeight,
   itemAt,
 } from '../../../core/features/transcript/viewport-logic';
 export {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
@@ -58,6 +59,7 @@ export function useTranscriptViewport(input: {
     input.showTurnDuration?.();
     return [0, 1, 2, 3].map(() => ({
       heights: new WeakMap<TranscriptItem, number>(),
+      byId: new Map<string, {height: number; item: TranscriptItem}>(),
       estimates: new WeakMap<TranscriptItem, number>(),
     }));
   });
@@ -65,15 +67,33 @@ export function useTranscriptViewport(input: {
   const offsets = createMemo(() => {
     revision();
     if (!enabled()) return [];
-    const {heights, estimates} = caches()[cacheIndex()]!;
-    const values = [0];
-    for (const item of input.items()) {
-      let estimate = estimates.get(item);
-      if (estimate === undefined) {
-        estimate = estimatedHeight(item, input.width(), input.detailed(), !!input.verbose?.());
-        estimates.set(item, estimate);
+    const bucket = caches()[cacheIndex()]!;
+    const items = input.items();
+    if (bucket.byId.size > Math.max(256, items.length * 2)) {
+      const activeIds = new Set(items.map(item => item.id));
+      for (const id of bucket.byId.keys()) {
+        if (!activeIds.has(id)) bucket.byId.delete(id);
       }
-      values.push(values.at(-1)! + (heights.get(item) ?? estimate));
+    }
+    const values = [0];
+    for (const item of items) {
+      let height = bucket.heights.get(item);
+      if (height === undefined) {
+        const remembered = bucket.byId.get(item.id);
+        if (remembered) {
+          if (isCompatibleCachedHeight(remembered.item, item)) height = remembered.height;
+          else bucket.byId.delete(item.id);
+        }
+      }
+      if (height === undefined) {
+        let estimate = bucket.estimates.get(item);
+        if (estimate === undefined) {
+          estimate = estimatedHeight(item, input.width(), input.detailed(), !!input.verbose?.());
+          bucket.estimates.set(item, estimate);
+        }
+        height = estimate;
+      }
+      values.push(values.at(-1)! + height);
     }
     return values;
   });
@@ -102,7 +122,7 @@ export function useTranscriptViewport(input: {
   const shownById = createMemo(() => new Map(shown().map(item => [item.id, item])));
   const measure = (ids: ReadonlySet<string>) => {
     if (!enabled()) return;
-    const {heights, estimates} = caches()[cacheIndex()]!;
+    const bucket = caches()[cacheIndex()]!;
     let changed = false;
     const highlighted = input.highlightedId?.();
     const mounted = shownById();
@@ -113,8 +133,14 @@ export function useTranscriptViewport(input: {
       if (!node || node.isDestroyed) continue;
       const height = node.height + TRANSCRIPT_ITEM_GAP;
       if (height <= TRANSCRIPT_ITEM_GAP) continue;
-      if ((heights.get(item) ?? estimates.get(item)) !== height) changed = true;
-      heights.set(item, height);
+      const remembered = bucket.byId.get(id);
+      const previous =
+        bucket.heights.get(item) ??
+        (remembered && isCompatibleCachedHeight(remembered.item, item) ? remembered.height : undefined) ??
+        bucket.estimates.get(item);
+      if (previous !== height) changed = true;
+      bucket.heights.set(item, height);
+      bucket.byId.set(id, {height, item});
     }
     if (changed) setRevision(value => value + 1);
   };
@@ -252,7 +278,98 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   let dirtyItems = new Set<string>();
   let measurementQueued = false;
   let disposed = false;
+  let scrollAnchor: {id: string; itemIndex: number; offsetInItem: number} | undefined;
+  let userScrolling = false;
+  let adjustingScroll = false;
+  let syncFromComposing = false;
   onCleanup(() => (disposed = true));
+  const captureAnchor = () => {
+    const node = scroll();
+    if (!node || node.isDestroyed) {
+      scrollAnchor = undefined;
+      return;
+    }
+    const scrollTop = node.scrollTop;
+    const height = node.viewport.height;
+    const behind = Math.max(0, node.scrollHeight - height - scrollTop);
+    if (behind <= 0 || scrollTop <= 0) {
+      scrollAnchor = undefined;
+      return;
+    }
+    const lead = leadingRows();
+    if (scrollTop < lead) {
+      scrollAnchor = undefined;
+      return;
+    }
+    const list = sourceItems();
+    if (window.enabled()) {
+      const values = window.offsets();
+      const contentTop = scrollTop - lead;
+      const itemIndex = itemAt(values, contentTop);
+      const item = list[itemIndex];
+      if (item) {
+        const el = anchors.get(item.id);
+        if (el && !el.isDestroyed && el.height > 0) {
+          const itemTop = rowWithin(el, node.content);
+          scrollAnchor = {id: item.id, itemIndex, offsetInItem: Math.max(0, scrollTop - itemTop)};
+        } else {
+          scrollAnchor = {id: item.id, itemIndex, offsetInItem: Math.max(0, contentTop - values[itemIndex]!)};
+        }
+        return;
+      }
+    } else {
+      let best: {id: string; itemIndex: number; offsetInItem: number} | undefined;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i]!;
+        const el = anchors.get(item.id);
+        if (!el || el.isDestroyed || el.height <= 0) continue;
+        const itemTop = rowWithin(el, node.content);
+        if (itemTop <= scrollTop) best = {id: item.id, itemIndex: i, offsetInItem: scrollTop - itemTop};
+        else break;
+      }
+      if (best) {
+        scrollAnchor = best;
+        return;
+      }
+    }
+    scrollAnchor = undefined;
+  };
+  const restoreAnchor = (node: ScrollBoxRenderable) => {
+    if (!scrollAnchor || lastBehind === undefined || lastBehind <= 0) return false;
+    const height = node.viewport.height;
+    const maxTop = Math.max(0, node.scrollHeight - height);
+    const el = anchors.get(scrollAnchor.id);
+    let anchorTop: number | undefined;
+    let maxOffset = scrollAnchor.offsetInItem;
+    if (el && !el.isDestroyed && el.height > 0) {
+      anchorTop = rowWithin(el, node.content);
+      maxOffset = Math.max(0, el.height - 1);
+    } else if (window.enabled()) {
+      const list = sourceItems();
+      const candidate = list[scrollAnchor.itemIndex];
+      const index =
+        candidate?.id === scrollAnchor.id
+          ? scrollAnchor.itemIndex
+          : list.findIndex(entry => entry.id === scrollAnchor!.id);
+      if (index >= 0) {
+        scrollAnchor.itemIndex = index;
+        anchorTop = leadingRows() + window.offsets()[index]!;
+      }
+    }
+    if (anchorTop === undefined) {
+      scrollAnchor = undefined;
+      return false;
+    }
+    const desired = Math.min(maxTop, Math.max(0, anchorTop + Math.min(scrollAnchor.offsetInItem, maxOffset)));
+    if (desired === node.scrollTop) return false;
+    adjustingScroll = true;
+    try {
+      node.scrollTo(desired);
+    } finally {
+      adjustingScroll = false;
+    }
+    return true;
+  };
   const measureItem = (id: string) => {
     dirtyItems.add(id);
     if (measurementQueued) return;
@@ -278,19 +395,24 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   });
   const packedWindows = new Set<(top: number, rows: number, composing: boolean) => void>();
   const sync = (fromLayout = false) => {
-    if (wheelBatch) return;
+    if (wheelBatch || adjustingScroll) return;
     const node = scroll();
     if (!node || node.isDestroyed) return;
-    const nextTop = node.scrollTop;
     const height = node.viewport.height;
     const nextRows = height || rows();
     const scrollHeight = node.scrollHeight;
     const resized = lastHeight !== undefined && scrollHeight !== lastHeight;
     lastHeight = scrollHeight;
-    const behind = Math.max(0, scrollHeight - height - nextTop);
     // Native scroll notifications precede the size callbacks in the same
     // layout. A changed extent identifies that sticky-scroll notification.
     const composing = fromLayout || resized;
+    if (composing && !userScrolling) restoreAnchor(node);
+    const nextTop = node.scrollTop;
+    const behind = Math.max(0, scrollHeight - height - nextTop);
+    if (!composing && !userScrolling && !syncFromComposing && lastTop !== undefined && nextTop !== lastTop) {
+      captureAnchor();
+    }
+    syncFromComposing = false;
     if (composing || nextTop !== lastTop || nextRows !== lastRows) {
       for (const update of packedWindows) update(nextTop, nextRows, composing);
     }
@@ -302,6 +424,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         syncQueued = true;
         queueMicrotask(() => {
           syncQueued = false;
+          syncFromComposing = true;
           if (!disposed) sync();
         });
       }
@@ -319,6 +442,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   };
   const configure = (node: ScrollBoxRenderable) => {
     lastTop = lastRows = lastBehind = lastHeight = undefined;
+    scrollAnchor = undefined;
+    userScrolling = adjustingScroll = syncFromComposing = false;
     setScroll(node);
     node.verticalScrollBar.onChange = () => sync();
     node.content.onSizeChange = () => {
@@ -328,25 +453,35 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     node.viewport.onSizeChange = () => sync(true);
     node.afterLayout(() => sync(true));
   };
-  const move = (delta: number) => {
-    scroll()?.scrollBy(delta);
+  const runUserScroll = (action: () => void) => {
+    userScrolling = true;
+    try {
+      action();
+      captureAnchor();
+    } finally {
+      userScrolling = false;
+    }
     sync();
   };
+  const move = (delta: number) => {
+    runUserScroll(() => scroll()?.scrollBy(delta));
+  };
   const bottom = () => {
-    scroll()?.scrollTo(Infinity);
-    sync();
+    runUserScroll(() => scroll()?.scrollTo(Infinity));
   };
   const jump = (itemIndex: number) => {
     const item = sourceItems()[itemIndex];
     if (!item) return;
-    const node = anchors.get(item.id);
-    if (node && !node.isDestroyed && scroll()) scroll()!.scrollTo(rowWithin(node, scroll()!.content));
-    else scroll()?.scrollTo((window.offsets()[itemIndex] ?? 0) + leadingRows());
-    sync();
+    runUserScroll(() => {
+      const node = anchors.get(item.id);
+      if (node && !node.isDestroyed && scroll()) scroll()!.scrollTo(rowWithin(node, scroll()!.content));
+      else scroll()?.scrollTo((window.offsets()[itemIndex] ?? 0) + leadingRows());
+    });
     scroll()?.afterLayout(() => {
       const fresh = anchors.get(item.id);
-      if (fresh && !fresh.isDestroyed && scroll()) scroll()!.scrollTo(rowWithin(fresh, scroll()!.content));
-      sync();
+      if (fresh && !fresh.isDestroyed && scroll()) {
+        runUserScroll(() => scroll()!.scrollTo(rowWithin(fresh, scroll()!.content)));
+      } else sync();
     });
   };
   const revealMatch = (found: SearchMatch) => {
@@ -366,9 +501,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         rowWithin(node, root.content) +
         wrapTextPreservingSpaces(excerpt.text.slice(0, excerpt.end), width()).split('\n').length -
         1;
-      if (row < root.scrollTop) root.scrollTo(row);
-      else if (row >= root.scrollTop + root.viewport.height) root.scrollTo(Math.max(0, row - root.viewport.height + 2));
-      sync();
+      if (row < root.scrollTop) runUserScroll(() => root.scrollTo(row));
+      else if (row >= root.scrollTop + root.viewport.height)
+        runUserScroll(() => root.scrollTo(Math.max(0, row - root.viewport.height + 2)));
+      else sync();
     };
     scroll()?.afterLayout(reveal);
   };
@@ -450,6 +586,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   });
   createEffect(() => {
     props.detailed;
+    scrollAnchor = undefined;
     setShowAll(false);
     setLegend(false);
     setSearching(false);
@@ -463,10 +600,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         'scroll:lineDown': () => move(1),
         'scroll:pageUp': () => move(-Math.max(1, Math.floor(viewRows() / 2))),
         'scroll:pageDown': () => move(Math.max(1, Math.floor(viewRows() / 2))),
-        'scroll:top': () => {
-          scroll()?.scrollTo(0);
-          sync();
-        },
+        'scroll:top': () => runUserScroll(() => scroll()?.scrollTo(0)),
         'scroll:bottom': bottom,
       },
     },
@@ -481,10 +615,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         'scroll:halfPageDown': () => move(Math.floor(viewRows() / 2)),
         'scroll:fullPageUp': () => move(-viewRows()),
         'scroll:fullPageDown': () => move(viewRows()),
-        'scroll:top': () => {
-          scroll()?.scrollTo(0);
-          sync();
-        },
+        'scroll:top': () => runUserScroll(() => scroll()?.scrollTo(0)),
         'scroll:bottom': bottom,
         'transcript:toggleShowAll': () => {
           if (props.inline) setShowAll(value => !value);
@@ -540,11 +671,11 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const content = scroll()?.content;
     if (node && !node.isDestroyed && content) {
       const y = rowWithin(node, content);
-      if (y < top()) scroll()?.scrollTo(y);
-      else if (y + node.height > top() + viewRows()) scroll()?.scrollTo(Math.max(0, y - viewRows() + 2));
-    }
-
-    sync();
+      if (y < top()) runUserScroll(() => scroll()?.scrollTo(y));
+      else if (y + node.height > top() + viewRows())
+        runUserScroll(() => scroll()?.scrollTo(Math.max(0, y - viewRows() + 2)));
+      else sync();
+    } else sync();
   };
   const content = () => (
     <ScrollCoordinates.Provider

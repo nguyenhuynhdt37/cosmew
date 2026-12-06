@@ -34,6 +34,7 @@ import {
   useUiTheme,
   wrapText,
 } from '../../ui';
+import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} from '../question/text-cursor';
 import {Dialog, PickerDialog, TextEntry, useDialogSize, useDialogTask, usePicker, type DialogProps} from '../picker';
 import {
   createsFile,
@@ -76,7 +77,9 @@ export interface PermissionsDialogProps extends DialogProps {
   toolName?: string;
   /** SDK has no denial-reason field. Host may deliver this text as user feedback after denying. */
   onDenied?: (reason: string, request: PermissionPromptRequest) => void;
+  readClipboard?: () => Promise<string | undefined>;
 }
+const AMEND_MAX_LENGTH = 2048;
 export function PermissionsDialog(props: PermissionsDialogProps) {
   const client = useFutrynClient();
   const state = useClientState();
@@ -94,6 +97,7 @@ export function PermissionRequestDialog({
   request,
   toolName,
   onDenied,
+  readClipboard,
   dismissOnUnmount = true,
   ...props
 }: PermissionsDialogProps & {request: PermissionPromptRequest; dismissOnUnmount?: boolean}) {
@@ -119,17 +123,44 @@ export function PermissionRequestDialog({
   const safeFirst = escalation || request.capability === 'settings.trust';
   const [cursor, setCursor] = createSignal(safeFirst ? items.length - 1 : 0);
   const [amending, setAmending] = createSignal(false);
+  const [amendText, setAmendText] = createSignal('');
+  const [amendCursor, setAmendCursor] = createSignal(0);
   onCleanup(() => {
     if (dismissOnUnmount && client.listPendingPermissions().some(r => r.approvalId === request.approvalId))
       void callClient(client, 'dismissPermissionDialog', request.approvalId).catch(() => {});
   });
-  const resolve = (decision: PermissionResolutionScope, reason = '') =>
+  const closeAmend = () => {
+    setAmending(false);
+    setAmendText('');
+    setAmendCursor(0);
+  };
+  const applyAmendEdit = (next?: {text: string; cursor: number}) => {
+    if (!next) return;
+    setAmendText(next.text);
+    setAmendCursor(next.cursor);
+  };
+  const pasteAmendFromClipboard = useInlinePaste({
+    active: () => !task.busy() && amending(),
+    readClipboard,
+    onText: raw =>
+      applyAmendEdit(insertAtCursor({text: amendText(), cursor: amendCursor()}, raw, true, AMEND_MAX_LENGTH)),
+  });
+  const resolve = (decision: PermissionResolutionScope, reason = '') => {
+    if (task.busy()) return;
     void task.run(async () => {
       await callClient(client, 'resolvePermission', request.approvalId, request.scopeHash, decision);
-      if (decision === 'deny') onDenied?.(reason, request);
+      if (decision === 'deny' && onDenied) {
+        try {
+          void Promise.resolve(onDenied(reason, request)).catch(() => {});
+        } catch {
+          /* Best-effort feedback callback after denial. */
+        }
+      }
       if (!client.listPendingPermissions().length) close();
     });
+  };
   const choose = (id: PermissionChoiceId) => {
+    if (task.busy()) return;
     if (id !== 'acceptEdits') return resolve(id);
     void task.run(async () => {
       await callClient(client, 'resolvePermission', request.approvalId, request.scopeHash, 'once');
@@ -139,37 +170,81 @@ export function PermissionRequestDialog({
   };
   const move = (delta: number) => void setCursor(current => (current + delta + items.length) % items.length);
   // Confirmation keys: Enter confirms the selection, ↑/↓ choose, Tab opens/closes the comment field, Shift+Tab takes the
-  // "accept edits for the session" choice (or closes the comment field). Esc is the shell's `confirm:no` (deny).
-  useKeybindings(
-    {
-      Confirmation: {
-        'confirm:no': () => resolve('deny'),
-        'confirm:previous': () => (amending() ? false : move(-1)),
-        'confirm:next': () => (amending() ? false : move(1)),
-        'confirm:yes': () => (amending() ? false : choose(items[cursor()]!.id)),
-        'confirm:amend': () => setAmending(value => !value),
-        'confirm:cycleMode': () => {
-          if (amending()) return setAmending(false);
-          const accept = items.find(item => item.id === 'acceptEdits');
-          if (accept) choose(accept.id);
-        },
+  // "accept edits for the session" choice (or closes the comment field). Esc cancels amending first before denying.
+  useKeybindings({
+    Confirmation: {
+      'confirm:no': () => {
+        if (task.busy()) return;
+        if (amending()) {
+          closeAmend();
+          return;
+        }
+        resolve('deny');
+      },
+      'confirm:previous': () => (task.busy() ? undefined : amending() ? false : move(-1)),
+      'confirm:next': () => (task.busy() ? undefined : amending() ? false : move(1)),
+      'confirm:yes': () => {
+        if (task.busy()) return;
+        if (amending()) {
+          resolve('deny', amendText());
+          return;
+        }
+        choose(items[cursor()]!.id);
+      },
+      'confirm:amend': () => {
+        if (task.busy()) return;
+        if (amending()) closeAmend();
+        else setAmending(true);
+      },
+      'confirm:cycleMode': () => {
+        if (task.busy()) return;
+        if (amending()) return closeAmend();
+        const accept = items.find(item => item.id === 'acceptEdits');
+        if (accept) choose(accept.id);
       },
     },
-    {isActive: () => !task.busy()},
-  );
+    Select: {
+      'select:cancel': () => {
+        if (task.busy()) return;
+        if (amending()) {
+          closeAmend();
+          return;
+        }
+        return false;
+      },
+      'select:accept': () => {
+        if (task.busy()) return;
+        if (amending()) {
+          resolve('deny', amendText());
+          return;
+        }
+        return false;
+      },
+    },
+  });
   useKeybindings(
     {},
     {
       onKey: (input, key) => {
-        if (key.eventType === 'release') return;
+        if (key.eventType === 'release' || task.busy()) return;
         if (key.ctrl && input === 'x') {
           void task.run(async () => {
             await callClient(client, 'revokeToolGrants');
           });
-          return;
+          return true;
         }
-        if (amending() || task.busy()) return;
-        if (key.ctrl || key.meta || key.tab) return;
+        if (amending()) {
+          const result = applyCursorEditKey(
+            {text: amendText(), cursor: amendCursor()},
+            input,
+            key,
+            AMEND_MAX_LENGTH,
+            pasteAmendFromClipboard,
+          );
+          if (result.next) applyAmendEdit(result.next);
+          return result.handled ? true : undefined;
+        }
+        if (key.ctrl || key.meta || key.super || key.tab) return;
         const at = items.findIndex(item => item.key === input);
         if (at >= 0) choose(items[at]!.id);
       },
@@ -328,11 +403,13 @@ export function PermissionRequestDialog({
       }
       options={
         amending() ? (
-          <TextEntry
-            label="Tell Cosmew what to do differently (optional)"
-            allowEmpty
-            onSubmit={reason => resolve('deny', reason)}
-          />
+          <>
+            <TextLine color={muted}>Tell Cosmew what to do differently (optional)</TextLine>
+            <TextLine wrap="truncate-end">
+              {`❯ ${sliceCursorWindow(amendText(), amendCursor(), Math.max(4, width() - 2))}`}
+            </TextLine>
+            <KeyHint keys="Enter" label="submit · Esc back" essential />
+          </>
         ) : (
           <OptionList
             items={optionItems()}

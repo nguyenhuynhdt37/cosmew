@@ -80,7 +80,7 @@ function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
           {(server, index) => (
             <Box
               flexDirection="column"
-              onMouseOver={() => {
+              onMouseDown={() => {
                 setCursor(first() + index());
                 setDetail(false);
               }}

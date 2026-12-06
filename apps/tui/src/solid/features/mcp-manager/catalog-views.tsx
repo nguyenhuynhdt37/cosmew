@@ -40,38 +40,49 @@ export function buildCatalogChoices(opts: {
           opts.setMessage('Open MCP servers and choose Set up manually.');
           return;
         }
-        opts.openForm(['Server name'], values => {
-          const name = values[0]!;
-          if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) {
-            opts.setMessage('Invalid server name. Use 1–32 letters, digits, underscores or hyphens.');
-            return;
-          }
-          if (recipe.kind === 'remote') {
-            opts.ask(
-              {
-                type: 'add',
-                name,
-                config: {transport: 'http', url: recipe.url},
-                source: opts.view === 'Recommended' ? 'recommended' : 'registry',
-                catalogId: cat.id,
-              },
-              `Add ${name} at ${recipe.url}? No download.`,
-            );
-          } else {
-            opts.ask(
-              {
-                type: 'install',
-                name,
-                packageName: recipe.packageName,
-                version: recipe.version,
-                ...(recipe.integrity ? {integrity: recipe.integrity} : {}),
-                ...(recipe.bin ? {bin: recipe.bin} : {}),
-                catalogId: cat.id,
-              },
-              `Install ${recipe.packageName}@${recipe.version} as ${name} in the private managed area? Integrity: ${recipe.integrity ?? 'host must resolve and verify'}. This downloads and may start the local server.`,
-            );
-          }
-        });
+        opts.openForm(
+          ['Server name'],
+          values => {
+            const name = values[0]!;
+            if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name)) {
+              opts.setMessage('Invalid server name. Use 1–32 letters, digits, underscores or hyphens.');
+              return;
+            }
+            if (recipe.kind === 'remote') {
+              opts.ask(
+                {
+                  type: 'add',
+                  name,
+                  config: {transport: 'http', url: recipe.url},
+                  source: opts.view === 'Recommended' ? 'recommended' : 'registry',
+                  catalogId: cat.id,
+                },
+                `Add ${name} at ${recipe.url}? No download.`,
+              );
+            } else {
+              opts.ask(
+                {
+                  type: 'install',
+                  name,
+                  packageName: recipe.packageName,
+                  version: recipe.version,
+                  ...(recipe.integrity ? {integrity: recipe.integrity} : {}),
+                  ...(recipe.bin ? {bin: recipe.bin} : {}),
+                  catalogId: cat.id,
+                },
+                `Install ${recipe.packageName}@${recipe.version} as ${name} in the private managed area? Integrity: ${recipe.integrity ?? 'host must resolve and verify'}. This downloads and may start the local server.`,
+              );
+            }
+          },
+          false,
+          undefined,
+          {
+            validate: values =>
+              !/^[a-zA-Z0-9_-]{1,32}$/.test(values[0]!)
+                ? 'Invalid server name. Use 1–32 letters, digits, underscores or hyphens.'
+                : undefined,
+          },
+        );
       },
     }));
   }

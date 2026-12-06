@@ -1,4 +1,4 @@
-import {createSignal} from 'solid-js';
+import {createMemo, createSignal} from 'solid-js';
 import {isSyntheticSystemNotification} from '@cosmew/contracts';
 import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
@@ -54,12 +54,23 @@ export function useHistorySearch(options: HistorySearchOptions) {
   let searchRef: SearchState | null = null;
   let historyRequest = 0;
 
-  const searchEntries = () => searchRef?.entries ?? [];
-  const matchesFor = (query: string) =>
-    searchEntries()
-      .map((e, i) => ({e, i}))
-      .filter(({e}) => e.content.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-      .map(({i}) => i);
+  const searchFilter = createMemo(
+    () => {
+      const current = search();
+      return current ? {entries: current.entries, query: current.query} : null;
+    },
+    null,
+    {
+      equals: (prev, next) =>
+        prev === next || (!!prev && !!next && prev.entries === next.entries && prev.query === next.query),
+    },
+  );
+  const found = createMemo(() => {
+    const state = searchFilter();
+    if (!state) return [] as PromptHistoryEntry[];
+    const needle = state.query.toLocaleLowerCase();
+    return state.entries.filter(entry => entry.content.toLocaleLowerCase().includes(needle));
+  });
 
   const setSearchState = (next: SearchState) => {
     searchRef = next;
@@ -104,7 +115,7 @@ export function useHistorySearch(options: HistorySearchOptions) {
   const searchMove = (step: number) => {
     const current = searchRef;
     if (!current) return;
-    const count = matchesFor(current.query).length;
+    const count = found().length;
     setSearchState({...current, selected: Math.max(0, Math.min(count - 1, current.selected + step))});
   };
 
@@ -140,13 +151,12 @@ export function useHistorySearch(options: HistorySearchOptions) {
   const acceptSearch = () => {
     const current = searchRef;
     if (!current) return false;
-    const found = matchesFor(current.query)[current.selected];
-    if (found === undefined) closeSearch(true);
+    const match = found()[current.selected];
+    if (!match) closeSearch(true);
     else {
-      const text = searchEntries()[found]!.content;
       searchRef = null;
       setSearch(null);
-      options.changeDraft(createPasteState(text), false);
+      options.changeDraft(createPasteState(match.content), false);
     }
   };
 
@@ -220,7 +230,8 @@ export function useHistorySearch(options: HistorySearchOptions) {
 
   const handleSearchKey = (text: string, key: Key): boolean => {
     if (!searchRef) return false;
-    if (key.backspace || key.delete) searchQuery(edit(createPasteState(searchRef.query), 'backspace').value);
+    if (key.ctrl && !key.meta && text.toLowerCase() === 'u') searchQuery('');
+    else if (key.backspace || key.delete) searchQuery(edit(createPasteState(searchRef.query), 'backspace').value);
     else if (!key.ctrl && !key.meta && !key.escape && !key.return && !key.tab && text)
       searchQuery(searchRef.query + safeText(text));
     return true;
@@ -228,6 +239,7 @@ export function useHistorySearch(options: HistorySearchOptions) {
 
   return {
     search,
+    found,
     isOpen: () => !!searchRef,
     isNavigating: () => !!navigation,
     resetNavigation: () => {

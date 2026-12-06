@@ -211,6 +211,7 @@ export function SolidShell(props: SolidShellProps) {
     terminalColumns: () => terminal().columns,
     diffOpen,
     setDiffOpen,
+    setDiffFocused,
     reset,
     submit: submission.submit,
     requestExit: () => lifecycle.requestExit(),
@@ -534,7 +535,7 @@ export function SolidShell(props: SolidShellProps) {
       <ShellOverlayLayer
         overlay={overlay}
         columns={terminal().columns}
-        rows={terminal().rows}
+        rows={terminal().rows > 0 ? terminal().rows : undefined}
         detailed={detail.detailed}
         textSelection={textSelection()}
         selectionMessage={selectionMessage()}

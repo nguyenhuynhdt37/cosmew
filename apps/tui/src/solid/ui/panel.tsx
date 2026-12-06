@@ -33,9 +33,10 @@ export function Panel(props: PanelProps) {
     return {body: resolved.slice(0, split), controls: resolved.slice(split)};
   });
   const bg = () => theme.color('background');
+  const ruleAccent = () => props.accent ?? ui.readableRule();
   return (
     <Box flexDirection="column" width={props.width} minWidth={0} overflow="hidden" backgroundColor={bg()}>
-      <Rule width={props.width} color={props.accent} glyph={props.ruleStyle === 'dialog' ? '─' : '▔'} />
+      <Rule width={props.width} color={ruleAccent()} glyph={props.ruleStyle === 'dialog' ? '─' : '▔'} />
       <Box
         flexDirection="column"
         width="100%"
@@ -47,9 +48,7 @@ export function Panel(props: PanelProps) {
         {props.title ? (
           <SectionHeader
             title={props.title}
-            accent={
-              props.accent ?? ui.color('rule') ?? theme.color(props.focused ? (props.tone ?? 'accent') : 'foreground')
-            }
+            accent={ruleAccent() ?? theme.color(props.focused ? (props.tone ?? 'accent') : 'foreground')}
           />
         ) : null}
         {rows() ? (

@@ -1,10 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 import {For, Show} from 'solid-js';
-import type {InstalledPluginView, PluginManagementAction} from '@cosmew/contracts';
+import type {InstalledPluginView, PluginManagementAction, PluginManagementResult} from '@cosmew/contracts';
 import {useTheme} from '../../contexts/theme';
 import {Box, SearchBox, Text, TextLine, safeText, useUiTheme, type FilterableListWindow} from '../../ui';
 import {OptionList} from '../../ui/option-list';
-import {PickerDialog, TextEntry} from '../../ui/picker-dialog';
+import {TextEntry} from '../../ui/picker-dialog';
+
+export type PluginFeedback = {text: string; tone: 'success' | 'error'};
 
 export type PluginRootRow =
   | {kind: 'plugin'; plugin: InstalledPluginView}
@@ -81,46 +83,50 @@ export function buildPluginActions(
   sel: InstalledPluginView,
   callbacks: {
     onCloseActions: () => void;
-    onRunAction: (action: PluginManagementAction) => void;
+    onDoneAction?: () => void;
+    onRunAction: (action: PluginManagementAction, after?: (res: PluginManagementResult) => void) => void;
     onRequestUninstall: () => void;
   },
 ): PluginActionItem[] {
+  const finish = () => {
+    (callbacks.onDoneAction ?? callbacks.onCloseActions)();
+  };
   const items: PluginActionItem[] = [];
   if (sel.contentHash && (sel.trustState === 'untrusted' || sel.trustState === 'trust-changed')) {
     items.push({
       id: 'trust',
       label: 'Trust plugin (SHA-256)',
-      run: () => {
-        callbacks.onCloseActions();
-        callbacks.onRunAction({type: 'trust', id: sel.id, hash: sel.contentHash!});
-      },
+      run: () =>
+        callbacks.onRunAction({type: 'trust', id: sel.id, hash: sel.contentHash!}, res => {
+          if (res.ok) finish();
+        }),
     });
   }
   items.push({
     id: 'toggle',
     label: sel.enabled ? 'Disable plugin' : 'Enable plugin',
-    run: () => {
-      callbacks.onCloseActions();
-      callbacks.onRunAction({type: sel.enabled ? 'disable' : 'enable', id: sel.id});
-    },
+    run: () =>
+      callbacks.onRunAction({type: sel.enabled ? 'disable' : 'enable', id: sel.id}, res => {
+        if (res.ok) finish();
+      }),
   });
   if (sel.trustState === 'trusted') {
     items.push({
       id: 'revoke',
       label: 'Revoke SHA-256 trust',
-      run: () => {
-        callbacks.onCloseActions();
-        callbacks.onRunAction({type: 'revoke', id: sel.id});
-      },
+      run: () =>
+        callbacks.onRunAction({type: 'revoke', id: sel.id}, res => {
+          if (res.ok) finish();
+        }),
     });
   }
   items.push({
     id: 'update',
     label: 'Update plugin',
-    run: () => {
-      callbacks.onCloseActions();
-      callbacks.onRunAction({type: 'update', id: sel.id});
-    },
+    run: () =>
+      callbacks.onRunAction({type: 'update', id: sel.id}, res => {
+        if (res.ok) finish();
+      }),
   });
   items.push({
     id: 'uninstall',
@@ -165,7 +171,7 @@ export function PluginsMainView(props: {
   untrustedCount: number;
   pluginCount: number;
   marketplaceCount: number;
-  feedback: string | null;
+  feedback: PluginFeedback | null;
   filtering: boolean;
   query: string;
   filteredCount: number;
@@ -180,7 +186,6 @@ export function PluginsMainView(props: {
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
   const warn = () => theme.color('warning');
-  const ok = () => theme.color('success');
 
   return (
     <>
@@ -194,7 +199,9 @@ export function PluginsMainView(props: {
           ? `${props.pluginCount} installed${props.untrustedCount ? ` · ${props.untrustedCount} awaiting SHA-256 trust` : ''}${props.marketplaceCount ? ` · ${props.marketplaceCount} marketplace${props.marketplaceCount === 1 ? '' : 's'}` : ''}`
           : 'Not implemented'}
       </TextLine>
-      <Show when={props.feedback}>{fb => <TextLine color={ok()}>{safeText(fb())}</TextLine>}</Show>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
       <Show when={props.supported && props.pluginCount === 0}>
         <TextLine color={muted()}>
           {props.width < 52
@@ -291,26 +298,37 @@ export function PluginsMainView(props: {
   );
 }
 
-export function InstallPluginView(props: {width: number; onCancel: () => void; onSubmit: (path: string) => void}) {
+export function InstallPluginView(props: {
+  width: number;
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
+  onCancel: () => void;
+  onSubmit: (path: string) => void;
+}) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const muted = () => theme.color('foregroundMuted');
   return (
-    <PickerDialog
-      title="Install plugin"
-      width={props.width}
-      visibleRows={1}
-      filterable={false}
-      items={[]}
-      onSelect={() => {}}
-      onCancel={props.onCancel}
-      hint={false}
-    >
+    <Box flexDirection="column" width="100%" minWidth={0}>
+      <Text bold color={ui.color('rule')}>
+        Install plugin
+      </Text>
       <TextEntry
         multiline
         label="Plugin source (owner/repo, name@marketplace, URL, or path)"
         examples="Examples: security-guidance@claude-plugins-official, obra/superpowers, ~/my-pack"
         onCancel={props.onCancel}
-        onSubmit={props.onSubmit}
+        onSubmit={value => {
+          if (!props.busy) props.onSubmit(value);
+        }}
       />
-    </PickerDialog>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Installing plugin…</TextLine>
+      </Show>
+    </Box>
   );
 }
 
@@ -318,6 +336,8 @@ export function PluginUninstallConfirmView(props: {
   plugin: InstalledPluginView;
   width: number;
   cursor: number;
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -332,6 +352,12 @@ export function PluginUninstallConfirmView(props: {
       <TextLine color={muted()}>
         Plugin files, hooks, commands and MCP entries from this plugin will be removed.
       </TextLine>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Uninstalling plugin…</TextLine>
+      </Show>
       <OptionList
         width={props.width - 4}
         cursor={props.cursor}
@@ -352,6 +378,8 @@ export function PluginActionsView(props: {
   availableRows: number;
   cursor: number;
   actions: readonly PluginActionItem[];
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -369,6 +397,12 @@ export function PluginActionsView(props: {
       >
         {`SHA-256: ${props.plugin.contentHash ? props.plugin.contentHash.slice(0, 12) : 'invalid'} · ${props.plugin.trustState}`}
       </TextLine>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Applying plugin action…</TextLine>
+      </Show>
       <Show when={props.plugin.grants.length > 0}>
         <Box flexDirection="column">
           <For each={props.plugin.grants.slice(0, props.availableRows < 18 ? 2 : 5)}>

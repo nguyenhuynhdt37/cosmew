@@ -27,10 +27,11 @@ export interface VimState {
   insert?: {base: PasteState; repeat?: Repeat};
 }
 
-interface VimResult {
+export interface VimResult {
   state: VimState;
   draft: PasteState;
   effect?: Effect;
+  consumed?: boolean;
 }
 
 export const createVimState = (): VimState => ({mode: 'INSERT', count: 0});
@@ -582,6 +583,8 @@ export function stepVim(input: VimState, draft: PasteState, key: string, width =
   const visual = isVisual(input);
   if (key === 'escape') {
     if (mode === 'INSERT') return leaveInsert(input, draft);
+    if (!visual && !pending && !count && input.anchor === undefined && draft.selectionAnchor === undefined)
+      return {state: input, draft, consumed: false};
     return updated({...idle(input), mode: 'NORMAL', anchor: undefined}, draft);
   }
   if (key === 'enter' && !visual) return {state: idle(input), draft, effect: 'submit'};

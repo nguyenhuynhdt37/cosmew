@@ -17,7 +17,11 @@ import {
   useUiTheme,
 } from '../../ui';
 import {OptionList} from '../../ui/option-list';
+import {stringCells} from '../../../core/ui/text-layout';
 import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
+import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} from '../question/text-cursor';
+
+const FEEDBACK_MAX_LENGTH = 4000;
 
 /** The host cancels the active turn on Escape; closing a view never grants permission. */
 export function PlanApprovalDialog(
@@ -25,6 +29,7 @@ export function PlanApprovalDialog(
     onCancel: () => void;
     onEdit?: (text: string) => Promise<string | undefined>;
     editorLabel?: string;
+    readClipboard?: () => Promise<string | undefined>;
   },
 ) {
   const props = mergeProps({editorLabel: '$EDITOR'}, input);
@@ -47,6 +52,19 @@ export function PlanApprovalDialog(
   });
   const [cursor, setCursor] = createSignal(0);
   const [feedback, setFeedback] = createSignal('');
+  const [feedbackCursor, setFeedbackCursor] = createSignal(0);
+  const applyFeedbackEdit = (next?: {text: string; cursor: number}) => {
+    if (!next) return;
+    if (next.text !== feedback() && task.message()) task.setMessage('');
+    setFeedback(next.text);
+    setFeedbackCursor(next.cursor);
+  };
+  const pasteFeedbackFromClipboard = useInlinePaste({
+    active: () => !task.busy() && cursor() === 2,
+    readClipboard: props.readClipboard,
+    onText: raw =>
+      applyFeedbackEdit(insertAtCursor({text: feedback(), cursor: feedbackCursor()}, raw, true, FEEDBACK_MAX_LENGTH)),
+  });
   const submit = (choice = cursor(), approveWithFeedback = false) => {
     const current = proposal();
     if (!current || task.busy()) return;
@@ -73,6 +91,7 @@ export function PlanApprovalDialog(
     });
   };
   const cancel = () => {
+    if (task.busy()) return;
     props.onCancel();
     close();
   };
@@ -95,17 +114,34 @@ export function PlanApprovalDialog(
     },
     Confirmation: {
       'confirm:previous': () => {
+        if (task.busy()) return;
         setCursor(c => Math.max(0, c - 1));
       },
       'confirm:next': () => {
+        if (task.busy()) return;
         setCursor(c => Math.min(2, c + 1));
       },
-      'confirm:yes': () => submit(),
-      'confirm:no': cancel,
+      'confirm:yes': () => {
+        if (task.busy()) return;
+        submit();
+      },
+      'confirm:no': () => {
+        if (task.busy()) return;
+        if (cursor() === 2 || feedback().length > 0) {
+          setFeedback('');
+          setFeedbackCursor(0);
+          task.setMessage('');
+          if (cursor() === 2) setCursor(1);
+          return;
+        }
+        cancel();
+      },
       'confirm:amend': () => {
+        if (task.busy()) return;
         setCursor(c => (c === 2 ? 1 : 2));
       },
       'confirm:cycleMode': () => {
+        if (task.busy()) return;
         if (cursor() === 2) submit(2, true);
         else submit(0);
       },
@@ -115,25 +151,23 @@ export function PlanApprovalDialog(
     {},
     {
       onKey: (input, key) => {
-        if (
-          key.eventType === 'release' ||
-          key.ctrl ||
-          key.meta ||
-          key.escape ||
-          key.return ||
-          key.tab ||
-          key.upArrow ||
-          key.downArrow ||
-          key.leftArrow ||
-          key.rightArrow
-        )
-          return;
+        if (key.eventType === 'release' || task.busy()) return;
         if (cursor() !== 2) {
-          if (/^[123]$/.test(input)) submit(Number(input) - 1);
+          if (!key.ctrl && !key.meta && !key.super && /^[123]$/.test(input)) {
+            submit(Number(input) - 1);
+            return true;
+          }
           return;
         }
-        if (key.backspace || key.delete) setFeedback(s => Array.from(s).slice(0, -1).join(''));
-        else if (input) setFeedback(s => (s + safeText(input).replace(/\n/g, ' ')).slice(0, 4000));
+        const result = applyCursorEditKey(
+          {text: feedback(), cursor: feedbackCursor()},
+          input,
+          key,
+          FEEDBACK_MAX_LENGTH,
+          pasteFeedbackFromClipboard,
+        );
+        if (result.next) applyFeedbackEdit(result.next);
+        return result.handled ? true : undefined;
       },
     },
   );
@@ -163,7 +197,11 @@ export function PlanApprovalDialog(
               {id: 'feedback', label: 'Tell Cosmew what to change'},
             ]}
           />
-          {cursor() === 2 ? <TextLine wrap="truncate-end">{`Feedback: ${feedback()}▏`}</TextLine> : null}
+          {cursor() === 2 ? (
+            <TextLine wrap="truncate-end">
+              {`Feedback: ${sliceCursorWindow(feedback(), feedbackCursor(), Math.max(4, size.width - 2 - stringCells('Feedback: ')))}`}
+            </TextLine>
+          ) : null}
           {task.message() ? (
             <TextLine color={color('warning')} wrap="truncate-end">
               {task.message()}

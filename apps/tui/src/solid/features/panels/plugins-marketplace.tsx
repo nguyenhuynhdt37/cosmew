@@ -14,7 +14,8 @@ import {
   type FilterableListWindow,
 } from '../../ui';
 import {OptionList} from '../../ui/option-list';
-import {PickerDialog, TextEntry} from '../../ui/picker-dialog';
+import {TextEntry} from '../../ui/picker-dialog';
+import type {PluginFeedback} from './plugin-detail';
 
 export const OFFICIAL_CLAUDE_MARKETPLACE = 'anthropics/claude-plugins-official';
 
@@ -82,26 +83,37 @@ export function buildMarketplaceInspectActions(
   ];
 }
 
-export function AddMarketplaceView(props: {width: number; onCancel: () => void; onSubmit: (source: string) => void}) {
+export function AddMarketplaceView(props: {
+  width: number;
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
+  onCancel: () => void;
+  onSubmit: (source: string) => void;
+}) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const muted = () => theme.color('foregroundMuted');
   return (
-    <PickerDialog
-      title="Add plugin marketplace"
-      width={props.width}
-      visibleRows={1}
-      filterable={false}
-      items={[]}
-      onSelect={() => {}}
-      onCancel={props.onCancel}
-      hint={false}
-    >
+    <Box flexDirection="column" width="100%" minWidth={0}>
+      <Text bold color={ui.color('rule')}>
+        Add plugin marketplace
+      </Text>
       <TextEntry
         multiline
         label="Marketplace source (owner/repo, HTTPS Git URL, or local directory)"
         examples="Examples: anthropics/claude-plugins-official, ~/my-marketplace"
         onCancel={props.onCancel}
-        onSubmit={props.onSubmit}
+        onSubmit={value => {
+          if (!props.busy) props.onSubmit(value);
+        }}
       />
-    </PickerDialog>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Adding marketplace…</TextLine>
+      </Show>
+    </Box>
   );
 }
 
@@ -109,7 +121,7 @@ export function MarketplaceBrowserView(props: {
   marketplace: PluginMarketplaceView;
   width: number;
   marketplaceCount: number;
-  feedback: string | null;
+  feedback: PluginFeedback | null;
   filtering: boolean;
   query: string;
   windowed: FilterableListWindow<PluginMarketplaceEntryView>;
@@ -123,14 +135,15 @@ export function MarketplaceBrowserView(props: {
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
   const warn = () => theme.color('warning');
-  const ok = () => theme.color('success');
 
   return (
     <Box flexDirection="column" width="100%" minWidth={0}>
       <Text bold color={ui.color('rule')}>
         {`Marketplace · ${safeText(props.marketplace.name)} (${props.windowed.total}/${props.marketplace.plugins.length})`}
       </Text>
-      <Show when={props.feedback}>{fb => <TextLine color={ok()}>{safeText(fb())}</TextLine>}</Show>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
       <Show when={props.filtering || props.query}>
         <SearchBox
           value={props.query}
@@ -185,6 +198,8 @@ export function MarketplaceInspectView(props: {
   width: number;
   cursor: number;
   actions: readonly {id: string; label: string}[];
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
   onCursorChange: (index: number) => void;
 }) {
   const theme = useTheme();
@@ -199,6 +214,12 @@ export function MarketplaceInspectView(props: {
       <TextLine color={muted()}>
         {`${props.marketplace.plugins.length} plugins · ${safeText(props.marketplace.source)}`}
       </TextLine>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Updating marketplace…</TextLine>
+      </Show>
       <OptionList
         width={props.width - 4}
         cursor={props.cursor}
@@ -210,9 +231,49 @@ export function MarketplaceInspectView(props: {
   );
 }
 
+export function MarketplaceRemoveConfirmView(props: {
+  marketplace: PluginMarketplaceView;
+  width: number;
+  cursor: number;
+  feedback?: PluginFeedback | null;
+  busy?: boolean;
+  onCursorChange: (index: number) => void;
+}) {
+  const theme = useTheme();
+  const muted = () => theme.color('foregroundMuted');
+  const warn = () => theme.color('warning');
+
+  return (
+    <Box flexDirection="column" width="100%" minWidth={0}>
+      <Text bold color={warn()}>
+        {`Remove marketplace ${safeText(props.marketplace.name)}?`}
+      </Text>
+      <TextLine color={muted()}>
+        Marketplace catalog registration will be removed. Installed plugins remain on disk.
+      </TextLine>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
+      <Show when={props.busy}>
+        <TextLine color={muted()}>Removing marketplace…</TextLine>
+      </Show>
+      <OptionList
+        width={props.width - 4}
+        cursor={props.cursor}
+        onCursorChange={props.onCursorChange}
+        items={[
+          {id: 'keep', label: 'Keep marketplace', numbered: false},
+          {id: 'remove', label: `Remove ${safeText(props.marketplace.name)}`, numbered: false},
+        ]}
+      />
+      <TextLine color={muted()}>Enter confirm · Esc back</TextLine>
+    </Box>
+  );
+}
+
 export function MarketplaceManageView(props: {
   width: number;
-  feedback: string | null;
+  feedback: PluginFeedback | null;
   cursor: number;
   items: readonly MarketplaceManageRow[];
   busy: boolean;
@@ -221,14 +282,15 @@ export function MarketplaceManageView(props: {
   const theme = useTheme();
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
-  const ok = () => theme.color('success');
 
   return (
     <Box flexDirection="column" width="100%" minWidth={0}>
       <Text bold color={ui.color('rule')}>
         Plugin Marketplaces
       </Text>
-      <Show when={props.feedback}>{fb => <TextLine color={ok()}>{safeText(fb())}</TextLine>}</Show>
+      <Show when={props.feedback}>
+        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
+      </Show>
       <OptionList
         width={props.width - 4}
         cursor={props.cursor}

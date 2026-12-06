@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {usePaste} from '@opentui/solid';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import {TranscriptItem} from '../transcript';
 import {ActivityNavigation, type ActivityAnchor} from '../transcript/activity';
@@ -6,13 +7,26 @@ import {activityIds as itemActivityIds} from '../../../core/features/transcript/
 import {ScrollCoordinates, rowWithin} from '../../ui/windowed-rows';
 import type {ScrollBoxRenderable} from '@opentui/core';
 import {createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show} from 'solid-js';
+import {readClipboardText} from '../../../clipboard';
 import type {CosmewClient} from '../../contexts/client';
 import {useClient, useClientState} from '../../contexts/client';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {Box, Rule, Text, TextLine, safeText, useDialogRows, useUiTheme} from '../../ui';
+import {
+  backspaceUnicode,
+  Box,
+  graphemes,
+  Rule,
+  stringCells,
+  Text,
+  TextLine,
+  safeText,
+  useDialogRows,
+  useUiTheme,
+} from '../../ui';
 import {taskStatusLabel, type VisibleTask} from '../../../core/features/background-tasks/tasks';
 import {
   childConversation,
@@ -21,6 +35,39 @@ import {
 } from '../../../core/features/background-tasks/conversation-logic';
 
 export {childConversation, type AgentPresentation};
+
+const composePasteDecoder = new TextDecoder();
+
+/** Keep the compose cursor `▏`, recent draft tail, and trailing key hints visible inside narrow bars. */
+export function formatAgentComposeLine(
+  draft: string,
+  width: number,
+  sendKey: string,
+  cancelKey: string,
+  sending = false,
+): string {
+  const suffix = ` · ${sendKey} send · ${cancelKey} cancel`;
+  if (sending) return `Sending…${suffix}`;
+  const prefix = 'Message: ';
+  const cursor = '▏';
+  const cleanDraft = safeText(draft);
+  const budget = width - stringCells(prefix) - stringCells(cursor) - stringCells(suffix);
+  if (budget <= 0 || stringCells(cleanDraft) <= budget) {
+    return `${prefix}${cleanDraft}${cursor}${suffix}`;
+  }
+  if (budget === 1) return `${prefix}…${cursor}${suffix}`;
+  const clusters = Array.from(graphemes.segment(cleanDraft), part => part.segment);
+  let tail = '';
+  let used = 1;
+  for (let i = clusters.length - 1; i >= 0; i--) {
+    const seg = clusters[i]!;
+    const cells = stringCells(seg);
+    if (used + cells > budget) break;
+    tail = seg + tail;
+    used += cells;
+  }
+  return `${prefix}…${tail}${cursor}${suffix}`;
+}
 
 // Permission dialogs replace the task overlay. Keep only bounded, in-memory, owner-scoped drafts/results.
 const composeCaches = new WeakMap<
@@ -167,7 +214,24 @@ export function AgentConversation(props: {
     }
   };
 
+  let mounted = true;
+  let readingComposeClipboard = false;
+  const appendComposeText = (raw: string) => {
+    if (sending()) return;
+    const clean = safeText(raw).replace(/\r\n?/g, ' ').replace(/\n/g, ' ');
+    if (!clean) return;
+    setDraft(value => (value + clean).slice(0, 100_000));
+  };
+  const composeEnabled = useInputEnabled(() => composing() && !sending());
+  usePaste(event => {
+    if (!composeEnabled() || event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    appendComposeText(composePasteDecoder.decode(event.bytes));
+  });
+
   onCleanup(() => {
+    mounted = false;
     props.onPresentation?.({
       detailed: detailed(),
       expanded: expanded(),
@@ -270,7 +334,7 @@ export function AgentConversation(props: {
                 void sendMessage();
               },
               'agentCompose:delete': () => {
-                if (!sending()) setDraft(value => Array.from(value).slice(0, -1).join(''));
+                if (!sending()) setDraft(value => backspaceUnicode(value));
               },
               'agentCompose:navigation': () => {},
             },
@@ -335,16 +399,28 @@ export function AgentConversation(props: {
       rawFirst: true,
       onKey: (input, key) => {
         if (composing()) {
+          if (key.eventType === 'release') return true;
           if (key.escape) {
             pending()?.abort();
             setComposing(false);
           } else if (key.return) void sendMessage();
-          else if (!sending() && (key.backspace || key.delete))
-            setDraft(value => Array.from(value).slice(0, -1).join(''));
+          else if (!sending() && (key.ctrl || key.super || key.meta) && input.toLowerCase() === 'v') {
+            if (readingComposeClipboard) return true;
+            readingComposeClipboard = true;
+            void readClipboardText()
+              .then(clipboard => {
+                if (mounted && composeEnabled() && clipboard) appendComposeText(clipboard);
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                readingComposeClipboard = false;
+              });
+          } else if (!sending() && (key.backspace || key.delete)) setDraft(value => backspaceUnicode(value));
           else if (
             !sending() &&
             !key.ctrl &&
             !key.meta &&
+            !key.super &&
             !key.upArrow &&
             !key.downArrow &&
             !key.leftArrow &&
@@ -352,7 +428,7 @@ export function AgentConversation(props: {
             !key.tab &&
             input
           )
-            setDraft(value => (value + safeText(input).replace(/\n/g, ' ')).slice(0, 100_000));
+            appendComposeText(input);
           return true;
         }
         return false;
@@ -423,7 +499,7 @@ export function AgentConversation(props: {
         </TextLine>
         <TextLine width={props.width} wrap="truncate-end">
           {composing()
-            ? `${sending() ? 'Sending…' : `Message: ${draft()}`} · ${composeSendKey()} send · ${composeCancelKey()} cancel`
+            ? formatAgentComposeLine(draft(), props.width, composeSendKey(), composeCancelKey(), sending())
             : `${backKey()} back · ${composeKey()} message · ${nextToolKey()} tool · ${toggleKey()} toggle · ${expandKey()} ${detailed() ? 'collapse' : 'expand tools'}${props.task.status === 'running' ? ` · ${stopKey()} stop` : ''}`}
         </TextLine>
       </Box>

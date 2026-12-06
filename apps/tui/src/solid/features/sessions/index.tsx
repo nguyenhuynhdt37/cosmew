@@ -97,11 +97,16 @@ export function SessionsDialog(props: SessionsDialogProps) {
             title="Delete session?"
             width={props.width}
             visibleRows={props.visibleRows}
+            filterable={false}
             message={task.message()}
             items={[
               {id: 'cancel', label: 'Keep session'},
               {id: 'delete', label: `Delete ${t().title || t().id}`},
             ]}
+            onCancel={() => {
+              task.setMessage('');
+              setDeleting(false);
+            }}
             onSelect={item =>
               void task.run(async () => {
                 if (item.id === 'delete') {
@@ -125,12 +130,17 @@ export function SessionsDialog(props: SessionsDialogProps) {
             title={t().title || t().id}
             width={props.width}
             visibleRows={props.visibleRows}
+            filterable={false}
             message={task.message()}
             items={[
               {id: 'resume', label: 'Resume session'},
               {id: 'delete', label: 'Delete session'},
               {id: 'back', label: 'Back to sessions'},
             ]}
+            onCancel={() => {
+              task.setMessage('');
+              setSelected(null);
+            }}
             onSelect={item => {
               if (item.id === 'delete') setDeleting(true);
               else if (item.id === 'back') setSelected(null);

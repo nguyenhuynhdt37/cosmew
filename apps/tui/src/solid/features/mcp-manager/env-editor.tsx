@@ -19,6 +19,13 @@ import {
 
 type Stage = 'list' | 'actions' | 'key' | 'value' | 'confirm' | 'discard';
 
+const SENSITIVE_ENV_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|BEARER|PRIVATE|AUTH/i;
+
+/** Only mask env/header values whose names indicate credentials or whose backend source is opaque/keyring. */
+export function isSensitiveEnvName(name: string): boolean {
+  return SENSITIVE_ENV_NAME.test(name) || isSecretKey(name);
+}
+
 export function EnvEditor(props: {
   server: McpManagedServer;
   width: number;
@@ -38,6 +45,12 @@ export function EnvEditor(props: {
   const [value, setValue] = createSignal('');
   const [adding, setAdding] = createSignal(false);
   const visibleValue = () => values().find(item => item.key === key());
+  const shouldMaskValue = () => {
+    const item = visibleValue();
+    return (
+      isSensitiveEnvName(key()) || item?.kind === 'keyring' || (item?.kind === 'plain' && item.value === undefined)
+    );
+  };
   const [cursor, setCursor] = createSignal(0);
   const [listCursor, setListCursor] = createSignal(0);
   const [message, setMessage] = createSignal('');
@@ -71,7 +84,10 @@ export function EnvEditor(props: {
     const secret =
       next &&
       !shellReference(next) &&
-      (isSecretValue(key(), next) || item?.kind === 'keyring' || (item?.kind === 'plain' && item.value === undefined));
+      (isSensitiveEnvName(key()) ||
+        isSecretValue(key(), next) ||
+        item?.kind === 'keyring' ||
+        (item?.kind === 'plain' && item.value === undefined));
     const patch = {[key()]: secret ? '' : next};
     const secrets = secret ? {[key()]: next!} : undefined;
     return headers()
@@ -156,7 +172,7 @@ export function EnvEditor(props: {
     setStage('value');
   };
   const finishValue = () => {
-    if (!value().trim() && (isSecretKey(key()) || visibleValue()?.kind === 'keyring'))
+    if (!value().trim() && (isSensitiveEnvName(key()) || visibleValue()?.kind === 'keyring'))
       return void setMessage(`${key()} needs a value. Use Remove to clear it.`);
     run(update(value()));
   };
@@ -279,14 +295,18 @@ export function EnvEditor(props: {
           hint={stage() === 'key' ? 'Enter next · Esc back' : 'Enter save · Esc back'}
           body={
             <>
-              <TextLine>{`❯ ${stage() === 'key' ? key() : maskSecretValue(value())}▏`}</TextLine>
+              <TextLine>
+                {`❯ ${stage() === 'key' ? key() : shouldMaskValue() ? maskSecretValue(value()) : value()}▏`}
+              </TextLine>
               <Show when={stage() === 'value'}>
                 <TextLine>
-                  {isSecretKey(key()) ||
-                  visibleValue()?.kind === 'keyring' ||
-                  (visibleValue()?.kind === 'plain' && visibleValue()?.value === undefined)
-                    ? 'Saved in your system keychain. Use a shell variable reference to read from your shell.'
-                    : 'The value is hidden while you type.'}
+                  {shouldMaskValue()
+                    ? isSensitiveEnvName(key()) ||
+                      visibleValue()?.kind === 'keyring' ||
+                      (visibleValue()?.kind === 'plain' && visibleValue()?.value === undefined)
+                      ? 'Saved in your system keychain. Use a shell variable reference to read from your shell.'
+                      : 'The value is hidden while you type.'
+                    : 'Visible configuration value. Use ${VAR} to read from your shell.'}
                 </TextLine>
               </Show>
               <TextLine color={theme.color('foregroundMuted')}>Ctrl+U clears the field.</TextLine>

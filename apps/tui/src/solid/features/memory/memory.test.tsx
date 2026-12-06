@@ -54,7 +54,7 @@ test('memory lists stale metadata, reads and shows denied delete honestly', asyn
   try {
     await deletion.press('layout');
     await deletion.press('\r');
-    await deletion.press('Delete');
+    await deletion.press('\x1b[B');
     await deletion.press('\r');
     await deletion.press('\x1b[B');
     await deletion.press('\r');
@@ -98,7 +98,7 @@ test('Lessons shows a learned scope and evidence and disables it through the SDK
     await view.press('\r');
     expect(view.frame()).toContain('session:15');
     await view.press('\r');
-    await view.press('Disable');
+    await view.press('\x1b[B');
     await view.press('\r');
     expect(actions).toEqual(['disable']);
     expect(view.frame()).toContain('dormant · cart/**');

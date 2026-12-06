@@ -9,7 +9,7 @@ import type {Key} from '../../../core/hooks/keymap/key';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {DialogBody, DialogFrame, KeyHint, TextLine, safeText, wrapText} from '../../ui';
+import {backspaceUnicode, DialogBody, DialogFrame, KeyHint, TextLine, safeText, wrapText} from '../../ui';
 import {useDialogRows} from '../../ui/dialog-layout';
 import {OptionList, type OptionItem} from '../../ui/option-list';
 import {useDialogTask} from '../../ui/picker-dialog';
@@ -165,9 +165,7 @@ export function useMcpInput(props: {
     )
       return;
     if (key.backspace || key.delete) {
-      const value = props.value();
-      const last = value.at(-1)?.charCodeAt(0);
-      props.onInput(value.slice(0, last !== undefined && last >= 0xdc00 && last <= 0xdfff ? -2 : -1));
+      props.onInput(backspaceUnicode(props.value()));
     } else if (input) append(input);
     else return;
     return true;

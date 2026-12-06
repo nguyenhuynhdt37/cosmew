@@ -1,11 +1,15 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
+import {usePaste} from '@opentui/solid';
+import {createMemo, createSignal, For, Match, onCleanup, Show, Switch} from 'solid-js';
 import type {RewindScope} from '@cosmew/sdk';
+import {readClipboardText} from '../../../clipboard';
 import {useClient} from '../../contexts/client';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {
+  backspaceUnicode,
   Box,
   DialogBody,
   DialogFrame,
@@ -21,6 +25,8 @@ import {
 import {OptionList} from '../../ui/option-list';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {rewindRows} from './logic';
+
+const rewindPasteDecoder = new TextDecoder();
 
 /** SDK owns restore policy, conflict checks, dispatcher writes and conversation forks. */
 export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
@@ -141,16 +147,46 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
     },
   });
 
+  let mounted = true;
+  let readingClipboard = false;
+  onCleanup(() => {
+    mounted = false;
+  });
+  const appendInstructions = (raw: string) => {
+    const clean = safeText(raw).replace(/\r\n?/g, ' ').replace(/\n/g, ' ');
+    if (!clean) return;
+    setInstructions(s => (s + clean).slice(0, 4000));
+  };
+  const summaryInputEnabled = useInputEnabled(() => summaryFocus() && !task.busy());
+  usePaste(event => {
+    if (!summaryInputEnabled() || event.defaultPrevented || event.propagationStopped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    appendInstructions(rewindPasteDecoder.decode(event.bytes));
+  });
+
   createKeybindings(
     {},
     {
       onKey: (input, key) => {
+        if (!summaryFocus() || task.busy() || key.eventType === 'release') return;
+        if ((key.ctrl || key.super || key.meta) && input.toLowerCase() === 'v') {
+          if (readingClipboard) return true;
+          readingClipboard = true;
+          void readClipboardText()
+            .then(clipboard => {
+              if (mounted && summaryInputEnabled() && clipboard) appendInstructions(clipboard);
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              readingClipboard = false;
+            });
+          return true;
+        }
         if (
-          !summaryFocus() ||
-          task.busy() ||
-          key.eventType === 'release' ||
           key.ctrl ||
           key.meta ||
+          key.super ||
           key.escape ||
           key.return ||
           key.tab ||
@@ -161,11 +197,11 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
         )
           return;
         if (key.backspace || key.delete) {
-          setInstructions(s => Array.from(s).slice(0, -1).join(''));
+          setInstructions(s => backspaceUnicode(s));
           return true;
         }
         if (input) {
-          setInstructions(s => (s + safeText(input).replace(/\n/g, ' ')).slice(0, 4000));
+          appendInstructions(input);
           return true;
         }
       },
@@ -202,7 +238,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
                   {(row, index) => (
                     <Box
                       flexDirection="column"
-                      onMouseOver={() => {
+                      onMouseDown={() => {
                         if (!task.busy()) setCursor(first() + index());
                       }}
                     >
@@ -214,7 +250,7 @@ export function RewindDialog(props: DialogProps & {onCancel?: () => void}) {
                   )}
                 </For>
                 <Box
-                  onMouseOver={() => {
+                  onMouseDown={() => {
                     if (!task.busy()) setCursor(max());
                   }}
                 >
