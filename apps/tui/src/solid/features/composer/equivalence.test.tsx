@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {describe, expect, test} from 'bun:test';
+import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
 
 import {settle} from '../../../solid/testing/wait';
 
@@ -13,6 +13,18 @@ const normalize = (frame: string) =>
     .map(line => line.trimEnd())
     .join('\n')
     .trimEnd();
+
+let previousVisual: string | undefined;
+
+beforeEach(() => {
+  previousVisual = process.env.VISUAL;
+  process.env.VISUAL = 'code';
+});
+
+afterEach(() => {
+  if (previousVisual === undefined) delete process.env.VISUAL;
+  else process.env.VISUAL = previousVisual;
+});
 
 function makeFixture(mode: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions' = 'default') {
   const fixture = dialogFixture({

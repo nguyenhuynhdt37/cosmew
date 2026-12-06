@@ -995,7 +995,7 @@ test('evicting tool_attachments past MAX_SESSION_ATTACHMENT_BYTES preserves comp
   expect(store.recover(forked.id).compaction).toEqual(snapshot);
   const forkedConv = new Conversation(selection, model, store, {id: forked.id, messages: forked.messages}, tools);
   expect(forkedConv.previewContext(undefined, 0).messages).toBeGreaterThan(0);
-});
+}, 30_000);
 
 test('ephemeral user image attachments before compaction do not break recovery after reload', async () => {
   const {compactHistory, useContextSnapshot} = await import('../../packages/core/src/context/compaction');

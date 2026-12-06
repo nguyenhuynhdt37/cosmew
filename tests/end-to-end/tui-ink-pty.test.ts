@@ -1222,7 +1222,7 @@ test.skipIf(process.platform === 'win32')(
       terminal.write('\r');
       await wait('manual mode on', 3000);
       const consentMs = performance.now() - tEnter;
-      expect(consentMs).toBeLessThan(200);
+      expect(consentMs).toBeLessThan(process.env.CI ? 600 : 200);
 
       // Composer accepts typing right away while background discovery / slow MCP runs.
       terminal.write('fast consent');

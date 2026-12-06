@@ -89,7 +89,7 @@ test('? table equals reference 02-shortcuts rows 23-29 cell for cell and replace
     expect(got).toEqual([
       '  ! for shell mode        esc esc to clear input             ctrl+shift+_ to undo',
       '  / for commands          shift+tab to cycle modes           ctrl+z to suspend',
-      '  @ for file paths        shift+↑/↓ to change effort         opt+p to switch model',
+      `  @ for file paths        shift+↑/↓ to change effort         ${process.platform === 'darwin' ? 'opt+p' : 'alt+p'} to switch model`,
       '                          ctrl+o to see full transcript      ctrl+s to stash prompt',
       '                          ctrl+t to toggle tasks             ctrl+g to edit in $EDITOR',
       '                          backslash (\\) then enter for       ctrl+v to paste image',

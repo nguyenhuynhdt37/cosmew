@@ -1,4 +1,4 @@
-import {expect, spyOn, test} from 'bun:test';
+import {afterAll, beforeAll, expect, spyOn, test} from 'bun:test';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {FutrynError, type ModelEvent, type ScheduledJobEvent} from '@cosmew/contracts';
@@ -16,6 +16,23 @@ const sizes = [
 ] as const;
 const update = process.env.UPDATE_UX_AUDIT === '1';
 const usage = {inputTokens: 143, outputTokens: 52, costUSD: null};
+
+let previousVersionOverride: string | undefined;
+let previousVisual: string | undefined;
+
+beforeAll(() => {
+  previousVersionOverride = process.env.COSMEW_TUI_VERSION_OVERRIDE;
+  previousVisual = process.env.VISUAL;
+  process.env.COSMEW_TUI_VERSION_OVERRIDE = '0.2.0';
+  process.env.VISUAL = 'code';
+});
+
+afterAll(() => {
+  if (previousVersionOverride === undefined) delete process.env.COSMEW_TUI_VERSION_OVERRIDE;
+  else process.env.COSMEW_TUI_VERSION_OVERRIDE = previousVersionOverride;
+  if (previousVisual === undefined) delete process.env.VISUAL;
+  else process.env.VISUAL = previousVisual;
+});
 const panels = [
   ['config', '/config', 'Settings', ['Appearance scope: global', 'Auto-compact', 'ON', 'OFF']],
   ['model', '/model', 'Select model', ['sample-model', 'Sample API', 'Search models', 'effort: default']],
@@ -236,9 +253,10 @@ for (const [width, rows] of sizes) {
     expect(plain.split('\n').length).toBeLessThanOrEqual(rows);
     for (const line of plain.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
     const path = join(directory, `${name}-${dimensions}.txt`);
-    // Keep timestamp labels stable across time zones and preserve right alignment.
+    // Keep timestamp labels and platform-specific Alt/Option modifier names stable across CI hosts.
+    const normalizedPlain = process.platform === 'darwin' ? plain : plain.replace(/\balt\+p\b/g, 'opt+p');
     const text =
-      plain
+      normalizedPlain
         .replace(/^( +)(\d{1,2}:\d{2} [AP]M)(?= sample-model\b)/gm, (_, indent: string, time: string) =>
           '10:00 AM'.padStart(indent.length + time.length),
         )

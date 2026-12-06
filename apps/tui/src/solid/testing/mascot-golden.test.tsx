@@ -25,7 +25,7 @@ for (const width of [24, 80]) {
       const tree = () => (
         <ThemeProvider engine={engine}>
           {screen === 'welcome' ? (
-            <Welcome status={status} width={width} />
+            <Welcome status={status} width={width} version="0.2.0" />
           ) : (
             <Header status={status} version="0.1.0" width={width} stateLabel="ready" />
           )}
@@ -58,7 +58,7 @@ test('the visible mascot returns to the same frame when Reduce motion is enabled
   const view = await renderSessionView(
     () => (
       <Box flexDirection="column">
-        <Welcome status={status} width={width} />
+        <Welcome status={status} width={width} version="0.2.0" />
         <Header status={status} version="0.1.0" width={width} />
       </Box>
     ),

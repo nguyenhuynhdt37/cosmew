@@ -25,6 +25,7 @@ import {welcomePath} from './logic';
 export interface WelcomeHeroProps {
   status: ReturnType<FutrynClient['status']>;
   width: number;
+  version?: string;
   availableRows?: number;
   recentSessions?: readonly HeroSessionSummary[];
   skillCount?: number;
@@ -50,7 +51,6 @@ const quickStart = [
   ['Shift+Tab', 'Cycle permission mode'],
 ] as const;
 
-const versionLabel = `Cosmew v${version}`;
 const wordmarkWidth = Bun.stringWidth(COSMEW_WORDMARK[0]);
 const mascotHeight = COSMEW_WORDMARK.length;
 const paddingX = 2;
@@ -97,6 +97,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
   const theme = useTheme();
   const ui = useUiTheme();
   const rows = () => props.availableRows ?? 24;
+  const versionLabel = () => `Cosmew v${props.version ?? process.env.COSMEW_TUI_VERSION_OVERRIDE ?? version}`;
   const mode = () => heroLayout(props.width, rows());
   const full = () => mode() === 'full';
   const cardWidth = () => Math.min(props.width - 4, full() ? 90 : 72);
@@ -228,7 +229,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                 {mascot()}
                 <Box flexDirection="column" justifyContent="center" flexShrink={0}>
                   <Text color={theme.color('foreground')} bold>
-                    {versionLabel}
+                    {versionLabel()}
                   </Text>
                   <Text color={readyColor()}>{readiness()}</Text>
                   {actionLine()}
@@ -251,7 +252,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             <Box flexDirection="column" alignItems="center" marginTop={1} flexShrink={0}>
               <Text height={1}>
                 <Text color={theme.color('foreground')} bold>
-                  {versionLabel}
+                  {versionLabel()}
                 </Text>
                 <Text color={ui.color('dim')}>{' · '}</Text>
                 <Text color={readyColor()}>{readiness()}</Text>

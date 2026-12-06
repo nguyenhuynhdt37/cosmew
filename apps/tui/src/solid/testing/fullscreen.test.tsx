@@ -17,6 +17,7 @@ import {settle, trackInput, waitForCondition, waitForFrame} from './wait';
 import {Text} from '../ui';
 import type {ModelEvent} from '@cosmew/contracts';
 import {ThemeEngine} from '../../theme/theme';
+import {version as tuiVersion} from '../../../package.json';
 
 import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
 import {Welcome} from '../features/welcome';
@@ -655,7 +656,7 @@ for (const width of [80, 36])
       ),
       {columns: width},
     );
-    expect(frame).toContain('Cosmew v0.2.0');
+    expect(frame).toContain(`Cosmew v${tuiVersion}`);
     expect(frame).toContain('project');
     expect(frame.split('\n').filter(line => line.trim())).toHaveLength(4);
     for (const line of frame.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);

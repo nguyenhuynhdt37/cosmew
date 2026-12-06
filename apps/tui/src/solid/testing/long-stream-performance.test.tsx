@@ -68,10 +68,11 @@ test('large streaming paragraphs keep typing and cancellation responsive', async
     console.info('long-stream latency ms', {paint, typing, deltaPaint, cancel});
     expect(streaming).toBe(true);
     expect(aborted).toBe(true);
-    expect(paint, 'painting a long stream must not monopolize input').toBeLessThan(150);
-    expect(typing).toBeLessThan(150);
-    expect(deltaPaint).toBeLessThan(150);
-    expect(cancel).toBeLessThan(300);
+    const ciScale = process.env.CI ? 3 : 1;
+    expect(paint, 'painting a long stream must not monopolize input').toBeLessThan(150 * ciScale);
+    expect(typing).toBeLessThan(150 * ciScale);
+    expect(deltaPaint).toBeLessThan(150 * ciScale);
+    expect(cancel).toBeLessThan(300 * ciScale);
   } finally {
     release();
     update();

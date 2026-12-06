@@ -42,7 +42,7 @@ for (const width of [24, 40, 80, 120]) {
     },
     {
       name: 'welcome',
-      solid: () => <Welcome status={status} width={width} />,
+      solid: () => <Welcome status={status} width={width} version="0.2.0" />,
     },
     {
       name: 'notices',

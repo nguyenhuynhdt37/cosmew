@@ -25,13 +25,14 @@ export function Welcome(props: WelcomeProps) {
         ? model()
         : `${model()}${props.status.reasoningEffort ? ` with ${props.status.reasoningEffort} effort` : ''} · ${props.status.activeAccount?.alias ?? 'no account'}`,
     ).replace(/\n/g, ' ');
+  const resolvedVersion = () => props.version ?? process.env.COSMEW_TUI_VERSION_OVERRIDE ?? version;
   return (
     <Box width={width()} marginBottom={spacing.inset}>
       <Box width={mascotWidth()} flexShrink={0} flexDirection="column" marginRight={gap()}>
         <CosmewMascot width={width()} animate={props.animate} animationTime={props.animationTime} />
       </Box>
       <Box width={textWidth()} flexDirection="column">
-        <SectionHeader title={`Cosmew v${version}`} />
+        <SectionHeader title={`Cosmew v${resolvedVersion()}`} />
         <Text color={ui.color('dim')} wrap="truncate-end">
           {connected() ? account() : textWidth() < 20 ? 'No account' : 'No account connected'}
         </Text>
