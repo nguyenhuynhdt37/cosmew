@@ -1,12 +1,15 @@
 import {describe, expect, test} from 'bun:test';
 import {
+  adaptPendingApprovalForMode,
   applyTuiCompletion,
   buildPromptTurn,
   createInitialTuiState,
   executeSlashCommand,
   getTuiCompletions,
   resolvePendingApproval,
+  sendSubagentFollowUp,
   type CommandExecutionContext,
+  type TaskItem,
 } from './tui-runtime';
 
 function makeContext(overrides?: Partial<CommandExecutionContext>): CommandExecutionContext {
@@ -143,5 +146,111 @@ describe('tui-runtime interactive engine', () => {
     expect(autoTurn.outcomeEntry?.kind === 'output' ? autoTurn.outcomeEntry.lines[1] : '').toContain(
       'Seatbelt Sandbox',
     );
+  });
+
+  test('acceptEdits auto-approves workspace edits and scopes approval prompts to bash', () => {
+    const defaultCtx = makeContext({modeId: 'default'});
+    expect(defaultCtx.state.pendingApproval?.capability).toBe('patch+bash');
+
+    const switchRes = executeSlashCommand('/permissions acceptEdits', defaultCtx, 'en');
+    expect(switchRes.nextModeId).toBe('acceptEdits');
+    expect(switchRes.clearSessionGrants).toBe(true);
+    expect(switchRes.pendingApproval?.capability).toBe('bash');
+    expect(switchRes.pendingApproval?.alwaysRule).toBe('Bash(bun test packages/security)');
+
+    const acceptCtx = makeContext({modeId: 'acceptEdits'});
+    const turn = buildPromptTurn('Patch DNS check in sandbox-proxy.ts', acceptCtx, 'vi');
+    expect(turn.diffEntry?.kind).toBe('diff');
+    expect(turn.outcomeEntry?.kind).toBe('output');
+    expect(turn.outcomeEntry?.kind === 'output' ? turn.outcomeEntry.tone : '').toBe('neutral');
+    expect(turn.nextPendingApproval?.capability).toBe('bash');
+    expect(turn.nextPendingApproval?.command).toBe('bun test packages/security');
+
+    const backToDefault = adaptPendingApprovalForMode(switchRes.pendingApproval ?? null, 'default');
+    expect(backToDefault?.capability).toBe('patch+bash');
+    expect(adaptPendingApprovalForMode(switchRes.pendingApproval ?? null, 'plan')).toBeNull();
+  });
+
+  test('always approval saves an allow rule that persists across mode transitions except plan', () => {
+    const defaultCtx = makeContext({modeId: 'default'});
+    const gatedTurn = buildPromptTurn('Harden symlink check in tool-policy.ts', defaultCtx, 'en');
+    const approval = gatedTurn.nextPendingApproval!;
+
+    const alwaysOutcome = resolvePendingApproval(approval, 'always', false, 'en');
+    expect(alwaysOutcome.granted).toBeUndefined();
+    expect(alwaysOutcome.allowRule).toBe('Edit(packages/security/src/tool-policy.ts)+Bash(bun test packages/security)');
+    expect(alwaysOutcome.entry.kind === 'output' ? alwaysOutcome.entry.lines[1] : '').toContain('settings.local.json');
+
+    const savedRules = [alwaysOutcome.allowRule!];
+    const defaultWithRule = makeContext({
+      modeId: 'default',
+      state: {...defaultCtx.state, allowRules: savedRules},
+    });
+    const autoDefault = buildPromptTurn('Harden symlink check in tool-policy.ts', defaultWithRule, 'en');
+    expect(autoDefault.nextPendingApproval).toBeNull();
+    expect(autoDefault.outcomeEntry?.kind === 'output' ? autoDefault.outcomeEntry.tone : '').toBe('success');
+
+    // Switching to acceptEdits clears sessionGrants, yet the saved allow rule still authorizes bash execution.
+    const acceptWithRule = makeContext({
+      modeId: 'acceptEdits',
+      state: {...defaultCtx.state, sessionGrants: [], allowRules: savedRules},
+    });
+    const autoAccept = buildPromptTurn('Harden symlink check in tool-policy.ts', acceptWithRule, 'vi');
+    expect(autoAccept.nextPendingApproval).toBeNull();
+    expect(autoAccept.outcomeEntry?.kind === 'output' ? autoAccept.outcomeEntry.tone : '').toBe('success');
+
+    // Plan mode always denies mutations and shell execution before consulting allowRules.
+    const planWithRule = makeContext({
+      modeId: 'plan',
+      state: {...defaultCtx.state, allowRules: savedRules},
+    });
+    const blockedPlan = buildPromptTurn('Harden symlink check in tool-policy.ts', planWithRule, 'en');
+    expect(blockedPlan.diffEntry).toBeUndefined();
+    expect(blockedPlan.nextPendingApproval).toBeNull();
+    expect(blockedPlan.outcomeEntry?.kind === 'output' ? blockedPlan.outcomeEntry.tone : '').toBe('error');
+  });
+
+  test('sendSubagentFollowUp blocks terminal subagents (completed, stopped, cancelled) with clear notices', () => {
+    const baseTasks: TaskItem[] = [
+      ...createInitialTuiState('en').tasks,
+      {
+        id: 'ag-03',
+        kind: 'subagent',
+        label: 'subagent',
+        target: 'stopped-worker (plan)',
+        status: 'stopped',
+        elapsedSec: 1.5,
+        logs: ['[subagent:ag-03] stopped'],
+        rawPayload: '{"conversationId":"ag-03","status":"stopped"}',
+      },
+      {
+        id: 'ag-04',
+        kind: 'subagent',
+        label: 'subagent',
+        target: 'cancelled-worker (plan)',
+        status: 'cancelled',
+        elapsedSec: 0.9,
+        logs: ['[subagent:ag-04] cancelled'],
+        rawPayload: '{"conversationId":"ag-04","status":"cancelled"}',
+      },
+    ];
+
+    for (const terminalId of ['ag-02', 'ag-03', 'ag-04']) {
+      const blocked = sendSubagentFollowUp(baseTasks, terminalId, 'Check remaining edge cases', 'vi');
+      expect(blocked.accepted).toBe(false);
+      expect(blocked.tasks).toBe(baseTasks);
+      expect(blocked.notice).toContain(terminalId);
+      expect(blocked.notice).toContain('Đã chặn gửi chỉ thị');
+    }
+
+    const shellBlocked = sendSubagentFollowUp(baseTasks, 'bg-01', 'Re-run suite', 'en');
+    expect(shellBlocked.accepted).toBe(false);
+    expect(shellBlocked.notice).toContain('shell');
+
+    const activeAllowed = sendSubagentFollowUp(baseTasks, 'ag-01', 'Verify IPv6 ULA range', 'en');
+    expect(activeAllowed.accepted).toBe(true);
+    const updated = activeAllowed.tasks.find(t => t.id === 'ag-01');
+    expect(updated?.status).toBe('completed');
+    expect(updated?.logs.some(line => line.includes('[user -> ag-01] Verify IPv6 ULA range'))).toBe(true);
   });
 });

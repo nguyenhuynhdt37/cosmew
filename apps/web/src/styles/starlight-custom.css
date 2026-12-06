@@ -28,12 +28,13 @@
 
 :root[data-theme='light'] {
   --sl-color-accent-low: #f9ebe5;
-  --sl-color-accent: #b85636;
+  --sl-color-accent: #a34729;
   --sl-color-accent-high: #682b18;
+  --sl-color-text-accent: #943d21;
   --sl-color-white: #14161a;
   --sl-color-gray-1: #1f2329;
   --sl-color-gray-2: #4b525e;
-  --sl-color-gray-3: #646c7a;
+  --sl-color-gray-3: #575f6d;
   --sl-color-gray-4: #949ba7;
   --sl-color-gray-5: #e5e5df;
   --sl-color-gray-6: #f0f0ec;
@@ -100,8 +101,11 @@ starlight-toc a {
 }
 
 .sl-markdown-content table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
   border-radius: 14px;
-  overflow: hidden;
 }
 
 .sl-markdown-content th,

@@ -79,7 +79,7 @@ export function CommandPaletteModal({
       description={t.commandPalette.placeholder}
       className="rounded-2xl border border-border bg-popover shadow-[0_12px_32px_-12px_rgba(0,0,0,0.22)]"
     >
-      <CommandInput placeholder={t.commandPalette.placeholder} className="font-mono text-xs" />
+      <CommandInput placeholder={t.commandPalette.placeholder} className="font-mono text-base sm:text-xs" />
       <CommandList className="p-2">
         <CommandEmpty className="py-8 text-center font-mono text-xs text-muted-foreground">
           {t.commandPalette.empty}

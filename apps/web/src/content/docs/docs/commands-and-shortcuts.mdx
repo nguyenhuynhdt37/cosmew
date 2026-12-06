@@ -17,30 +17,34 @@ Cosmew follows a keyboard-first terminal workflow. Start in `default` mode to ap
 | --- | --- | --- |
 | `/login` | `/connect` | Connect an account, custom gateway, or switch provider credentials. |
 | `/logout` | — | Remove stored local credentials for the selected account. |
-| `/model` | — | Search models across connected accounts; `Ctrl+R` refreshes catalog, `Ctrl+A` adds manual ID. |
+| `/model` | `/models` | Search models across connected accounts; `Ctrl+R` refreshes catalog, `Ctrl+A` adds manual ID. |
 | `/effort` | — | Set reasoning effort (`<level>`, `auto`, or `status`). |
 | `/plan` | — | Switch to read-only planning policy (denies edits, shell commands, and network mutations). |
-| `/chat` | — | Return from read-only planning to interactive implementation. |
+| `/chat` | `/implement` | Return from read-only planning to interactive implementation. |
 | `/review` | `/code-review` | Review uncommitted working-tree or branch changes. |
+| `/init` | — | Analyze the repository read-only (requires an active model) and generate `AGENTS.md` at the project root. |
 | `/diff` | — | Inspect current git diffs inside the repository. |
-| `/tasks` | — | Manage running background shells and inspect child subagent transcripts. |
+| `/tasks` | `/bashes` | Manage running background shells and inspect child subagent transcripts. |
 | `/agents` | — | View active or completed subagents and switch between sibling conversations. |
-| `/resume` | — | Restore a saved SQLite session without replaying unfinished side effects. |
+| `/resume` | `/sessions`, `/continue` | Restore a saved SQLite session without replaying unfinished side effects. |
 | `/fork` | — | Branch the current conversation into a separate thread. |
 | `/compact` | — | Summarize older history with an optional focus instruction (`/compact [focus]`). |
-| `/clear` | — | Reset the active conversation and optionally give the new thread a name. |
+| `/clear` | `/new`, `/reset` | Reset the active conversation and optionally give the new thread a name. |
 | `/memory` | — | Browse user-scoped project memories. |
-| `/skills` | — | Inspect discovered skills and toggle visibility. |
+| `/skills` | `/skill` | Inspect discovered skills and toggle visibility. |
+| `/plugin` | `/plugins` | Manage user-scoped plugins (`~/.cosmew/plugins/`), marketplaces, and SHA-256 trust approvals. |
 | `/mcp` | — | Open the MCP manager to inspect tools, OAuth status, and server diagnostics. |
+| `/status` | — | View active provider, account, model, permission mode, sandbox state, session stats, and backend capabilities. |
 | `/usage` | `/cost`, `/stats` | View turn/session token usage, provider attribution, and reported quotas. |
 | `/context` | — | Inspect active prompt overhead, context window capacity, and token-optimization audits. |
-| `/permissions` | — | Inspect effective `allow`, `ask`, and `deny` rules and working directories. |
+| `/permissions` | `/perm`, `/allowed-tools` | Inspect effective `allow`, `ask`, and `deny` rules and working directories. |
 | `/sandbox` | — | Toggle OS containment (macOS Seatbelt / Linux Bubblewrap) and inspect network rules. |
-| `/config` | — | Read or update appearance and behavior flags (`/config key=value`). |
-| `/theme` | — | Switch themes, border styles, and live ASCII wallpaper animation settings. |
+| `/config` | `/settings` | Read or update appearance and behavior flags (`/config key=value`). |
+| `/theme` | `/themes` | Choose color themes (`Auto`, `Dark`, `Light`, ANSI, GitHub palettes), code highlighting, and Day/Night sync. |
 | `/update` | `/upgrade` | Check for newer Cosmew releases and run safe updates. |
 | `/doctor` | `/checkup` | Run local connectivity, keyring, MCP, and token-optimization health diagnostics. |
-| `/help` | — | Display active commands and keybinding summary. |
+| `/help` | `/?` | Display active commands and keybinding summary. |
+| `/exit` | `/quit` | Restore terminal state cleanly and exit the Cosmew TUI. |
 
 ## Essential keyboard shortcuts
 

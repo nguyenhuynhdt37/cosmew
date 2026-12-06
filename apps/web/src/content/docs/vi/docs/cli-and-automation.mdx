@@ -1,13 +1,13 @@
 ---
-title: CLI Tự động, Cập nhật & Deploy
-description: Tự động hoá tác vụ với cosmew exec xuất JSONL, tự cập nhật xác thực SHA-256 và hướng dẫn xuất bản website này lên mọi hạ tầng.
+title: CLI Tự động, Plugin & Deploy
+description: Tự động hoá tác vụ với cosmew exec xuất JSONL, quản lý plugin và marketplace qua cosmew plugin, tự cập nhật xác thực SHA-256 và triển khai website này.
 ---
 
-Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ chạy không giao diện cho script/CI, tự cập nhật an toàn và hệ thống xuất bản tĩnh cho chính trang tài liệu này.
+Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ chạy không giao diện cho script/CI, bộ lệnh quản lý plugin/marketplace cấp người dùng, tự cập nhật an toàn và hệ thống xuất bản tĩnh cho chính trang tài liệu này.
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ và xuất luồng sự kiện JSONL (`contractVersion: 1.108`) hoặc xuất thẳng kết quả cuối cùng ra file:
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định khi tắt verification, `"1.90"` khi chạy `--goal` lúc tắt verification, hoặc `"1.98"` khi bật `--verify`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.108"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -22,10 +22,40 @@ Các cờ quan trọng khi chạy tự động:
 - `--cd, -C <dir>` — Cấp quyền đồng ý thư mục làm việc tường minh cho phiên chạy.
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
 - `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
-- `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát.
+- `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát (kèm tuỳ chọn `--max-turns`, `--max-budget-usd`, `--max-time`).
+- `--verify <off|light|strict|adaptive>` — Bật bước kiểm chứng cơ học và chuyển trường `contractVersion` của luồng `HeadlessEvent` sang `"1.98"`.
 - `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho các host tích hợp ngoài.
 
 Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
+
+## Quản lý Plugin & Marketplace (`cosmew plugin`)
+
+Cosmew lưu các plugin cấp người dùng trong `~/.cosmew/plugins/` (hỗ trợ định dạng Cosmew, Claude Code `.claude-plugin` và Codex `.codex-plugin` / `plugin.toml`). Thư mục trong repository không bao giờ được tự động nạp như plugin, và mọi hook hay MCP server do plugin khai báo đều bị vô hiệu cho tới khi bạn duyệt đúng **mã băm SHA-256**:
+
+```sh
+# Liệt kê plugin đã cài và các marketplace đã đăng ký
+cosmew plugin list
+
+# Cài từ đường dẫn cục bộ, GitHub owner/repo, URL hoặc plugin@marketplace
+cosmew plugin install owner/repo --ref main --subpath packages/my-plugin
+cosmew plugin trust my-plugin --hash <sha256>
+
+# Bật/tắt, cập nhật, thu hồi tin cậy hoặc gỡ plugin
+cosmew plugin enable my-plugin
+cosmew plugin disable my-plugin
+cosmew plugin update my-plugin
+cosmew plugin revoke my-plugin
+cosmew plugin reload
+cosmew plugin uninstall my-plugin
+
+# Quản lý marketplace
+cosmew plugin marketplace add owner/marketplace --ref main
+cosmew plugin marketplace list
+cosmew plugin marketplace refresh
+cosmew plugin marketplace remove marketplace-name
+```
+
+Mọi lệnh con của `cosmew plugin` đều hỗ trợ `--json` để dùng trong script, và trong TUI có thể thao tác tương ứng qua `/plugin` và `/reload-plugins`.
 
 ## Tự cập nhật phiên bản
 

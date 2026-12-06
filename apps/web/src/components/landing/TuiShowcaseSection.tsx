@@ -29,6 +29,8 @@ import {
   REGISTRY_CANDIDATES,
   TUI_EFFORTS,
   TUI_MODELS,
+  TERMINAL_TASK_STATUSES,
+  adaptPendingApprovalForMode,
   applyTuiCompletion,
   buildMcpDoctorReport,
   buildPromptTurn,
@@ -36,9 +38,12 @@ import {
   createShellTask,
   createSubagentTask,
   executeSlashCommand,
+  formatAlwaysRule,
   getTuiCompletions,
   outEntry,
   resolvePendingApproval,
+  sendSubagentFollowUp,
+  type ApprovalDecision,
   type CompletionItem,
   type McpServerItem,
   type OutputTone,
@@ -77,7 +82,16 @@ const TASK_STATUS_COLORS: Record<TaskItem['status'], string> = {
   running: 'text-(--tui-diff-add)',
   inspecting: 'text-(--tui-info)',
   stopped: 'text-(--tui-diff-remove)',
+  cancelled: 'text-(--tui-diff-remove)',
   completed: 'text-(--tui-diff-add)',
+};
+
+const TASK_STATUS_LABELS: Record<TaskItem['status'], Record<Locale, string>> = {
+  running: {en: 'running', vi: 'đang chạy'},
+  inspecting: {en: 'inspecting', vi: 'đang kiểm tra'},
+  stopped: {en: 'stopped', vi: 'đã dừng'},
+  cancelled: {en: 'cancelled', vi: 'đã hủy'},
+  completed: {en: 'completed', vi: 'hoàn tất'},
 };
 
 const MCP_GRID_COLS = 'grid min-w-[600px] grid-cols-[110px_115px_1fr_95px_185px] gap-2';
@@ -210,15 +224,17 @@ function McpScenePanel({
               : `${enabledCount}/${runtime.mcpServers.length} enabled`}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-(--tui-border) bg-(--tui-panel) px-2.5 py-1">
-          <Search className="size-3 text-(--tui-muted)" />
+        <div className="flex w-full items-center gap-1.5 rounded-lg border border-(--tui-border) bg-(--tui-panel) px-2.5 py-1 sm:w-auto">
+          <Search className="size-3 shrink-0 text-(--tui-muted)" />
           <input
             data-testid="mcp-tool-search"
             type="text"
             value={mcpQuery}
             onChange={e => onMcpQueryChange(e.target.value)}
-            placeholder="tool_search (e.g. pull_request, trace)..."
-            className="w-52 bg-transparent font-mono text-[11px] text-(--tui-fg) placeholder:text-(--tui-muted)/70 focus:outline-none"
+            placeholder={
+              isVi ? 'tool_search (vd: pull_request, trace)...' : 'tool_search (e.g. pull_request, trace)...'
+            }
+            className="w-full bg-transparent font-mono text-base text-(--tui-fg) placeholder:text-(--tui-muted) focus:outline-none sm:w-52 sm:text-[11px]"
           />
         </div>
       </div>
@@ -227,10 +243,10 @@ function McpScenePanel({
         <div
           className={`${MCP_GRID_COLS} border-b border-(--tui-border) bg-(--tui-elevated) px-4 py-2 text-[11px] text-(--tui-muted)`}
         >
-          <span>SERVER</span>
-          <span>TRANSPORT</span>
-          <span>CATALOG</span>
-          <span>STATUS</span>
+          <span>{isVi ? 'MÁY CHỦ' : 'SERVER'}</span>
+          <span>{isVi ? 'GIAO THỨC' : 'TRANSPORT'}</span>
+          <span>{isVi ? 'DANH MỤC' : 'CATALOG'}</span>
+          <span>{isVi ? 'TRẠNG THÁI' : 'STATUS'}</span>
           <span>{isVi ? 'THAO TÁC' : 'ACTIONS'}</span>
         </div>
         {runtime.mcpServers.map(srv => (
@@ -242,10 +258,10 @@ function McpScenePanel({
             <span className="font-medium text-(--tui-fg)">{srv.name}</span>
             <span className="text-(--tui-muted)">{srv.transport}</span>
             <span>
-              {srv.toolsCount} tools {srv.lazySearch ? '(tool_search)' : ''}
+              {srv.toolsCount} {isVi ? 'công cụ' : 'tools'} {srv.lazySearch ? '(tool_search)' : ''}
             </span>
             <span className={srv.enabled ? 'text-(--tui-diff-add)' : 'text-(--tui-muted)'}>
-              {srv.enabled ? 'connected' : 'disabled'}
+              {srv.enabled ? (isVi ? 'đang kết nối' : 'connected') : isVi ? 'đã tắt' : 'disabled'}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -276,7 +292,7 @@ function McpScenePanel({
               {srv.installedFromRegistry ? (
                 <button
                   type="button"
-                  aria-label={`Remove ${srv.name}`}
+                  aria-label={isVi ? `Gỡ ${srv.name}` : `Remove ${srv.name}`}
                   onClick={() => onRemoveRegistry(srv.id)}
                   className="cursor-pointer rounded border border-(--tui-border) bg-(--tui-bg) p-0.5 text-(--tui-muted) hover:text-(--tui-diff-remove)"
                 >
@@ -301,7 +317,7 @@ function McpScenePanel({
             >
               <Plus className="size-3 text-(--tui-accent)" />
               <span>
-                {cand.name} ({cand.transport.split(' ')[0]} · {cand.toolsCount} tools)
+                {cand.name} ({cand.transport.split(' ')[0]} · {cand.toolsCount} {isVi ? 'công cụ' : 'tools'})
               </span>
             </button>
           ))}
@@ -348,6 +364,7 @@ interface TasksScenePanelProps {
   detailsOpen: boolean;
   selectedTaskId: string;
   taskInstructInput: string;
+  followUpNotice: {taskId: string; tone: 'warn' | 'success'; text: string} | null;
   onSelectTask: (taskId: string) => void;
   onSpawnSubagent: () => void;
   onStopTask: (taskId: string) => void;
@@ -361,6 +378,7 @@ function TasksScenePanel({
   detailsOpen,
   selectedTaskId,
   taskInstructInput,
+  followUpNotice,
   onSelectTask,
   onSpawnSubagent,
   onStopTask,
@@ -369,6 +387,7 @@ function TasksScenePanel({
 }: TasksScenePanelProps) {
   const isVi = locale === 'vi';
   const selectedTask = tasks.find(item => item.id === selectedTaskId) ?? tasks[0];
+  const isSelectedTerminal = selectedTask ? TERMINAL_TASK_STATUSES.has(selectedTask.status) : false;
 
   return (
     <TabsContent value="tasks" className="mt-0 space-y-3">
@@ -399,9 +418,9 @@ function TasksScenePanel({
           className={`${TASKS_GRID_COLS} border-b border-(--tui-border) bg-(--tui-elevated) px-4 py-2 text-[11px] text-(--tui-muted)`}
         >
           <span>ID</span>
-          <span>KIND</span>
-          <span>TARGET</span>
-          <span>STATE</span>
+          <span>{isVi ? 'LOẠI' : 'KIND'}</span>
+          <span>{isVi ? 'MỤC TIÊU' : 'TARGET'}</span>
+          <span>{isVi ? 'TRẠNG THÁI' : 'STATE'}</span>
         </div>
         {tasks.map(task => {
           const isSelected = selectedTask?.id === task.id;
@@ -419,7 +438,7 @@ function TasksScenePanel({
               <span className="text-(--tui-muted)">{task.label}</span>
               <span className="truncate text-(--tui-fg)">{task.target}</span>
               <span className={TASK_STATUS_COLORS[task.status]}>
-                {task.status} · {task.elapsedSec.toFixed(1)}s
+                {TASK_STATUS_LABELS[task.status][locale]} · {task.elapsedSec.toFixed(1)}s
               </span>
             </button>
           );
@@ -465,36 +484,57 @@ function TasksScenePanel({
           </div>
 
           {selectedTask.kind === 'subagent' ? (
-            <div className="flex items-center gap-2 border-t border-(--tui-border) pt-2.5">
-              <input
-                data-testid="task-instruct-input"
-                type="text"
-                value={taskInstructInput}
-                onChange={e => onInstructInputChange(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    onInstructTask(selectedTask.id);
+            <div className="space-y-2 border-t border-(--tui-border) pt-2.5">
+              {isSelectedTerminal ? (
+                <div data-testid="task-terminal-hint" className="text-[11px] text-(--tui-muted)">
+                  {isVi
+                    ? `Subagent ${selectedTask.id} đã kết thúc (${TASK_STATUS_LABELS[selectedTask.status].vi}) — không nhận chỉ thị tiếp.`
+                    : `Subagent ${selectedTask.id} is ${selectedTask.status} — follow-up instructions are blocked.`}
+                </div>
+              ) : null}
+              <div className="flex items-center gap-2">
+                <input
+                  data-testid="task-instruct-input"
+                  type="text"
+                  value={taskInstructInput}
+                  onChange={e => onInstructInputChange(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      onInstructTask(selectedTask.id);
+                    }
+                  }}
+                  placeholder={
+                    isVi
+                      ? `[i] Gửi chỉ thị tiếp cho ${selectedTask.id}...`
+                      : `[i] Send follow-up instruction to ${selectedTask.id}...`
                   }
-                }}
-                placeholder={
-                  isVi
-                    ? `[i] Gửi chỉ thị tiếp cho ${selectedTask.id}...`
-                    : `[i] Send follow-up instruction to ${selectedTask.id}...`
-                }
-                className="min-w-0 flex-1 rounded-lg border border-(--tui-border) bg-(--tui-bg) px-2.5 py-1 font-mono text-[11px] text-(--tui-fg) placeholder:text-(--tui-muted)/70 focus:border-(--tui-accent) focus:outline-none"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                data-testid="task-instruct-submit"
-                onClick={() => onInstructTask(selectedTask.id)}
-                disabled={!taskInstructInput.trim()}
-                className="rounded-lg border-(--tui-border) bg-(--tui-bg) px-2.5 py-1 font-mono text-[11px] text-(--tui-fg) shadow-none hover:border-(--tui-accent)"
-              >
-                {isVi ? 'Gửi' : 'Send'}
-              </Button>
+                  className="min-w-0 flex-1 rounded-lg border border-(--tui-border) bg-(--tui-bg) px-2.5 py-1 font-mono text-base text-(--tui-fg) placeholder:text-(--tui-muted) focus:border-(--tui-accent) focus:outline-none sm:text-[11px]"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  data-testid="task-instruct-submit"
+                  onClick={() => onInstructTask(selectedTask.id)}
+                  disabled={!taskInstructInput.trim()}
+                  className="rounded-lg border-(--tui-border) bg-(--tui-bg) px-2.5 py-1 font-mono text-[11px] text-(--tui-fg) shadow-none hover:border-(--tui-accent)"
+                >
+                  {isVi ? 'Gửi' : 'Send'}
+                </Button>
+              </div>
+              {followUpNotice && followUpNotice.taskId === selectedTask.id ? (
+                <div
+                  data-testid="task-instruct-notice"
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                    followUpNotice.tone === 'warn'
+                      ? 'border-(--tui-accent)/45 bg-[color-mix(in_srgb,var(--tui-accent)_8%,transparent)] text-(--tui-accent)'
+                      : 'border-(--tui-diff-add)/45 bg-[color-mix(in_srgb,var(--tui-diff-add)_8%,transparent)] text-(--tui-diff-add)'
+                  }`}
+                >
+                  {followUpNotice.text}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -524,10 +564,18 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   const [mcpQuery, setMcpQuery] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState('bg-01');
   const [taskInstructInput, setTaskInstructInput] = useState('');
+  const [followUpNotice, setFollowUpNotice] = useState<{
+    taskId: string;
+    tone: 'warn' | 'success';
+    text: string;
+  } | null>(null);
+  const [isInView, setIsInView] = useState(false);
 
   const showcaseRef = useRef<HTMLDivElement>(null);
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const promptInputRef = useRef<HTMLInputElement>(null);
+  const autocompletePopupRef = useRef<HTMLDivElement>(null);
+  const blurTimerRef = useRef<number | null>(null);
   const streamTimersRef = useRef<number[]>([]);
   const suppressNextPopupRef = useRef(false);
 
@@ -539,6 +587,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   const mascotPixels = DECODED_MASCOT_FRAMES[mascotFrame] ?? DECODED_MASCOT_FRAMES[0]!;
   const completions = useMemo(() => getTuiCompletions(promptInput, locale), [promptInput, locale]);
   const quickChips = useMemo(() => getQuickTryChips(locale), [locale]);
+  const hasRunningTask = runtime.tasks.some(task => task.status === 'running');
 
   useEffect(() => {
     setSelectedCompletionIdx(0);
@@ -555,7 +604,30 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
     streamTimersRef.current = [];
   };
 
-  useEffect(() => clearStreamTimers, []);
+  useEffect(
+    () => () => {
+      clearStreamTimers();
+      if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const el = showcaseRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[0];
+        if (entry) setIsInView(entry.isIntersecting);
+      },
+      {threshold: 0},
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const el = transcriptScrollRef.current;
@@ -563,14 +635,15 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   }, [runtime.entries.length, runtime.pendingApproval?.id, runtime.detailsOpen, isStreaming]);
 
   useEffect(() => {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!isInView || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => {
       setMascotFrame(prev => (prev + 1) % DECODED_MASCOT_FRAMES.length);
     }, COSMEW_MASCOT_FRAME_MS);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [isInView]);
 
   useEffect(() => {
+    if (!isInView || !hasRunningTask) return;
     const timer = window.setInterval(() => {
       setRuntime(prev => {
         if (!prev.tasks.some(task => task.status === 'running')) return prev;
@@ -596,7 +669,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
       });
     }, 400);
     return () => window.clearInterval(timer);
-  }, [isVi]);
+  }, [isInView, hasRunningTask, isVi]);
 
   const cyclePermissionMode = () => {
     const next = nextPermissionModeId(stateRef.current.modeId);
@@ -617,7 +690,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
       return {
         ...prev,
         sessionGrants: [],
-        pendingApproval: next === 'plan' ? null : prev.pendingApproval,
+        pendingApproval: adaptPendingApprovalForMode(prev.pendingApproval, next),
         entries: [...prev.entries, ...extraEntries],
       };
     });
@@ -641,6 +714,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
       stateRef.current.runtime.tasks,
       'bun test apps/web --bail',
       stateRef.current.runtime.sandboxEnabled,
+      locale,
     );
     setRuntime(prev => ({
       ...prev,
@@ -659,7 +733,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
     toast.info(isVi ? `Đã đẩy ${newTask.id} xuống nền (Ctrl+B)` : `Moved ${newTask.id} to background (Ctrl+B)`);
   };
 
-  const handleApproval = (action: 'once' | 'session' | 'deny') => {
+  const handleApproval = (action: ApprovalDecision) => {
     const approval = stateRef.current.runtime.pendingApproval;
     if (!approval) return;
 
@@ -682,11 +756,19 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
         res.granted && !prev.sessionGrants.includes(res.granted)
           ? [...prev.sessionGrants, res.granted]
           : prev.sessionGrants,
+      allowRules:
+        res.allowRule && !prev.allowRules.includes(res.allowRule)
+          ? [...prev.allowRules, res.allowRule]
+          : prev.allowRules,
       entries: [...prev.entries, res.entry],
     }));
 
     if (action === 'deny') {
       toast.warning(isVi ? 'Đã từ chối thực thi.' : 'Execution denied.');
+    } else if (action === 'always') {
+      toast.success(
+        isVi ? `Đã duyệt & lưu allow rule '${res.allowRule}'.` : `Approved & saved allow rule '${res.allowRule}'.`,
+      );
     } else {
       toast.success(
         action === 'session'
@@ -778,6 +860,10 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   };
 
   const pickCompletion = (item: CompletionItem) => {
+    if (blurTimerRef.current !== null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
     const nextText = applyTuiCompletion(promptInput, item);
     const keepOpenForArgs = nextText.endsWith(' ') && nextText.trimStart().startsWith('/');
     suppressNextPopupRef.current = !keepOpenForArgs;
@@ -838,8 +924,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       const activeEl = document.activeElement;
-      const isInside = Boolean(showcaseRef.current && activeEl && showcaseRef.current.contains(activeEl));
-      if (!isInside && activeEl !== document.body) return;
+      if (!activeEl || !showcaseRef.current?.contains(activeEl)) return;
       const isTyping = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
 
       if (event.shiftKey && event.key === 'Tab') {
@@ -854,7 +939,6 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
         else spawnBackgroundShell();
         return;
       }
-      if (!isInside) return;
 
       if (event.ctrlKey && lowerKey === 'l') {
         event.preventDefault();
@@ -873,10 +957,16 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
       }
       if (isTyping) return;
 
-      if (stateRef.current.scene === 'session' && stateRef.current.runtime.pendingApproval) {
-        const actionMap: Record<string, 'once' | 'session' | 'deny'> = {'1': 'once', '2': 'session', '3': 'deny'};
+      const pending = stateRef.current.runtime.pendingApproval;
+      if (stateRef.current.scene === 'session' && pending) {
+        const actionMap: Record<string, ApprovalDecision> = {
+          '1': 'once',
+          '2': 'session',
+          '3': 'always',
+          '4': 'deny',
+        };
         const action = actionMap[event.key];
-        if (action) {
+        if (action && (action !== 'always' || pending.allowAlways !== false)) {
           event.preventDefault();
           handleApproval(action);
           return;
@@ -908,6 +998,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
     setMcpQuery('');
     setSelectedTaskId('bg-01');
     setTaskInstructInput('');
+    setFollowUpNotice(null);
     setRuntime(createInitialTuiState(locale));
     toast.info(isVi ? 'Đã khôi phục phiên TUI mặc định.' : 'Reset TUI session to initial state.');
   };
@@ -933,7 +1024,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
       mcpServers: prev.mcpServers.map(srv => (srv.id === server.id ? {...srv, enabled: true} : srv)),
       mcpDoctorReport: {server: server.name, ok: true, line},
     }));
-    toast.success(`OAuth refreshed: ${server.name}`);
+    toast.success(isVi ? `Đã làm mới OAuth: ${server.name}` : `OAuth refreshed: ${server.name}`);
   };
 
   const handleInstallRegistryMcp = (candidate: McpServerItem) => {
@@ -946,7 +1037,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
           server: candidate.name,
           ok: true,
           line: isVi
-            ? `Đã cài '${candidate.name}' từ MCP Registry vào ~/.cosmew/mcp.json (${candidate.toolsCount} tools)`
+            ? `Đã cài '${candidate.name}' từ MCP Registry vào ~/.cosmew/mcp.json (${candidate.toolsCount} công cụ)`
             : `Installed '${candidate.name}' from MCP Registry into ~/.cosmew/mcp.json (${candidate.toolsCount} tools)`,
         },
       };
@@ -956,19 +1047,27 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
 
   const handleSpawnSubagentTask = () => {
     const newTask = createSubagentTask(runtime.tasks, {
-      target: 'code-auditor (plan)',
+      target: isVi ? 'code-auditor (chế độ plan)' : 'code-auditor (plan)',
       status: 'inspecting',
       elapsedSec: 0.4,
       parentTurn: runtime.turnCount,
-      logs: id => [
-        `[subagent:${id}] started in isolated /plan read-only context`,
-        '[read] packages/core/src/tool-dispatcher.ts (lines 1-64)',
-        'Awaiting follow-up instruction [i] or completing audit...',
-      ],
+      logs: id =>
+        isVi
+          ? [
+              `[subagent:${id}] khởi chạy trong ngữ cảnh /plan chỉ đọc cô lập`,
+              '[read] packages/core/src/tool-dispatcher.ts (dòng 1-64)',
+              'Đang chờ chỉ thị tiếp [i] hoặc hoàn tất kiểm tra...',
+            ]
+          : [
+              `[subagent:${id}] started in isolated /plan read-only context`,
+              '[read] packages/core/src/tool-dispatcher.ts (lines 1-64)',
+              'Awaiting follow-up instruction [i] or completing audit...',
+            ],
     });
     setRuntime(prev => ({...prev, tasks: [...prev.tasks, newTask]}));
     setSelectedTaskId(newTask.id);
-    toast.success(`${newTask.id} spawned`);
+    setFollowUpNotice(null);
+    toast.success(isVi ? `Đã phái ${newTask.id}` : `${newTask.id} spawned`);
   };
 
   const handleStopTask = (taskId: string) => {
@@ -987,27 +1086,15 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   };
 
   const handleInstructTask = (taskId: string) => {
-    const text = taskInstructInput.trim();
-    if (!text) return;
+    const res = sendSubagentFollowUp(stateRef.current.runtime.tasks, taskId, taskInstructInput, locale);
+    if (!res.accepted) {
+      setFollowUpNotice({taskId, tone: 'warn', text: res.notice});
+      toast.warning(res.notice);
+      return;
+    }
     setTaskInstructInput('');
-    setRuntime(prev => ({
-      ...prev,
-      tasks: prev.tasks.map(task =>
-        task.id === taskId
-          ? {
-              ...task,
-              status: 'completed',
-              logs: [
-                ...task.logs,
-                `[user -> ${task.id}] ${text}`,
-                isVi
-                  ? `[${task.id}] Đã kiểm tra xong theo chỉ thị: 0 rò rỉ sandbox/symlink, mọi test liên quan xanh.`
-                  : `[${task.id}] Verified follow-up instruction: 0 sandbox/symlink violations, checks green.`,
-              ],
-            }
-          : task,
-      ),
-    }));
+    setRuntime(prev => ({...prev, tasks: res.tasks}));
+    setFollowUpNotice({taskId, tone: 'success', text: res.notice});
   };
 
   const gateMessage =
@@ -1041,8 +1128,9 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
     <Card
       ref={showcaseRef}
       data-tui-showcase
+      tabIndex={-1}
       style={tuiStyle}
-      className="relative gap-0 overflow-hidden rounded-2xl border border-border bg-(--tui-bg) py-0 font-mono text-(--tui-fg) shadow-[0_8px_24px_-12px_rgba(20,22,26,0.08)] dark:shadow-[0_14px_34px_-16px_rgba(0,0,0,0.42)]"
+      className="relative gap-0 overflow-hidden rounded-2xl border border-border bg-(--tui-bg) py-0 font-mono text-(--tui-fg) shadow-[0_8px_24px_-12px_rgba(20,22,26,0.08)] focus:outline-none dark:shadow-[0_14px_34px_-16px_rgba(0,0,0,0.42)]"
     >
       {/* Top window bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--tui-border) bg-(--tui-panel) px-5 py-3.5 text-xs">
@@ -1057,7 +1145,8 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             data-testid="tui-telemetry"
             className="hidden border-l border-(--tui-border) pl-3 text-[11px] text-(--tui-muted) md:inline"
           >
-            SQLite WAL · Keyring OK · Prompt {runtime.promptKb.toFixed(1)} KB · {runtime.turnCount} turns
+            SQLite WAL · Keyring OK · Prompt {runtime.promptKb.toFixed(1)} KB · {runtime.turnCount}{' '}
+            {isVi ? 'lượt' : 'turns'}
           </span>
         </div>
 
@@ -1122,7 +1211,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             viewBox="0 0 9 8"
             shapeRendering="crispEdges"
             role="img"
-            aria-label="Cosmew ASCII cat mascot"
+            aria-label={isVi ? 'Linh vật mèo ASCII Cosmew' : 'Cosmew ASCII cat mascot'}
             className="h-11 w-[50px] shrink-0 text-(--tui-accent)"
           >
             {mascotPixels.map(cell => (
@@ -1163,7 +1252,18 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                   variant="outline"
                   className="rounded-full border-(--tui-diff-add)/60 px-2.5 py-0.5 text-[11px] text-(--tui-diff-add)"
                 >
-                  grants: {runtime.sessionGrants.length} session
+                  {isVi
+                    ? `quyền phiên: ${runtime.sessionGrants.length}`
+                    : `grants: ${runtime.sessionGrants.length} session`}
+                </Badge>
+              ) : null}
+              {runtime.allowRules.length > 0 ? (
+                <Badge
+                  data-testid="tui-allow-rules-badge"
+                  variant="outline"
+                  className="rounded-full border-(--tui-info)/60 px-2.5 py-0.5 text-[11px] text-(--tui-info)"
+                >
+                  {isVi ? `luật luôn duyệt: ${runtime.allowRules.length}` : `allow rules: ${runtime.allowRules.length}`}
                 </Badge>
               ) : null}
             </div>
@@ -1273,6 +1373,19 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                       {btn.label}
                     </Button>
                   ))}
+                  {runtime.pendingApproval.allowAlways !== false ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="tui-approve-always"
+                      title={formatAlwaysRule(runtime.pendingApproval)}
+                      onClick={() => handleApproval('always')}
+                      className="rounded-full border-(--tui-mode) bg-(--tui-bg) px-3.5 py-1 font-mono text-[11px] text-(--tui-fg) shadow-none hover:bg-(--tui-elevated)"
+                    >
+                      {isVi ? '[3] Luôn cho phép' : '[3] Always'}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
@@ -1281,7 +1394,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                     onClick={() => handleApproval('deny')}
                     className="rounded-full border-(--tui-border) bg-(--tui-bg) px-3 py-1 font-mono text-[11px] text-(--tui-muted) shadow-none hover:border-(--tui-diff-remove) hover:text-(--tui-diff-remove)"
                   >
-                    {isVi ? '[3] Từ chối [Esc]' : '[3] Deny [Esc]'}
+                    {isVi ? '[4] Từ chối [Esc]' : '[4] Deny [Esc]'}
                   </Button>
                 </div>
               </div>
@@ -1291,6 +1404,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             <div className="relative space-y-2">
               {showCompletions && completions.length > 0 ? (
                 <div
+                  ref={autocompletePopupRef}
                   data-testid="tui-autocomplete-popup"
                   className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-(--tui-border) bg-(--tui-elevated) shadow-md"
                 >
@@ -1299,10 +1413,8 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                       <button
                         key={`${item.kind}-${item.value}`}
                         type="button"
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          pickCompletion(item);
-                        }}
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => pickCompletion(item)}
                         className={`flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 text-left text-xs ${
                           idx === selectedCompletionIdx
                             ? 'bg-(--tui-panel) text-(--tui-accent)'
@@ -1333,9 +1445,20 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                   value={promptInput}
                   onChange={e => setPromptInput(e.target.value)}
                   onFocus={() => {
+                    if (blurTimerRef.current !== null) {
+                      window.clearTimeout(blurTimerRef.current);
+                      blurTimerRef.current = null;
+                    }
                     if (completions.length > 0) setShowCompletions(true);
                   }}
-                  onBlur={() => window.setTimeout(() => setShowCompletions(false), 120)}
+                  onBlur={e => {
+                    if (autocompletePopupRef.current?.contains(e.relatedTarget as Node | null)) return;
+                    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = window.setTimeout(() => {
+                      setShowCompletions(false);
+                      blurTimerRef.current = null;
+                    }, 180);
+                  }}
                   onKeyDown={handlePromptKeyDown}
                   placeholder={
                     isVi
@@ -1343,7 +1466,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                       : 'Type a prompt, /command, @file, or $skill... (Enter to run, Tab to complete)'
                   }
                   aria-label={isVi ? 'Ô nhập lệnh Cosmew TUI' : 'Cosmew TUI prompt composer'}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-xs text-(--tui-fg) placeholder:text-(--tui-muted)/70 focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-base text-(--tui-fg) placeholder:text-(--tui-muted) focus:outline-none sm:text-xs"
                 />
                 <Button
                   type="button"
@@ -1412,6 +1535,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             detailsOpen={runtime.detailsOpen}
             selectedTaskId={selectedTaskId}
             taskInstructInput={taskInstructInput}
+            followUpNotice={followUpNotice}
             onSelectTask={setSelectedTaskId}
             onSpawnSubagent={handleSpawnSubagentTask}
             onStopTask={handleStopTask}

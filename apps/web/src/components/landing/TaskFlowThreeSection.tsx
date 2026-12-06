@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Compass, Pause, Play, RotateCcw, ShieldCheck, Terminal} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -74,25 +74,68 @@ const STAGE_VISUAL_META: readonly StageVisualMeta[] = [
 
 export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
   const t = TRANSLATIONS[locale];
+  const sectionRef = useRef<HTMLDivElement>(null);
   const [activeStageIndex, setActiveStageIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [isInViewport, setIsInViewport] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(true);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [resetTrigger, setResetTrigger] = useState(0);
   const [inspectGuardrailId, setInspectGuardrailId] = useState(SECURITY_PIPELINE_STEPS[0]!.id);
 
   useEffect(() => {
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      setIsPlaying(false);
-    }
+    setIsTabVisible(document.visibilityState !== 'hidden');
+    const handleVisibilityChange = () => {
+      setIsTabVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(Boolean(media?.matches));
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    media?.addEventListener?.('change', handleMotionChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      media?.removeEventListener?.('change', handleMotionChange);
+    };
   }, []);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    const section = sectionRef.current;
+    if (!section) return;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsInViewport(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[0];
+        if (entry) {
+          setIsInViewport(entry.isIntersecting);
+        }
+      },
+      {threshold: 0.01},
+    );
+    observer.observe(section);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const effectivePlaying = isPlaying && !prefersReducedMotion;
+  const canAutoAdvance = effectivePlaying && isInViewport && isTabVisible;
+
+  useEffect(() => {
+    if (!canAutoAdvance) return;
     const timer = window.setInterval(() => {
       setActiveStageIndex(prev => (prev + 1) % LONG_TASK_STAGES.length);
     }, 2800);
     return () => window.clearInterval(timer);
-  }, [isPlaying]);
+  }, [canAutoAdvance]);
 
   const currentStage = LONG_TASK_STAGES[activeStageIndex] ?? LONG_TASK_STAGES[0]!;
   const activeGuardrail =
@@ -105,11 +148,11 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
 
   const handleReplay = () => {
     setActiveStageIndex(0);
-    setIsPlaying(true);
+    setIsPlaying(!prefersReducedMotion);
   };
 
   return (
-    <div className="space-y-5">
+    <div ref={sectionRef} className="space-y-5">
       <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card py-0 shadow-none">
         {/* Top HUD Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3.5">
@@ -132,19 +175,31 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
               type="button"
               variant="outline"
               size="xs"
+              disabled={prefersReducedMotion}
+              aria-pressed={effectivePlaying}
+              aria-label={
+                effectivePlaying
+                  ? locale === 'vi'
+                    ? 'Tạm dừng tự động chạy các giai đoạn'
+                    : 'Pause stage auto-play'
+                  : locale === 'vi'
+                    ? 'Tự động chạy các giai đoạn'
+                    : 'Auto-play stages'
+              }
               onClick={() => setIsPlaying(p => !p)}
-              className="rounded-full bg-background px-3 font-mono text-xs shadow-none"
+              className="h-7 min-h-7 min-w-7 rounded-full bg-background px-3 font-mono text-xs shadow-none"
             >
-              {isPlaying ? <Pause className="size-3 text-primary" /> : <Play className="size-3 text-primary" />}
-              <span>{isPlaying ? t.securitySection.autoPlayLabel : t.securitySection.pausedLabel}</span>
+              {effectivePlaying ? <Pause className="size-3 text-primary" /> : <Play className="size-3 text-primary" />}
+              <span>{effectivePlaying ? t.securitySection.autoPlayLabel : t.securitySection.pausedLabel}</span>
             </Button>
 
             <Button
               type="button"
               variant="outline"
               size="xs"
+              aria-label={locale === 'vi' ? 'Chạy lại từ giai đoạn đầu tiên' : 'Replay workflow from stage one'}
               onClick={handleReplay}
-              className="rounded-full bg-background px-3 font-mono text-xs shadow-none"
+              className="h-7 min-h-7 min-w-7 rounded-full bg-background px-3 font-mono text-xs shadow-none"
             >
               <RotateCcw className="size-3" />
               <span>{t.securitySection.replayLabel}</span>
@@ -154,8 +209,9 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
               type="button"
               variant="outline"
               size="xs"
+              aria-label={locale === 'vi' ? 'Đặt lại góc nhìn và thu phóng 3D' : 'Reset 3D camera view and zoom'}
               onClick={() => setResetTrigger(n => n + 1)}
-              className="rounded-full bg-background px-3 font-mono text-xs shadow-none"
+              className="h-7 min-h-7 min-w-7 rounded-full bg-background px-3 font-mono text-xs shadow-none"
             >
               <Compass className="size-3" />
               <span>{t.securitySection.resetViewLabel}</span>

@@ -26,7 +26,7 @@ cosmew mcp import --from claude-code
 
 Supported capabilities:
 
-- **OAuth & bearer auth:** Authenticate HTTP servers via `cosmew mcp login <name>` or store bearer tokens securely via `--bearer-stdin` / `cosmew mcp env <name> API_TOKEN --secret`.
+- **OAuth & bearer auth:** Authenticate HTTP servers via `cosmew mcp login <name>`, store or clear bearer tokens via `cosmew mcp credentials <name> --bearer-stdin` (`--clear`), or store hidden stdio env secrets via `cosmew mcp env <name> API_TOKEN --secret`.
 - **Managed npm packages:** Install pinned, verified npm MCP tools (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`) with lifecycle scripts disabled.
 - **Deferred large catalogs (`tool_search` & `mcp_resource`):** When connected servers expose many tools, Cosmew automatically defers full schema injection and resolves matching tools on demand via `tool_search`, saving thousands of prompt tokens per turn.
 - **Schema safety:** All incoming MCP JSON Schemas are bounded (max 8 KiB, 512 nodes, depth 16) before reaching model providers.

@@ -201,7 +201,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Switch to Vietnamese',
     },
     hero: {
-      statusTag: 'DEVELOPMENT PREVIEW · CONTRACT v1.108',
+      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.108',
       title: 'Your coding companion, right in the terminal.',
       titlePrefix: 'Your coding companion,',
       titleHighlight: 'right in the terminal.',
@@ -251,7 +251,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
         {
           code: '01',
           icon: 'key',
-          tag: 'PROVIDERS & KEYRING',
+          tag: 'NHÀ CUNG CẤP & KEYRING',
           title: 'Direct model APIs. Zero external runtime lock-in.',
           description:
             'Connect OpenAI, Anthropic, Gemini, Bedrock, Vertex, Azure, DeepSeek, OpenRouter, or custom gateways via ~/.cosmew/config.toml.',
@@ -278,7 +278,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
         {
           code: '04',
           icon: 'blocks',
-          tag: 'MANAGED MCP',
+          tag: 'QUẢN LÝ MCP',
           title: 'User-scoped MCP with OAuth and lazy tool_search.',
           description:
             'Manage stdio and HTTP servers from ~/.cosmew/mcp.json, browse the official MCP Registry, and resolve auth via cosmew mcp doctor.',
@@ -453,7 +453,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Chuyển sang Tiếng Anh',
     },
     hero: {
-      statusTag: 'DEVELOPMENT PREVIEW · CONTRACT v1.108',
+      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.108',
       title: 'Người bạn đồng hành lập trình, ngay trong terminal.',
       titlePrefix: 'Người bạn đồng hành lập trình,',
       titleHighlight: 'ngay trong terminal.',
@@ -479,11 +479,11 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       shiftTabHint: 'Nhấn Shift+Tab hoặc bấm vào nhãn để xoay chế độ',
       starsOn: 'Sao nền: BẬT',
       starsOff: 'Sao nền: TẮT',
-      promptText: 'Harden kiểm tra symlink ngoài workspace trước khi chạy apply_patch.',
-      thinkingLine: 'Thinking · effort: high · đang kiểm tra packages/security/src/tool-policy.ts',
+      promptText: 'Siết chặt kiểm tra symlink ngoài workspace trước khi chạy apply_patch.',
+      thinkingLine: 'Suy luận · effort: high · đang kiểm tra packages/security/src/tool-policy.ts',
       allowOnceBtn: '[1] Duyệt lần này',
       allowSessionBtn: '[2] Duyệt cả phiên',
-      approvedOutput: '$ bun test packages/security  ->  ✓ 38 pass, 0 fail [184ms]',
+      approvedOutput: '$ bun test packages/security  ->  ✓ 38 đạt, 0 lỗi [184ms]',
       approvedToast: 'Đã duyệt bản vá & vượt qua 38/38 test bảo mật.',
       deniedOutput: '✕ Bị chặn bởi chế độ chỉ đọc /plan — nhấn Shift+Tab để chuyển chế độ',
       deniedToast: 'Thao tác bị từ chối bởi chế độ chỉ đọc /plan.',
@@ -503,7 +503,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
         {
           code: '01',
           icon: 'key',
-          tag: 'PROVIDERS & KEYRING',
+          tag: 'NHÀ CUNG CẤP & KEYRING',
           title: 'Gọi trực tiếp API model. Không khoá chặt vào một hãng.',
           description:
             'Kết nối OpenAI, Anthropic, Gemini, Bedrock, Vertex, Azure, DeepSeek, OpenRouter hoặc gateway riêng qua ~/.cosmew/config.toml.',
@@ -530,7 +530,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
         {
           code: '04',
           icon: 'blocks',
-          tag: 'MANAGED MCP',
+          tag: 'QUẢN LÝ MCP',
           title: 'Quản lý MCP cấp người dùng có OAuth và tool_search tải lười.',
           description:
             'Điều phối server stdio và HTTP từ ~/.cosmew/mcp.json, tra cứu MCP Registry chính thức và kiểm tra chẩn đoán qua cosmew mcp doctor.',
@@ -669,9 +669,9 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
     footer: {
       builtWith: 'Cosmew · Harness Coding Agent TypeScript & Bun · Tài liệu Web Song Ngữ',
       docsLink: 'Bắt đầu nhanh',
-      providersLink: 'Providers & Xác thực',
+      providersLink: 'Nhà cung cấp & Xác thực',
       sandboxLink: 'Quyền & Sandbox',
-      cliLink: 'Headless CLI & Deploy',
+      cliLink: 'CLI Tự động & Triển khai',
     },
   },
 };

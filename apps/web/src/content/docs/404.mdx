@@ -1,0 +1,44 @@
+---
+title: '404'
+description: Page not found. Navigate back to Cosmew documentation or home.
+template: splash
+editUrl: false
+pagefind: false
+hero:
+  title: '404'
+  tagline: Page not found. Check the URL, use the search bar above, or jump back into the Cosmew documentation.
+---
+
+import {CardGrid, LinkButton, LinkCard} from '@astrojs/starlight/components';
+import {withBase} from '@/lib/site-config';
+
+export const base = import.meta.env.BASE_URL;
+
+<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 2rem;">
+  <LinkButton href={withBase('/docs/getting-started/', base)} variant="primary" icon="right-arrow">Read Getting Started</LinkButton>
+  <LinkButton href={withBase('/', base)} variant="secondary">Back to Home</LinkButton>
+  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="minimal" icon="translate">Tài liệu Tiếng Việt</LinkButton>
+</div>
+
+<CardGrid>
+  <LinkCard
+    title="Commands & Shortcuts"
+    description="Slash commands, composer prefixes, TUI shortcuts, and background task inspection."
+    href={withBase('/docs/commands-and-shortcuts/', base)}
+  />
+  <LinkCard
+    title="Permissions & OS Sandbox"
+    description="Claude-compatible permission modes, SHA-256 repository trust, and OS containment."
+    href={withBase('/docs/permissions-and-sandbox/', base)}
+  />
+  <LinkCard
+    title="MCP Manager & Subagents"
+    description="User-scoped MCP servers, credentials, lazy tool_search, and subagent workflows."
+    href={withBase('/docs/mcp-and-subagents/', base)}
+  />
+  <LinkCard
+    title="Headless CLI, Plugins & Automation"
+    description="cosmew exec JSONL events, cosmew plugin management, self-updates, and static deployment."
+    href={withBase('/docs/cli-and-automation/', base)}
+  />
+</CardGrid>

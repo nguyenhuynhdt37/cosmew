@@ -42,7 +42,7 @@
   --card-foreground: #14161a;
   --popover: #ffffff;
   --popover-foreground: #14161a;
-  --primary: #b85636;
+  --primary: #a34729;
   --primary-foreground: #ffffff;
   --secondary: #efefe9;
   --secondary-foreground: #14161a;
@@ -54,9 +54,9 @@
   --destructive-foreground: #ffffff;
   --border: rgba(20, 22, 26, 0.09);
   --input: rgba(20, 22, 26, 0.14);
-  --ring: #b85636;
-  --coral: #b85636;
-  --coral-soft: #995b49;
+  --ring: #a34729;
+  --coral: #a34729;
+  --coral-soft: #8d4d3b;
   --violet: #7952b3;
   --teal: #05727e;
 }
@@ -137,8 +137,12 @@
   * {
     border-color: var(--border);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
   html {
-    scroll-behavior: smooth;
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
@@ -164,7 +168,7 @@
 
 :root[data-theme='light'] .cosmew-hero-surface {
   background-image:
-    radial-gradient(680px 320px at 50% 0%, rgba(184, 86, 54, 0.06), transparent 70%),
+    radial-gradient(680px 320px at 50% 0%, rgba(163, 71, 41, 0.06), transparent 70%),
     radial-gradient(rgba(20, 22, 26, 0.035) 1px, transparent 1px);
   background-size:
     100% 100%,

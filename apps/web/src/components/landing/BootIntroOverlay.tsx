@@ -19,7 +19,7 @@ export function BootIntroOverlay({locale, open, onComplete}: BootIntroOverlayPro
 
   const finish = useCallback(() => {
     try {
-      sessionStorage.setItem('cosmew-intro-seen', '1');
+      window.localStorage.setItem('cosmew-intro-seen', '1');
     } catch {
       // Ignore storage errors in restricted contexts.
     }
@@ -29,11 +29,6 @@ export function BootIntroOverlay({locale, open, onComplete}: BootIntroOverlayPro
 
   useEffect(() => {
     if (!open) return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      finish();
-      return;
-    }
 
     setPhase('boot');
     const splitTimer = window.setTimeout(() => setPhase('split'), 850);

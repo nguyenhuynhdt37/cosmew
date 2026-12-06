@@ -1,0 +1,44 @@
+---
+title: '404'
+description: Không tìm thấy trang. Quay lại trang chủ hoặc tài liệu hướng dẫn Cosmew.
+template: splash
+editUrl: false
+pagefind: false
+hero:
+  title: '404'
+  tagline: Không tìm thấy trang bạn yêu cầu. Hãy kiểm tra lại đường dẫn, dùng thanh tìm kiếm phía trên hoặc chọn một mục bên dưới.
+---
+
+import {CardGrid, LinkButton, LinkCard} from '@astrojs/starlight/components';
+import {withBase} from '@/lib/site-config';
+
+export const base = import.meta.env.BASE_URL;
+
+<div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 2rem;">
+  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="primary" icon="right-arrow">Xem Cài đặt & Khởi chạy</LinkButton>
+  <LinkButton href={withBase('/vi/', base)} variant="secondary">Quay về Trang chủ</LinkButton>
+  <LinkButton href={withBase('/docs/getting-started/', base)} variant="minimal" icon="translate">English Documentation</LinkButton>
+</div>
+
+<CardGrid>
+  <LinkCard
+    title="Lệnh & Phím tắt TUI"
+    description="Tra cứu đầy đủ lệnh slash, tiền tố khung nhập liệu, phím tắt và quản lý tiến trình nền."
+    href={withBase('/vi/docs/commands-and-shortcuts/', base)}
+  />
+  <LinkCard
+    title="Phân quyền & Sandbox OS"
+    description="Các chế độ quyền, cơ chế tin cậy SHA-256 cho repository và cô lập Seatbelt / Bubblewrap."
+    href={withBase('/vi/docs/permissions-and-sandbox/', base)}
+  />
+  <LinkCard
+    title="MCP & Subagents"
+    description="Máy chủ MCP cấp người dùng, nạp bearer token an toàn, tool_search và subagents."
+    href={withBase('/vi/docs/mcp-and-subagents/', base)}
+  />
+  <LinkCard
+    title="CLI Tự động, Plugin & Deploy"
+    description="Luồng JSONL của cosmew exec, quản lý cosmew plugin, tự cập nhật và triển khai web."
+    href={withBase('/vi/docs/cli-and-automation/', base)}
+  />
+</CardGrid>

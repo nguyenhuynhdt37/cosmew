@@ -24,6 +24,7 @@ export interface CompletionItem {
 }
 
 export type SessionGrant = 'patch+bash' | 'bash';
+export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 export type OutputTone = 'neutral' | 'success' | 'warn' | 'error';
 
 export type TranscriptEntry =
@@ -49,8 +50,11 @@ export type TranscriptEntry =
 export interface PendingApproval {
   readonly id: string;
   readonly capability: SessionGrant;
+  readonly baseCapability?: SessionGrant;
   readonly file?: string;
   readonly command: string;
+  readonly alwaysRule?: string;
+  readonly allowAlways?: boolean;
   readonly summary: Record<Locale, string>;
   readonly passOutput: Record<Locale, string>;
 }
@@ -72,10 +76,18 @@ export interface TaskItem {
   readonly kind: 'shell' | 'subagent';
   readonly label: string;
   readonly target: string;
-  readonly status: 'running' | 'inspecting' | 'completed' | 'stopped';
+  readonly status: 'running' | 'inspecting' | 'completed' | 'stopped' | 'cancelled';
   readonly elapsedSec: number;
   readonly logs: readonly string[];
   readonly rawPayload: string;
+}
+
+export const TERMINAL_TASK_STATUSES: ReadonlySet<TaskItem['status']> = new Set(['completed', 'stopped', 'cancelled']);
+
+export interface SubagentFollowUpResult {
+  readonly accepted: boolean;
+  readonly tasks: readonly TaskItem[];
+  readonly notice: string;
 }
 
 export interface McpDoctorReport {
@@ -94,6 +106,7 @@ export interface TuiRuntimeState {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly sessionGrants: readonly SessionGrant[];
+  readonly allowRules: readonly string[];
   readonly entries: readonly TranscriptEntry[];
   readonly pendingApproval: PendingApproval | null;
   readonly mcpServers: readonly McpServerItem[];
@@ -211,17 +224,107 @@ export function createSubagentTask(
   };
 }
 
-export function createShellTask(tasks: readonly TaskItem[], target: string, sandboxEnabled: boolean): TaskItem {
+export function createShellTask(
+  tasks: readonly TaskItem[],
+  target: string,
+  sandboxEnabled: boolean,
+  locale: Locale = 'en',
+): TaskItem {
   const id = `bg-0${tasks.filter(t => t.kind === 'shell').length + 1}`;
   return {
     id,
     kind: 'shell',
-    label: 'shell (Ctrl+B)',
+    label: txt(locale, 'shell (Ctrl+B)', 'shell (nền Ctrl+B)'),
     target,
     status: 'running',
     elapsedSec: 0.1,
-    logs: [`$ ${target}`, `[ToolDispatcher] moved command to background /tasks (${id})`, 'running test files...'],
+    logs:
+      locale === 'vi'
+        ? [`$ ${target}`, `[ToolDispatcher] đã đẩy lệnh xuống nền /tasks (${id})`, 'đang chạy các tệp test...']
+        : [`$ ${target}`, `[ToolDispatcher] moved command to background /tasks (${id})`, 'running test files...'],
     rawPayload: `{"taskId":"${id}","trigger":"Ctrl+B","sandbox":${sandboxEnabled}}`,
+  };
+}
+
+const TASK_STATUS_VI: Record<TaskItem['status'], string> = {
+  running: 'đang chạy',
+  inspecting: 'đang kiểm tra',
+  completed: 'hoàn tất',
+  stopped: 'đã dừng',
+  cancelled: 'đã hủy',
+};
+
+export function sendSubagentFollowUp(
+  tasks: readonly TaskItem[],
+  taskId: string,
+  rawInstruction: string,
+  locale: Locale,
+): SubagentFollowUpResult {
+  const instruction = rawInstruction.trim();
+  if (!instruction) {
+    return {
+      accepted: false,
+      tasks,
+      notice: txt(locale, 'Follow-up instruction cannot be empty.', 'Nội dung chỉ thị không được để trống.'),
+    };
+  }
+
+  const targetTask = tasks.find(task => task.id === taskId);
+  if (!targetTask) {
+    return {
+      accepted: false,
+      tasks,
+      notice: txt(locale, `Subagent '${taskId}' was not found.`, `Không tìm thấy subagent '${taskId}'.`),
+    };
+  }
+
+  if (targetTask.kind !== 'subagent') {
+    return {
+      accepted: false,
+      tasks,
+      notice: txt(
+        locale,
+        `Task '${targetTask.id}' is a shell process and cannot receive subagent instructions.`,
+        `Tác vụ '${targetTask.id}' là shell nền, không phải subagent để nhận chỉ thị tiếp.`,
+      ),
+    };
+  }
+
+  if (TERMINAL_TASK_STATUSES.has(targetTask.status)) {
+    const statusLabel = locale === 'vi' ? TASK_STATUS_VI[targetTask.status] : targetTask.status;
+    return {
+      accepted: false,
+      tasks,
+      notice: txt(
+        locale,
+        `Follow-up blocked: subagent ${targetTask.id} already terminated (status: ${statusLabel}). Spawn a new subagent instead.`,
+        `Đã chặn gửi chỉ thị: subagent ${targetTask.id} đã kết thúc (trạng thái: ${statusLabel}). Hãy phái subagent mới nếu cần tiếp tục.`,
+      ),
+    };
+  }
+
+  const nextTasks = tasks.map(task =>
+    task.id === taskId
+      ? {
+          ...task,
+          status: 'completed' as const,
+          logs: [
+            ...task.logs,
+            `[user -> ${task.id}] ${instruction}`,
+            txt(
+              locale,
+              `[${task.id}] Verified follow-up instruction: 0 sandbox/symlink violations, checks green.`,
+              `[${task.id}] Đã kiểm tra xong theo chỉ thị: 0 vi phạm sandbox/symlink, mọi test liên quan đạt.`,
+            ),
+          ],
+        }
+      : task,
+  );
+
+  return {
+    accepted: true,
+    tasks: nextTasks,
+    notice: txt(locale, `Delivered follow-up to ${targetTask.id}.`, `Đã gửi chỉ thị tới ${targetTask.id}.`),
   };
 }
 
@@ -319,16 +422,68 @@ export function createInitialTuiState(locale: Locale): TuiRuntimeState {
     inputTokens: 3840,
     outputTokens: 620,
     sessionGrants: [],
+    allowRules: [],
     ...createInitialScenarioData(locale),
   };
 }
 
+export function formatAlwaysRule(
+  approval: Pick<PendingApproval, 'capability' | 'file' | 'command' | 'alwaysRule'>,
+): string {
+  if (approval.alwaysRule) return approval.alwaysRule;
+  return approval.capability === 'bash'
+    ? `Bash(${approval.command})`
+    : `Edit(${approval.file ?? '.'})+Bash(${approval.command})`;
+}
+
+function matchesAllowRule(rule: string, capability: SessionGrant, file: string, command: string): boolean {
+  const bashRule = `Bash(${command})`;
+  const comboRule = `Edit(${file})+Bash(${command})`;
+  if (capability === 'bash') {
+    return rule === bashRule || rule === comboRule || rule.endsWith(`+${bashRule}`);
+  }
+  return rule === comboRule;
+}
+
+export function adaptPendingApprovalForMode(
+  pending: PendingApproval | null,
+  nextMode: PermissionModeId,
+): PendingApproval | null {
+  if (!pending || nextMode === 'plan') return null;
+  if (nextMode === 'acceptEdits') {
+    const baseCap = pending.baseCapability ?? pending.capability;
+    return {
+      ...pending,
+      capability: 'bash',
+      baseCapability: baseCap,
+      alwaysRule: `Bash(${pending.command})`,
+      summary: {
+        en: `Workspace edit auto-approved (acceptEdits) · confirm command: ${pending.command}`,
+        vi: `Đã tự duyệt sửa file (acceptEdits) · chỉ hỏi duyệt lệnh: ${pending.command}`,
+      },
+    };
+  }
+  const restoredCap = pending.baseCapability ?? pending.capability;
+  if (restoredCap === 'patch+bash') {
+    return {
+      ...pending,
+      capability: 'patch+bash',
+      alwaysRule: `Edit(${pending.file ?? '.'})+Bash(${pending.command})`,
+      summary: {
+        en: `Awaiting confirmation for patch + command: ${pending.command}`,
+        vi: `Yêu cầu duyệt patch & lệnh: ${pending.command}`,
+      },
+    };
+  }
+  return pending;
+}
+
 export function resolvePendingApproval(
   approval: PendingApproval,
-  action: 'once' | 'session' | 'deny',
+  action: ApprovalDecision,
   sandboxEnabled: boolean,
   locale: Locale,
-): {entry: TranscriptEntry; granted?: SessionGrant; tokenOut: number} {
+): {entry: TranscriptEntry; granted?: SessionGrant; allowRule?: string; tokenOut: number} {
   if (action === 'deny') {
     return {
       entry: outEntry(
@@ -344,6 +499,23 @@ export function resolvePendingApproval(
   }
 
   const sandboxTag = sandboxEnabled ? '[Seatbelt Sandbox · loopback proxy] ' : '';
+  if (action === 'always') {
+    const allowRule = formatAlwaysRule(approval);
+    return {
+      entry: outEntry(
+        'success',
+        `${sandboxTag}${approval.passOutput[locale]}`,
+        txt(
+          locale,
+          `✓ ToolDispatcher recorded · saved allow rule '${allowRule}' to settings.local.json`,
+          `✓ ToolDispatcher xác nhận · đã lưu allow rule '${allowRule}' vào settings.local.json`,
+        ),
+      ),
+      allowRule,
+      tokenOut: 42,
+    };
+  }
+
   const grantNote =
     action === 'session'
       ? txt(
@@ -407,8 +579,8 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
       ),
       txt(
         locale,
-        'Shortcuts: Tab complete · Shift+Tab mode · Ctrl+O details · Ctrl+B background · Ctrl+L clear · 1/2/3 gate · @file · $skill',
-        'Phím tắt: Tab gợi ý · Shift+Tab đổi mode · Ctrl+O trace · Ctrl+B nền · Ctrl+L xóa · 1/2/3 duyệt · @file · $skill',
+        'Shortcuts: Tab complete · Shift+Tab mode · Ctrl+O details · Ctrl+B background · Ctrl+L clear · 1/2/3/4 gate · @file · $skill',
+        'Phím tắt: Tab gợi ý · Shift+Tab đổi mode · Ctrl+O trace · Ctrl+B nền · Ctrl+L xóa · 1/2/3/4 duyệt · @file · $skill',
       ),
     ]),
 
@@ -475,14 +647,16 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
         {
           nextModeId: targetMode,
           clearSessionGrants: true,
-          pendingApproval: targetMode === 'plan' ? null : ctx.state.pendingApproval,
+          pendingApproval: adaptPendingApprovalForMode(ctx.state.pendingApproval, targetMode),
         },
       );
     }
     const grantsText =
       ctx.state.sessionGrants.length > 0 ? ctx.state.sessionGrants.join(', ') : txt(locale, 'none', 'chưa có');
+    const allowRules = ctx.state.allowRules ?? [];
+    const rulesText = allowRules.length > 0 ? allowRules.join(', ') : txt(locale, 'none', 'chưa có');
     return reply(userEntry, 'neutral', [
-      `mode=${ctx.modeId} · sandbox=${ctx.state.sandboxEnabled ? 'ON' : 'OFF'} · sessionGrants=[${grantsText}]`,
+      `mode=${ctx.modeId} · sandbox=${ctx.state.sandboxEnabled ? 'ON' : 'OFF'} · sessionGrants=[${grantsText}] · allowRules=[${rulesText}]`,
       txt(
         locale,
         'Precedence: deny > ask > allow > mode · untrusted repo .cosmew/settings.json cannot widen access without SHA-256 trust.',
@@ -494,7 +668,9 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
   '/model': ({userEntry, ctx, locale, argStr, argLower}) => {
     const matched = TUI_MODELS.find(m => m.toLowerCase() === argLower || m.toLowerCase().includes(argLower));
     if (!argStr || !matched) {
-      return reply(userEntry, 'neutral', [`active=${ctx.state.modelId} · available: ${TUI_MODELS.join(' | ')}`]);
+      return reply(userEntry, 'neutral', [
+        `${txt(locale, 'active', 'đang dùng')}=${ctx.state.modelId} · ${txt(locale, 'available', 'có sẵn')}: ${TUI_MODELS.join(' | ')}`,
+      ]);
     }
     return reply(
       userEntry,
@@ -510,16 +686,20 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
     );
   },
 
-  '/effort': ({userEntry, ctx, argLower}) =>
+  '/effort': ({userEntry, ctx, locale, argLower}) =>
     argLower === 'low' || argLower === 'medium' || argLower === 'high'
       ? reply(userEntry, 'success', [`effort = ${argLower}`], {nextEffort: argLower})
-      : reply(userEntry, 'neutral', [`active=${ctx.state.effort} · choose: low | medium | high`]),
+      : reply(userEntry, 'neutral', [
+          `${txt(locale, 'active', 'đang dùng')}=${ctx.state.effort} · ${txt(locale, 'choose', 'chọn')}: low | medium | high`,
+        ]),
 
-  '/theme': ({userEntry, argLower}) => {
+  '/theme': ({userEntry, locale, argLower}) => {
     const preset = TUI_THEME_PRESETS.find(p => p.id === argLower || p.label.toLowerCase() === argLower);
     return preset
       ? reply(userEntry, 'success', [`theme = ${preset.label}`], {nextThemeId: preset.id})
-      : reply(userEntry, 'neutral', [`themes: ${TUI_THEME_PRESETS.map(p => p.id).join(' | ')}`]);
+      : reply(userEntry, 'neutral', [
+          `${txt(locale, 'themes', 'giao diện')}: ${TUI_THEME_PRESETS.map(p => p.id).join(' | ')}`,
+        ]);
   },
 
   '/chat': ({userEntry, locale}) =>
@@ -548,14 +728,20 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
 
   '/agents': ({userEntry, ctx, locale}) => {
     const newAgent = createSubagentTask(ctx.state.tasks, {
-      target: 'code-reviewer (plan)',
+      target: locale === 'vi' ? 'code-reviewer (chế độ plan)' : 'code-reviewer (plan)',
       status: 'running',
       elapsedSec: 0.2,
       parentTurn: ctx.state.turnCount,
-      logs: id => [
-        `[subagent:${id}] spawned with read-only plan workspace`,
-        'Reviewing packages/security/src/tool-policy.ts & dispatcher invariants...',
-      ],
+      logs: id =>
+        locale === 'vi'
+          ? [
+              `[subagent:${id}] khởi chạy trong workspace /plan chỉ đọc`,
+              'Đang rà soát packages/security/src/tool-policy.ts & bất biến ToolDispatcher...',
+            ]
+          : [
+              `[subagent:${id}] spawned with read-only plan workspace`,
+              'Reviewing packages/security/src/tool-policy.ts & dispatcher invariants...',
+            ],
     });
     return reply(
       userEntry,
@@ -567,7 +753,7 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
           `✓ Đã phái subagent ${newAgent.id} (code-reviewer, chế độ chỉ đọc). Mở tab /tasks để theo dõi.`,
         ),
       ],
-      {addTasks: [newAgent], toastMessage: `${newAgent.id} spawned`},
+      {addTasks: [newAgent], toastMessage: txt(locale, `${newAgent.id} spawned`, `Đã phái ${newAgent.id}`)},
     );
   },
 
@@ -615,10 +801,10 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
       `prompt_budget=${ctx.state.promptKb.toFixed(1)} KB · system+rules=5.1 KB · @files=4.8 KB · lazy_mcp(tool_search)=0.9 KB · transcript=${Math.max(1.2, ctx.state.promptKb - 10.8).toFixed(1)} KB`,
     ]),
 
-  '/usage': ({userEntry, ctx}) => {
+  '/usage': ({userEntry, ctx, locale}) => {
     const estCost = ((ctx.state.inputTokens * 3 + ctx.state.outputTokens * 15) / 1_000_000).toFixed(4);
     return reply(userEntry, 'neutral', [
-      `model=${ctx.state.modelId} · turns=${ctx.state.turnCount} · input=${ctx.state.inputTokens.toLocaleString()} tok · output=${ctx.state.outputTokens.toLocaleString()} tok · est=$${estCost}`,
+      `model=${ctx.state.modelId} · ${txt(locale, 'turns', 'lượt')}=${ctx.state.turnCount} · input=${ctx.state.inputTokens.toLocaleString()} tok · output=${ctx.state.outputTokens.toLocaleString()} tok · ${txt(locale, 'est', 'ước tính')}=$${estCost}`,
     ]);
   },
 
@@ -645,7 +831,7 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
         txt(
           locale,
           '✓ Code review: realpathSync() closes workspace symlink escape; no unguarded path boundary left.',
-          '✓ Đánh giá code: realpathSync() đã chặn symlink thoát workspace; thiếu 0 test edge-case.',
+          '✓ Đánh giá code: realpathSync() đã chặn symlink thoát workspace; không bỏ sót test biên nào.',
         ),
       ),
     ],
@@ -730,7 +916,7 @@ export function buildPromptTurn(prompt: string, ctx: CommandExecutionContext, lo
   const thinkingEntry: TranscriptEntry = {
     id: nextTuiEntryId('thk'),
     kind: 'thinking',
-    summary: `Thinking (${ctx.state.modelId} · effort: ${ctx.state.effort}) · ${txt(locale, 'inspecting', 'kiểm tra')} ${scenario.file}`,
+    summary: `${txt(locale, 'Thinking', 'Suy luận')} (${ctx.state.modelId} · effort: ${ctx.state.effort}) · ${txt(locale, 'inspecting', 'kiểm tra')} ${scenario.file}`,
     detail: txt(
       locale,
       `Evaluating scope under ${ctx.modeId} policy and ToolDispatcher invariants before dispatch.`,
@@ -741,7 +927,7 @@ export function buildPromptTurn(prompt: string, ctx: CommandExecutionContext, lo
     id: nextTuiEntryId('tl'),
     kind: 'tool',
     badge: '[read]',
-    summary: `${scenario.file} (lines 1-96)`,
+    summary: `${scenario.file} (${txt(locale, 'lines 1-96', 'dòng 1-96')})`,
     latency: '1.9ms',
     dispatcherTrace: `ToolDispatcher: validate ✓ -> realpath(${scenario.file}) ✓ -> policy(allow Read) ✓ -> redact ✓`,
   };
@@ -793,20 +979,29 @@ export function buildPromptTurn(prompt: string, ctx: CommandExecutionContext, lo
   const capability: SessionGrant = isAcceptEdits ? 'bash' : 'patch+bash';
   const duration = isAcceptEdits ? '142ms' : '138ms';
   const inputTok = isAcceptEdits ? 920 : 940;
-  const passLine = `$ ${scenario.command}  ->  24 pass, 0 fail [${duration}]`;
+  const passLine = `$ ${scenario.command}  ->  ${txt(locale, '24 pass, 0 fail', '24 đạt, 0 lỗi')} [${duration}]`;
+  const allowRules = ctx.state.allowRules ?? [];
+  const matchedAllowRule = allowRules.find(rule => matchesAllowRule(rule, capability, scenario.file, scenario.command));
+  const hasSessionGrant = ctx.state.sessionGrants.includes(capability);
 
-  if (ctx.state.sessionGrants.includes(capability)) {
-    const autoMsg = isAcceptEdits
+  if (hasSessionGrant || matchedAllowRule) {
+    const autoMsg = matchedAllowRule
       ? txt(
           locale,
-          '✓ Patch auto-approved (acceptEdits) + session bash grant.',
-          '✓ Đã tự duyệt patch theo acceptEdits + session bash grant.',
+          `✓ Auto-approved via saved allow rule (${matchedAllowRule}).`,
+          `✓ Tự động duyệt theo allow rule đã lưu (${matchedAllowRule}).`,
         )
-      : txt(
-          locale,
-          '✓ Auto-approved via active session grant (patch+bash).',
-          '✓ Tự động áp dụng patch & chạy test nhờ quyền phiên (patch+bash).',
-        );
+      : isAcceptEdits
+        ? txt(
+            locale,
+            '✓ Patch auto-approved (acceptEdits) + session bash grant.',
+            '✓ Đã tự duyệt patch theo acceptEdits + session bash grant.',
+          )
+        : txt(
+            locale,
+            '✓ Auto-approved via active session grant (patch+bash).',
+            '✓ Tự động áp dụng patch & chạy test nhờ quyền phiên (patch+bash).',
+          );
     return {
       userEntry,
       thinkingEntry,
@@ -819,20 +1014,35 @@ export function buildPromptTurn(prompt: string, ctx: CommandExecutionContext, lo
     };
   }
 
+  const alwaysRule = formatAlwaysRule({capability, file: scenario.file, command: scenario.command});
   return {
     userEntry,
     thinkingEntry,
     toolEntry,
     diffEntry,
+    ...(isAcceptEdits
+      ? {
+          outcomeEntry: outEntry(
+            'neutral',
+            txt(
+              locale,
+              `✓ Workspace edit auto-approved under acceptEdits · awaiting bash approval for: ${scenario.command}`,
+              `✓ Đã tự duyệt sửa file trong workspace (acceptEdits) · đang chờ duyệt lệnh bash: ${scenario.command}`,
+            ),
+          ),
+        }
+      : {}),
     nextPendingApproval: {
       id: nextTuiEntryId('gate'),
       capability,
+      baseCapability: 'patch+bash',
       file: scenario.file,
       command: scenario.command,
+      alwaysRule,
       summary: isAcceptEdits
         ? {
-            en: `Workspace edit auto-approved (acceptEdits) · confirm command: ${scenario.command}`,
-            vi: `Đã tự duyệt sửa file (acceptEdits) · chỉ hỏi duyệt lệnh: ${scenario.command}`,
+            en: `Workspace edit auto-approved (acceptEdits) · confirm bash command: ${scenario.command}`,
+            vi: `Đã tự duyệt sửa file (acceptEdits) · chỉ hỏi duyệt lệnh bash: ${scenario.command}`,
           }
         : {
             en: `Awaiting confirmation for patch + command: ${scenario.command}`,

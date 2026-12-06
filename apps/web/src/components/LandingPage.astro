@@ -33,10 +33,12 @@ const sandboxDocPath = withBase(
 const cliDocPath = withBase(locale === 'vi' ? '/vi/docs/cli-and-automation/' : '/docs/cli-and-automation/', base);
 
 const canonicalUrl = new URL(homePath, origin).toString();
+const sitemapHref = withBase('/sitemap-index.xml', base);
 const enHref = new URL(withBase('/', base), origin).toString();
 const viHref = new URL(withBase('/vi/', base), origin).toString();
 const faviconHref = withBase('/favicon.svg', base);
 const ogImageUrl = new URL(logoImg.src, origin).toString();
+const skipToContentLabel = locale === 'vi' ? 'Bỏ qua để tới nội dung chính' : 'Skip to content';
 ---
 
 <!doctype html>
@@ -48,6 +50,7 @@ const ogImageUrl = new URL(logoImg.src, origin).toString();
     <meta name="description" content={t.metaDescription} />
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
     <link rel="canonical" href={canonicalUrl} />
+    <link rel="sitemap" href={sitemapHref} />
     <link rel="alternate" hreflang="en" href={enHref} />
     <link rel="alternate" hreflang="vi" href={viHref} />
     <link rel="alternate" hreflang="x-default" href={enHref} />
@@ -69,7 +72,7 @@ const ogImageUrl = new URL(logoImg.src, origin).toString();
             const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
             document.documentElement.dataset.theme = prefersLight ? 'light' : 'dark';
           }
-          const seen = sessionStorage.getItem('cosmew-intro-seen') === '1';
+          const seen = localStorage.getItem('cosmew-intro-seen') === '1';
           const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           if (seen || reduced) {
             document.documentElement.dataset.introComplete = '1';
@@ -82,6 +85,12 @@ const ogImageUrl = new URL(logoImg.src, origin).toString();
     </script>
   </head>
   <body>
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-full focus:border focus:border-border focus:bg-background focus:px-4 focus:py-2 focus:font-mono focus:text-xs focus:font-medium focus:text-foreground focus:ring-2 focus:ring-ring focus:outline-none"
+    >
+      {skipToContentLabel}
+    </a>
     <CosmewLandingApp
       client:load
       locale={locale}

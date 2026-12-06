@@ -26,7 +26,7 @@ cosmew mcp import --from claude-code
 
 Các tính năng nổi bật:
 
-- **Xác thực OAuth & Bearer Token:** Đăng nhập máy chủ HTTP qua `cosmew mcp login <name>` hoặc nạp token bảo mật qua `--bearer-stdin` / `cosmew mcp env <name> API_TOKEN --secret`.
+- **Xác thực OAuth & Bearer Token:** Đăng nhập máy chủ HTTP qua `cosmew mcp login <name>`, lưu hoặc xoá bearer token bảo mật qua `cosmew mcp credentials <name> --bearer-stdin` (`--clear`), hoặc nạp biến môi trường bí mật cho stdio server bằng `cosmew mcp env <name> API_TOKEN --secret`.
 - **Cài đặt gói npm có quản lý:** Hỗ trợ cài công cụ MCP với phiên bản và hash cố định (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`), luôn tắt lifecycle scripts.
 - **Tải lười danh mục lớn (`tool_search` & `mcp_resource`):** Khi các server MCP cung cấp quá nhiều công cụ, Cosmew tự động chuyển sang cơ chế nạp lười, chỉ tìm và nạp schema công cụ phù hợp thông qua `tool_search` để tiết kiệm hàng nghìn token mỗi lượt gọi.
 - **Giới hạn Schema an toàn:** Mọi JSON Schema trả về từ MCP được giới hạn cứng (tối đa 8 KiB, 512 node, độ sâu 16) trước khi chuyển vào model.

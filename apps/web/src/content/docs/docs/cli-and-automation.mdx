@@ -1,13 +1,13 @@
 ---
-title: Headless CLI, Updates & Deploy
-description: Automate tasks with cosmew exec JSONL output, self-update safely with SHA-256 verification, and deploy this website anywhere.
+title: Headless CLI, Plugins & Deploy
+description: Automate tasks with cosmew exec JSONL output, manage plugins and marketplaces with cosmew plugin, self-update safely, and deploy this website anywhere.
 ---
 
-Beyond the interactive terminal UI, Cosmew provides headless execution modes for scripts and CI pipelines, verified self-updates, and a static website distribution pipeline.
+Beyond the interactive terminal UI, Cosmew provides headless execution modes for scripts and CI pipelines, a user-scoped plugin/marketplace CLI, verified self-updates, and a static website distribution pipeline.
 
 ## Headless automation (`cosmew exec`)
 
-Run single tasks non-interactively with structured JSONL event streaming (`contractVersion: 1.108`) or a clean summary output file:
+Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs with verification off, `"1.90"` for `--goal` runs with verification off, or `"1.98"` when `--verify` is enabled), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.108"`, reported by `cosmew --version --json`):
 
 ```sh
 cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
@@ -22,10 +22,40 @@ Key flags for unattended execution:
 - `--cd, -C <dir>` — Grants explicit working directory consent for the invocation.
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
-- `--goal <objective>` — Runs bounded multi-step objective loops.
+- `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
+- `--verify <off|light|strict|adaptive>` — Enables mechanical verification and switches `HeadlessEvent` output to `contractVersion: "1.98"`.
 - `cosmew acp` — Serves the Agent Client Protocol over stdio for external host integrations.
 
 Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.
+
+## Plugin & marketplace CLI (`cosmew plugin`)
+
+Cosmew manages user-scoped plugins under `~/.cosmew/plugins/` (supporting Cosmew, Claude Code `.claude-plugin`, and Codex `.codex-plugin` / `plugin.toml` formats). Repository directories are never automatically loaded as plugins, and plugin-declared hooks or MCP servers stay disabled until you approve the plugin's exact **SHA-256 hash**:
+
+```sh
+# List installed plugins and registered marketplaces
+cosmew plugin list
+
+# Install from a local path, GitHub owner/repo, URL, or plugin@marketplace
+cosmew plugin install owner/repo --ref main --subpath packages/my-plugin
+cosmew plugin trust my-plugin --hash <sha256>
+
+# Manage plugin lifecycle and trust
+cosmew plugin enable my-plugin
+cosmew plugin disable my-plugin
+cosmew plugin update my-plugin
+cosmew plugin revoke my-plugin
+cosmew plugin reload
+cosmew plugin uninstall my-plugin
+
+# Manage plugin marketplaces
+cosmew plugin marketplace add owner/marketplace --ref main
+cosmew plugin marketplace list
+cosmew plugin marketplace refresh
+cosmew plugin marketplace remove marketplace-name
+```
+
+Every `cosmew plugin` subcommand accepts `--json` for scripted inspection, and the TUI mirrors management through `/plugin` and `/reload-plugins`.
 
 ## Self-updating Cosmew
 

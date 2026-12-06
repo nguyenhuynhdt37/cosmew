@@ -17,30 +17,34 @@ Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao.
 | --- | --- | --- |
 | `/login` | `/connect` | Kết nối tài khoản, custom gateway hoặc đổi thông tin xác thực provider. |
 | `/logout` | — | Xoá thông tin xác thực cục bộ của tài khoản đang chọn. |
-| `/model` | — | Tìm kiếm model theo tài khoản; `Ctrl+R` làm mới danh mục, `Ctrl+A` thêm ID thủ công. |
+| `/model` | `/models` | Tìm kiếm model theo tài khoản; `Ctrl+R` làm mới danh mục, `Ctrl+A` thêm ID thủ công. |
 | `/effort` | — | Điều chỉnh mức độ suy luận (`<level>`, `auto` hoặc `status`). |
 | `/plan` | — | Chuyển sang chế độ chỉ đọc (chặn sửa file, chạy shell và gọi mạng). |
-| `/chat` | — | Quay lại chế độ lập trình tương tác từ chế độ chỉ đọc. |
+| `/chat` | `/implement` | Quay lại chế độ lập trình tương tác từ chế độ chỉ đọc. |
 | `/review` | `/code-review` | Review các thay đổi chưa commit hoặc diff trên nhánh làm việc. |
+| `/init` | — | Phân tích repository ở chế độ chỉ đọc (cần đã chọn model) và tạo file `AGENTS.md` ở gốc dự án. |
 | `/diff` | — | Kiểm tra chi tiết diff Git hiện tại trong repository. |
-| `/tasks` | — | Quản lý shell chạy nền và xem chi tiết hội thoại từng subagent. |
+| `/tasks` | `/bashes` | Quản lý shell chạy nền và xem chi tiết hội thoại từng subagent. |
 | `/agents` | — | Xem danh sách agent con đang chạy hoặc đã xong và chuyển qua lại giữa các nhánh con. |
-| `/resume` | — | Khôi phục phiên làm việc SQLite đã lưu mà không chạy lại các tác dụng phụ cũ. |
+| `/resume` | `/sessions`, `/continue` | Khôi phục phiên làm việc SQLite đã lưu mà không chạy lại các tác dụng phụ cũ. |
 | `/fork` | — | Rẽ nhánh hội thoại hiện tại thành một luồng độc lập mới. |
 | `/compact` | — | Tóm tắt ngữ cảnh cũ kèm trọng tâm tuỳ chọn (`/compact [trọng tâm]`). |
-| `/clear` | — | Làm mới cuộc trò chuyện hiện tại và đặt tên cho luồng mới (tuỳ chọn). |
+| `/clear` | `/new`, `/reset` | Làm mới cuộc trò chuyện hiện tại và đặt tên cho luồng mới (tuỳ chọn). |
 | `/memory` | — | Xem các ghi nhớ dự án thuộc phạm vi người dùng. |
-| `/skills` | — | Kiểm tra các skill phát hiện được và bật/tắt mức hiển thị. |
+| `/skills` | `/skill` | Kiểm tra các skill phát hiện được và bật/tắt mức hiển thị. |
+| `/plugin` | `/plugins` | Quản lý plugin cấp người dùng (`~/.cosmew/plugins/`), marketplace và duyệt tin cậy SHA-256. |
 | `/mcp` | — | Mở trình quản lý MCP để xem danh sách tool, trạng thái OAuth và chẩn đoán kết nối. |
+| `/status` | — | Xem provider, tài khoản, model đang dùng, chế độ quyền, sandbox, thống kê phiên và năng lực backend. |
 | `/usage` | `/cost`, `/stats` | Thống kê lượng token theo lượt/phiên, nguồn provider và hạn mức báo cáo. |
 | `/context` | — | Soi kích thước prompt nền, sức chứa ngữ cảnh và báo cáo kiểm toán tối ưu token. |
-| `/permissions` | — | Kiểm tra các luật `allow`, `ask`, `deny` và thư mục làm việc đang hiệu lực. |
+| `/permissions` | `/perm`, `/allowed-tools` | Kiểm tra các luật `allow`, `ask`, `deny` và thư mục làm việc đang hiệu lực. |
 | `/sandbox` | — | Bật/tắt cô lập OS (macOS Seatbelt / Linux Bubblewrap) và xem luật mạng. |
-| `/config` | — | Đọc hoặc chỉnh cấu hình hành vi và hiển thị (`/config key=value`). |
-| `/theme` | — | Đổi bảng màu, kiểu viền và hiệu ứng cảnh nền ASCII động. |
+| `/config` | `/settings` | Đọc hoặc chỉnh cấu hình hành vi và hiển thị (`/config key=value`). |
+| `/theme` | `/themes` | Đổi bảng màu (`Auto`, `Dark`, `Light`, ANSI, GitHub), bật/tắt tô sáng code và đồng bộ Sáng/Tối. |
 | `/update` | `/upgrade` | Kiểm tra phiên bản mới của Cosmew và thực hiện cập nhật an toàn. |
 | `/doctor` | `/checkup` | Chạy kiểm tra sức khoẻ kết nối, keyring, MCP và hiệu quả tối ưu token. |
-| `/help` | — | Hiển thị tổng quan các lệnh và phím tắt đang khả dụng. |
+| `/help` | `/?` | Hiển thị tổng quan các lệnh và phím tắt đang khả dụng. |
+| `/exit` | `/quit` | Khôi phục trạng thái terminal sạch sẽ và thoát khỏi Cosmew TUI. |
 
 ## Phím tắt thiết yếu
 
