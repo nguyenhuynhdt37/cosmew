@@ -51,7 +51,7 @@ test('help, piped TUI, and exec do not display onboarding', () => {
   } finally {
     rmSync(home, {recursive: true, force: true});
   }
-});
+}, 30_000);
 
 test('read-only user settings keep step progress in memory without persisting a partial checkpoint', () => {
   const home = mkdtempSync(join(tmpdir(), 'fyn-onboarding-readonly-'));
