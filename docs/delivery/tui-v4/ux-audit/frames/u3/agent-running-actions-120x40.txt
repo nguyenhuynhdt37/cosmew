@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks   Skills  [Agents]
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-    Agent · child-1
-    ●   child-1 [explore] Inspect rendering · running · bg · 1 tool · 0 tokens · 5s
-    ❯ View transcript
-      Stop agent
-      Back to agents
-
-    Enter select · Esc back
+  Agent · child-1                                                                                                ✕ Esc
+  ← Agents / Inspect rendering
+  ❯ View transcript                                ┌─────────────────────────────────────────────────────────────────┐
+    Stop agent                                     │  Inspect rendering                                              │
+    Back to agents                                 │  ● running · bg · 5s                                            │
+                                                   │                                                                 │
+                                                   │  Run details                                                    │
+                                                   │  ───────────────────────────────────────────────────────────────│
+                                                   │  Agent type  explore                                            │
+                                                   │  Run ID      child-1                                            │
+                                                   │  Duration    5s                                                 │
+                                                   │  Tool calls  1 (background)                                     │
+                                                   │  Model       sample-model                                       │
+                                                   │                                                                 │
+                                                   │  Summary & output                                               │
+                                                   │  ───────────────────────────────────────────────────────────────│
+                                                   │  Found layout issue                                             │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   │                                                                 │
+                                                   └─────────────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter select · ■ stop · Esc back

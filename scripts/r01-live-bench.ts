@@ -8,7 +8,7 @@ import {startup} from '../apps/cli/src/bootstrap/startup';
 
 import {edits, fixtureEnvironment, grade, initializeGit, writeFixture, r01Tasks as tasks, tests} from './bench/tasks';
 
-const modes = ['off', 'adaptive', 'strict'] as const;
+const modes = ['off', 'strict'] as const;
 const help =
   'bun scripts/r01-live-bench.ts [--account <id-or-alias>] [--model <id>] [--repeats <1..10>] [--max-budget-usd <per-turn USD>] [--fixtures-only]\n' +
   '                              [--tasks <id,id,...>]\n' +

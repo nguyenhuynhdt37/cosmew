@@ -29,8 +29,7 @@ const UNCHANGED =
 const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
 
-export const isVerificationTool = (name: string) =>
-  name === 'verification_plan' || name === 'verify_qa' || isVerificationProbeTool(name);
+export const isVerificationTool = (name: string) => name === 'verification_plan' || isVerificationProbeTool(name);
 
 function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;
@@ -206,14 +205,16 @@ export interface TurnToolsOptions {
 export class TurnTools {
   /** Calls actually dispatched this turn; refused over-budget calls are not counted. */
   executed = 0;
-  /** A write was denied by user/policy this turn: further writes are refused without asking again. */
-  writeDenied = false;
   authorizationBlock?: ToolResult;
   readonly outcomes = new Map<string, ToolResult>();
   /** Call ids already written to the journal. */
   readonly journalCalls = new Set<string>();
   /** Write calls that may have changed files; an interrupted turn keeps them in history. */
   readonly appliedSteps: Message[] = [];
+  /** Global write denial (e.g. MODE_RESTRICTED or unknown target): further writes are refused without asking again. */
+  private globalWriteDenied = false;
+  /** Normalized file paths whose writes were denied in this turn; retries to those paths are refused locally. */
+  private readonly deniedWritePaths = new Set<string>();
   /** Successful read results by tool + arguments, to spot rereads of unchanged content. */
   private readonly seen = new Map<string, {fingerprint: string; message: Message}>();
   private readonly repeatedReads = new WeakSet<ToolResult>();
@@ -229,6 +230,24 @@ export class TurnTools {
     this.workspaceRoot = options.workspaceRoot;
   }
 
+  /** True when a global (turn-wide) write denial is active. */
+  get writeDenied(): boolean {
+    return this.globalWriteDenied;
+  }
+
+  /** True when at least one specific write target path was denied in this turn. */
+  hasDeniedWritePaths(): boolean {
+    return this.deniedWritePaths.size > 0;
+  }
+
+  /** True when writes to `path` are currently denied in this turn (either globally or per target). */
+  isPathWriteDenied(path: string): boolean {
+    if (this.globalWriteDenied) return true;
+    if (this.deniedWritePaths.size === 0) return false;
+    const key = lockPath(path, this.workspaceRoot ?? process.cwd());
+    return key !== undefined && this.deniedWritePaths.has(key);
+  }
+
   /** Bind the root supplied by project context before dispatching the first model call. */
   setWorkspaceRoot(root: string): void {
     this.workspaceRoot = root;
@@ -236,7 +255,8 @@ export class TurnTools {
 
   /** Reset turn-scoped write denial when a real user steering instruction arrives. */
   clearWriteDenial(): void {
-    this.writeDenied = false;
+    this.globalWriteDenied = false;
+    this.deniedWritePaths.clear();
     this.deniedWriteTargets.clear();
   }
 
@@ -367,9 +387,21 @@ export class TurnTools {
     // Revocation invalidates only this approval. A new model call must go through
     // fresh dispatcher policy/approval; it does not authorize replay of this call.
     if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED') {
-      this.writeDenied = true;
+      const lockTarget = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
+      const explicitUserDenial =
+        result.content.includes('The user denied') || result.content.includes('declined by you');
+      if (
+        result.code === 'MODE_RESTRICTED' ||
+        explicitUserDenial ||
+        lockTarget.kind !== 'exclusive-keys' ||
+        lockTarget.keys.length === 0
+      ) {
+        this.globalWriteDenied = true;
+      } else {
+        for (const key of lockTarget.keys) this.deniedWritePaths.add(key);
+      }
       const identity = result.lessonEvidence?.identity;
-      const key = identity && this.writeTargetKey(call);
+      const key = identity && this.writeTargetKey(call, descriptor);
       if (key && identity) this.deniedWriteTargets.set(key, identity);
     }
     this.settle(call, result);
@@ -493,17 +525,35 @@ export class TurnTools {
         `[budget] The ${spent.replace('budget_', '')} budget set for this turn is used up, so this call was not run.`,
       );
     }
-    if (this.writeDenied && descriptor?.capability === 'fs.write') {
-      const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
-      const identity = key ? this.deniedWriteTargets.get(key) : undefined;
-      return {
-        callId: call.id,
-        name: call.name,
-        status: 'denied',
-        code: 'DENIED',
-        content: 'A write was denied in this turn. No mutation was retried; wait for a new user instruction.',
-        ...(identity ? {lessonEvidence: {identity}} : {}),
-      };
+    if (descriptor?.capability === 'fs.write') {
+      if (this.globalWriteDenied) {
+        const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
+        const identity = key ? this.deniedWriteTargets.get(key) : undefined;
+        return {
+          callId: call.id,
+          name: call.name,
+          status: 'denied',
+          code: 'DENIED',
+          content: 'A write was denied in this turn. No mutation was retried; wait for a new user instruction.',
+          ...(identity ? {lessonEvidence: {identity}} : {}),
+        };
+      }
+      if (this.deniedWritePaths.size > 0) {
+        const lockTarget = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
+        if (lockTarget.kind !== 'exclusive-keys' || lockTarget.keys.some(k => this.deniedWritePaths.has(k))) {
+          const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
+          const identity = key ? this.deniedWriteTargets.get(key) : undefined;
+          return {
+            callId: call.id,
+            name: call.name,
+            status: 'denied',
+            code: 'DENIED',
+            content:
+              'A write to this target was already denied in this turn. Do not retry writes to denied targets; continue with authorized work or wait for a new user instruction.',
+            ...(identity ? {lessonEvidence: {identity}} : {}),
+          };
+        }
+      }
     }
     return undefined;
   }

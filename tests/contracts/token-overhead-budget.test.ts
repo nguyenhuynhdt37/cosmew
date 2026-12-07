@@ -21,9 +21,9 @@ const wireBytes = (descriptor: {name: string; description: string; inputSchema: 
     'utf8',
   );
 
-test('EXEC_LIMITS default output token budget is 4_000 while keeping 14_000 ceiling', () => {
-  expect(EXEC_LIMITS.defaultOutputTokens).toBe(4_000);
-  expect(EXEC_LIMITS.maxOutputTokens).toBe(14_000);
+test('EXEC_LIMITS default output token budget is 8_000 while keeping 20_000 ceiling', () => {
+  expect(EXEC_LIMITS.defaultOutputTokens).toBe(8_000);
+  expect(EXEC_LIMITS.maxOutputTokens).toBe(20_000);
 });
 
 test('built-in tool descriptors stay within wire byte budgets', () => {
@@ -134,10 +134,16 @@ test('built-in tool descriptors stay within wire byte budgets', () => {
   const full23 = planDispatcher.descriptors();
   expect(full23).toHaveLength(23);
   const full23Bytes = full23.reduce((sum, d) => sum + wireBytes(d), 0);
-  const full23GuidanceBytes = Buffer.byteLength(explorationGuidance(full23.map(d => d.name)), 'utf8');
+  const full23Names = full23.map(d => d.name);
+  const full23GuidanceBytes = Buffer.byteLength(explorationGuidance(full23Names), 'utf8');
   expect(full23Bytes).toBeLessThanOrEqual(11_960);
-  expect(full23GuidanceBytes).toBeLessThanOrEqual(3_220);
-  expect(full23Bytes + full23GuidanceBytes).toBeLessThanOrEqual(15_150);
+  expect(full23GuidanceBytes).toBeLessThanOrEqual(9_600);
+  expect(full23Bytes + full23GuidanceBytes).toBeLessThanOrEqual(21_600);
+  for (const modelId of ['gpt-5.4', 'claude-sonnet-4-6', 'gemini-2.5-pro', 'deepseek-v3']) {
+    const familyGuidanceBytes = Buffer.byteLength(explorationGuidance(full23Names, {}, undefined, modelId), 'utf8');
+    expect(familyGuidanceBytes).toBeLessThanOrEqual(9_600);
+    expect(full23Bytes + familyGuidanceBytes).toBeLessThanOrEqual(21_600);
+  }
 
   const restrictedRules = {
     allow: [],
@@ -222,7 +228,7 @@ test('built-in tool descriptors stay within wire byte budgets', () => {
   expect(restrictedGuidance).toContain('trust applied change receipts without re-reading unchanged edits');
   const restrictedWireBytes =
     restricted.reduce((sum, d) => sum + wireBytes(d), 0) + Buffer.byteLength(restrictedGuidance, 'utf8');
-  expect(full23Bytes + full23GuidanceBytes - restrictedWireBytes).toBeGreaterThanOrEqual(5_500);
+  expect(full23Bytes + full23GuidanceBytes - restrictedWireBytes).toBeGreaterThanOrEqual(6_000);
 });
 
 test('subagents omit the full skill catalog and skill tool while still loading explicitly mentioned skills', async () => {

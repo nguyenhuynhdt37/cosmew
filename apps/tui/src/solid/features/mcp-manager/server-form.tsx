@@ -166,20 +166,20 @@ export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCa
   const nameError = (name: string) => setupNameError(name, cb.existingNames());
   if (transport === 'http') {
     cb.openForm(
-      ['Server URL', 'Server name'],
+      ['Web address (URL)', 'Display name'],
       values => {
         const url = new URL(values[0]!).href;
         cb.ask(
-          {type: 'add', name: values[1]!, config: {transport, url}},
-          `Add remote ${values[1]} at ${url}? No download.`,
+          {type: 'add', name: values[1]!, config: {transport, url, enabled: true}},
+          `Add and connect '${values[1]}' (${url})?`,
         );
       },
       false,
       undefined,
       {
         hints: [
-          'Paste the MCP endpoint, for example https://developers.openai.com/mcp',
-          'A local label for this connection. A name is suggested from the URL; you can change it.',
+          'Paste the MCP URL, for example https://developers.openai.com/mcp',
+          'A friendly name for this tool. Auto-suggested from the URL — press Enter to keep it.',
         ],
         suggestName: true,
         validate: (values, at) => (at === 0 ? remoteUrlError(values[0]!) : nameError(values[1]!)),
@@ -189,27 +189,27 @@ export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCa
   }
 
   cb.openForm(
-    ['Server name', 'Local executable', 'Arguments as JSON array (or space-separated)'],
+    ['Display name', 'Command to run', 'Arguments (optional)'],
     values => {
       const parsed = parseMcpArgsInput(values[2] ?? '');
       if (!parsed.ok) return;
       const args = parsed.args;
       cb.ask(
-        {type: 'add', name: values[0]!, config: {transport, command: values[1]!, args}},
-        `Add local ${values[0]}: ${values[1]} ${args.join(' ')}? Connecting starts this executable.`,
+        {type: 'add', name: values[0]!, config: {transport, command: values[1]!, args, enabled: true}},
+        `Add and start local tool '${values[0]}' (${values[1]} ${args.join(' ')})?`,
       );
     },
     false,
     undefined,
     {
       hints: [
-        'A short label, for example local-docs',
-        'The program to start, for example node or npx',
-        'For example ["--port", "3000"] or --port 3000 "/my path". Leave empty for none.',
+        'A short name you will recognize, for example local-docs',
+        'Program name, for example npx, uvx, or node',
+        'Extra options, for example -y @modelcontextprotocol/server-filesystem . (leave blank if none)',
       ],
       validate: (values, at) => {
         if (at === 0) return nameError(values[0]!);
-        if (at === 1 && !values[1]?.trim()) return 'Enter the executable to start.';
+        if (at === 1 && !values[1]?.trim()) return 'Enter the command name to run.';
         if (at === 2) {
           const parsed = parseMcpArgsInput(values[2] ?? '');
           if (!parsed.ok) return parsed.error;
@@ -230,9 +230,7 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
     }
   }
   cb.openForm(
-    server.transport === 'http'
-      ? ['Replacement HTTP endpoint (no credentials)']
-      : ['Replacement local executable', 'Replacement arguments as JSON array (or space-separated)'],
+    server.transport === 'http' ? ['New web address (URL)'] : ['New command to run', 'New arguments (optional)'],
     values => {
       try {
         if (server.transport === 'http') {

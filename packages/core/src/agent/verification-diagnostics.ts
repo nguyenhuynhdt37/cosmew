@@ -1,6 +1,5 @@
 import type {VerificationDiagnostic, VerificationProbe, VerificationVerdict} from '@cosmew/contracts';
-import {UNRESOLVED_PROSE} from './verification-adaptive';
-import {normalizePath} from './verification-prose';
+import {normalizePath, UNRESOLVED_PROSE} from './verification-prose';
 
 type Redact = (text: string) => string;
 type Visual = NonNullable<Extract<VerificationProbe, {kind: 'browser'}>['observation']['visual']>;

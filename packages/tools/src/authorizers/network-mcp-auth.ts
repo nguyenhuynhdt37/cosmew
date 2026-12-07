@@ -30,7 +30,6 @@ type PreparedWebFetch = Extract<PreparedTool, {kind: 'web-fetch'}>;
 type PreparedStateWrite = Extract<PreparedTool, {kind: 'state-write'}>;
 type PreparedSettingsRead = Extract<PreparedTool, {kind: 'settings-read'}>;
 type PreparedVerificationPlan = Extract<PreparedTool, {kind: 'verification-plan'}>;
-type PreparedVerificationQa = Extract<PreparedTool, {kind: 'verification-qa'}>;
 type PreparedState = Extract<PreparedTool, {kind: 'state' | 'question'}>;
 type PreparedAgent = Extract<PreparedTool, {kind: 'agent'}>;
 type PreparedMcp = Extract<PreparedTool, {kind: 'mcp'}>;
@@ -641,51 +640,6 @@ export const verificationPlanPolicyHandler: PolicyHandler<PreparedVerificationPl
     ) {
       state.audit({target: state.call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
       return state.finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
-    }
-    return null;
-  },
-};
-
-export const verificationQaPolicyHandler: PolicyHandler<PreparedVerificationQa> = {
-  async authorize(runtime, state) {
-    const tool = 'verify_qa';
-    if (runtime.observer.verificationQaRestricted()) {
-      state.audit({target: tool, phase: 'decided', decision: 'deny', reason: 'verification-policy'});
-      return {
-        gate: {
-          status: 'denied',
-          code: 'MODE_RESTRICTED',
-          content: 'Proactive QA verification is not available in read-only, Plan, or Review mode.',
-        },
-        viaSession: false,
-      };
-    }
-    const decision: PermissionDecision = {
-      effect: runtime.options.toolPolicy?.(tool) ?? 'allow',
-      reason: 'verification-qa',
-    };
-    const authorization = await runtime.gateway.permission(
-      decision,
-      {tool, capability: 'agent.spawn', target: tool, reason: decision.reason},
-      tool,
-      tool,
-      state.audit,
-      'Proactive QA verification is denied by the tool policy.',
-      'Proactive QA verification permission declined.',
-      state.signal,
-    );
-    return {...authorization, readDecision: decision};
-  },
-  prepareExecution(runtime, state, _prepared, authorization) {
-    const policy = runtime.options.toolPolicy?.(state.call.name);
-    if (
-      runtime.observer.verificationQaRestricted() ||
-      policy === 'deny' ||
-      (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
-      (authorization.viaSession && !runtime.options.grants.has('agent.spawn', state.call.name))
-    ) {
-      state.audit({target: state.call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-      return state.finish({status: 'denied', code: 'DENIED', content: 'Proactive QA verification permission changed.'});
     }
     return null;
   },

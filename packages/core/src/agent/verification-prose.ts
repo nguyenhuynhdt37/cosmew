@@ -20,6 +20,8 @@ export const normalizeObservedPath = (path: string) =>
 
 export const isVerificationRoot = (cwd: string) => !!cwd && (normalizeObservedPath(cwd) || '.') === '.';
 
+export const UNRESOLVED_PROSE = 'The explicit checks passed. The remaining wording has no mechanical check.';
+
 // This grammar identifies verification evidence only. Shell permissions are still decided by
 // the dispatcher. Admit literal operands and a small set of flags without write destinations.
 export function informationalCommand(command: string): boolean {

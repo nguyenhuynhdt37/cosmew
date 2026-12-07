@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {WorkspaceDenied, WriteBoundaryError, contentHash, type WriteTarget} from '@cosmew/workspace';
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
+import {clipBytes} from '../limits';
 import {locateWorkspaceWriteTarget} from '../working-roots';
 import {PatchError} from '../patch/parser';
 import {ApplyPatchRuntime} from '../runtimes/apply-patch';
@@ -15,6 +16,10 @@ import type {PreparedTool, ToolHandler} from './types';
  */
 
 const MAX_CONTENT_BYTES = 1024 * 1024;
+const MAX_MISS_HINT_LINES = 50_000;
+const MAX_MISS_HINT_LINE_CHARS = 200;
+const MAX_MISS_HINT_BYTES = 1_200;
+const MISS_HINT_TOKEN_RE = /[a-z0-9_]{2,}/g;
 const path = z.string().min(1).max(1024);
 
 export const editDescriptor = {
@@ -95,6 +100,106 @@ function editTooLarge(): PatchError {
   return new PatchError('FILE_TOO_LARGE', `The edited file exceeds ${MAX_CONTENT_BYTES} bytes.`);
 }
 
+function extractHintTokens(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(MISS_HINT_TOKEN_RE) ?? []);
+}
+
+/** Return a bounded line-numbered window around the closest matching lines when an edit misses. */
+export function buildEditMissHint(source: string, search: string): string | undefined {
+  const sourceLines = source.split('\n');
+  if (sourceLines.at(-1) === '') sourceLines.pop();
+  if (!sourceLines.length || sourceLines.length > MAX_MISS_HINT_LINES) return undefined;
+
+  const searchLines = search
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (!searchLines.length) return undefined;
+
+  const anchor = searchLines[0]!;
+  const anchorTokens = extractHintTokens(anchor);
+  const searchTokens = extractHintTokens(search);
+  const refTokens = anchorTokens.size > 0 ? anchorTokens : searchTokens;
+  const lineTokens = refTokens.size > 0 ? sourceLines.map(line => extractHintTokens(line)) : [];
+
+  let bestIdx = -1;
+  let bestScore = 0;
+  let bestTieBreak = -1;
+
+  for (let i = 0; i < sourceLines.length; i++) {
+    const trimmed = sourceLines[i]!.trim();
+    if (!trimmed) continue;
+
+    let score = 0;
+    if (trimmed === anchor) {
+      score = searchLines.length > 1 && anchor.length < 4 ? 0.35 : 1.0;
+    } else if (anchor.length >= 4 && trimmed.length >= 4 && (trimmed.includes(anchor) || anchor.includes(trimmed))) {
+      score = 0.75;
+    }
+
+    if (score < 1.0 && refTokens.size > 0) {
+      const ownTokens = lineTokens[i]!;
+      let ownHits = 0;
+      let windowHits = 0;
+      const winStart = Math.max(0, i - 1);
+      const winEnd = Math.min(sourceLines.length - 1, i + 1);
+      for (const token of refTokens) {
+        if (ownTokens.has(token)) {
+          ownHits++;
+          windowHits++;
+          continue;
+        }
+        for (let j = winStart; j <= winEnd; j++) {
+          if (j !== i && lineTokens[j]!.has(token)) {
+            windowHits++;
+            break;
+          }
+        }
+      }
+      const overlap = (windowHits / refTokens.size) * 0.6 + (ownHits / refTokens.size) * 0.1;
+      if (overlap > score) score = overlap;
+    }
+
+    if (score < 0.4) continue;
+
+    let tieBreak = 0;
+    if (searchTokens.size > 0) {
+      const spanEnd = Math.min(sourceLines.length - 1, i + Math.max(2, searchLines.length));
+      for (const token of searchTokens) {
+        for (let j = i; j <= spanEnd; j++) {
+          if (lineTokens[j]!.has(token)) {
+            tieBreak++;
+            break;
+          }
+        }
+      }
+    }
+
+    if (score > bestScore || (score === bestScore && tieBreak > bestTieBreak)) {
+      bestScore = score;
+      bestTieBreak = tieBreak;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx < 0 || bestScore < 0.4) return undefined;
+
+  const start = Math.max(0, bestIdx - 3);
+  const end = Math.min(sourceLines.length - 1, bestIdx + 6);
+  const rendered: string[] = [];
+  for (let n = start; n <= end; n++) {
+    const rawLine = sourceLines[n]!;
+    const clippedLine =
+      rawLine.length > MAX_MISS_HINT_LINE_CHARS
+        ? rawLine.slice(0, MAX_MISS_HINT_LINE_CHARS).replace(/[\uD800-\uDBFF]$/, '') + '…'
+        : rawLine;
+    rendered.push(`L${n + 1}: ${clippedLine}`);
+  }
+  const formatted = rendered.join('\n');
+  const clipped = clipBytes(formatted, MAX_MISS_HINT_BYTES);
+  return clipped.clipped ? `${clipBytes(formatted, MAX_MISS_HINT_BYTES - 3).text}…` : clipped.text;
+}
+
 /** An LF view matches Read output. Source offsets preserve untouched bytes and each matched line ending. */
 export function replaceText(before: string, input: EditStep, maxCodeUnits?: number): string {
   const {old_string: from, new_string: to} = input;
@@ -115,11 +220,13 @@ export function replaceText(before: string, input: EditStep, maxCodeUnits?: numb
   });
   if (!matches.length) {
     const hasLinePrefix = /^\s*\d+\t/m.test(from);
+    const missHint = buildEditMissHint(normalize(body), fromLF);
     throw new PatchError(
       'EDIT_NO_MATCH',
       'old_string was not found in the file. Read the file again and copy the exact text, including whitespace, omitting Read line-number prefixes.' +
         (hasLinePrefix ? ' Detected a line-number prefix (e.g. "12\\t") in old_string; strip it before editing.' : '') +
-        (toLF && normalize(body).includes(toLF) ? ' The replacement text is already present in the file.' : ''),
+        (toLF && normalize(body).includes(toLF) ? ' The replacement text is already present in the file.' : '') +
+        (missHint ? `\nNearest matching lines in file:\n${missHint}` : ''),
     );
   }
   const normalizedCRLFOffsets = endingsOnly ? [] : Array.from(body.matchAll(/\r\n/g), (m, i) => m.index - i);

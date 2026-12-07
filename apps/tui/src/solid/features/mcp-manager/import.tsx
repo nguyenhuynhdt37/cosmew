@@ -4,7 +4,7 @@ import {CandidateReview} from './review';
 import type {SetupProps} from './paste';
 
 /** Keep the file recognisable on narrow terminals: `~/…` stays, long absolute paths keep their tail. */
-function shortPath(path: string): string {
+export function shortPath(path: string): string {
   if (path.length <= 48) return path;
   const parts = path.split('/');
   return '…/' + parts.slice(-3).join('/');

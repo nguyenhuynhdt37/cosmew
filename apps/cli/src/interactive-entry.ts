@@ -1,6 +1,6 @@
 import {resolve} from 'node:path';
 import {CosmewError, readOptimizationFlags, type VerificationMode} from '@cosmew/contracts';
-import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
+import type {DisplayMode, FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
 import {checkForUpdateQuietly, runSelfUpdate} from './updater';
@@ -13,6 +13,7 @@ export interface BackendTuiOptions {
   account?: string;
   model?: string;
   verify?: VerificationMode;
+  displayMode?: DisplayMode;
   continueLatest?: boolean;
   standalone?: boolean;
 }
@@ -71,6 +72,7 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     return {
       client,
+      ...(options.displayMode ? {displayMode: options.displayMode} : {}),
       initialCommand,
       signal: controller.signal,
       detachOnExit: 'detached' in connected && connected.detached,

@@ -54,7 +54,7 @@ const SAMPLE_DESCRIPTORS: ToolDescriptor[] = [
 ];
 
 test('contract version is current and Codex defaults are preserved', () => {
-  expect(CONTRACT_VERSION).toBe('1.108');
+  expect(CONTRACT_VERSION).toBe('1.110');
   expect(DEFAULT_AGENT_MAX_THREADS).toBe(6);
   expect(DEFAULT_AGENT_MAX_DEPTH).toBe(1);
   expect(
@@ -455,15 +455,15 @@ test('depth and model resolution helpers follow Codex and OpenCode precedence', 
   expect(rejectedEffort).toMatchObject({ok: false, code: 'INVALID_INPUT'});
 });
 
-test('explore defaults to low reasoning effort, honors overrides, and falls back safely across model effort sets', () => {
-  expect(BUILTIN_AGENT_PROFILES.explore.reasoningEffort).toBe('low');
+test('explore defaults to medium reasoning effort, honors overrides, and falls back safely across model effort sets', () => {
+  expect(BUILTIN_AGENT_PROFILES.explore.reasoningEffort).toBe('medium');
 
   const catalog: Record<string, {id: string; reasoningEfforts?: string[]; defaultReasoningEffort?: string}> = {
     'full-model': {id: 'full-model', reasoningEfforts: ['low', 'medium', 'high', 'xhigh']},
-    'no-low-model': {id: 'no-low-model', reasoningEfforts: ['none', 'high', 'medium']},
+    'no-medium-model': {id: 'no-medium-model', reasoningEfforts: ['none', 'high']},
     'supported-default-model': {
       id: 'supported-default-model',
-      reasoningEfforts: ['none', 'high', 'medium'],
+      reasoningEfforts: ['none', 'high', 'low'],
       defaultReasoningEffort: 'high',
     },
     'unsupported-default-model': {
@@ -496,7 +496,7 @@ test('explore defaults to low reasoning effort, honors overrides, and falls back
   };
   const emptyConfig = normalizeAgentsConfig({});
 
-  // Built-in explore defaults to 'low' even when parent runs at 'high' or 'xhigh'.
+  // Built-in explore defaults to 'medium' even when parent runs at 'high' or 'xhigh'.
   for (const parentEffort of ['high', 'xhigh']) {
     const resolved = resolveSubagentModelAndEffort({
       parentSelection: {accountId: 'acc', modelId: 'full-model'},
@@ -506,10 +506,10 @@ test('explore defaults to low reasoning effort, honors overrides, and falls back
       lookupModel: lookup,
       availableModelIds: () => Object.keys(catalog),
     });
-    expect(resolved.ok && resolved.value.reasoningEffort).toBe('low');
+    expect(resolved.ok && resolved.value.reasoningEffort).toBe('medium');
   }
 
-  // Explicit tool-call requestedEffort overrides the built-in 'low' default.
+  // Explicit tool-call requestedEffort overrides the built-in 'medium' default.
   const explicitOverride = resolveSubagentModelAndEffort({
     parentSelection: {accountId: 'acc', modelId: 'full-model'},
     parentReasoningEffort: 'high',
@@ -521,10 +521,10 @@ test('explore defaults to low reasoning effort, honors overrides, and falls back
   });
   expect(explicitOverride.ok && explicitOverride.value.reasoningEffort).toBe('high');
 
-  // Role-level host config ([agents.explore] reasoning_effort = "medium") overrides the built-in 'low' default.
+  // Role-level host config ([agents.explore] reasoning_effort = "low") overrides the built-in 'medium' default.
   const roleCfg = normalizeAgentsConfig({
     defaultReasoningEffort: 'xhigh',
-    roles: {explore: {reasoningEffort: 'medium'}},
+    roles: {explore: {reasoningEffort: 'low'}},
   });
   const roleProfile = resolveAgentProfile('explore', roleCfg.roles)!;
   const roleOverride = resolveSubagentModelAndEffort({
@@ -535,15 +535,32 @@ test('explore defaults to low reasoning effort, honors overrides, and falls back
     lookupModel: lookup,
     availableModelIds: () => Object.keys(catalog),
   });
-  expect(roleOverride.ok && roleOverride.value.reasoningEffort).toBe('medium');
+  expect(roleOverride.ok && roleOverride.value.reasoningEffort).toBe('low');
 
-  // A supported model default comes first. Otherwise, use the ranked or provider-specific fallback.
-  const fallbackCases = [
-    {modelId: 'no-low-model', expectedEffort: 'medium'},
-    {modelId: 'supported-default-model', expectedEffort: 'high'},
-    {modelId: 'unsupported-default-model', expectedEffort: 'standard'},
-  ];
-  for (const {modelId, expectedEffort} of fallbackCases) {
+  // When 'medium' is unsupported, a supported model default is used instead.
+  const supportedDefault = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'supported-default-model'},
+    parentReasoningEffort: 'high',
+    profile: BUILTIN_AGENT_PROFILES.explore,
+    config: emptyConfig,
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(supportedDefault).toMatchObject({ok: true, value: {reasoningEffort: 'high'}});
+
+  // When a role override requests 'low' on a model lacking 'low' and a supported default, pick the lightest non-'none' effort.
+  const lowRoleFallback = resolveSubagentModelAndEffort({
+    parentSelection: {accountId: 'acc', modelId: 'unsupported-default-model'},
+    parentReasoningEffort: 'high',
+    profile: roleProfile,
+    config: roleCfg,
+    lookupModel: lookup,
+    availableModelIds: () => Object.keys(catalog),
+  });
+  expect(lowRoleFallback).toMatchObject({ok: true, value: {reasoningEffort: 'standard'}});
+
+  // Models lacking 'medium' without a supported default fall back safely to undefined (and never force 'none').
+  for (const modelId of ['no-medium-model', 'unsupported-default-model', 'none-only-model', 'non-reasoning-model']) {
     const resolved = resolveSubagentModelAndEffort({
       parentSelection: {accountId: 'acc', modelId},
       parentReasoningEffort: 'high',
@@ -552,31 +569,9 @@ test('explore defaults to low reasoning effort, honors overrides, and falls back
       lookupModel: lookup,
       availableModelIds: () => Object.keys(catalog),
     });
-    expect(resolved).toMatchObject({ok: true, value: {reasoningEffort: expectedEffort}});
+    expect(resolved.ok).toBe(true);
+    expect(resolved.ok && resolved.value.reasoningEffort).toBeUndefined();
   }
-
-  // Model advertising only ['none'] does not force 'none' and resolves to undefined.
-  const noneOnly = resolveSubagentModelAndEffort({
-    parentSelection: {accountId: 'acc', modelId: 'none-only-model'},
-    profile: BUILTIN_AGENT_PROFILES.explore,
-    config: emptyConfig,
-    lookupModel: lookup,
-    availableModelIds: () => Object.keys(catalog),
-  });
-  expect(noneOnly.ok).toBe(true);
-  expect(noneOnly.ok && noneOnly.value.reasoningEffort).toBeUndefined();
-
-  // Model without reasoning efforts never receives a reasoningEffort.
-  const nonReasoning = resolveSubagentModelAndEffort({
-    parentSelection: {accountId: 'acc', modelId: 'non-reasoning-model'},
-    parentReasoningEffort: 'high',
-    profile: BUILTIN_AGENT_PROFILES.explore,
-    config: emptyConfig,
-    lookupModel: lookup,
-    availableModelIds: () => Object.keys(catalog),
-  });
-  expect(nonReasoning.ok).toBe(true);
-  expect(nonReasoning.ok && nonReasoning.value.reasoningEffort).toBeUndefined();
 });
 
 test('read-only explorers and planners can retrieve their own bounded evidence without receiving write tools', () => {
@@ -600,8 +595,8 @@ test('read-only explorers and planners can retrieve their own bounded evidence w
 });
 
 test('explore and plan profiles carry bounded default budgets and concise search instructions', () => {
-  expect(BUILTIN_AGENT_PROFILES.explore.defaultBudget).toEqual({maxSteps: 12, maxToolCalls: 24});
-  expect(BUILTIN_AGENT_PROFILES.plan.defaultBudget).toEqual({maxSteps: 14, maxToolCalls: 28});
+  expect(BUILTIN_AGENT_PROFILES.explore.defaultBudget).toEqual({maxSteps: 24, maxToolCalls: 60});
+  expect(BUILTIN_AGENT_PROFILES.plan.defaultBudget).toEqual({maxSteps: 24, maxToolCalls: 60});
   expect(BUILTIN_AGENT_PROFILES.worker.defaultBudget).toBeUndefined();
   expect(BUILTIN_AGENT_PROFILES.general.defaultBudget).toBeUndefined();
 

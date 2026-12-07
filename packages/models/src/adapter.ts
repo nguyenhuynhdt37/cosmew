@@ -1,4 +1,12 @@
-import {generateText, streamText, NoOutputGeneratedError, NoSuchToolError, type ModelMessage} from 'ai';
+import {
+  generateText,
+  streamText,
+  InvalidToolInputError,
+  JSONParseError,
+  NoOutputGeneratedError,
+  NoSuchToolError,
+  type ModelMessage,
+} from 'ai';
 import {prepareToolSchemas} from './tool-schemas';
 import {parseRateLimitHeaders} from './limits';
 import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
@@ -21,6 +29,7 @@ import {
   isAnthropicWire,
   isChatWire,
   isResponsesWire,
+  isTextVerbosityRejectionError,
   normalizeToolCall,
   normalizeWireUsage,
   replayNamespaceFor,
@@ -33,6 +42,8 @@ import {
   FutrynError,
   SAMPLED_PROMPT,
   budgetEfforts,
+  idSchema,
+  isCommentaryOnlyReplay,
   readOptimizationFlags,
   requestSchema,
   type ForkedPromptPrefix,
@@ -209,12 +220,23 @@ export function toModelMessages(messages: Message[], media: MediaOptions = {}): 
   return out;
 }
 
+const DEFAULT_GATEWAY_OUTPUT_TOKENS = 32_768;
+
+type CompatibilityAttemptOptions = {
+  disablePromptCacheRetention?: boolean;
+  onPromptCacheRetentionSent?: () => void;
+  disableTextVerbosity?: boolean;
+  onTextVerbositySent?: () => void;
+};
+
 export class ProviderAdapter implements ModelPort {
   /** Set on an Anthropic/Bedrock endpoint that rejects prompt-caching markers before any output. */
   private promptCacheUnsupported = false;
   private extendedAnthropicCacheUnsupported = false;
   /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `prompt_cache_retention` before any output. */
   private promptCacheRetentionUnsupported = false;
+  /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `text.verbosity` before any output. */
+  private textVerbosityUnsupported = false;
   constructor(
     private readonly transport: ProviderTransport,
     private readonly modelId: string,
@@ -278,8 +300,7 @@ export class ProviderAdapter implements ModelPort {
   private async options(
     input: ModelRequest,
     signal?: AbortSignal,
-    disablePromptCacheRetention = false,
-    onPromptCacheRetentionSent?: () => void,
+    compat: CompatibilityAttemptOptions = {},
     requestMaxRetries?: number,
   ) {
     let request: ModelRequest;
@@ -307,7 +328,19 @@ export class ProviderAdapter implements ModelPort {
       effort && thinkingProtocol
         ? resolveThinkingWire(p, thinkingProtocol, this.info, effort, request.maxOutputTokens, this.thinkingBudgetMode)
         : undefined;
-    const maxOutputTokens = thinking?.maxOutputTokens ?? this.outputCap(request);
+    let cachedInputEstimate: number | undefined;
+    const getInputEstimate = () =>
+      (cachedInputEstimate ??= estimateRequestInputTokens(request, flags.cacheAwarePrune ? replay : undefined));
+    const needsHeadroomEstimate =
+      thinking?.maxOutputTokens === undefined &&
+      request.maxOutputTokens === undefined &&
+      !isAnthropicWire(p.protocol) &&
+      this.isCappedGateway() &&
+      this.info?.outputLimit != null &&
+      this.info.outputLimit > 0 &&
+      Boolean(this.info?.contextLimit);
+    const maxOutputTokens =
+      thinking?.maxOutputTokens ?? this.outputCap(request, needsHeadroomEstimate ? getInputEstimate() : undefined);
     // The Anthropic SDK adds the budget back to max_tokens. Keep the wire cap
     // within the request/model ceiling and reserve at least one output token.
     const sdkMaxOutputTokens =
@@ -318,7 +351,7 @@ export class ProviderAdapter implements ModelPort {
       const prices = this.info?.pricing;
       if (!prices) throw new FutrynError('BUDGET');
       // Deliberately an estimate guard, not an exact tokenizer or provider billing ceiling.
-      const inputEstimate = estimateRequestInputTokens(request, flags.cacheAwarePrune ? replay : undefined);
+      const inputEstimate = getInputEstimate();
       const outputEstimate =
         maxOutputTokens ?? this.info?.outputLimit ?? GENERATION_LIMITS.anthropicFallbackOutputTokens;
       if (
@@ -340,7 +373,9 @@ export class ProviderAdapter implements ModelPort {
       forkedPrompt: this.forkedPrompt,
       providerCacheEnabled: flags.providerCache,
       promptCacheRetentionUnsupported: this.promptCacheRetentionUnsupported,
-      disablePromptCacheRetention,
+      disablePromptCacheRetention: compat.disablePromptCacheRetention ?? false,
+      textVerbosityUnsupported: this.textVerbosityUnsupported,
+      disableTextVerbosity: compat.disableTextVerbosity ?? false,
       resolveCacheKey: promptCacheKey,
     });
     const key = await this.transport.credential(signal);
@@ -364,7 +399,8 @@ export class ProviderAdapter implements ModelPort {
       providerCacheEnabled: flags.providerCache,
       dispatch: (url, init) => this.requestWithRetries(url, init, idle.touch, requestMaxRetries),
       responseHeaders,
-      onPromptCacheRetentionSent,
+      onPromptCacheRetentionSent: compat.onPromptCacheRetentionSent,
+      onTextVerbositySent: compat.onTextVerbositySent,
     });
     const baseMessages = toModelMessages(request.messages, {
       protocol: p.protocol,
@@ -403,6 +439,8 @@ export class ProviderAdapter implements ModelPort {
       controller,
       responseHeaders,
       extendedAnthropicCache,
+      replay,
+      toolNames: new Set(toolNames),
       promptSample:
         flags.cacheAwarePrune || flags.providerCache
           ? {
@@ -440,15 +478,34 @@ export class ProviderAdapter implements ModelPort {
     else this.promptCacheUnsupported = true;
     return true;
   }
+  private isCappedGateway(): boolean {
+    const p = this.transport.provider;
+    const directOpenAIChat = isChatWire(p) && p.id === 'openai' && p.baseURL === 'https://api.openai.com/v1';
+    if (isResponsesWire(p) || p.auth === 'oauth' || directOpenAIChat) return false;
+    return p.protocol === 'gemini' || p.protocol === 'bedrock' || isChatWire(p);
+  }
+
   /**
-   * Output cap sent to the provider. Like Codex none is sent unless the caller asked for one; the
-   * Anthropic API requires `max_tokens`, so it gets the model's own output limit.
+   * Output cap sent to the provider. OpenAI Responses, OAuth, and direct OpenAI Chat omit a default
+   * cap unless the caller asked for one; Anthropic requires `max_tokens`; Gemini, Bedrock, and
+   * third-party Chat gateways receive a safe headroom-aware cap when the model declares `outputLimit`.
    */
-  private outputCap(request: ModelRequest): number | undefined {
+  private outputCap(request: ModelRequest, estimatedInputTokens?: number): number | undefined {
     const limit = this.info?.outputLimit ?? undefined;
     if (request.maxOutputTokens !== undefined) return Math.min(request.maxOutputTokens, limit ?? Infinity);
     if (isAnthropicWire(this.transport.provider.protocol))
       return limit ?? GENERATION_LIMITS.anthropicFallbackOutputTokens;
+    if (this.isCappedGateway() && limit !== undefined && limit >= 16_384) {
+      let cap = Math.min(limit, DEFAULT_GATEWAY_OUTPUT_TOKENS);
+      if (this.info?.contextLimit) {
+        const inputEstimate = estimatedInputTokens ?? estimateRequestInputTokens(request);
+        const headroom = this.info.contextLimit - inputEstimate - 1_024;
+        if (headroom < 1_024) return undefined;
+        cap = Math.min(cap, headroom);
+        if (cap >= this.info.contextLimit) return undefined;
+      }
+      return Math.floor(cap);
+    }
     return undefined;
   }
 
@@ -488,18 +545,23 @@ export class ProviderAdapter implements ModelPort {
       request: ModelRequest;
       disablePromptCacheRetention: boolean;
       onPromptCacheRetentionSent: () => void;
+      disableTextVerbosity: boolean;
+      onTextVerbositySent: () => void;
       markObservedOutput: () => void;
     }) => AsyncIterable<T>,
   ): AsyncIterable<T> {
     let current = request;
     let strippedReplay = false;
     let retriedWithoutRetention = false;
+    let retriedWithoutTextVerbosity = false;
     for (;;) {
       let observedOutput = false;
       let sentPromptCacheRetention = false;
+      let sentTextVerbosity = false;
       const markObservedOutput = () => {
         observedOutput = true;
         if (retriedWithoutRetention) this.promptCacheRetentionUnsupported = true;
+        if (retriedWithoutTextVerbosity) this.textVerbosityUnsupported = true;
       };
       try {
         yield* attempt({
@@ -508,9 +570,14 @@ export class ProviderAdapter implements ModelPort {
           onPromptCacheRetentionSent: () => {
             sentPromptCacheRetention = true;
           },
+          disableTextVerbosity: retriedWithoutTextVerbosity,
+          onTextVerbositySent: () => {
+            sentTextVerbosity = true;
+          },
           markObservedOutput,
         });
         if (retriedWithoutRetention) this.promptCacheRetentionUnsupported = true;
+        if (retriedWithoutTextVerbosity) this.textVerbosityUnsupported = true;
         return;
       } catch (e) {
         // A streamed tool may already have executed in core. Retrying here after
@@ -522,18 +589,50 @@ export class ProviderAdapter implements ModelPort {
             continue;
           }
           if (this.reduceAnthropicCache(e)) continue;
+          const responsesWire = isResponsesWire(this.transport.provider);
           const explicitRetentionRejection = isPromptCacheRetentionRejectionError(e);
           if (
-            isResponsesWire(this.transport.provider) &&
+            responsesWire &&
             !this.promptCacheRetentionUnsupported &&
             !retriedWithoutRetention &&
-            (explicitRetentionRejection ||
-              (sentPromptCacheRetention &&
-                ((e instanceof FutrynError && e.code === 'INVALID_INPUT' && !isEncryptedHistoryError(e)) ||
-                  isCacheControlRejectionError(e))))
+            explicitRetentionRejection
           ) {
-            if (explicitRetentionRejection) this.promptCacheRetentionUnsupported = true;
+            this.promptCacheRetentionUnsupported = true;
             retriedWithoutRetention = true;
+            continue;
+          }
+          const explicitTextVerbosityRejection = isTextVerbosityRejectionError(e);
+          if (
+            responsesWire &&
+            !this.textVerbosityUnsupported &&
+            !retriedWithoutTextVerbosity &&
+            explicitTextVerbosityRejection
+          ) {
+            this.textVerbosityUnsupported = true;
+            retriedWithoutTextVerbosity = true;
+            continue;
+          }
+          if (
+            responsesWire &&
+            !this.promptCacheRetentionUnsupported &&
+            !retriedWithoutRetention &&
+            sentPromptCacheRetention &&
+            ((e instanceof FutrynError && e.code === 'INVALID_INPUT' && !isEncryptedHistoryError(e)) ||
+              isCacheControlRejectionError(e))
+          ) {
+            retriedWithoutRetention = true;
+            continue;
+          }
+          if (
+            responsesWire &&
+            !this.textVerbosityUnsupported &&
+            !retriedWithoutTextVerbosity &&
+            sentTextVerbosity &&
+            e instanceof FutrynError &&
+            e.code === 'INVALID_INPUT' &&
+            !isEncryptedHistoryError(e)
+          ) {
+            retriedWithoutTextVerbosity = true;
             continue;
           }
         }
@@ -544,20 +643,19 @@ export class ProviderAdapter implements ModelPort {
 
   /** Single bounded review sample, without provider compatibility replays. */
   streamOnce(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
-    return this.doStream(request, signal, false, true, undefined, 0);
+    return this.doStream(request, signal, false, {disablePromptCacheRetention: true, disableTextVerbosity: true}, 0);
   }
 
   async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
     let started = false;
     const self = this;
     yield* this.withCompatibilityFallback(request, signal, true, async function* (attempt) {
-      for await (const event of self.doStream(
-        attempt.request,
-        signal,
-        started,
-        attempt.disablePromptCacheRetention,
-        attempt.onPromptCacheRetentionSent,
-      )) {
+      for await (const event of self.doStream(attempt.request, signal, started, {
+        disablePromptCacheRetention: attempt.disablePromptCacheRetention,
+        onPromptCacheRetentionSent: attempt.onPromptCacheRetentionSent,
+        disableTextVerbosity: attempt.disableTextVerbosity,
+        onTextVerbositySent: attempt.onTextVerbositySent,
+      })) {
         if (event.type === 'started') started = true;
         else attempt.markObservedOutput();
         yield event;
@@ -569,21 +667,15 @@ export class ProviderAdapter implements ModelPort {
     request: ModelRequest,
     signal?: AbortSignal,
     skipStarted = false,
-    disablePromptCacheRetention = false,
-    onPromptCacheRetentionSent?: () => void,
+    compat: CompatibilityAttemptOptions = {},
     requestMaxRetries?: number,
   ): AsyncIterable<ModelEvent> {
-    const options = await this.options(
-      request,
-      signal,
-      disablePromptCacheRetention,
-      onPromptCacheRetentionSent,
-      requestMaxRetries,
-    );
+    const options = await this.options(request, signal, compat, requestMaxRetries);
     let complete = false;
     const calls = new Set<string>();
     const pending = new Set<string>();
     const unknownCalls = new Set<string>();
+    const recoverableInvalidCalls = new Set<string>();
     // The SDK may flush a truncated argument fragment as both an invalid call
     // and a tool-error. Wait for the finish reason before deciding its outcome.
     const held = new Map<string, {name: string; input: unknown}>();
@@ -601,6 +693,7 @@ export class ProviderAdapter implements ModelPort {
         if (part.type === 'tool-error') {
           if (part.providerExecuted) throw new FutrynError('PROTOCOL');
           if (unknownCalls.delete(part.toolCallId)) continue;
+          if (recoverableInvalidCalls.delete(part.toolCallId)) continue;
           if (!held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           invalidToolError = true;
         }
@@ -632,7 +725,26 @@ export class ProviderAdapter implements ModelPort {
             NoSuchToolError.isInstance(part.error) &&
             typeof part.input === 'object' &&
             part.input !== null;
-          if (invalid && !unknown) {
+          const recoverableInvalid =
+            invalid &&
+            !unknown &&
+            !part.providerExecuted &&
+            idSchema.safeParse(part.toolName).success &&
+            options.toolNames.has(part.toolName) &&
+            (InvalidToolInputError.isInstance(part.error) ||
+              JSONParseError.isInstance(part.error) ||
+              (part.error !== undefined && !NoSuchToolError.isInstance(part.error)));
+          if (recoverableInvalid) {
+            recoverableInvalidCalls.add(part.toolCallId);
+            const safeInput =
+              part.input !== null && typeof part.input === 'object' && !Array.isArray(part.input)
+                ? part.input
+                : {
+                    __cosmew_invalid_json__:
+                      typeof part.input === 'string' ? part.input : (JSON.stringify(part.input ?? '') ?? ''),
+                  };
+            held.set(part.toolCallId, {name: part.toolName, input: safeInput});
+          } else if (invalid && !unknown) {
             held.set(part.toolCallId, {name: part.toolName, input: part.input});
           } else {
             if (unknown) unknownCalls.add(part.toolCallId);
@@ -673,6 +785,8 @@ export class ProviderAdapter implements ModelPort {
           const providerReplay =
             length && (pending.size || held.size) ? undefined : this.captureReplay(await result.content);
           if (providerReplay) yield {type: 'providerReplay', replay: providerReplay};
+          const commentaryOnly =
+            calls.size === 0 && part.finishReason === 'stop' && isCommentaryOnlyReplay(providerReplay);
           complete = true;
           const sampled: SampledPromptEvent = {
             type: 'completed',
@@ -680,7 +794,14 @@ export class ProviderAdapter implements ModelPort {
             usage: reported,
             ...(raw === 'pause_turn' ? {endTurn: false} : {}),
           };
-          if (options.promptSample) Object.defineProperty(sampled, SAMPLED_PROMPT, {value: options.promptSample});
+          const promptSample = options.promptSample
+            ? commentaryOnly
+              ? {...options.promptSample, commentaryOnly: true as const}
+              : options.promptSample
+            : commentaryOnly
+              ? {replay: options.replay, commentaryOnly: true as const}
+              : undefined;
+          if (promptSample) Object.defineProperty(sampled, SAMPLED_PROMPT, {value: promptSample});
           yield sampled;
         }
       }
@@ -709,8 +830,12 @@ export class ProviderAdapter implements ModelPort {
       const value = await self.doGenerate(
         attempt.request,
         signal,
-        attempt.disablePromptCacheRetention,
-        attempt.onPromptCacheRetentionSent,
+        {
+          disablePromptCacheRetention: attempt.disablePromptCacheRetention,
+          onPromptCacheRetentionSent: attempt.onPromptCacheRetentionSent,
+          disableTextVerbosity: attempt.disableTextVerbosity,
+          onTextVerbositySent: attempt.onTextVerbositySent,
+        },
         attempt.markObservedOutput,
       );
       attempt.markObservedOutput();
@@ -724,21 +849,14 @@ export class ProviderAdapter implements ModelPort {
   private async collectStream(
     request: ModelRequest,
     signal?: AbortSignal,
-    disablePromptCacheRetention = false,
-    onPromptCacheRetentionSent?: () => void,
+    compat: CompatibilityAttemptOptions = {},
     onObservedOutput?: () => void,
   ): Promise<{text: string; calls: ToolCall[]; usage: Usage; finishReason: string; providerReplay?: ProviderReplay}> {
     let text = '';
     const calls: ToolCall[] = [];
     let providerReplay: ProviderReplay | undefined;
     let completion: {usage: Usage; finishReason: string} | undefined;
-    for await (const event of this.doStream(
-      request,
-      signal,
-      true,
-      disablePromptCacheRetention,
-      onPromptCacheRetentionSent,
-    )) {
+    for await (const event of this.doStream(request, signal, true, compat)) {
       if (event.type !== 'started') onObservedOutput?.();
       if (event.type === 'responseDiscarded') {
         text = '';
@@ -762,21 +880,14 @@ export class ProviderAdapter implements ModelPort {
   private async doGenerate(
     request: ModelRequest,
     signal?: AbortSignal,
-    disablePromptCacheRetention = false,
-    onPromptCacheRetentionSent?: () => void,
+    compat: CompatibilityAttemptOptions = {},
     onObservedOutput?: () => void,
   ): Promise<{text: string; calls: ToolCall[]; usage: Usage; finishReason: string; providerReplay?: ProviderReplay}> {
     // ChatGPT plan inference requires stream=true and store=false, including validation probes.
     if (this.transport.provider.auth === 'oauth' && this.transport.provider.protocol === 'responses') {
-      return this.collectStream(
-        request,
-        signal,
-        disablePromptCacheRetention,
-        onPromptCacheRetentionSent,
-        onObservedOutput,
-      );
+      return this.collectStream(request, signal, compat, onObservedOutput);
     }
-    const options = await this.options(request, signal, disablePromptCacheRetention, onPromptCacheRetentionSent);
+    const options = await this.options(request, signal, compat);
     let sseFallback = false;
     try {
       const result = await generateText(options);
@@ -812,13 +923,7 @@ export class ProviderAdapter implements ModelPort {
       options.controller.abort();
     }
     if (sseFallback) {
-      return this.collectStream(
-        request,
-        signal,
-        disablePromptCacheRetention,
-        onPromptCacheRetentionSent,
-        onObservedOutput,
-      );
+      return this.collectStream(request, signal, compat, onObservedOutput);
     }
     throw new FutrynError('PROTOCOL');
   }

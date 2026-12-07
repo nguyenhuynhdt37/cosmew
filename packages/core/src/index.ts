@@ -7,6 +7,7 @@ export {
 } from './agent/engine';
 export type {CacheInvalidationReason, CacheRequestPrefix, CacheRequestTelemetry} from './agent/cache-telemetry';
 export {explorationGuidance, budgetExhaustedNotice} from './agent/guidance';
+export {resolvePromptFamily, type PromptModelFamily} from './agent/prompt-profiles';
 export {ExecutionGate} from './agent/tool-runtime';
 export {estimateInitialContext, requestInstructions} from './agent/request-context';
 

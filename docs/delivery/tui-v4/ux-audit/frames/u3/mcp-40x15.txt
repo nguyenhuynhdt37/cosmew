@@ -1,15 +1,15 @@
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext [MCP] Plug Hook Skill Agent
-  Tab/Shift+Tab switch tabs
-  1 server · 1 needs sign-in
-  Sign-in required
-  Sign in to let Cosmew connect to
-  this server.
-  s Sign in
-  ❯ ⚠ catalog  Remote · needs sign-in
-    Add server…
-    ↓ 3 more
-  Enter view · a add · Esc close
+  MCP Studio
+  [Mine(1)] Browse Add Import
+  1 MCP · 1 needs sign-in
+  ⚠ Sign-in needed
+  Sign in with your browser or paste
+  an API key to finish connecting.
+  Quick fix: press s (Sign in)
+  ❯ ⚠ catalog · Needs sign-in
+    + Add MCP tool…
+
+
+
+
+  Enter manage · Esc close

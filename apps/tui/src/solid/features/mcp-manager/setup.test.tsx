@@ -158,13 +158,15 @@ test('empty MCP setup shows ordered actions, hides empty and duplicate imports, 
     manage: async action => (action.type === 'import-scan' ? pending : undefined),
   });
   const frame = view.frame();
-  expect(frame).toContain('Paste a link or setup command…');
-  expect(frame.indexOf('Paste a link')).toBeLessThan(frame.indexOf('Browse recommended'));
-  expect(frame.indexOf('Browse recommended')).toBeLessThan(frame.indexOf('Set up manually…'));
+  expect(frame).toContain('Browse popular MCP tools…');
+  expect(frame).toContain('Paste a link, command, or JSON…');
+  expect(frame.indexOf('Browse popular')).toBeLessThan(frame.indexOf('Paste a link'));
+  expect(frame.indexOf('Paste a link')).toBeLessThan(frame.indexOf('Set up URL or command manually…'));
   expect(frame).not.toContain('Import ');
-  await view.press(enter);
-  expect(view.frame()).toContain('Paste a URL');
+  await choose(view, 'Paste a link, command, or JSON…');
+  expect(view.frame()).toContain('Paste URL, command, or JSON');
   await view.press(esc);
+  expect(view.frame()).toContain('MCP Studio');
   finish({
     snapshot: empty,
     importSources: [
@@ -182,7 +184,7 @@ test('empty MCP setup shows ordered actions, hides empty and duplicate imports, 
 
 test('Enter confirms pasted URL setup, sends a secret separately, and offers Connect', async () => {
   const {view, actions} = await setup({parse: {candidates: [remote]}});
-  await view.press(enter);
+  await choose(view, 'Paste a link, command, or JSON…');
   await paste(view, 'https://api.example.test/mcp');
   expect(view.frame()).toContain('Connects to: https://api.example.test/mcp');
   expect(view.frame()).toContain('Name: github');
@@ -197,19 +199,15 @@ test('Enter confirms pasted URL setup, sends a secret separately, and offers Con
   await view.press(enter);
   expect(view.frame()).toContain("Add 'github'.");
   expect(view.frame()).toContain('your system keychain');
-  expect(view.frame()).toMatch(/❯ +Add selected servers[^\n]*\n +Back to review/);
+  expect(view.frame()).toMatch(/❯ +Add & Connect[^\n]*\n +Save without connecting[^\n]*\n +Back to review/);
   expect(actions.map(action => action.type)).toEqual(['import-scan', 'parse']);
   await view.press(enter);
   expect(actions[2]).toEqual({
     type: 'add',
     name: 'github',
-    config: {transport: 'http', url: 'https://api.example.test/mcp', headers: {Authorization: ''}, enabled: false},
+    config: {transport: 'http', url: 'https://api.example.test/mcp', headers: {Authorization: ''}, enabled: true},
     secrets: {Authorization: secret},
   });
-  expect(view.frame()).toContain('Ready to connect');
-  expect(view.frame()).toContain('❯ Connect');
-  await view.press(enter);
-  expect(actions[3]).toEqual({type: 'enable', name: 'github'});
 });
 
 test('pasted multiline JSON shows three checkboxes and disables previously configured candidates', async () => {
@@ -217,7 +215,7 @@ test('pasted multiline JSON shows three checkboxes and disables previously confi
     snapshot: {...empty, servers: [makeServer('existing')]},
     parse: {candidates: [remote, past, local]},
   });
-  await choose(view, 'Add server…');
+  await view.press('3');
   const value = JSON.stringify(
     {
       mcpServers: {
@@ -243,7 +241,7 @@ test('pasted multiline JSON shows three checkboxes and disables previously confi
 test('shell operators show parser guidance and Escape asks before discarding the paste', async () => {
   const problem = 'Enter one command with literal arguments and no shell operators.';
   const {view, actions} = await setup({parse: {problems: [problem]}});
-  await view.press(enter);
+  await choose(view, 'Paste a link, command, or JSON…');
   await paste(view, 'npx -y @example/docs; other-command');
   expect(view.frame()).toContain(problem);
   expect(actions.map(action => action.type)).toEqual(['import-scan', 'parse']);
@@ -254,7 +252,7 @@ test('shell operators show parser guidance and Escape asks before discarding the
   await view.press(esc);
   await view.press(down);
   await view.press(enter);
-  expect(view.frame()).toContain('MCP servers');
+  expect(view.frame()).toContain('MCP Studio');
   expect(actions).toHaveLength(2);
 });
 
@@ -266,8 +264,8 @@ test('import groups sources, requests missing values, and retains successful sav
         throw new McpManagementError('CONFLICT', 'That server is no longer available.');
     },
   });
-  expect(view.frame()).toContain('Import 2 servers from Codex, Claude Desktop');
-  await choose(view, 'Import 2 servers');
+  expect(view.frame()).toContain('Import 2 tools from other apps…');
+  await choose(view, 'Import 2 tools from other apps…');
   expect(view.frame()).toContain('Codex · ~/.codex/config.toml');
   expect(view.frame()).toContain('Claude Desktop ·');
   expect(view.frame()).not.toContain('Claude Code');
@@ -287,23 +285,24 @@ test('import groups sources, requests missing values, and retains successful sav
   await view.press(down);
   await view.press(enter);
   expect(view.frame()).toContain('Import 2 servers. 2 run local commands when connected. 1 secret goes');
-  expect(view.frame()).toMatch(/❯ +Import selected servers[^\n]*\n +Back to review/);
+  expect(view.frame()).toMatch(/❯ +Import & Connect[^\n]*\n +Save without connecting[^\n]*\n +Back to review/);
   expect(actions).toEqual([{type: 'import-scan'}]);
+  await view.press(down);
   await view.press(enter);
-  expect(view.frame()).toContain('✔ search · added');
+  expect(view.frame()).toContain('✔ search · saved (off)');
   expect(view.frame()).toContain('✘ local-docs · That server is no longer available.');
   expect(actions[1]).toMatchObject({
     type: 'add',
     name: 'search',
-    config: {env: {API_KEY: ''}},
+    config: {env: {API_KEY: ''}, enabled: false},
     secrets: {API_KEY: 'fixture-search-secret'},
   });
-  expect(actions[2]).toMatchObject({type: 'add', name: 'local-docs', config: {env: {MODE: ''}}});
+  expect(actions[2]).toMatchObject({type: 'add', name: 'local-docs', config: {env: {MODE: ''}, enabled: false}});
   await view.press(esc);
   expect(view.frame()).toContain('1 ready to connect');
-  expect(view.frame()).toMatch(/search +Local · Ready to connect/);
+  expect(view.frame()).toContain('search');
   expect(view.frame()).not.toContain('1 disabled');
-  expect(view.frame()).toContain('Import 1 server from Claude Desktop');
+  expect(view.frame()).toContain('Import (1)');
 });
 
 for (const [candidate, summary] of [
@@ -318,7 +317,7 @@ for (const [candidate, summary] of [
       sources: [{...sources[0]!, candidates: [{...candidate, alreadyConfigured: false}]}],
     });
     try {
-      await choose(view, 'Import 1 server from Codex');
+      await choose(view, 'Import 1 tool');
       await view.press(enter);
       expect(view.frame()).toContain(`Import 1 server. ${summary}`);
       expect(actions).toEqual([{type: 'import-scan'}]);
@@ -338,7 +337,7 @@ test('import source labels keep a 48-character path and shorten a 49-character a
     ],
   });
   try {
-    await choose(view, 'Import 2 servers');
+    await view.press('4');
     expect(view.frame()).toContain(`Codex · ${pathAtLimit}`);
     expect(view.frame()).toContain('Claude Desktop · …/custom-config-1234567/Claude/config.json');
     expect(view.frame()).not.toContain(pathOverLimit);
@@ -370,9 +369,9 @@ const configured = {
 test('env editor marks empty values correctly, hides secrets, and saves only the edited key', async () => {
   const {view, actions} = await setup({snapshot: configured});
   await choose(view, 'sample');
-  expect(view.frame()).toContain('≈4 tokens of tool descriptions (estimate)');
-  expect(view.frame()).toContain('API_KEY has no value');
-  await choose(view, 'Environment variables (5)');
+  expect(view.frame()).toContain('Tools: 1 available (~4 tokens)');
+  expect(view.frame()).toContain('API_KEY is required');
+  await choose(view, 'API keys & settings (5)');
   expect(view.frame()).toContain('MODE · «empty»');
   expect(view.frame()).toContain('API_KEY · missing');
   expect(view.frame()).toContain('AUTH_TOKEN · •••');
@@ -411,7 +410,7 @@ test('headers support the same editor and moving plaintext secrets to the keycha
     manage: async action => (action.type === 'secure-env' ? {snapshot: after} : undefined),
   });
   await choose(view, 'sample');
-  await choose(view, 'HTTP headers (1)');
+  await choose(view, 'API keys & headers (1)');
   await choose(view, 'Move secrets to keychain');
   expect(view.frame()).toContain('mcp.json keeps only references');
   expect(actions).toHaveLength(1);
@@ -434,7 +433,7 @@ test('headers support the same editor and moving plaintext secrets to the keycha
 
 test('Escape returns from confirmation with edits intact and asks before discarding typed changes', async () => {
   const {view, actions} = await setup({parse: {candidates: [local]}});
-  await view.press(enter);
+  await view.press('3');
   await paste(view, 'npx -y @example/docs');
   await view.press(enter);
   await view.press('\x15');
@@ -447,6 +446,7 @@ test('Escape returns from confirmation with edits intact and asks before discard
   await choose(view, 'Review and confirm');
   expect(view.frame()).toContain("Add 'renamed'.");
   await view.press(down);
+  await view.press(down);
   expect(view.frame()).toContain('❯ Back to review');
   await view.press(enter);
   expect(view.frame()).toContain('Name: renamed');
@@ -456,7 +456,7 @@ test('Escape returns from confirmation with edits intact and asks before discard
   expect(actions).toHaveLength(2);
 });
 
-test('a duplicate pasted name is editable, and changing an opaque credential’s name asks for a new value', async () => {
+test('a duplicate pasted name is editable and preserves an opaque credential via previewOriginName', async () => {
   const candidate: McpImportCandidate = {
     ...local,
     name: 'existing',
@@ -467,7 +467,7 @@ test('a duplicate pasted name is editable, and changing an opaque credential’s
     snapshot: {...empty, servers: [makeServer('existing')]},
     parse: {candidates: [candidate]},
   });
-  await choose(view, 'Add server…');
+  await view.press('3');
   await paste(view, 'npx widget');
   expect(view.frame()).toContain('This name is already used');
   expect(view.frame()).toContain('••• · saved in your system keychain');
@@ -476,11 +476,22 @@ test('a duplicate pasted name is editable, and changing an opaque credential’s
   await view.press('\x15');
   await view.press('new-name');
   await view.press(enter);
-  expect(view.frame()).toContain('API_KEY: required');
-  expect(view.frame()).toContain('Enter the secret again');
+  expect(view.frame()).toContain('••• · saved in your system keychain');
+  expect(view.frame()).not.toContain('Enter the secret again');
   await choose(view, 'Review and confirm');
-  expect(view.frame()).toContain('API_KEY needs a value');
-  expect(actions).toHaveLength(2);
+  expect(view.frame()).toContain("Add 'new-name'.");
+  await view.press(enter);
+  expect(actions[2]).toEqual({
+    type: 'add',
+    name: 'new-name',
+    previewOriginName: 'existing',
+    config: {
+      transport: 'stdio',
+      command: 'npx',
+      env: {API_KEY: 'cosmew-import:fixture-preview-reference'},
+      enabled: true,
+    },
+  });
 });
 
 test('Escape cancels parse and restores the pasted draft after the host settles', async () => {
@@ -494,7 +505,7 @@ test('Escape cancels parse and restores the pasted draft after the host settles'
       );
     },
   });
-  await view.press(enter);
+  await view.press('3');
   await paste(view, 'npx @example/docs');
   expect(started).toBe(true);
   expect(view.frame()).toContain('Reading setup');
@@ -526,7 +537,11 @@ test('diagnostic shortcuts retry a local command and focus the missing value edi
   expect(tooltip).toContain('Esc close');
   await view.press('r');
   expect(actions[1]).toEqual({type: 'reconnect', name: 'local-docs'});
-  expect(view.frame()).toContain('API_KEY has no value');
+  expect(view.frame()).toContain('Value for API_KEY');
+  expect(view.frame()).toContain('Enter save · Esc back');
+  await view.press(esc);
+  await view.press(esc);
+  expect(view.frame()).toContain('API_KEY is required');
   await view.press('e');
   expect(view.frame()).toContain('Value for API_KEY');
   expect(view.frame()).toContain('Enter save · Esc back');
@@ -547,7 +562,7 @@ test('env editor adds an empty ordinary value and asks before removing it', asyn
     },
   });
   await choose(view, 'sample');
-  await choose(view, 'Environment variables');
+  await choose(view, 'API keys & settings');
   await view.press(enter);
   await view.press('MODE');
   await view.press(enter);
@@ -572,8 +587,8 @@ for (const [width, rows] of [
   test(`MCP empty state, paste preview and import list fit ${width}x${rows}`, async () => {
     const {view} = await setup({width, rows, parse: {candidates: [remote]}, sources});
     const emptyFrame = view.frame();
-    expect(emptyFrame).toContain('Set up manually…');
-    await view.press(enter);
+    expect(emptyFrame).toContain('Set up URL or command manually…');
+    await choose(view, 'Paste a link, command, or JSON…');
     await paste(view, 'https://api.example.test/mcp');
     const preview = view.frame();
     expect(preview).toContain('Authorization: required');
@@ -582,7 +597,7 @@ for (const [width, rows] of [
     await view.press(esc);
     await view.press(down);
     await view.press(enter);
-    await choose(view, 'Import 2 servers');
+    await choose(view, 'Import 2 tools');
     const imports = view.frame();
     expect(imports).toContain('Codex · ~/.codex/config.toml');
     expect(imports).toContain('already added');
@@ -618,14 +633,39 @@ test('PasteSetup keeps plain URLs and npx commands readable while masking secret
 
   const {view} = await setup({width: 90, rows: 24});
   try {
-    await view.press(enter);
+    await view.press('3');
     await view.mockInput.pasteBracketedText('npx -y @example/peekaboo\nGITHUB_TOKEN=ghp_1234567890abcdefghij');
     await view.flush();
     const frame = view.frame();
     expect(frame).toContain('npx -y @example/peekaboo');
     expect(frame).toContain('GITHUB_TOKEN=•••');
     expect(frame).not.toContain('ghp_1234567890abcdefghij');
-    expect(frame).toContain('sensitive values masked');
+    expect(frame).toContain('secrets masked');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Save without connecting stores server disabled and exposes Connect now', async () => {
+  const readyLocal: McpImportCandidate = {...local, needsValue: []};
+  const {view, actions} = await setup({width: 100, rows: 24, parse: {candidates: [readyLocal]}});
+  try {
+    await view.press('3');
+    await paste(view, 'npx -y @example/docs');
+    await choose(view, 'Review and confirm');
+    expect(view.frame()).toContain('❯ Add & Connect');
+    expect(view.frame()).toContain('Save without connecting');
+    await view.press(down);
+    await view.press(enter);
+    expect(actions.find(action => action.type === 'add')).toEqual({
+      type: 'add',
+      name: 'local-docs',
+      config: {transport: 'stdio', command: 'npx', args: ['-y', '@example/docs'], env: {MODE: ''}, enabled: false},
+    });
+    expect(view.frame()).toContain('Saved local-docs.');
+    expect(view.frame()).toContain('Connect now');
+    await view.press(enter);
+    expect(actions.at(-1)).toEqual({type: 'enable', name: 'local-docs'});
   } finally {
     await view.unmount();
   }

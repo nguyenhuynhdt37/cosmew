@@ -27,6 +27,7 @@ export function Welcome(props: WelcomeProps) {
     ).replace(/\n/g, ' ');
   const quickCommands = () => {
     const room = textWidth();
+    if (room >= 31) return ['/model', '/resume', '/view', '/help'] as const;
     if (room >= 23) return ['/model', '/resume', '/help'] as const;
     if (room >= 15) return ['/resume', '/help'] as const;
     return ['/help'] as const;

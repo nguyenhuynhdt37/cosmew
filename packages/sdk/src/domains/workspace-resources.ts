@@ -43,6 +43,7 @@ import {parseSlashCommand} from '../commands';
 import {quotaItems, type AccountLimits} from '../limits';
 import {
   DEFAULT_USER_PREFERENCES,
+  isDisplayMode,
   McpManagementError,
   pickSync,
   type AgentMode,
@@ -733,15 +734,21 @@ export class WorkspaceResourcesController {
   }
 
   userPreferences(): UserPreferences {
+    const stored = this.host.ports.userPreferencesStore?.readPreferences() ?? this.sessionPreferences;
     return {
       ...DEFAULT_USER_PREFERENCES,
-      ...(this.host.ports.userPreferencesStore?.readPreferences() ?? this.sessionPreferences),
+      ...stored,
+      displayMode: isDisplayMode(stored.displayMode) ? stored.displayMode : DEFAULT_USER_PREFERENCES.displayMode,
     };
   }
 
   updateUserPreferences(patch: Partial<UserPreferences>): UserPreferences {
-    if (this.host.ports.userPreferencesStore) this.host.ports.userPreferencesStore.writePreferences(patch);
-    else this.sessionPreferences = {...this.sessionPreferences, ...patch};
+    const sanitized: Partial<UserPreferences> = {...patch};
+    if ('displayMode' in sanitized && !isDisplayMode(sanitized.displayMode)) {
+      delete sanitized.displayMode;
+    }
+    if (this.host.ports.userPreferencesStore) this.host.ports.userPreferencesStore.writePreferences(sanitized);
+    else this.sessionPreferences = {...this.sessionPreferences, ...sanitized};
     this.host.notifyStateChange();
     return this.userPreferences();
   }

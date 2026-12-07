@@ -1,24 +1,24 @@
-
-❯ /resume
-  ⎿  Resume cancelled
-
-❯ /agents
-  ⎿  Closed agents
-
-❯ /tasks
-  ⎿  Closed tasks
-
-❯ /memory
-  ⎿  Closed memory
-
-❯ /skills
-  ⎿  Closed skills
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions [MCP]  Plugins   Hooks   Skills   Agents
-  Tab/Shift+Tab switch tabs
-  MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
-  ❯ Paste a link or setup command…
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close
+  MCP Studio                                                             ✕ Esc
+  [Installed (0)]  Browse   Add Server   Import
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  Connect extra tools like GitHub, Figma, Playwright, or your database so
+  Cosmew can use them.
+  ❯ Browse popular MCP tools…
+    Paste a link, command, or JSON…
+    Set up URL or command manually…
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  ↑/↓ move · Enter select · f refresh · Esc close

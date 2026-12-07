@@ -2,7 +2,7 @@
 export type McpCatalogRecipe =
   | {kind: 'remote'; url: string}
   | {kind: 'npm'; packageName: string; version: string}
-  | {kind: 'manual'; reason: string};
+  | {kind: 'manual'; reason: string; suggestedSnippet?: string};
 export interface McpCatalogEntry {
   id: string;
   name: string;
@@ -174,49 +174,56 @@ export class McpCatalog {
 
 /** Candidates only; no service has a Cosmew-tested badge without real acceptance evidence. */
 export function recommendedMcpRecipes(): McpCatalogEntry[] {
-  const candidates = [
+  const candidates: Array<[string, string, string, string, string, string?]> = [
     [
       'context7',
       'Context7',
-      'Current library documentation',
+      'Up-to-date docs and code examples for any library',
       'https://github.com/upstash/context7',
       'https://mcp.context7.com/mcp',
     ],
     [
       'github',
       'GitHub',
-      'Issues and pull request workflows',
+      'Manage issues, pull requests, and repositories',
       'https://github.com/github/github-mcp-server',
       'https://api.githubcopilot.com/mcp/',
     ],
-    ['browser', 'Playwright', 'Browser testing', 'https://github.com/microsoft/playwright-mcp', ''],
+    [
+      'browser',
+      'Playwright',
+      'Automate and test web pages in a real browser',
+      'https://github.com/microsoft/playwright-mcp',
+      '',
+      'npx @playwright/mcp@latest',
+    ],
     [
       'figma',
       'Figma',
-      'Design workflows',
+      'Inspect designs, frames, and UI tokens',
       'https://developers.figma.com/docs/figma-mcp-server/',
       'https://mcp.figma.com/mcp',
     ],
     [
       'sentry',
       'Sentry',
-      'Incident investigation',
+      'Investigate production errors and stack traces',
       'https://docs.sentry.io/product/sentry-mcp/',
       'https://mcp.sentry.dev/mcp',
     ],
     [
       'openai-docs',
       'OpenAI Docs',
-      'OpenAI API documentation',
+      'Official OpenAI platform and API documentation',
       'https://developers.openai.com/resources/docs-mcp',
       'https://developers.openai.com/mcp',
     ],
   ];
-  return candidates.map(([id, name, description, sourceUrl, url]) => ({
-    id: id!,
-    name: name!,
-    description: description!,
-    sourceUrl: sourceUrl!,
+  return candidates.map(([id, name, description, sourceUrl, url, suggestedSnippet]) => ({
+    id,
+    name,
+    description,
+    sourceUrl,
     tested: false,
     registryListed: false,
     recipes: url
@@ -224,7 +231,8 @@ export function recommendedMcpRecipes(): McpCatalogEntry[] {
       : [
           {
             kind: 'manual',
-            reason: 'Select an exact published npm version and verified integrity lock before installation.',
+            reason: 'Runs locally via npx. Review and connect in Add Server.',
+            ...(suggestedSnippet ? {suggestedSnippet} : {}),
           },
         ],
   }));

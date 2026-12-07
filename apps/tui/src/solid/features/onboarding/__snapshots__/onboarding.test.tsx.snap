@@ -21,7 +21,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
   2 +  console.log("Hello, Cosmew!");
   3   }
  To change this later, run /theme
- Enter to select
+ Enter select · s skip (Auto)
 
 ────────────────────────────────────────────────────────────────────────────────
  Connect an account
@@ -40,6 +40,8 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
+ Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline &
+ Fullscreen · ? opens help.
  Enter to continue · Esc back
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -69,7 +71,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
   2 -  console.log("Hello, World!");
   2 +  console.log("Hello, Cosmew!");
  To change this later, run /theme
- Enter to select
+ Enter select · s skip (Auto)
 
 ────────────────────────────────────────
  Connect an account
@@ -90,6 +92,9 @@ exports[`onboarding resumes at Connect and goes through security before trust at
  approving them.
  Trusted code reduces prompt injection
  risk.
+ Shift+Tab cycles permission mode · Esc
+  stops a turn · /view switches Inline
+ & Fullscreen · ? opens help.
  Enter to continue · Esc back
 
 ────────────────────────────────────────
@@ -114,6 +119,9 @@ exports[`security notes match Ink at 40 columns 1`] = `
  approving them.
  Trusted code reduces prompt injection
  risk.
+ Shift+Tab cycles permission mode · Esc
+  stops a turn · /view switches Inline
+ & Fullscreen · ? opens help.
  Enter to continue"
 `;
 
@@ -123,6 +131,8 @@ exports[`security notes match Ink at 80 columns 1`] = `
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
+ Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline &
+ Fullscreen · ? opens help.
  Enter to continue"
 `;
 
@@ -132,5 +142,6 @@ exports[`security notes match Ink at 120 columns 1`] = `
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
+ Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline & Fullscreen · ? opens help.
  Enter to continue"
 `;

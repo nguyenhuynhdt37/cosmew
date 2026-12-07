@@ -81,9 +81,9 @@ export function foldCommandOutput(text: string, command: string, budget: number,
     const diagnostic = DIAGNOSTIC.test(lines[index]!);
     if (diagnostic) {
       hasDiagnostic = true;
-      protectedLines.fill(1, Math.max(0, index - 2), index + 3);
+      protectedLines.fill(1, Math.max(0, index - 5), Math.min(lines.length, index + 6));
     }
-    if (index >= lines.length - 8 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!))
+    if (index >= lines.length - 16 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!))
       protectedLines[index] = 1;
   }
 

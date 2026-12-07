@@ -1,5 +1,13 @@
 # Agent events và commands
 
+## Giao diện MCP Studio 4 tab theo phong cách GUI (contract 1.110)
+
+[ADR 0175](../adr/0175-mcp-studio-gui-ux.md) làm lại luồng UX/UI của `/mcp` thành cửa sổ **MCP Studio** độc lập với 4 tab (`Installed`, `Browse`, `Add`, `Import`), hỗ trợ click chuột và `Tab`/`Shift+Tab`, bố cục Master-Detail 2 cột (`width >= 84`), kho `Browse` kèm tìm kiếm trực tiếp và `Playwright` `suggestedSnippet` qua `McpCatalogRecipe`, bảo toàn tham chiếu bí mật preview khi đổi tên qua `McpManagementAction` `add.previewOriginName`, và luồng `AuthWizard` hợp nhất Browser OAuth với nhập API Key/Token. `CONTRACT_VERSION` nâng lên `'1.110'` (`'1.109'` giữ trong `HeadlessEvent`).
+
+## Tinh gọn chế độ kiểm chứng về `off` | `strict` (contract 1.109)
+
+[ADR 0174](../adr/0174-streamline-verification-modes.md) loại bỏ hai chế độ `light` và `adaptive` khỏi luồng sản phẩm, chỉ giữ `off` (mặc định) và `strict`. Cấu hình cũ lưu `light`/`adaptive` được chuẩn hóa êm về `off` qua `normalizeVerificationMode()`, còn lịch sử SQLite journal chứa verdict `light`/`adaptive` vẫn giải mã và khôi phục bình thường. CLI `--verify light|adaptive` trả mã thoát `64`, TUI/REPL `/verify light|adaptive` báo đã ngừng hỗ trợ. `ToolPort.verificationQa`, `VerificationDispatch.runQa`, `VerificationReviewerPort`, `VerificationReviewRequest` cùng mã chết QA/adaptive được gỡ bỏ. `CONTRACT_VERSION` nâng lên `'1.109'` (`'1.108'` giữ trong `HeadlessEvent`).
+
 ## Universal Multi-Harness Plugins & Remote Marketplaces (contract 1.108)
 
 [ADR 0167](../adr/0167-universal-plugin-format-and-remote-marketplace.md) adds native support for Claude Code (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`), OpenAI Codex CLI (`.codex-plugin/plugin.json`, `plugin.toml`, `.codex/mcp.json`, `.agents/plugins/marketplace.json`, `${CODEX_PLUGIN_ROOT}` / `${CODEX_PLUGIN_DATA}`), and DeepSeek Harness (`dsh` event aliases & shorthand hook entries), standalone `hooks.json` (with repository `.cosmew/hooks.json` SHA-256 trust gating), linear-time `O(n)` anchored regex matchers (`^Bash$`, `^(Bash|Edit)$`), hardened HTTPS Git cloning with pinned 40-hex `sha` checkout, `2048`-entry / `4 MiB` marketplace catalogs, the 20th hook event `PostToolBatch` (`PostToolExecutionBatch`), enriched `HooksSnapshot` (`installedCounts`, `untrustedRepoCount`, `untrustedPluginCount`, `diagnostics`), `cosmew plugin marketplace`, `/plugin marketplace`, TUI catalog browser/20-event `/hooks` view, and `plugin update` with automatic `'trust-changed'` revocation when content SHA-256 changes. `CONTRACT_VERSION` advances to `'1.108'` (`'1.107'` retained in `HeadlessEvent`).

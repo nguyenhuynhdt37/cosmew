@@ -16,4 +16,4 @@
   2 +  console.log("Hello, Cosmew!");
   3   }
  To change this later, run /theme
- Enter to select
+ Enter select · s skip (Auto)

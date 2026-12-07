@@ -1,6 +1,10 @@
+/** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {dialogFixture, selection, session} from '../../../core/features/picker/test-fixture';
+import {renderSolid} from '../../testing/render-solid';
 import {openSolid} from '../../testing/solid-session';
+import {stringCells} from '../../ui';
+import {UndoDialog} from '.';
 
 for (const [width, rows, canRestoreFiles] of [
   [40, 15, false],
@@ -87,5 +91,95 @@ test('/undo renders full file list in scrollable DialogBody and supports numeric
     expect(calls).toEqual(['cp-many:both']);
   } finally {
     await view.close();
+  }
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('UndoDialog option click only highlights while footer confirm and cancel buttons trigger actions', async () => {
+  const calls: string[] = [];
+  let cancelled = 0;
+  const undone: string[] = [];
+  const fixture = dialogFixture({
+    resumeSession: id => ({id, selection, messages: [{role: 'user' as const, content: 'Draft text'}]}),
+    previewUndo: () => ({checkpointId: 'cp-click', files: ['a.ts'], canRestoreFiles: true}),
+    undoLast: async (_sessionId, input) => {
+      calls.push(`${input.checkpointId}:${input.scope}`);
+      return {restored: true, sessionId: 'undo-click', draft: 'Draft text'};
+    },
+  });
+  fixture.client.resumeSession(session.id);
+
+  // 1) Click row 2 -> only highlights; click row 1 -> only highlights; click enter confirm -> executes undo.
+  const view = await renderSolid(
+    () => (
+      <UndoDialog
+        width={80}
+        onCancel={() => {
+          cancelled++;
+        }}
+        onUndone={draft => {
+          undone.push(draft);
+        }}
+      />
+    ),
+    {client: fixture.client, width: 80, rows: 24},
+  );
+  try {
+    await view.flush();
+    expect(view.frame()).toContain('❯ 1. Undo');
+    const cancelRow = locateText(view.frame(), '2. Cancel');
+    await view.mockMouse.click(cancelRow.col, cancelRow.row);
+    await view.flush();
+    expect(view.frame()).toContain('❯ 2. Cancel');
+    expect(cancelled).toBe(0);
+    expect(calls).toEqual([]);
+
+    const undoRow = locateText(view.frame(), '1. Undo');
+    await view.mockMouse.click(undoRow.col, undoRow.row);
+    await view.flush();
+    expect(view.frame()).toContain('❯ 1. Undo');
+    expect(calls).toEqual([]);
+
+    const confirmPos = locateText(view.frame(), 'enter confirm');
+    await view.mockMouse.click(confirmPos.col, confirmPos.row);
+    await view.flush();
+    expect(calls).toEqual(['cp-click:both']);
+    expect(undone).toEqual(['Draft text']);
+    expect(cancelled).toBe(0);
+  } finally {
+    await view.unmount();
+  }
+
+  // 2) Click esc cancel on footer cancels without calling undoLast.
+  const view2 = await renderSolid(
+    () => (
+      <UndoDialog
+        width={80}
+        onCancel={() => {
+          cancelled++;
+        }}
+        onUndone={draft => {
+          undone.push(draft);
+        }}
+      />
+    ),
+    {client: fixture.client, width: 80, rows: 24},
+  );
+  try {
+    await view2.flush();
+    const escPos = locateText(view2.frame(), 'esc cancel');
+    await view2.mockMouse.click(escPos.col, escPos.row);
+    await view2.flush();
+    expect(cancelled).toBe(1);
+    expect(calls).toEqual(['cp-click:both']);
+  } finally {
+    await view2.unmount();
   }
 });

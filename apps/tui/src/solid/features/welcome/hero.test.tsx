@@ -14,6 +14,7 @@ import {
   type HeroSessionSummary,
 } from '../../../core/features/welcome/hero-logic';
 import {ThemeEngine} from '../../../theme/theme';
+import {InputScope} from '../../contexts/input-scope';
 import {SolidShell} from '../../shell';
 import {renderSolid} from '../../testing/render-solid';
 import {renderToString} from '../../testing/session-view';
@@ -124,7 +125,7 @@ function renderHero(width: number, availableRows: number, overrides: Partial<Wel
 
 for (const [columns, rows, layout, hasRecent] of [
   [120, 36, 'full', true],
-  [100, 30, 'full', false],
+  [100, 30, 'full', true],
   [82, 26, 'full', false],
   [70, 20, 'compact', false],
   [58, 19, 'compact', false],
@@ -149,25 +150,30 @@ for (const [columns, rows, layout, hasRecent] of [
       return;
     }
 
-    const cardWidth = Math.min(columns - 4, layout === 'full' ? 90 : 72);
-    const top = lines.findIndex(line => line.trimStart().startsWith('╭'));
-    const card = lines.slice(top);
-    expect(top).toBe(Math.max(0, Math.floor((availableRows - card.length) / 2) - 1));
-    expect(card[0]!.indexOf('╭')).toBe(Math.floor((columns - cardWidth) / 2));
-    for (const line of card) expect(Bun.stringWidth(line.trimStart()), line).toBe(cardWidth);
-    expect(card.at(-1)).toContain('╯');
+    const panelWidth = Math.min(columns - (columns >= 6 ? 2 : 0), layout === 'full' ? 92 : 74);
+    const rule = '─'.repeat(panelWidth);
+    const top = lines.findIndex(line => line.trim() === rule);
+    expect(top).toBeGreaterThanOrEqual(0);
+    const panel = lines.slice(top);
+    expect(panel[0]!.indexOf('─')).toBe(columns >= 6 ? 1 : 0);
+    expect(panel.at(-1)?.trim()).toBe(rule);
+    expect(frame).not.toContain('╭');
+    expect(frame).not.toContain('╯');
     expect(frame).toContain('sandbox off');
     expect(frame).toContain('/model');
+    expect(frame).toContain('View');
+    expect(frame).toContain('Fullscreen');
 
     if (layout === 'full') {
       expect(frame).toMatch(/WORKSPACE\s+│\s+QUICK START/);
       expect(frame).toContain('4 skills · 2 MCP');
       expect(frame).toContain('Cycle permission mode');
+      expect(frame).toContain('/view');
       for (const row of COSMEW_WORDMARK) expect(frame).toContain(row.trimEnd());
     } else expect(frame).not.toContain('QUICK START');
     if (hasRecent) {
       expect(frame).toContain('RECENT SESSIONS');
-      expect(frame).toMatch(/日本語 và Tiếng Việt .*… +8m +│/);
+      expect(frame).toMatch(/日本語 và Tiếng Việt .*… +8m/);
       expect(frame).toContain('Plan terminal layout');
       expect(frame).not.toContain('Fourth session');
     } else expect(frame).not.toContain('RECENT SESSIONS');
@@ -193,7 +199,8 @@ test('Fast Mode shares the Model row with effort and preserves the hero dimensio
     expect(lines.filter((_, index) => index !== modelRow)).toEqual(
       originalLines.filter((_, index) => index !== modelRow),
     );
-    expect(Bun.stringWidth(lines[modelRow]!)).toBe(Bun.stringWidth(originalLines[modelRow]!));
+    expect(lines.length).toBe(originalLines.length);
+    expect(Bun.stringWidth(lines[modelRow]!)).toBeLessThanOrEqual(width);
   }
 });
 
@@ -264,14 +271,15 @@ test('fullscreen shell keeps the hero while drafting, collapses on a turn, and r
     );
     expect(restored).toContain('QUICK START');
     expect(restored).toContain('WORKSPACE');
-    expect(restored.indexOf('Started a fresh conversation')).toBeGreaterThan(restored.lastIndexOf('╯'));
+    expect(restored.indexOf('Started a fresh conversation')).toBeGreaterThan(restored.indexOf('QUICK START'));
+    expect(restored.indexOf('Started a fresh conversation')).toBeLessThan(restored.lastIndexOf('❯'));
     expect(restored).not.toContain('Hero test reply');
   } finally {
     await view.unmount();
   }
 });
 
-test('hero keeps a transparent card in unmeasured auto mode and matches OSC 11 or canvas themes', async () => {
+test('hero stays native text-first without web-style card panel fills across auto and canvas themes', async () => {
   const toHex = (color: {toInts(): number[]}) =>
     '#' +
     color
@@ -299,11 +307,11 @@ test('hero keeps a transparent card in unmeasured auto mode and matches OSC 11 o
   const measured = new ThemeEngine({env: {COLORTERM: 'truecolor'}});
   await measured.setTheme('auto');
   measured.applyTerminalBackground([32, 36, 43]);
-  expect(await backgrounds(measured)).toContain(measured.getActiveTokens().backgroundPanel);
+  expect(await backgrounds(measured)).not.toContain(measured.getActiveTokens().backgroundPanel);
 
   const canvas = new ThemeEngine({env: {COLORTERM: 'truecolor'}});
   await canvas.setTheme('github-dark');
-  expect(await backgrounds(canvas)).toContain('#151b23');
+  expect(await backgrounds(canvas)).not.toContain('#151b23');
 });
 
 test('full hero allocates wider WORKSPACE column (~47 cols at 120×40) while preserving QUICK START (~34 cols)', async () => {
@@ -439,5 +447,131 @@ test('heroRows subtracts active warning rows and animateMascot runs animation wh
     await waitForFrame({lastFrame: view.frame}, frame => frame !== before, 1500);
   } finally {
     await view.unmount();
+  }
+});
+
+test('WelcomeHero WORKSPACE fields trigger /model, /login, mode cycle, /sandbox and /mcp or /skills without changing layout', async () => {
+  const clickText = async (
+    view: Awaited<ReturnType<typeof renderSolid>>,
+    text: string,
+    button: 0 | 1 | 2 = 0,
+    modifiers?: {shift?: boolean; alt?: boolean; ctrl?: boolean},
+  ) => {
+    const lines = view.frame().split('\n');
+    const row = lines.findIndex(line => line.includes(text));
+    expect(row, text).toBeGreaterThanOrEqual(0);
+    const col = Bun.stringWidth(lines[row]!.slice(0, lines[row]!.indexOf(text)));
+    await view.mockMouse.click(col, row, button, modifiers ? {modifiers} : {});
+    await view.flush();
+  };
+
+  const commands: string[] = [];
+  let cycles = 0;
+  const fullView = await renderSolid(
+    () => (
+      <WelcomeHero
+        status={status}
+        width={120}
+        availableRows={30}
+        skillCount={4}
+        mcpConnected={1}
+        mcpTotal={2}
+        animate={false}
+        onCommand={cmd => commands.push(cmd)}
+        onCycleMode={() => cycles++}
+      />
+    ),
+    {width: 120, rows: 36},
+  );
+  try {
+    await clickText(fullView, 'sample-model');
+    await clickText(fullView, 'Personal');
+    await clickText(fullView, 'Manual');
+    await clickText(fullView, 'sandbox off');
+    await clickText(fullView, '4 skills · 1/2 MCP');
+    expect(commands).toEqual(['/model', '/login', '/sandbox', '/mcp']);
+    expect(cycles).toBe(1);
+
+    // Non-primary and modified clicks are ignored.
+    commands.length = 0;
+    await clickText(fullView, 'sample-model', 2);
+    await clickText(fullView, 'Personal', 0, {shift: true});
+    await clickText(fullView, 'sandbox off', 0, {ctrl: true});
+    expect(commands).toEqual([]);
+    expect(cycles).toBe(1);
+  } finally {
+    await fullView.unmount();
+  }
+
+  // When no MCP servers are configured, clicking Tools opens /skills.
+  commands.length = 0;
+  const skillsView = await renderSolid(
+    () => (
+      <WelcomeHero
+        status={status}
+        width={120}
+        availableRows={30}
+        skillCount={4}
+        mcpConnected={0}
+        mcpTotal={0}
+        animate={false}
+        onCommand={cmd => commands.push(cmd)}
+      />
+    ),
+    {width: 120, rows: 36},
+  );
+  try {
+    await clickText(skillsView, '4 skills');
+    expect(commands).toEqual(['/skills']);
+  } finally {
+    await skillsView.unmount();
+  }
+
+  // Compact layout also routes Model, Mode and sandbox clicks, and respects InputScope.
+  commands.length = 0;
+  cycles = 0;
+  const compactView = await renderSolid(
+    () => (
+      <WelcomeHero
+        status={status}
+        width={70}
+        availableRows={14}
+        animate={false}
+        onCommand={cmd => commands.push(cmd)}
+        onCycleMode={() => cycles++}
+      />
+    ),
+    {width: 70, rows: 20},
+  );
+  try {
+    await clickText(compactView, 'sample-model');
+    await clickText(compactView, 'Manual');
+    await clickText(compactView, 'sandbox off');
+    expect(commands).toEqual(['/model', '/sandbox']);
+    expect(cycles).toBe(1);
+  } finally {
+    await compactView.unmount();
+  }
+
+  commands.length = 0;
+  const inactiveView = await renderSolid(
+    () => (
+      <InputScope active={false}>
+        <WelcomeHero
+          status={status}
+          width={120}
+          availableRows={30}
+          animate={false}
+          onCommand={cmd => commands.push(cmd)}
+        />
+      </InputScope>
+    ),
+    {width: 120, rows: 36},
+  );
+  try {
+    await clickText(inactiveView, 'sample-model');
+    expect(commands).toEqual([]);
+  } finally {
+    await inactiveView.unmount();
   }
 });

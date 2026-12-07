@@ -187,7 +187,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       logs: [
         '[00.04s] runtime  :: bun 1.4.4 + typescript contracts [OK]',
         '[00.14s] security :: ToolDispatcher + OS Keyring [ARMED]',
-        '[00.26s] protocol :: contract v1.108 · mcp + subagents [READY]',
+        '[00.26s] protocol :: contract v1.110 · mcp + subagents [READY]',
       ],
     },
     nav: {
@@ -201,7 +201,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Switch to Vietnamese',
     },
     hero: {
-      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.108',
+      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.110',
       title: 'Your coding companion, right in the terminal.',
       titlePrefix: 'Your coding companion,',
       titleHighlight: 'right in the terminal.',
@@ -214,7 +214,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       copiedLabel: 'Copied',
       copiedToast: 'Install command copied to clipboard.',
       numericStats: [
-        {label: 'CONTRACT', prefix: 'v1.', value: 108, caption: 'Typed events & schemas'},
+        {label: 'CONTRACT', prefix: 'v1.', value: 110, caption: 'Typed events & schemas'},
         {label: 'NATIVE TARGETS', value: 5, suffix: ' OS', caption: 'macOS, Linux & Windows'},
         {label: 'BUILTIN TOOLS', value: 25, suffix: '+', caption: 'Guarded by ToolDispatcher'},
         {label: 'KEYRING VAULT', value: 100, suffix: '%', caption: 'Zero plaintext secrets'},
@@ -439,7 +439,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       logs: [
         '[00.04s] runtime  :: bun 1.4.4 + typescript contracts [OK]',
         '[00.14s] security :: ToolDispatcher + OS Keyring [SẴN SÀNG]',
-        '[00.26s] protocol :: contract v1.108 · mcp + subagents [CHẠY]',
+        '[00.26s] protocol :: contract v1.110 · mcp + subagents [CHẠY]',
       ],
     },
     nav: {
@@ -453,7 +453,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Chuyển sang Tiếng Anh',
     },
     hero: {
-      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.108',
+      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.110',
       title: 'Người bạn đồng hành lập trình, ngay trong terminal.',
       titlePrefix: 'Người bạn đồng hành lập trình,',
       titleHighlight: 'ngay trong terminal.',
@@ -466,7 +466,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       copiedLabel: 'Đã chép',
       copiedToast: 'Đã sao chép câu lệnh cài đặt vào bộ nhớ tạm.',
       numericStats: [
-        {label: 'CONTRACT', prefix: 'v1.', value: 108, caption: 'Kiểu sự kiện & schema chặt'},
+        {label: 'CONTRACT', prefix: 'v1.', value: 110, caption: 'Kiểu sự kiện & schema chặt'},
         {label: 'NỀN TẢNG', value: 5, suffix: ' OS', caption: 'macOS, Linux & Windows'},
         {label: 'CÔNG CỤ LÕI', value: 25, suffix: '+', caption: 'Đi qua chốt ToolDispatcher'},
         {label: 'LƯU KHÓA', value: 100, suffix: '%', caption: 'Tuyệt đối không plaintext'},

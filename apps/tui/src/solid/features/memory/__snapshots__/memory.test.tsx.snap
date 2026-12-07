@@ -3,6 +3,8 @@
 exports[`MemoryDialog frame snapshots matches the frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
+  [Memories(1)] Lessons(0) Folder
+  1 memory · 1 unused · 0 lessons
   ❯ layout              project · unu…
     Open memory folder
     Lessons             0 learned in …
@@ -14,6 +16,9 @@ exports[`MemoryDialog frame snapshots matches the frame at 40 columns 1`] = `
 exports[`MemoryDialog frame snapshots matches the frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
+  [Memories (1)]  Lessons (0)   Open Folder
+  Tab/Shift+Tab switch · Click any tab
+  1 memory · 1 unused · 0 lessons
   ❯ layout              project · unused · Layout notes
     Open memory folder
     Lessons             0 learned in this workspace
@@ -24,9 +29,29 @@ exports[`MemoryDialog frame snapshots matches the frame at 80 columns 1`] = `
 exports[`MemoryDialog frame snapshots matches the frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
-  ❯ layout              project · unused · Layout notes
-    Open memory folder
-    Lessons             0 learned in this workspace
-
-  ↑/↓ to navigate · Enter to select · Esc to close"
+  [Memories (1)]  Lessons (0)   Open Folder
+  Tab/Shift+Tab switch · Click any tab
+  1 memory · 1 unused · 0 lessons
+  ❯ layout                                              ┌────────────────────────────────────────────────────────────┐
+    Open memory folder                                  │  layout                                                    │
+    Lessons                                             │                                                            │
+                                                        │  Memory details                                            │
+                                                        │  ──────────────────────────────────────────────────────────│
+                                                        │  Scope        project                                      │
+                                                        │  Usage count  unused                                       │
+                                                        │  Updated      2026-12-01                                   │
+                                                        │  Lessons      0 lessons                                    │
+                                                        │  Folder       /fixture-memory                              │
+                                                        │                                                            │
+                                                        │  Summary                                                   │
+                                                        │  Layout notes                                              │
+                                                        │                                                            │
+                                                        │  Select Read memory to view note content.                  │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Read memory                                             │
+                                                        │    Delete memory…                                          │
+                                                        │    Open memory folder                                      │
+                                                        └────────────────────────────────────────────────────────────┘
+  Type to filter · ↑/↓ move · Enter select · → actions · Tab tabs · Esc close"
 `;

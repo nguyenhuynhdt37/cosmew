@@ -1,8 +1,7 @@
-
-           /model · /resume · /help
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Settings
- [Status] Config Usage Stats
+ Settings                                                                 ✕ Esc
+ [Status]  Config   Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  Workspace & access
  Workspace:         /fixture
  Permissions:       default · 0 pending
@@ -20,5 +19,6 @@
  MCP servers:       None · /mcp
  Setting sources:   User settings, Shared project settings, Project local
                     settings
+ ──────────────────────────────────────────────────────────────────────────────
  Tab/Shift+Tab pages · Esc to close
  d details

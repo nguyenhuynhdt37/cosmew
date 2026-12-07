@@ -16,7 +16,6 @@ import {ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolDispatcherOptions} from '@cosmew/tools';
 import {ProjectContextLoader, WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
-import {createVerificationReviewer} from './verification-reviewer';
 
 interface WireMessage {
   role: string;
@@ -119,9 +118,6 @@ export function makeHarness(
     verification?: import('@cosmew/contracts').VerificationSettings;
     redactVerification?: (text: string) => string;
     fastMode?: boolean;
-    reviewer?:
-      | import('@cosmew/contracts').VerificationReviewerPort
-      | ((request: WireRequest, signal?: AbortSignal | null) => WireReply | Promise<WireReply>);
     budget?: import('@cosmew/contracts').TurnBudget;
     archive?: boolean;
     archiveNow?: () => number;
@@ -181,8 +177,6 @@ export function makeHarness(
   let pending: Reply[] = [];
   const requests: WireRequest[] = [];
   const serializedRequests: string[] = [];
-  const reviewRequests: WireRequest[] = [];
-  const serializedReviews: string[] = [];
   const outputEstimate: number[] = [];
   let artifactReplies = 0;
   const openAI = options.fastMode !== undefined || options.directOpenAICache;
@@ -208,18 +202,6 @@ export function makeHarness(
     requireFixture(typeof init?.body === 'string', 'expected a serialized chat request');
     const body = JSON.parse(init.body) as WireRequest;
     const last = body.messages.at(-1);
-    if (
-      typeof options.reviewer === 'function' &&
-      body.messages.some(message =>
-        message.content?.startsWith('You are an independent, read-only verification reviewer.'),
-      )
-    ) {
-      reviewRequests.push(body);
-      serializedReviews.push(init.body);
-      const reply = await options.reviewer(body, init.signal);
-      outputEstimate.push(Math.ceil(Buffer.byteLength(JSON.stringify(reply)) / 3));
-      return chatReply(reply);
-    }
     if (last?.role === 'user' && last.content?.startsWith(COMPACTION_PROMPT.slice(0, 30))) {
       summaries++;
       if (options.failSummary) return Response.json({error: {message: 'Scripted summarizer rejection'}}, {status: 422});
@@ -312,7 +294,6 @@ export function makeHarness(
     invoke: dispatcher.invoke.bind(dispatcher),
     outputArchiveAvailable: dispatcher.outputArchiveAvailable.bind(dispatcher),
     verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
-    verificationQa: dispatcher.verificationQa.bind(dispatcher),
     verificationSurface: () => dispatcher.verificationSurface(),
     verificationChangedPaths: () => dispatcher.verificationChangedPaths(),
     verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
@@ -341,14 +322,6 @@ export function makeHarness(
         memories,
         ...(options.verification ? {verification: () => options.verification} : {}),
         ...(options.redactVerification ? {redactVerification: options.redactVerification} : {}),
-        ...(options.reviewer
-          ? {
-              verificationReviewer:
-                typeof options.reviewer === 'function'
-                  ? createVerificationReviewer(model.streamOnce.bind(model))
-                  : options.reviewer,
-            }
-          : {}),
       },
     );
   let conversation: Conversation = make();
@@ -386,12 +359,9 @@ export function makeHarness(
     },
     verification: () => conversation.verification(),
     cacheTelemetry: () => conversation.cacheTelemetry(),
-    reviewRequests,
-    serializedReviews,
     async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false, signal?: AbortSignal) {
       pending = [...replies];
       const start = requests.length;
-      const startReview = reviewRequests.length;
       const outputStart = outputEstimate.length;
       let expected = replies.length;
       let correctionRound = 0;
@@ -441,10 +411,8 @@ export function makeHarness(
         requests: requests.slice(start),
         serialized: serializedRequests.slice(start),
         estimatedTokens:
-          [...serializedRequests.slice(start), ...serializedReviews.slice(startReview)].reduce(
-            (sum, request) => sum + Math.ceil(Buffer.byteLength(request) / 3),
-            0,
-          ) + outputEstimate.slice(outputStart).reduce((sum, count) => sum + count, 0),
+          serializedRequests.slice(start).reduce((sum, request) => sum + Math.ceil(Buffer.byteLength(request) / 3), 0) +
+          outputEstimate.slice(outputStart).reduce((sum, count) => sum + count, 0),
         tools,
         events,
       };

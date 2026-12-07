@@ -1,12 +1,31 @@
 /** @jsxImportSource @opentui/solid */
 import {describe, expect, spyOn, test} from 'bun:test';
+import {onMount, Show} from 'solid-js';
+import type {JSX} from '@opentui/solid';
 
 import type {SessionRecord, SessionSummary} from '@cosmew/contracts';
 import {settle} from '../../../solid/testing/wait';
 import {dialogFixture, selection} from '../../../core/features/picker/test-fixture';
 
+import {useOverlay} from '../../contexts/overlay';
 import {renderSolid} from '../../testing/render-solid';
+import {LiveDialog} from '../../ui';
 import {SessionsDialog} from '.';
+
+function OverlayHost(props: {render: () => JSX.Element}) {
+  const router = useOverlay();
+  onMount(() => {
+    router.open('sessions', props.render);
+  });
+  return (
+    <Show when={router.active} fallback={<box />}>
+      {entry => {
+        const content = entry().content;
+        return typeof content === 'function' ? content() : content;
+      }}
+    </Show>
+  );
+}
 
 const normalize = (frame: string) =>
   frame
@@ -14,6 +33,17 @@ const normalize = (frame: string) =>
     .map(line => line.trimEnd())
     .join('\n')
     .trimEnd();
+
+function locate(frame: string, needle: string): {row: number; column: number} {
+  const lines = frame.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const index = lines[row]!.indexOf(needle);
+    if (index >= 0) {
+      return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+    }
+  }
+  throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+}
 
 const session: SessionSummary = {
   id: 'sess-1',
@@ -364,5 +394,473 @@ describe('SessionsDialog Ink/Solid frame equivalence', () => {
         await solid.unmount();
       }
     });
+  }
+});
+
+test('root list supports Ctrl+R rename, Ctrl+D delete, and Ctrl+F fork on the highlighted session', async () => {
+  const sessA: SessionSummary = {
+    ...session,
+    id: 'sess-a',
+    title: 'Alpha task',
+    preview: 'Alpha prompt',
+    messageCount: 2,
+  };
+  const sessB: SessionSummary = {
+    ...session,
+    id: 'sess-b',
+    title: 'Beta task',
+    preview: 'Beta prompt',
+    messageCount: 4,
+  };
+  const recordB: SessionRecord = {
+    ...sessB,
+    messages: [
+      {role: 'user', content: 'Audit checkout retries', revision: 1, state: 'committed'},
+      {role: 'assistant', content: 'Added idempotency keys', revision: 1, state: 'committed'},
+    ],
+  };
+  const forked: string[] = [];
+  const notices: string[] = [];
+  const fixture = dialogFixture({
+    listSessions: () => [sessA, sessB],
+    getSession: id => (id === sessB.id ? recordB : {...sessA, messages: []}),
+    forkSession: (id, sel) => {
+      forked.push(id);
+      return {id: 'fork-beta', selection: sel, messages: recordB.messages};
+    },
+  });
+
+  const view = await renderSolid(() => <SessionsDialog onNotice={text => notices.push(text)} />, {
+    client: fixture.client,
+    width: 110,
+    rows: 28,
+  });
+  try {
+    await settle();
+    // Highlight second session (sess-b)
+    await view.press('\x1b[B');
+    await settle();
+    expect(view.frame()).toContain('You: Audit checkout retries');
+
+    // Ctrl+R opens rename directly in 2-column studio with preview and BreadcrumbBar
+    await view.press('\x12');
+    await settle();
+    expect(view.frame()).toContain('Rename session');
+    expect(view.frame()).toContain('← Sessions / Beta task');
+    expect(view.frame()).toContain('Cosmew: Added idempotency keys');
+
+    // Clicking BreadcrumbBar returns to root sessions list
+    const renameBack = locate(view.frame(), '← Sessions');
+    await view.mockMouse.click(renameBack.column + 2, renameBack.row);
+    await view.flush();
+    expect(view.frame()).toContain('Resume session');
+    expect(view.frame()).toContain('Filter sessions…');
+
+    // Move to sess-b again and press Ctrl+D to open delete confirmation directly
+    await view.press('\x1b[B');
+    await settle();
+    await view.press('\x04');
+    await settle();
+    expect(view.frame()).toContain('Delete session?');
+    expect(view.frame()).toContain('← Sessions / Beta task');
+    expect(view.frame()).toContain('❯ Keep session');
+    expect(view.frame()).toContain('You: Audit checkout retries');
+
+    // Click BreadcrumbBar from delete back to root sessions list
+    const deleteBack = locate(view.frame(), '← Sessions');
+    await view.mockMouse.click(deleteBack.column + 2, deleteBack.row);
+    await view.flush();
+    expect(view.frame()).toContain('Resume session');
+
+    // Move to sess-b and press Ctrl+F to fork directly
+    await view.press('\x1b[B');
+    await settle();
+    await view.press('\x06');
+    await settle();
+    expect(forked).toEqual([sessB.id]);
+    expect(fixture.client.status().activeSessionId).toBe('fork-beta');
+    expect(notices).toEqual(['Forked session.']);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('actions and delete sub-views keep 2-column preview inspector, clickable BreadcrumbBar, and narrow 40x15 fallback', async () => {
+  const verifiedSession: SessionSummary = {
+    ...session,
+    id: 'sess-preview',
+    title: 'Checkout polish',
+    preview: 'Fallback preview text',
+    messageCount: 3,
+    verification: {mode: 'strict', status: 'pass', passed: 2, required: 2, stopReason: 'verified'},
+  };
+  const record: SessionRecord = {
+    ...verifiedSession,
+    messages: [
+      {role: 'user', content: 'Fix cart tax rounding', revision: 1, state: 'committed'},
+      {role: 'assistant', content: 'Rounded to nearest cent', revision: 1, state: 'committed'},
+    ],
+  };
+  const fixture = dialogFixture({
+    listSessions: () => [verifiedSession],
+    getSession: () => record,
+  });
+
+  const wide = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 110, rows: 28});
+  try {
+    await settle();
+    // Root list omits Verification: line per verification-resume contract
+    expect(wide.frame()).not.toContain('Verification:');
+
+    // Enter -> actions 2-column view with BreadcrumbBar, Verification:, and conversation preview
+    await wide.press('\r');
+    await settle();
+    const actionsFrame = wide.frame();
+    expect(actionsFrame).toContain('← Sessions / Checkout polish');
+    expect(actionsFrame).toContain('Resume session');
+    expect(actionsFrame).toContain('Back to sessions');
+    expect(actionsFrame).toContain('Verification: strict · pass (2/2)');
+    expect(actionsFrame).toContain('You: Fix cart tax rounding');
+    expect(actionsFrame).toContain('Cosmew: Rounded to nearest cent');
+
+    // Move to Delete session -> 2-column delete confirmation shows conversation preview
+    await wide.press('\x1b[B');
+    await wide.press('\r');
+    await settle();
+    const deleteFrame = wide.frame();
+    expect(deleteFrame).toContain('Delete session?');
+    expect(deleteFrame).toContain('← Sessions / Checkout polish');
+    expect(deleteFrame).toContain('You: Fix cart tax rounding');
+    expect(deleteFrame).toContain('Cosmew: Rounded to nearest cent');
+
+    // Clicking BreadcrumbBar returns to root list
+    const backPos = locate(deleteFrame, '← Sessions');
+    await wide.mockMouse.click(backPos.column + 2, backPos.row);
+    await wide.flush();
+    expect(wide.frame()).toContain('Resume session');
+    expect(wide.frame()).not.toContain('Verification:');
+  } finally {
+    await wide.unmount();
+  }
+
+  // Narrow 40x15 fallback keeps compact single-column view with clickable BreadcrumbBar
+  const narrow = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 40, rows: 15});
+  try {
+    await settle();
+    await narrow.press('\r');
+    await settle();
+    expect(narrow.frame()).toContain('← Sessions');
+    expect(narrow.frame()).toContain('Resume session');
+    const backPos = locate(narrow.frame(), '← Sessions');
+    await narrow.mockMouse.click(backPos.column + 2, backPos.row);
+    await narrow.flush();
+    expect(narrow.frame()).toContain('Resume session');
+    expect(narrow.frame()).toContain('Checkout polish');
+  } finally {
+    await narrow.unmount();
+  }
+});
+
+test('StudioTabs click, Tab/Shift+Tab, StudioOverview, and + New Chat work without stealing digits from filter', async () => {
+  const sessOne: SessionSummary = {
+    ...session,
+    id: 'sess-1',
+    title: 'Release 2026 checklist',
+    preview: 'Verify release notes',
+    messageCount: 3,
+  };
+  const sessTwo: SessionSummary = {
+    ...session,
+    id: 'sess-2',
+    title: 'Active bugfix',
+    preview: 'Fix layout wrap',
+    messageCount: 1,
+  };
+  let created = 0;
+  const fixture = dialogFixture({
+    listSessions: () => [sessOne, sessTwo],
+    getSession: id => ({...(id === sessOne.id ? sessOne : sessTwo), messages: []}),
+    resumeSession: id => ({id, selection, messages: []}),
+    startSession: () => {
+      created++;
+      return {id: `created-${created}`, selection, messages: []};
+    },
+  });
+  fixture.client.resumeSession(sessTwo.id);
+
+  const view = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 120, rows: 40});
+  try {
+    await settle();
+    const initial = view.frame();
+    expect(initial).toContain('[All Sessions (2)]');
+    expect(initial).toContain('Active Chat (1)');
+    expect(initial).toContain('+ New Chat');
+    expect(initial).toContain('Tab/Shift+Tab switch · Click any tab');
+    expect(initial).toContain('2 sessions · fixture · sample-model');
+    expect(initial).not.toContain('Verification:');
+
+    // Digit keys must filter directly in ListPicker (never hijacked by 1-3 tab shortcuts)
+    await view.press('sess-1');
+    await settle();
+    expect(view.frame()).toContain('[All Sessions (2)]');
+    expect(view.frame()).toContain('Release 2026 checklist');
+    expect(view.frame()).not.toContain('Active bugfix');
+    await view.press('\x1b'); // Esc clears filter
+    await settle();
+    expect(view.frame()).toContain('Active bugfix');
+
+    await view.press('2026');
+    await settle();
+    expect(view.frame()).toContain('[All Sessions (2)]');
+    expect(view.frame()).toContain('Release 2026 checklist');
+    await view.press('\x1b');
+    await settle();
+
+    // Tab is ignored while Inspector detail pane has focus
+    await view.press('\x1b[C'); // Right arrow -> focus detail pane
+    await view.press('\t');
+    expect(view.frame()).toContain('[All Sessions (2)]');
+    await view.press('\x1b[D'); // Left arrow -> back to master list
+
+    // Tab / Shift+Tab switch between All Sessions and Active Chat
+    await view.press('\t');
+    await settle();
+    expect(view.frame()).toContain('[Active Chat (1)]');
+    expect(view.frame()).toContain('Active bugfix');
+    expect(view.frame()).not.toContain('Release 2026 checklist');
+
+    await view.press('\x1b[Z');
+    await settle();
+    expect(view.frame()).toContain('[All Sessions (2)]');
+    expect(view.frame()).toContain('Release 2026 checklist');
+
+    // Mouse click switches tabs and triggers + New Chat immediately
+    const activeTab = locate(view.frame(), 'Active Chat (1)');
+    await view.mockMouse.click(activeTab.column + 1, activeTab.row);
+    await view.flush();
+    expect(view.frame()).toContain('[Active Chat (1)]');
+
+    const newTab = locate(view.frame(), '+ New Chat');
+    await view.mockMouse.click(newTab.column + 1, newTab.row);
+    await settle();
+    expect(created).toBe(1);
+    expect(fixture.client.status().activeSessionId).toBe('created-1');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Active Chat without active session starts new chat, empty state shows StudioEmptyState, and full-width ClickableFooterBar clicks work', async () => {
+  let created = 0;
+  const fixture = dialogFixture({
+    listSessions: () => [session],
+    getSession: () => ({...session, messages: []}),
+    startSession: () => {
+      created++;
+      return {id: `fresh-${created}`, selection, messages: []};
+    },
+  });
+
+  // 1) Root 2-column layout has full-width ClickableFooterBar and clickable Esc close
+  const hosted = await renderSolid(() => <OverlayHost render={() => <SessionsDialog />} />, {
+    client: fixture.client,
+    width: 120,
+    rows: 40,
+  });
+  try {
+    await settle();
+    const frame = hosted.frame();
+    const footerLine = frame.split('\n').find(line => line.includes('Ctrl+N new') && line.includes('Esc close'));
+    expect(footerLine).toBeDefined();
+    expect(footerLine).not.toContain('│');
+
+    // Switch to Active Chat (0) -> shows Start new session action
+    await hosted.press('\t');
+    await settle();
+    expect(hosted.frame()).toContain('[Active Chat (0)]');
+    expect(hosted.frame()).toContain('No active chat yet.');
+    expect(hosted.frame()).toContain('Start new session');
+
+    // Clicking Esc close closes the overlay
+    const escClose = locate(hosted.frame(), 'Esc close');
+    await hosted.mockMouse.click(escClose.column + 1, escClose.row);
+    await hosted.flush();
+    expect(hosted.frame()).not.toContain('Resume session');
+  } finally {
+    await hosted.unmount();
+  }
+
+  // 2) Clicking Ctrl+N new in full-width ClickableFooterBar starts a new session
+  const newClick = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 120, rows: 40});
+  try {
+    await settle();
+    const ctrlNew = locate(newClick.frame(), 'Ctrl+N new');
+    await newClick.mockMouse.click(ctrlNew.column + 1, ctrlNew.row);
+    await settle();
+    expect(created).toBe(1);
+    expect(fixture.client.status().activeSessionId).toBe('fresh-1');
+  } finally {
+    await newClick.unmount();
+  }
+
+  // 3) Empty workspace renders StudioEmptyState
+  const emptyFixture = dialogFixture({listSessions: () => []});
+  const emptyView = await renderSolid(() => <SessionsDialog />, {client: emptyFixture.client, width: 100, rows: 30});
+  try {
+    await settle();
+    expect(emptyView.frame()).toContain('Start a new chat with Ctrl+N or click + New Chat');
+    expect(emptyView.frame()).toContain('Ctrl+N start a chat');
+    expect(emptyView.frame()).toContain('Esc close');
+  } finally {
+    await emptyView.unmount();
+  }
+});
+
+test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivider, expanded list, Rich Inspector StudioMetaGrid, 12+ preview lines, and 40x15 safety', async () => {
+  const richSessions: SessionSummary[] = Array.from({length: 26}, (_, i) => {
+    const num = String(i + 1).padStart(2, '0');
+    return {
+      ...session,
+      id: `sess-${num}`,
+      title: `Session ${num}`,
+      preview: `Initial prompt ${num}`,
+      messageCount: i === 0 ? 16 : 2,
+      ...(i === 0
+        ? {
+            verification: {
+              mode: 'strict' as const,
+              status: 'pass' as const,
+              passed: 2,
+              required: 2,
+              stopReason: 'verified' as const,
+            },
+          }
+        : {}),
+    };
+  });
+  const richRecord: SessionRecord = {
+    ...richSessions[0]!,
+    messages: Array.from({length: 16}, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `Line ${String(i + 1).padStart(2, '0')} conversation turn`,
+      revision: 1,
+      state: 'committed' as const,
+    })),
+  };
+  const fixture = dialogFixture({
+    listSessions: () => richSessions,
+    getSession: id => (id === 'sess-01' ? richRecord : {...richSessions[1]!, id, messages: []}),
+  });
+
+  const view = await renderSolid(
+    () => (
+      <OverlayHost
+        render={() => (
+          <LiveDialog rows={40} fullScreen>
+            <SessionsDialog width={120} />
+          </LiveDialog>
+        )}
+      />
+    ),
+    {client: fixture.client, width: 120, rows: 40},
+  );
+  try {
+    await settle();
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('Resume session');
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('Ctrl+N new');
+    expect(lines[39]).toContain('Esc close');
+    expect(lines[36]).toContain('│');
+    expect(lines[37]).toMatch(/[│└]/);
+
+    // Expanded full-height list renders >20 sessions at once
+    expect(frame).toContain('Session 01');
+    expect(frame).toContain('Session 24');
+
+    // Rich Inspector StudioSection + StudioMetaGrid + expanded 12+ preview lines
+    expect(frame).toContain('Session details');
+    expect(frame).toMatch(/Status\s+Saved session/);
+    expect(frame).toMatch(/Model\s+sample-model/);
+    expect(frame).toMatch(/Messages\s+16 messages/);
+    expect(frame).toMatch(/Session ID\s+sess-01/);
+    expect(frame).toContain('Conversation preview');
+    expect(frame).toContain('Line 05 conversation turn');
+    expect(frame).toContain('Line 16 conversation turn');
+    // Root list contract: never show Verification: on the root list
+    expect(frame).not.toContain('Verification:');
+
+    // Enter -> actions sub-view keeps 40/40 full-height chrome, Verification:, and clickable ✕ Esc back to root
+    await view.press('\r');
+    await settle();
+    const subFrame = view.frame();
+    const subLines = subFrame.split('\n');
+    expect(subLines).toHaveLength(40);
+    expect(subLines[1]).toContain('✕ Esc');
+    expect(subLines[38]).toContain('─'.repeat(116));
+    expect(subLines[39]).toContain('Esc back');
+    expect(subFrame).toContain('Verification: strict · pass (2/2)');
+    expect(subFrame).toContain('Line 03 conversation turn');
+    expect(subFrame).toContain('Line 16 conversation turn');
+
+    const subClose = locate(subFrame, '✕ Esc');
+    await view.mockMouse.click(subClose.column + 1, subClose.row);
+    await view.flush();
+    expect(view.frame()).toContain('Resume session');
+    expect(view.frame()).not.toContain('Verification:');
+
+    // Clicking ✕ Esc on root closes the overlay
+    const rootClose = locate(view.frame(), '✕ Esc');
+    await view.mockMouse.click(rootClose.column + 1, rootClose.row);
+    await view.flush();
+    expect(view.frame()).not.toContain('Resume session');
+  } finally {
+    await view.unmount();
+  }
+
+  // Empty full-screen keeps Ctrl+N start a chat pinned at bottom
+  const emptyFixture = dialogFixture({listSessions: () => []});
+  const emptyFull = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <SessionsDialog width={120} />
+      </LiveDialog>
+    ),
+    {client: emptyFixture.client, width: 120, rows: 40},
+  );
+  try {
+    await settle();
+    const lines = emptyFull.frame().split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('Ctrl+N start a chat');
+  } finally {
+    await emptyFull.unmount();
+  }
+
+  // Narrow 40x15 full-screen stays bounded and omits close button / footerDivider
+  const narrow = await renderSolid(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <SessionsDialog width={40} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    await settle();
+    const frame = narrow.frame();
+    const lines = frame.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    expect(frame).not.toContain('✕ Esc');
+    expect(lines[13]?.trim()).not.toBe('─'.repeat(36));
+    expect(frame).not.toContain('Preview ·');
+    expect(lines.at(-1)).toContain('Esc close');
+  } finally {
+    await narrow.unmount();
   }
 });

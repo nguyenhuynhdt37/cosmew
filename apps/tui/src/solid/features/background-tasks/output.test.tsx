@@ -85,3 +85,48 @@ describe('TaskOutput Ink/Solid frame equivalence', () => {
     });
   }
 });
+
+test('TaskOutput Top and Follow pills respond to primary mouse clicks and ignore right/modified clicks', async () => {
+  const locate = (frame: string, needle: string) => {
+    const lines = frame.split('\n');
+    for (let row = 0; row < lines.length; row++) {
+      const index = lines[row]!.indexOf(needle);
+      if (index >= 0) return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+    }
+    throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+  };
+  const text = Array.from({length: 12}, (_, i) => `line-${i}`).join('\n');
+  const view = await renderSolid(() => <TaskOutput text={text} width={50} visibleRows={4} onBack={() => {}} />, {
+    width: 50,
+    rows: 20,
+  });
+  try {
+    expect(view.frame()).toContain('line-11');
+    expect(view.frame()).toContain('[↑ Top]');
+    expect(view.frame()).not.toContain('[⇣ Follow]');
+
+    // Right click and Shift+click are ignored
+    const topPos = locate(view.frame(), '[↑ Top]');
+    await view.mockMouse.click(topPos.column + 2, topPos.row, 2);
+    await view.mockMouse.click(topPos.column + 2, topPos.row, 0, {modifiers: {shift: true}});
+    await view.flush();
+    expect(view.frame()).toContain('line-11');
+
+    // Primary click jumps to top and exposes [⇣ Follow]
+    await view.mockMouse.click(topPos.column + 2, topPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('line-0');
+    expect(view.frame()).toContain('[⇣ Follow]');
+    expect(view.frame()).not.toContain('[↑ Top]');
+
+    // Primary click on [⇣ Follow] returns to tail and resumes following
+    const followPos = locate(view.frame(), '[⇣ Follow]');
+    await view.mockMouse.click(followPos.column + 2, followPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('line-11');
+    expect(view.frame()).toContain('following');
+    expect(view.frame()).not.toContain('[⇣ Follow]');
+  } finally {
+    await view.unmount();
+  }
+});

@@ -100,7 +100,7 @@ test('anti-lobotomy: descriptors and explorationGuidance preserve all safety, sc
   const execProps = execDescriptor.inputSchema.properties;
   expect(execDescriptor.inputSchema.required).toEqual(['cmd']);
   expect(execDescriptor.inputSchema.additionalProperties).toBe(false);
-  expect(execProps.max_output_tokens).toMatchObject({type: 'integer', minimum: 100, maximum: 14_000});
+  expect(execProps.max_output_tokens).toMatchObject({type: 'integer', minimum: 100, maximum: 20_000});
   expect(execProps.timeout_ms).toMatchObject({type: 'integer', minimum: 1_000, maximum: 1_800_000});
   expect(execDescriptor.description).toContain('disabled by default');
   expect(execDescriptor.description).toContain('autoAllowBashIfSandboxed');
@@ -108,6 +108,7 @@ test('anti-lobotomy: descriptors and explorationGuidance preserve all safety, sc
   expect(execDescriptor.description).toContain('protects .git');
   expect(execDescriptor.description).toContain('hides credentials');
   expect(execDescriptor.description).toContain('Respect path/domain denials');
+  expect(execProps.max_output_tokens.description).toContain('Default 8000');
   expect(execProps.max_output_tokens.description).toContain('middle omitted');
   expect(execProps.yield_time_ms.description).toContain('for interactive/server only');
   expect(execProps.dangerouslyDisableSandbox.description).toContain('When the sandbox is enabled');

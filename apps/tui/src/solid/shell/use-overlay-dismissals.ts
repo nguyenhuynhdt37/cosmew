@@ -10,7 +10,7 @@ export function useOverlayDismissals(
   createKeybindings({
     Chat: {
       'chat:cancel': () => {
-        if (!overlay.active || overlay.active.fullScreen || isDetailed?.()) return false;
+        if (!overlay.active || overlay.active.trapEscape || isDetailed?.()) return false;
         closeOverlay();
       },
     },

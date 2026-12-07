@@ -1,15 +1,15 @@
-  ⎿  Closed memory
-
-❯ /skills
-  ⎿  Closed skills
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext [MCP] Plug Hook Skill Agent
-  Tab/Shift+Tab switch tabs
-  MCP servers give Cosmew extra tools,
-  like GitHub, a browser or a
-  database.
-  ❯ Paste a link or setup command…
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close
+  MCP Studio
+  [Mine(0)] Browse Add Import
+  Connect extra tools like GitHub,
+  Figma, Playwright, or your database
+  so Cosmew can use them.
+  ❯ Browse popular MCP tools…
+    Paste a link, command, or JSON…
+    Set up URL or command manually…
+
+
+
+
+
+  Enter select · Esc close

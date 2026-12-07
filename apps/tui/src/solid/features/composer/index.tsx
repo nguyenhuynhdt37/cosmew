@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
+import type {DisplayMode} from '@cosmew/sdk';
 import {sessionDisplayCost, type SessionUsageDisplay} from '../../../core/features/usage/logic';
 import {createEffect, createMemo, For, mergeProps, onCleanup, Show} from 'solid-js';
+import type {MouseEvent} from '@opentui/core';
 import {useRenderer, type JSX} from '@opentui/solid';
 import {nextGrapheme, textWidth} from '../../../input/text';
 import {useInputEnabled} from '../../contexts/input-scope';
@@ -22,7 +24,7 @@ import {
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
 import {editorName, isBashDraft, visualRows} from '../../../core/features/composer/logic';
-import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
+import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft, type ComposerFooterAction} from './status';
 import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
 
 export {useComposer, type ComposerController, type ComposerOptions, type SubmitAcceptance} from './use-composer';
@@ -34,7 +36,7 @@ export {
   insertText,
   verticalMove,
 } from '../../../core/features/composer/logic';
-export {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft} from './status';
+export {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft, type ComposerFooterAction} from './status';
 
 /** Keep a compact preview of queued messages so it cannot displace the active prompt. */
 export function QueuedMessages(props: {messages: readonly string[]; width: number}) {
@@ -77,6 +79,7 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
   const newline = useBindingLabel('Chat', 'chat:newline');
   const mode = useBindingLabel('Chat', 'chat:cycleMode');
   const history = useBindingLabel('Global', 'history:search');
+  const palette = useBindingLabel('Global', 'app:commandPalette');
 
   const computed = createMemo(() => {
     const controller = props.controller;
@@ -88,6 +91,7 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
     const newlineKey = newline().split('/')[0]!;
     const modeKey = mode().split('/')[0]!;
     const historyKey = history().split('/')[0]!;
+    const paletteKey = palette().split('/')[0]!;
     const compact = props.width < 56;
     const suggestions = [[prevKey, nextKey].filter(key => key !== 'unbound').join('/'), compact ? '' : 'select'];
     const enterAction =
@@ -111,14 +115,20 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
             [modeKey, 'permissions'],
             ['/', 'commands'],
             ...(controller.workspaceAccess ? [['@', 'files']] : []),
+            [paletteKey, 'palette'],
             [historyKey, 'history'],
           ]
         : [
-            [sendKey, controller.busy ? 'queue' : props.bash ? 'run shell' : 'send'],
+            [sendKey, controller.busy ? 'queue/steer' : props.bash ? 'run shell' : 'send'],
             [newlineKey, 'new line'],
             ...(!controller.busy ? [[modeKey, 'permissions']] : []),
             ...(!controller.draft.value && !controller.busy
-              ? [['/', 'commands'], ...(controller.workspaceAccess ? [['@', 'files']] : []), [historyKey, 'history']]
+              ? [
+                  ['/', 'commands'],
+                  ...(controller.workspaceAccess ? [['@', 'files']] : []),
+                  [paletteKey, 'palette'],
+                  [historyKey, 'history'],
+                ]
               : []),
           ];
     const vimHint = controller.vimMode === 'INSERT' ? '-- INSERT --' : '';
@@ -162,6 +172,8 @@ export interface ComposerViewProps {
   showHints?: boolean;
   /** Use the fullscreen bottom block. */
   fullscreen?: boolean;
+  /** Active display mode shown as an interactive status chip when room allows. */
+  displayMode?: DisplayMode;
   /** Activity row directly above the composer. */
   activity?: JSX.Element;
   /** Warning line between the lower rule and the footer. */
@@ -170,6 +182,19 @@ export interface ComposerViewProps {
   verificationChip?: string;
   goalChip?: {label: string; active: boolean};
   toastInTranscript?: boolean;
+  onFooterAction?: (action: ComposerFooterAction) => void;
+  onSandboxClick?: () => void;
+  onSessionModeClick?: () => void;
+  onWarningClick?: () => void;
+}
+
+function isPrimaryClick(event: MouseEvent): boolean {
+  return (
+    (event.button === undefined || event.button === 0) &&
+    !event.modifiers?.shift &&
+    !event.modifiers?.alt &&
+    !event.modifiers?.ctrl
+  );
 }
 
 /** Controlled view lets the shell share interrupt ownership without refs. */
@@ -193,9 +218,17 @@ export function ComposerView(props: ComposerViewProps) {
     Math.max(0, props.controller.tasks.findIndex(task => task.id === props.controller.selectedTask) - taskRows() + 1);
   const hint = () => {
     if (props.controller.draft.value === '!') return props.placeholder ?? 'Type a shell command';
-    if (props.controller.busy) return props.controller.queued.length ? '↑ edit queued messages' : 'Type to queue';
+    if (props.controller.busy)
+      return props.controller.queued.length ? '↑ edit queued messages' : 'Type to queue or steer';
     const suggestion = props.controller.startupSuggestion;
-    return props.placeholder ?? (suggestion ? `Suggestion · ${suggestion}` : 'Type a message');
+    return (
+      props.placeholder ??
+      (suggestion
+        ? `Suggestion · ${suggestion}`
+        : outerWidth() >= 56
+          ? 'Ask anything, or type / for commands, @ for files'
+          : 'Type a message')
+    );
   };
   // `#` is only a dispatch prefix now: it keeps the normal prompt and rules (spec 2).
   const mode = () => (isBashDraft(props.controller.draft) ? 'bash' : 'prompt');
@@ -506,7 +539,19 @@ export function ComposerView(props: ComposerViewProps) {
           <Rule width={outerWidth()} color={ruleColor()} />
           <Show when={!compactExit() && fullscreen() && props.warning}>
             <Box paddingLeft={2} width={outerWidth()}>
-              <TextLine width={Math.max(1, outerWidth() - 2)} color={theme.color('warning')}>
+              <TextLine
+                width={Math.max(1, outerWidth() - 2)}
+                color={theme.color('warning')}
+                onMouseDown={
+                  props.onWarningClick
+                    ? event => {
+                        if (!inputEnabled() || !isPrimaryClick(event)) return;
+                        event.stopPropagation();
+                        props.onWarningClick?.();
+                      }
+                    : undefined
+                }
+              >
                 {`⚠ ${props.warning}`}
               </TextLine>
             </Box>
@@ -542,8 +587,15 @@ export function ComposerView(props: ComposerViewProps) {
           <SandboxBanner
             enabled={!compactExit() && props.controller.status.sandbox.enabled}
             count={props.controller.status.sandboxBlockedOperations}
+            isActive={isActive()}
+            onClick={props.onSandboxClick}
           />
-          <SessionModeBanner mode={compactExit() ? 'chat' : props.controller.status.mode} width={outerWidth()} />
+          <SessionModeBanner
+            mode={compactExit() ? 'chat' : props.controller.status.mode}
+            width={outerWidth()}
+            isActive={isActive()}
+            onClick={props.onSessionModeClick}
+          />
           <Show when={!compactExit() && !props.controller.shortcuts && props.controller.tasks.length > 0}>
             <Box flexDirection="column" width={outerWidth()} paddingLeft={2} minWidth={0}>
               <Text wrap="truncate-end" color={ui.color('dim')}>
@@ -601,6 +653,9 @@ export function ComposerView(props: ComposerViewProps) {
             transcriptHint={props.transcriptHint}
             verificationChip={props.verificationChip}
             goalChip={props.goalChip}
+            displayMode={props.displayMode}
+            isActive={isActive()}
+            onAction={props.onFooterAction}
           />
         </Box>
       </Show>

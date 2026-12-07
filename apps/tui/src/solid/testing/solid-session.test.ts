@@ -22,7 +22,10 @@ test('openSolid mirrors feature-test navigation with a real SDK client', async (
     await ui.submit('/help');
     await ui.waitFor('Shortcuts');
     await ui.handleKey('Tab');
+    expect(ui.frame()).toContain('/sandbox');
+    await ui.type('theme');
     expect(ui.frame()).toContain('/theme');
+    await ui.handleKey('Escape');
     expect(ui.frames()).toContain('Preview ·');
     await ui.resize(80, 40);
     expect(

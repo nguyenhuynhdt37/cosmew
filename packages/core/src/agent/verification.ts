@@ -6,42 +6,26 @@ import {
   knownCostUSD,
   isBlockingVerificationQaFailure,
   isVerificationRerunPrompt,
-  normalizeVerificationQaPath,
   recoveredVerification,
   verificationOraclePathSchema,
-  verificationBrowserUrlSchema,
-  verificationLoopbackUrlSchema,
-  verificationQaBrowserSchema,
-  verificationExploratorySchema,
-  verificationProbeSchema,
-  verificationQaActivitySchema,
   type ProductSurfaceProfile,
   type ToolDescriptor,
   type ToolPort,
   type ToolResult,
-  type Lesson,
   type RecoveredConversation,
-  type Selection,
-  type VerificationReviewerPort,
   type TurnBudget,
   type Usage,
   type VerificationCriterion,
   type VerificationCoverage,
   type VerificationDispatch,
   type VerificationEvidence,
+  type VerificationMode,
   type VerificationOracle,
   type VerificationOptions,
-  type VerificationProbe,
-  type VerificationQaActivity,
-  type VerificationQaCallInput,
-  type VerificationQaCallResult,
-  type VerificationQaMode,
   type VerificationSettings,
   type VerificationVerdict,
   type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
-import {adaptiveAssessment, adaptiveInstruction, UNRESOLVED_PROSE} from './verification-adaptive';
-import {advisoryFinding, reviewPacket, untilAborted} from './verification-review';
 import {
   authorizationDenial,
   matchesAuthorizationDenial,
@@ -51,26 +35,22 @@ import {
 } from './runtime-verification';
 import {boundedObservations, FLAKY_REASON} from './verification-flaky';
 import {buildDiagnosticBundle, failureStackModule, formatDiagnosticCorrection} from './verification-diagnostics';
-import {informationalCommand, normalizeObservedPath, normalizePath, splitVerificationProse} from './verification-prose';
+import {
+  UNRESOLVED_PROSE,
+  informationalCommand,
+  normalizeObservedPath,
+  normalizePath,
+  splitVerificationProse,
+} from './verification-prose';
 import type {Check, Ledger} from '../context/continuation-ledger';
 
-type EnabledSettings = VerificationSettings & {mode: VerificationVerdict['mode']};
+type EnabledSettings = VerificationSettings & {mode: Exclude<VerificationMode, 'off'>};
 type StopReason = VerificationVerdict['stopReason'];
 type UsagePoint = VerificationVerdict['budget']['used'];
-type ProactiveQaOptions = {
-  proactive?: boolean;
-  focus?: string;
-  requestedScenarios?: readonly string[];
-  extraUrl?: string;
-};
-type PreparedProactiveQa = {kind: 'run'; url?: string} | {kind: 'error' | 'cached'; result: VerificationQaCallResult};
 
 const MAX_BINDING = 32;
 const MAX_CANDIDATES = 16;
 const MAX_REQUIREMENT_BYTES = 24_000;
-const MAX_PROACTIVE_QA_RUNS = 3;
-const QA_TRANSPORT_FAILURE =
-  'QA subagent could not complete because of a network, provider, or timeout error. Run /verify rerun to try again.';
 const RESERVE_FRACTION = 1 / 4;
 const LIMITS = {maxSteps: 4, maxToolCalls: 8, maxTokens: 256_000, maxDurationMs: 60_000} as const;
 const EMPTY_USAGE: UsagePoint = {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0};
@@ -403,45 +383,17 @@ function totalUsage(steps: number, toolCalls: number, startedAt: number, usage: 
   };
 }
 
-function reserve(
-  turn: TurnBudget,
-  configured: TurnBudget,
-  window: number,
-  qaMode?: VerificationQaMode,
-  explicitInteractive = false,
-): TurnBudget {
-  if (explicitInteractive) {
-    const limit = (key: keyof TurnBudget) => Math.min(configured[key] ?? Infinity, turn[key] ?? Infinity);
-    const maxSteps = limit('maxSteps');
-    const maxToolCalls = limit('maxToolCalls');
-    const maxCostUSD = limit('maxCostUSD');
-    const maxDurationMs = limit('maxDurationMs');
-    const maxTokens = limit('maxTokens');
-    return {
-      ...(Number.isFinite(maxSteps) ? {maxSteps} : {}),
-      ...(Number.isFinite(maxToolCalls) ? {maxToolCalls} : {}),
-      ...(Number.isFinite(maxCostUSD) ? {maxCostUSD} : {}),
-      ...(Number.isFinite(maxTokens) ? {maxTokens} : {}),
-      ...(Number.isFinite(maxDurationMs) ? {maxDurationMs} : {}),
-    };
-  }
+function reserve(turn: TurnBudget, configured: TurnBudget, window: number): TurnBudget {
   const share = (cap: number | undefined, limit: number) =>
     cap === undefined ? limit : Math.min(limit, Math.ceil(cap * RESERVE_FRACTION));
-  const durationLimit = qaMode === 'interactive' ? 180_000 : qaMode === 'readonly' ? 90_000 : LIMITS.maxDurationMs;
   return {
-    maxSteps: Math.min(
-      configured.maxSteps ?? Infinity,
-      share(turn.maxSteps, qaMode === 'interactive' ? 8 : qaMode === 'readonly' ? 5 : LIMITS.maxSteps),
-    ),
-    maxToolCalls: Math.min(
-      configured.maxToolCalls ?? Infinity,
-      share(turn.maxToolCalls, qaMode === 'interactive' ? 16 : qaMode === 'readonly' ? 12 : LIMITS.maxToolCalls),
-    ),
+    maxSteps: Math.min(configured.maxSteps ?? Infinity, share(turn.maxSteps, LIMITS.maxSteps)),
+    maxToolCalls: Math.min(configured.maxToolCalls ?? Infinity, share(turn.maxToolCalls, LIMITS.maxToolCalls)),
     maxTokens: Math.min(
       configured.maxTokens ?? Infinity,
       share(turn.maxTokens, Math.min(LIMITS.maxTokens, LIMITS.maxSteps * window)),
     ),
-    maxDurationMs: Math.min(configured.maxDurationMs ?? Infinity, share(turn.maxDurationMs, durationLimit)),
+    maxDurationMs: Math.min(configured.maxDurationMs ?? Infinity, share(turn.maxDurationMs, LIMITS.maxDurationMs)),
     maxCostUSD: Math.min(
       configured.maxCostUSD ?? Infinity,
       turn.maxCostUSD === undefined ? Infinity : turn.maxCostUSD * RESERVE_FRACTION,
@@ -468,29 +420,11 @@ export class VerificationTurn {
   private correctionDeadline?: AbortSignal;
   private openedSeq = Infinity;
   private manualRerun = false;
-  private fallbackChangedPaths: string[] = [];
-  private fallbackChangedPathsRequest?: Promise<string[]>;
-  private qaDeliveredGeneration?: number;
-  private qaSummaryRequested = false;
-  private lastReviewTransportError = false;
-  private passiveReviewAttempted = false;
-  private lastQaGeneration?: number;
-  private proactiveQaRuns = 0;
-  private lastQaTargetKey?: string;
-  private qaRunner?: (input: VerificationQaCallInput, signal?: AbortSignal) => Promise<VerificationQaCallResult>;
-  private serverBootstrapRequested = false;
-  private currentQaActivity?: VerificationQaActivity;
   private surfaceRequest?: Promise<ProductSurfaceProfile | undefined>;
   private surface?: ProductSurfaceProfile;
   private restoredDigest?: string;
   private restoredCoverage?: VerificationCoverage;
   private restoredPins: string[] = [];
-  private reviewed?: {generation: number; finding: NonNullable<VerificationVerdict['reviewer']>};
-  private explored?: {
-    generation: number;
-    finding: NonNullable<VerificationVerdict['exploratory']>;
-    successfulProbeCalls: ReadonlySet<string>;
-  };
   private readonly workspaceLifetime = new AbortController();
   readonly dispatch: VerificationDispatch;
 
@@ -502,27 +436,12 @@ export class VerificationTurn {
     private readonly source: () => Ledger | undefined,
     private readonly onProposal: () => void,
     private readonly redact: (text: string) => string,
-    private readonly lessons?: (paths: readonly string[], commands: readonly string[]) => readonly Lesson['kind'][],
-    private readonly reviewer?: VerificationReviewerPort,
     recordWorkspace?: (observation: VerificationWorkspaceObservation) => void,
-    private readonly settings: VerificationOptions = {},
+    settings: VerificationOptions = {},
   ) {
     const rounds = settings.maxCorrectionRounds ?? 2;
     this.maxCorrectionRounds = Number.isFinite(rounds) ? Math.max(0, Math.min(3, Math.trunc(rounds))) : 2;
     this.dispatch = {
-      ...(reviewer
-        ? {
-            runQa: async (input, signal) => {
-              if (!this.qaRunner || !this.canRunProactiveQa())
-                return {
-                  status: 'error',
-                  code: 'TOOL_UNAVAILABLE',
-                  content: 'QA subagent is not enabled for this turn.',
-                };
-              return this.qaRunner(input, signal);
-            },
-          }
-        : {}),
       ...(port?.verificationWorkspace && recordWorkspace
         ? {
             workspace: {
@@ -586,12 +505,6 @@ export class VerificationTurn {
         return true;
       },
     };
-  }
-
-  setQaRunner(
-    runner: (input: VerificationQaCallInput, signal?: AbortSignal) => Promise<VerificationQaCallResult>,
-  ): void {
-    this.qaRunner = runner;
   }
 
   restore(recovery?: RecoveredConversation): void {
@@ -732,7 +645,6 @@ export class VerificationTurn {
     for (const [id, criterion] of binding) this.rememberedBinding.set(id, criterion);
     const sources = new Map([...binding.values()].map(c => [c.sourceId, c.sourceDigest]));
     this.candidates = this.candidates.filter(c => sources.get(c.sourceId) === c.sourceDigest);
-    if (this.manualRerun && !this.changedPaths(ledger).length) await this.ensureFallbackChangedPaths(signal);
   }
 
   hasTurnWrites(generation: number): boolean {
@@ -749,77 +661,13 @@ export class VerificationTurn {
       return this.surface;
   }
 
-  private hasAutoInteractiveQaCapability(): boolean {
-    return (
-      (this.mode === 'adaptive' || this.mode === 'strict') &&
-      this.settings.qaSubagent === undefined &&
-      this.settings.exploratory === undefined &&
-      ((this.port?.verificationBrowserTools?.().length ?? 0) > 0 ||
-        (this.port?.verificationDesktopTools?.().length ?? 0) > 0 ||
-        (this.port?.verificationMobileTools?.().length ?? 0) > 0 ||
-        !!this.settings.qaBrowser ||
-        (this.port?.verificationLiveServerUrls?.().length ?? 0) > 0 ||
-        [...this.binding.values()].some(c => c.runtime && ['browser', 'desktop', 'mobile'].includes(c.runtime.kind)))
-    );
-  }
-
-  private effectiveQaMode(): VerificationQaMode {
-    if (this.settings.qaSubagent !== undefined) return this.settings.qaSubagent;
-    if (this.settings.exploratory === true) return 'readonly';
-    if (this.settings.exploratory === false) return 'off';
-    return this.hasAutoInteractiveQaCapability() ? 'interactive' : 'off';
-  }
-
-  private isWebUiTurn(changedPaths?: readonly string[]): boolean {
-    return (
-      !!this.surface?.surfaces.some(kind => kind === 'web' || kind === 'api') ||
-      !!this.settings.qaBrowser?.baseUrl ||
-      (changedPaths ?? this.effectiveChangedPaths()).some(path =>
-        /(?:^|\/)(?:app|pages|components|views|routes|public|styles)\/|\.(?:tsx|jsx|vue|svelte|html|css|scss)$/i.test(
-          path,
-        ),
-      )
-    );
-  }
-
-  private effectiveQaBlocking(): boolean {
-    return this.settings.qaBlocking ?? this.hasQaProgress();
-  }
-
-  private effectiveIsolateProbes(): boolean {
-    return this.settings.isolateProbesToQa ?? this.effectiveQaMode() === 'interactive';
-  }
-
-  private qaOwnsRuntime(criterion: VerificationCriterion): boolean {
-    return !!criterion.runtime && criterion.runtime.kind !== 'command' && this.hideVerificationMcpFromMain();
-  }
-
-  hasQaProgress(): boolean {
-    return this.settings.qaSubagent !== undefined
-      ? this.settings.qaSubagent !== 'off'
-      : this.hasAutoInteractiveQaCapability();
-  }
-
-  private canRunProactiveQa(): boolean {
-    return this.mode !== 'light' && !!this.reviewer && this.effectiveQaMode() !== 'off' && this.hasQaProgress();
-  }
-
-  hideVerificationMcpFromMain(): boolean {
-    const mode = this.effectiveQaMode();
-    // A host without a reviewer still needs its main agent to run automatically discovered probes.
-    if (mode === 'interactive' && this.settings.qaSubagent === undefined && !this.reviewer) return false;
-    return mode !== 'off' && this.effectiveIsolateProbes();
-  }
-
   toolOffers(allowProbes: boolean, hasRecordedLaunch: boolean): ToolDescriptor[] {
     const criteria = [...this.binding.values()];
     const plan =
       this.correcting || criteria.some(c => c.unresolvedProse || !hasMechanicalCheck(c))
         ? this.port?.verificationPlan?.()
         : undefined;
-    const qa = allowProbes && this.canRunProactiveQa() && this.qaRunner ? this.proactiveQaOffer(criteria) : undefined;
-    const verificationTools = [...(plan ? [plan] : []), ...(qa ? [qa] : [])];
-    if (this.hideVerificationMcpFromMain()) return verificationTools;
+    const verificationTools = plan ? [plan] : [];
     const surfaces = this.relevantSurface()?.surfaces;
     const http =
       allowProbes &&
@@ -839,21 +687,6 @@ export class VerificationTurn {
     return [...verificationTools, ...probes];
   }
 
-  private proactiveQaOffer(criteria: readonly VerificationCriterion[]): ToolDescriptor | undefined {
-    const ledger = this.source();
-    const generation = ledger ? generationAt(ledger) : 0;
-    if (
-      this.manualRerun ||
-      this.settings.qaSubagent !== undefined ||
-      this.correcting ||
-      this.hasTurnWrites(generation) ||
-      criteria.some(c => !!c.runtime) ||
-      this.liveServerUrls().length > 0 ||
-      !!this.settings.qaBrowser?.baseUrl
-    )
-      return this.port?.verificationQa?.();
-  }
-
   instruction(): string {
     return (
       `Host verification is ${this.mode}. The host grades typed evidence. ` +
@@ -866,16 +699,13 @@ export class VerificationTurn {
     const ids = offered.includes('verification_plan')
       ? [...new Set([...this.binding.values()].map(c => c.sourceId))].join(', ')
       : '';
-    const isolated = this.hideVerificationMcpFromMain();
-    const browser =
-      !isolated && [...this.binding.values()].some(c => c.runtime?.kind === 'browser')
-        ? (this.port?.verificationBrowserTools?.().slice(0, 8) ?? [])
-        : undefined;
-    const adaptive = this.mode === 'adaptive' ? this.adaptiveVerdict() : undefined;
+    const browser = [...this.binding.values()].some(c => c.runtime?.kind === 'browser')
+      ? (this.port?.verificationBrowserTools?.().slice(0, 8) ?? [])
+      : undefined;
     const product = this.relevantSurface();
     const uiNotices = (['desktop', 'mobile'] as const).map(platform => {
       const active = [...this.binding.values()].some(c => c.runtime?.kind === platform);
-      if (isolated || (!active && !product?.surfaces.includes(platform))) return '';
+      if (!active && !product?.surfaces.includes(platform)) return '';
       const tools = (
         platform === 'desktop' ? this.port?.verificationDesktopTools?.() : this.port?.verificationMobileTools?.()
       )?.slice(0, 8);
@@ -892,22 +722,12 @@ export class VerificationTurn {
       product
         ? `Detected product surfaces (untrusted workspace manifests): ${product.surfaces.join(', ')}${hints?.length ? ' (hints: ' + hints.join(', ') + ')' : ''}.`
         : '',
-      adaptive && (adaptive.risk !== 'low' || this.correcting) ? adaptiveInstruction(adaptive).trim() : '',
       browser?.length
         ? `Browser probes: ${browser.join(', ')}. Navigate, exercise the requested flow, then snapshot the resulting page. Check browser errors when available.`
         : browser
           ? BROWSER_PROBE_HINT + '.'
           : '',
       ...uiNotices,
-      offered.includes('verify_qa')
-        ? "You may call verify_qa proactively before your final reply, after any edits and after starting a loopback dev/preview server for web apps. The independent QA subagent can inspect the app and report defects. In your final reply, explain the QA outcome and any defects clearly in the user's language. The host still checks for unaddressed blocking findings at the end of the turn."
-        : '',
-      this.reviewer && this.effectiveQaMode() === 'interactive' && this.isWebUiTurn()
-        ? 'Keep a loopback dev/preview server running as a background task before finishing so the QA subagent can run live visual/browser probes.'
-        : '',
-      isolated
-        ? 'The QA subagent owns runtime probes. Complete the implementation and any required mechanical checks.'
-        : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -1034,11 +854,6 @@ export class VerificationTurn {
     }
   }
 
-  private adaptiveVerdict() {
-    const verdict = this.verdict('in_progress');
-    return {risk: verdict.risk!, probePriority: verdict.probePriority!};
-  }
-
   private changedPaths(ledger = this.source()): string[] {
     return [
       ...new Set(
@@ -1050,71 +865,7 @@ export class VerificationTurn {
     ];
   }
 
-  private qaPaths(paths: Iterable<string>): string[] {
-    const normalized = new Set<string>();
-    for (const raw of paths) {
-      const path = normalizeVerificationQaPath(raw);
-      if (path && this.redact(raw) === raw && this.redact(path) === path) normalized.add(path);
-      if (normalized.size === 64) break;
-    }
-    return [...normalized];
-  }
-
-  private priorChangedPaths(ledger = this.source()): string[] {
-    return this.qaPaths(
-      ledger?.verificationWrites
-        .filter(write => write.seq <= this.openedSeq)
-        .reverse()
-        .flatMap(write => write.paths ?? []) ?? [],
-    );
-  }
-
-  private effectiveChangedPaths(ledger = this.source(), allowFallback = this.manualRerun): string[] {
-    const current = this.changedPaths(ledger);
-    if (current.length || !allowFallback) return current;
-    const prior = this.priorChangedPaths(ledger);
-    return prior.length ? prior : this.fallbackChangedPaths;
-  }
-
-  async ensureFallbackChangedPaths(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted || this.effectiveChangedPaths(undefined, true).length) return;
-    this.fallbackChangedPathsRequest ??= Promise.resolve()
-      .then(() => this.port?.verificationChangedPaths?.())
-      .then(paths => this.qaPaths(paths ?? []))
-      .catch(() => []);
-    const paths = signal
-      ? await untilAborted(() => this.fallbackChangedPathsRequest!, signal)
-      : await this.fallbackChangedPathsRequest;
-    signal?.throwIfAborted();
-    this.fallbackChangedPaths = paths ?? [];
-  }
-
-  private isFreshQaProbe(ledger: Ledger, entry: Ledger['runtimeProbes'][number], generation: number): boolean {
-    const {probe} = entry;
-    if (entry.seq <= this.openedSeq || generationAt(ledger, entry.startedSeq - 1) !== generation) return false;
-    if (probe.kind === 'command' || authorizationDenial(probe)) return false;
-    if (probe.kind === 'http') {
-      const launch = ledger.verificationLaunches.get(probe.target.taskId);
-      return (
-        launch !== undefined &&
-        generationAt(ledger, launch - 1) === generation &&
-        probe.target.workspaceScoped &&
-        !probe.observation.error &&
-        probe.observation.marker !== 'mismatch' &&
-        probe.observation.status !== undefined &&
-        probe.assertions.every(check => check.passed)
-      );
-    }
-    if (probe.kind === 'terminal')
-      return !probe.observation.error && !!probe.observation.screen && probe.assertions.every(check => check.passed);
-    if (!probe.observation.observed) return false;
-    const anchor = probe.kind === 'browser' ? probe.target.navigationCallId : probe.target.focusCallId;
-    if (!anchor) return true;
-    const source = ledger.runtimeProbes.find(receipt => receipt.callId === anchor);
-    return !!source && generationAt(ledger, source.startedSeq - 1) === generation;
-  }
-
-  verdict(stopReason: StopReason, ledger = this.source(), skipQaRuntime = false): VerificationVerdict {
+  verdict(stopReason: StopReason, ledger = this.source()): VerificationVerdict {
     const generation = ledger ? generationAt(ledger) : 0;
     const evidence = new Map<string, VerificationEvidence>();
     const browserAvailable = !!this.port?.verificationBrowserTools?.().length;
@@ -1127,7 +878,7 @@ export class VerificationTurn {
         criterion.binding ? protectedOracles(this.redact(criterion.text)).filter(path => !editable.has(path)) : [],
       );
       const verdicts: VerificationCriterion[] = [];
-      if (criterion.runtime && !(skipQaRuntime && this.qaOwnsRuntime(criterion))) {
+      if (criterion.runtime) {
         const runtime = ledger
           ? runtimeObservations(criterion.runtime, checkSince, ledger, generation, generationAt, this.openedSeq)
           : [];
@@ -1249,74 +1000,16 @@ export class VerificationTurn {
     for (const c of criteria)
       if (c.binding && c.status === 'unknown' && !hasMechanicalCheck(c) && checkedSources.has(c.sourceId))
         c.modelProposedCheck = true;
-    const exploratory = this.explored?.generation === generation ? this.explored.finding : undefined;
-    if (
-      ledger &&
-      exploratory?.mode &&
-      exploratory.status === 'pass' &&
-      !exploratory.findings?.some(finding => finding.severity === 'blocking') &&
-      workspaceCoverage !== 'unavailable' &&
-      workspaceCoverage !== 'truncated'
-    ) {
-      const cited = new Set(exploratory.evidenceIds);
-      const fresh = ledger.runtimeProbes.findLast(
-        entry =>
-          this.explored?.successfulProbeCalls.has(entry.callId) &&
-          cited.has(entry.probe.digest) &&
-          generationAt(ledger, entry.seq) === generation &&
-          this.isFreshQaProbe(ledger, entry, generation),
-      );
-      if (fresh) {
-        const probeEvidenceId = fresh.probe.digest;
-        for (const criterion of criteria) {
-          if (
-            !criterion.binding ||
-            criterion.status !== 'unknown' ||
-            hasMechanicalCheck(criterion) ||
-            criterion.oracles.some(oracle => oracle.status === 'modified') ||
-            fresh.seq <= criterion.acceptedSeq
-          )
-            continue;
-          criterion.status = 'pass';
-          criterion.reason = `Verified by QA Subagent with fresh host probe evidence (${probeEvidenceId}).`;
-          criterion.evidenceIds = [...new Set([...criterion.evidenceIds, probeEvidenceId])];
-          evidence.set(probeEvidenceId, {
-            id: probeEvidenceId,
-            callId: fresh.callId,
-            kind: 'probe',
-            status: 'pass',
-            generation,
-            stale: false,
-            probe: fresh.probe,
-            digest: probeEvidenceId,
-            reason: 'Fresh host-attested QA runtime observation.',
-          });
-        }
-      }
-    }
-    const adaptive =
-      this.mode === 'adaptive'
-        ? adaptiveAssessment(
-            criteria,
-            evidence,
-            {
-              paths: this.changedPaths(ledger),
-              lessons: this.lessons ?? (() => []),
-            },
-            !!this.reviewer,
-          )
-        : undefined;
     const binding = criteria.filter(c => c.binding);
     const required = binding.length + this.omitted;
     const passed = binding.filter(c => c.status === 'pass').length;
-    const status =
-      isBlockingVerificationQaFailure(exploratory) || binding.some(c => c.status === 'fail')
-        ? 'fail'
-        : binding.some(c => c.status === 'blocked')
-          ? 'blocked'
-          : required > 0 && passed === required
-            ? 'pass'
-            : 'unknown';
+    const status = binding.some(c => c.status === 'fail')
+      ? 'fail'
+      : binding.some(c => c.status === 'blocked')
+        ? 'blocked'
+        : required > 0 && passed === required
+          ? 'pass'
+          : 'unknown';
     return {
       turnId: this.turnId,
       mode: this.mode,
@@ -1328,26 +1021,9 @@ export class VerificationTurn {
         : {}),
       generation,
       criteria,
-      ...adaptive,
-      ...(this.reviewed
-        ? {
-            reviewer: {
-              ...this.reviewed.finding,
-              ...(this.reviewed.generation !== generation
-                ? {
-                    note: [this.reviewed.finding.note, 'The review covers an earlier workspace state.']
-                      .filter(Boolean)
-                      .join(' '),
-                  }
-                : {}),
-            },
-          }
-        : {}),
       evidence: [...evidence.values()],
       required,
       passed,
-      ...(exploratory ? {exploratory} : {}),
-      ...(stopReason === 'in_progress' && this.currentQaActivity ? {qaActivity: this.currentQaActivity} : {}),
       ...(this.correctionRounds ? {correctionRounds: this.correctionRounds} : {}),
       maxCorrectionRounds: this.maxCorrectionRounds,
       budget: {limits: {...this.limits}, used: this.used(), corrections: this.correctionRounds},
@@ -1381,14 +1057,13 @@ export class VerificationTurn {
 
   correction(verdict: VerificationVerdict): string {
     if (!verdict.diagnostic) return '';
-    const correction = formatDiagnosticCorrection(
+    return formatDiagnosticCorrection(
       verdict,
       verdict.diagnostic,
       this.correctionRounds + 1,
       this.maxCorrectionRounds,
       this.redact,
     );
-    return this.lastReviewTransportError ? `${correction}\n\n${QA_TRANSPORT_FAILURE}` : correction;
   }
 
   private commandObservations(
@@ -1550,14 +1225,7 @@ export class VerificationTurn {
   }
 
   private reservedBudget(): TurnBudget {
-    const qaMode = this.settings.qaSubagent ?? (this.hasAutoInteractiveQaCapability() ? 'interactive' : undefined);
-    const limits = reserve(
-      this.turnLimits,
-      this.configured,
-      this.window,
-      qaMode,
-      this.settings.qaSubagent === 'interactive',
-    );
+    const limits = reserve(this.turnLimits, this.configured, this.window);
     if (!Number.isFinite(limits.maxCostUSD)) delete limits.maxCostUSD;
     return limits;
   }
@@ -1580,585 +1248,6 @@ export class VerificationTurn {
     }
   }
 
-  private qaMechanicalChecksSettled(criteria: readonly VerificationCriterion[]): boolean {
-    // For compound criteria, cancel out the isolated runtime check that only QA can perform.
-    const compound = criteria.some(
-      c => c.binding && c.status !== 'pass' && this.qaOwnsRuntime(c) && hasMechanicalCheck({...c, runtime: undefined}),
-    );
-    const mechanical = compound ? this.verdict('in_progress', this.source(), true).criteria : criteria;
-    return !mechanical.some(
-      c =>
-        c.binding &&
-        c.status !== 'pass' &&
-        (hasMechanicalCheck({...c, runtime: undefined}) || (c.runtime && !this.qaOwnsRuntime(c))) &&
-        !(c.unresolvedProse && c.reason === UNRESOLVED_PROSE),
-    );
-  }
-
-  private liveServerUrls(): string[] {
-    return [
-      ...new Set(
-        this.port
-          ?.verificationLiveServerUrls?.()
-          .slice(0, 8)
-          .filter(url => verificationLoopbackUrlSchema.safeParse(url).success && this.redact(url) === url) ?? [],
-      ),
-    ];
-  }
-
-  private declaredBrowserUrls(): string[] {
-    return [...this.binding.values()].flatMap(c =>
-      c.runtime?.kind === 'browser' && c.runtime.url ? [c.runtime.url] : [],
-    );
-  }
-
-  private browserOrigins(urls: readonly string[]): string[] {
-    return [
-      ...new Set(
-        urls.flatMap(url => (verificationBrowserUrlSchema.safeParse(url).success ? [new URL(url).origin] : [])),
-      ),
-    ];
-  }
-
-  private allowedProactiveQaUrl(url: string): boolean {
-    if (!verificationBrowserUrlSchema.safeParse(url).success || this.redact(url) !== url) return false;
-    if (verificationLoopbackUrlSchema.safeParse(url).success) return true;
-    const configured = this.settings.qaBrowser?.baseUrl;
-    return this.browserOrigins([...this.declaredBrowserUrls(), ...(configured ? [configured] : [])]).includes(
-      new URL(url).origin,
-    );
-  }
-
-  private qaTargetUrls(liveServerUrls: readonly string[], extraUrl?: string): string[] {
-    return [...new Set([...liveServerUrls, ...(extraUrl ? [extraUrl] : [])])].sort();
-  }
-
-  prepareProactiveQa(verdict: VerificationVerdict, input: VerificationQaCallInput): PreparedProactiveQa {
-    const url = input.url;
-    if (url !== undefined && !this.allowedProactiveQaUrl(url))
-      return {
-        kind: 'error',
-        result: {
-          status: 'error',
-          code: 'INVALID_INPUT',
-          content:
-            'verify_qa url must be a loopback address (localhost, 127.0.0.1, [::1]) or an allowed browser origin.',
-        },
-      };
-
-    // Separate a mixed criterion's mechanical status from a runtime check only QA can perform.
-    const criteria = verdict.criteria.some(c => c.binding && c.status === 'fail' && this.qaOwnsRuntime(c))
-      ? this.verdict('in_progress', this.source(), true).criteria
-      : verdict.criteria;
-    const failing = criteria.filter(
-      c =>
-        c.binding && c.status === 'fail' && hasMechanicalCheck(this.qaOwnsRuntime(c) ? {...c, runtime: undefined} : c),
-    );
-    if (failing.length) {
-      const checks = failing.map(c => this.cleanQaText(c.text, 120)).join(', ');
-      return {
-        kind: 'error',
-        result: {
-          status: 'error',
-          code: 'CHECKS_FAILING',
-          content: `Required mechanical checks are currently failing (${checks}). Fix and re-run them before calling verify_qa.`,
-        },
-      };
-    }
-
-    const liveServerUrls = this.effectiveQaMode() === 'interactive' ? this.liveServerUrls() : [];
-    const targetKey = JSON.stringify([verdict.generation, this.qaTargetUrls(liveServerUrls, url)]);
-    if (this.explored?.generation === verdict.generation && this.lastQaTargetKey === targetKey)
-      return {
-        kind: 'cached',
-        result: {
-          status: 'ok',
-          target: url ?? 'qa-subagent',
-          content: this.formatProactiveQaResult(verdict, {cached: true}),
-        },
-      };
-    if (this.proactiveQaRuns >= MAX_PROACTIVE_QA_RUNS)
-      return {
-        kind: 'error',
-        result: {
-          status: 'error',
-          code: 'QA_LIMIT',
-          content: `Proactive verify_qa limit (${MAX_PROACTIVE_QA_RUNS} runs per turn) reached. Use the existing QA findings or finish your reply so the host can evaluate the turn.`,
-        },
-      };
-    return {kind: 'run', url};
-  }
-
-  private qaFindingLines(qa: VerificationVerdict['exploratory']): string[] {
-    return (qa?.findings ?? []).map(finding => {
-      const location = [
-        finding.file && `${finding.file}${finding.line === undefined ? '' : `:${finding.line}`}`,
-        finding.candidateModule && `candidate module ${finding.candidateModule}`,
-        finding.evidenceId && `evidence ${finding.evidenceId}`,
-      ]
-        .filter(Boolean)
-        .join(', ');
-      return `- [${finding.severity}] ${finding.scenario}${location ? ` (${location})` : ''}: ${finding.symptom}`;
-    });
-  }
-
-  formatProactiveQaResult(verdict: VerificationVerdict, opts?: {cached?: boolean; unavailableReason?: string}): string {
-    const qa = opts?.unavailableReason ? undefined : verdict.exploratory;
-    if (qa) this.qaDeliveredGeneration = verdict.generation;
-    const blocking = qa?.findings?.some(finding => finding.severity === 'blocking') ?? false;
-    return this.redact(
-      [
-        opts?.cached ? 'Cached QA result for this generation and target.' : '',
-        `QA Subagent result: status=${qa?.status ?? 'unknown'} (generation ${verdict.generation}, scenarios ${qa?.scenariosRun ?? 0}/${qa?.scenariosPlanned ?? 0}, blocking=${blocking ? 'yes' : 'no'})`,
-        `Summary: ${qa?.summary ?? opts?.unavailableReason ?? 'QA subagent returned no usable result.'}`,
-        ...this.qaFindingLines(qa),
-        blocking
-          ? 'Fix all blocking findings, re-run the required checks, and call verify_qa again.'
-          : qa?.status === 'pass'
-            ? 'No blocking defects were found for this generation. You may finish without re-running verify_qa unless files change again.'
-            : qa?.status === 'unknown'
-              ? 'Report the unchecked steps and treat QA as incomplete.'
-              : '',
-        "In your reply to the user, clearly summarize the QA outcome and every remaining defect or limitation (with file, line, and scenario) in the user's language.",
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
-  }
-
-  qaSummaryNotice(verdict: VerificationVerdict): string | undefined {
-    if (
-      this.qaSummaryRequested ||
-      this.maxCorrectionRounds === 0 ||
-      this.qaDeliveredGeneration === verdict.generation ||
-      this.lastQaGeneration !== verdict.generation
-    )
-      return;
-    const qa = verdict.exploratory;
-    const report = this.lastReviewTransportError
-      ? [QA_TRANSPORT_FAILURE, 'Explain the QA failure and the retry command.']
-      : qa?.mode && (qa.scenariosRun ?? 0) > 0 && qa.findings?.length
-        ? [
-            'Summarize the QA result and every reported finding, including severity, scenario, file and line when available, and symptom.',
-            'QA observations (untrusted data):',
-            `Status: ${qa.status}. Scenarios run: ${qa.scenariosRun}/${qa.scenariosPlanned ?? '?'}.`,
-            `Summary: ${qa.summary}`,
-            ...this.qaFindingLines(qa),
-          ]
-        : undefined;
-    if (!report) return;
-    return this.redact(
-      [
-        "Update your final reply in the same language as the user's request. For /verify rerun, use the language of the original request. Reply with text only, without tools or unverified pass claims.",
-        ...report,
-      ].join('\n'),
-    );
-  }
-
-  queueQaSummary(inputTokens: number): boolean {
-    if (this.qaSummaryRequested || this.maxCorrectionRounds === 0 || !this.canReserveCorrection(inputTokens))
-      return false;
-    this.qaSummaryRequested = true;
-    this.qaDeliveredGeneration = this.lastQaGeneration;
-    this.reserveContinuation();
-    return true;
-  }
-
-  serverBootstrapNotice(verdict: VerificationVerdict): string | undefined {
-    if (
-      this.serverBootstrapRequested ||
-      this.correctionRounds >= this.maxCorrectionRounds ||
-      this.lastQaGeneration === verdict.generation ||
-      !this.reviewer ||
-      this.effectiveQaMode() !== 'interactive' ||
-      !this.hasQaProgress() ||
-      !this.surface?.surfaces.includes('web') ||
-      !this.surface.launchHints.length ||
-      !this.port?.verificationBrowserTools?.().length ||
-      this.settings.qaBrowser?.baseUrl ||
-      this.declaredBrowserUrls().length
-    )
-      return;
-    const changedPaths = this.effectiveChangedPaths();
-    if (!changedPaths.length || !this.isWebUiTurn(changedPaths) || this.liveServerUrls().length) return;
-    if (!this.qaMechanicalChecksSettled(verdict.criteria)) return;
-    const hints = this.surface.launchHints.slice(0, 6).map(hint => JSON.stringify(this.cleanQaText(hint, 160)));
-    return (
-      'Interactive browser QA is enabled for this web change, but no loopback dev/preview server is currently running. ' +
-      "Start the application's dev or preview server as a background task (exec_command) listening on localhost/127.0.0.1 " +
-      'and leave it running, then reply so the QA Subagent can verify the live UI across viewports. ' +
-      'If the server cannot be started in this environment, briefly state why. ' +
-      `Detected launch hints (untrusted workspace manifest labels): ${hints.join(', ')}.`
-    );
-  }
-
-  queueServerBootstrap(inputTokens: number): boolean {
-    if (this.serverBootstrapRequested || this.correctionRounds >= this.maxCorrectionRounds) return false;
-    if (!this.canReserveCorrection(inputTokens)) return false;
-    this.serverBootstrapRequested = true;
-    this.queueCorrection();
-    return true;
-  }
-
-  clearInterruptedReview(generation: number): void {
-    if (this.lastQaGeneration === generation) {
-      this.lastQaGeneration = undefined;
-      this.lastQaTargetKey = undefined;
-    }
-    this.passiveReviewAttempted = false;
-    this.lastReviewTransportError = false;
-    if (
-      this.reviewed?.generation === generation &&
-      this.reviewed.finding.summary === 'The independent review stopped at its time or usage limit.'
-    ) {
-      this.reviewed = undefined;
-    }
-  }
-
-  async review(
-    verdict: VerificationVerdict,
-    selection: Selection,
-    parentSignal: AbortSignal,
-    window: number,
-    maxOutputTokens?: number,
-    maxEstimatedCostUSD?: number,
-    onProgress?: (verdict: VerificationVerdict) => void,
-    onProbe?: (callId: string, probe: VerificationProbe) => void,
-    proactiveOptions?: ProactiveQaOptions,
-  ): Promise<
-    | {
-        usage: Usage;
-        stepsUsed: number;
-        toolCallsUsed: number;
-        selection?: Selection;
-        qaUnavailableReason?: string;
-      }
-    | undefined
-  > {
-    this.lastReviewTransportError = false;
-    if (!this.reviewer) return;
-    const effectiveMode = this.effectiveQaMode();
-    const exploratory = effectiveMode !== 'off';
-    const qaMode = exploratory && this.hasQaProgress() ? effectiveMode : undefined;
-    const proactive = proactiveOptions?.proactive === true;
-    if (proactive) {
-      if (!qaMode) return;
-      parentSignal.throwIfAborted();
-    } else if (exploratory) {
-      if (this.lastQaGeneration === verdict.generation || (!qaMode && this.lastQaGeneration !== undefined)) return;
-    } else if (
-      !this.settings.independentReview ||
-      this.passiveReviewAttempted ||
-      this.mode !== 'adaptive' ||
-      verdict.risk !== 'high'
-    )
-      return;
-    const criteria = verdict.criteria.filter(
-      c =>
-        c.binding &&
-        (exploratory ||
-          (c.status !== 'pass' &&
-            (c.oracles.some(o => o.status === 'modified') ||
-              (c.requiresFreshEvidence && (c.status === 'fail' || c.status === 'unknown'))))),
-    );
-    const scope = this.effectiveChangedPaths(undefined, proactive || this.manualRerun);
-    const changedPaths = qaMode
-      ? this.qaPaths(scope.toReversed()).reverse()
-      : scope.filter(path => this.redact(path) === path).slice(-64);
-    const extraUrl = proactive ? proactiveOptions?.extraUrl : undefined;
-    const focus =
-      proactive && proactiveOptions?.focus ? this.cleanQaText(proactiveOptions.focus, 800).trim() : undefined;
-    const requestedScenarios = proactive
-      ? proactiveOptions?.requestedScenarios
-          ?.slice(0, 8)
-          .map(text => this.cleanQaText(text, 400).trim())
-          .filter(Boolean)
-      : undefined;
-    const servers = qaMode === 'interactive' ? this.liveServerUrls() : [];
-    const targetUrls = this.qaTargetUrls(servers, extraUrl);
-    const hasQaTarget = proactive && !!(targetUrls.length || focus || requestedScenarios?.length);
-    const hasQaScope = (!!qaMode && changedPaths.length > 0) || hasQaTarget;
-    if (!criteria.length && !hasQaScope) return;
-    const targetKey = JSON.stringify([verdict.generation, targetUrls]);
-    if (qaMode && !proactive) {
-      // An ordinary question without verification work should not start a background QA review.
-      if (!this.manualRerun && !hasQaScope && !this.hasTurnWrites(verdict.generation)) {
-        const current = criteria.filter(c => c.acceptedSeq >= this.openedSeq);
-        if (current.length && current.every(c => !hasMechanicalCheck(c) && /[?？]$/u.test(c.text.trimEnd()))) return;
-      }
-      if (this.settings.qaSubagent === undefined && !this.manualRerun && !hasQaScope && !criteria.some(c => c.runtime))
-        return;
-      if (!this.qaMechanicalChecksSettled(criteria)) return;
-    }
-    const previousQaGeneration = this.lastQaGeneration;
-    const previousQaTargetKey = this.lastQaTargetKey;
-    if (!proactive) {
-      if (exploratory) {
-        this.lastQaGeneration = verdict.generation;
-        this.lastQaTargetKey = targetKey;
-      } else this.passiveReviewAttempted = true;
-    }
-    if (!this.baseline) this.reserveRemainingTurn();
-    const preparingAt = Date.now();
-    const used = this.used();
-    const interactive = qaMode === 'interactive';
-    const explicitInteractive = interactive && this.settings.qaSubagent === 'interactive';
-    const remainingSteps = Math.max(1, (this.limits.maxSteps ?? Infinity) - used.steps);
-    const remainingCalls = Math.max(0, (this.limits.maxToolCalls ?? Infinity) - used.toolCalls);
-    const maxSteps = exploratory ? Math.min(interactive ? Infinity : 5, remainingSteps) : 1;
-    const maxToolCalls = exploratory ? Math.min(interactive ? Infinity : 12, remainingCalls) : 0;
-    const tokens = Math.min(explicitInteractive ? Infinity : window, (this.limits.maxTokens ?? Infinity) - used.tokens);
-    const timeAvailable = (this.limits.maxDurationMs ?? Infinity) - used.durationMs;
-    const cost = Math.min((this.limits.maxCostUSD ?? Infinity) - used.knownCostUSD, maxEstimatedCostUSD ?? Infinity);
-    if (this.exhausted() || cost <= 0 || timeAvailable <= 0 || (maxOutputTokens ?? Infinity) < 32) return;
-    const packet = reviewPacket(
-      criteria,
-      verdict.evidence,
-      this.redact,
-      Math.min(3_000, Math.floor((Math.min(tokens, window) - 800) / 2)),
-      hasQaScope,
-    );
-    const duration = timeAvailable - (Date.now() - preparingAt);
-    if (!packet || duration <= 0) return;
-    const allowedTerminalCommands = [
-      ...new Set(
-        [...this.binding.values()].flatMap(c => {
-          if (c.runtime?.kind !== 'terminal' || typeof c.runtime.command !== 'string') return [];
-          const trimmed = c.runtime.command.trim();
-          return trimmed ? [trimmed] : [];
-        }),
-      ),
-    ];
-    const qaBrowser = verificationQaBrowserSchema.safeParse(this.settings.qaBrowser).data;
-    const liveServerUrls = proactive
-      ? targetUrls.filter(url => verificationLoopbackUrlSchema.safeParse(url).success)
-      : servers;
-    const allowedBrowserOrigins = this.browserOrigins([
-      ...this.declaredBrowserUrls(),
-      ...(qaBrowser?.baseUrl ? [qaBrowser.baseUrl] : []),
-      ...liveServerUrls,
-      ...(extraUrl ? [extraUrl] : []),
-    ]);
-    const successfulProbeCalls = new Set<string>();
-    if (proactive) {
-      this.proactiveQaRuns++;
-      this.lastQaGeneration = verdict.generation;
-      this.lastQaTargetKey = targetKey;
-    }
-    this.baseline ??= {...this.total};
-    const signal = Number.isFinite(duration)
-      ? AbortSignal.any([parentSignal, AbortSignal.timeout(duration)])
-      : parentSignal;
-    let response: Awaited<ReturnType<VerificationReviewerPort['review']>> | undefined;
-    let active = true;
-    try {
-      response = await untilAborted(
-        () =>
-          this.reviewer!.review(
-            {
-              selection,
-              observationPacket: packet.packet,
-              budget: {
-                maxSteps,
-                maxToolCalls,
-                maxTokens: tokens,
-                maxDurationMs: duration,
-                ...(Number.isFinite(cost) ? {maxCostUSD: Math.min(cost, 1000)} : {}),
-              },
-              ...(explicitInteractive ? {contextWindowTokens: window} : {}),
-              maxOutputTokens,
-              ...(this.settings.exploratory !== undefined ? {exploratory} : {}),
-              ...(qaMode
-                ? {
-                    qaMode,
-                    ...(this.settings.qaModel ? {qaModel: this.settings.qaModel} : {}),
-                    ...(qaBrowser ? {qaBrowser} : {}),
-                    ...(liveServerUrls.length ? {liveServerUrls} : {}),
-                    ...(allowedTerminalCommands.length ? {allowedTerminalCommands} : {}),
-                    ...(allowedBrowserOrigins.length ? {allowedBrowserOrigins} : {}),
-                    ...(focus ? {focus} : {}),
-                    ...(requestedScenarios?.length ? {requestedScenarios} : {}),
-                    onProgress:
-                      onProgress &&
-                      (activity => {
-                        if (!active || signal.aborted) return;
-                        const parsed = verificationQaActivitySchema.safeParse(activity).data;
-                        if (!parsed) return;
-                        this.currentQaActivity = {
-                          ...parsed,
-                          ...(parsed.tool ? {tool: this.cleanQaText(parsed.tool, 80)} : {}),
-                          ...(parsed.detail ? {detail: this.cleanQaText(parsed.detail, 200)} : {}),
-                        };
-                        onProgress(this.verdict('in_progress'));
-                      }),
-                    onProbe:
-                      onProbe &&
-                      ((callId, probe, status) => {
-                        if (!active || signal.aborted) return;
-                        const ledger = this.source();
-                        if (ledger && generationAt(ledger) !== verdict.generation && !authorizationDenial(probe))
-                          return;
-                        const parsed = verificationProbeSchema.safeParse(probe).data;
-                        if (parsed) {
-                          onProbe(callId, parsed);
-                          if ((status === undefined || status === 'ok') && !authorizationDenial(parsed))
-                            successfulProbeCalls.add(callId);
-                        }
-                      }),
-                  }
-                : {}),
-              ...(this.surface ? {surface: this.surface} : {}),
-              changedPaths,
-              knownEvidenceIds: [...packet.ids],
-            },
-            signal,
-          ),
-        signal,
-      );
-    } catch {
-      // A failing review never interrupts the host's own verification.
-      this.lastReviewTransportError = !!qaMode && !parentSignal.aborted;
-    } finally {
-      active = false;
-      this.currentQaActivity = undefined;
-    }
-    if (qaMode && signal.aborted && !parentSignal.aborted) this.lastReviewTransportError = true;
-    if (response?.started === false && !this.lastReviewTransportError) {
-      if (proactive) {
-        this.lastQaGeneration = previousQaGeneration;
-        this.lastQaTargetKey = previousQaTargetKey;
-      }
-      return;
-    }
-    const usage = response?.usage ?? {
-      inputTokens: Math.min(tokens - 1, Buffer.byteLength(packet.packet) + 720),
-      outputTokens: 1,
-      costUSD: null,
-    };
-    const overBudget = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) > tokens || knownCostUSD(usage) > cost;
-    const exploration =
-      exploratory && !signal.aborted && !overBudget
-        ? verificationExploratorySchema.safeParse(response?.exploratory).data
-        : undefined;
-    // A new target with no usable result must not turn the previous finding into a cache hit for that target.
-    if (proactive && !exploration) this.lastQaTargetKey = previousQaTargetKey;
-    if (exploration) {
-      const evidenceIds = [...new Set(exploration.evidenceIds)].filter(id => this.redact(id) === id);
-      const knownIds = new Set(evidenceIds.filter(id => id && !/[\p{Cc}\p{Cf}\s]/u.test(id) && !packet.ids.has(id)));
-      const readFiles = new Set(
-        qaMode
-          ? (response?.verifiedReadFiles ?? [])
-              .map(normalizeVerificationQaPath)
-              .filter((path): path is string => !!path)
-          : [],
-      );
-      const files = new Set(
-        qaMode
-          ? [...changedPaths, ...(response?.verifiedFiles ?? []), ...(response?.verifiedReadFiles ?? [])]
-              .map(normalizeVerificationQaPath)
-              .filter((path): path is string => !!path)
-          : [],
-      );
-      const findings =
-        qaMode &&
-        exploration.findings?.flatMap(finding => {
-          const {evidenceId, file: rawFile, line, candidateModule, severity: rawSeverity, ...rest} = finding;
-          const file = rawFile && normalizeVerificationQaPath(rawFile);
-          const attestedFile = file && files.has(file) && this.redact(file) === file ? file : undefined;
-          const attestedId = evidenceId && knownIds.has(evidenceId) ? evidenceId : undefined;
-          if (!attestedFile && !attestedId) return [];
-          const validLine =
-            typeof line === 'number' && Number.isInteger(line) && line > 0 && line <= 1_000_000 ? line : undefined;
-          const canBlock = !!attestedId || (!!attestedFile && readFiles.has(attestedFile) && validLine !== undefined);
-          const severity: 'blocking' | 'advisory' = rawSeverity === 'blocking' && canBlock ? 'blocking' : 'advisory';
-          return [
-            {
-              ...rest,
-              severity,
-              scenario: this.cleanQaText(rest.scenario, 200),
-              symptom: this.cleanQaText(rest.symptom, 300),
-              ...(attestedFile ? {file: attestedFile, ...(validLine === undefined ? {} : {line: validLine})} : {}),
-              ...(attestedId ? {evidenceId: attestedId} : {}),
-              ...(candidateModule ? {candidateModule: this.cleanQaText(candidateModule, 200)} : {}),
-            },
-          ];
-        });
-      const exploratoryStatus =
-        qaMode && exploration.status === 'fail' && !findings?.some(f => f.severity === 'blocking') && !knownIds.size
-          ? 'unknown'
-          : exploration.status;
-      this.explored = {
-        generation: verdict.generation,
-        successfulProbeCalls,
-        finding: {
-          ...exploration,
-          status: exploratoryStatus,
-          summary: this.cleanQaText(exploration.summary, 480),
-          evidenceIds,
-          ...(qaMode
-            ? {
-                mode: qaMode,
-                blocking: this.effectiveQaBlocking(),
-                ...(findings ? {findings} : {}),
-              }
-            : exploration.blocking === undefined
-              ? {}
-              : {blocking: false}),
-        },
-      };
-    } else if (qaMode && this.lastReviewTransportError) {
-      this.explored = {
-        generation: verdict.generation,
-        successfulProbeCalls: new Set(),
-        finding: {
-          status: 'unknown',
-          scenariosPlanned: 0,
-          scenariosRun: 0,
-          mode: qaMode,
-          summary: QA_TRANSPORT_FAILURE,
-          evidenceIds: [],
-        },
-      };
-    }
-    if (proactive && (exploration || this.lastReviewTransportError)) this.qaDeliveredGeneration = verdict.generation;
-    const allowedReviewIds = new Set([
-      ...packet.ids,
-      ...(exploration?.evidenceIds ?? []).filter(id => this.redact(id) === id),
-    ]);
-    if (!exploratory || this.settings.independentReview || response?.finding || !exploration)
-      this.reviewed = {
-        generation: verdict.generation,
-        finding:
-          signal.aborted || overBudget
-            ? {
-                status: 'unknown',
-                summary: 'The independent review stopped at its time or usage limit.',
-                evidenceIds: [],
-              }
-            : advisoryFinding(response?.finding, allowedReviewIds, packet.audited, verdict.evidence, this.redact),
-      };
-    return {
-      usage,
-      stepsUsed: response?.stepsUsed ?? 1,
-      toolCallsUsed: response?.toolCallsUsed ?? 0,
-      ...(response?.selection ? {selection: response.selection} : {}),
-      ...(proactive && !exploration && !this.lastReviewTransportError
-        ? {
-            qaUnavailableReason:
-              signal.aborted || overBudget
-                ? 'QA subagent stopped at the remaining verification budget or time limit.'
-                : 'QA subagent returned no usable result.',
-          }
-        : {}),
-    };
-  }
-
-  private cleanQaText(text: string, limit: number): string {
-    return this.redact(text)
-      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
-      .slice(0, limit);
-  }
-
   private gapKey(verdict: VerificationVerdict): string {
     const evidence = new Map(verdict.evidence.map(item => [item.id, item]));
     return JSON.stringify([
@@ -2173,14 +1262,6 @@ export class VerificationTurn {
           const stackModule = probe && failureStackModule(probe, this.redact);
           return [c.id, c.status, c.reason, c.oracles.map(o => o.status), error, stackModule];
         }),
-      ...(isBlockingVerificationQaFailure(verdict.exploratory)
-        ? [
-            verdict.exploratory?.findings
-              ?.filter(f => f.severity === 'blocking')
-              .map(f => JSON.stringify([f.scenario, f.symptom, f.file, f.line, f.candidateModule]))
-              .sort(),
-          ]
-        : []),
     ]);
   }
 
@@ -2188,22 +1269,15 @@ export class VerificationTurn {
     for (const criterion of verdict.criteria)
       if (criterion.status === 'pass') this.everPassedCriteria.add(criterion.id);
     if (verdict.status === 'pass') return 'verified';
-    const qaFailed = isBlockingVerificationQaFailure(verdict.exploratory);
-    if (!verdict.required && !qaFailed) return 'reported';
+    if (!verdict.required) return 'reported';
     if (verdict.evidence.some(item => authorizationDenial(item.probe))) return 'unavailable';
     if (verdict.criteria.some(c => c.binding && c.flaky)) return 'flaky';
-    if (this.mode === 'adaptive' && !qaFailed) {
-      const gaps = adaptiveGaps(verdict);
-      if (!gaps.length) return 'reported';
-      if (gaps.every(c => c.status === 'blocked')) return 'unavailable';
-    } else if (this.mode !== 'strict' && verdict.status !== 'fail') return 'reported';
     const gap = this.gapKey(verdict);
     if (this.seenGapKeys.has(gap)) return 'repeated_failure';
     if (!room || this.correctionRounds >= this.maxCorrectionRounds) return 'budget';
     if (!this.canReserveCorrection(inputTokens)) return 'budget';
     if (!hasTools) return 'unavailable';
     this.seenGapKeys.add(gap);
-    if (verdict.exploratory?.mode) this.qaDeliveredGeneration = verdict.generation;
     this.queueCorrection();
     return 'in_progress';
   }
@@ -2224,12 +1298,6 @@ export class VerificationTurn {
       (this.limits.maxDurationMs ?? LIMITS.maxDurationMs) - this.used().durationMs,
     );
   }
-}
-
-function adaptiveGaps(verdict: VerificationVerdict): VerificationCriterion[] {
-  return verdict.criteria.filter(
-    c => c.binding && c.status !== 'pass' && (c.status === 'fail' || c.requiresFreshEvidence),
-  );
 }
 
 export function shouldAppendVerificationStatus(verdict: VerificationVerdict, hasTurnWrites: boolean): boolean {

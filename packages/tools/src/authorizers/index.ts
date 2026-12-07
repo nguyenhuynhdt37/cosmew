@@ -18,7 +18,6 @@ import {
   stateWritePolicyHandler,
   verificationHttpPolicyHandler,
   verificationPlanPolicyHandler,
-  verificationQaPolicyHandler,
   webFetchPolicyHandler,
   webSearchPolicyHandler,
 } from './network-mcp-auth';
@@ -61,7 +60,6 @@ export const POLICY_HANDLERS = {
   'state-write': stateWritePolicyHandler,
   'settings-read': settingsReadPolicyHandler,
   'verification-plan': verificationPlanPolicyHandler,
-  'verification-qa': verificationQaPolicyHandler,
   state: statePolicyHandler,
   question: statePolicyHandler,
   agent: agentPolicyHandler,

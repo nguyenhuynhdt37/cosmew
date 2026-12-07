@@ -2,8 +2,24 @@
 import {callClient} from '../../hooks/client-call';
 import {CosmewError, isCodingModel, providerSchema, type ModelInfo, type Provider} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
-import type {JSX} from '@opentui/solid';
-import {PickerDialog, type DialogProps} from '../picker';
+import {createMemo, createSignal, For, Show, type JSX} from 'solid-js';
+import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTheme} from '../../contexts/theme';
+import {
+  Box,
+  BreadcrumbBar,
+  ListPicker,
+  MasterDetailPane,
+  Text,
+  TextLine,
+  canSplitMasterDetail,
+  safeText,
+  useDialogRows,
+  useUiTheme,
+  wrapText,
+  type PickerItem,
+} from '../../ui';
+import {Dialog, PickerDialog, useDialogSize, type DialogProps} from '../picker';
 import {modelLimitsLabel} from '../../../core/features/models/logic';
 import {
   describeProviderError,
@@ -500,9 +516,147 @@ export async function submitCustomStep(
   return false;
 }
 
+function customProtocolLabel(protocol: CustomProtocol): string {
+  switch (protocol) {
+    case 'responses':
+      return 'OpenAI responses';
+    case 'anthropic':
+      return 'Anthropic messages';
+    default:
+      return 'OpenAI chat completions';
+  }
+}
+
+function customAuthLabel(auth: CustomAuthChoice): string {
+  switch (auth) {
+    case 'env':
+      return 'Environment variable';
+    case 'none':
+      return 'No authentication';
+    default:
+      return 'API key (OS keyring)';
+  }
+}
+
+function customStepProgress(st: ConnectProviderState): string | undefined {
+  const total = st.custom.authChoice === 'none' ? 7 : 8;
+  switch (st.step) {
+    case 'custom-name':
+      return `Step 1 of ${total} · Display name`;
+    case 'custom-id':
+      return `Step 2 of ${total} · Provider slug`;
+    case 'custom-url':
+      return `Step 3 of ${total} · Base URL`;
+    case 'custom-protocol':
+      return `Step 4 of ${total} · Wire protocol`;
+    case 'custom-auth':
+      return `Step 5 of ${total} · Authentication`;
+    case 'custom-api-key':
+      return `Step 6 of ${total} · API key`;
+    case 'custom-env':
+      return `Step 6 of ${total} · Environment variable`;
+    case 'custom-models-mode':
+      return `Step ${st.custom.authChoice === 'none' ? 6 : 7} of ${total} · Model source`;
+    case 'custom-models-pick':
+    case 'custom-models-manual':
+      return `Step ${total} of ${total} · Model selection`;
+    default:
+      return undefined;
+  }
+}
+
+/** Live read-only summary card for Custom Provider Wizard. Never renders raw secret values. */
+export function CustomProviderSummaryCard(props: {
+  state: ConnectProviderState;
+  width: number;
+  hasCustomApiKey?: boolean;
+  highlightedModel?: ModelInfo;
+  highlightedOption?: PickerItem;
+}) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const muted = () => theme.color('foregroundMuted');
+  const custom = () => props.state.custom;
+  const progress = () => customStepProgress(props.state);
+
+  const credentialStatus = () => {
+    const draft = custom();
+    if (draft.authChoice === 'none') return 'None (no credential stored)';
+    if (draft.authChoice === 'env') return draft.envKey ? `$${safeText(draft.envKey)}` : '(pending env var name)';
+    if (props.hasCustomApiKey) return 'Entered (staged for OS keyring)';
+    return draft.editingId ? 'Keep existing OS keyring key' : 'Pending (OS keyring only)';
+  };
+
+  const modelsSummary = () => {
+    const draft = custom();
+    if (draft.models.length > 0) {
+      const preview = draft.models.slice(0, 3).map(safeText).join(', ');
+      return `${draft.models.length} saved (${preview}${draft.models.length > 3 ? ', …' : ''})`;
+    }
+    if (draft.fetchedModels.length > 0) {
+      return `${draft.fetchedModels.length} fetched via GET /models`;
+    }
+    return '(pending)';
+  };
+
+  return (
+    <Box flexDirection="column" width={props.width} minWidth={0}>
+      <Text bold color={ui.color('rule')} wrap="truncate-end">
+        {custom().editingId ? 'Edit custom provider' : 'Custom provider summary'}
+      </Text>
+      <Show when={progress()}>{label => <TextLine color={muted()}>{label()}</TextLine>}</Show>
+      <Box marginTop={1} flexDirection="column" minWidth={0}>
+        <TextLine>{`Name: ${custom().name ? safeText(custom().name) : '(pending)'}`}</TextLine>
+        <TextLine>{`Slug: ${custom().id ? safeText(custom().id) : '(pending)'}`}</TextLine>
+        <TextLine>{`URL: ${custom().baseURL ? safeText(custom().baseURL) : '(pending)'}`}</TextLine>
+        <TextLine>{`Protocol: ${customProtocolLabel(custom().protocol)}`}</TextLine>
+        <TextLine>{`Auth: ${customAuthLabel(custom().authChoice)}`}</TextLine>
+        <TextLine color={props.hasCustomApiKey || custom().envKey ? theme.color('success') : muted()}>
+          {`${custom().authChoice === 'env' ? 'Env var' : 'Keyring'}: ${credentialStatus()}`}
+        </TextLine>
+        <TextLine>{`Models: ${modelsSummary()}`}</TextLine>
+      </Box>
+      <Show when={props.highlightedModel}>
+        {model => (
+          <Box marginTop={1} flexDirection="column" minWidth={0}>
+            <Text bold color={ui.color('accent')} wrap="truncate-end">
+              {safeText(model().id)}
+            </Text>
+            <Show when={modelLimitsLabel(model()) || model().name}>
+              {meta => <TextLine color={muted()}>{safeText(meta())}</TextLine>}
+            </Show>
+          </Box>
+        )}
+      </Show>
+      <Show when={!props.highlightedModel && props.highlightedOption?.description}>
+        {desc => (
+          <Box marginTop={1} flexDirection="column" minWidth={0}>
+            <For each={wrapText(safeText(desc()), Math.max(16, props.width - 2))}>
+              {line => <TextLine color={muted()}>{line}</TextLine>}
+            </For>
+          </Box>
+        )}
+      </Show>
+      <Box marginTop={1} flexDirection="column" minWidth={0}>
+        <For
+          each={wrapText(
+            'Writes provider entry to ~/.cosmew/config.toml. API keys stay in OS keyring and are never written in plaintext.',
+            Math.max(16, props.width - 2),
+          )}
+        >
+          {line => <TextLine color={muted()}>{line}</TextLine>}
+        </For>
+      </Box>
+    </Box>
+  );
+}
+
 export function CustomModelsPickView(props: {
   title: string;
   dialogProps: DialogProps;
+  state?: ConnectProviderState;
+  hasCustomApiKey?: boolean;
+  busy?: boolean;
   onboardingStep?: string;
   visibleRows?: number;
   footer?: JSX.Element;
@@ -512,40 +666,119 @@ export function CustomModelsPickView(props: {
   onCancel: () => void;
   onSelectId: (id: string) => void;
 }) {
+  const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
+  const size = useDialogSize(props.dialogProps);
+  const [highlightedId, setHighlightedId] = createSignal<string>();
+
+  const items = createMemo<PickerItem[]>(() => [
+    {
+      id: '__all',
+      label: `Use all ${props.models.length} fetched models`,
+      description: 'Save full list and select the first model',
+      group: 'Quick save',
+    },
+    ...props.models.map(model => ({
+      id: model.id,
+      label: model.id,
+      description: modelLimitsLabel(model) || model.name,
+      keywords: `${model.id} ${model.name}`,
+      group: 'Fetched models',
+    })),
+    {
+      id: '__manual',
+      label: 'Enter model IDs manually',
+      group: 'Other',
+    },
+  ]);
+
+  const highlightedModel = createMemo(() => {
+    const id = highlightedId();
+    return id ? props.models.find(m => m.id === id) : undefined;
+  });
+
+  const canSplit = () =>
+    !props.onboardingStep &&
+    Boolean(props.state) &&
+    canSplitMasterDetail(Math.max(20, size.width - 4), dialogRows() ?? terminal().rows, 88, 18);
+
   return (
-    <PickerDialog
-      title={props.title}
-      {...props.dialogProps}
-      step={props.onboardingStep}
-      visibleRows={props.visibleRows}
-      footer={props.footer}
-      filterable
-      showSearch
-      placeholder="Search fetched models"
-      hint={props.hint}
-      message={props.message}
-      onCancel={props.onCancel}
-      items={[
-        {
-          id: '__all',
-          label: `Use all ${props.models.length} fetched models`,
-          description: 'Save full list and select the first model',
-          group: 'Quick save',
-        },
-        ...props.models.map(model => ({
-          id: model.id,
-          label: model.id,
-          description: modelLimitsLabel(model) || model.name,
-          keywords: `${model.id} ${model.name}`,
-          group: 'Fetched models',
-        })),
-        {
-          id: '__manual',
-          label: 'Enter model IDs manually',
-          group: 'Other',
-        },
-      ]}
-      onSelect={item => props.onSelectId(item.id)}
-    />
+    <Show
+      when={canSplit()}
+      fallback={
+        <PickerDialog
+          title={props.title}
+          {...props.dialogProps}
+          step={props.onboardingStep}
+          visibleRows={props.visibleRows}
+          footer={props.footer}
+          filterable
+          showSearch
+          placeholder="Search fetched models"
+          hint={props.hint}
+          message={props.message}
+          onCancel={props.onCancel}
+          items={items()}
+          onSelect={item => props.onSelectId(item.id)}
+        >
+          <Show when={!props.onboardingStep}>
+            <BreadcrumbBar
+              backLabel="Back"
+              current={props.title}
+              onBack={props.onCancel}
+              isActive={!props.busy}
+              compact={size.width < 52}
+            />
+          </Show>
+        </PickerDialog>
+      }
+    >
+      <Dialog
+        title={props.title}
+        {...props.dialogProps}
+        visibleRows={props.visibleRows ?? size.visibleRows}
+        footer={props.footer}
+        message={props.message}
+      >
+        <BreadcrumbBar
+          backLabel="Back"
+          current={props.title}
+          onBack={props.onCancel}
+          isActive={!props.busy}
+          compact={size.width < 52}
+        />
+        <MasterDetailPane
+          width={Math.max(20, size.width - 4)}
+          rows={dialogRows() ?? terminal().rows}
+          minSplitWidth={88}
+          minSplitRows={18}
+          masterRatio={0.5}
+          masterMin={42}
+          arrowFocus={false}
+          master={() => (
+            <ListPicker
+              items={items()}
+              isActive={!props.busy}
+              filterable
+              showSearch
+              placeholder="Search fetched models"
+              visibleRows={props.visibleRows ?? size.visibleRows}
+              hint={props.hint ?? undefined}
+              onHighlight={item => setHighlightedId(item.id)}
+              onCancel={props.onCancel}
+              onSelect={item => props.onSelectId(item.id)}
+            />
+          )}
+          detail={detailWidth => (
+            <CustomProviderSummaryCard
+              state={props.state!}
+              width={detailWidth}
+              hasCustomApiKey={props.hasCustomApiKey}
+              highlightedModel={highlightedModel()}
+            />
+          )}
+        />
+      </Dialog>
+    </Show>
   );
 }

@@ -105,21 +105,31 @@ test('canonical panels route aliases, reject unsupported MCP args and respect ac
   const host: CommandHost = {
     client,
     busy: () => busy,
-    open: route => opened.push(route),
+    open: (route, arg) => opened.push(arg ? `${route}:${arg}` : route),
     notice: text => notices.push(text),
     reset() {},
     submit: () => false,
     exit() {},
   };
-  for (const raw of ['/mcp', '/rewind', '/checkpoint', '/undo']) await routeCommand(host, raw);
-  expect(opened).toEqual(['mcp', 'rewind', 'rewind', 'undo']);
+  for (const raw of [
+    '/mcp',
+    '/mcp installed',
+    '/mcp browse',
+    '/mcp add',
+    '/mcp import',
+    '/rewind',
+    '/checkpoint',
+    '/undo',
+  ])
+    await routeCommand(host, raw);
+  expect(opened).toEqual(['mcp', 'mcp:installed', 'mcp:browse', 'mcp:add', 'mcp:import', 'rewind', 'rewind', 'undo']);
   await routeCommand(host, '/mcp reconnect');
-  expect(opened).toHaveLength(4);
+  expect(opened).toHaveLength(8);
   expect(notices.at(-1)).toContain('cosmew mcp --help');
   busy = true;
   await routeCommand(host, '/rewind');
   await routeCommand(host, '/mcp');
-  expect(opened).toHaveLength(4);
+  expect(opened).toHaveLength(8);
   expect(notices.at(-1)).toContain('Cancel the active response');
 });
 

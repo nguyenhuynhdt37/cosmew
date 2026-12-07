@@ -150,6 +150,7 @@ export const DEFAULT_BINDINGS: readonly DefaultBinding[] = [
   b('Global', 'app:toggleTodos', ['ctrl+t'], 'Show or hide the todo checklist'),
   b('Global', 'app:toggleTranscript', ['ctrl+o'], 'Detailed transcript'),
   b('Global', 'app:commandPalette', ['alt+k', 'ctrl+x p'], 'Open command palette'),
+  b('Global', 'app:toggleDisplayMode', ['alt+v'], 'Switch between Fullscreen and Inline display modes'),
   b('Global', 'app:toggleTextSelection', ['ctrl+q'], 'Toggle native text selection and mouse scrolling'),
   b('Global', 'history:search', ['ctrl+r'], 'Search prompt history'),
   ...VIM_COMMANDS.map(({token, keys, description}) =>

@@ -10,6 +10,7 @@ import {
   type Accessor,
 } from 'solid-js';
 import {basename} from 'node:path';
+import type {DisplayMode} from '@cosmew/sdk';
 import {selectRecentSessions} from '../../core/features/welcome/hero-logic';
 import {sessionDisplayCost} from '../../core/features/usage/logic';
 import type {ClientStatus, CosmewClient} from '../contexts/client';
@@ -25,6 +26,8 @@ export interface ShellTelemetryOptions {
   overlay: OverlayRouter;
   terminal: Accessor<{columns: number; rows: number}>;
   fullscreen: () => boolean;
+  inlineActive?: () => boolean;
+  onDisplayModePreferenceChange?: (mode: DisplayMode) => void;
   ready: Accessor<boolean>;
   detailed: Accessor<boolean>;
   transcriptEmpty: () => boolean;
@@ -138,7 +141,19 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
     });
   });
 
-  const showHero = createMemo(() => options.fullscreen() && !options.detailed() && options.transcriptEmpty());
+  createEffect(
+    on(
+      () => preferences().displayMode,
+      (next, prev) => {
+        if (next && prev && next !== prev) options.onDisplayModePreferenceChange?.(next);
+      },
+      {defer: true},
+    ),
+  );
+
+  const showHero = createMemo(
+    () => options.fullscreen() && !options.inlineActive?.() && !options.detailed() && options.transcriptEmpty(),
+  );
   const heroRows = () =>
     Math.max(
       1,
@@ -146,7 +161,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
     );
   const heroContext = createMemo(
     () => {
-      if (!showHero() || !options.ready()) return;
+      if ((!showHero() && !options.inlineActive?.()) || !options.ready() || !options.transcriptEmpty()) return;
       const {activeSessionId, messageCount, activeAccount, workspace} = status();
       return [activeSessionId, messageCount, activeAccount?.id, workspace] as const;
     },

@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Settings
- [Status] Config Usage Stats
- Workspace & access
- Workspace:         /fixture
- Permissions:       default · 0 pending
- Sandbox:           OFF
+ Settings                                                                                                         ✕ Esc
+ [Status]  Config   Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
+ Workspace & access                                          │  Model connection
+ Workspace:         /fixture                                 │  Model:             sample-model
+ Permissions:       default · 0 pending                      │  Provider:          Sample API
+ Sandbox:           OFF                                      │  Account:           Personal
+                                                             │  Login method:      none
+ Session runtime                                             │
+ Session ID:        Not started                              │
+ Backend:           Cosmew agent · Cosmew tools              │
+ MCP servers:       None · /mcp                              │
+ Setting sources:   User settings, Shared project            │
+                    settings, Project local settings         │
 
- Model connection
- Model:             sample-model
- Provider:          Sample API
- Account:           Personal
- Login method:      none
 
- Session runtime
- Session ID:        Not started
- Backend:           Cosmew agent · Cosmew tools
- MCP servers:       None · /mcp
- Setting sources:   User settings, Shared project settings, Project local settings
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Tab/Shift+Tab pages · Esc to close
  d details

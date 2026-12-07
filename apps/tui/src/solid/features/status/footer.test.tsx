@@ -5,8 +5,23 @@ import {createSignal} from 'solid-js';
 import {shortcutColumns} from '../../../core/hooks/keymap/help';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {createClientFixture, ESC, openSolid} from '../../../solid/testing';
+import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {InputScope} from '../../contexts/input-scope';
+import {SolidShell} from '../../shell';
 import {renderSolid} from '../../testing/render-solid';
-import {ComposerFooter, contextLeft, footerSuffix, modeLine, shortcutWidths, type ComposerFooterProps} from '.';
+import {waitForFrame} from '../../testing/wait';
+import {Box} from '../../ui';
+import type {ComposerFooterAction} from '../composer/status';
+import {
+  ComposerFooter,
+  SandboxBanner,
+  SessionModeBanner,
+  contextLeft,
+  footerSuffix,
+  modeLine,
+  shortcutWidths,
+  type ComposerFooterProps,
+} from '.';
 
 test('footer responds to mode, notice, shell and context changes while keeping status visible under idle notice', async () => {
   const [props, setProps] = createSignal<ComposerFooterProps>({mode: 'default', width: 100});
@@ -289,5 +304,167 @@ test('ComposerFooter shows warning auto-compact countdown with live context and 
     expect(compactView.frame()).toStartWith('  Manual');
   } finally {
     await compactView.unmount();
+  }
+});
+
+test('ComposerFooter chips, SandboxBanner and SessionModeBanner dispatch primary left clicks only when active', async () => {
+  const clickText = async (
+    view: Awaited<ReturnType<typeof renderSolid>>,
+    text: string,
+    button: 0 | 1 | 2 = 0,
+    modifiers?: {shift?: boolean; alt?: boolean; ctrl?: boolean},
+  ) => {
+    const lines = view.frame().split('\n');
+    const row = lines.findIndex(line => line.includes(text));
+    expect(row, text).toBeGreaterThanOrEqual(0);
+    const col = Bun.stringWidth(lines[row]!.slice(0, lines[row]!.indexOf(text)));
+    await view.mockMouse.click(col, row, button, modifiers ? {modifiers} : {});
+    await view.flush();
+  };
+
+  const actions: ComposerFooterAction[] = [];
+  let sandboxClicks = 0;
+  let sessionModeClicks = 0;
+  const [scopeActive, setScopeActive] = createSignal(true);
+  const [footerProps, setFooterProps] = createSignal<ComposerFooterProps>({
+    mode: 'acceptEdits',
+    width: 220,
+    model: 'gpt-5.4',
+    effort: 'high',
+    fastMode: true,
+    goalChip: {label: '◎ goal 1/5', active: true},
+    context: {usedTokens: 450000, modelLimitTokens: 500000, remainingUntilAutoCompact: 12},
+    costUSD: 0.05,
+    showHelp: true,
+    shells: 2,
+    transcriptHint: '↑/↓ focus',
+    verificationChip: '✓ verified',
+    onAction: action => actions.push(action),
+  });
+
+  const view = await renderSolid(
+    () => (
+      <InputScope active={scopeActive()}>
+        <Box flexDirection="column">
+          <SandboxBanner enabled count={2} onClick={() => sandboxClicks++} />
+          <SessionModeBanner mode="plan" width={220} onClick={() => sessionModeClicks++} />
+          <ComposerFooter {...footerProps()} />
+        </Box>
+      </InputScope>
+    ),
+    {width: 220, rows: 10},
+  );
+  try {
+    await clickText(view, 'accept edits on');
+    await clickText(view, 'gpt-5.4');
+    await clickText(view, '◐ high');
+    await clickText(view, '⚡ fast');
+    await clickText(view, '◎ goal 1/5');
+    await clickText(view, '450K  90%');
+    await clickText(view, 'compact in 12%');
+    await clickText(view, '/effort');
+    await clickText(view, '? help');
+    await clickText(view, '2 shells');
+    await clickText(view, '↑/↓ focus');
+    await clickText(view, '✓ verified');
+    await clickText(view, 'shift+tab to cycle');
+    expect(actions).toEqual([
+      'mode',
+      'model',
+      'effort',
+      'fast',
+      'goal',
+      'usage',
+      'compact',
+      'effortCommand',
+      'help',
+      'tasks',
+      'transcript',
+      'verification',
+      'cycleMode',
+    ]);
+
+    await clickText(view, 'Sandbox blocked 2 operations');
+    await clickText(view, 'Plan · read-only');
+    expect(sandboxClicks).toBe(1);
+    expect(sessionModeClicks).toBe(1);
+
+    // Non-primary buttons, modified clicks and inactive InputScope must not fire actions.
+    actions.length = 0;
+    await clickText(view, 'gpt-5.4', 2);
+    await clickText(view, 'gpt-5.4', 0, {shift: true});
+    await clickText(view, 'gpt-5.4', 0, {ctrl: true});
+    await clickText(view, 'gpt-5.4', 0, {alt: true});
+    setScopeActive(false);
+    await view.flush();
+    await clickText(view, 'gpt-5.4');
+    await clickText(view, 'Sandbox blocked 2 operations');
+    await clickText(view, 'Plan · read-only');
+    expect(actions).toEqual([]);
+    expect(sandboxClicks).toBe(1);
+    expect(sessionModeClicks).toBe(1);
+
+    // Busy interrupt chip dispatches 'interrupt'.
+    setScopeActive(true);
+    setFooterProps({
+      mode: 'default',
+      width: 80,
+      busy: true,
+      onAction: action => actions.push(action),
+    });
+    await view.flush();
+    await clickText(view, 'Esc to interrupt');
+    expect(actions).toEqual(['interrupt']);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('SolidShell wires status bar chip clicks and bypass warning banner to shell actions', async () => {
+  const clickLastOccurrence = async (view: Awaited<ReturnType<typeof renderSolid>>, text: string) => {
+    const lines = view.frame().split('\n');
+    const row = lines.findLastIndex(line => line.includes(text));
+    expect(row, text).toBeGreaterThanOrEqual(0);
+    const col = Bun.stringWidth(lines[row]!.slice(0, lines[row]!.lastIndexOf(text)));
+    await view.mockMouse.click(col, row);
+    await view.flush();
+  };
+
+  const {client} = dialogFixture();
+  const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 36});
+  try {
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('manual mode on'));
+    expect(client.permissionMode()).toBe('default');
+
+    await clickLastOccurrence(view, 'manual mode on');
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('accept edits on'));
+    expect(client.permissionMode()).toBe('acceptEdits');
+
+    await clickLastOccurrence(view, '? help');
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Help'));
+    await view.press(ESC);
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('accept edits on'));
+
+    await clickLastOccurrence(view, 'sample-model');
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Select model'));
+    await view.press(ESC);
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('accept edits on'));
+  } finally {
+    await view.unmount();
+  }
+
+  // Bypass warning banner and bypass status chip both open /permissions on click.
+  const bypass = dialogFixture({permissionMode: 'bypassPermissions'});
+  const bypassView = await renderSolid(() => <SolidShell />, {client: bypass.client, width: 120, rows: 36});
+  try {
+    await waitForFrame({lastFrame: bypassView.frame}, frame => frame.includes('Bypass active'));
+    await clickLastOccurrence(bypassView, 'Bypass active');
+    await waitForFrame({lastFrame: bypassView.frame}, frame => frame.includes('Permissions'));
+    await bypassView.press(ESC);
+    await waitForFrame({lastFrame: bypassView.frame}, frame => frame.includes('bypass permissions on'));
+    await clickLastOccurrence(bypassView, 'bypass permissions on');
+    await waitForFrame({lastFrame: bypassView.frame}, frame => frame.includes('Permissions'));
+  } finally {
+    await bypassView.unmount();
   }
 });

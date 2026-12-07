@@ -7,17 +7,24 @@ import {useClient} from '../../contexts/client';
 export function useMcpImportSources(configured: () => McpManagedServer[] | undefined) {
   const client = useClient();
   const [scanned, setScanned] = createSignal<McpImportSource[]>([]);
-  const controller = new AbortController();
-  onCleanup(() => controller.abort());
-  onMount(() => {
+  let controller: AbortController | undefined;
+
+  const rescan = () => {
+    controller?.abort();
+    const current = new AbortController();
+    controller = current;
     void client
-      .manageMcp({type: 'import-scan'}, controller.signal)
+      .manageMcp({type: 'import-scan'}, current.signal)
       .then(result => {
-        if (!controller.signal.aborted) setScanned(visibleImportSources(result.importSources ?? []));
+        if (!current.signal.aborted) setScanned(visibleImportSources(result.importSources ?? []));
       })
       .catch(() => undefined);
-  });
-  return createMemo(() => {
+  };
+
+  onMount(rescan);
+  onCleanup(() => controller?.abort());
+
+  const sources = createMemo(() => {
     const names = new Set(configured()?.map(server => server.name));
     return scanned().map(source => ({
       ...source,
@@ -26,4 +33,6 @@ export function useMcpImportSources(configured: () => McpManagedServer[] | undef
       ),
     }));
   });
+
+  return {sources, rescan};
 }

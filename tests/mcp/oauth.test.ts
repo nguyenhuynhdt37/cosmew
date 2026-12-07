@@ -873,3 +873,67 @@ test('re-login after dynamic registration registers a new client for the new eph
   expect(remote.registrations).toBe(2);
   expect(remote.refreshCalls).toBe(2);
 });
+
+test('validateMcpOAuthFetchTarget prefers direct public IPv4 on dual-stack DNS64 and allows public NAT64', async () => {
+  const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth-network');
+  const root = new URL('https://13f.ai/api/mcp');
+  const dualStack = await validateMcpOAuthFetchTarget(root, root, async () => [
+    {address: '64:ff9b::d8c6:4f01', family: 6},
+    {address: '216.198.79.1', family: 4},
+  ]);
+  expect(dualStack).toEqual({address: '216.198.79.1', family: 4});
+
+  const pureNat64Hex = await validateMcpOAuthFetchTarget(root, root, async () => [
+    {address: '64:ff9b::d8c6:4f01', family: 6},
+  ]);
+  expect(pureNat64Hex).toEqual({address: '64:ff9b::d8c6:4f01', family: 6});
+
+  const pureNat64Dotted = await validateMcpOAuthFetchTarget(root, root, async () => [
+    {address: '64:ff9b::216.198.79.1', family: 6},
+  ]);
+  expect(pureNat64Dotted).toEqual({address: '64:ff9b::216.198.79.1', family: 6});
+});
+
+for (const [label, targetUrl, resolved] of [
+  ['NAT64 loopback', 'https://good.example/mcp', [{address: '64:ff9b::7f00:1', family: 6}]],
+  ['NAT64 RFC1918', 'https://good.example/mcp', [{address: '64:ff9b::a00:1', family: 6}]],
+  ['NAT64 link-local', 'https://good.example/mcp', [{address: '64:ff9b::a9fe:a9fe', family: 6}]],
+  ['NAT64 CGNAT', 'https://good.example/mcp', [{address: '64:ff9b::6440:1', family: 6}]],
+  ['NAT64 benchmark', 'https://good.example/mcp', [{address: '64:ff9b::c612:1', family: 6}]],
+  ['NAT64 6to4 relay', 'https://good.example/mcp', [{address: '64:ff9b::c058:6301', family: 6}]],
+  ['local-use NAT64 64:ff9b:1::/48', 'https://good.example/mcp', [{address: '64:ff9b:1::d8c6:4f01', family: 6}]],
+  [
+    'mixed NAT64-private and public DNS',
+    'https://good.example/mcp',
+    [
+      {address: '64:ff9b::7f00:1', family: 6},
+      {address: '216.198.79.1', family: 4},
+    ],
+  ],
+  ['literal NAT64 IPv6 URL', 'https://[64:ff9b::d8c6:4f01]/mcp', []],
+] as const) {
+  test(`validateMcpOAuthFetchTarget rejects ${label}`, async () => {
+    const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth-network');
+    const target = new URL(targetUrl);
+    await expect(validateMcpOAuthFetchTarget(target, target, async () => [...resolved])).rejects.toThrow(
+      'MCP_OAUTH_NETWORK_DENIED',
+    );
+  });
+}
+
+for (const code of ['ENOTFOUND', 'ECONNREFUSED'] as const) {
+  test(`login surfaces transient ${code} network error instead of metadata-unavailable`, async () => {
+    const state = setup(async () => {});
+    const endpoint = 'https://unreachable.example/mcp';
+    const service = new McpOAuthService({
+      store: state.store,
+      openURL: async () => {},
+      lookup: async () => {
+        const error = Object.assign(new Error(`Socket failure: ${code}`), {code});
+        throw error;
+      },
+    });
+    await expect(service.login(endpoint)).rejects.toThrow('Could not reach the MCP server');
+    expect(await service.status(endpoint)).toEqual({status: 'needs-login'});
+  });
+}

@@ -1,25 +1,25 @@
                                                                   │Diff                                               ✕
                                                                   │1 file changed +1 -1           source: Uncommitted ▾
                                                                   │
-                                                                  │❯ M src/parser.ts                              +1 -1
+ ──────────────────────────────────────────────────────────────── │❯ M src/parser.ts                              +1 -1
+  █▄   ▄█                                                         │
+ ▄███████▄  Cosmew v0.2.0                                         │────────────────────────────────────────────────────
+ ██▄███▄██  ● Ready                                               │1/1 src/parser.ts                           modified
+  ▀██▄██▀                                                         │────────────────────────────────────────────────────
+ ──────────────────────────────────────────────────────────────── │@@ -7,1 +7,1 @@
+ Model   sample-model                                             │ 7 -const limit = 3;
+ Mode    Manual · sandbox off                                     │ 7 +const limit = 5;
+ View    Fullscreen                                               │
+ Path    /fixture                                                 │
+ /model · /resume · /view · /sandbox · @file · Shift+Tab          │
+ ──────────────────────────────────────────────────────────────── │
                                                                   │
-                                                                  │────────────────────────────────────────────────────
-                                                                  │1/1 src/parser.ts                           modified
-                                                                  │────────────────────────────────────────────────────
-                                                                  │@@ -7,1 +7,1 @@
-  ╭────────────────────────────────────────────────────────────╮  │ 7 -const limit = 3;
-  │                                                            │  │ 7 +const limit = 5;
-  │                   █▄   ▄█                                  │  │
-  │                  ▄███████▄   Cosmew v0.2.0                 │  │
-  │                  ██▄███▄██   ● Ready                       │  │
-  │                   ▀██▄██▀                                  │  │
-  │  ────────────────────────────────────────────────────────  │  │
-  │  Model   sample-model                                      │  │
-  │  Mode    Manual · sandbox off                              │  │
-  │  Path    /fixture                                          │  │
-  │  /model · /resume · /sandbox · @file · Shift+Tab           │  │
-  │                                                            │  │
-  ╰────────────────────────────────────────────────────────────╯  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
+                                                                  │
                                                                   │
                                                                   │
                                                                   │
@@ -31,10 +31,10 @@
                                                                   │
                                                                   │
                                                                   │tab focus · ctrl+x b source
-                                                                  │ctrl+↑/ctrl+↓ files
+                                                                  │ctrl+↑/ctrl+↓ files · copy
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · alt+k palette · ctrl+r history
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help · fullscreen

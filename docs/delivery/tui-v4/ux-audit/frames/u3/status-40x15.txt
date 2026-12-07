@@ -1,4 +1,3 @@
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
  [Status] Config Usage Stats
@@ -10,6 +9,7 @@
  Model connection
  Model:             sample-model
  Provider:          Sample API
- 1–8 of 20 · ↑/↓ · PgUp/PgDn
+ Account:           Personal
+ 1–9 of 20 · ↑/↓ · PgUp/PgDn
  Tab pages · Esc to close
  d details

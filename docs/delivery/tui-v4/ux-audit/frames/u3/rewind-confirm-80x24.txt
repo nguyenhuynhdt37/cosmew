@@ -1,18 +1,6 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-ℹ Esc again to clear
-
-
-
-
-
-
 ────────────────────────────────────────────────────────────────────────────────
- Rewind · Restore options
+ Rewind · Restore options                                                 ✕ Esc
+ ← Checkpoints / Restore options
  Review the parser limit
    src/parser.ts +1/-1
  Shell, MCP and subagent changes are not restored.
@@ -21,4 +9,16 @@
    3. Restore code only
    4. Summarize from here
    5. Never mind
+
+
+
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────
  Enter select · Esc back

@@ -1,20 +1,22 @@
 /** @jsxImportSource @opentui/solid */
 import {callClient} from '../../hooks/client-call';
-import {createEffect, createSignal, onCleanup, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
 import {useClient} from '../../contexts/client';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
 import {
   Box,
+  ClickableFooterBar,
   DialogBody,
   DialogFrame,
-  KeyHint,
   safeText,
   TextLine,
   truncatePath,
   useDialogRows,
   useUiTheme,
+  type FooterActionItem,
 } from '../../ui';
 import {Onboarding, useOnboarding} from '../onboarding';
 export interface StartupGateOptions {
@@ -166,6 +168,21 @@ export function StartupGate(props: StartupGateProps) {
   const width = () => props.width ?? terminal().columns;
   const rows = () => dialogRows() ?? terminal().rows;
   const spacious = () => rows() >= 18;
+  const enabled = useInputEnabled(() => props.state.showTrust);
+  const footerItems = createMemo<FooterActionItem[]>(() => [
+    {id: 'choose', keys: '↑/↓', label: 'choose'},
+    {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: () => props.state.confirm()},
+    props.state.canGoBack
+      ? {
+          id: 'back',
+          keys: 'Esc',
+          label: 'back',
+          onTrigger: () => {
+            props.state.back();
+          },
+        }
+      : {id: 'exit', keys: 'Esc', label: 'exit', onTrigger: () => props.state.exit()},
+  ]);
   return (
     <>
       <Show when={props.state.error}>
@@ -202,7 +219,11 @@ export function StartupGate(props: StartupGateProps) {
               <Box flexDirection="column" marginTop={spacious() ? 1 : 0}>
                 {['No, exit', 'Yes, I trust this folder'].map((label, i) => (
                   <Box
-                    onMouseDown={() => {
+                    onMouseDown={event => {
+                      if (event.button !== 0 || event.modifiers?.shift || event.modifiers?.alt || event.modifiers?.ctrl)
+                        return;
+                      event.stopPropagation();
+                      if (!enabled()) return;
                       if (props.state.index === i) props.state.confirm(i);
                       else props.state.setIndex(i);
                     }}
@@ -217,13 +238,7 @@ export function StartupGate(props: StartupGateProps) {
                 ))}
               </Box>
             }
-            footer={
-              <KeyHint
-                keys="↑/↓"
-                label={`choose · Enter confirm · ${props.state.canGoBack ? 'Esc back' : 'Esc exit'}`}
-                essential
-              />
-            }
+            footer={<ClickableFooterBar isActive={props.state.showTrust} wrap items={footerItems()} />}
           />
         </Show>
       </Show>

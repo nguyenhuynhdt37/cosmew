@@ -1,15 +1,15 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
+  [All(0)] Active(0) + New
+  Start a new chat with Ctrl+N or
+  click + New Chat to begin a
+  conversation in this workspace.
   ⌕ Filter sessions…
-    fixture
     No saved chats to resume yet.
+
+
+
+
+
+
   Ctrl+N start a chat · Esc close

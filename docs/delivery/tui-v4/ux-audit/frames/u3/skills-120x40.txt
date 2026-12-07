@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks  [Skills]  Agents
-  Tab/Shift+Tab switch tabs
-  Source: .cosmew/skills/review/SKILL.md
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter skills…                                                                                                 │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    Project
-  ❯ /review [Enabled]  Review changes for regressions
-
-  Space/Enter visibility · t sort · Esc save and close
+  Skills                                                                                                         ✕ Esc
+  [All (1)]  Project (1)   Personal (0)   Built-in (0)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  1 skill · 1 enabled · ~10 tokens
+  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
+  │ ⌕ Filter skills…                                  │ │  /review                                                   │
+  ╰───────────────────────────────────────────────────╯ │                                                            │
+    Project                                             │  Details                                                   │
+  ❯ /review [Enabled]                                   │  Visibility  Enabled                                       │
+                                                        │  Source      Project                                       │
+                                                        │  Size        ~10 tokens                                    │
+                                                        │  Model call  Allowed                                       │
+                                                        │  File path   .cosmew/skills/review/SKILL.md                │
+                                                        │                                                            │
+                                                        │  Description                                               │
+                                                        │  Review changes for regressions                            │
+                                                        │                                                            │
+                                                        │  Visibility mode                                           │
+                                                        │  Shown to you and loaded automatically when relevant.      │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Enabled (current)                                       │
+                                                        │    Set Name only                                           │
+                                                        │    Set User only                                           │
+                                                        │    Set Disabled                                            │
+                                                        │    Sort by token size (t)                                  │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        └────────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ move · Space toggle · → actions · t sort · Esc save and close

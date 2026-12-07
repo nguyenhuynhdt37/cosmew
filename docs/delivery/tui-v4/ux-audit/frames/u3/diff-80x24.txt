@@ -1,24 +1,24 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
 ────────────────────────────────────────────────────────────────────────────────
  Diff                                                            1 file +1 -1 ✕
- layer: all                                               source: Uncommitted ▾
+ layer: all            [Copy] [Refresh] [Full]            source: Uncommitted ▾
  ❯ M src/parser.ts                                                        +1 -1
  ──────────────────────────────────────────────────────────────────────────────
  1/1 src/parser.ts · modified · unstaged
  @@ -7,1 +7,1 @@
   7 -const limit = 3;
   7 +const limit = 5;
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────
  ↑/↓ files · enter open · c copy · r refresh · ctrl+x b source · esc close

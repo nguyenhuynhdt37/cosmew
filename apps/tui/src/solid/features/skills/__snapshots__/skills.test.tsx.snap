@@ -3,6 +3,9 @@
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
+  [All(2)] Proj(1) User(1) Sys(0)
+  2 skills · 1 enabled · 1 restricted
+  · ~4 tokens
   INVALID_SKILL
   Source: skills/review
   ╭──────────────────────────────────╮
@@ -12,13 +15,15 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 40 column
   ❯ /audit [Enabled]      Audit state
     Personal
     /review [User only …  Review chan…
-
   Space toggle · Esc save and close"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
+  [All (2)]  Project (1)   Personal (1)   Built-in (0)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  2 skills · 1 enabled · 1 restricted · ~4 tokens
   INVALID_SKILL
   Source: skills/review
   ╭──────────────────────────────────────────────────────────────────────────╮
@@ -28,22 +33,39 @@ exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 80 column
   ❯ /audit [Enabled]              Audit state
     Personal
     /review [User only · locked]  Review changes
-
   Space/Enter visibility · t sort · Esc save and close"
 `;
 
 exports[`SkillsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Skills
+  [All (2)]  Project (1)   Personal (1)   Built-in (0)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  2 skills · 1 enabled · 1 restricted · ~4 tokens
   INVALID_SKILL
-  Source: skills/review
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter skills…                                                                                                 │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    Project
-  ❯ /audit [Enabled]              Audit state
-    Personal
-    /review [User only · locked]  Review changes
-
-  Space/Enter visibility · t sort · Esc save and close"
+  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
+  │ ⌕ Filter skills…                                  │ │  /audit                                                    │
+  ╰───────────────────────────────────────────────────╯ │                                                            │
+    Project                                             │  Details                                                   │
+  ❯ /audit [Enabled]                                    │  Visibility  Enabled                                       │
+    Personal                                            │  Source      Project                                       │
+    /review [User only · locked]                        │  Size        ~4 tokens                                     │
+                                                        │  Model call  Allowed                                       │
+                                                        │  File path   skills/review                                 │
+                                                        │                                                            │
+                                                        │  Description                                               │
+                                                        │  Audit state                                               │
+                                                        │                                                            │
+                                                        │  Visibility mode                                           │
+                                                        │  Shown to you and loaded automatically when relevant.      │
+                                                        │  ⚠ INVALID_SKILL                                           │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Enabled (current)                                       │
+                                                        │    Set Name only                                           │
+                                                        │    Set User only                                           │
+                                                        │    Set Disabled                                            │
+                                                        │    Sort by token size (t)                                  │
+                                                        └────────────────────────────────────────────────────────────┘
+  ↑/↓ move · Space toggle · → actions · t sort · Esc save and close"
 `;

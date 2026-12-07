@@ -143,24 +143,27 @@ const done = {text: 'Done.'};
 const commandFor = (file: string) =>
   process.platform === 'win32' ? `bun ${file}` : `exec '${process.execPath.replaceAll("'", "'\\''")}' ${file}`;
 
-test.each(['off', 'light'] as const)(
+test.each(['off', 'strict'] as const)(
   '%s gates product hints and probe schemas without changing instructions',
   async mode => {
     let calls = 0;
     let activeRuntime!: NativeCommandRuntime;
-    const h = makeHarness(workspace(), {
-      tools: 'exec_command',
-      verification: {mode, budget: {maxSteps: 0}},
-      commandRuntime: root => (activeRuntime = native(root)),
-      verificationSurface: root => async () => {
-        calls++;
-        return detectProductSurface(root);
-      },
-    });
-    cleanup.push(h.close);
-    write(h.workspace, 'package.json', '{"dependencies":{"hono":"*","ink":"*"}}');
-    const mechanical = await h.send('Run `bun test tests/cart.test.ts`.', [done]);
-    const prose = await h.send('Check that the checkout API works and that the terminal menu is usable.', [done]);
+    const make = () => {
+      const h = makeHarness(workspace(), {
+        tools: 'exec_command',
+        verification: {mode, budget: {maxSteps: 0}},
+        commandRuntime: root => (activeRuntime = native(root)),
+        verificationSurface: root => async () => {
+          calls++;
+          return detectProductSurface(root);
+        },
+      });
+      cleanup.push(h.close);
+      write(h.workspace, 'package.json', '{"dependencies":{"hono":"*","ink":"*"}}');
+      return h;
+    };
+    const mechanical = await make().send('Run `bun test tests/cart.test.ts`.', [done]);
+    const prose = await make().send('Check that the checkout API works and that the terminal menu is usable.', [done]);
     const named = (name: string) => expect.objectContaining({function: expect.objectContaining({name})});
     const system = (turn: typeof mechanical) => turn.requests[0]?.messages.find(message => message.role === 'system');
     for (const name of probeNames) expect(mechanical.requests[0]?.tools).not.toContainEqual(named(name));

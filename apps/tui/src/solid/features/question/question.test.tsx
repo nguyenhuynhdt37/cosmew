@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {renderSolid} from '../../testing/render-solid';
+import {stringCells} from '../../ui';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {QuestionDialog} from '.';
 const DOWN = '\x1b[B',
@@ -241,5 +242,115 @@ test('numeric shortcuts, multi-select Enter on custom answer, Esc exiting typing
     await view.unmount();
     fixture.client.dismissQuestion(fixture.client.listPendingQuestions()[0]?.questionId ?? '');
     await secondOutcome;
+  }
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('question footer buttons activate Enter, Tab, and Esc safely while option clicks only highlight', async () => {
+  const fixture = dialogFixture();
+  fixture.client.setUserInputAvailable(true);
+  const outcome = fixture.client.askUser([
+    {
+      id: 'first',
+      header: 'First',
+      question: 'Pick first mode',
+      options: [
+        {label: 'Fast', description: 'Quick'},
+        {label: 'Thorough', description: 'Deep'},
+      ],
+    },
+    {
+      id: 'second',
+      header: 'Second',
+      question: 'Pick second mode',
+      options: [
+        {label: 'Auto', description: 'Automatic'},
+        {label: 'Manual', description: 'Manual'},
+      ],
+    },
+  ]);
+  const view = await renderSolid(() => <QuestionDialog width={80} />, {client: fixture.client, width: 80, rows: 30});
+  try {
+    // Clicking option 2 only moves highlight without answering or advancing tabs.
+    const thoroughPos = locateText(view.frame(), '2. Thorough');
+    await view.mockMouse.click(thoroughPos.col, thoroughPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('❯ 2. Thorough');
+    expect(view.frame()).toContain('Question 1/2 · First');
+
+    // Clicking Enter select on footer confirms highlighted option and moves to tab 2.
+    const enterPos = locateText(view.frame(), 'Enter select');
+    await view.mockMouse.click(enterPos.col, enterPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Question 2/2 · Second');
+    expect(view.frame()).toContain('☒ First');
+
+    // Clicking Tab/←/→ questions on footer advances to Review tab, then cycles back to First -> Second.
+    const tabPos = locateText(view.frame(), 'Tab/←/→ questions');
+    await view.mockMouse.click(tabPos.col, tabPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Review your answers');
+    const reviewTabPos = locateText(view.frame(), 'Tab/←/→ questions');
+    await view.mockMouse.click(reviewTabPos.col, reviewTabPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Question 1/2 · First');
+    const tabBackPos = locateText(view.frame(), 'Tab/←/→ questions');
+    await view.mockMouse.click(tabBackPos.col, tabBackPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Question 2/2 · Second');
+
+    // Highlight option 2 on Second, confirm with Enter select, then confirm Submit via Enter select on Review.
+    const manualPos = locateText(view.frame(), '2. Manual');
+    await view.mockMouse.click(manualPos.col, manualPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('❯ 2. Manual');
+    expect(view.frame()).toContain('Question 2/2 · Second');
+
+    const enterPos2 = locateText(view.frame(), 'Enter select');
+    await view.mockMouse.click(enterPos2.col, enterPos2.row);
+    await view.flush();
+    expect(view.frame()).toContain('Review your answers');
+
+    const submitPos = locateText(view.frame(), 'Enter select');
+    await view.mockMouse.click(submitPos.col, submitPos.row);
+    await view.flush();
+    expect(await outcome).toEqual({
+      kind: 'answered',
+      answers: {first: {answers: ['Thorough']}, second: {answers: ['Manual']}},
+    });
+  } finally {
+    await view.unmount();
+  }
+
+  // Esc stop editing exits free-text typing without dismissing; Esc cancel then dismisses.
+  const fixture2 = dialogFixture();
+  fixture2.client.setUserInputAvailable(true);
+  const outcome2 = fixture2.client.askUser(questions);
+  const view2 = await renderSolid(() => <QuestionDialog width={80} />, {client: fixture2.client, width: 80, rows: 30});
+  try {
+    const otherPos = locateText(view2.frame(), '3. Type something.');
+    await view2.mockMouse.click(otherPos.col, otherPos.row);
+    await view2.flush();
+    await view2.press('Draft');
+    expect(view2.frame()).toContain('Esc stop editing');
+    const stopPos = locateText(view2.frame(), 'Esc stop editing');
+    await view2.mockMouse.click(stopPos.col, stopPos.row);
+    await view2.flush();
+    expect(fixture2.client.listPendingQuestions()).toHaveLength(1);
+    expect(view2.frame()).toContain('Esc cancel');
+
+    const cancelPos = locateText(view2.frame(), 'Esc cancel');
+    await view2.mockMouse.click(cancelPos.col, cancelPos.row);
+    await view2.flush();
+    expect(await outcome2).toEqual({kind: 'dismissed'});
+  } finally {
+    await view2.unmount();
   }
 });

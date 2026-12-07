@@ -164,3 +164,78 @@ test('RewindDialog Summarize input supports cursor editing, Ctrl+V paste, and sl
     await view.unmount();
   }
 });
+
+test('RewindDialog confirm and summarize views render 2-column checkpoint card at wide width and return on BreadcrumbBar click', async () => {
+  const cp = sampleCheckpoint({
+    prompt: 'Refactor parser limits and add streaming safeguard tests',
+    text: 'Refactor parser limits and add streaming safeguard tests',
+  });
+  const unRestorable = sampleCheckpoint({
+    id: 'cp-chat-only',
+    prompt: 'Explain architecture',
+    text: 'Explain architecture',
+    fileChanges: [],
+    files: 0,
+    restorable: false,
+  });
+  const fixture = dialogFixture({
+    startSession: () => ({id: 's', selection, messages: []}),
+    checkpoints: () => [unRestorable, cp],
+  });
+  fixture.client.createSession();
+
+  const clickText = async (view: Awaited<ReturnType<typeof renderSolid>>, needle: string) => {
+    const lines = view.frame().split('\n');
+    const y = lines.findIndex(line => line.includes(needle));
+    expect(y).toBeGreaterThanOrEqual(0);
+    const x = lines[y]!.indexOf(needle) + 1;
+    await view.mockMouse.click(x, y);
+    await view.flush();
+  };
+
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={28}>
+        <RewindDialog width={116} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 116, rows: 28},
+  );
+  try {
+    // Select restorable checkpoint (index 1) -> Enter restore options
+    await view.press(UP);
+    await view.press(ENTER);
+    const confirmFrame = view.frame();
+    expect(confirmFrame).toContain('← Checkpoints / Restore options');
+    expect(confirmFrame).toContain('Checkpoint details');
+    expect(confirmFrame).toContain('Refactor parser limits and add streaming safeguard');
+    expect(confirmFrame).toContain('tests');
+    expect(confirmFrame).toContain('Affected files: 2');
+    expect(confirmFrame).toContain('src/parser.ts +12/-4');
+    expect(confirmFrame).toContain('1. Restore code and conversation');
+    expect(confirmFrame).toContain('5. Never mind');
+
+    // Enter Summarize mode in 2-column layout and edit with left arrow (arrowFocus={false} preserves cursor)
+    await view.press('4');
+    expect(view.frame()).toContain('Optional focus');
+    expect(view.frame()).toContain('Checkpoint details');
+    await view.press('ab');
+    await view.press(LEFT);
+    await view.press('X');
+    expect(view.frame()).toContain('aX▏b');
+
+    // Click BreadcrumbBar returns directly to Checkpoints list
+    await clickText(view, '← Checkpoints');
+    expect(view.frame()).toContain('Enter review restore options · Esc cancel');
+    expect(view.frame()).not.toContain('← Checkpoints / Restore options');
+
+    // Non-restorable checkpoint displays code restore warning in right column
+    await view.press(UP);
+    await view.press(ENTER);
+    expect(view.frame()).toContain('⚠ Code restore is unavailable for this checkpoint.');
+    await clickText(view, '← Checkpoints');
+    expect(view.frame()).toContain('Enter review restore options · Esc cancel');
+  } finally {
+    await view.unmount();
+  }
+});

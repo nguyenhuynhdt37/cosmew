@@ -254,7 +254,7 @@ test('a legacy long command is synthetic when a session resumes with verificatio
     },
   };
   const conv = new Conversation(selection, model, store, {id, messages: []}, undefined, undefined, undefined, {
-    verification: () => ({mode: 'light'}),
+    verification: () => ({mode: 'strict', maxCorrectionRounds: 0}),
   });
   for await (const _ of conv.send(notification)) void _;
 

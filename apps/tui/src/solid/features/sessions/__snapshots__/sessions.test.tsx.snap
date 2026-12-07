@@ -3,46 +3,60 @@
 exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
+  [All(1)] Active(0) + New
+  1 session · fixture · sample-model
   ╭──────────────────────────────────╮
   │ ⌕ Filter sessions…               │
   ╰──────────────────────────────────╯
-    fixture
   ❯ Rendering fixes  sample-model · I…
 
     Preview · 2 messages
       Inspect rendering and layout
-
-  Enter resume · Esc close
-  ↑/↓ move · Ctrl+N new session"
+  Ctrl+N new · Enter open · Esc close"
 `;
 
 exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
+  [All Sessions (1)]  Active Chat (0)   + New Chat
+  Tab/Shift+Tab switch · Click any tab
+  1 session · fixture · sample-model
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter sessions…                                                       │
   ╰──────────────────────────────────────────────────────────────────────────╯
-    fixture
   ❯ Rendering fixes  sample-model · Inspect rendering and layout
 
     Preview · 2 messages
       Inspect rendering and layout
-
-  Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to
-  close"
+  Ctrl+N new · ↑/↓ move · Enter select · Tab tabs · Esc close"
 `;
 
 exports[`SessionsDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter sessions…                                                                                               │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    fixture
-  ❯ Rendering fixes  sample-model · Inspect rendering and layout
-
-    Preview · 2 messages
-      Inspect rendering and layout
-
-  Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close"
+  [All Sessions (1)]  Active Chat (0)   + New Chat
+  Tab/Shift+Tab switch · Click any tab
+  1 session · fixture · sample-model
+  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
+  │ ⌕ Filter sessions…                                │ │  Rendering fixes                                           │
+  ╰───────────────────────────────────────────────────╯ │                                                            │
+  ❯ Rendering fixes                                     │  Session details                                           │
+                                                        │  ──────────────────────────────────────────────────────────│
+                                                        │  Status      Saved session                                 │
+                                                        │  Model       sample-model                                  │
+                                                        │  Messages    2 messages                                    │
+                                                        │  Session ID  sess-1                                        │
+                                                        │                                                            │
+                                                        │  Conversation preview                                      │
+                                                        │  Preview · 2 messages                                      │
+                                                        │    Inspect rendering and layout                            │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Resume session (Enter)                                  │
+                                                        │    Fork session (Ctrl+F)                                   │
+                                                        │    Rename session… (Ctrl+R)                                │
+                                                        │    Delete session… (Ctrl+D)                                │
+                                                        │    Start new session (Ctrl+N)                              │
+                                                        └────────────────────────────────────────────────────────────┘
+  Ctrl+N new · ↑/↓ move · → actions · Enter select · Tab tabs · Esc close"
 `;

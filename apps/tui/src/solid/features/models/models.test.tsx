@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 import {accountSchema, FutrynError, providerSchema} from '@cosmew/contracts';
+import {LiveDialog} from '../../ui';
 import {render, routed, key} from '../models/testing';
 import {settle, waitForFrame} from '../../../solid/testing';
 import {dialogFixture, provider, account, model, selection} from '../../../core/features/picker/test-fixture';
@@ -9,6 +10,17 @@ import {ModelsDialog, EffortDialog} from '.';
 const down = '\x1b[B';
 const enter = '\r';
 const esc = '\x1b';
+const tab = '\t';
+const shiftTab = '\x1b[Z';
+
+async function clickText(view: Awaited<ReturnType<typeof render>>, needle: string) {
+  const lines = view.lastFrame().split('\n');
+  const y = lines.findIndex(line => line.includes(needle));
+  expect(y).toBeGreaterThanOrEqual(0);
+  const x = Bun.stringWidth(lines[y]!.slice(0, lines[y]!.indexOf(needle))) + 1;
+  await view.mockMouse.click(x, y);
+  await view.flush();
+}
 
 test('models dialog groups Recent, connected providers, and dimmed not-connected providers with search', async () => {
   const secondProvider = providerSchema.parse({
@@ -514,4 +526,300 @@ test('+ Connect custom or other provider pushes ConnectDialog and Esc returns to
   expect(view.lastFrame()).toContain('Select model');
   expect(view.lastFrame()).toContain('custom▏');
   expect(view.lastFrame()).toContain('❯   + Connect custom or other provider…');
+});
+
+test('Models Studio StudioTabs (click, Tab/Shift+Tab, + Add Model), StudioOverview, StudioEmptyState, and digit search work cleanly', async () => {
+  const claudeProvider = providerSchema.parse({
+    id: 'anthropic',
+    name: 'Claude',
+    baseURL: 'https://api.anthropic.com/v1',
+    protocol: 'anthropic',
+    auth: 'api-key',
+    catalog: 'anthropic',
+    metadataVersion: 1,
+  });
+  const claudeAccount = accountSchema.parse({
+    id: '22222222-2222-4222-8222-222222222222',
+    providerId: claudeProvider.id,
+    alias: 'Claude Work',
+    credential: {kind: 'none'},
+    status: 'valid',
+    validatedAt: null,
+  });
+  const gpt5 = {...model, id: 'gpt-5', name: 'GPT-5', reasoningEfforts: ['low', 'high']};
+  const claude45 = {...model, id: 'claude-4.5', name: 'Claude 4.5', reasoningEfforts: ['low', 'high']};
+  const fixture = dialogFixture({
+    listProviders: () => [provider, claudeProvider],
+    listAccounts: () => [account, claudeAccount],
+    getAccount: id => (id === claudeAccount.id ? claudeAccount : account),
+    cachedModels: acc => (acc.id === claudeAccount.id ? [claude45] : [gpt5]),
+    listIntegrations: () => [
+      {provider, notice: '', methods: [{id: 'api-key', name: 'API key', description: ''}]},
+      {provider: claudeProvider, notice: '', methods: [{id: 'api-key', name: 'API key', description: ''}]},
+    ],
+    resolveSelection: () => ({...selection, modelId: gpt5.id}),
+  });
+  fixture.settings.providers = [provider, claudeProvider];
+  fixture.settings.accounts = [account, claudeAccount];
+  fixture.settings.recentModels = [];
+
+  const view = await routed(() => <ModelsDialog visibleRows={12} />, fixture, {width: 110, rows: 30});
+  await settle();
+  const initial = view.lastFrame()!;
+  expect(initial).toContain('All Models (2)');
+  expect(initial).toContain('Recent (0)');
+  expect(initial).toContain('+ Add Model');
+  expect(initial).toContain('Tab/Shift+Tab switch · Click any tab');
+  expect(initial).toContain('Active: gpt-5');
+  expect(initial).toContain('Effort: default');
+  expect(initial).toContain('2 accounts');
+
+  // Digits must type into search without being hijacked by StudioTabs
+  await key(view, '4.5');
+  expect(view.lastFrame()).toContain('4.5▏');
+  expect(view.lastFrame()).toContain('claude-4.5');
+  await key(view, esc); // clear search
+
+  // Tab switches to empty Recent tab with StudioEmptyState and recovery path
+  await key(view, tab);
+  expect(view.lastFrame()).toContain('No recently used models yet');
+  expect(view.lastFrame()).toContain('Switch to All Models');
+
+  // Shift+Tab switches back to All Models
+  await key(view, shiftTab);
+  expect(view.lastFrame()).toContain('[All Models (2)]');
+  expect(view.lastFrame()).toContain('❯ ✔ gpt-5');
+
+  // Click Recent tab -> click Switch to All Models button returns to All Models
+  await clickText(view, 'Recent (0)');
+  expect(view.lastFrame()).toContain('[Recent (0)]');
+  expect(view.lastFrame()).toContain('No recently used models yet');
+  await clickText(view, '❯ Switch to All Models');
+  expect(view.lastFrame()).toContain('[All Models (2)]');
+  expect(view.lastFrame()).toContain('❯ ✔ gpt-5');
+
+  // Click + Add Model opens manual entry and Esc returns without getting stuck on + Add Model
+  await clickText(view, '+ Add Model');
+  expect(view.lastFrame()).toContain('Manual model ID');
+  await key(view, esc);
+  expect(view.lastFrame()).toContain('Select model');
+  expect(view.lastFrame()).toContain('[All Models (2)]');
+  await view.unmount();
+
+  // With a recent model populated, Recent tab lists only Recent items and keeps ←/→ effort working
+  fixture.settings.recentModels = [{accountId: claudeAccount.id, modelId: claude45.id}];
+  const withRecent = await routed(() => <ModelsDialog visibleRows={12} />, fixture, {width: 110, rows: 30});
+  await settle();
+  expect(withRecent.lastFrame()).toContain('Recent (1)');
+  await clickText(withRecent, 'Recent (1)');
+  expect(withRecent.lastFrame()).toContain('claude-4.5');
+  expect(withRecent.lastFrame()).not.toContain('gpt-5\n');
+  await key(withRecent, '\u001b[C'); // right arrow adjusts effort on highlighted recent model
+  expect(withRecent.lastFrame()).toContain('←/→ effort: low');
+  await withRecent.unmount();
+});
+
+test('Models Studio renders StudioProblemCard for disconnected and chat-only models and full-width single-line ClickableFooterBar at 120x40', async () => {
+  const disconnectedProvider = providerSchema.parse({
+    id: 'deepseek',
+    name: 'DeepSeek',
+    baseURL: 'https://api.deepseek.com',
+    protocol: 'chat',
+    auth: 'api-key',
+    catalog: 'openai',
+    metadataVersion: 1,
+  });
+  const chatOnlyModel = {
+    ...model,
+    id: 'chat-only-model',
+    name: 'Chat Only',
+    capabilities: {...model.capabilities, tools: 'unsupported' as const},
+  };
+  const fixture = dialogFixture({
+    listProviders: () => [provider],
+    listAccounts: () => [account],
+    cachedModels: () => [chatOnlyModel],
+    resolveSelection: () => ({...selection, modelId: chatOnlyModel.id}),
+    listIntegrations: () => [
+      {provider, notice: '', methods: [{id: 'api-key', name: 'API key', description: ''}]},
+      {provider: disconnectedProvider, notice: '', methods: [{id: 'api-key', name: 'API key', description: ''}]},
+    ],
+  });
+
+  const view = await routed(() => <ModelsDialog visibleRows={12} />, fixture, {width: 120, rows: 40});
+  await settle();
+  const frame = view.lastFrame()!;
+
+  // Chat-only model displays warning StudioProblemCard in Inspector
+  expect(frame).toContain('⚠ Tools disabled (Chat only)');
+  expect(frame).toContain('does not support tool calling');
+
+  // Full-width single-line ClickableFooterBar does not break "Alt+→ actions" across lines
+  const footerLine = frame.split('\n').find(line => line.includes('Enter select') && line.includes('Esc close'));
+  expect(footerLine).toBeDefined();
+  expect(footerLine).toContain('←/→ effort');
+  expect(footerLine).toContain('Ctrl+E effort');
+  expect(footerLine).toContain('Ctrl+R refresh');
+  expect(footerLine).toContain('Ctrl+A add');
+  expect(footerLine).toContain('Alt+→ actions');
+  expect(frame).not.toMatch(/Alt\+→\s*\n\s*actions/);
+
+  // Click Alt+→ actions in footer -> switches to Inspector actions; click Alt+←/Esc back returns to list
+  await clickText(view, 'Alt+→ actions');
+  expect(view.lastFrame()).toContain('↑/↓ action');
+  expect(view.lastFrame()).toContain('Alt+←/Esc back');
+  await clickText(view, 'Alt+←/Esc back');
+  expect(view.lastFrame()).toContain('Alt+→ actions');
+
+  // Highlight disconnected provider model -> Inspector shows StudioProblemCard with clickable quick fix
+  await key(view, down); // deepseek-chat
+  const discFrame = view.lastFrame()!;
+  expect(discFrame).toContain('⚠ Provider not connected');
+  expect(discFrame).toContain('Quick fix: press Enter (Sign in)');
+  await clickText(view, 'Quick fix: press Enter (Sign in)');
+  expect(view.lastFrame()).toContain('Connect · DeepSeek');
+  await key(view, esc);
+  expect(view.lastFrame()).toContain('Select model');
+
+  // Click Esc close in ClickableFooterBar closes the dialog
+  await clickText(view, 'Esc close');
+  expect(view.lastFrame()).not.toContain('Select model');
+});
+
+test('Models Studio renders compact StudioTabs, StudioOverview, and single-line footer cleanly at 40x15', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <ModelsDialog />, fixture, {width: 40, rows: 15});
+  await settle();
+  const frame = view.lastFrame()!;
+  expect(frame).toContain('Select model');
+  expect(frame).toContain('[All(1)]');
+  expect(frame).toContain('Recent(0)');
+  expect(frame).toContain('+ Add');
+  expect(frame).toContain('Active: sample-model');
+  expect(frame).toContain('sample-model');
+  const footerLine = frame.split('\n').find(line => line.includes('Enter select') && line.includes('Esc'));
+  expect(footerLine).toBeDefined();
+  expect(footerLine).toContain('←/→ effort');
+  expect(frame).not.toContain('Tab/Shift+Tab switch');
+});
+
+test('Models Studio fills full-screen 120x40 viewport with expanded list, footerDivider, Rich Inspector StudioMetaGrid, and clickable ✕ Esc', async () => {
+  const richModels = Array.from({length: 24}, (_, index) => ({
+    ...model,
+    id: `model-${String(index).padStart(2, '0')}`,
+    name: `Model ${index}`,
+    contextLimit: index === 1 ? 128_000 : 200_000,
+    outputLimit: 16_384,
+    capabilities: {
+      text: 'supported' as const,
+      tools: 'supported' as const,
+      streaming: 'supported' as const,
+      vision: 'supported' as const,
+      reasoning: 'supported' as const,
+    },
+    reasoningEfforts: ['low', 'medium', 'high'],
+    pricing:
+      index === 1
+        ? {inputPerMillion: 0, outputPerMillion: 0, currency: 'USD' as const}
+        : {inputPerMillion: 3, outputPerMillion: 15, currency: 'USD' as const},
+  }));
+  const fixture = dialogFixture({
+    cachedModels: () => richModels,
+    resolveSelection: () => ({...selection, modelId: 'model-00'}),
+  });
+
+  const view = await routed(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <ModelsDialog width={120} />
+      </LiveDialog>
+    ),
+    fixture,
+    {width: 120, rows: 40},
+  );
+  await settle();
+  const frame = view.lastFrame()!;
+  const lines = frame.split('\n');
+  expect(lines).toHaveLength(40);
+  expect(lines[1]).toContain('Select model');
+  expect(lines[1]).toContain('✕ Esc');
+  expect(lines[38]).toContain('─'.repeat(116));
+  expect(lines[39]).toContain('Enter select');
+  expect(lines[39]).toContain('Esc close');
+  // Inspector border stretches down to the rows immediately above footerDivider.
+  expect(lines[36]).toContain('│');
+  expect(lines[37]).toMatch(/[│└]/);
+
+  // Expanded fullScreen visibleRows renders well beyond 16 models at once.
+  expect(frame).toContain('model-00');
+  expect(frame).toContain('model-18');
+
+  // Rich Inspector renders StudioSection + aligned StudioMetaGrid from real ModelInfo & Provider fields.
+  expect(frame).toContain('Model details');
+  expect(frame).toMatch(/Status\s+✔ Active model/);
+  expect(frame).toMatch(/Provider\s+Sample API \(Personal\)/);
+  expect(frame).toMatch(/Capabilities\s+200k ctx · 16k out · tools\/vision\/reasoning/);
+  expect(frame).toMatch(/Context\s+200k tokens/);
+  expect(frame).toMatch(/Max output\s+16k tokens/);
+  expect(frame).toMatch(/Protocol\s+chat/);
+  expect(frame).toMatch(/Pricing\s+\$3\/\$15 per 1M/);
+
+  const statusLine = lines.find(line => line.includes('✔ Active model'))!;
+  const contextLine = lines.find(line => line.includes('200k tokens'))!;
+  const pricingLine = lines.find(line => line.includes('$3/$15 per 1M'))!;
+  expect(Bun.stringWidth(statusLine.slice(0, statusLine.indexOf('✔ Active model')))).toBe(
+    Bun.stringWidth(contextLine.slice(0, contextLine.indexOf('200k tokens'))),
+  );
+  expect(Bun.stringWidth(statusLine.slice(0, statusLine.indexOf('✔ Active model')))).toBe(
+    Bun.stringWidth(pricingLine.slice(0, pricingLine.indexOf('$3/$15 per 1M'))),
+  );
+
+  // Reasoning effort section allows clicking effort options directly in the Inspector.
+  expect(frame).toContain('Reasoning effort (←/→ or click)');
+  expect(frame).toContain('[default]');
+  await clickText(view, ' high ');
+  expect(view.lastFrame()).toContain('←/→ effort: high');
+  expect(view.lastFrame()).toContain('[high]');
+
+  // Moving to free model displays Free pricing and Connected status.
+  await key(view, down);
+  const secondFrame = view.lastFrame()!;
+  expect(secondFrame).toMatch(/Status\s+Connected/);
+  expect(secondFrame).toMatch(/Pricing\s+Free/);
+
+  // Clicking top-right ✕ Esc closes the full-screen dialog.
+  await clickText(view, '✕ Esc');
+  expect(view.lastFrame()).not.toContain('Select model');
+});
+
+test('Models Studio stays safe and hides full-screen ✕ Esc and footerDivider at 40x15', async () => {
+  const manyModels = Array.from({length: 10}, (_, index) => ({
+    ...model,
+    id: `model-${String(index).padStart(2, '0')}`,
+    name: `Model ${index}`,
+  }));
+  const fixture = dialogFixture({
+    cachedModels: () => manyModels,
+    resolveSelection: () => ({...selection, modelId: 'model-00'}),
+  });
+
+  const view = await routed(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <ModelsDialog width={40} />
+      </LiveDialog>
+    ),
+    fixture,
+    {width: 40, rows: 15},
+  );
+  await settle();
+  const frame = view.lastFrame()!;
+  const lines = frame.split('\n');
+  expect(lines.length).toBeLessThanOrEqual(15);
+  expect(frame).not.toContain('✕ Esc');
+  expect(lines[13]?.trim()).not.toBe('─'.repeat(36));
+  expect(lines[14]).toContain('Enter select');
+  expect(lines[14]).toContain('Esc');
+  expect(frame).toContain('[All(10)]');
+  expect(frame).toContain('model-00');
 });

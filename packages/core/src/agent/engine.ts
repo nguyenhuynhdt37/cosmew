@@ -181,6 +181,7 @@ export class Conversation {
         this.options,
         projectBytes,
         prefix,
+        this.selection.modelId,
       ),
       tokenOptimization,
     };

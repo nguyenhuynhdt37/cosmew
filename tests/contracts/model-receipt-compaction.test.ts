@@ -4,9 +4,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
   FutrynError,
+  isCommentaryOnlyReplay,
   type ModelEvent,
   type ModelPort,
   type ModelRequest,
+  type ProviderReplay,
   type ToolCall,
   type ToolPort,
   type ToolResult,
@@ -27,16 +29,18 @@ test('model receipt compaction keeps bounded diagnostics and marks omissions det
   const diagnostics = [
     'src/a.ts:3:9: error: unknown symbol',
     'src/a.ts:4:9: error: ' + 'x'.repeat(2000),
-    ...Array.from({length: 32}, (_, index) => `src/b.ts:${index + 1}:1: error: invalid type`),
+    ...Array.from({length: 40}, (_, index) => `src/b.ts:${index + 1}:1: error: invalid type`),
   ];
   const raw = buildReceipt('src/a.ts', 'update', 100, 15, {diagnostics});
   const [message] = compactModelVisibleHistory([{role: 'tool', toolName: 'edit', toolCallId: 'e1', content: raw}]);
   const parsed = JSON.parse(message!.content);
   expect(parsed.diagnostics[0]).toBe(diagnostics[0]);
   expect(parsed.diagnostics[1]).toStartWith('src/a.ts:4:9: error: ');
-  expect(parsed.diagnostics[1].length).toBeLessThan(800);
+  expect(parsed.diagnostics[1].length).toBeLessThan(1100);
+  expect(Buffer.byteLength(parsed.diagnostics[1], 'utf8')).toBeLessThanOrEqual(1024);
+  expect(parsed.diagnostics.length).toBe(32);
   expect(parsed.diagnostics.length).toBeLessThan(diagnostics.length);
-  expect(parsed.diagnosticsOmitted).toBeGreaterThan(0);
+  expect(parsed.diagnosticsOmitted).toBe(diagnostics.length - 32);
   expect(compactFileChangeReceiptForModel(message!.content)).toBe(message!.content);
 });
 
@@ -443,4 +447,251 @@ test('subsequent turns recovered from SQLite keep compacted receipts and accurat
   // Durable SQLite record still retains full 22 KB diff.
   const stored = store.recover(conv1.id).messages.find(m => m.role === 'tool' && m.toolCallId === 'w-large');
   expect(stored?.content).toBe(writeReceipt);
+});
+
+test('compactFileChangeReceiptForModel keeps small post-format diffs intact without marking diffsOmitted', () => {
+  const smallDiff = [
+    '--- a/src/formatted.ts',
+    '+++ b/src/formatted.ts',
+    '@@ -1,2 +1,4 @@',
+    '-const a=1',
+    '-const b=2',
+    '+const a = 1;',
+    '+const b = 2;',
+    '+export const sum = a + b;',
+    '+export const diff = a - b;',
+    '',
+  ].join('\n');
+  expect(Buffer.byteLength(smallDiff, 'utf8')).toBeLessThanOrEqual(4096);
+
+  const raw = JSON.stringify({
+    status: 'applied',
+    format: 'prettier',
+    changes: [
+      {
+        path: 'src/formatted.ts',
+        action: 'update',
+        beforeMode: 0o100644,
+        afterMode: 0o100644,
+        beforeHash: 'a'.repeat(64),
+        afterHash: 'b'.repeat(64),
+        diff: smallDiff,
+      },
+    ],
+    createdDirectories: [],
+    remaining: [],
+    diffsOmitted: false,
+  });
+
+  const compacted = compactFileChangeReceiptForModel(raw);
+  const parsed = JSON.parse(compacted) as {
+    status: string;
+    format?: string;
+    diffsOmitted?: boolean;
+    changes: Array<Record<string, unknown>>;
+  };
+  expect(parsed).toEqual({
+    status: 'applied',
+    format: 'prettier',
+    changes: [
+      {
+        path: 'src/formatted.ts',
+        action: 'update',
+        additions: 4,
+        deletions: 2,
+        diff: smallDiff,
+      },
+    ],
+  });
+  expect(parsed.diffsOmitted).toBeUndefined();
+  expect(compactFileChangeReceiptForModel(compacted)).toBe(compacted);
+
+  // Whitespace-only format value does not trigger post-format diff preservation.
+  const blankFormatRaw = JSON.stringify({
+    status: 'applied',
+    format: '   ',
+    changes: [{path: 'src/formatted.ts', action: 'update', diff: smallDiff}],
+    diffsOmitted: false,
+  });
+  const blankFormatParsed = JSON.parse(compactFileChangeReceiptForModel(blankFormatRaw)) as {
+    diffsOmitted?: boolean;
+    changes: Array<Record<string, unknown>>;
+  };
+  expect(blankFormatParsed.changes[0]!.diff).toBeUndefined();
+  expect(blankFormatParsed.diffsOmitted).toBe(true);
+});
+
+test('compactFileChangeReceiptForModel truncates large post-format diffs cleanly on UTF-8 boundaries and bounds receipt total', () => {
+  const suffix = '\n[... diff truncated ...]';
+
+  // Exercise 4 byte-offset alignments so truncation crosses multibyte Vietnamese and 4-byte emoji characters.
+  for (let pad = 0; pad < 4; pad++) {
+    const lines = [
+      '--- a/src/unicode.ts',
+      '+++ b/src/unicode.ts',
+      '@@ -1,2 +1,90 @@',
+      `-const cũ = '${'x'.repeat(pad)}giá trị ban đầu 🚀';`,
+      `-const cũ2 = 'dòng bị xoá ✨';`,
+    ];
+    for (let i = 0; i < 90; i++) {
+      lines.push(`+export const mục_${i} = '${'a'.repeat(pad)}Tiếng Việt có dấu 🚀✨🔥🎉 dòng ${i}';`);
+    }
+    const largeUtf8Diff = lines.join('\n') + '\n';
+    expect(Buffer.byteLength(largeUtf8Diff, 'utf8')).toBeGreaterThan(4096);
+
+    const raw = JSON.stringify({
+      status: 'applied',
+      format: 'prettier',
+      changes: [
+        {
+          path: 'src/unicode.ts',
+          action: 'update',
+          beforeHash: 'a'.repeat(64),
+          afterHash: 'b'.repeat(64),
+          diff: largeUtf8Diff,
+        },
+      ],
+      diffsOmitted: false,
+    });
+
+    const compacted = compactFileChangeReceiptForModel(raw);
+    const parsed = JSON.parse(compacted) as {
+      format?: string;
+      diffsOmitted?: boolean;
+      changes: Array<{path: string; additions: number; deletions: number; diff?: string}>;
+    };
+    expect(parsed.format).toBe('prettier');
+    expect(parsed.diffsOmitted).toBe(true);
+    expect(parsed.changes[0]!.additions).toBe(90);
+    expect(parsed.changes[0]!.deletions).toBe(2);
+    expect(typeof parsed.changes[0]!.diff).toBe('string');
+    const keptDiff = parsed.changes[0]!.diff!;
+    expect(Buffer.byteLength(keptDiff, 'utf8')).toBeLessThanOrEqual(4096);
+    expect(keptDiff.endsWith(suffix)).toBe(true);
+    expect(keptDiff.includes('\uFFFD')).toBe(false);
+    // Calling compaction twice stays 100% byte-identical and keeps original line counts.
+    expect(compactFileChangeReceiptForModel(compacted)).toBe(compacted);
+  }
+
+  // Multi-file receipt with formatter bounds total retained diff bytes across all changes.
+  const mediumDiff = (index: number) => {
+    const body = Array.from({length: 52}, (_, i) => `+export const v_${index}_${i} = '${'k'.repeat(42)}';`).join('\n');
+    return `--- a/src/f${index}.ts\n+++ b/src/f${index}.ts\n@@ -0,0 +1,52 @@\n${body}\n`;
+  };
+  const d0 = mediumDiff(0);
+  const d1 = mediumDiff(1);
+  const d2 = mediumDiff(2);
+  expect(Buffer.byteLength(d0, 'utf8')).toBeGreaterThan(3000);
+  expect(Buffer.byteLength(d0, 'utf8')).toBeLessThanOrEqual(4096);
+
+  const multiRaw = JSON.stringify({
+    status: 'applied',
+    format: 'prettier',
+    changes: [
+      {path: 'src/f0.ts', action: 'add', diff: d0},
+      {path: 'src/f1.ts', action: 'add', diff: d1},
+      {path: 'src/f2.ts', action: 'add', diff: d2},
+    ],
+    diffsOmitted: false,
+  });
+  const multiCompacted = compactFileChangeReceiptForModel(multiRaw);
+  const multiParsed = JSON.parse(multiCompacted) as {
+    format?: string;
+    diffsOmitted?: boolean;
+    changes: Array<{path: string; additions: number; deletions: number; diff?: string}>;
+  };
+  expect(multiParsed.format).toBe('prettier');
+  expect(multiParsed.diffsOmitted).toBe(true);
+  expect(multiParsed.changes[0]!.diff).toBe(d0);
+  expect(multiParsed.changes[1]!.diff).toBe(d1);
+  expect(multiParsed.changes[2]!.diff).toBeUndefined();
+  expect(multiParsed.changes[2]!.additions).toBe(52);
+  const totalDiffBytes = multiParsed.changes.reduce(
+    (sum, change) => sum + (change.diff ? Buffer.byteLength(change.diff, 'utf8') : 0),
+    0,
+  );
+  expect(totalDiffBytes).toBeLessThanOrEqual(8192);
+  expect(compactFileChangeReceiptForModel(multiCompacted)).toBe(multiCompacted);
+});
+
+test('isCommentaryOnlyReplay identifies commentary-only Responses API replays', () => {
+  const buildReplay = (protocol: ProviderReplay['protocol'], parts: ProviderReplay['parts']): ProviderReplay => ({
+    version: 1,
+    providerId: 'openai',
+    accountId: selection.accountId,
+    protocol,
+    modelId: 'gpt-5',
+    endpointHash: 'a'.repeat(64),
+    parts,
+  });
+
+  expect(isCommentaryOnlyReplay(undefined)).toBe(false);
+
+  // Responses replay with only commentary text (without or with reasoning part) -> true.
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [{type: 'text', text: 'Inspecting files...', metadata: {phase: 'commentary'}}]),
+    ),
+  ).toBe(true);
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [
+        {type: 'reasoning', text: 'Plan next step', metadata: {itemId: 'rs_1'}},
+        {type: 'text', text: 'Running the test suite now.', metadata: {phase: 'commentary', itemId: 'msg_1'}},
+      ]),
+    ),
+  ).toBe(true);
+
+  // Responses replay with both commentary and final_answer -> false.
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [
+        {type: 'text', text: 'Checking tests...', metadata: {phase: 'commentary'}},
+        {type: 'text', text: 'All tests pass.', metadata: {phase: 'final_answer'}},
+      ]),
+    ),
+  ).toBe(false);
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [
+        {type: 'text', text: 'Checking tests...', metadata: {phase: 'commentary'}},
+        {type: 'text', text: '', metadata: {phase: 'final_answer'}},
+      ]),
+    ),
+  ).toBe(false);
+
+  // Responses replay with empty or whitespace-only commentary -> false.
+  expect(
+    isCommentaryOnlyReplay(buildReplay('responses', [{type: 'text', text: '', metadata: {phase: 'commentary'}}])),
+  ).toBe(false);
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [{type: 'text', text: '   \n\t  ', metadata: {phase: 'commentary'}}]),
+    ),
+  ).toBe(false);
+
+  // Responses replay with unphased non-empty text -> false.
+  expect(isCommentaryOnlyReplay(buildReplay('responses', [{type: 'text', text: 'Final reply without phase.'}]))).toBe(
+    false,
+  );
+  expect(
+    isCommentaryOnlyReplay(
+      buildReplay('responses', [
+        {type: 'text', text: 'Working on it...', metadata: {phase: 'commentary'}},
+        {type: 'text', text: 'Here is the answer.'},
+      ]),
+    ),
+  ).toBe(false);
+
+  // Responses replay with only reasoning -> false.
+  expect(isCommentaryOnlyReplay(buildReplay('responses', [{type: 'reasoning', text: 'Thinking only'}]))).toBe(false);
+
+  // Non-responses protocols -> false.
+  for (const protocol of ['chat', 'anthropic', 'gemini'] as const) {
+    expect(
+      isCommentaryOnlyReplay(
+        buildReplay(protocol, [{type: 'text', text: 'Commentary on non-responses', metadata: {phase: 'commentary'}}]),
+      ),
+    ).toBe(false);
+  }
 });

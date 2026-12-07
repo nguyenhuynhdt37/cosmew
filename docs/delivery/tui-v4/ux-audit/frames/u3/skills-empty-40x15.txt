@@ -1,15 +1,15 @@
-
-❯ /tasks
-  ⎿  Closed tasks
-
-❯ /memory
-  ⎿  Closed memory
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext MCP Plug Hook [Skill] Agent
-  Tab/Shift+Tab switch tabs
-  Skills are reusable instructions.
-  Add .cosmew/skills/<name>/SKILL.md.
+  Skills
+  [All(0)] Proj(0) User(0) Sys(0)
+  Skills give Cosmew reusable
+  workflows. Add
+  .cosmew/skills/<name>/SKILL.md to
+  create one.
   ⌕ Filter skills…
     No skills available.
+
+
+
+
+
   Esc close

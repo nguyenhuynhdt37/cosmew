@@ -11,19 +11,33 @@ import {useTerminalSize} from '../../contexts/terminal-size';
 import {
   applyCursorEditKey,
   Box,
+  canSplitMasterDetail,
+  ClickableFooterBar,
   insertAtCursor,
-  KeyHint,
+  InspectorActions,
+  MasterDetailPane,
+  PillBar,
   Pointer,
+  safeText,
   SearchBox,
   sliceCursorWindow,
   snapCursor,
+  StudioMetaGrid,
+  StudioSection,
   Text,
+  TextLine,
+  useDialogFullScreen,
   useDialogRows,
   useInlinePaste,
+  useMasterDetailFocus,
   useUiTheme,
+  wrapText,
+  type ActionPill,
   type CursorEditState,
+  type FooterActionItem,
+  type InspectorActionItem,
+  type StudioMetaRow,
 } from '../../ui';
-import {markPanelControl} from '../../ui/panel-controls';
 import {Dialog, useDialogSize} from '../../ui/picker-dialog';
 
 export interface CommandPaletteDialogProps {
@@ -80,6 +94,8 @@ function shortcutForCommand(keymap: Keymap, item: SlashCommandDef): string | und
   return FIXED_COMMAND_SHORTCUTS[item.command];
 }
 
+const ALL_CATEGORY = 'All';
+
 const commands = SLASH_COMMANDS.filter(
   item =>
     !item.unavailable &&
@@ -93,13 +109,20 @@ const commands = SLASH_COMMANDS.filter(
   search: [item.command, ...item.aliases, item.title, item.description, item.category].join(' ').toLowerCase(),
 }));
 
+const categories: readonly string[] = [
+  ALL_CATEGORY,
+  ...Array.from(new Set(commands.map(entry => entry.item.category))),
+];
+
 export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
   const size = useDialogSize(props);
   const dialogRows = useDialogRows();
+  const fullScreen = useDialogFullScreen();
   const terminal = useTerminalSize();
   const enabled = useInputEnabled();
   const ui = useUiTheme();
   const [edit, setEdit] = createSignal<CursorEditState>({text: '', cursor: 0});
+  const [category, setCategory] = createSignal<string>(ALL_CATEGORY);
   const [cursor, setCursor] = createSignal(0);
   const [notice, setNotice] = createSignal('');
   const [keymap, setKeymap] = createSignal(keymapStore.get());
@@ -125,18 +148,29 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     }
   };
 
-  const pasteFromClipboard = useInlinePaste({
-    active: enabled,
-    readClipboard: props.readClipboard,
-    onText: raw => applyEdit(insertAtCursor(edit(), raw, true, MAX_QUERY_LENGTH)),
-  });
+  const selectCategory = (next: string) => {
+    if (next === category()) return;
+    setCategory(next);
+    setCursor(0);
+    setNotice('');
+  };
+
+  const stepCategory = (delta: number) => {
+    if (categories.length <= 1) return;
+    const current = categories.indexOf(category());
+    const idx = current < 0 ? 0 : current;
+    selectCategory(categories[(idx + delta + categories.length) % categories.length]!);
+  };
 
   const matches = createMemo(() => {
+    const activeCategory = category();
+    const pool =
+      activeCategory === ALL_CATEGORY ? commands : commands.filter(entry => entry.item.category === activeCategory);
     const text = query().trim().toLowerCase();
     const busyWeight = (entry: (typeof commands)[number]) => (props.busy && !entry.item.duringRequest ? 1 : 0);
     if (!text) {
-      if (!props.busy) return commands;
-      return [...commands].sort((a, b) => busyWeight(a) - busyWeight(b));
+      if (!props.busy) return pool;
+      return [...pool].sort((a, b) => busyWeight(a) - busyWeight(b));
     }
     const tokens = text.split(/\s+/);
     const prefix = text.replace(/^\//, '');
@@ -145,7 +179,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
       if (names.some(name => name.startsWith(prefix))) return 1;
       return title.startsWith(text) ? 2 : 3;
     };
-    return commands
+    return pool
       .filter(({search}) => tokens.every(token => search.includes(token)))
       .map(command => ({command, score: rank(command), busy: busyWeight(command)}))
       .sort((a, b) => a.busy - b.busy || a.score - b.score)
@@ -153,17 +187,42 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
   });
 
   const availableRows = () => dialogRows() ?? terminal().rows;
+  const innerWidth = () => Math.max(20, size.width - 4);
   const compact = () => availableRows() < 18 || size.width < 52;
+  const split = () => canSplitMasterDetail(size.width, availableRows(), 88, 18);
+  const dividerRows = () => (fullScreen() && availableRows() >= 18 ? 1 : 0);
+  const categoryRows = createMemo(() => {
+    if (compact()) return 0;
+    const limit = innerWidth();
+    let lines = 1;
+    let used = 0;
+    for (const cat of categories) {
+      const w = cat.length + 2;
+      if (used > 0 && used + 1 + w > limit) {
+        lines++;
+        used = w;
+      } else {
+        used += (used > 0 ? 1 : 0) + w;
+      }
+    }
+    return lines;
+  });
+  const listBudget = () => (fullScreen() ? availableRows() : Math.min(size.visibleRows * 2, availableRows()));
   const rows = () =>
     Math.max(
       1,
-      Math.min(size.visibleRows, Math.floor((availableRows() - (compact() ? 5 : 7) - (notice() ? 1 : 0)) / 2)),
+      Math.floor((listBudget() - (compact() ? 5 : 7 + categoryRows()) - dividerRows() - (notice() ? 1 : 0)) / 2),
     );
-  const index = () => Math.max(0, Math.min(cursor(), matches().length - 1));
+  const index = () => (matches().length ? Math.max(0, Math.min(cursor(), matches().length - 1)) : 0);
   const start = () => Math.max(0, Math.min(index() - rows() + 1, matches().length - rows()));
   const visible = createMemo(() => matches().slice(start(), start() + rows()));
+  const selectedEntry = createMemo(() => matches()[index()]);
   const move = (delta: number) => {
     setNotice('');
+    if (!matches().length) {
+      setCursor(0);
+      return;
+    }
     setCursor(Math.max(0, Math.min(index() + delta, matches().length - 1)));
   };
 
@@ -176,17 +235,68 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     props.onSelect(entry.item.command);
   };
 
+  const inspectorActions = createMemo<InspectorActionItem[]>(() => {
+    const entry = selectedEntry();
+    if (!entry) return [];
+    const disabled = props.busy && !entry.item.duringRequest;
+    return [
+      {
+        id: `run:${entry.item.command}`,
+        label: `▶ Run ${entry.item.command}`,
+        hint: 'Enter',
+        tone: 'accent',
+        disabled,
+        onTrigger: () => {
+          activateCommand(entry);
+          focus.focusMaster();
+        },
+      },
+    ];
+  });
+
+  const focus = useMasterDetailFocus({
+    enabled: () => split() && Boolean(selectedEntry()),
+    actions: inspectorActions,
+  });
+
+  const pasteFromClipboard = useInlinePaste({
+    active: () => enabled() && (!split() || !focus.detailFocused()),
+    readClipboard: props.readClipboard,
+    onText: raw => applyEdit(insertAtCursor(edit(), raw, true, MAX_QUERY_LENGTH)),
+  });
+
+  createKeybindings({
+    Global: {
+      'app:interrupt': () => {
+        props.onClose();
+      },
+    },
+  });
+
+  const clearQuery = () => {
+    setEdit({text: '', cursor: 0});
+    setCursor(0);
+    setNotice('');
+  };
+
   createKeybindings(
     {
-      Global: {'app:interrupt': () => props.onClose()},
       Select: {
         'select:previous': stroke => (isPrintable(stroke) ? false : void move(-1)),
         'select:next': stroke => (isPrintable(stroke) ? false : void move(1)),
-        'select:pageUp': () => void move(-rows()),
-        'select:pageDown': () => void move(rows()),
+        'select:pageUp': () => {
+          move(-rows());
+        },
+        'select:pageDown': () => {
+          move(rows());
+        },
         'select:cancel': () => {
           if (edit().text) {
-            setEdit({text: '', cursor: 0});
+            clearQuery();
+            return;
+          }
+          if (category() !== ALL_CATEGORY) {
+            setCategory(ALL_CATEGORY);
             setCursor(0);
             setNotice('');
             return;
@@ -194,19 +304,36 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
           props.onClose();
         },
         'select:accept': () => {
-          const match = matches()[index()];
+          const match = selectedEntry();
           if (match) activateCommand(match);
         },
       },
     },
     {
+      isActive: () => !split() || !focus.detailFocused(),
       onKey: (input, key) => {
         if (key.eventType === 'release') return false;
+        if (key.tab && !key.ctrl && !key.meta && !key.super) {
+          stepCategory(key.shift ? -1 : 1);
+          return true;
+        }
         const result = applyCursorEditKey(edit(), input, key, MAX_QUERY_LENGTH, pasteFromClipboard);
         if (result.next) applyEdit(result.next);
         return result.handled;
       },
     },
+  );
+
+  const categoryPills = createMemo<ActionPill[]>(() =>
+    categories.map(cat => ({
+      id: `cat:${cat}`,
+      label: cat,
+      active: category() === cat,
+      onTrigger: () => {
+        selectCategory(cat);
+        focus.focusMaster();
+      },
+    })),
   );
 
   const placeholder = 'Search commands…';
@@ -216,106 +343,274 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     return current.text ? sliceCursorWindow(current.text, current.cursor, searchCells()) : '';
   };
 
+  const renderCommandList = () => (
+    <Box flexDirection="column" minWidth={0}>
+      <Show when={visible().length} fallback={<Text color={ui.color('dim')}> No matches</Text>}>
+        <For each={visible()}>
+          {(entry, offset) => {
+            const {item} = entry;
+            const selected = () => start() + offset() === index();
+            const disabled = () => props.busy && !item.duringRequest;
+            const shortcut = () => shortcutForCommand(keymap(), item);
+            return (
+              <Box
+                flexDirection="column"
+                minWidth={0}
+                onMouseDown={event => {
+                  if (
+                    !enabled() ||
+                    event.button !== 0 ||
+                    event.modifiers.shift ||
+                    event.modifiers.alt ||
+                    event.modifiers.ctrl
+                  )
+                    return;
+                  event.stopPropagation();
+                  focus.focusMaster();
+                  activateCommand(entry);
+                }}
+              >
+                <Box flexDirection="row" justifyContent="space-between" width="100%" minWidth={0}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text wrap="truncate-end">
+                      <Pointer selected={selected()} />
+                      <Text
+                        color={ui.color(disabled() ? 'dim' : selected() ? 'selected' : 'command')}
+                        dimColor={disabled()}
+                      >
+                        {item.command}
+                      </Text>
+                      <Text color={disabled() ? ui.color('dim') : undefined} dimColor={disabled()}>
+                        {'  ' + item.title}
+                      </Text>
+                    </Text>
+                  </Box>
+                  <Show when={shortcut()}>
+                    {badge => (
+                      <Box flexShrink={0} paddingLeft={2}>
+                        <Text color={ui.color('dim')} dimColor={disabled()}>
+                          {badge()}
+                        </Text>
+                      </Box>
+                    )}
+                  </Show>
+                </Box>
+                <Text wrap="truncate-end" dimColor={disabled()}>
+                  {'  '}
+                  <Show
+                    when={disabled()}
+                    fallback={
+                      <>
+                        <Text color={ui.color('accent')}>{`[${item.category}]`}</Text>
+                        <Text color={ui.color('dim')}>{'  ' + item.description}</Text>
+                      </>
+                    }
+                  >
+                    <Text color={ui.color('dim')}>{`(busy — wait or Esc turn)  [${item.category}]`}</Text>
+                  </Show>
+                </Text>
+              </Box>
+            );
+          }}
+        </For>
+      </Show>
+      <Show when={matches().length > visible().length}>
+        <Text color={ui.color('dim')}>{`  ${start() + 1}–${start() + visible().length} of ${matches().length}`}</Text>
+      </Show>
+    </Box>
+  );
+
+  const footerItems = createMemo<readonly FooterActionItem[]>(() => {
+    if (split() && focus.detailFocused()) {
+      return [
+        {id: 'nav', keys: '↑/↓', label: 'action'},
+        {id: 'run', keys: 'Enter', label: 'run'},
+        {id: 'back', keys: 'Alt+←/Esc', label: 'back to list', onTrigger: () => focus.focusMaster()},
+      ];
+    }
+    const escItem: FooterActionItem = query()
+      ? {id: 'clear', keys: 'Esc', label: 'clear', onTrigger: clearQuery}
+      : category() !== ALL_CATEGORY
+        ? {id: 'all', keys: 'Esc', label: 'all', onTrigger: () => selectCategory(ALL_CATEGORY)}
+        : {id: 'close', keys: 'Esc', label: 'close', onTrigger: props.onClose};
+    if (size.width < 52) {
+      return [{id: 'move', keys: '↑/↓', label: 'move'}, {id: 'run', keys: 'Enter', label: 'run'}, escItem];
+    }
+    return [
+      {id: 'move', keys: '↑/↓', label: 'move'},
+      {id: 'category', keys: 'Tab', label: 'category', onTrigger: () => stepCategory(1)},
+      {id: 'run', keys: 'Enter', label: 'run'},
+      escItem,
+    ];
+  });
+
   return (
-    <Dialog title="Command Palette" width={size.width} message={notice() || undefined}>
+    <Dialog
+      title="Command Palette"
+      width={size.width}
+      onClose={props.onClose}
+      message={notice() || undefined}
+      footer={<ClickableFooterBar wrap items={footerItems()} isActive={enabled()} />}
+    >
       <Box
-        ref={markPanelControl}
         flexDirection="column"
+        width="100%"
         minWidth={0}
+        flexGrow={fullScreen() ? 1 : undefined}
+        minHeight={fullScreen() ? 0 : undefined}
         onMouseScroll={event => {
           if (enabled() && event.scroll) move(event.scroll.direction === 'up' ? -1 : 1);
         }}
       >
-        <Show
-          when={!compact()}
-          fallback={
-            <Text wrap="truncate-end" color={query() ? undefined : ui.color('dim')}>
-              {query() ? `⌕ ${renderedQuery()}` : `⌕ ▏${placeholder}`}
-            </Text>
-          }
-        >
-          <SearchBox value={renderedQuery()} placeholder={`▏${placeholder}`} focused={false} width={size.width - 4} />
-        </Show>
-        <Show when={visible().length} fallback={<Text color={ui.color('dim')}> No matches</Text>}>
-          <For each={visible()}>
-            {(entry, offset) => {
-              const {item} = entry;
-              const selected = () => start() + offset() === index();
-              const disabled = () => props.busy && !item.duringRequest;
-              const shortcut = () => shortcutForCommand(keymap(), item);
-              return (
-                <Box
-                  flexDirection="column"
-                  minWidth={0}
-                  onMouseDown={event => {
-                    if (
-                      !enabled() ||
-                      event.button !== 0 ||
-                      event.modifiers.shift ||
-                      event.modifiers.alt ||
-                      event.modifiers.ctrl
-                    )
-                      return;
-                    event.stopPropagation();
-                    activateCommand(entry);
-                  }}
-                >
-                  <Box flexDirection="row" justifyContent="space-between" width="100%" minWidth={0}>
-                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                      <Text wrap="truncate-end">
-                        <Pointer selected={selected()} />
-                        <Text
-                          color={ui.color(disabled() ? 'dim' : selected() ? 'selected' : 'command')}
-                          dimColor={disabled()}
-                        >
-                          {item.command}
-                        </Text>
-                        <Text color={disabled() ? ui.color('dim') : undefined} dimColor={disabled()}>
-                          {'  ' + item.title}
-                        </Text>
-                      </Text>
-                    </Box>
-                    <Show when={shortcut()}>
-                      {badge => (
-                        <Box flexShrink={0} paddingLeft={2}>
-                          <Text color={ui.color('dim')} dimColor={disabled()}>
-                            {badge()}
-                          </Text>
-                        </Box>
-                      )}
-                    </Show>
-                  </Box>
-                  <Text wrap="truncate-end" dimColor={disabled()}>
-                    {'  '}
-                    <Show
-                      when={disabled()}
-                      fallback={
-                        <>
-                          <Text color={ui.color('accent')}>{`[${item.category}]`}</Text>
-                          <Text color={ui.color('dim')}>{'  ' + item.description}</Text>
-                        </>
-                      }
-                    >
-                      <Text color={ui.color('dim')}>{`(busy — wait or Esc turn)  [${item.category}]`}</Text>
-                    </Show>
-                  </Text>
-                </Box>
+        <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
+          <Show
+            when={!compact()}
+            fallback={
+              <Text wrap="truncate-end" color={query() ? undefined : ui.color('dim')}>
+                {query() ? `⌕ ${renderedQuery()}` : `⌕ ▏${placeholder}`}
+              </Text>
+            }
+          >
+            <SearchBox value={renderedQuery()} placeholder={`▏${placeholder}`} focused={false} width={size.width - 4} />
+            <PillBar compact items={categoryPills()} isActive={enabled()} />
+          </Show>
+        </Box>
+        <MasterDetailPane
+          width={innerWidth()}
+          rows={availableRows()}
+          minSplitWidth={84}
+          minSplitRows={18}
+          masterRatio={0.54}
+          masterMin={44}
+          masterMax={66}
+          arrowFocus={false}
+          focus={focus}
+          actions={inspectorActions()}
+          master={() => renderCommandList()}
+          detail={detailWidth => {
+            const inspectorInnerHeight = () =>
+              Math.max(
+                4,
+                availableRows() - (compact() ? 4 : 6 + categoryRows()) - dividerRows() - (notice() ? 1 : 0) - 2,
               );
-            }}
-          </For>
-        </Show>
-        <Show when={matches().length > visible().length}>
-          <Text color={ui.color('dim')}>{`  ${start() + 1}–${start() + visible().length} of ${matches().length}`}</Text>
-        </Show>
+            const tight = () => inspectorInnerHeight() < 12;
+            return (
+              <Show
+                when={selectedEntry()}
+                fallback={
+                  <TextLine color={ui.color('dim')}>
+                    No matching commands. Clear search or switch category to browse.
+                  </TextLine>
+                }
+              >
+                {entry => {
+                  const item = () => entry().item;
+                  const disabled = () => props.busy && !item().duringRequest;
+                  const shortcut = () => shortcutForCommand(keymap(), item());
+                  const metaRows = createMemo<StudioMetaRow[]>(() => {
+                    const current = item();
+                    const list: StudioMetaRow[] = [
+                      {
+                        label: 'Command',
+                        value: current.command,
+                        tone: disabled() ? 'foregroundMuted' : 'accent',
+                      },
+                      {label: 'Category', value: current.category, tone: 'info'},
+                    ];
+                    const badge = shortcut();
+                    if (badge) list.push({label: 'Shortcut', value: badge});
+                    if (current.aliases.length > 0) {
+                      list.push({label: 'Aliases', value: current.aliases.join(', ')});
+                    }
+                    if (current.arguments) {
+                      list.push({
+                        label: 'Arguments',
+                        value: current.arguments === 'required' ? 'required (opens picker or prompt)' : 'optional',
+                      });
+                    }
+                    list.push({
+                      label: 'Availability',
+                      value: disabled()
+                        ? 'Blocked while streaming'
+                        : props.busy
+                          ? 'Available during active turn'
+                          : 'Available',
+                      tone: disabled() ? 'warning' : 'success',
+                    });
+                    return list;
+                  });
+                  const busyLines = createMemo(() =>
+                    wrapText(
+                      'Unavailable while busy — wait for the turn to finish or press Esc to cancel.',
+                      Math.max(16, detailWidth - 2),
+                    ).slice(0, tight() ? 1 : 3),
+                  );
+                  const maxDescLines = () => {
+                    const detailsOverhead =
+                      1 + // command title line
+                      (tight() ? 0 : 1) + // Command details marginTop
+                      1 + // Command details heading
+                      (tight() ? 0 : 1) + // Command details divider
+                      metaRows().length +
+                      (disabled() ? busyLines().length + (tight() ? 0 : 1) : 0) +
+                      3; // InspectorActions (marginTop + header + button)
+                    return Math.max(0, inspectorInnerHeight() - detailsOverhead - (tight() ? 1 : 2));
+                  };
+                  const descLines = createMemo(() => {
+                    const budget = maxDescLines();
+                    if (budget <= 0) return [];
+                    return wrapText(
+                      safeText(item().description || 'No description.'),
+                      Math.max(16, detailWidth - 2),
+                    ).slice(0, budget);
+                  });
+                  return (
+                    <Box
+                      flexDirection="column"
+                      width={detailWidth}
+                      maxHeight={inspectorInnerHeight()}
+                      overflow="hidden"
+                      minWidth={0}
+                    >
+                      <Text bold wrap="truncate-end">
+                        <Text color={ui.color(disabled() ? 'dim' : 'command')}>{item().command}</Text>
+                        <Text color={disabled() ? ui.color('dim') : undefined}>{`  ${safeText(item().title)}`}</Text>
+                      </Text>
+                      <StudioSection
+                        title="Command details"
+                        width={detailWidth}
+                        divider={!tight()}
+                        marginTop={tight() ? 0 : 1}
+                      >
+                        <StudioMetaGrid width={detailWidth} rows={metaRows()} />
+                      </StudioSection>
+                      <Show when={descLines().length > 0}>
+                        <StudioSection title="Description" width={detailWidth} marginTop={tight() ? 0 : 1}>
+                          <For each={descLines()}>{line => <TextLine>{line}</TextLine>}</For>
+                        </StudioSection>
+                      </Show>
+                      <Show when={disabled()}>
+                        <Box marginTop={tight() ? 0 : 1} flexDirection="column" minWidth={0}>
+                          <For each={busyLines()}>
+                            {line => <TextLine color={ui.color('warning')}>{line}</TextLine>}
+                          </For>
+                        </Box>
+                      </Show>
+                      <InspectorActions
+                        actions={inspectorActions()}
+                        focused={focus.detailFocused()}
+                        cursor={focus.actionCursor()}
+                        onInvoke={idx => focus.invokeAction(idx)}
+                        arrowHint={false}
+                      />
+                    </Box>
+                  );
+                }}
+              </Show>
+            );
+          }}
+        />
       </Box>
-      <KeyHint
-        keys=""
-        label={
-          size.width < 52
-            ? `↑/↓ move · Enter run · ${query() ? 'Esc clear' : 'Esc close'}`
-            : `↑/↓ move · Enter or click to run · ${query() ? 'Esc clear' : 'Esc close'}`
-        }
-      />
     </Dialog>
   );
 }

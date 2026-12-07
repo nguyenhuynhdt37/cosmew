@@ -721,11 +721,11 @@ test('a question and a picker keep the live transcript visible and restore the d
     await tui.idle();
     await tui.type('DRAFT_SURVIVES_PICKER');
     await tui.press('\x1bp');
-    await tui.waitFor('Select model'); // Alt+P opens the model picker and keeps the draft
-    expect(tui.frame()).toContain('LIVE_BEFORE_QUESTION');
+    await tui.waitFor('Select model'); // Alt+P opens the full-screen model studio and keeps the draft
     expect(tui.frame()).not.toContain('DRAFT_SURVIVES_PICKER');
     await tui.press('\x1b');
     await tui.waitFor('manual mode on');
+    expect(tui.frame()).toContain('LIVE_BEFORE_QUESTION');
     expect(tui.frame()).toContain('DRAFT_SURVIVES_PICKER');
   } finally {
     await tui.close();

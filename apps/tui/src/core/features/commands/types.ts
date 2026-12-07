@@ -1,4 +1,4 @@
-import type {CosmewClient, SlashCommandDef} from '@cosmew/sdk';
+import type {CosmewClient, DisplayMode, SlashCommandDef} from '@cosmew/sdk';
 import type {TuiUpdateCheck, TuiUpdateResult} from '../../../types';
 
 export interface CommandHost {
@@ -10,6 +10,8 @@ export interface CommandHost {
   notice(text: string): void;
   reset(): void;
   setTheme?(id: string): Promise<unknown>;
+  displayMode?(): DisplayMode;
+  setDisplayMode?(mode: DisplayMode): Promise<void> | void;
   checkForUpdate?(options?: {force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateCheck | null>;
   runUpdate?(options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateResult>;
   copyText?(text: string): Promise<boolean>;

@@ -180,8 +180,8 @@ export const LONG_TASK_STAGES: readonly LongTaskStage[] = [
     title: bi('Core Agent Loop', 'Vòng lặp Điều phối'),
     shortLabel: bi('Core Planner', 'Lập kế hoạch Core'),
     detail: bi(
-      'Streams directly from your configured model API with typed contract v1.108 events, decomposing multi-file tasks into verifiable execution steps.',
-      'Kết nối thẳng API model qua luồng sự kiện định kiểu contract v1.108, chia nhỏ tác vụ đa tệp thành các bước có thể kiểm chứng.',
+      'Streams directly from your configured model API with typed contract v1.110 events, decomposing multi-file tasks into verifiable execution steps.',
+      'Kết nối thẳng API model qua luồng sự kiện định kiểu contract v1.110, chia nhỏ tác vụ đa tệp thành các bước có thể kiểm chứng.',
     ),
     terminalLog: '[model.stream] effort=high -> split plan into explorer + coder + bg-test',
   },

@@ -121,6 +121,7 @@ export function ShellOverlayLayer(props: {
   detailed: boolean;
   hidden?: boolean;
   overlayExitHint?: string;
+  overlayNotice?: string;
   textSelection: boolean;
   selectionMessage: string;
 }) {
@@ -135,7 +136,8 @@ export function ShellOverlayLayer(props: {
           ? 0
           : (props.overlay.active?.id === 'theme' && rows < 20 ? 5 : 1) + (props.detailed ? 2 : 0)) -
         (props.textSelection ? 1 : 0) -
-        (props.overlayExitHint ? 1 : 0),
+        (props.overlayExitHint ? 1 : 0) -
+        (props.overlayNotice ? 1 : 0),
     );
   };
   return (
@@ -149,11 +151,19 @@ export function ShellOverlayLayer(props: {
             top={0}
             left={0}
             width={props.columns}
+            height={!props.hidden && props.overlay.active?.fullScreen && props.rows ? props.rows : undefined}
             visible={!props.hidden}
             maxHeight={props.hidden ? 0 : undefined}
             overflow="hidden"
             backgroundColor={theme.color('background')}
           >
+            <Show when={props.overlayNotice}>
+              {notice => (
+                <TextLine width={props.columns} wrap="truncate-end" color={theme.color('warning')}>
+                  {`⚠ ${notice()}`}
+                </TextLine>
+              )}
+            </Show>
             <Show when={props.overlayExitHint}>
               {hint => (
                 <TextLine width={props.columns} wrap="truncate-end" color={theme.color('warning')}>
@@ -166,7 +176,9 @@ export function ShellOverlayLayer(props: {
                 {`ℹ ${props.selectionMessage}`}
               </TextLine>
             </Show>
-            <LiveDialog rows={dialogRows()}>{typeof content === 'function' ? content() : content}</LiveDialog>
+            <LiveDialog rows={dialogRows()} fullScreen={Boolean(props.overlay.active?.fullScreen)}>
+              {typeof content === 'function' ? content() : content}
+            </LiveDialog>
           </Box>
         </InputScope>
       )}

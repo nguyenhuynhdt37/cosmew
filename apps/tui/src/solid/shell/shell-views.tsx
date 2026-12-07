@@ -1,16 +1,21 @@
 /** @jsxImportSource @opentui/solid */
 import {Show, type Accessor} from 'solid-js';
+import type {MouseEvent} from '@opentui/core';
 import type {JSX} from '@opentui/solid';
+import type {DisplayMode} from '@cosmew/sdk';
 import type {ClientStatus, CosmewClient} from '../contexts/client';
+import {useInputEnabled} from '../contexts/input-scope';
 import type {OverlayRouter} from '../contexts/overlay';
 import type {ThemeValue} from '../contexts/theme';
-import type {ComposerController} from '../features/composer';
+import type {ComposerController, ComposerFooterAction} from '../features/composer';
 import {ComposerView} from '../features/composer';
 import {DiffSidePanel, type useDiff} from '../features/diff';
 import {NoticeLine, Notices, type useNotices} from '../features/notices';
 import {Plan, type usePlan} from '../features/plan';
 import {StartupGate, type useStartupGate} from '../features/startup-gate';
 import {isThinking, transcriptPlainText, type useTranscript} from '../features/transcript';
+import type {TranscriptItem} from '../../core/features/transcript/logic';
+import {describeActiveProgress} from '../../core/features/transcript/progress';
 import {TranscriptViewport} from '../features/transcript/viewport';
 import {Welcome, WelcomeHero} from '../features/welcome';
 import {heroLayout} from '../../core/features/welcome/hero-logic';
@@ -26,6 +31,9 @@ export interface ShellTranscriptPaneProps {
   status: Accessor<ClientStatus>;
   terminal: Accessor<{columns: number; rows: number}>;
   fullscreen: () => boolean;
+  displayMode?: Accessor<DisplayMode>;
+  inlineScrollbackActive?: Accessor<boolean>;
+  liveItems?: Accessor<readonly TranscriptItem[]>;
   ready: Accessor<boolean>;
   detailed: Accessor<boolean>;
   verbose: Accessor<boolean>;
@@ -73,33 +81,71 @@ export interface ShellTranscriptPaneProps {
   onSetDiffFocused: (focused: boolean) => void;
 }
 
+function isPrimaryClick(event: MouseEvent): boolean {
+  return (
+    (event.button === undefined || event.button === 0) &&
+    !event.modifiers?.shift &&
+    !event.modifiers?.alt &&
+    !event.modifiers?.ctrl
+  );
+}
+
 export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
+  const inputEnabled = useInputEnabled();
   const autocompleteRows = () =>
     props.composer.items.length > 0 ? 1 + Math.min(props.composer.items.length, props.terminal().rows < 16 ? 3 : 5) : 0;
   const effectiveHeroRows = () => Math.max(1, props.heroRows() - autocompleteRows());
   const animateMascot = () => props.animateMascot?.() ?? false;
+  const inlineScrollback = () => Boolean(props.inlineScrollbackActive?.() && !props.detailed());
+  const displayedItems = () => (inlineScrollback() && props.liveItems ? props.liveItems() : props.transcript.items);
+  const hasInlineNotices = () =>
+    props.notices.notices().length > 0 ||
+    (props.toastInTranscript() && !props.composer.exitKey && Boolean(props.composer.toast));
+  const collapseInlinePane = () =>
+    inlineScrollback() &&
+    props.ready() &&
+    (Boolean(props.overlay.active) || (displayedItems().length === 0 && !hasInlineNotices()));
+  const inlineNoticesOnly = () =>
+    inlineScrollback() && props.ready() && !props.overlay.active && displayedItems().length === 0 && hasInlineNotices();
   return (
     <Box
       flexDirection="row"
-      flexGrow={props.fullscreen() ? 1 : 0}
-      flexShrink={props.fullscreen() ? 1 : 0}
-      minHeight={props.overlay.active && !props.detailed() ? 1 : props.terminal().rows <= 10 ? 0 : 2}
-      overflow={props.fullscreen() ? 'hidden' : undefined}
-      visible={!props.overlay.active?.fullScreen || props.detailed()}
+      flexGrow={collapseInlinePane() || inlineNoticesOnly() ? 0 : props.fullscreen() ? 1 : 0}
+      flexShrink={collapseInlinePane() || inlineNoticesOnly() ? 0 : props.fullscreen() ? 1 : 0}
+      minHeight={
+        collapseInlinePane() || inlineNoticesOnly()
+          ? 0
+          : props.overlay.active && !props.detailed()
+            ? 1
+            : props.terminal().rows <= 10
+              ? 0
+              : 2
+      }
+      maxHeight={collapseInlinePane() ? 0 : undefined}
+      overflow={collapseInlinePane() || props.fullscreen() ? 'hidden' : undefined}
+      visible={!collapseInlinePane() && (!props.overlay.active?.fullScreen || props.detailed())}
     >
       {props.slot ?? (
         <Box
           flexDirection="column"
-          flexGrow={props.fullscreen() ? 1 : 0}
-          flexShrink={props.fullscreen() ? 1 : 0}
-          minHeight={props.terminal().rows <= 10 ? 0 : 1}
+          flexGrow={collapseInlinePane() || inlineNoticesOnly() ? 0 : props.fullscreen() ? 1 : 0}
+          flexShrink={collapseInlinePane() || inlineNoticesOnly() ? 0 : props.fullscreen() ? 1 : 0}
+          minHeight={collapseInlinePane() || inlineNoticesOnly() ? 0 : props.terminal().rows <= 10 ? 0 : 1}
           onMouseDown={() => {
             if (props.diffHasFocus()) props.onSetDiffFocused(false);
           }}
         >
-          <Show when={props.ready()}>
+          <Show when={props.ready() && inlineNoticesOnly()}>
+            <Box flexDirection="column" width={props.mainWidth} flexShrink={0}>
+              <Notices notices={props.notices.notices()} width={props.mainWidth} />
+              <Show when={props.toastInTranscript() && !props.composer.exitKey && props.composer.toast}>
+                {message => <NoticeLine text={message()} width={props.mainWidth} />}
+              </Show>
+            </Box>
+          </Show>
+          <Show when={props.ready() && !collapseInlinePane() && !inlineNoticesOnly()}>
             <TranscriptViewport
-              items={props.transcript.items}
+              items={displayedItems()}
               tailStream={props.transcript.tail}
               width={props.mainWidth}
               detailed={props.detailed()}
@@ -121,6 +167,11 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
                         width={props.terminal().columns}
                         wrap="truncate-end"
                         color={props.theme.color('warning')}
+                        onMouseDown={event => {
+                          if (!inputEnabled() || !isPrimaryClick(event)) return;
+                          event.stopPropagation();
+                          props.onExitDetailed();
+                        }}
                       >
                         {/^(permission|question|plan):/.test(props.overlay.active?.id ?? '')
                           ? '⏸ Decision pending — press Esc or ctrl+o to return to prompt'
@@ -186,43 +237,46 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
                 </>
               }
             >
-              <Show
-                when={
-                  props.showHero() &&
-                  !props.overlay.active &&
-                  !props.composer.shortcuts &&
-                  !props.composer.search &&
-                  (!props.composer.items.length || props.heroRows() >= 15)
-                }
-                fallback={
-                  <Box marginTop={1}>
-                    <Welcome
+              <Show when={!inlineScrollback()}>
+                <Show
+                  when={
+                    props.showHero() &&
+                    !props.overlay.active &&
+                    !props.composer.shortcuts &&
+                    !props.composer.search &&
+                    (!props.composer.items.length || props.heroRows() >= 15)
+                  }
+                  fallback={
+                    <Box marginTop={1}>
+                      <Welcome
+                        status={props.status()}
+                        width={props.mainWidth}
+                        animate={animateMascot()}
+                        onCommand={props.canUseHero() ? raw => props.onCommand(raw) : undefined}
+                      />
+                    </Box>
+                  }
+                >
+                  <Box marginTop={heroLayout(props.mainWidth, effectiveHeroRows()) === 'minimal' ? 1 : 0}>
+                    <WelcomeHero
                       status={props.status()}
                       width={props.mainWidth}
+                      availableRows={effectiveHeroRows()}
+                      displayMode={props.displayMode?.()}
                       animate={animateMascot()}
+                      recentSessions={props.heroMetadata()?.recentSessions}
+                      skillCount={props.heroMetadata()?.skillCount}
+                      mcpConnected={props.heroMetadata()?.mcpConnected}
+                      mcpTotal={props.heroMetadata()?.mcpTotal}
                       onCommand={props.canUseHero() ? raw => props.onCommand(raw) : undefined}
+                      onResumeSession={
+                        props.canUseHero() ? sessionId => props.onCommand(`/resume ${sessionId}`) : undefined
+                      }
+                      onPrefill={props.canUseHero() ? props.onPrefill : undefined}
+                      onCycleMode={props.canUseHero() ? props.onCycleMode : undefined}
                     />
                   </Box>
-                }
-              >
-                <Box marginTop={heroLayout(props.mainWidth, effectiveHeroRows()) === 'minimal' ? 1 : 0}>
-                  <WelcomeHero
-                    status={props.status()}
-                    width={props.mainWidth}
-                    availableRows={effectiveHeroRows()}
-                    animate={animateMascot()}
-                    recentSessions={props.heroMetadata()?.recentSessions}
-                    skillCount={props.heroMetadata()?.skillCount}
-                    mcpConnected={props.heroMetadata()?.mcpConnected}
-                    mcpTotal={props.heroMetadata()?.mcpTotal}
-                    onCommand={props.canUseHero() ? raw => props.onCommand(raw) : undefined}
-                    onResumeSession={
-                      props.canUseHero() ? sessionId => props.onCommand(`/resume ${sessionId}`) : undefined
-                    }
-                    onPrefill={props.canUseHero() ? props.onPrefill : undefined}
-                    onCycleMode={props.canUseHero() ? props.onCycleMode : undefined}
-                  />
-                </Box>
+                </Show>
               </Show>
             </TranscriptViewport>
           </Show>
@@ -277,6 +331,8 @@ export interface ShellComposerPaneProps {
   status: Accessor<ClientStatus>;
   terminal: Accessor<{columns: number; rows: number}>;
   fullscreen: () => boolean;
+  displayMode?: Accessor<DisplayMode>;
+  hideSessionTitle?: Accessor<boolean>;
   composerSlot?: JSX.Element;
   planSlot?: JSX.Element;
   statusSlot?: JSX.Element;
@@ -295,12 +351,17 @@ export interface ShellComposerPaneProps {
   userTurnCount: Accessor<number>;
   submissionBusy: boolean;
   plan: ReturnType<typeof usePlan>;
+  onFooterAction?: (action: ComposerFooterAction) => void;
+  onSandboxClick?: () => void;
+  onSessionModeClick?: () => void;
+  onWarningClick?: () => void;
 }
 
 export function ShellComposerPane(props: ShellComposerPaneProps) {
+  const inputEnabled = useInputEnabled();
   return (
     <>
-      <Show when={props.status().sessionTitle}>
+      <Show when={props.status().sessionTitle && !props.hideSessionTitle?.()}>
         <TextLine color={props.theme.color('foregroundMuted')}>{props.status().sessionTitle ?? ''}</TextLine>
       </Show>
       <Show when={props.textSelection()}>
@@ -320,6 +381,15 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
             <TextLine
               width={Math.max(1, props.terminal().columns - (props.terminal().columns >= 4 ? 2 : 0))}
               color={props.theme.color('warning')}
+              onMouseDown={
+                props.onWarningClick
+                  ? event => {
+                      if (!inputEnabled() || !isPrimaryClick(event)) return;
+                      event.stopPropagation();
+                      props.onWarningClick?.();
+                    }
+                  : undefined
+              }
             >
               {text()
                 .split('\n')
@@ -338,10 +408,15 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
           maxRows={props.fullscreen() && props.terminal().rows < 16 ? 1 : 6}
           showHints={!props.fullscreen() || props.terminal().rows >= 12}
           fullscreen={props.fullscreen()}
+          displayMode={props.displayMode?.()}
           transcriptHint={props.transcriptHint}
           warning={props.warning}
           verificationChip={props.verificationChip}
           goalChip={props.goalChip}
+          onFooterAction={props.onFooterAction}
+          onSandboxClick={props.onSandboxClick}
+          onSessionModeClick={props.onSessionModeClick}
+          onWarningClick={props.onWarningClick}
           activity={
             <Show when={props.activity()}>
               {item => (
@@ -352,15 +427,7 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
                     tokens={item().usage?.outputTokens ?? undefined}
                     effort={props.status().reasoningEffort ?? undefined}
                     thinking={props.activityPhase() === 'reasoning' || isThinking(item())}
-                    verb={
-                      props.activityPhase() === 'streaming'
-                        ? 'Responding'
-                        : props.activityPhase() === 'reasoning' || isThinking(item())
-                          ? 'Thinking'
-                          : props.activityPhase() === 'tool'
-                            ? 'Running tools'
-                            : 'Working'
-                    }
+                    verb={describeActiveProgress(item(), props.activityPhase(), isThinking(item())).verb}
                     tip={spinnerTip(props.userTurnCount())}
                     width={props.terminal().columns}
                   />

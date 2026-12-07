@@ -488,3 +488,80 @@ test('McpManager registers only sensitive env and header secrets without over-re
   for (const leaked of ['secret-token-alpha-99', 'ghp_1234567890abcdef', 'secret-bearer-omega-88', 'url-pass-7777'])
     expect(streamed).not.toContain(leaked);
 });
+
+test('add with previewOriginName keeps preview secret across server rename and enforces target binding', async () => {
+  const {FileMcpAuthStore} = await import('@cosmew/persistence');
+  const f = fixture();
+  const redactor = new Redactor();
+  const manager = new McpManager({
+    directory: f.directory,
+    vault: f.vault,
+    redact: text => redactor.text(text),
+    registerSecret: secret => redactor.register(secret),
+    openURL: async () => {
+      throw new Error('no browser');
+    },
+  });
+  clean.push(() => manager.hub.close());
+
+  const parsed = await manager.perform({
+    type: 'parse',
+    text: JSON.stringify({
+      mcpServers: {
+        'old-name': {
+          command: 'npx',
+          args: ['-y', '@example/srv'],
+          env: {API_KEY: 'super-secret-value-123'},
+        },
+      },
+    }),
+  });
+  const candidate = parsed.candidates?.[0]!;
+  expect(candidate.name).toBe('old-name');
+  expect((candidate.config as {env?: Record<string, string>}).env?.API_KEY).toMatch(/^cosmew-import:/);
+
+  // Renaming without matching previewOriginName or changing target must fail with INVALID_INPUT
+  await expect(
+    manager.perform({
+      type: 'add',
+      name: 'renamed-srv',
+      config: {...candidate.config, enabled: false},
+    }),
+  ).rejects.toMatchObject({code: 'INVALID_INPUT'});
+
+  await expect(
+    manager.perform({
+      type: 'add',
+      name: 'renamed-srv',
+      previewOriginName: 'old-name',
+      config: {
+        transport: 'stdio',
+        command: 'uvx',
+        args: ['other-pkg'],
+        env: (candidate.config as {env: Record<string, string>}).env,
+        enabled: false,
+      },
+    }),
+  ).rejects.toMatchObject({code: 'INVALID_INPUT'});
+
+  // Valid rename with matching previewOriginName and same target writes secret into vault under new name
+  const added = await manager.perform({
+    type: 'add',
+    name: 'renamed-srv',
+    previewOriginName: 'old-name',
+    config: {...candidate.config, enabled: false},
+  });
+  expect(added.snapshot.servers.map(s => s.name)).toContain('renamed-srv');
+  const rawDisk = readFileSync(join(f.directory, 'mcp.json'), 'utf8');
+  expect(rawDisk).not.toContain('super-secret-value-123');
+  expect(rawDisk).not.toContain('cosmew-import:');
+  const storedRef = JSON.parse(rawDisk).mcpServers['renamed-srv'].env.API_KEY as string;
+  expect(storedRef).toMatch(/^cosmew-keyring:/);
+  const id = storedRef.slice('cosmew-keyring:'.length);
+  const authStore = new FileMcpAuthStore(f.directory, f.vault);
+  expect(await authStore.readServerValue('renamed-srv', 'env', 'API_KEY', id)).toEqual({
+    value: 'super-secret-value-123',
+    expand: false,
+  });
+  expect(redactor.text('token=super-secret-value-123')).toBe('token=[REDACTED]');
+});

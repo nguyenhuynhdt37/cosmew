@@ -59,8 +59,10 @@ See the full installation guide at [cosmew.itup.io.vn/docs/getting-started](http
 ### Primary CLI Entrypoints
 
 ```bash
-# Launch the interactive terminal UI
+# Launch the interactive terminal UI (Fullscreen workspace or native-scrollback Inline mode)
 cosmew
+cosmew --inline
+cosmew --fullscreen
 
 # Run non-interactively (headless mode)
 cosmew exec "Summarize workspace changes and run tests"
@@ -77,6 +79,7 @@ cosmew mcp
 | Control | Purpose |
 | :--- | :--- |
 | `Shift+Tab` | Cycle active permission mode (`default -> acceptEdits -> plan`) |
+| `Alt+V` / `/view` | Switch between Fullscreen workspace and Inline native scrollback mode (`/inline`, `/fullscreen`) |
 | `/permissions` | Inspect and adjust active permission rules and mode |
 | `/sandbox` | Configure and enable OS sandbox enforcement for the session |
 | `/mcp` | Inspect connected MCP servers, run reconnect/doctor, or manage OAuth state |

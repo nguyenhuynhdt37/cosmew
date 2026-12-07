@@ -312,13 +312,23 @@ test('P03 recognizes command noise and retains unknown middle evidence through t
     unavailable.dispose();
   }
 
-  const defaultBudget = fixture(runtime);
+  const largeRuntime: CommandRuntime = {
+    ...runtime,
+    run: async request => {
+      const line = commands.get(request.command)!;
+      const lines = Array.from({length: 950}, (_, n) => line(n));
+      lines.splice(450, 0, warning.trimEnd(), 'context after diagnostic');
+      const output = lines.join('\n') + '\n' + summary;
+      return {kind: 'exited', exitCode: 0, signal: null, output, omittedBytes: 0, durationMs: 10};
+    },
+  };
+  const defaultBudget = fixture(largeRuntime);
   try {
     const result = await defaultBudget.dispatcher(true).invoke(call('exec_command', {cmd: 'opaque-tool'}));
     expect(result.exitCode).toBe(0);
-    expect(Buffer.byteLength(result.content)).toBeGreaterThan(12_000);
+    expect(Buffer.byteLength(result.content)).toBeGreaterThan(24_000);
     expect(result.content).toContain('output from custom command with details 25');
-    expect(result.content).toContain('output from custom command with details 420');
+    expect(result.content).toContain('output from custom command with details 920');
     expect(result.content).toContain('middle lines');
     expect(result.evidenceOutputId).toBeDefined();
   } finally {
@@ -398,6 +408,52 @@ test('P03 tool_output query includes the matched line prefix while preserving ne
     expect(body3).toContain('TARGET_MARKER');
     expect(body3.indexOf('TARGET_MARKER')).toBeLessThanOrEqual(256);
     expect(body3.startsWith('longprefix-')).toBe(false);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('P03 preserves five context lines before and after a diagnostic line when folding', async () => {
+  const lines = Array.from({length: 400}, (_, index) => `trace line ${String(index).padStart(3, '0')}`);
+  lines[200] = 'error: unexpected token in module';
+  const raw = lines.join('\n') + '\n';
+  const runtime: CommandRuntime = {
+    id: 'p03-diagnostic-window',
+    label: 'P03 diagnostic window fixture',
+    availability: () => ({ok: true}),
+    capabilities: () => ({
+      modes: ['danger-full-access'],
+      network: false,
+      tty: false,
+      unsandboxed: true,
+      shells: ['bash'],
+      tools: [],
+    }),
+    run: async () => ({
+      kind: 'exited',
+      exitCode: 1,
+      signal: null,
+      output: raw,
+      omittedBytes: 0,
+      durationMs: 10,
+    }),
+  };
+  const f = fixture(runtime);
+  try {
+    const result = await f.dispatcher(true).invoke(call('exec_command', {cmd: 'opaque-tool', max_output_tokens: 200}));
+    expect(result.exitCode).toBe(1);
+    expect(result.content).toContain('middle lines');
+    for (let i = 195; i <= 199; i++) {
+      expect(result.content).toContain(`trace line ${String(i).padStart(3, '0')}`);
+    }
+    expect(result.content).toContain('error: unexpected token in module');
+    for (let i = 201; i <= 205; i++) {
+      expect(result.content).toContain(`trace line ${String(i).padStart(3, '0')}`);
+    }
+    expect(result.content).not.toContain('trace line 100');
+    expect(result.content).not.toContain('trace line 300');
+    expect(result.content).toContain('trace line 384');
+    expect(result.content).toContain('trace line 399');
   } finally {
     f.dispose();
   }

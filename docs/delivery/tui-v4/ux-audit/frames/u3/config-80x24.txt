@@ -1,10 +1,7 @@
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Settings
- Status [Config] Usage Stats
+ Settings                                                                 ✕ Esc
+  Status  [Config]  Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  General                                               Appearance scope: global
  ╭────────────────────────────────────────────────────────────────────────────╮
  │ ⌕ Press / to filter…                                                       │
@@ -14,11 +11,14 @@
    Verbose              OFF
    Show turn duration   ON
    Format edited files  ON
+   Display mode         FULLSCREEN
    Workspace            /fixture
    Active directory     /fixture
    Shell                Runtime-selected shell
-   Notifications        ON
-     ↓ 47 more
+     ↓ 48 more
+
+
+ ──────────────────────────────────────────────────────────────────────────────
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

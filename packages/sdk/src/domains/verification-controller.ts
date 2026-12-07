@@ -1,10 +1,12 @@
 import {
   CosmewError,
+  normalizeVerificationMode,
   recoveredVerification,
   validMcpServerName,
   verificationModeSchema,
   verificationOptionsSchema,
   type RecoveredConversation,
+  type StoredVerificationMode,
   type VerificationBrowserConfigResult,
   type VerificationBrowserServer,
   type VerificationFreshness,
@@ -37,7 +39,7 @@ export class VerificationController {
     sessionId: string;
     verdict: VerificationVerdict | null;
     freshness?: VerificationFreshness;
-    resumedMode?: VerificationMode;
+    resumedMode?: StoredVerificationMode;
     rounds?: VerificationRoundDelta[];
   };
   private verificationFreshnessTask?: {controller: AbortController; promise: Promise<void>};
@@ -96,12 +98,13 @@ export class VerificationController {
     const modes =
       this.host.ports.userPreferencesStore?.readSessionVerificationModes?.() ??
       this.host.ports.settings.read().sessionVerificationModes;
-    return modes?.[id];
+    const stored = modes?.[id];
+    return stored === undefined ? undefined : normalizeVerificationMode(stored);
   }
 
   verification(): VerificationSnapshot {
     const settings = this.host.ports.userPreferencesStore?.readVerification?.();
-    const settingsMode = settings?.mode ?? this.verificationDefault;
+    const settingsMode = settings ? normalizeVerificationMode(settings.mode) : this.verificationDefault;
     const id = this.host.currentSessionId();
     const mode = this.sessionVerificationMode(id) ?? settingsMode;
     const record = this.verificationRecord?.sessionId === id ? this.verificationRecord : undefined;

@@ -7,7 +7,7 @@ import {SolidShell} from '../../shell';
 import {renderSolid} from '../../testing/render-solid';
 import {ExtensionsDialog} from '.';
 
-test('slash commands /mcp, /plugin, /hooks, /skills, and /agents open Extensions Hub on the right tab and switch with Tab', async () => {
+test('slash commands /mcp, /plugin, /hooks, /skills, and /agents open standalone full-screen Studios with their own single-row tabs', async () => {
   const {client} = dialogFixture({
     mcpManagerSnapshot: async () => ({
       supported: true,
@@ -52,29 +52,49 @@ test('slash commands /mcp, /plugin, /hooks, /skills, and /agents open Extensions
   try {
     await view.press('/mcp\r');
     await view.flush();
-    expect(view.frame()).toContain('Extensions');
-    expect(view.frame()).toContain('MCP servers give Cosmew extra tools');
-    await view.press('\t'); // MCP -> Plugins
-    expect(view.frame()).toContain('No plugins installed');
-    await view.press('\t'); // Plugins -> Hooks
-    expect(view.frame()).toContain('PreToolUse (Bash)');
-    await view.press('\t'); // Hooks -> Skills
-    expect(view.frame()).toContain('/demo [Enabled]');
-    await view.press('\t'); // Skills -> Agents
-    expect(view.frame()).toContain('Explore files');
-    await view.press('\x1b[Z'); // Shift+Tab: Agents -> Skills
-    expect(view.frame()).toContain('/demo [Enabled]');
+    expect(view.frame()).toContain('MCP Studio');
+    expect(view.frame()).not.toContain('Extensions');
+    expect(view.frame()).toContain('Installed (0)');
+    await view.press('\t'); // Installed -> Browse
+    await view.flush();
+    expect(view.frame()).toContain('Search MCP directory');
+    await view.press('\t'); // Browse -> Add Server
+    expect(view.frame()).toContain('Paste any MCP link');
+    await view.press('\t'); // Add Server -> Import
+    await view.flush();
+    expect(view.frame()).toContain('Scans user settings');
+    await view.press('\x1b[Z'); // Shift+Tab: Import -> Add Server
+    expect(view.frame()).toContain('Paste any MCP link');
+    await view.press('\x1b'); // Add Server -> Installed
+    expect(view.frame()).toContain('Installed (0)');
     await view.press('\x1b');
     expect(view.frame()).toContain('Closed mcp');
 
-    for (const [cmd, marker] of [
-      ['/plugin', 'No plugins installed'],
-      ['/hooks', 'PreToolUse (Bash)'],
-      ['/skills', '/demo [Enabled]'],
-      ['/agents', 'Explore files'],
+    // /plugin opens standalone Plugins Studio (no Extensions wrapper) and switches its own tabs via Tab.
+    await view.press('/plugin\r');
+    await view.flush();
+    expect(view.frame()).toContain('Plugins');
+    expect(view.frame()).not.toContain('Extensions');
+    expect(view.frame()).toContain('Installed (0)');
+    expect(view.frame()).toContain('No plugins installed');
+    await view.press('\t'); // Installed -> Browse
+    expect(view.frame()).toContain('Official Claude marketplace');
+    await view.press('\t'); // Browse -> Install
+    expect(view.frame()).toContain('Plugin source');
+    await view.press('\x1b'); // Install -> Installed
+    expect(view.frame()).toContain('No plugins installed');
+    await view.press('\x1b');
+
+    // /hooks, /skills, and /agents each open their own standalone Studio without Extensions double tabs.
+    for (const [cmd, title, marker] of [
+      ['/hooks', 'Hooks', 'PreToolUse (Bash)'],
+      ['/skills', 'Skills', '/demo [Enabled]'],
+      ['/agents', 'Agents', 'Explore files'],
     ] as const) {
       await view.press(`${cmd}\r`);
       await view.flush();
+      expect(view.frame()).toContain(title);
+      expect(view.frame()).not.toContain('Extensions');
       expect(view.frame()).toContain(marker);
       await view.press('\x1b');
     }
@@ -154,12 +174,12 @@ test('tab switching locks during MCP subflow and flushes skill overrides when sw
     await Bun.sleep(10);
     await view.flush();
     // Server comes first when configured!
-    expect(view.frame()).toContain('❯ ✔ github');
-    // Open server details subflow -> Tab must remain locked on MCP details
+    expect(view.frame()).toContain('✔ github');
+    // Focus server actions in right pane -> Tab must remain locked on MCP details
     await view.press('\r');
-    expect(view.frame()).toContain('Connection diagnostics');
+    expect(view.frame()).toContain('❯ View tools (2)');
     await view.press('\t');
-    expect(view.frame()).toContain('Connection diagnostics');
+    expect(view.frame()).toContain('❯ View tools (2)');
     await view.press('\x1b');
     // Switch to Skills tab and toggle visibility, then Tab away -> overrides flush immediately
     await view.press('\t\t\t'); // MCP -> Plugins -> Hooks -> Skills
@@ -226,8 +246,10 @@ test('Plugins action menu requires uninstall confirmation and Hooks p jumps to P
     await view.press('\x1b[B\r'); // Choose Uninstall qa-pack
     await view.flush();
     expect(actions).toEqual([{type: 'uninstall', id: 'qa-pack'}]);
-    // Switch to Hooks and press p to jump directly to Permissions
-    await view.press('\t');
+    // Close standalone Plugins Studio, open standalone Hooks Studio, and press p to jump directly to Permissions
+    await view.press('\x1b');
+    await view.press('/hooks\r');
+    await view.flush();
     expect(view.frame()).toContain('1 repository hook ignored until trusted · p review');
     await view.press('p');
     expect(view.frame()).toContain('Permissions');

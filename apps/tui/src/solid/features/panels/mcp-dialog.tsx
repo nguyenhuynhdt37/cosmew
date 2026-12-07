@@ -7,12 +7,15 @@ import {Box, Panel, Text, TextLine, useDialogRows, useUiTheme} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 import {McpManagerDialog} from '../mcp-manager';
+import type {McpStudioTab} from '../mcp-manager/mcp-studio-tabs';
 import {mcpRowText} from './logic';
 
 export function McpDialog(
   props: DialogProps & {
+    initialTab?: McpStudioTab;
     initialAdd?: boolean;
     embedded?: boolean;
+    onClose?: () => void;
     onSubflowChange?: (locked: boolean) => void;
     onFullscreenChange?: (fullscreen: boolean) => void;
   },

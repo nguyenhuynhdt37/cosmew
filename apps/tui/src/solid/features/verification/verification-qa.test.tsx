@@ -42,7 +42,7 @@ const verdict = (over: Partial<VerificationVerdict> = {}): VerificationVerdict =
   ...over,
 });
 const snap = (over: Partial<VerificationSnapshot> = {}): VerificationSnapshot => ({
-  mode: 'adaptive',
+  mode: 'strict',
   settingsMode: 'off',
   verdict: verdict(),
   ...over,
@@ -97,38 +97,56 @@ function commandHost(client: CommandHost['client'], over: Partial<CommandHost> =
 }
 
 const flat = (frame: string) => frame.replace(/\s+/g, ' ');
+function inspectorText(frame: string): string {
+  const lines = frame.split('\n');
+  const top = lines.findIndex(line => line.includes('┌') && line.includes('┐'));
+  const bottom = lines.findIndex((line, i) => i > top && line.includes('└') && line.includes('┘'));
+  if (top < 0 || bottom < 0) return '';
+  const boxCols = Bun.stringWidth(lines[top]!.slice(lines[top]!.indexOf('┌'), lines[top]!.lastIndexOf('┐') + 1));
+  return lines
+    .slice(top + 1, bottom)
+    .map(line => {
+      const right = line.lastIndexOf('│');
+      if (right < 0) return '';
+      let left = line.lastIndexOf('│', right - 1);
+      while (left >= 0 && Bun.stringWidth(line.slice(left, right + 1)) < boxCols) {
+        left = line.lastIndexOf('│', left - 1);
+      }
+      return left >= 0 ? line.slice(left + 1, right).trim() : '';
+    })
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+}
 const HINT = 'Enter apply/expand';
 const RECHECK_HINT = 'c re-check · d save default · Esc close';
 
 describe('QA footer chip', () => {
   test('shows incomplete interactive QA even when all binding checks passed', () => {
     const exploratory = blockedExploratory({status: 'unknown', scenariosRun: 2, findings: []});
-    expect(verificationChipLabel(snap({verdict: verdict({exploratory})}))).toBe('verify: adaptive ⚠ QA incomplete');
+    expect(verificationChipLabel(snap({verdict: verdict({exploratory})}))).toBe('verify: strict ⚠ QA incomplete');
   });
 
   test('shows live QA progress while the QA Subagent runs', () => {
-    expect(verificationChipLabel(snap({verdict: liveVerdict()}))).toBe('verify: adaptive … QA 2/6 browser_click');
-    expect(verificationChipLabel(snap({mode: 'strict', verdict: liveVerdict()}))).toBe(
-      'verify: strict … QA 2/6 browser_click',
-    );
+    expect(verificationChipLabel(snap({verdict: liveVerdict()}))).toBe('verify: strict … QA 2/6 browser_click');
     const live = liveVerdict();
     const unlimited = {...live, qaActivity: {...live.qaActivity!, maxSteps: 0}};
-    expect(verificationChipLabel(snap({verdict: unlimited}))).toBe('verify: adaptive … QA 2 browser_click');
+    expect(verificationChipLabel(snap({verdict: unlimited}))).toBe('verify: strict … QA 2 browser_click');
   });
 
   test('drops tool names that are too long and flattens control characters', () => {
     expect(verificationChipLabel(snap({verdict: liveVerdict('mcp__playwright__browser_take_screenshot')}))).toBe(
-      'verify: adaptive … QA 2/6',
+      'verify: strict … QA 2/6',
     );
     expect(verificationChipLabel(snap({verdict: liveVerdict('pty\nwrite\u0007')}))).toBe(
-      'verify: adaptive … QA 2/6 pty write',
+      'verify: strict … QA 2/6 pty write',
     );
     const noTool = verdict({stopReason: 'in_progress', qaActivity: {phase: 'planning', step: 0, maxSteps: 6}});
-    expect(verificationChipLabel(snap({verdict: noTool}))).toBe('verify: adaptive … QA 0/6');
+    expect(verificationChipLabel(snap({verdict: noTool}))).toBe('verify: strict … QA 0/6');
   });
 
   test('shows ⚠ QA blocked for a blocking QA failure and stays hidden when off', () => {
-    expect(verificationChipLabel(snap({verdict: blockedVerdict()}))).toBe('verify: adaptive ⚠ QA blocked');
+    expect(verificationChipLabel(snap({verdict: blockedVerdict()}))).toBe('verify: strict ⚠ QA blocked');
     // Advisory QA failures keep the regular unmet projection.
     const advisory = verdict({
       status: 'fail',
@@ -137,7 +155,7 @@ describe('QA footer chip', () => {
       criteria: [criterion('c1', 'pass'), criterion('c2', 'fail')],
       exploratory: blockedExploratory({blocking: false}),
     });
-    expect(verificationChipLabel(snap({verdict: advisory}))).toBe('verify: adaptive ⚠ 1 unmet');
+    expect(verificationChipLabel(snap({verdict: advisory}))).toBe('verify: strict ⚠ 1 unmet');
     expect(verificationChipLabel(snap({mode: 'off', verdict: blockedVerdict()}))).toBeUndefined();
     expect(verificationChipLabel(snap({mode: 'off', verdict: liveVerdict()}))).toBeUndefined();
     expect(verificationChipLabel(snap({mode: 'off', resumedFromMode: 'adaptive', verdict: blockedVerdict()}))).toBe(
@@ -146,19 +164,19 @@ describe('QA footer chip', () => {
   });
 
   test('keeps every pre-QA state unchanged', () => {
-    expect(verificationChipLabel(snap())).toBe('verify: adaptive ✔ 2/2');
-    expect(verificationChipLabel(snap({verdict: null}))).toBe('verify: adaptive');
-    expect(verificationChipLabel(snap({freshness: 'changed'}))).toBe('verify: adaptive ↻ re-check');
-    expect(verificationChipLabel(snap({verdict: verdict({stopReason: 'in_progress'})}))).toBe('verify: adaptive …');
+    expect(verificationChipLabel(snap())).toBe('verify: strict ✔ 2/2');
+    expect(verificationChipLabel(snap({verdict: null}))).toBe('verify: strict');
+    expect(verificationChipLabel(snap({freshness: 'changed'}))).toBe('verify: strict ↻ re-check');
+    expect(verificationChipLabel(snap({verdict: verdict({stopReason: 'in_progress'})}))).toBe('verify: strict …');
     expect(
       verificationChipLabel(
         snap({verdict: verdict({stopReason: 'in_progress', correctionRounds: 1, maxCorrectionRounds: 2})}),
       ),
-    ).toBe('verify: adaptive … r1/2');
+    ).toBe('verify: strict … r1/2');
   });
 });
 
-test('retired QA commands do not change verification options', async () => {
+test('retired QA and removed verification modes do not change verification options', async () => {
   const {client} = dialogFixture();
   const {host, notices} = commandHost(client);
   for (const command of [
@@ -173,8 +191,17 @@ test('retired QA commands do not change verification options', async () => {
     await routeCommand(host, command);
     expect(notices.at(-1)).toContain('Automated QA has been removed.');
   }
+  for (const command of ['/verify light', '/verify adaptive']) {
+    await routeCommand(host, command);
+    expect(notices.at(-1)).toBe(
+      "Verification modes 'light' and 'adaptive' have been removed. Use /verify off or /verify strict.",
+    );
+  }
+  expect(client.verification().mode).toBe('off');
   expect(client.verification().options).toBeUndefined();
   expect(VERIFY_USAGE).not.toContain('/verify qa');
+  expect(VERIFY_USAGE).not.toContain('light');
+  expect(VERIFY_USAGE).not.toContain('adaptive');
 });
 
 describe('/verify report with QA', () => {
@@ -295,23 +322,32 @@ describe('VerificationDialog QA', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Options · qa=interactive · blocking=on · isolate=on · qaModel=GPT-5.4');
-      expect(frame).toContain('Status · ⚠ QA blocked');
-      expect(frame).toContain('Exploratory verification · fail · QA found a blocking checkout failure.');
+      const detail = inspectorText(view.frame());
+      expect(detail).toContain('Options · qa=interactive · blocking=on · isolate=on · qaModel=GPT-5.4');
+      expect(detail).toContain('Status · ⚠ QA blocked');
+      expect(detail).toContain('Exploratory verification · fail · QA found a blocking checkout failure.');
       expect(frame).toContain('QA Subagent');
       expect(frame).toContain('[blocking] Checkout with empty cart');
-      expect(frame).toContain('HTTP 500 on submit · src/cart.ts:42');
       expect(frame).toContain('[advisory] Coupon field');
-      expect(frame).toContain('Discount ignored · evidence ev-qa-2');
       expect(frame).toContain('[blocking] Guest login');
       expect(frame).toContain('[advisory] Mobile layout');
-      expect(frame).toContain('src/ui.tsx:7 · evidence ev-qa-4');
       expect(frame).not.toContain('Fifth QA scenario');
       expect(frame).not.toContain('Hidden fifth symptom');
       expect(frame).not.toContain('QA Subagent ·');
       expect(frame).toContain(HINT);
       // A blocking QA failure needs action, so the panel offers a re-check from the mode list.
       expect(frame).toContain(RECHECK_HINT);
+
+      // Highlighting each QA finding populates the live inspector with full symptom & location details.
+      await view.press('\x1b[B');
+      expect(inspectorText(view.frame())).toContain('Symptom · HTTP 500 on submit');
+      expect(inspectorText(view.frame())).toContain('Location · src/cart.ts:42');
+      await view.press('\x1b[B');
+      expect(inspectorText(view.frame())).toContain('Symptom · Discount ignored');
+      expect(inspectorText(view.frame())).toContain('Location · evidence ev-qa-2');
+      await view.press('\x1b[B');
+      await view.press('\x1b[B');
+      expect(inspectorText(view.frame())).toContain('Location · src/ui.tsx:7 · evidence ev-qa-4');
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -326,14 +362,16 @@ describe('VerificationDialog QA', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Options · qa=readonly');
-      expect(frame).toContain('QA Subagent · probing step 2/6 · browser_click — Clicking checkout button');
+      const detail = inspectorText(view.frame());
+      expect(detail).toContain('Options · qa=readonly');
+      expect(detail).toContain('QA Subagent · probing step 2/6 · browser_click — Clicking checkout button');
       // The live QA line already carries the progress the status line would repeat.
       expect(frame).not.toContain('Status ·');
       expect(frame.indexOf('QA Subagent · probing')).toBeLessThan(frame.indexOf('Criterion c1 holds'));
       expect(frame).toContain(HINT);
       // Nothing to re-check while the QA run is still live.
       expect(frame).not.toContain('re-check');
+      expect(frame).not.toContain('Re-check');
     } finally {
       spy.mockRestore();
       await view.unmount();
@@ -343,7 +381,6 @@ describe('VerificationDialog QA', () => {
   test.each([
     [40, 18],
     [80, 24],
-    [120, 40],
   ])('expands and collapses a selectable QA finding at %ix%i', async (width, rows) => {
     const {client} = dialogFixture();
     const symptom =
@@ -368,8 +405,7 @@ describe('VerificationDialog QA', () => {
       return flat(view.frame());
     };
     try {
-      // Adaptive starts above Strict, then the findings precede the requirements.
-      await view.press('\x1b[B');
+      // Strict is the second mode row, then the findings precede the requirements.
       await view.press('\x1b[B');
       expect(frame()).toContain('[blocking] Checkout');
       await view.press('c');
@@ -396,6 +432,69 @@ describe('VerificationDialog QA', () => {
       await view.flush();
       expect(frame()).toContain('❯ [blocking] Guest login');
       expect(frame()).not.toContain(RECHECK_HINT);
+      await view.press('c');
+      expect(rechecks).toEqual([undefined]);
+      await view.press('\x1b');
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      await view.unmount();
+    }
+  });
+
+  test('shows live QA finding details in the 2-column inspector at 120x40', async () => {
+    const {client} = dialogFixture();
+    const symptom =
+      'Submitting the payment twice leaves the order in a pending state. ' +
+      'The rollback should release reserved stock and restore the available quantity. ' +
+      'The final inventory count stays wrong.';
+    const exploratory = blockedExploratory({
+      findings: [finding(0, {...findings[0], symptom, evidenceId: 'ev-rollback'}), findings[2]!],
+    });
+    const spy = spyOn(client, 'verification').mockReturnValue(snap({verdict: {...blockedVerdict(), exploratory}}));
+    const close = spyOn({run() {}}, 'run');
+    const rechecks: (string | undefined)[] = [];
+    const view = await renderSolid(() => <VerificationDialog onClose={close} onRecheck={id => rechecks.push(id)} />, {
+      client,
+      width: 120,
+      rows: 40,
+    });
+    const checkBounds = () => {
+      const lines = view.frame().split('\n');
+      expect(lines.length).toBeLessThanOrEqual(40);
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(120);
+      return flat(view.frame());
+    };
+    try {
+      // Highlighting the first finding populates the right-hand Live Evidence Inspector immediately without Enter.
+      await view.press('\x1b[B');
+      expect(checkBounds()).toContain('[blocking] Checkout');
+      const liveDetail = inspectorText(view.frame());
+      expect(liveDetail).toContain('Scenario · Checkout with empty cart');
+      expect(liveDetail).toContain('Severity · blocking');
+      expect(liveDetail).toContain('Location · src/cart.ts:42');
+      expect(liveDetail).toContain('evidence ev-rollback');
+      expect(liveDetail).toContain(`Symptom · ${symptom}`);
+
+      await view.press('c');
+      expect(rechecks).toEqual([undefined]);
+
+      // Enter enables inspector detail scroll mode and Esc exits scroll mode before closing.
+      await view.press('\r');
+      expect(checkBounds()).toContain('Esc collapse');
+      await view.press('\x1b');
+      expect(checkBounds()).toContain(HINT);
+      expect(close).not.toHaveBeenCalled();
+
+      // Moving to the second finding updates the inspector to its location.
+      await view.press('\x1b[B');
+      expect(inspectorText(view.frame())).toContain('Location · src/auth.ts');
+
+      spy.mockReturnValue(snap({verdict: verdict({exploratory: {...exploratory, status: 'pass', blocking: false}})}));
+      await client.setVerificationOptions({qaBlocking: false});
+      await view.flush();
+      expect(checkBounds()).toContain('❯ [blocking] Guest login');
+      expect(checkBounds()).not.toContain(RECHECK_HINT);
       await view.press('c');
       expect(rechecks).toEqual([undefined]);
       await view.press('\x1b');

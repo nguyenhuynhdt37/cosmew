@@ -213,11 +213,6 @@ export class VerificationObserver {
     );
   }
 
-  verificationQaRestricted(): boolean {
-    const config = sandboxConfig(this.options);
-    return config.readOnly || config.permissionMode === 'plan' || !!this.options.analysisOnly?.();
-  }
-
   probeDenyRule(tool: string, prepared: PreparedTool): string | undefined {
     const rule = this.options.verificationDenyRule;
     const named = (name: string) =>

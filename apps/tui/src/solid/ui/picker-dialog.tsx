@@ -7,7 +7,7 @@ import {useClientEvents} from '../contexts/client';
 import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
 import {Box} from './primitives';
-import {DialogFrame} from './dialog-layout';
+import {DialogFrame, useDialogFullScreen, useDialogRows} from './dialog-layout';
 import {Panel} from './panel';
 import {TextLine, safeText, stringCells} from './text-line';
 import {KeyHint} from './key-hint';
@@ -45,16 +45,23 @@ export function useDialogRefresh() {
 
 export function useDialogSize(props: DialogProps) {
   const terminal = useTerminalSize();
+  const dialogRows = useDialogRows();
+  const fullScreen = useDialogFullScreen();
   return {
     get width() {
       const columns = terminal().columns || 88;
       return Math.max(4, Math.min(props.width ?? columns, columns));
     },
     get visibleRows() {
+      if (props.visibleRows !== undefined) return Math.max(1, props.visibleRows);
+      if (fullScreen()) {
+        const budget = dialogRows() ?? (terminal().rows || 24);
+        return budget >= 20 ? Math.max(6, budget - 9) : Math.max(1, Math.min(8, budget - 6));
+      }
       const rows = terminal().rows || 24;
       const fitted =
         rows >= 24 ? Math.max(6, Math.min(16, Math.floor((rows - 8) / 2))) : Math.max(1, Math.min(8, rows - 6));
-      return Math.max(1, props.visibleRows ?? fitted);
+      return Math.max(1, fitted);
     },
   };
 }
@@ -66,6 +73,10 @@ export interface DialogViewProps extends DialogProps {
   tone?: 'info' | 'accent';
   ruleStyle?: 'panel' | 'dialog';
   step?: string;
+  headerExtra?: JSX.Element;
+  onClose?: () => void;
+  showClose?: boolean;
+  footerDivider?: boolean;
   footer?: JSX.Element;
 }
 
@@ -84,7 +95,18 @@ export function Dialog(props: DialogViewProps) {
     <Show
       when={props.step}
       fallback={
-        <Panel title={props.title} width={size.width} focused tone={props.tone} ruleStyle={props.ruleStyle}>
+        <Panel
+          title={props.title}
+          width={size.width}
+          focused
+          tone={props.tone}
+          ruleStyle={props.ruleStyle}
+          headerExtra={props.headerExtra}
+          onClose={props.onClose}
+          showClose={props.showClose}
+          footerDivider={props.footerDivider}
+          footer={props.footer}
+        >
           {content()}
         </Panel>
       }
@@ -93,6 +115,10 @@ export function Dialog(props: DialogViewProps) {
         <DialogFrame
           width={size.width}
           header={{title: props.title, subtitle: step()}}
+          headerExtra={props.headerExtra}
+          onClose={props.onClose}
+          showClose={props.showClose}
+          footerDivider={props.footerDivider}
           options={content()}
           footer={props.footer}
         />

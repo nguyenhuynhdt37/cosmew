@@ -1,8 +1,8 @@
-  ⎿  Added 1 line, removed 1 line
-      7 -const limit = 3;
       7 +const limit = 5;
 
 ⏺ Parser limit updated.
+
+Δ Changed 1 file (+1 -1)
 
 ✻ Wove for 0s · done 10:00 AM
 

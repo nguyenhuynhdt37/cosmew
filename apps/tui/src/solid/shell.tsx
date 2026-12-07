@@ -2,8 +2,9 @@
 import {createEffect, createMemo, createSignal, on, onCleanup, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useRenderer} from '@opentui/solid';
-import {type RemoteCosmewClient} from '@cosmew/sdk';
+import {type DisplayMode, type RemoteCosmewClient} from '@cosmew/sdk';
 import {useStatus, useClientState, type CosmewClient} from './contexts/client';
+import {useDisplayMode} from './contexts/display-mode';
 import {InputScope} from './contexts/input-scope';
 import {useFeatureDialogs} from './features/picker/shell-dialogs';
 import {CommandPaletteDialog} from './features/palette';
@@ -17,10 +18,11 @@ import {useTerminalSize} from './contexts/terminal-size';
 import {useTheme} from './contexts/theme';
 import {Box} from './ui';
 import {useTranscript, useDetailedTranscript, taskNotificationSummary} from './features/transcript';
-import {useComposer, editorName} from './features/composer';
+import {useComposer, editorName, visualRows, type ComposerFooterAction} from './features/composer';
 import {createPasteState} from './features/paste';
 import {Notices, useNotices} from './features/notices';
 import {useDiff, diffPanelLayout, changeReceipt} from './features/diff';
+import {diffStats} from '../core/ui/diff-logic';
 import {TaskNotifications} from '../core/features/background-tasks/notifications';
 import {readClipboardImage} from '../clipboard';
 import {readDroppedImages} from '../image-drop';
@@ -31,6 +33,8 @@ import {onSelectionCopied} from './selection-copy';
 import {safeText} from './ui';
 import type {TuiUpdateCheck, TuiUpdateResult} from '../types';
 import {ShellOverlayLayer} from './shell/command-choice-dialog';
+import {FullscreenContextHeader, type ContextHeaderAction} from './shell/context-header';
+import {computeInlineFooterHeight, useInlineScrollback} from './shell/inline-scrollback';
 import {ShellComposerPane, ShellTranscriptPane} from './shell/shell-views';
 import {useInlineShell} from './shell/use-inline-shell';
 import {useShellCommands} from './shell/use-shell-commands';
@@ -73,8 +77,13 @@ export function SolidShell(props: SolidShellProps) {
   const theme = useTheme();
   const status = useStatus();
   const overlay = useOverlay();
+  const display = useDisplayMode();
   const nativeTerminal = useTerminalSize();
-  const terminal = createMemo(() => ({...nativeTerminal(), rows: props.rows ?? nativeTerminal().rows}));
+  const terminal = createMemo(() => ({
+    ...nativeTerminal(),
+    rows: props.rows ?? nativeTerminal().rows,
+    terminalRows: props.rows ?? nativeTerminal().terminalRows,
+  }));
   const fullscreen = () => terminal().rows > 0;
   const renderer = useRenderer();
   const previousActivityKey = useBindingLabel('Transcript', 'transcript:focusPrevious');
@@ -82,6 +91,10 @@ export function SolidShell(props: SolidShellProps) {
   const toggleActivityKey = useBindingLabel('Transcript', 'transcript:toggleItem');
   const [focusedActivity, setFocusedActivity] = createSignal<string>();
   const [scrollBack, setScrollBack] = createSignal(0);
+  const [overlayNotice, setOverlayNotice] = createSignal<string | undefined>(undefined);
+  createEffect(() => {
+    if (!overlay.active) setOverlayNotice(undefined);
+  });
   const router = useKeyRouter();
   const state = useClientState();
   const client = state.client;
@@ -108,8 +121,40 @@ export function SolidShell(props: SolidShellProps) {
   const [textSelection, setTextSelection] = createSignal(false);
   const [overlayExitHint, setOverlayExitHint] = createSignal<string>();
   const diff = useDiff(() => diffOpen());
-  const layout = () => diffPanelLayout(terminal().columns, diffOpen() && !detail.detailed);
+  const layout = () => diffPanelLayout(terminal().columns, diffOpen() && !detail.detailed && !display.inlineActive());
   const diffHasFocus = () => diffFocused() && layout().visible && !overlay.active && !detail.detailed;
+  const [trackedChanges, setTrackedChanges] = createSignal({files: 0, additions: 0, deletions: 0});
+  const trackedChangePaths = new Set<string>();
+  const headerDiffSummary = createMemo(() => {
+    const report = diff.report();
+    if (report.files.length > 0) {
+      return {files: report.files.length, additions: report.totalAdditions, deletions: report.totalDeletions};
+    }
+    return trackedChanges();
+  });
+
+  const applyDisplayMode = async (mode: DisplayMode, persist = true) => {
+    if (mode === 'inline') {
+      setDiffOpen(false);
+      setDiffFocused(false);
+      setTextSelection(false);
+      display.syncMousePolicy(false);
+    }
+    display.setDisplayMode(mode);
+    if (persist) {
+      await callClient(client, 'updateUserPreferences', {displayMode: mode}).catch(() => {});
+    }
+  };
+  const toggleDisplayMode = () => {
+    const next: DisplayMode = display.displayMode() === 'inline' ? 'fullscreen' : 'inline';
+    void applyDisplayMode(next, true).then(() => {
+      notices.addNotice(
+        next === 'inline'
+          ? 'Switched to Inline mode (native terminal scrollback · Alt+V to switch back).'
+          : 'Switched to Fullscreen workspace (Alt+V to switch back).',
+      );
+    });
+  };
 
   createEffect(
     on(
@@ -150,6 +195,10 @@ export function SolidShell(props: SolidShellProps) {
     overlay,
     terminal,
     fullscreen,
+    inlineActive: display.inlineActive,
+    onDisplayModePreferenceChange: mode => {
+      void applyDisplayMode(mode, false);
+    },
     ready,
     detailed: () => detail.detailed,
     transcriptEmpty: () => transcript.items.length === 0,
@@ -183,6 +232,23 @@ export function SolidShell(props: SolidShellProps) {
   const editPlan = props.onEditPlan ?? (text => externalEditor(text, true));
   const drift = useVerificationDrift({client, revision: state.revision, notices, isMounted: () => mounted});
 
+  const inlineScrollback = useInlineScrollback({
+    items: () => transcript.items,
+    ready,
+    theme,
+    status,
+    heroMetadata: telemetry.heroMetadata,
+    verbose: telemetry.appliedVerbose,
+    showTurnDuration: telemetry.appliedShowTurnDuration,
+    model: () => status().selection?.modelId,
+    columns: () => terminal().columns,
+    terminalRows: () => terminal().terminalRows,
+  });
+
+  createEffect(() => {
+    display.setTemporaryFullscreen(Boolean(overlay.active?.fullScreen || detail.detailed));
+  });
+
   const reset = () => {
     drift.resetDrift();
     transcript.reset();
@@ -191,7 +257,10 @@ export function SolidShell(props: SolidShellProps) {
     setDiffOpen(false);
     setDiffFocused(false);
     autoDiffOpened = false;
+    trackedChangePaths.clear();
+    setTrackedChanges({files: 0, additions: 0, deletions: 0});
     notices.clearNotices();
+    inlineScrollback.resetForReplay();
   };
   const changed = () => {
     if ((client.status().activeSessionId ?? undefined) !== session()) reset();
@@ -210,15 +279,34 @@ export function SolidShell(props: SolidShellProps) {
     settled: () => setSession(client.status().activeSessionId ?? undefined),
     ready,
     transcript,
-    notice: notices.addNotice,
+    notice: text => {
+      notices.addNotice(text);
+      if (!overlay.active) setOverlayNotice(text);
+    },
     open: route => dialogs.open(route),
     event: event => {
-      if (event.type === 'toolResult' && changeReceipt(event.result).changes.length) {
-        if (terminal().columns >= 110 && !autoDiffOpened) {
-          autoDiffOpened = true;
-          setDiffOpen(true);
+      if (event.type === 'toolResult') {
+        const receipt = changeReceipt(event.result);
+        if (receipt.changes.length) {
+          let added = 0;
+          let removed = 0;
+          for (const change of receipt.changes) {
+            if (change.path) trackedChangePaths.add(change.path);
+            const stats = diffStats(change.diff);
+            added += stats.added;
+            removed += stats.removed;
+          }
+          setTrackedChanges(prev => ({
+            files: trackedChangePaths.size,
+            additions: prev.additions + added,
+            deletions: prev.deletions + removed,
+          }));
+          if (!display.inlineActive() && terminal().columns >= 110 && !autoDiffOpened) {
+            autoDiffOpened = true;
+            setDiffOpen(true);
+          }
+          void diff.refresh();
         }
-        void diff.refresh();
       }
     },
   });
@@ -248,6 +336,9 @@ export function SolidShell(props: SolidShellProps) {
     shellCall: inlineShell.shellCall,
     showHero: telemetry.showHero,
     terminalColumns: () => terminal().columns,
+    displayMode: display.displayMode,
+    setDisplayMode: mode => applyDisplayMode(mode, true),
+    inlineActive: display.inlineActive,
     diffOpen,
     setDiffOpen,
     setDiffFocused,
@@ -443,19 +534,26 @@ export function SolidShell(props: SolidShellProps) {
     setDiffFocused,
     textSelection,
     setTextSelection,
+    inlineActive: display.inlineActive,
+    onSyncMousePolicy: selected => display.syncMousePolicy(selected),
+    onToggleDisplayMode: toggleDisplayMode,
     canOpenPalette,
     openCommandPalette: () =>
-      overlay.open('palette', () => (
-        <CommandPaletteDialog
-          width={terminal().columns}
-          busy={commandBusy()}
-          onClose={shellCommands.closeOverlay}
-          onSelect={selected => {
-            shellCommands.closeOverlay();
-            void shellCommands.command(selected);
-          }}
-        />
-      )),
+      overlay.open(
+        'palette',
+        () => (
+          <CommandPaletteDialog
+            width={terminal().columns}
+            busy={commandBusy()}
+            onClose={shellCommands.closeOverlay}
+            onSelect={selected => {
+              shellCommands.closeOverlay();
+              void shellCommands.command(selected);
+            }}
+          />
+        ),
+        {fullScreen: true},
+      ),
     closeOverlay: shellCommands.closeOverlay,
     command: shellCommands.command,
     requestExit: lifecycle.requestExit,
@@ -464,10 +562,132 @@ export function SolidShell(props: SolidShellProps) {
   });
 
   const toastInTranscript = () => !scrollBack() && !composer.search && !props.slots?.transcript;
+  createEffect(() => {
+    if (!display.inlineActive()) return;
+    const cols = Math.max(1, terminal().columns);
+    const termRows = Math.max(8, terminal().terminalRows);
+    const maxEditorRows = termRows < 16 ? 1 : 6;
+    const editorRows = visualRows(composer.draft.value, Math.max(1, cols - 3)).length;
+    const bannerRows =
+      (warning() ? warning()!.split('\n').length : 0) +
+      (status().mode !== 'chat' ? 1 : 0) +
+      (status().sandbox.enabled && status().sandboxBlockedOperations > 0 ? 1 : 0) +
+      (status().sessionTitle ? 1 : 0);
+    const noticeRows = notices.notices().length + (toastInTranscript() && !composer.exitKey && composer.toast ? 1 : 0);
+    const height = computeInlineFooterHeight({
+      terminalRows: termRows,
+      ready: ready(),
+      hasInContextOverlay: Boolean(overlay.active && !overlay.active.fullScreen && !detail.detailed),
+      overlayId: overlay.active?.id,
+      liveItemCount: inlineScrollback.liveItems().length,
+      working: submission.busy() || composer.busy || Boolean(inlineShell.shellCall()),
+      composerVisualRows: editorRows,
+      composerMaxRows: maxEditorRows,
+      autocompleteItems: composer.items.length,
+      hasShortcuts: composer.shortcuts,
+      hasSearch: Boolean(composer.search),
+      hasPlan: !props.slots?.plan && plan.todosVisible && (plan.plan?.items.length ?? 0) > 0,
+      planSteps: plan.plan?.items.length ?? 0,
+      queuedCount: composer.queued.length,
+      bannerRows,
+      noticeRows,
+    });
+    display.setFooterHeight(height);
+  });
+
+  const showContextHeader = createMemo(
+    () =>
+      fullscreen() &&
+      !display.inlineActive() &&
+      !props.slots?.transcript &&
+      ready() &&
+      !telemetry.showHero() &&
+      !overlay.active &&
+      !detail.detailed &&
+      terminal().rows >= 18,
+  );
+  const handleHeaderAction = (action: ContextHeaderAction) => {
+    if (!ready() || closing || overlay.active || detail.detailed) return;
+    if (diffHasFocus()) setDiffFocused(false);
+    switch (action) {
+      case 'sessions':
+        void shellCommands.command('/resume');
+        break;
+      case 'diff':
+        void shellCommands.command('/diff');
+        break;
+      case 'tasks':
+        void shellCommands.command('/tasks');
+        break;
+      case 'view':
+        void shellCommands.command('/view');
+        break;
+    }
+  };
+
   const userTurnCount = createMemo(
     () => transcript.items.filter(item => item.role === 'user' && !taskNotificationSummary(item.content)).length,
   );
   const activityPhase = createMemo(() => status().phase);
+  const runChromeCommand = (raw: string) => {
+    if (!ready() || closing || overlay.active || detail.detailed) return;
+    if (diffHasFocus()) setDiffFocused(false);
+    void shellCommands.command(raw);
+  };
+  const handleFooterAction = (action: ComposerFooterAction) => {
+    if (!ready() || closing || overlay.active || detail.detailed) return;
+    if (diffHasFocus()) setDiffFocused(false);
+    switch (action) {
+      case 'interrupt':
+        if (inlineShell.shellCall()) composer.interrupt();
+        else submission.cancel();
+        break;
+      case 'mode':
+      case 'cycleMode':
+        if (status().permissionMode === 'bypassPermissions') void shellCommands.command('/permissions');
+        else if (!commandBusy()) void permissions.cycleMode();
+        break;
+      case 'model':
+        void shellCommands.command('/model');
+        break;
+      case 'effort':
+      case 'effortCommand':
+        void shellCommands.command('/effort');
+        break;
+      case 'fast':
+        void shellCommands.command('/fast');
+        break;
+      case 'usage':
+      case 'compact':
+        void shellCommands.command('/usage');
+        break;
+      case 'verification':
+        void shellCommands.command('/verify');
+        break;
+      case 'tasks':
+        void shellCommands.command('/tasks');
+        break;
+      case 'goal':
+        void shellCommands.command('/goal');
+        break;
+      case 'transcript':
+        transcript.sync();
+        detail.setDetailed(true);
+        break;
+      case 'help':
+        void shellCommands.command('/help');
+        break;
+      case 'displayMode':
+        void shellCommands.command('/view');
+        break;
+    }
+  };
+  const handleWarningClick = () => {
+    const current = warning();
+    if (!current) return;
+    if (current.includes('/permissions')) runChromeCommand('/permissions');
+    else if (current.includes('/model')) runChromeCommand('/model');
+  };
 
   return (
     <Box
@@ -479,6 +699,20 @@ export function SolidShell(props: SolidShellProps) {
       }
     >
       <InputScope active={!overlay.active || detail.detailed}>
+        <Show when={showContextHeader()}>
+          <FullscreenContextHeader
+            workspace={status().workspace}
+            sessionTitle={status().sessionTitle ?? undefined}
+            diffFiles={headerDiffSummary().files}
+            diffAdditions={headerDiffSummary().additions}
+            diffDeletions={headerDiffSummary().deletions}
+            diffOpen={diffOpen()}
+            runningTasks={Math.max(composer.tasks.length, composer.backgroundShells)}
+            displayMode={display.displayMode()}
+            width={terminal().columns}
+            onAction={handleHeaderAction}
+          />
+        </Show>
         <ShellTranscriptPane
           slot={props.slots?.transcript}
           client={client}
@@ -487,6 +721,9 @@ export function SolidShell(props: SolidShellProps) {
           status={status}
           terminal={terminal}
           fullscreen={fullscreen}
+          displayMode={display.displayMode}
+          inlineScrollbackActive={inlineScrollback.scrollbackActive}
+          liveItems={inlineScrollback.liveItems}
           ready={ready}
           detailed={() => detail.detailed}
           verbose={telemetry.appliedVerbose}
@@ -554,6 +791,8 @@ export function SolidShell(props: SolidShellProps) {
                 status={status}
                 terminal={terminal}
                 fullscreen={fullscreen}
+                displayMode={display.displayMode}
+                hideSessionTitle={showContextHeader}
                 composerSlot={props.slots?.composer}
                 planSlot={props.slots?.plan}
                 statusSlot={props.slots?.status}
@@ -576,6 +815,10 @@ export function SolidShell(props: SolidShellProps) {
                 userTurnCount={userTurnCount}
                 submissionBusy={submission.busy()}
                 plan={plan}
+                onFooterAction={handleFooterAction}
+                onSandboxClick={() => runChromeCommand('/sandbox')}
+                onSessionModeClick={() => runChromeCommand('/permissions')}
+                onWarningClick={handleWarningClick}
               />
             </Box>
           </InputScope>
@@ -584,10 +827,19 @@ export function SolidShell(props: SolidShellProps) {
       <ShellOverlayLayer
         overlay={overlay}
         columns={terminal().columns}
-        rows={terminal().rows > 0 ? terminal().rows : undefined}
+        rows={
+          overlay.active?.fullScreen
+            ? terminal().terminalRows > 0
+              ? terminal().terminalRows
+              : undefined
+            : terminal().rows > 0
+              ? terminal().rows
+              : undefined
+        }
         detailed={detail.detailed}
         hidden={detail.detailed}
         overlayExitHint={overlayExitHint()}
+        overlayNotice={overlay.active?.fullScreen ? overlayNotice() : undefined}
         textSelection={textSelection()}
         selectionMessage={selectionMessage()}
       />

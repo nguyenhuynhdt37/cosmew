@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định khi tắt verification, `"1.90"` khi chạy `--goal` lúc tắt verification, hoặc `"1.98"` khi bật `--verify`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.108"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định khi tắt verification, `"1.90"` khi chạy `--goal` lúc tắt verification, hoặc `"1.98"` khi bật `--verify`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.110"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -23,7 +23,7 @@ Các cờ quan trọng khi chạy tự động:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
 - `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
 - `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát (kèm tuỳ chọn `--max-turns`, `--max-budget-usd`, `--max-time`).
-- `--verify <off|light|strict|adaptive>` — Bật bước kiểm chứng cơ học và chuyển trường `contractVersion` của luồng `HeadlessEvent` sang `"1.98"`.
+- `--verify <off|strict>` — Bật bước kiểm chứng cơ học và chuyển trường `contractVersion` của luồng `HeadlessEvent` sang `"1.98"`.
 - `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho các host tích hợp ngoài.
 
 Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.

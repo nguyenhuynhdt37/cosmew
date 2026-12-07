@@ -1,24 +1,24 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Permissions
-  [Rules]  Mode & Trust   Blocked   Workspace
-
+  Permissions                                                            ✕ Esc
+  [Rules (0)]  Mode & Trust   Blocked (0)   Workspace (1)
+  Tab/Shift+Tab/←/→ switch · Click any tab
+  Mode: default · 0 rules · Sandbox OFF
   Filter: [All] · Allow (0) · Ask (0) · Deny (0)  (c cycle)
 
   ❯ Add a new rule…
-  Enter add rule · c filter type · n new
-  ↑/↓ move · Tab/←/→ switch · Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  Enter add rule · c filter type · n new · Tab switch · Esc close

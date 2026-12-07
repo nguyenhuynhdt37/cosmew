@@ -18,6 +18,7 @@ import {
   Rule,
   TextLine,
   useUiTheme,
+  useDialogFullScreen,
   useDialogRows,
 } from '../../ui';
 import {useDialogSize, useDialogTask, type DialogProps} from '../picker';
@@ -47,6 +48,7 @@ export function ThemesDialog(
   const size = useDialogSize(props);
   const terminal = useTerminalSize();
   const allocatedRows = useDialogRows();
+  const fullScreen = useDialogFullScreen();
   const dialogRows = () => allocatedRows() ?? terminal().rows;
   const appearance = () => theme.appearance;
   const systemDark = engine.previewModeFor('auto') === 'dark';
@@ -113,7 +115,22 @@ export function ThemesDialog(
   });
   const displayMessage = () => [task.message(), bannerNotice()].filter(Boolean).join(' · ');
   const visibleRows = () =>
-    Math.min(size.visibleRows, onboarding ? (compact() ? 4 : 10) : compact() ? 2 : side() ? 10 : 5);
+    Math.min(
+      size.visibleRows,
+      onboarding
+        ? compact()
+          ? 4
+          : 10
+        : compact()
+          ? 2
+          : side()
+            ? fullScreen()
+              ? Math.max(10, dialogRows() - 10)
+              : 10
+            : fullScreen()
+              ? Math.max(5, Math.floor((dialogRows() - 12) / 2))
+              : 5,
+    );
   const previewLines = () =>
     tight()
       ? Math.max(
@@ -185,7 +202,15 @@ export function ThemesDialog(
             if (item.id !== SYNTAX_OPTION) setHighlighted(item.id);
           }}
           onTextKey={ch => {
-            if (onboarding || task.busy() || ch.toLowerCase() !== 'c') return false;
+            if (task.busy()) return false;
+            if (onboarding) {
+              if (ch.toLowerCase() === 's') {
+                props.onOnboardingSelect?.();
+                return true;
+              }
+              return false;
+            }
+            if (ch.toLowerCase() !== 'c') return false;
             toggleCodeColors(true);
             return true;
           }}
@@ -211,9 +236,19 @@ export function ThemesDialog(
     </ThemePreviewScope>
   );
   const slotRow = (which: 'day' | 'night') => (
-    <Text wrap="truncate-end" color={tab() === which ? ui.color('selected') : color('foregroundMuted')}>
-      {`${tab() === which ? '❯' : ' '} ${which === 'day' ? 'Day' : 'Night'} theme: ${engine.getTheme(slotTheme(which))?.name ?? slotTheme(which)}${(which === 'night') === systemDark ? ' (active)' : ''}`}
-    </Text>
+    <Box
+      onMouseDown={() => {
+        if (!onboarding && !task.busy()) {
+          task.setMessage('');
+          setTab(which);
+          setHighlighted(slotTheme(which));
+        }
+      }}
+    >
+      <Text wrap="truncate-end" color={tab() === which ? ui.color('selected') : color('foregroundMuted')}>
+        {`${tab() === which ? '❯' : ' '} ${which === 'day' ? 'Day' : 'Night'} theme: ${engine.getTheme(slotTheme(which))?.name ?? slotTheme(which)}${(which === 'night') === systemDark ? ' (active)' : ''}`}
+      </Text>
+    </Box>
   );
   if (onboarding)
     return (
@@ -234,7 +269,7 @@ export function ThemesDialog(
                 <TextLine color={color('warning')}>{displayMessage()}</TextLine>
               </Show>
               <KeyHint keys="" label="To change this later, run /theme" />
-              <KeyHint keys="Enter" label="to select" essential />
+              <KeyHint keys="Enter" label="select · s skip (Auto)" essential />
             </>
           }
         />
@@ -248,15 +283,36 @@ export function ThemesDialog(
           <TextLine bold>Choose the text style that looks best with your terminal</TextLine>
           <Box height={1} />
         </Show>
-        <Text wrap="truncate-end">
-          <Text color={tab() === 'single' ? ui.color('selected') : color('foregroundMuted')}>
-            {tab() === 'single' ? '◉' : '○'} Single theme
-          </Text>
-          {'  '}
-          <Text color={tab() === 'single' ? color('foregroundMuted') : ui.color('selected')}>
-            {tab() === 'single' ? '○' : '◉'} Sync with system
-          </Text>
-        </Text>
+        <Box flexDirection="row">
+          <Box
+            onMouseDown={() => {
+              if (!task.busy()) {
+                task.setMessage('');
+                setTab('single');
+                setHighlighted(slotTheme('single'));
+              }
+            }}
+          >
+            <Text color={tab() === 'single' ? ui.color('selected') : color('foregroundMuted')}>
+              {tab() === 'single' ? '◉' : '○'} Single theme
+            </Text>
+          </Box>
+          <Text>{'  '}</Text>
+          <Box
+            onMouseDown={() => {
+              if (!task.busy()) {
+                const target = systemDark ? 'night' : 'day';
+                task.setMessage('');
+                setTab(target);
+                setHighlighted(slotTheme(target));
+              }
+            }}
+          >
+            <Text color={tab() === 'single' ? color('foregroundMuted') : ui.color('selected')}>
+              {tab() === 'single' ? '○' : '◉'} Sync with system
+            </Text>
+          </Box>
+        </Box>
         <Show when={tab() !== 'single'}>
           {slotRow('day')}
           {slotRow('night')}

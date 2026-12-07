@@ -6,4 +6,7 @@
  approving them.
  Trusted code reduces prompt injection
  risk.
+ Shift+Tab cycles permission mode · Esc
+  stops a turn · /view switches Inline
+ & Fullscreen · ? opens help.
  Enter to continue · Esc back

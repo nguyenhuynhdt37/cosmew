@@ -58,6 +58,7 @@ export type CommandHandler =
   | 'copy'
   | 'rename'
   | 'mode'
+  | 'view'
   | 'unavailable';
 
 export interface SlashCommandDef {
@@ -234,6 +235,17 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: ['/themes'],
     title: 'Theme Picker',
     description: 'Choose Auto, Dark, or Light',
+    category: 'Appearance',
+  },
+  {
+    command: '/view',
+    handler: 'view',
+    aliases: ['/inline', '/fullscreen'],
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
+    title: 'Display Mode',
+    description: 'Switch between Fullscreen workspace and Inline native terminal scrollback',
     category: 'Appearance',
   },
   {

@@ -43,7 +43,7 @@ async function fixture(
     tools: ['exec_command', 'write_stdin', 'write', 'read', 'edit'],
     commandRuntime: workspace => (runtime = new NativeCommandRuntime({workspaceRoot: workspace})),
     workspaceFingerprint: createWorkspaceFingerprint,
-    verification: {mode: 'light'},
+    verification: {mode: 'strict', maxCorrectionRounds: 0},
     ...opts.options,
   });
   try {

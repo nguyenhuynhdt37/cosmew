@@ -1,24 +1,24 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-❯ /resume
-  ⎿  Resume cancelled
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks   Skills  [Agents]
-  Tab/Shift+Tab switch tabs
+  Agents                                                                 ✕ Esc
+  [All (1)]  Runs (0)   Agent Types (1)
+  Tab/Shift+Tab switch · 1–3 jump · Click any tab
+  0 runs · 1 type
   No child agents in this session.
   Ask Cosmew to delegate a task.
     Types
   ❯ explore  Built-in · Read files
 
-  Enter details · r refresh · / filter · Esc close
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  Enter details · r refresh · Esc close

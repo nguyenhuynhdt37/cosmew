@@ -119,7 +119,7 @@ test('L02: a single edit stands alone as Update(a.txt) with the diff gutter, aft
   await settle();
   const got = frameLines(view.lastFrame());
   const want = await reference('L02-edit-done', 18, 27, 65);
-  expect(got).toEqual(want.concat(['']).slice(0, got.length));
+  expect(got.slice(0, want.length)).toEqual(want);
   expect(got.slice(2)).toEqual([
     '  Read 1 file',
     '',
@@ -128,6 +128,8 @@ test('L02: a single edit stands alone as Update(a.txt) with the diff gutter, aft
     '      1 -hello',
     '      1 +HELLO',
     '      2  world',
+    '',
+    'Δ Changed 1 file (+1 -1): a.txt · /diff to review · /undo to revert',
   ]);
 });
 
@@ -186,7 +188,10 @@ test('L14: an interrupted turn ends with the Interrupted line directly under the
   ));
   await settle();
   const got = frameLines(view.lastFrame());
-  expect(got.slice(0, 2)).toEqual(['⏺ Partial answer', '  ⎿  Interrupted · What should Cosmew do instead?']);
+  expect(got.slice(0, 2)).toEqual([
+    '⏺ Partial answer',
+    '  ⎿  Interrupted · What should Cosmew do instead? (Type to redirect, or /undo to revert)',
+  ]);
   expect(got.join('\n')).not.toContain('✻');
   expect((await reference('L14-interrupted', 29, 29))[0]).toBe('  ⎿  Interrupted · What should Claude do instead?');
 });

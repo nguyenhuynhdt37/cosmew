@@ -20,7 +20,6 @@ import {
   type ToolPort,
   type ToolResult,
   type Usage,
-  type VerificationReviewerPort,
 } from '@cosmew/contracts';
 import {Conversation, GoalRunner, SessionScheduler} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
@@ -255,6 +254,111 @@ test('TurnRun deliverSteering resets writeDenied only on real user steering, not
   expect(invokeCalls).toEqual(['w1', 'w4']);
 });
 
+test('per-target write denial blocks write and edit retries on the denied path while allowing authorized writes to other paths', async () => {
+  const {store} = createDbStore();
+  let round = 0;
+  const invokeCalls: string[] = [];
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new CosmewError('UNSUPPORTED');
+    },
+    async *stream(): AsyncGenerator<ModelEvent> {
+      round++;
+      if (round === 1) {
+        yield {type: 'toolCallComplete', call: {id: 'w1-a', name: 'write', input: {path: 'a.ts', content: '1'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      if (round === 2) {
+        yield {type: 'toolCallComplete', call: {id: 'w2-a', name: 'write', input: {path: 'a.ts', content: '2'}}};
+        yield {
+          type: 'toolCallComplete',
+          call: {id: 'e3-a', name: 'edit', input: {path: './a.ts', oldText: '1', newText: '2'}},
+        };
+        yield {type: 'toolCallComplete', call: {id: 'w4-b', name: 'write', input: {path: 'b.ts', content: 'ok'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Wrote b.ts while respecting denial on a.ts.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [
+      {name: 'write', description: 'Write', capability: 'fs.write', inputSchema: {type: 'object'}},
+      {name: 'edit', description: 'Edit', capability: 'fs.write', inputSchema: {type: 'object'}},
+    ],
+    async invoke(call): Promise<ToolResult> {
+      invokeCalls.push(call.id);
+      if (call.id === 'w1-a') {
+        return {callId: call.id, name: call.name, status: 'denied', code: 'DENIED', content: 'Denied write to a.ts'};
+      }
+      return {callId: call.id, name: call.name, status: 'ok', content: '{"changes":[{"path":"b.ts"}]}'};
+    },
+  };
+
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  const events = await Array.fromAsync(conv.send('Update a.ts and b.ts'));
+  const results = events.flatMap(e => (e.type === 'toolResult' ? [e.result] : []));
+
+  expect(results.find(r => r.callId === 'w1-a')?.status).toBe('denied');
+  expect(results.find(r => r.callId === 'w2-a')?.status).toBe('denied');
+  expect(results.find(r => r.callId === 'e3-a')?.status).toBe('denied');
+  expect(results.find(r => r.callId === 'w4-b')?.status).toBe('ok');
+  expect(invokeCalls).toEqual(['w1-a', 'w4-b']);
+});
+
+test('MODE_RESTRICTED write denial enables globalWriteDenied and blocks subsequent writes to other paths', async () => {
+  const {store} = createDbStore();
+  let round = 0;
+  const invokeCalls: string[] = [];
+
+  const model: ModelPort = {
+    generate: async () => {
+      throw new CosmewError('UNSUPPORTED');
+    },
+    async *stream(): AsyncGenerator<ModelEvent> {
+      round++;
+      if (round === 1) {
+        yield {type: 'toolCallComplete', call: {id: 'w1-a', name: 'write', input: {path: 'a.ts', content: '1'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      if (round === 2) {
+        yield {type: 'toolCallComplete', call: {id: 'w2-b', name: 'write', input: {path: 'b.ts', content: '2'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Stopped writes under MODE_RESTRICTED.'};
+      yield {type: 'completed', finishReason: 'stop', usage};
+    },
+  };
+
+  const tools: ToolPort = {
+    descriptors: () => [{name: 'write', description: 'Write', capability: 'fs.write', inputSchema: {type: 'object'}}],
+    async invoke(call): Promise<ToolResult> {
+      invokeCalls.push(call.id);
+      return {
+        callId: call.id,
+        name: call.name,
+        status: 'denied',
+        code: 'MODE_RESTRICTED',
+        content: 'Plan mode does not allow writes.',
+      };
+    },
+  };
+
+  const conv = new Conversation(selection, model, store, undefined, tools);
+  const events = await Array.fromAsync(conv.send('Write a.ts and b.ts'));
+  const results = events.flatMap(e => (e.type === 'toolResult' ? [e.result] : []));
+
+  expect(results.find(r => r.callId === 'w1-a')).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+  expect(results.find(r => r.callId === 'w2-b')).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(invokeCalls).toEqual(['w1-a']);
+});
+
 test('TurnTools records EXECUTION_UNKNOWN write in appliedSteps and TurnRun.cleanup marks task unfinished cancelled', async () => {
   const queue = new ProgressQueue();
   const recorded: ExecutionEventData[] = [];
@@ -368,101 +472,6 @@ test('resolveProvisional merges trailing assistant text step with hostSuffix so 
   );
 });
 
-test('reviewVerification aborts QA subagent cleanly on preemptive user steer without recording transport error', async () => {
-  const {store} = createDbStore();
-  let conv!: Conversation;
-  let reviewCalls = 0;
-  let reviewAbortedBySteer = false;
-
-  const reviewer: VerificationReviewerPort = {
-    async review(_request, signal) {
-      reviewCalls++;
-      if (reviewCalls === 1) {
-        // Trigger a preemptive steer while QA review is in progress.
-        queueMicrotask(() => {
-          conv.steer('Check login fallback too.');
-        });
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              reviewAbortedBySteer = true;
-              reject(new CosmewError('CANCELLED'));
-            },
-            {once: true},
-          );
-        });
-      }
-      return {
-        exploratory: {
-          status: 'pass',
-          summary: 'Verified after steer.',
-          scenariosPlanned: 1,
-          scenariosRun: 1,
-          evidenceIds: [],
-        },
-        usage,
-        stepsUsed: 1,
-        toolCallsUsed: 0,
-      };
-    },
-  };
-
-  let modelRound = 0;
-  const model: ModelPort = {
-    generate: async () => {
-      throw new CosmewError('UNSUPPORTED');
-    },
-    async *stream(request): AsyncGenerator<ModelEvent> {
-      modelRound++;
-      if (modelRound === 1) {
-        yield {type: 'textDelta', text: 'First pass complete.'};
-        yield {type: 'completed', finishReason: 'stop', usage};
-        return;
-      }
-      expect(request.messages.some(m => m.role === 'user' && m.content === 'Check login fallback too.')).toBe(true);
-      yield {type: 'textDelta', text: 'Checked login fallback too.'};
-      yield {type: 'completed', finishReason: 'stop', usage};
-    },
-  };
-
-  const tools: ToolPort = {
-    descriptors: () => [
-      {name: 'exec_command', description: 'Run', capability: 'process.execute', inputSchema: {type: 'object'}},
-    ],
-    verificationLiveServerUrls: () => ['http://localhost:4173'],
-    async invoke(call): Promise<ToolResult> {
-      return {
-        callId: call.id,
-        name: call.name,
-        status: 'ok',
-        exitCode: 0,
-        content: 'Exit code: 0\nOutput:\n1 pass',
-        verification: {rootCommand: true},
-      };
-    },
-  };
-
-  conv = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {
-    verification: () => ({mode: 'adaptive', qaSubagent: 'interactive', maxCorrectionRounds: 1}),
-    verificationReviewer: reviewer,
-  });
-
-  const events = await Array.fromAsync(conv.send('Check auth flow on the running app.'));
-  expect(reviewAbortedBySteer).toBe(true);
-  expect(reviewCalls).toBe(2);
-  const completedVerdict = events.findLast(e => e.type === 'verification.completed');
-  expect(completedVerdict?.type).toBe('verification.completed');
-  if (completedVerdict?.type === 'verification.completed') {
-    expect(completedVerdict.verdict.exploratory?.summary).not.toContain('network, provider, or timeout error');
-  }
-  const streamedText = events
-    .filter((e): e is Extract<ModelEvent, {type: 'textDelta'}> => e.type === 'textDelta')
-    .map(e => e.text)
-    .join('');
-  expect(streamedText).not.toContain('network, provider, or timeout error');
-});
-
 test('hideSuperseded uses recovery.messageSources seq mapping so re-sent identical active prompt is not hidden', () => {
   const repeatedText = 'Run `bun test` and fix failures.';
   const replacementText = 'Switch focus to auth tests.';
@@ -506,7 +515,7 @@ test('hideSuperseded uses recovery.messageSources seq mapping so re-sent identic
   expect(hidden[3]!.content).toBe(repeatedText);
 });
 
-test('summarizeWithModel passes reasoningEffort low when supported and accepts length finish when text >= 200 chars', async () => {
+test('summarizeWithModel passes reasoningEffort medium when supported and accepts length finish when text >= 200 chars', async () => {
   const seenRequests: ModelRequest[] = [];
   const longSummary = 'Summary section: '.padEnd(220, 'details ');
   const model: ModelPort = {
@@ -527,7 +536,7 @@ test('summarizeWithModel passes reasoningEffort low when supported and accepts l
     window: 8_000,
     reasoningEffort: 'high',
   });
-  expect(seenRequests[0]?.reasoningEffort).toBe('low');
+  expect(seenRequests[0]?.reasoningEffort).toBe('medium');
   expect(res.text).toBe(longSummary.trim());
 
   await expect(

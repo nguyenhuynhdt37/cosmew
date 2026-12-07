@@ -1,11 +1,12 @@
 /** @jsxImportSource @opentui/solid */
+import type {MouseEvent} from '@opentui/core';
 import {createMemo, createSignal, mergeProps} from 'solid-js';
 import {Box, Text} from '../../ui/primitives';
 import type {WorkspaceDiffReport, WorkspaceDiffBase} from '@cosmew/sdk';
 import {useBindingLabel, useKeybindings} from '../../contexts/keymap';
 import {useInputEnabled} from '../../contexts/input-scope';
-import {useMouseTarget, MouseRow} from './mouse';
-import {DiffView, KeyHint, SectionHeader, TextLine} from '../../ui';
+import {useMouseTarget} from './mouse';
+import {ClickableFooterBar, DiffView, SectionHeader, TextLine, type FooterActionItem} from '../../ui';
 import {graphemes, safeText, stringCells} from '../../ui/text-line';
 import {DiffFileList, useDiffFiles} from './file-list';
 import {
@@ -30,6 +31,10 @@ export {
   diffPanelLayout,
 } from '../../../core/features/diff/logic';
 import {DIFF_PANEL_WIDTH, DIFF_BASE_LABELS, DIFF_FILE_STATUS_LABELS} from '../../../core/features/diff/logic';
+
+function isPrimaryClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
+}
 
 export interface DiffSidePanelProps {
   report: WorkspaceDiffReport;
@@ -91,6 +96,32 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     setOffset(0);
     props.onChangeBase?.(resolution.base);
   };
+  const copyCurrent = () => {
+    const current = file();
+    if (!current) return;
+    const text = workspaceUnifiedDiff(current);
+    if (!text) {
+      props.onNotice?.(`No diff text to copy for ${current.path}`);
+      return;
+    }
+    void copyDiffText(
+      text,
+      props.onCopy,
+      () => props.onNotice?.(`Copied diff for ${current.path}`),
+      () => props.onNotice?.('Clipboard unavailable.'),
+    );
+  };
+  const toggleExpanded = (focusWhenOpening = false) => {
+    if (!file() && !expanded()) return;
+    const next = !expanded();
+    setExpanded(next);
+    setOffset(0);
+    if (next && focusWhenOpening) props.onFocus?.();
+  };
+  const collapseToFiles = () => {
+    setExpanded(false);
+    setOffset(0);
+  };
   useKeybindings(
     {
       DiffPanel: {
@@ -112,21 +143,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     {
       DiffDialog: {
         'diff:toggleGenerated': toggleGroup,
-        'diff:copy': () => {
-          const current = file();
-          if (!current) return;
-          const text = workspaceUnifiedDiff(current);
-          if (!text) {
-            props.onNotice?.(`No diff text to copy for ${current.path}`);
-            return;
-          }
-          void copyDiffText(
-            text,
-            props.onCopy,
-            () => props.onNotice?.(`Copied diff for ${current.path}`),
-            () => props.onNotice?.('Clipboard unavailable.'),
-          );
-        },
+        'diff:copy': copyCurrent,
         'diff:previousFile': () => (expanded() ? setOffset(value => Math.max(0, value - 1)) : move(-1)),
         'diff:nextFile': () => (expanded() ? setOffset(value => Math.min(maxOffset(), value + 1)) : move(1)),
         'diff:previousSource': () => changeBase(-1),
@@ -137,8 +154,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
         },
         'diff:back': () => {
           if (expanded()) {
-            setExpanded(false);
-            setOffset(0);
+            collapseToFiles();
             return true;
           }
           (props.onBlur ?? props.onClose)?.();
@@ -180,37 +196,81 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
   const copyKey = useBindingLabel('DiffDialog', 'diff:copy');
   const sourceKey = useBindingLabel('DiffPanel', 'app:cycleDiffBase');
   const pageKey = useBindingLabel('DiffDialog', 'diff:pageDown');
-  const footerLines = createMemo((): [string, string] => {
-    if (!props.focused) {
-      return [
-        `${focusKey()} focus · ${sourceKey()} source`,
-        `${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]} files`,
-      ];
-    }
-    const arrows = `${prevFileKey().split('/')[0]}/${nextFileKey().split('/')[0]}`;
+  const footerRows = createMemo((): [FooterActionItem[], FooterActionItem[]] => {
     const width = inner();
-    if (expanded()) {
-      const line1 =
-        width >= 36
-          ? `${arrows}/${pageKey().toLowerCase()} scroll · ${copyKey()} copy · ${backKey()} files`
-          : width >= 28
-            ? `${arrows} scroll · ${copyKey()} copy · ${backKey()} files`
-            : `${arrows} · ${copyKey()} · ${backKey()} files`;
-      const line2 = width >= 28 ? `${sourceKey()} source · ${focusKey()} prompt` : `${focusKey()} prompt`;
+    const hasFile = Boolean(file());
+    if (!props.focused) {
+      const line1: FooterActionItem[] = [
+        {id: 'focus', keys: focusKey(), label: 'focus', onTrigger: props.onFocus},
+        {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+      ];
+      const line2: FooterActionItem[] = [
+        {id: 'files', keys: `${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]}`, label: 'files'},
+      ];
+      if (width >= 26) {
+        line2.push({id: 'copy', label: 'copy', disabled: !hasFile, onTrigger: copyCurrent});
+      }
       return [line1, line2];
     }
-    const line1 =
+    const arrows = `${prevFileKey().split('/')[0]}/${nextFileKey().split('/')[0]}`;
+    if (expanded()) {
+      const line1: FooterActionItem[] =
+        width >= 36
+          ? [
+              {id: 'scroll', keys: `${arrows}/${pageKey().toLowerCase()}`, label: 'scroll'},
+              {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+              {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+            ]
+          : width >= 28
+            ? [
+                {id: 'scroll', keys: arrows, label: 'scroll'},
+                {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+                {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+              ]
+            : [
+                {id: 'scroll', label: arrows},
+                {id: 'copy', label: copyKey(), disabled: !hasFile, onTrigger: copyCurrent},
+                {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+              ];
+      const line2: FooterActionItem[] =
+        width >= 28
+          ? [
+              {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+              {id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur},
+            ]
+          : [{id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur}];
+      return [line1, line2];
+    }
+    const line1: FooterActionItem[] =
       width >= 31
-        ? `${arrows} files · ${openKey()} open · ${copyKey()} copy`
+        ? [
+            {id: 'files', keys: arrows, label: 'files'},
+            {id: 'open', keys: openKey(), label: 'open', disabled: !hasFile, onTrigger: () => toggleExpanded(false)},
+            {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+          ]
         : width >= 22
-          ? `${arrows} files · ${openKey()} · ${copyKey()} copy`
-          : `${arrows} · ${openKey()} · ${copyKey()}`;
-    const line2 =
+          ? [
+              {id: 'files', keys: arrows, label: 'files'},
+              {id: 'open', label: openKey(), disabled: !hasFile, onTrigger: () => toggleExpanded(false)},
+              {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+            ]
+          : [
+              {id: 'files', label: arrows},
+              {id: 'open', label: openKey(), disabled: !hasFile, onTrigger: () => toggleExpanded(false)},
+              {id: 'copy', label: copyKey(), disabled: !hasFile, onTrigger: copyCurrent},
+            ];
+    const line2: FooterActionItem[] =
       width >= 28
-        ? `${sourceKey()} source · ${focusKey()} prompt`
+        ? [
+            {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+            {id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur},
+          ]
         : width >= 21
-          ? `${sourceKey()} · ${focusKey()} prompt`
-          : `${focusKey()} prompt`;
+          ? [
+              {id: 'source', label: sourceKey(), onTrigger: () => changeBase(1)},
+              {id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur},
+            ]
+          : [{id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur}];
     return [line1, line2];
   });
   const pair = (left: string, right: string) => {
@@ -243,8 +303,8 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
       flexShrink={0}
       backgroundColor={ui.color('panel')}
       overflow="hidden"
-      onMouseDown={() => {
-        if (inputEnabled()) props.onFocus?.();
+      onMouseDown={event => {
+        if (inputEnabled() && isPrimaryClick(event)) props.onFocus?.();
       }}
     >
       <Box width={1} flexDirection="column" flexShrink={0}>
@@ -254,19 +314,34 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
         <SectionHeader
           title={props.focused ? 'Diff · Focused' : 'Diff'}
           extra={
-            <MouseRow isActive={props.isActive} onHighlight={props.onClose}>
+            <Box
+              flexShrink={0}
+              onMouseDown={event => {
+                if (!isPrimaryClick(event)) return;
+                if (!props.onClose) return;
+                event.stopPropagation();
+                if (inputEnabled()) props.onClose();
+              }}
+            >
               <Text color={ui.color('dim')}>✕</Text>
-            </MouseRow>
+            </Box>
           }
         />
-        <MouseRow isActive={props.isActive} onHighlight={() => changeBase()}>
+        <Box
+          flexShrink={0}
+          onMouseDown={event => {
+            if (!isPrimaryClick(event)) return;
+            event.stopPropagation();
+            if (inputEnabled()) changeBase(1);
+          }}
+        >
           <TextLine width={inner()} wrap="truncate-end">
             {pair(
               `${props.report.files.length} ${props.report.files.length === 1 ? 'file' : 'files'} changed +${props.report.totalAdditions} -${props.report.totalDeletions}`,
               `source: ${DIFF_BASE_LABELS[props.report.base ?? 'session']} ▾`,
             )}
           </TextLine>
-        </MouseRow>
+        </Box>
         <Text> </Text>
         {!expanded() ? (
           <DiffFileList
@@ -286,10 +361,20 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
         ) : null}
         <Text> </Text>
         <Text color={ui.color('dim')}>{'─'.repeat(inner())}</Text>
-        <Text wrap="truncate-end">
-          <Text bold>{fileHeaderLeft()}</Text>
-          {fileStatus() ? <Text color={color(fileStatusToken())}>{fileStatus()}</Text> : null}
-        </Text>
+        <Box
+          flexShrink={0}
+          width={inner()}
+          onMouseDown={event => {
+            if (!isPrimaryClick(event)) return;
+            event.stopPropagation();
+            if (inputEnabled()) toggleExpanded(true);
+          }}
+        >
+          <Text wrap="truncate-end">
+            <Text bold>{fileHeaderLeft()}</Text>
+            {fileStatus() ? <Text color={color(fileStatusToken())}>{fileStatus()}</Text> : null}
+          </Text>
+        </Box>
         <Text color={ui.color('dim')}>{'─'.repeat(inner())}</Text>
         <Box
           flexDirection="column"
@@ -337,10 +422,10 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
           </Box>
         ) : null}
         <Box width={inner()} height={1} overflow="hidden" flexShrink={0}>
-          <KeyHint keys="" label={footerLines()[0]} />
+          <ClickableFooterBar items={footerRows()[0]} isActive={props.isActive} />
         </Box>
         <Box width={inner()} height={1} overflow="hidden" flexShrink={0}>
-          <KeyHint keys="" label={footerLines()[1]} />
+          <ClickableFooterBar items={footerRows()[1]} isActive={props.isActive} />
         </Box>
       </Box>
     </Box>

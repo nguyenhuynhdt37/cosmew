@@ -56,23 +56,22 @@ export interface CandidateDraft {
 }
 
 export function candidateFields(draft: CandidateDraft) {
-  const {config, needsValue, secretKeys, name} = draft.candidate;
+  const {config, needsValue, secretKeys} = draft.candidate;
   const values = config.transport === 'http' ? config.headers : config.env;
   return [...new Set([...Object.keys(values ?? {}), ...needsValue])].map(key => {
     const edited = Object.hasOwn(draft.edits, key);
     const original = Object.hasOwn(values ?? {}, key) ? values![key]! : '';
     const preview = original.startsWith('cosmew-import:');
-    const renamedPreview = preview && draft.name !== name;
-    const value = edited ? draft.edits[key]! : renamedPreview ? '' : original;
+    const value = edited ? draft.edits[key]! : original;
     const shellRef = edited ? shellReference(value) : (shellReference(value) ?? hostVariableNames(value).join(', $'));
     return {
       key,
       edited,
       value,
-      preview: preview && !edited && !renamedPreview,
-      renamedPreview,
+      preview: preview && !edited,
+      renamedPreview: false,
       secret: secretKeys.includes(key) || preview || isSecretValue(key, value),
-      required: needsValue.includes(key) || renamedPreview,
+      required: needsValue.includes(key),
       shellRef,
     };
   });
@@ -216,9 +215,13 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
   return {text: result, masked};
 }
 
-export function addCandidate(draft: CandidateDraft): Extract<McpManagementAction, {type: 'add'}> {
+export function addCandidate(
+  draft: CandidateDraft,
+  options?: {connectImmediately?: boolean},
+): Extract<McpManagementAction, {type: 'add'}> {
   const {config} = draft.candidate;
   const fields = candidateFields(draft);
+  const connectImmediately = options?.connectImmediately ?? true;
   const secrets = Object.fromEntries(
     fields
       .filter(field => field.edited && field.secret && !field.shellRef && field.value.trim())
@@ -227,14 +230,15 @@ export function addCandidate(draft: CandidateDraft): Extract<McpManagementAction
   const values = Object.fromEntries(
     fields.map(field => [field.key, Object.hasOwn(secrets, field.key) ? '' : field.value]),
   );
+  const keptPreview = draft.name !== draft.candidate.name && fields.some(field => field.preview);
   return {
     type: 'add',
     name: draft.name,
-    // Publishing an enabled spec starts it immediately. Wait for an explicit Connect.
+    ...(keptPreview ? {previewOriginName: draft.candidate.name} : {}),
     config:
       config.transport === 'http'
-        ? {...config, headers: values, enabled: false}
-        : {...config, env: values, enabled: false},
+        ? {...config, headers: values, enabled: connectImmediately}
+        : {...config, env: values, enabled: connectImmediately},
     ...(Object.keys(secrets).length ? {secrets} : {}),
   };
 }

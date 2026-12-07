@@ -1,24 +1,24 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Settings
- Status Config [Usage] Stats
+ Settings                                                                 ✕ Esc
+  Status   Config  [Usage]  Stats
+ Tab/Shift+Tab switch · Click any tab
  Session usage
  No usage yet in this session.
 
  Provider quota
  Sample API / Personal · Quota not reported
+
+
+
+
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────
  Tab/Shift+Tab pages · Esc to close
  d details · r refresh quota

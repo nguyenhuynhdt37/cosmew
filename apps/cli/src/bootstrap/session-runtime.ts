@@ -702,9 +702,6 @@ export function createConversationWiring(deps: {
         mode: snapshot?.mode ?? vSettings.mode,
         ...(vSettings.budget ? {budget: vSettings.budget} : {}),
         ...(maxCorrectionRounds !== undefined ? {maxCorrectionRounds} : {}),
-        qaSubagent: 'off',
-        exploratory: false,
-        independentReview: false,
       };
     },
     analysisOnly: () => ['plan', 'review'].includes(deps.getClient()?.mode() ?? 'chat'),

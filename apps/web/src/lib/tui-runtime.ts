@@ -810,7 +810,7 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
 
   '/doctor': ({userEntry, ctx}) =>
     reply(userEntry, 'success', [
-      '✓ Runtime: Bun 1.4.4 · Contract v1.108',
+      '✓ Runtime: Bun 1.4.4 · Contract v1.110',
       '✓ Keyring: OS Keyring locked secrets verified (0 plaintext keys)',
       `✓ Security: ToolDispatcher ZERO BYPASS · mode=${ctx.modeId} · sandbox=${ctx.state.sandboxEnabled ? 'ON' : 'OFF'}`,
     ]),

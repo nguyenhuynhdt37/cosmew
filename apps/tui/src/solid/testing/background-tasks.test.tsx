@@ -215,3 +215,166 @@ for (const width of [40, 80])
       await ui.close();
     }
   });
+
+test('/tasks shell output and AgentConversation respond to mouse clicks on BreadcrumbBar, Follow, Stop, and Back', async () => {
+  const clickText = async (ui: Awaited<ReturnType<typeof openSolid>>, needle: string) => {
+    const lines = ui.frame().split('\n');
+    for (let row = 0; row < lines.length; row++) {
+      const index = lines[row]!.indexOf(needle);
+      if (index >= 0) {
+        const col = Bun.stringWidth(lines[row]!.slice(0, index)) + 1;
+        await ui.press(`\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`);
+        return;
+      }
+    }
+    throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${ui.frame()}`);
+  };
+
+  const stoppedTasks: string[] = [];
+  const stoppedAgents: string[] = [];
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => [
+      {
+        id: 'shell-run',
+        kind: 'shell',
+        status: 'running',
+        description: 'Watch logs',
+        outputTail: Array.from({length: 20}, (_, i) => `tail-row-${i}`).join('\n'),
+        startedAt: '2026-11-29T00:00:00.000Z',
+      },
+    ],
+    subagents: () => [
+      {
+        ...child,
+        id: 'agent-run',
+        parentConversationId: 'owner',
+        description: 'Inspect worker',
+        status: 'running',
+        steps: [{kind: 'text', text: 'WORKER_STREAM_LINE'}],
+      },
+    ],
+    stopBackgroundTask: async id => {
+      stoppedTasks.push(id);
+      return true;
+    },
+    stopSubagent: id => {
+      stoppedAgents.push(id);
+      return true;
+    },
+  });
+  client.createSession();
+
+  const ui = await openSolid(client, {width: 100, rows: 24});
+  try {
+    await ui.executeSlashCommand('/tasks');
+    expect(ui.frame()).toContain('Watch logs');
+    await ui.handleKey('Enter');
+    await ui.waitFor('tail-row-19');
+    expect(ui.frame()).toContain('← Tasks / Watch logs');
+
+    // Click [↑ Top] then [⇣ Follow] on TaskOutput status bar
+    await clickText(ui, '[↑ Top]');
+    expect(ui.frame()).toContain('tail-row-0');
+    expect(ui.frame()).toContain('[⇣ Follow]');
+    await clickText(ui, '[⇣ Follow]');
+    expect(ui.frame()).toContain('tail-row-19');
+
+    // Click [■ Stop] pill on BreadcrumbBar and ← Tasks to return
+    await clickText(ui, '[■ Stop]');
+    expect(stoppedTasks).toEqual(['shell-run']);
+    await clickText(ui, '← Tasks');
+    expect(ui.frame()).toContain('Background tasks & agents');
+
+    // Open AgentConversation for second item and test [■ Stop] and [← Back] clicks
+    await ui.handleKey('ArrowDown');
+    await ui.handleKey('Enter');
+    await ui.waitFor('WORKER_STREAM_LINE');
+    await clickText(ui, '[■ Stop]');
+    expect(stoppedAgents).toEqual(['agent-run']);
+    await clickText(ui, '[← Back]');
+    expect(ui.frame()).toContain('Background tasks & agents');
+  } finally {
+    await ui.close();
+  }
+});
+
+test('/tasks StudioTabs, StudioProblemCard, and full-width ClickableFooterBar respond to clicks at 120x40', async () => {
+  const clickText = async (ui: Awaited<ReturnType<typeof openSolid>>, needle: string) => {
+    const lines = ui.frame().split('\n');
+    for (let row = 0; row < lines.length; row++) {
+      const index = lines[row]!.indexOf(needle);
+      if (index >= 0) {
+        const col = Bun.stringWidth(lines[row]!.slice(0, index)) + 1;
+        await ui.press(`\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`);
+        return;
+      }
+    }
+    throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${ui.frame()}`);
+  };
+
+  const {client} = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => [
+      {
+        id: 'shell-run',
+        kind: 'shell',
+        status: 'running',
+        description: 'Dev watcher',
+        outputTail: 'watching files',
+        startedAt: '2026-11-29T00:00:00.000Z',
+      },
+      {
+        id: 'shell-fail',
+        kind: 'shell',
+        status: 'failed',
+        description: 'Broken build',
+        outputTail: 'BUILD_ERR_LINE',
+        exitCode: 1,
+        startedAt: '2026-11-29T00:00:00.000Z',
+      },
+    ],
+  });
+  client.createSession();
+
+  const ui = await openSolid(client, {width: 120, rows: 40});
+  try {
+    await ui.executeSlashCommand('/tasks');
+    const lines = ui.frame().split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('Enter output');
+    expect(ui.frame()).toContain('2 tasks · 1 running · 1 failed');
+    expect(ui.frame()).toContain('Task details');
+    expect(ui.frame()).toContain('Output preview');
+    const footerLine = lines.find(line => line.includes('Enter output'));
+    expect(footerLine).toBeDefined();
+    expect(footerLine).toContain('x stop');
+    expect(footerLine).toContain('esc close');
+    expect(footerLine).not.toContain('│');
+
+    // Click Running tab -> only running task visible
+    await clickText(ui, 'Running (1) !');
+    expect(ui.frame()).toContain('Dev watcher');
+    expect(ui.frame()).not.toContain('Broken build');
+
+    // Click Completed tab -> failed task visible with StudioProblemCard
+    await clickText(ui, 'Completed (1)');
+    expect(ui.frame()).toContain('Broken build');
+    expect(ui.frame()).toContain('⚠ Task failed (Exit 1)');
+
+    // Click Enter output on full-width footer -> opens failed output
+    await clickText(ui, 'Enter output');
+    await ui.waitFor('BUILD_ERR_LINE');
+
+    // Return to list and click esc close on full-width footer -> closes overlay back to composer
+    await ui.handleKey('Escape');
+    expect(ui.frame()).toContain('Background tasks & agents');
+    await clickText(ui, 'esc close');
+    await ui.type('after studio close');
+    expect(ui.frame()).toContain('after studio close');
+  } finally {
+    await ui.close();
+  }
+});

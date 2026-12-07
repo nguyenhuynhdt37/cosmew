@@ -1,8 +1,9 @@
+  Cosmew · fixture                                                                         Δ 1 file +1 -1 · Fullscreen
 
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
+ ▀██▄██▀   /model · /resume · /view · /help
 
 ❯ Explain the parser limit
 
@@ -32,9 +33,8 @@
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · ctrl+r history
-  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help
+  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · alt+k palette · ctrl+r history
+  ⏸ manual mode on · sample-model · ◐ default · /effort · ? help · fullscreen

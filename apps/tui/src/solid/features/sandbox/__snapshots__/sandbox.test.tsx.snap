@@ -3,7 +3,9 @@
 exports[`sandbox frame matches Ink at 40 1`] = `
 "────────────────────────────────────────
  Sandbox
- [Mode] Deps Overrides Config
+ [Mode] Deps Overrides Config(0)
+ Sandbox: Disabled · Auto-allow: off ·
+ Excluded: 0 · Domains: 0
    Sandbox commands, with auto-allow
    Sandbox commands, with regular
    permissions
@@ -14,7 +16,9 @@ exports[`sandbox frame matches Ink at 40 1`] = `
 exports[`sandbox frame matches Ink at 80 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
  Sandbox
- [Mode]  Dependencies   Overrides   Config
+ [Mode !]  Dependencies   Overrides   Config (0)
+ Tab/Shift+Tab switch · Click any tab
+ Sandbox: Disabled · Auto-allow: off · Excluded: 0 · Domains: 0
    Sandbox commands, with auto-allow
    Sandbox commands, with regular permissions
  ❯ No sandbox (active)
@@ -24,9 +28,32 @@ exports[`sandbox frame matches Ink at 80 1`] = `
 exports[`sandbox frame matches Ink at 120 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Sandbox
- [Mode]  Dependencies   Overrides   Config
-   Sandbox commands, with auto-allow
-   Sandbox commands, with regular permissions
- ❯ No sandbox (active)
+ [Mode !]  Dependencies   Overrides   Config (0)
+ Tab/Shift+Tab switch · Click any tab
+ Sandbox: Disabled · Auto-allow: off · Excluded: 0 · Domains: 0
+   Sandbox commands, with auto-allow                    ┌─────────────────────────────────────────────────────────────┐
+   Sandbox commands, with regular permissions           │  No sandbox                                                 │
+ ❯ No sandbox (active)                                  │                                                             │
+                                                        │  Protection matrix                                          │
+                                                        │  ───────────────────────────────────────────────────────────│
+                                                        │  Filesystem write  Unrestricted (standard OS permissions)   │
+                                                        │  Protected paths   .git, .cosmew, secrets (tool guards only)│
+                                                        │  Network access    Direct host network access               │
+                                                        │  Prompt behavior   Ask before every shell command           │
+                                                        │                                                             │
+                                                        │  How it works                                               │
+                                                        │  Disables OS sandboxing; every shell command falls back to  │
+                                                        │  standard permission prompts.                               │
+                                                        │  Protected always: .git, .cosmew, ~/.ssh, ~/.aws,           │
+                                                        │  keychain, and private network hosts.                       │
+                                                        │                                                             │
+                                                        │  ⚠ Sandbox is disabled                                      │
+                                                        │  Shell commands run without OS filesystem or network        │
+                                                        │  isolation until you enable a sandbox mode.                 │
+                                                        │  Quick fix: select sandboxed mode                           │
+                                                        │                                                             │
+                                                        │  Actions (click or Alt+→):                                  │
+                                                        │    No sandbox (active) (Enter)                              │
+                                                        └─────────────────────────────────────────────────────────────┘
  Tab to switch · ↑/↓ to choose · Enter to apply · Esc to close"
 `;

@@ -62,7 +62,7 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
   const [card, setCard] = createSignal(0);
   const [editing, setEditing] = createSignal<Editing>();
   const [issue, setIssue] = createSignal('');
-  const [results, setResults] = createSignal<{name: string; error?: string}[]>([]);
+  const [results, setResults] = createSignal<{name: string; statusText?: string; error?: string}[]>([]);
 
   const activeIndex = () => reviewIndices()[card()]!;
   const activeDraft = () => drafts()[activeIndex()];
@@ -212,7 +212,7 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
     }),
     {
       id: 'continue',
-      label: card() + 1 < reviewIndices().length ? 'Next server' : 'Review and confirm',
+      label: card() + 1 < reviewIndices().length ? 'Next tool' : 'Review and confirm',
       choose: finishCard,
     },
   ]);
@@ -233,7 +233,6 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
     } else {
       const field = editField();
       if (field?.required && !edit.text.trim()) return void setIssue(`${edit.key} needs a value.`);
-      // Enter on an untouched, masked preview keeps the existing backend reference.
       if (!field?.preview || edit.text) {
         const key = edit.key;
         updateDraft(draft => ({...draft, edits: {...draft.edits, [key]: edit.text}}));
@@ -293,9 +292,9 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
     else setStage('list');
   };
   const confirmText = () => {
-    const drafts = chosen();
-    const actions = drafts.map(addCandidate);
-    const secrets = drafts
+    const draftsList = chosen();
+    const actions = draftsList.map(draft => addCandidate(draft, {connectImmediately: true}));
+    const secrets = draftsList
       .flatMap(candidateFields)
       .filter(field => field.preview || (field.edited && field.secret && !field.shellRef && field.value.trim())).length;
     if (!importing && actions.length === 1) {
@@ -303,19 +302,19 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
       const target = targetDescription(config, true);
       const summary =
         config.transport === 'stdio'
-          ? `Cosmew will start ${target} when you connect it.`
-          : `Cosmew will connect to ${target} when you choose Connect.`;
-      return `Add '${name}'. ${summary}${secrets ? ' Cosmew will store your secret values in your system keychain. mcp.json will keep only references.' : ''}`;
+          ? `Add '${name}'. ${target} Runs on your computer when connected.`
+          : `Add '${name}'. ${target} Connects online — nothing runs on your computer.`;
+      return `${summary}${secrets ? ' Your secret goes to your system keychain.' : ''}`;
     }
     const local = actions.filter(action => action.config.transport === 'stdio').length;
     const operation = importing ? 'Import' : 'Add';
-    return `${operation} ${actions.length} ${actions.length === 1 ? 'server' : 'servers'}. ${local ? `${local} ${local === 1 ? 'runs a local command' : 'run local commands'} when connected.` : 'Nothing runs on your computer.'} ${secrets} ${secrets === 1 ? 'secret goes' : 'secrets go'} to the keychain.`;
+    return `${operation} ${actions.length} ${actions.length === 1 ? 'server' : 'servers'}. ${local ? (actions.length === 1 ? '1 runs a local command when connected.' : `${local} ${local === 1 ? 'runs' : 'run'} local commands when connected.`) : 'Nothing runs on your computer.'}${secrets ? ` ${secrets} ${secrets === 1 ? 'secret goes' : 'secrets go'} to your system keychain.` : ''}`;
   };
-  const save = () => {
-    const actions = chosen().map(addCandidate);
+  const save = (connectImmediately: boolean) => {
+    const actions = chosen().map(draft => addCandidate(draft, {connectImmediately}));
     setIssue('');
     task.run(async (signal, owner) => {
-      const outcomes: {name: string; error?: string}[] = [];
+      const outcomes: {name: string; statusText?: string; error?: string}[] = [];
       let latest = props.snapshot;
       for (const action of actions) {
         if (owner.aborted) return;
@@ -328,7 +327,15 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
           if (owner.aborted) return;
           latest = result.snapshot;
           props.onSnapshot(latest);
-          outcomes.push({name: action.name});
+          const added = latest.servers.find(server => server.name === action.name);
+          const statusText = !connectImmediately
+            ? 'saved (off)'
+            : added?.connection === 'connected'
+              ? `connected (${added.toolCount} tools)`
+              : added?.connection === 'needs-auth' || added?.auth.state === 'needs-login'
+                ? 'needs sign-in (open in Installed)'
+                : 'added';
+          outcomes.push({name: action.name, statusText});
         } catch (error) {
           if (owner.aborted) return;
           if (signal.aborted) {
@@ -341,45 +348,51 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
             outcomes.push({
               name: action.name,
               ...(current?.servers.some(server => server.name === action.name)
-                ? {}
-                : {error: 'Save cancelled. Check the server list before retrying.'}),
+                ? {statusText: 'saved'}
+                : {error: 'Save cancelled. Check your Installed list before retrying.'}),
             });
-          } else outcomes.push({name: action.name, error: setupError(error, 'Could not add this server.')});
+          } else outcomes.push({name: action.name, error: setupError(error, 'Could not add this MCP.')});
         }
       }
       if (owner.aborted) return;
-      if (!importing && outcomes.length === 1) {
+      if (outcomes.length === 1) {
         const outcome = outcomes[0]!;
         if (outcome.error) return void setIssue(outcome.error);
         const added = latest?.servers.find(server => server.name === outcome.name);
-        if (added) return props.onAdded(added);
+        if (added) return props.onAdded(added, {connectAttempted: connectImmediately});
       }
       setResults(outcomes);
       setCursor(0);
       setStage('results');
     });
   };
-  // The action the user came for is first, so Enter confirms; Esc (and the second row) go back.
   const confirmRows = (): MenuRow[] => [
     {
-      id: 'save',
+      id: 'save-connect',
       label: task.busy()
         ? task.cancelling()
           ? '◌ Cancelling…'
-          : '◌ Saving servers…'
+          : '◌ Adding & connecting…'
         : importing
-          ? 'Import selected servers'
-          : 'Add selected servers',
-      choose: save,
+          ? 'Import & Connect'
+          : 'Add & Connect',
+      choose: () => save(true),
+    },
+    {
+      id: 'save-only',
+      label: 'Save without connecting',
+      choose: () => save(false),
     },
     {id: 'back', label: 'Back to review', choose: confirmBack},
   ];
   useSetupMenu(confirmRows, cursor, setCursor, confirmBack, () => stage() === 'confirm' && !task.busy());
 
   const resultRows = () =>
-    results().map(({name, error}) => ({
+    results().map(({name, statusText, error}) => ({
       id: name,
-      label: error ? `✘ ${name} · ${error.length > 116 ? error.slice(0, 115) + '…' : error}` : `✔ ${name} · added`,
+      label: error
+        ? `✘ ${name} · ${error.length > 116 ? error.slice(0, 115) + '…' : error}`
+        : `✔ ${name} · ${statusText ?? 'added'}`,
       muted: Boolean(error),
     }));
   const resultDetail = () => {
@@ -405,7 +418,7 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
         <Match when={stage() === 'list'}>
           <SetupFrame
             width={props.width}
-            title={importing ? 'Import MCP servers' : 'Choose MCP servers'}
+            title={importing ? 'Import MCP tools' : 'Choose MCP tools'}
             hint={toggleHint}
             body={
               <>
@@ -430,15 +443,15 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
             fallback={
               <SetupFrame
                 width={props.width}
-                title={`Preview ${activeDraft()!.name || 'server'}${reviewIndices().length > 1 ? ` · ${card() + 1}/${reviewIndices().length}` : ''}`}
+                title={`Preview ${activeDraft()!.name || 'MCP'}${reviewIndices().length > 1 ? ` · ${card() + 1}/${reviewIndices().length}` : ''}`}
                 body={
                   <>
                     <TextLine>{targetDescription(activeDraft()!.candidate.config)}</TextLine>
                     <Show when={fields().length}>
                       <TextLine color={theme.color('foregroundMuted')}>
                         {activeDraft()!.candidate.config.transport === 'http'
-                          ? 'HTTP headers'
-                          : 'Environment variables'}
+                          ? 'API keys & headers'
+                          : 'API keys & settings'}
                       </TextLine>
                     </Show>
                     <SetupWarnings
@@ -448,9 +461,6 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
                         ...(activeDraft()!.candidate.config.transport === 'http' &&
                         (activeDraft()!.candidate.config as {url: string}).url.includes('?')
                           ? ['The URL includes query parameters. Cosmew saves them with the URL.']
-                          : []),
-                        ...(fields().some(field => field.renamedPreview && !field.value)
-                          ? ['Enter the secret again to save it under the new name.']
                           : []),
                       ]}
                     />
@@ -471,14 +481,14 @@ export function CandidateReview(props: SetupProps & {mode: 'paste' | 'import'; g
             {edit => (
               <SetupFrame
                 width={props.width}
-                title={edit().key === null ? 'Edit server name' : `Enter ${edit().key}`}
+                title={edit().key === null ? 'Edit display name' : `Enter ${edit().key}`}
                 hint="Enter keep · Esc back"
                 body={
                   <>
                     <TextLine>{`❯ ${edit().key === null ? edit().text : maskSecretValue(edit().text)}▏`}</TextLine>
                     <Show when={editField()?.secret}>
                       <TextLine>
-                        Saved in your system keychain. Use a shell variable reference to read from your shell.
+                        {'Saved securely in your system keychain. Or type ${VAR} to read from your shell.'}
                       </TextLine>
                     </Show>
                     <TextLine color={theme.color('foregroundMuted')}>Ctrl+U clears the field.</TextLine>

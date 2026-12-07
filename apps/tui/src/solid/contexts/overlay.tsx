@@ -5,20 +5,35 @@ import {useKeyRouter} from './keymap';
 
 /** Factories mount beneath the overlay view's owner, so closing disposes their subscriptions. */
 export type OverlayContent = JSX.Element | (() => JSX.Element);
+export interface OverlayOpenOptions {
+  fullScreen?: boolean;
+  trapEscape?: boolean;
+}
 export interface OverlayEntry {
   id: string;
   content: OverlayContent;
   fullScreen?: boolean;
+  trapEscape?: boolean;
 }
 export interface OverlayRouter {
   readonly active: OverlayEntry | null;
   selections: Map<string, string>;
   tasks: Map<AbortController, Promise<unknown>>;
-  open(id: string, content: OverlayContent): void;
-  push(id: string, content: OverlayContent): void;
-  replace(id: string, content: OverlayContent): void;
+  open(id: string, content: OverlayContent, options?: OverlayOpenOptions): void;
+  push(id: string, content: OverlayContent, options?: OverlayOpenOptions): void;
+  replace(id: string, content: OverlayContent, options?: OverlayOpenOptions): void;
   close(): void;
   setFullScreen(id: string, enabled: boolean): void;
+  setTrapEscape(id: string, enabled: boolean): void;
+}
+function createEntry(id: string, content: OverlayContent, options?: OverlayOpenOptions): OverlayEntry {
+  if (!options) return {id, content};
+  return {
+    id,
+    content,
+    ...(options.fullScreen !== undefined ? {fullScreen: options.fullScreen} : {}),
+    ...(options.trapEscape !== undefined ? {trapEscape: options.trapEscape} : {}),
+  };
 }
 export function createOverlayRouter(onChange?: () => void): OverlayRouter {
   const [active, setActive] = createSignal<OverlayEntry | null>(null);
@@ -41,17 +56,17 @@ export function createOverlayRouter(onChange?: () => void): OverlayRouter {
     },
     tasks,
     selections,
-    open(id, content) {
+    open(id, content, options) {
       stack.length = 0;
-      change({id, content});
+      change(createEntry(id, content, options));
     },
-    push(id, content) {
+    push(id, content, options) {
       const current = active();
       if (current) stack.push(current);
-      change({id, content});
+      change(createEntry(id, content, options));
     },
-    replace(id, content) {
-      change({id, content});
+    replace(id, content, options) {
+      change(createEntry(id, content, options));
     },
     close() {
       change(stack.pop() ?? null);
@@ -59,6 +74,10 @@ export function createOverlayRouter(onChange?: () => void): OverlayRouter {
     setFullScreen(id, enabled) {
       const current = active();
       if (current?.id === id && !!current.fullScreen !== enabled) setActive({...current, fullScreen: enabled});
+    },
+    setTrapEscape(id, enabled) {
+      const current = active();
+      if (current?.id === id && !!current.trapEscape !== enabled) setActive({...current, trapEscape: enabled});
     },
   };
 }

@@ -171,7 +171,7 @@ export function verificationRerunPrompt(
   criterionId?: string,
 ): {prompt: string} | {error: string} {
   if (snapshot.mode === 'off')
-    return {error: 'Verification is off for this session. Use /verify light|strict|adaptive before /verify rerun.'};
+    return {error: 'Verification is off for this session. Use /verify strict before /verify rerun.'};
   const targets = rerunTargets(snapshot, criterionId);
   if (typeof targets === 'string') return {error: targets};
   const status = projectVerificationCheckStatus(snapshot);

@@ -169,7 +169,9 @@ for (const protocol of ['chat', 'anthropic'] as const)
     expect(final.results[2]!.content).toContain('SERVICE_MARKER');
     // Host guidance sits in the system channel of every round and holds no repository text.
     for (const view of views) {
-      expect(view.system).toContain('read only needed ranges, follow real refs, batch independent calls');
+      expect(view.system).toContain(
+        'read enough surrounding context (definitions, callers, related tests), batch independent calls',
+      );
       expect(view.system).not.toContain('Turn budget:');
       expect(view.system).not.toMatch(/(?:at most|max) \d+ (?:tool calls|calls|request rounds|rounds)/);
       expect(view.system).toContain('Keep using tools until done/blocked.');

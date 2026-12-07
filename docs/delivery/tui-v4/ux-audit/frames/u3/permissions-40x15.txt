@@ -1,15 +1,15 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Permissions
-  [Rules] Mode Blocked Dirs
+  [Rules(0)] Mode Blocked(0) Dirs(1)
+  Mode: default · 0 rules · Sandbox
+  OFF
   [All] Allow(0) Ask(0) Deny(0)
   ❯ Add a new rule…
-  Enter add rule · c type
-  ↑/↓ move · Tab switch · Esc close
+
+
+
+
+
+
+  Enter add rule · c type · n new ·
+  Tab switch · Esc close

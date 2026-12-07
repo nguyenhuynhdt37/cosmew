@@ -71,8 +71,31 @@ interface Login {
   expiresAt: number;
   stage: McpOAuthIssue;
   tokenAuthMethod: string;
+  reachedOrigin: boolean;
+  originTransportError?: unknown;
 }
 const failed = () => new Error('MCP_OAUTH_FAILED');
+const UNREACHABLE_SERVER_MESSAGE =
+  'Could not reach the MCP server to start browser sign-in. Check your network connection or server URL and try again.';
+const TRANSIENT_TRANSPORT_ERROR_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+function isTransientTransportError(error: unknown): boolean {
+  if (error instanceof McpOAuthError || !error || typeof error !== 'object') return false;
+  const record = error as {code?: unknown; name?: unknown; cause?: unknown};
+  const cause = record.cause && typeof record.cause === 'object' ? (record.cause as {code?: unknown}) : undefined;
+  const code = record.code ?? cause?.code;
+  if (typeof code === 'string' && TRANSIENT_TRANSPORT_ERROR_CODES.has(code)) return true;
+  return record.name === 'TimeoutError';
+}
 const MAX_OAUTH_REFRESH_RESPONSE_BYTES = 256 * 1024;
 const OAUTH_REFRESH_TIMEOUT_MS = 30_000;
 
@@ -530,6 +553,7 @@ export class McpOAuthService {
       stage: 'metadata-unavailable',
       tokenAuthMethod: 'none',
       expiresAt: Date.now() + (this.options.timeoutMs ?? 120_000),
+      reachedOrigin: false,
     };
     this.logins.set(endpoint, login);
     const provider = new BoundProvider(this, endpoint, this.generations.get(endpoint) ?? 0, login);
@@ -606,6 +630,7 @@ export class McpOAuthService {
       login.redirect = `http://127.0.0.1:${address.port}/oauth/callback`;
       if (abort.signal.aborted) throw failed();
       timer = setTimeout(cancel, Math.max(0, login.expiresAt - Date.now()));
+      const endpointOrigin = new URL(endpoint).origin;
       const fetchFn: FetchLike = (request, init) => {
         const refreshToken = extractOAuthRefreshToken(init);
         const callerSignal = AbortSignal.any([
@@ -614,7 +639,24 @@ export class McpOAuthService {
           ...(init?.signal ? [init.signal] : []),
         ]);
         if (refreshToken === undefined) {
-          return this.fetchFor(endpoint, request, {...init, signal: callerSignal});
+          let targetOrigin = '';
+          try {
+            targetOrigin = new URL(request).origin;
+          } catch {
+            /* Let fetchFor validate malformed URLs. */
+          }
+          return this.fetchFor(endpoint, request, {...init, signal: callerSignal}).then(
+            response => {
+              if (targetOrigin === endpointOrigin) login.reachedOrigin = true;
+              return response;
+            },
+            err => {
+              if (targetOrigin === endpointOrigin && !login.reachedOrigin && isTransientTransportError(err)) {
+                login.originTransportError = err;
+              }
+              throw err;
+            },
+          );
         }
         return this.singleFlightRefresh(
           endpoint,
@@ -628,6 +670,7 @@ export class McpOAuthService {
         abort.signal.addEventListener('abort', () => reject(failed()), {once: true});
       });
       const discovery = await provider.discoveryState();
+      if (discovery) login.reachedOrigin = true;
       const challenge = discovery ? {} : await Promise.race([this.probeChallenge(endpoint, fetchFn), cancelled]);
       await this.runInTokenContext(async () => {
         const result = await Promise.race([auth(provider, {serverUrl: endpoint, fetchFn, ...challenge}), cancelled]);
@@ -645,6 +688,13 @@ export class McpOAuthService {
       this.issues.delete(endpoint);
     } catch (error) {
       if (abort.signal.aborted) throw failed();
+      if (
+        !login.reachedOrigin &&
+        login.originTransportError &&
+        (!(error instanceof McpOAuthError) || error.issue === 'metadata-unavailable')
+      ) {
+        throw new Error(UNREACHABLE_SERVER_MESSAGE);
+      }
       throw this.reportIssue(endpoint, error instanceof McpOAuthError ? error.issue : login.stage);
     } finally {
       if (timer) clearTimeout(timer);
@@ -807,7 +857,13 @@ class BoundProvider implements OAuthClientProvider {
   }
   async saveDiscoveryState(discovery: OAuthDiscoveryState) {
     this.check();
-    if (!discovery.authorizationServerMetadata) throw this.service.reportIssue(this.endpoint, 'metadata-unavailable');
+    if (!discovery.authorizationServerMetadata) {
+      const login = this.login();
+      if (login && !login.reachedOrigin && login.originTransportError) {
+        throw new Error(UNREACHABLE_SERVER_MESSAGE);
+      }
+      throw this.service.reportIssue(this.endpoint, 'metadata-unavailable');
+    }
     try {
       validateDiscovery(this.endpoint, discovery);
     } catch {

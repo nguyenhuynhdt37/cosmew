@@ -26,7 +26,6 @@ import type {
   SkillsPort,
   Usage,
   VerificationSettings,
-  VerificationReviewerPort,
   readOptimizationFlags,
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
@@ -66,7 +65,6 @@ export interface ConversationOptions {
   memories?: {context(): string};
   lessons?: () => LessonsPort | undefined;
   verification?: () => VerificationSettings | undefined;
-  verificationReviewer?: VerificationReviewerPort;
   redactVerification?: (text: string) => string;
   /**
    * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the
@@ -224,6 +222,8 @@ export interface SampleResult {
   /** The streamed reasoning, kept so a provider that requires it can be sent it back (ADR 0048). */
   reasoningText: string;
   providerReplay?: ProviderReplay;
+  /** True when a stop-completed response contained only interim commentary without tool calls or a final answer. */
+  commentaryOnly?: boolean;
   usage?: Usage;
   terminal?: Extract<ModelEvent, {type: 'completed'}>;
   cachePrefix?: CacheRequestPrefix;

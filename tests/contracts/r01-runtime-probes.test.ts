@@ -159,8 +159,8 @@ function conversation(options: Parameters<typeof makeHarness>[1]) {
 const runtimeProbes = ['verify_http', 'verify_terminal'] as const;
 const wireTool = (name: string) => expect.objectContaining({function: expect.objectContaining({name})});
 
-test.each(['light', 'strict', 'adaptive'] as const)('%s omits runtime probes for a plain test command', async mode => {
-  const h = conversation({tools: 'exec_command', verification: {mode, budget: {maxSteps: 0}}});
+test('Strict omits runtime probes for a plain test command', async () => {
+  const h = conversation({tools: 'exec_command', verification: {mode: 'strict', budget: {maxSteps: 0}}});
   const result = await h.send('Run `bun test probe.test.ts`.', [
     ...runtimeProbes.map(name => ({id: name, name, input: {}})),
     {id: 'verification_plan', name: 'verification_plan', input: {sourceId: 'user:1', text: 'A new check'}},
@@ -179,8 +179,8 @@ test.each([
   ['TUI `bun menu.ts` shows `Menu`.', 'verify_terminal'],
   ['Web page `https://example.test/shop` shows `Apple cart`.', 'verify_http'],
   ['CLI `bun cli.ts` prints `ready`.', ''],
-] as const)('Light offers only the relevant runtime probe for %s', async (request, expected) => {
-  const h = conversation({tools: 'exec_command', verification: {mode: 'light', budget: {maxSteps: 0}}});
+] as const)('Strict offers only the relevant runtime probe for %s', async (request, expected) => {
+  const h = conversation({tools: 'exec_command', verification: {mode: 'strict', budget: {maxSteps: 0}}});
   const result = await h.send(request, [passing]);
   for (const name of runtimeProbes) {
     if (name === expected && (name !== 'verify_terminal' || h.hasPty()))
@@ -190,7 +190,7 @@ test.each([
 });
 
 test('a background task adds only the HTTP tool for later requests without changing instructions', async () => {
-  const h = conversation({tools: 'exec_command', verification: {mode: 'light', budget: {maxSteps: 0}}});
+  const h = conversation({tools: 'exec_command', verification: {mode: 'strict', budget: {maxSteps: 0}}});
   if (windows) writeFileSync(join(h.workspace, 'idle.ts'), 'setInterval(() => {}, 1000);');
   const result = await h.send('Run `bun test probe.test.ts`.', [
     {id: 'launch-idle', name: 'exec_command', input: {cmd: idleCommand, yield_time_ms: 250}},
@@ -595,7 +595,7 @@ test('an HTTP policy denial blocks the matching endpoint without a correction', 
   const probe = {id: 'http-denied', name: 'verify_http', input: {}};
   const h = conversation({
     tools: 'exec_command',
-    verification: {mode: 'adaptive'},
+    verification: {mode: 'strict'},
     networkPolicy: origin => (origin === 'http://127.0.0.1:4000' ? 'deny' : undefined),
     onEvent(event) {
       if (event.type === 'toolResult' && event.result.callId === 'idle') {
@@ -743,7 +743,7 @@ test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux').each(
   let answer: 'deny' | 'once' = 'deny';
   const h = conversation({
     tools: 'exec_command',
-    verification: {mode: 'adaptive'},
+    verification: {mode: 'strict'},
     correctionReplies: [passing],
     approve: async (request, signal, onPromptUnavailable) => {
       if (request.reason !== 'verification-terminal-keys') return 'once';

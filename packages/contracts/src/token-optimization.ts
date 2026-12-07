@@ -22,8 +22,27 @@ const COMPACT_RECEIPT_KEYS = new Set([
   'diagnostics',
   'diagnosticsOmitted',
 ]);
-const RECEIPT_DIAGNOSTIC_LIMIT = 24;
-const RECEIPT_DIAGNOSTIC_BYTES = 768;
+const RECEIPT_DIAGNOSTIC_LIMIT = 32;
+const RECEIPT_DIAGNOSTIC_BYTES = 1_024;
+const POST_FORMAT_DIFF_MAX_BYTES = 4_096;
+const POST_FORMAT_DIFF_TOTAL_MAX_BYTES = 8_192;
+const POST_FORMAT_DIFF_TRUNCATED_SUFFIX = '\n[... diff truncated ...]';
+const POST_FORMAT_DIFF_SUFFIX_BYTES = Buffer.byteLength(POST_FORMAT_DIFF_TRUNCATED_SUFFIX, 'utf8');
+
+function boundPostFormatDiff(diff: string): {text: string; bytes: number; truncated: boolean} {
+  const diffBytes = Buffer.byteLength(diff, 'utf8');
+  if (diffBytes <= POST_FORMAT_DIFF_MAX_BYTES) {
+    return {text: diff, bytes: diffBytes, truncated: false};
+  }
+  const source = diff.endsWith(POST_FORMAT_DIFF_TRUNCATED_SUFFIX)
+    ? diff.slice(0, -POST_FORMAT_DIFF_TRUNCATED_SUFFIX.length)
+    : diff;
+  const budget = Math.max(0, POST_FORMAT_DIFF_MAX_BYTES - POST_FORMAT_DIFF_SUFFIX_BYTES);
+  const sourceBytes = Buffer.from(source, 'utf8');
+  const sliced = utf8Slice(sourceBytes, 0, Math.min(budget, sourceBytes.length));
+  const text = sliced + POST_FORMAT_DIFF_TRUNCATED_SUFFIX;
+  return {text, bytes: Buffer.byteLength(text, 'utf8'), truncated: true};
+}
 
 function countDiffLines(diff: string): {additions: number; deletions: number} {
   let additions = 0;
@@ -38,7 +57,8 @@ function countDiffLines(diff: string): {additions: number; deletions: number} {
 /**
  * Compact a file-change tool receipt for model requests. Strips large unified diffs and file
  * hash/mode metadata while keeping deterministic per-file summary stats (`path`, `action`,
- * `additions`, `deletions`) and bounded LSP diagnostics. Plain-text refusals/errors are returned verbatim.
+ * `additions`, `deletions`), bounded post-format diffs when a formatter ran, and bounded LSP
+ * diagnostics. Plain-text refusals/errors are returned verbatim.
  */
 export function compactFileChangeReceiptForModel(content: string): string {
   let parsed: unknown;
@@ -60,6 +80,8 @@ export function compactFileChangeReceiptForModel(content: string): string {
     if (!hasRedundantKeys) return content;
   }
 
+  const hasFormatter = typeof receipt.format === 'string' && receipt.format.trim().length > 0;
+  let remainingFormatDiffBytes = POST_FORMAT_DIFF_TOTAL_MAX_BYTES;
   let omittedDiff = false;
   const changes = receipt.changes.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
@@ -72,7 +94,6 @@ export function compactFileChangeReceiptForModel(content: string): string {
     if (change.status !== undefined) compactChange.status = change.status;
 
     const hasDiff = typeof change.diff === 'string';
-    if (hasDiff) omittedDiff = true;
     const hasAdditions = typeof change.additions === 'number' && Number.isFinite(change.additions);
     const hasDeletions = typeof change.deletions === 'number' && Number.isFinite(change.deletions);
     const diffCounts = hasDiff && (!hasAdditions || !hasDeletions) ? countDiffLines(change.diff as string) : undefined;
@@ -80,6 +101,25 @@ export function compactFileChangeReceiptForModel(content: string): string {
     else if (diffCounts) compactChange.additions = diffCounts.additions;
     if (hasDeletions) compactChange.deletions = change.deletions;
     else if (diffCounts) compactChange.deletions = diffCounts.deletions;
+
+    if (hasDiff) {
+      if (hasFormatter) {
+        const diff = change.diff as string;
+        if (diff.length > 0) {
+          const bounded = boundPostFormatDiff(diff);
+          if (bounded.bytes <= remainingFormatDiffBytes) {
+            compactChange.diff = bounded.text;
+            remainingFormatDiffBytes -= bounded.bytes;
+            if (bounded.truncated) omittedDiff = true;
+          } else {
+            remainingFormatDiffBytes = 0;
+            omittedDiff = true;
+          }
+        }
+      } else {
+        omittedDiff = true;
+      }
+    }
     return compactChange;
   });
 

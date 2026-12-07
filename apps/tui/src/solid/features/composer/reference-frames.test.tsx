@@ -91,9 +91,9 @@ test('? table renders flexible 3 columns with search/newline/sendNow shortcuts a
       '  / for commands               shift+tab to cycle modes                 ctrl+enter to send now',
       '  @ for file paths             shift+↑/↓ to change effort               ctrl+z to suspend',
       `  ctrl+r to search history     ctrl+o to see full transcript            ${process.platform === 'darwin' ? 'opt+p' : 'alt+p'} to switch model`,
-      '  ctrl+j for newline           ctrl+t to toggle tasks                   ctrl+s to stash prompt',
-      '                               backslash (\\) then enter for newline     ctrl+g to edit in $EDITOR',
-      '                                                                        ctrl+v to paste image',
+      `  ctrl+j for newline           ${process.platform === 'darwin' ? 'opt+v' : 'alt+v'} to switch inline/fullscreen        ctrl+s to stash prompt`,
+      '                               ctrl+t to toggle tasks                   ctrl+g to edit in $EDITOR',
+      '                               backslash (\\) then enter for newline     ctrl+v to paste image',
       '                                                                        ctrl+b to background task',
       '                                                                        /keybindings to customize',
     ]);
@@ -213,7 +213,7 @@ test('a running turn labels the empty prompt for queued input', async () => {
     rows: 40,
   });
   try {
-    expect(tail(view.frame(), 5)[1]).toBe('❯ Type to queue');
+    expect(tail(view.frame(), 5)[1]).toBe('❯ Type to queue or steer');
   } finally {
     await view.unmount();
   }

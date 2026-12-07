@@ -1,40 +1,15 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-ℹ Esc again to clear
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Rewind · Restore options
- Review the parser limit
-   src/parser.ts +1/-1
- Shell, MCP and subagent changes are not restored.
- ❯ 1. Restore code and conversation
-   2. Restore conversation only
-   3. Restore code only
-   4. Summarize from here
-   5. Never mind
- Enter select · Esc back
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind · Restore options                                                                                       ✕ Esc
+  ← Checkpoints / Restore options
+  ❯ 1. Restore code and conversation                     ┌───────────────────────────────────────────────────────────┐
+    2. Restore conversation only                         │  Checkpoint details                                       │
+    3. Restore code only                                 │  8d ago · 1 file · src/parser.ts +1 -1                    │
+    4. Summarize from here                               │                                                           │
+    5. Never mind                                        │  Review the parser limit                                  │
+                                                         │                                                           │
+                                                         │  Affected files: 1                                        │
+                                                         │    src/parser.ts +1/-1                                    │
+                                                         │                                                           │
+                                                         │  Shell, MCP and subagent changes are not restored.        │
+                                                         └───────────────────────────────────────────────────────────┘
+  Enter select · Esc back

@@ -1,8 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import {Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
+import type {DisplayMode} from '@cosmew/sdk';
 import type {ThemeEngine} from '../theme/theme';
 import {ClientProvider, type CosmewClient} from './contexts/client';
+import {DisplayModeProvider, type SurfaceScreenMode} from './contexts/display-mode';
 import {ThemeProvider} from './contexts/theme';
 import {KeymapProvider} from './contexts/keymap';
 import {OverlayProvider} from './contexts/overlay';
@@ -71,20 +73,26 @@ export function SolidSlotShell(props: SolidShellProps & {width?: number}) {
 export interface SolidAppProps extends SolidShellProps {
   client: CosmewClient;
   themeEngine: ThemeEngine;
+  displayMode?: DisplayMode;
+  onSurfaceChange?: (surface: SurfaceScreenMode) => void;
   width?: number;
   children?: JSX.Element;
 }
 
 export function SolidApp(props: SolidAppProps) {
+  const initialDisplayMode = (): DisplayMode =>
+    props.displayMode ?? (props.client.userPreferences?.().displayMode === 'inline' ? 'inline' : 'fullscreen');
   return (
     <ClientProvider client={props.client}>
       <ThemeProvider engine={props.themeEngine}>
         <TerminalSizeProvider>
-          <KeymapProvider>
-            <OverlayProvider>
-              {props.children ?? (props.slots ? <SolidSlotShell {...props} /> : <SolidShell {...props} />)}
-            </OverlayProvider>
-          </KeymapProvider>
+          <DisplayModeProvider initialMode={initialDisplayMode()} onSurfaceChange={props.onSurfaceChange}>
+            <KeymapProvider>
+              <OverlayProvider>
+                {props.children ?? (props.slots ? <SolidSlotShell {...props} /> : <SolidShell {...props} />)}
+              </OverlayProvider>
+            </KeymapProvider>
+          </DisplayModeProvider>
         </TerminalSizeProvider>
       </ThemeProvider>
     </ClientProvider>

@@ -1,22 +1,8 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Memory
+  Memory                                                                 ✕ Esc
+  [Memories (1)]  Lessons (0)   Open Folder
+  Tab/Shift+Tab switch · Click any tab
+  1 memory · 1 used · 0 lessons
   ❯ parser-layout       project · used 2 times · Parser ownership and test lo…
     Open memory folder
     Lessons             0 learned in this workspace

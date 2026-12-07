@@ -1,5 +1,5 @@
 import type {ToolCall} from '@cosmew/contracts';
-import {parseMemoryCitations, parseSlashCommand} from '@cosmew/sdk';
+import {parseMemoryCitations, parseSlashCommand, type DisplayMode} from '@cosmew/sdk';
 import {copyToClipboard} from '../../clipboard';
 import {routeCommand, type CommandHost} from '../../core/features/commands';
 import {keymapStore} from '../../core/hooks/keymap/store';
@@ -35,6 +35,9 @@ export interface ShellCommandsOptions {
   shellCall: () => ToolCall | undefined;
   showHero: () => boolean;
   terminalColumns: () => number;
+  displayMode?: () => DisplayMode;
+  setDisplayMode?: (mode: DisplayMode) => Promise<void> | void;
+  inlineActive?: () => boolean;
   diffOpen: () => boolean;
   setDiffOpen: (value: boolean | ((prev: boolean) => boolean)) => void;
   setDiffFocused?: (value: boolean) => void;
@@ -70,7 +73,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
       return;
     }
     if (route === 'diff') {
-      if (options.terminalColumns() < 110) {
+      if (options.inlineActive?.() || options.terminalColumns() < 110) {
         const previousPrompt = activeOpenPrompt;
         activeOpenPrompt = prompt;
         try {
@@ -151,6 +154,8 @@ export function useShellCommands(options: ShellCommandsOptions) {
         resetToHero = options.showHero() && parseSlashCommand(value).definition?.handler === 'clear';
       },
       setTheme: themeId => theme.engine.setTheme(themeId),
+      displayMode: options.displayMode,
+      setDisplayMode: options.setDisplayMode,
       checkForUpdate: options.checkForUpdate,
       runUpdate: options.runUpdate,
       submit: options.submit,

@@ -1,13 +1,7 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Memory
+  [Memories(1)] Lessons(0) Folder
+  1 memory · 1 used · 0 lessons
   ❯ parser-layout
     project · used 2 times · Parser o…
     Open memory folder

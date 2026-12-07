@@ -1,7 +1,3 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
  Status Config [Usage] Stats
@@ -11,5 +7,9 @@
  Provider quota
  Sample API / Personal
    Quota not reported
+
+
+
+
  Tab pages · Esc to close
  d details · r refresh quota

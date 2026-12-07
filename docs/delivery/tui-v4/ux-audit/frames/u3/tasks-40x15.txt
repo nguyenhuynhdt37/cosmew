@@ -1,15 +1,15 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
+  [All(1)] Running(0) Done(1)
+  1 task · 1 done
   ❯ ✔ done · Run parser tests
     shell · test-parser
-  ↑/↓ move · Enter output · esc close
+
+
+
+
+
+
+
+
+  Enter output · esc close

@@ -3,6 +3,9 @@
 exports[`models matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
+  [All(1)] Recent(0) + Add
+  Active: sample-model · Effort:
+  default · 1 account
   ←/→ effort: default
   ╭──────────────────────────────────╮
   │ ⌕ Search models or providers     │
@@ -11,10 +14,7 @@ exports[`models matches Ink at 40 columns 1`] = `
   ❯ ✔ sample-model          100k ctx …
     Other
       + Connect custom or…  Open prov…
-
-  Type to search · Enter select · ←/→
-  or Ctrl+E effort · Ctrl+R refresh ·
-  Esc close"
+  Enter select · ←/→ effort · Esc"
 `;
 
 exports[`model effort choices matches Ink at 40 columns 1`] = `
@@ -43,6 +43,8 @@ exports[`effort slider matches Ink at 40 columns 1`] = `
 exports[`connect providers matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connect a provider
+  [Providers(1)] Accounts(1) + Custom
+  1 connected · 1 provider
   ╭──────────────────────────────────╮
   │ ⌕ Search providers               │
   ╰──────────────────────────────────╯
@@ -50,14 +52,13 @@ exports[`connect providers matches Ink at 40 columns 1`] = `
   ❯ ✓ Sample API          Connected
     Custom
     Custom provider (Op…  Add OpenAI …
-
-  Type to search · ↑/↓ move · Enter
-  select · Ctrl+A accounts · Esc close"
+  Enter select · Ctrl+A accts · Esc"
 `;
 
 exports[`connect key matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Sample API · API key
+  ← Back / Sample API · API key
   API key (OS keyring): ▏
   Paste key (Cmd+V / Ctrl+V) · Enter
   save to keyring · Esc back"
@@ -66,10 +67,10 @@ exports[`connect key matches Ink at 40 columns 1`] = `
 exports[`accounts matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connected accounts
+  Providers(1) [Accounts(1)] + Custom
+  1 connected · 1 provider
   ❯ ✔ Personal  Sample API · valid
-
-  Type to search · ↑/↓ move · Enter
-  manage · Ctrl+A providers · Esc back"
+  Enter manage · Ctrl+A prov · Esc"
 `;
 
 exports[`settings Config matches Ink at 40 columns 1`] = `
@@ -85,6 +86,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Verbose                 OFF
    Show turn duration      ON
    Format edited files     ON
+   Display mode            FULLSCREEN
    Workspace               /fixture
    Active directory        /fixture
    Shell                   Runtime-sel…
@@ -106,11 +108,10 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Available tools         None
    Execution owner         Cosmew agen…
    Request rounds          Unlimited
-   Tool calls              Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize olde…
  ↑/↓ move · ←/→ change · / search
- Tab pages · Ctrl+G scope · Esc"
+ Tab pages · Ctrl+G scope · Esc close"
 `;
 
 exports[`settings Status matches Ink at 40 columns 1`] = `
@@ -177,6 +178,9 @@ exports[`settings Stats matches Ink at 40 columns 1`] = `
 exports[`models matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
+  [All Models (1)]  Recent (0)   + Add Model
+  Tab/Shift+Tab switch · Click any tab
+  Active: sample-model · Effort: default · 1 account
   ←/→ effort: default (low · high)
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Search models or providers                                             │
@@ -185,9 +189,8 @@ exports[`models matches Ink at 80 columns 1`] = `
   ❯ ✔ sample-model                         100k ctx · tools · low · high
     Other
       + Connect custom or other provider…  Open provider setup and custom end…
-
-  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc
-  close"
+  Enter select · ←/→ effort · Ctrl+E effort · Ctrl+R refresh · Ctrl+A add ·
+  Esc close"
 `;
 
 exports[`model effort choices matches Ink at 80 columns 1`] = `
@@ -214,6 +217,9 @@ exports[`effort slider matches Ink at 80 columns 1`] = `
 exports[`connect providers matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connect a provider
+  [Providers (1)]  Connected (1)   + Custom Provider
+  Tab/Shift+Tab switch · Click any tab
+  1 connected · 1 provider
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Search providers                                                       │
   ╰──────────────────────────────────────────────────────────────────────────╯
@@ -221,13 +227,13 @@ exports[`connect providers matches Ink at 80 columns 1`] = `
   ❯ ✓ Sample API                         Connected
     Custom
     Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthrop…
-
-  Type to search · ↑/↓ move · Enter select · Ctrl+A accounts · Esc close"
+  Enter select · Ctrl+A accounts · Esc close"
 `;
 
 exports[`connect key matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Sample API · API key
+  ← Back / Sample API · API key
   API key (OS keyring): ▏
   Paste key (Cmd+V / Ctrl+V) · Enter save to keyring · Esc back"
 `;
@@ -235,15 +241,18 @@ exports[`connect key matches Ink at 80 columns 1`] = `
 exports[`accounts matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connected accounts
+   Providers (1)  [Connected (1)]  + Custom Provider
+  Tab/Shift+Tab switch · Click any tab
+  1 connected · 1 provider
   ❯ ✔ Personal  Sample API · valid
-
-  Type to search · ↑/↓ move · Enter manage · Ctrl+A providers · Esc back"
+  Enter manage · Ctrl+A providers · Esc back"
 `;
 
 exports[`settings Config matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status [Config] Usage Stats
+  Status  [Config]  Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  General                                               Appearance scope: global
  ╭────────────────────────────────────────────────────────────────────────────╮
  │ ⌕ Press / to filter…                                                       │
@@ -253,6 +262,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Verbose                  OFF
    Show turn duration       ON
    Format edited files      ON
+   Display mode             FULLSCREEN
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
@@ -274,8 +284,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Available tools          None
    Execution owner          Cosmew agent · Cosmew tools
    Request rounds           Unlimited
-   Tool calls               Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
@@ -284,7 +293,8 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
 exports[`settings Status matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- [Status] Config Usage Stats
+ [Status]  Config   Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  Workspace & access
  Workspace:         /fixture
  Permissions:       default · 0 pending
@@ -309,7 +319,8 @@ exports[`settings Status matches Ink at 80 columns 1`] = `
 exports[`settings Usage matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status Config [Usage] Stats
+  Status   Config  [Usage]  Stats
+ Tab/Shift+Tab switch · Click any tab
  Session usage
  No usage yet in this session.
 
@@ -322,7 +333,8 @@ exports[`settings Usage matches Ink at 80 columns 1`] = `
 exports[`settings Stats matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status Config Usage [Stats]
+  Status   Config   Usage  [Stats]
+ Tab/Shift+Tab switch · Click any tab
  Session totals
  API estimate:          Not reported
  Provider-reported USD: Not reported
@@ -341,16 +353,31 @@ exports[`settings Stats matches Ink at 80 columns 1`] = `
 exports[`models matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
-  ←/→ effort: default (low · high)
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search models or providers                                                                                     │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    Sample API
-  ❯ ✔ sample-model                         100k ctx · tools · low · high
-    Other
-      + Connect custom or other provider…  Open provider setup and custom endpoints
-
-  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close"
+  [All Models (1)]  Recent (0)   + Add Model
+  Tab/Shift+Tab switch · Click any tab
+  Active: sample-model · Effort: default · 1 account
+  ←/→ effort: default                                    ┌───────────────────────────────────────────────────────────┐
+  ╭────────────────────────────────────────────────────╮ │  sample-model                                             │
+  │ ⌕ Search models or providers                       │ │                                                           │
+  ╰────────────────────────────────────────────────────╯ │  Model details                                            │
+    Sample API                                           │  ─────────────────────────────────────────────────────────│
+  ❯ ✔ sample-model                                       │  Status        ✔ Active model                             │
+    Other                                                │  Provider      Sample API (Personal)                      │
+      + Connect custom or other provider…                │  Capabilities  100k ctx · tools                           │
+                                                         │  Context       100k tokens                                │
+                                                         │  Protocol      chat                                       │
+                                                         │                                                           │
+                                                         │  Reasoning effort (←/→ or click)                          │
+                                                         │  [default]  low   high                                    │
+                                                         │                                                           │
+                                                         │  Actions (click or Alt+→):                                │
+                                                         │    Keep active (apply effort) (Enter)                     │
+                                                         │    Use for this session only (Ctrl+S)                     │
+                                                         │    Reasoning effort picker (default) (Ctrl+E)             │
+                                                         │    Refresh models for account (Ctrl+R)                    │
+                                                         │    Add custom model ID… (Ctrl+A)                          │
+                                                         └───────────────────────────────────────────────────────────┘
+  Enter select · ←/→ effort · Ctrl+E effort · Ctrl+R refresh · Ctrl+A add · Alt+→ actions · Esc close"
 `;
 
 exports[`model effort choices matches Ink at 120 columns 1`] = `
@@ -377,36 +404,86 @@ exports[`effort slider matches Ink at 120 columns 1`] = `
 exports[`connect providers matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connect a provider
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search providers                                                                                               │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    Other
-  ❯ ✓ Sample API                         Connected
-    Custom
-    Custom provider (OpenAI-compatible)  Add OpenAI chat/responses or Anthropic endpoint
-
-  Type to search · ↑/↓ move · Enter select · Ctrl+A accounts · Esc close"
+  [Providers (1)]  Connected (1)   + Custom Provider
+  Tab/Shift+Tab switch · Click any tab
+  1 connected · 1 provider
+  ╭────────────────────────────────────────────────────╮ ┌───────────────────────────────────────────────────────────┐
+  │ ⌕ Search providers                                 │ │  Sample API                                               │
+  ╰────────────────────────────────────────────────────╯ │                                                           │
+    Other                                                │  Provider details                                         │
+  ❯ ✓ Sample API                     Connected           │  ─────────────────────────────────────────────────────────│
+    Custom                                               │  Status    ✔ 1 connected account(s)                       │
+    Custom provider (OpenAI-compat…  Add OpenAI chat/re… │  Endpoint  https://api.example.test/v1                    │
+                                                         │  Catalog   openai                                         │
+                                                         │                                                           │
+                                                         │  Sign-in methods                                          │
+                                                         │  • API key — Secure key                                   │
+                                                         │                                                           │
+                                                         │  Credentials are stored securely in your OS keyring (never│
+                                                         │   plaintext).                                             │
+                                                         │                                                           │
+                                                         │  Actions (click or → then Enter):                         │
+                                                         │    Configure Sample API (Enter)                           │
+                                                         │    View connected accounts (Ctrl+A)                       │
+                                                         └───────────────────────────────────────────────────────────┘
+  Enter select · Ctrl+A accounts · → actions · Esc close"
 `;
 
 exports[`connect key matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Sample API · API key
-  API key (OS keyring): ▏
-  Paste key (Cmd+V / Ctrl+V) · Enter save to keyring · Esc back"
+  ← Back / Sample API · API key
+  API key (OS keyring): ▏                                ┌───────────────────────────────────────────────────────────┐
+  Paste key (Cmd+V / Ctrl+V) · Enter save to keyring ·   │  Sample API                                               │
+  Esc back                                               │                                                           │
+                                                         │  Connection details                                       │
+                                                         │  ─────────────────────────────────────────────────────────│
+                                                         │  Status    ✔ 1 connected account(s)                       │
+                                                         │  Endpoint  https://api.example.test/v1                    │
+                                                         │  Catalog   openai                                         │
+                                                         │                                                           │
+                                                         │  Sign-in methods                                          │
+                                                         │  • API key — Secure key                                   │
+                                                         │                                                           │
+                                                         │  Guidance                                                 │
+                                                         │  API keys are masked to the last 4 characters and stored  │
+                                                         │  securely in your OS keyring (never plaintext).           │
+                                                         │                                                           │
+                                                         │  OS Keyring security: secrets are never stored in         │
+                                                         │  plaintext config.                                        │
+                                                         └───────────────────────────────────────────────────────────┘
+  Enter save to keyring · Esc back"
 `;
 
 exports[`accounts matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Connected accounts
-  ❯ ✔ Personal  Sample API · valid
-
-  Type to search · ↑/↓ move · Enter manage · Ctrl+A providers · Esc back"
+   Providers (1)  [Connected (1)]  + Custom Provider
+  Tab/Shift+Tab switch · Click any tab
+  1 connected · 1 provider
+  ❯ ✔ Personal  Sample API · valid                       ┌───────────────────────────────────────────────────────────┐
+                                                         │  Personal                                                 │
+                                                         │                                                           │
+                                                         │  Account details                                          │
+                                                         │  ─────────────────────────────────────────────────────────│
+                                                         │  Status         ✔ Active (valid)                          │
+                                                         │  Provider       Sample API                                │
+                                                         │  Auth           none                                      │
+                                                         │  Cached models  1                                         │
+                                                         │  Endpoint       https://api.example.test/v1               │
+                                                         │                                                           │
+                                                         │  Actions (click or → then Enter):                         │
+                                                         │    Manage Personal (Enter)                                │
+                                                         │    Connect a new provider (Ctrl+A)                        │
+                                                         └───────────────────────────────────────────────────────────┘
+  Enter manage · Ctrl+A providers · → actions · Esc back"
 `;
 
 exports[`settings Config matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status [Config] Usage Stats
+  Status  [Config]  Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  General                                                                                       Appearance scope: global
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ ⌕ Press / to filter…                                                                                               │
@@ -416,6 +493,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Verbose                  OFF
    Show turn duration       ON
    Format edited files      ON
+   Display mode             FULLSCREEN
    Workspace                /fixture
    Active directory         /fixture
    Shell                    Runtime-selected shell
@@ -437,8 +515,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Available tools          None
    Execution owner          Cosmew agent · Cosmew tools
    Request rounds           Unlimited
-   Tool calls               Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
@@ -447,7 +524,8 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
 exports[`settings Status matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- [Status] Config Usage Stats
+ [Status]  Config   Usage   Stats
+ Tab/Shift+Tab switch · Click any tab
  Workspace & access
  Workspace:         /fixture
  Permissions:       default · 0 pending
@@ -471,7 +549,8 @@ exports[`settings Status matches Ink at 120 columns 1`] = `
 exports[`settings Usage matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status Config [Usage] Stats
+  Status   Config  [Usage]  Stats
+ Tab/Shift+Tab switch · Click any tab
  Session usage
  No usage yet in this session.
 
@@ -484,7 +563,8 @@ exports[`settings Usage matches Ink at 120 columns 1`] = `
 exports[`settings Stats matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
- Status Config Usage [Stats]
+  Status   Config   Usage  [Stats]
+ Tab/Shift+Tab switch · Click any tab
  Session totals
  API estimate:          Not reported
  Provider-reported USD: Not reported

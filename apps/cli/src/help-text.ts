@@ -72,8 +72,9 @@ ${PLUGIN_HELP.trimEnd()}
   themes export [<theme-id>]
   themes remove <custom-theme-id> | reset [--project]
   cosmew resume <id> | cosmew --resume <id>
-  cosmew [tui] [--standalone] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
-    [--allowedTools <rules>] [--disallowedTools <rules>] [--verify off|light|strict|adaptive]
+  cosmew [tui] [--inline | --fullscreen | --view inline|fullscreen] [--standalone] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
+    [--allowedTools <rules>] [--disallowedTools <rules>] [--verify off|strict]
+    --inline uses native terminal scrollback; --fullscreen uses the full-screen workspace (also COSMEW_DISPLAY_MODE).
     --standalone uses a backend tied to this TUI (also COSMEW_STANDALONE=1).
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
@@ -81,14 +82,14 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew update | upgrade [--check] [--version <semver>] [--channel <tag>] [--method <m>] [--force] [--json]
   cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
-    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account] [--verify off|light|strict|adaptive]
+    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account] [--verify off|strict]
 
 Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, --model <id>, --project.
 API keys are entered hidden, from secret-manager stdin, or referenced by environment
 variable NAME. Never pass a key as an argument. Default storage: ~/.cosmew (0700). An existing ~/.futryn or ~/.hannes is renamed there once; it is not merged.
 COSMEW_HOME overrides storage.
 Canonical TUI commands follow Claude Code: /login, /logout, /model, /status,
-  /config [key=value ...], /permissions, /mcp, /theme, /resume,
+  /config [key=value ...], /permissions, /mcp, /theme, /view (/inline /fullscreen), /resume,
   /usage (/cost /stats), /context [all], /effort <level|auto|status>,
   /clear [name], /compact [focus], /code-review (/review), /help, /doctor (/checkup), /update (/upgrade), /exit.
   Commands unavailable in this build stay parseable and report an explicit diagnostic.

@@ -8,6 +8,7 @@ import {
   formatResumeVerificationNotice,
   projectVerificationCheckStatus,
   isBlockingVerificationQaFailure,
+  normalizeVerificationMode,
   GOAL_LIMITS,
   goalStartSpecSchema,
   parseDurationMs,
@@ -80,7 +81,7 @@ const HELP = `cosmew exec <prompt|-|--goal <objective>> [--cd|-C <dir>] [--json]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
   [--effort <level|default>] [--fast]
-  [--verify-account] [--verify off|light|strict|adaptive]
+  [--verify-account] [--verify off|strict]
   [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--max-time <1m..8h> (with --goal)]
   [--system-prompt <text>] [--append-system-prompt <text>]
@@ -92,7 +93,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
 --verify-account or COSMEW_EXEC_VERIFY_ACCOUNT=always checks provider access before the turn, even with a recent verification.
-Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 Strict/Adaptive verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 Strict verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -228,6 +229,12 @@ export async function execCli(args: string[]): Promise<number> {
       process.stderr.write('Automated QA has been removed. Use --verify for mechanical checks.\n');
       return 64;
     }
+    if (values.verify === 'light' || values.verify === 'adaptive') {
+      process.stderr.write(
+        "Verification modes 'light' and 'adaptive' have been removed. Use --verify off or --verify strict.\n",
+      );
+      return 64;
+    }
     options = {
       prompt: positionals[0],
       goal: values.goal,
@@ -315,6 +322,31 @@ function writeLastMessage(path: string, text: string): void {
   } finally {
     closeSync(fd);
   }
+}
+
+/** Pin --account / --model to this exec client/session only so concurrent runs never mutate global defaults. */
+function applyExecSelection(
+  client: ReturnType<Application['createFutrynClient']>,
+  options: Pick<ExecOptions, 'account' | 'model'>,
+): void {
+  if (!options.account && !options.model) return;
+  const status = client.status();
+  let targetAccountId: string | undefined;
+  let defaultModelForAccount: string | undefined;
+  if (options.account) {
+    const account = status.accounts.find(a => a.id === options.account || a.alias === options.account);
+    if (!account) throw new FutrynError('NOT_FOUND');
+    if (account.status === 'logged-out') throw new FutrynError('AUTH');
+    targetAccountId = account.id;
+    defaultModelForAccount =
+      status.selection?.accountId === account.id ? status.selection.modelId : account.defaultModel;
+  }
+  const targetModel = options.model ?? defaultModelForAccount;
+  if (!targetModel) throw new FutrynError('NOT_FOUND');
+  client.selectModel(targetModel, {
+    ...(targetAccountId ? {accountId: targetAccountId} : {}),
+    scope: 'session',
+  });
 }
 
 /** Resolve preferences through the selected model's SDK capabilities, with no persisted preference writes. */
@@ -419,8 +451,7 @@ export async function runExec(
       return goal ? 1 : 2;
     }
     try {
-      if (options.account) client.useAccount(options.account);
-      if (options.model) client.selectModel(options.model);
+      applyExecSelection(client, options);
       if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
       if (client.verification().mode !== 'off') contractVersion = '1.98';
     } catch (error) {
@@ -634,8 +665,8 @@ export async function runExec(
               else if (event.type === 'verification.updated') {
                 if (!options.json && event.verdict.qaActivity) {
                   const check = projectVerificationCheckStatus({
-                    mode: event.verdict.mode,
-                    settingsMode: event.verdict.mode,
+                    mode: normalizeVerificationMode(event.verdict.mode),
+                    settingsMode: normalizeVerificationMode(event.verdict.mode),
                     verdict: event.verdict,
                   });
                   process.stderr.write(redact(check.shortLabel) + '\n');
@@ -651,11 +682,7 @@ export async function runExec(
                 latestVerdict = verdict;
                 if (
                   (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory)) ||
-                  (verdict.mode === 'strict' && verdict.passed < verdict.required) ||
-                  (verdict.mode === 'adaptive' &&
-                    verdict.criteria.some(
-                      criterion => criterion.binding && criterion.requiresFreshEvidence && criterion.status !== 'pass',
-                    ))
+                  (verdict.mode === 'strict' && verdict.passed < verdict.required)
                 )
                   gatingVerdict ??= verdict;
                 emit({type: 'verification', phase: 'completed', verdict});
@@ -681,7 +708,10 @@ export async function runExec(
             process.stderr.write(
               `Notice: primary model failed (${error.code}); retrying once with fallback model ${app.redactor.text(options.fallbackModel)}.\n`,
             );
-            client.selectModel(options.fallbackModel);
+            client.selectModel(options.fallbackModel, {
+              accountId: client.status().activeAccount?.id,
+              scope: 'session',
+            });
             return await execute();
           }
           throw error;
@@ -741,7 +771,7 @@ export async function runExec(
       const verdict = gatingVerdict ?? latestVerdict;
       if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
         const check = projectVerificationCheckStatus({
-          mode: verdict.mode,
+          mode: normalizeVerificationMode(verdict.mode),
           settingsMode: client.verification().settingsMode,
           verdict,
         });

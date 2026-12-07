@@ -29,7 +29,7 @@ import {handleThemesCli} from './themes-cli';
 import {ChatInput, ask, readSecretStdin, secretInput} from './input';
 import {execCli, readBoundedStdin, redactJsonValue} from './exec';
 import {CLI_HELP} from './help-text';
-import {extractSubcommand} from './interactive-options';
+import {extractSubcommand, resolveDisplayModeFlag} from './interactive-options';
 import {mcpCli} from './mcp-cli';
 import {pluginCli} from './plugin-cli';
 import {runBackendHost} from './backend-host';
@@ -88,6 +88,7 @@ const stringOptions = [
   'idle-timeout-ms',
   'request-retries',
   'stream-retries',
+  'view',
 ];
 /** Repeatable `Name=Value` options of `providers add`. */
 const listOptions = ['header', 'env-header', 'query', 'auth-arg'];
@@ -100,6 +101,8 @@ const booleanOptions = [
   'generate',
   'stream-usage',
   'tui',
+  'inline',
+  'fullscreen',
   'no-auth',
   'replay-reasoning',
   'azure-deployment-urls',
@@ -237,6 +240,7 @@ async function runTuiWithBackgroundMcp(
     const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({
       client,
+      ...(options.displayMode ? {displayMode: options.displayMode} : {}),
       initialCommand,
       checkForUpdate: opts => checkForUpdateQuietly({force: opts?.force, signal: opts?.signal}),
       runUpdate: opts =>
@@ -637,6 +641,12 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           const mode = verificationModeSchema.safeParse(command);
           if (mode.success && value === undefined) {
             client.setVerificationMode(mode.data);
+          } else if ((command === 'light' || command === 'adaptive') && value === undefined) {
+            output(
+              app,
+              "Verification modes 'light' and 'adaptive' have been removed. Use /verify off or /verify strict.",
+            );
+            continue;
           } else if (command === 'check' && value === undefined) {
             const stopWatching = watchVerificationPermissions(client);
             try {
@@ -904,7 +914,7 @@ async function main() {
       });
     } catch (error) {
       const invalid = new FutrynError('INVALID_INPUT');
-      if (error instanceof Error && /^Option '--verify(?: <value>)?' /.test(error.message))
+      if (error instanceof Error && /^Option '--(?:verify|view)(?: <value>)?' /.test(error.message))
         return reportCliFailure(invalid, 64);
       throw invalid;
     }
@@ -925,8 +935,16 @@ async function main() {
       );
       return;
     }
-    const verify = verificationModeSchema.optional().safeParse(str(options, 'verify'));
+    const rawVerify = str(options, 'verify');
+    if (rawVerify === 'light' || rawVerify === 'adaptive') {
+      const err = new FutrynError('INVALID_INPUT');
+      err.message = "Verification modes 'light' and 'adaptive' have been removed. Use --verify off or --verify strict.";
+      return reportCliFailure(err, 64);
+    }
+    const verify = verificationModeSchema.optional().safeParse(rawVerify);
     if (!verify.success) return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
+    const display = resolveDisplayModeFlag(options);
+    if (display.invalid) return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
     const launchPermissions = resolvePermissionFlags(options);
     if (launchPermissions.mode === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
     const useBackendProcess =
@@ -956,6 +974,7 @@ async function main() {
         initialCommand,
         account: str(options, 'account'),
         model: str(options, 'model'),
+        ...(display.mode ? {displayMode: display.mode} : {}),
         verify: verify.data,
         continueLatest: options.continue === true && !str(options, 'resume'),
       });
@@ -1316,6 +1335,7 @@ async function main() {
             initialCommand: action ? `/${action}` : undefined,
             account: str(options, 'account'),
             model: str(options, 'model'),
+            ...(display.mode ? {displayMode: display.mode} : {}),
             verify: verify.data,
             continueLatest: options.continue === true && !str(options, 'resume'),
           });

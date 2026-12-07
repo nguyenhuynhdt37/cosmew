@@ -14,7 +14,7 @@ Request validation errors preserve tool availability: [ADR 0105](adr/0105-preser
 
 MCP dialog and bounded JSON Schema 2020-12: [ADR 0104](adr/0104-mcp-dialog-and-json-schema-2020.md).
 
-TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` là escape hatch chuyển tiếp), backend tương tác chạy riêng; lịch sử Ink ([ADR 0059](adr/0059-ink-tui-foundation.md), [ADR 0060](adr/0060-ink-tui-integration-and-memory-write.md), fullscreen [ADR 0064](adr/0064-fullscreen-ink-tui.md), [parity Pha 2](delivery/tui-v3/parity.md)).
+TUI: Solid + OpenTUI là UI terminal mặc định (ADR 0129; `COSMEW_UI=ink` là escape hatch chuyển tiếp), hỗ trợ hai chế độ hạng nhất **Fullscreen** và **Inline** (`--inline`, `--fullscreen`, `--view`, `/view`, `Alt+V`, native scrollback `split-footer` + temporary alt-screen Studios: [ADR 0181](adr/0181-gui-level-native-terminal-inline-and-fullscreen.md)), backend tương tác chạy riêng; lịch sử Ink ([ADR 0059](adr/0059-ink-tui-foundation.md), [ADR 0060](adr/0060-ink-tui-integration-and-memory-write.md), fullscreen [ADR 0064](adr/0064-fullscreen-ink-tui.md), [parity Pha 2](delivery/tui-v3/parity.md)).
 
 Desktop notifications and terminal focus reporting. [ADR 0150](adr/0150-desktop-notifications.md) · [IPC contract](contracts/remote-ipc.md)
 

@@ -233,7 +233,6 @@ export interface ToolPort {
   /** Whether a retained archive can be referenced in this context. Does not grant retrieval. */
   outputArchiveAvailable?(outputId: string): boolean;
   verificationPlan?(): ToolDescriptor | undefined;
-  verificationQa?(): ToolDescriptor | undefined;
   verificationProbes?(): ToolDescriptor[];
   verificationHasBackgroundTask?(): boolean;
   verificationLiveServerUrls?(): readonly string[];

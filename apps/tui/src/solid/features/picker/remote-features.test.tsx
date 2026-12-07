@@ -488,21 +488,21 @@ test('verification mode apply and save redraw the panel and footer from the IPC 
     expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'off'});
     await view.press('\x1b[A');
     await view.press('\r');
-    await wait('Session override · Adaptive');
-    expect(fixture.client.verification()).toMatchObject({mode: 'adaptive', settingsMode: 'off'});
-    await view.press('\x1b[A');
+    await wait('Default · Off');
+    expect(fixture.client.verification()).toMatchObject({mode: 'off', settingsMode: 'off'});
+    await view.press('\x1b[B');
     await view.press('d');
-    await wait('Default · Light');
-    expect(fixture.client.verification()).toMatchObject({mode: 'light', settingsMode: 'light'});
+    await wait('Default · Strict');
+    expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'strict'});
     await view.press('\x1b');
-    await wait('verify: light');
+    await wait('verify: strict');
     expect(
       remote.sent.flatMap(message =>
         message.type === 'call' && message.method === 'setVerificationMode'
           ? [message.args.map(value => decodeWireValue(value))]
           : [],
       ),
-    ).toEqual([['strict'], ['adaptive', 'session'], ['light', 'user']]);
+    ).toEqual([['strict'], ['off', 'session'], ['strict', 'user']]);
   } finally {
     await view.unmount();
     await remote.close();

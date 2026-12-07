@@ -1,55 +1,47 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
-"6 servers · 1 connected · 1 needs
-sign-in · 1 failed · 1 disabled · 1
-connecting · 1 not connected
-✔ docs        Remote · 5 tools
-⚠ login       Remote · needs sign-in
-✘ failed      Remote · Connection failed
-◯ disabled    Remote · Disabled
-◌ pending     Remote · Connecting…
-◯ unchecked   Remote · Not connected
-Status: ✔ Connected · Remote · User
-scope
-Endpoint: https://example.test/mcp
-Authentication: Not required
-Ready — ask Cosmew to use this server’s
-tools.
-Source: manual · Installation:
-not-applicable
-Config: /fixture/mcp.json"
+"6 MCPs · 1 connected · 1 needs sign-in ·
+1 failed · 1 disabled · 1 connecting ·
+1 not connected
+✔ docs       · Online · 5 tools
+⚠ login      · Online · Needs sign-in
+✘ failed     · Online · Issue
+◯ disabled   · Online · Off
+◌ pending    · Online · Connecting…
+◯ unchecked  · Online · Not connected
+Status: ✔ Connected · Online service
+Address: https://example.test/mcp
+Account: Not required
+Ready — Cosmew can use these tools in
+your chats."
 `;
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
-"6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting
- · 1 not connected
-✔ docs        Remote · 5 tools
-⚠ login       Remote · needs sign-in
-✘ failed      Remote · Connection failed
-◯ disabled    Remote · Disabled
-◌ pending     Remote · Connecting…
-◯ unchecked   Remote · Not connected
-Status: ✔ Connected · Remote · User scope
-Endpoint: https://example.test/mcp
-Authentication: Not required
-Ready — ask Cosmew to use this server’s tools.
-Source: manual · Installation: not-applicable
-Config: /fixture/mcp.json"
+"6 MCPs · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting ·
+1 not connected
+✔ docs       · Online · 5 tools
+⚠ login      · Online · Needs sign-in
+✘ failed     · Online · Issue
+◯ disabled   · Online · Off
+◌ pending    · Online · Connecting…
+◯ unchecked  · Online · Not connected
+Status: ✔ Connected · Online service
+Address: https://example.test/mcp
+Account: Not required
+Ready — Cosmew can use these tools in your chats."
 `;
 
 exports[`MCP manager components Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
-"6 servers · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
-✔ docs        Remote · 5 tools
-⚠ login       Remote · needs sign-in
-✘ failed      Remote · Connection failed
-◯ disabled    Remote · Disabled
-◌ pending     Remote · Connecting…
-◯ unchecked   Remote · Not connected
-Status: ✔ Connected · Remote · User scope
-Endpoint: https://example.test/mcp
-Authentication: Not required
-Ready — ask Cosmew to use this server’s tools.
-Source: manual · Installation: not-applicable
-Config: /fixture/mcp.json"
+"6 MCPs · 1 connected · 1 needs sign-in · 1 failed · 1 disabled · 1 connecting · 1 not connected
+✔ docs       · Online · 5 tools
+⚠ login      · Online · Needs sign-in
+✘ failed     · Online · Issue
+◯ disabled   · Online · Off
+◌ pending    · Online · Connecting…
+◯ unchecked  · Online · Not connected
+Status: ✔ Connected · Online service
+Address: https://example.test/mcp
+Account: Not required
+Ready — Cosmew can use these tools in your chats."
 `;

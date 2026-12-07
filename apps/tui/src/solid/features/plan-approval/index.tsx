@@ -6,15 +6,16 @@ import {useKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {
+  ClickableFooterBar,
   DialogBody,
   DialogFrame,
-  KeyHint,
   Markdown,
   TextLine,
   safeText,
   truncateText,
   useDialogRows,
   useUiTheme,
+  type FooterActionItem,
 } from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {stringCells} from '../../../core/ui/text-layout';
@@ -95,22 +96,34 @@ export function PlanApprovalDialog(
     props.onCancel();
     close();
   };
+  const openPlanEditor = () => {
+    const current = proposal();
+    if (!current || task.busy()) return;
+    if (!props.onEdit) {
+      task.setMessage('External editor is unavailable in this host.');
+      return;
+    }
+    void task.run(async () => {
+      const text = await props.onEdit!(current.plan);
+      if (text === undefined || text === current.plan || client.pendingPlanApproval()?.id !== current.id) return;
+      await callClient(client, 'editPlanProposal', text, {id: current.id, expectedRevision: current.revision ?? 1});
+      task.setMessage('Plan updated. Review before approving.');
+    });
+  };
+  const handleCancel = () => {
+    if (task.busy()) return;
+    if (cursor() === 2 || feedback().length > 0) {
+      setFeedback('');
+      setFeedbackCursor(0);
+      task.setMessage('');
+      if (cursor() === 2) setCursor(1);
+      return;
+    }
+    cancel();
+  };
   useKeybindings({
     Chat: {
-      'chat:externalEditor': () => {
-        const current = proposal();
-        if (!current || task.busy()) return;
-        if (!props.onEdit) {
-          task.setMessage('External editor is unavailable in this host.');
-          return;
-        }
-        void task.run(async () => {
-          const text = await props.onEdit!(current.plan);
-          if (text === undefined || text === current.plan || client.pendingPlanApproval()?.id !== current.id) return;
-          await callClient(client, 'editPlanProposal', text, {id: current.id, expectedRevision: current.revision ?? 1});
-          task.setMessage('Plan updated. Review before approving.');
-        });
-      },
+      'chat:externalEditor': openPlanEditor,
     },
     Confirmation: {
       'confirm:previous': () => {
@@ -125,17 +138,7 @@ export function PlanApprovalDialog(
         if (task.busy()) return;
         submit();
       },
-      'confirm:no': () => {
-        if (task.busy()) return;
-        if (cursor() === 2 || feedback().length > 0) {
-          setFeedback('');
-          setFeedbackCursor(0);
-          task.setMessage('');
-          if (cursor() === 2) setCursor(1);
-          return;
-        }
-        cancel();
-      },
+      'confirm:no': handleCancel,
       'confirm:amend': () => {
         if (task.busy()) return;
         setCursor(c => (c === 2 ? 1 : 2));
@@ -180,14 +183,41 @@ export function PlanApprovalDialog(
     const suffix = ` · Revision ${rev}`;
     return `${truncateText(base, Math.max(8, size.width - 2 - suffix.length))}${suffix}`;
   };
-  const editSuffix = () => {
+  const editInfo = () => {
     if (compact()) return '';
     const path = proposal()?.path;
     if (path) {
-      return ` · ${truncateText(safeText(path), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle')}`;
+      return truncateText(safeText(path), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle');
     }
-    return props.onEdit ? '' : ' · Plan artifact unavailable in this host';
+    return props.onEdit ? '' : 'Plan artifact unavailable in this host';
   };
+  const editingFeedback = createMemo(() => cursor() === 2);
+  const primaryFooterItems = createMemo<FooterActionItem[]>(() =>
+    editingFeedback()
+      ? [
+          {id: 'submit', keys: 'Enter', label: 'request changes', onTrigger: () => submit()},
+          {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: handleCancel},
+        ]
+      : [
+          {id: 'select', keys: 'Enter', label: 'to select', onTrigger: () => submit()},
+          {id: 'cancel', keys: 'Esc', label: 'to cancel', onTrigger: handleCancel},
+        ],
+  );
+  const feedbackApproveFooterItems: FooterActionItem[] = [
+    {id: 'approve-feedback', keys: 'Shift+Tab', label: 'approve with feedback', onTrigger: () => submit(2, true)},
+  ];
+  const editFooterItems = createMemo<FooterActionItem[]>(() => {
+    const info = editInfo();
+    return [
+      {
+        id: 'edit',
+        keys: 'ctrl+g',
+        label: `to edit in ${props.editorLabel}`,
+        onTrigger: props.onEdit ? openPlanEditor : undefined,
+      },
+      ...(info ? [{id: 'edit-info', label: info}] : []),
+    ];
+  });
   return (
     <DialogFrame
       width={size.width}
@@ -235,13 +265,9 @@ export function PlanApprovalDialog(
       }
       footer={
         <>
-          {cursor() === 2 ? (
-            <KeyHint keys="Enter" label="request changes · Esc cancel" essential />
-          ) : (
-            <KeyHint keys="Enter" label="to select · Esc to cancel" essential />
-          )}
-          {cursor() === 2 ? <KeyHint keys="Shift+Tab" label="approve with feedback" /> : null}
-          <KeyHint keys="ctrl+g" label={`to edit in ${props.editorLabel}${editSuffix()}`} />
+          <ClickableFooterBar isActive={!task.busy()} wrap items={primaryFooterItems()} />
+          {editingFeedback() ? <ClickableFooterBar isActive={!task.busy()} items={feedbackApproveFooterItems} /> : null}
+          <ClickableFooterBar isActive={!task.busy()} wrap items={editFooterItems()} />
         </>
       }
     />

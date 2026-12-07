@@ -83,6 +83,7 @@ export type ConfigurationAction =
   | 'status'
   | 'mode'
   | 'editor-mode'
+  | 'displayMode'
   | 'verbose'
   | 'showTurnDuration'
   | 'autoCompact'
@@ -158,6 +159,7 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
     action === 'desktopNotifications' ||
     action === 'verbose' ||
     action === 'showTurnDuration' ||
+    action === 'displayMode' ||
     action === 'editor-mode' ||
     action === 'verification' ||
     action === 'mode' ||
@@ -319,7 +321,7 @@ export function configurationRows(
       };
     });
   if (section === 'General') {
-    const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes, desktopNotifications} = {
+    const {autoCompact, autoFormat, verbose, showTurnDuration, learnFromMistakes, desktopNotifications, displayMode} = {
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
@@ -369,6 +371,14 @@ export function configurationRows(
         source: 'user',
         scope: 'global',
         description: 'Format modified files with configured project formatters',
+      },
+      {
+        label: 'Display mode',
+        value: displayMode === 'inline' ? 'INLINE' : 'FULLSCREEN',
+        action: 'displayMode',
+        source: 'user',
+        scope: 'global',
+        description: 'Choose Fullscreen interactive workspace or Inline native terminal scrollback (/view, Alt+V)',
       },
       {
         label: 'Workspace',

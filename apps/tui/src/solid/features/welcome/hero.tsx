@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, For, Show} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {DisplayMode, FutrynClient} from '@cosmew/sdk';
 import {version} from '../../../../package.json';
 import {
   COSMEW_WORDMARK,
@@ -14,8 +14,7 @@ import {
   type HeroSessionSummary,
 } from '../../../core/features/welcome/hero-logic';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
-import {mixHex} from '../../../theme/presets';
-import {paintsCanvas} from '../../../theme/theme';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
 import {Box, Text, useUiTheme} from '../../ui';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
@@ -27,6 +26,8 @@ export interface WelcomeHeroProps {
   width: number;
   version?: string;
   availableRows?: number;
+  inline?: boolean;
+  displayMode?: DisplayMode;
   recentSessions?: readonly HeroSessionSummary[];
   skillCount?: number;
   mcpConnected?: number;
@@ -42,6 +43,7 @@ export interface WelcomeHeroProps {
 const quickStart = [
   ['/model', 'Switch model & effort'],
   ['/resume', 'Continue a session'],
+  ['/view', 'Switch Inline / Fullscreen'],
   ['/sandbox', 'Toggle OS sandbox'],
   ['@file', 'Attach file context'],
   ['Shift+Tab', 'Cycle permission mode'],
@@ -49,9 +51,6 @@ const quickStart = [
 
 const wordmarkWidth = Bun.stringWidth(COSMEW_WORDMARK[0]);
 const mascotHeight = COSMEW_WORDMARK.length;
-const paddingX = 2;
-const paddingY = 1;
-const borderCells = 2;
 const labelWidth = 8;
 
 function HeroField(props: {
@@ -60,11 +59,12 @@ function HeroField(props: {
   value: string;
   color?: string;
   bold?: boolean;
-  suffix?: {label: string; color?: string};
-  trailingSuffix?: {label: string; color?: string};
+  onClick?: (event: MouseEvent) => void;
+  suffix?: {label: string; color?: string; onClick?: (event: MouseEvent) => void};
+  trailingSuffix?: {label: string; color?: string; onClick?: (event: MouseEvent) => void};
 }) {
   const ui = useUiTheme();
-  const valueWidth = () => props.width - labelWidth;
+  const valueWidth = () => Math.max(1, props.width - labelWidth);
   const trailingSuffix = () =>
     props.trailingSuffix ? fitCellWidth(` · ${props.trailingSuffix.label}`, Math.floor(valueWidth() / 2)) : '';
   const suffix = () => {
@@ -73,34 +73,64 @@ function HeroField(props: {
     const width = props.trailingSuffix ? Math.min(half, valueWidth() - Bun.stringWidth(trailingSuffix()) - 1) : half;
     return fitCellWidth(` · ${props.suffix.label}`, width);
   };
+  const mainValue = () =>
+    fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()) - Bun.stringWidth(trailingSuffix()));
   return (
-    <Box height={1} width={props.width} flexShrink={0}>
+    <Box height={1} width={props.width} flexShrink={0} onMouseDown={props.onClick}>
       <Text width={labelWidth} color={ui.color('dim')}>
         {props.label}
       </Text>
-      <Text width={valueWidth()} wrap="truncate-end">
-        <Text bold={props.bold} color={props.color}>
-          {fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()) - Bun.stringWidth(trailingSuffix()))}
-        </Text>
-        <Text color={props.suffix?.color}>{suffix()}</Text>
-        <Show when={props.trailingSuffix}>{trailing => <Text color={trailing().color}>{trailingSuffix()}</Text>}</Show>
-      </Text>
+      <Box height={1} width={valueWidth()} flexDirection="row" flexWrap="no-wrap" overflow="hidden" flexShrink={0}>
+        <Show when={mainValue()}>
+          {text => (
+            <Text flexShrink={0} bold={props.bold} color={props.color} wrap="truncate-end">
+              {text()}
+            </Text>
+          )}
+        </Show>
+        <Show when={suffix()}>
+          {text => (
+            <Text flexShrink={0} color={props.suffix?.color} wrap="truncate-end" onMouseDown={props.suffix?.onClick}>
+              {text()}
+            </Text>
+          )}
+        </Show>
+        <Show when={trailingSuffix()}>
+          {text => (
+            <Text
+              flexShrink={0}
+              color={props.trailingSuffix?.color}
+              wrap="truncate-end"
+              onMouseDown={props.trailingSuffix?.onClick}
+            >
+              {text()}
+            </Text>
+          )}
+        </Show>
+      </Box>
     </Box>
   );
 }
 
+/**
+ * Native terminal text-first workspace start surface shared across Inline and Fullscreen modes.
+ * Uses horizontal hairline rules, aligned columns, and semantic text roles without web-style cards.
+ */
 export function WelcomeHero(props: WelcomeHeroProps) {
   const theme = useTheme();
   const ui = useUiTheme();
+  const inputEnabled = useInputEnabled();
   const rows = () => props.availableRows ?? 24;
   const versionLabel = () => `Cosmew v${props.version ?? process.env.COSMEW_TUI_VERSION_OVERRIDE ?? version}`;
   const mode = () => heroLayout(props.width, rows());
   const full = () => mode() === 'full';
-  const cardWidth = () => Math.min(props.width - 4, full() ? 90 : 72);
-  const innerWidth = () => cardWidth() - borderCells - paddingX * 2;
-  const rightWidth = () => Math.min(34, Math.floor((innerWidth() - 3) / 2));
-  const leftWidth = () => innerWidth() - rightWidth() - 3;
-  const mascotWidth = () => cosmewMascotWidth(cardWidth());
+  const viewMode = () => props.displayMode ?? (props.inline ? 'inline' : 'fullscreen');
+  const viewLabel = () => (viewMode() === 'inline' ? 'Inline (scrollback)' : 'Fullscreen');
+  const panelWidth = () => Math.max(1, Math.min(props.width - (props.width >= 6 ? 2 : 0), full() ? 92 : 74));
+  const innerWidth = () => panelWidth();
+  const rightWidth = () => Math.min(36, Math.floor((innerWidth() - 3) / 2));
+  const leftWidth = () => Math.max(1, innerWidth() - rightWidth() - 3);
+  const mascotWidth = () => cosmewMascotWidth(panelWidth());
   const account = () => props.status.activeAccount;
   const connected = () => {
     const active = account();
@@ -111,44 +141,41 @@ export function WelcomeHero(props: WelcomeHeroProps) {
   const readiness = () => (!connected() ? '○ No account connected' : !model() ? '○ Select a model' : '● Ready');
   const readyColor = () => ui.color(action() ? 'warning' : 'success');
   const permissions = () => permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled);
-  const recent = createMemo(() => (full() && rows() >= 25 ? (props.recentSessions?.slice(0, 3) ?? []) : []));
-  // Header, divider, body and optional two-line footer heading inside the card chrome.
-  const cardHeight = () =>
-    borderCells +
-    paddingY * 2 +
+  const recent = createMemo(() => (full() && rows() >= 24 ? (props.recentSessions?.slice(0, 3) ?? []) : []));
+  const bodyRows = () => (full() ? 1 + quickStart.length : 5);
+  const contentHeight = () =>
+    1 + // top rule
     mascotHeight +
-    (full() ? 2 + Number(Boolean(action())) : 0) +
-    1 +
-    (full() ? 1 + quickStart.length : 4) +
-    (recent().length ? 2 + recent().length : 0);
+    (full() ? 1 + Number(Boolean(action())) : 0) +
+    1 + // middle divider
+    bodyRows() +
+    (recent().length ? 2 + recent().length : 0) +
+    1; // bottom rule
   const topPad = () =>
-    props.availableRows === undefined ? 1 : Math.max(0, Math.floor((rows() - cardHeight()) / 2) - 1);
+    props.inline || props.availableRows === undefined
+      ? 0
+      : Math.max(0, Math.min(3, Math.floor((rows() - contentHeight()) / 3)));
   const capability = () => (theme.manifest.id.endsWith('-ansi') ? '16' : theme.engine.colorCapability);
-  const borderColor = () =>
-    theme.colors && capability() === 'truecolor'
-      ? mixHex(theme.tokens.border, theme.tokens.accent, 0.28)
-      : ui.color('rule');
-  const cardBackground = () =>
-    paintsCanvas(theme.manifest.id, capability()) ||
-    (theme.manifest.id === 'auto' && theme.engine.hasTerminalBackground())
-      ? ui.color('panel')
-      : undefined;
-  const gradient = createMemo(() => heroWordmarkColors(theme.tokens, theme.colors, capability()));
+  const wordmarkColors = createMemo(() => heroWordmarkColors(theme.tokens, theme.colors, capability()));
 
   const mascot = () => (
-    <Box width={mascotWidth()} height={mascotHeight} flexShrink={0} marginRight={3} flexDirection="column">
-      <CosmewMascot width={cardWidth()} animate={props.animate} animationTime={props.animationTime} />
+    <Box width={mascotWidth()} height={mascotHeight} flexShrink={0} marginRight={2} flexDirection="column">
+      <CosmewMascot width={panelWidth()} animate={props.animate} animationTime={props.animationTime} />
     </Box>
   );
-  const divider = () => (
+  const rule = () => (
     <Text width={innerWidth()} height={1} flexShrink={0} color={ui.color('rule')}>
       {'─'.repeat(innerWidth())}
     </Text>
   );
+  const triggerAction = (event: MouseEvent, value: string, callback?: (value: string) => void) => {
+    if (!inputEnabled()) return;
+    activateHeroAction(event, value, callback);
+  };
   const triggerQuickStart = (event: MouseEvent, key: (typeof quickStart)[number][0]) => {
-    if (key.startsWith('/')) activateHeroAction(event, key, props.onCommand);
-    else if (key === '@file') activateHeroAction(event, '@', props.onPrefill);
-    else if (key === 'Shift+Tab') activateHeroAction(event, key, () => props.onCycleMode?.());
+    if (key.startsWith('/')) triggerAction(event, key, props.onCommand);
+    else if (key === '@file') triggerAction(event, '@', props.onPrefill);
+    else if (key === 'Shift+Tab') triggerAction(event, key, () => props.onCycleMode?.());
   };
   const actionLine = () => (
     <Show when={action()}>
@@ -157,9 +184,9 @@ export function WelcomeHero(props: WelcomeHeroProps) {
           height={1}
           color={ui.color('command')}
           bold
-          onMouseDown={event => activateHeroAction(event, connected() ? '/model' : '/login', props.onCommand)}
+          onMouseDown={event => triggerAction(event, connected() ? '/model' : '/login', props.onCommand)}
         >
-          {fitCellWidth(line(), innerWidth() - (full() ? 0 : mascotWidth() + 3))}
+          {fitCellWidth(line(), innerWidth() - (full() ? 0 : mascotWidth() + 2))}
         </Text>
       )}
     </Show>
@@ -172,6 +199,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
         value={model() ?? 'No model selected'}
         bold={Boolean(model())}
         color={theme.color('foreground')}
+        onClick={props.onCommand ? event => triggerAction(event, '/model', props.onCommand) : undefined}
         suffix={
           props.status.reasoningEffort ? {label: props.status.reasoningEffort, color: ui.color('thinking')} : undefined
         }
@@ -183,6 +211,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
           label="Account"
           value={connected() ? (account()?.alias ?? '') : 'No account connected'}
           color={connected() ? theme.color('foreground') : ui.color('warning')}
+          onClick={props.onCommand ? event => triggerAction(event, '/login', props.onCommand) : undefined}
         />
       </Show>
       <HeroField
@@ -190,7 +219,19 @@ export function WelcomeHero(props: WelcomeHeroProps) {
         label="Mode"
         value={permissions().label}
         color={ui.color(permissions().role)}
-        suffix={{label: permissions().sandbox.label, color: ui.color(permissions().sandbox.role)}}
+        onClick={props.onCycleMode ? event => triggerAction(event, 'mode', () => props.onCycleMode?.()) : undefined}
+        suffix={{
+          label: permissions().sandbox.label,
+          color: ui.color(permissions().sandbox.role),
+          onClick: props.onCommand ? event => triggerAction(event, '/sandbox', props.onCommand) : undefined,
+        }}
+      />
+      <HeroField
+        width={width()}
+        label="View"
+        value={viewLabel()}
+        color={ui.color('dim')}
+        onClick={props.onCommand ? event => triggerAction(event, '/view', props.onCommand) : undefined}
       />
       <Show when={full()}>
         <HeroField
@@ -198,6 +239,11 @@ export function WelcomeHero(props: WelcomeHeroProps) {
           label="Tools"
           value={formatExtensionsSummary(props.skillCount ?? 0, props.mcpConnected ?? 0, props.mcpTotal ?? 0)}
           color={ui.color('dim')}
+          onClick={
+            props.onCommand
+              ? event => triggerAction(event, (props.mcpTotal ?? 0) > 0 ? '/mcp' : '/skills', props.onCommand)
+              : undefined
+          }
         />
       </Show>
       <HeroField
@@ -211,22 +257,19 @@ export function WelcomeHero(props: WelcomeHeroProps) {
 
   return (
     <Show when={mode() !== 'minimal'} fallback={<Welcome {...props} />}>
-      <Box width={props.width} flexDirection="column" flexShrink={0} alignItems="center" paddingTop={topPad()}>
-        <Box
-          width={cardWidth()}
-          height={cardHeight()}
-          flexDirection="column"
-          flexShrink={0}
-          borderStyle="round"
-          borderColor={borderColor()}
-          backgroundColor={cardBackground()}
-          paddingX={paddingX}
-          paddingY={paddingY}
-        >
+      <Box
+        width={props.width}
+        flexDirection="column"
+        flexShrink={0}
+        paddingLeft={props.width >= 6 ? 1 : 0}
+        paddingTop={topPad()}
+      >
+        <Box width={panelWidth()} flexDirection="column" flexShrink={0}>
+          {rule()}
           <Show
             when={full()}
             fallback={
-              <Box height={mascotHeight} justifyContent="center" flexShrink={0}>
+              <Box height={mascotHeight} flexShrink={0}>
                 {mascot()}
                 <Box flexDirection="column" justifyContent="center" flexShrink={0}>
                   <Text color={theme.color('foreground')} bold>
@@ -238,30 +281,37 @@ export function WelcomeHero(props: WelcomeHeroProps) {
               </Box>
             }
           >
-            <Box height={mascotHeight} justifyContent="center" flexShrink={0}>
+            <Box height={mascotHeight} flexShrink={0}>
               {mascot()}
               <Box width={wordmarkWidth} flexDirection="column" flexShrink={0}>
                 <For each={COSMEW_WORDMARK}>
                   {(row, index) => (
-                    <Text height={1} color={gradient()[index()]}>
+                    <Text height={1} color={wordmarkColors()[index()]}>
                       {row}
                     </Text>
                   )}
                 </For>
               </Box>
             </Box>
-            <Box flexDirection="column" alignItems="center" marginTop={1} flexShrink={0}>
-              <Text height={1}>
+            <Box flexDirection="column" flexShrink={0}>
+              <Text height={1} wrap="truncate-end">
                 <Text color={theme.color('foreground')} bold>
                   {versionLabel()}
                 </Text>
                 <Text color={ui.color('dim')}>{' · '}</Text>
                 <Text color={readyColor()}>{readiness()}</Text>
+                <Text color={ui.color('dim')}>{' · '}</Text>
+                <Text
+                  color={ui.color('dim')}
+                  onMouseDown={props.onCommand ? event => triggerAction(event, '/view', props.onCommand) : undefined}
+                >
+                  {viewLabel()}
+                </Text>
               </Text>
               {actionLine()}
             </Box>
           </Show>
-          {divider()}
+          {rule()}
           <Show
             when={full()}
             fallback={
@@ -331,15 +381,12 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             </Box>
           </Show>
           <Show when={recent().length > 0}>
-            {divider()}
+            {rule()}
             <Box height={1} justifyContent="space-between" flexShrink={0}>
               <Text bold color={ui.color('accent')}>
                 RECENT SESSIONS
               </Text>
-              <Text
-                color={ui.color('command')}
-                onMouseDown={event => activateHeroAction(event, '/resume', props.onCommand)}
-              >
+              <Text color={ui.color('command')} onMouseDown={event => triggerAction(event, '/resume', props.onCommand)}>
                 /resume
               </Text>
             </Box>
@@ -347,12 +394,12 @@ export function WelcomeHero(props: WelcomeHeroProps) {
               {session => {
                 const age = formatRelativeAge(session.updatedAt ?? '');
                 const detail = fitCellWidth([age, `${session.messageCount}m`].filter(Boolean).join(' · '), 24);
-                const titleWidth = () => innerWidth() - 3 - Bun.stringWidth(detail);
+                const titleWidth = () => Math.max(1, innerWidth() - 3 - Bun.stringWidth(detail));
                 return (
                   <Box
                     height={1}
                     flexShrink={0}
-                    onMouseDown={event => activateHeroAction(event, session.id, props.onResumeSession)}
+                    onMouseDown={event => triggerAction(event, session.id, props.onResumeSession)}
                   >
                     <Text width={2} color={ui.color('accent')}>
                       {'› '}
@@ -368,6 +415,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
               }}
             </For>
           </Show>
+          {rule()}
         </Box>
       </Box>
     </Show>

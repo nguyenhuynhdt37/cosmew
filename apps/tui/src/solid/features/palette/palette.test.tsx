@@ -9,6 +9,7 @@ import {SolidShell} from '../../shell';
 import type {SolidRender} from '../../testing/render-solid';
 import {cleanupSessionViews, renderSessionView} from '../../testing/session-view';
 import {waitForFrame} from '../../testing/wait';
+import {LiveDialog} from '../../ui';
 import {WelcomeHero} from '../welcome/hero';
 import {CommandPaletteDialog} from './index';
 
@@ -345,4 +346,177 @@ test('the compact hero CTA dispatches /model when connected without a model', as
   );
   await clickText(view, '/model to choose a model');
   expect(picked).toEqual(['/model']);
+});
+
+test('category pills, Tab/Shift+Tab cycling, and staged Esc (query -> category -> close) filter commands cleanly', async () => {
+  const picked: string[] = [];
+  let closed = 0;
+  const view = await renderSessionView(
+    () => <CommandPaletteDialog width={120} busy={false} onSelect={id => picked.push(id)} onClose={() => closed++} />,
+    {width: 120, rows: 36},
+  );
+  // Category bar lists All + natural categories from SLASH_COMMANDS
+  expect(view.frame()).toContain('All');
+  expect(view.frame()).toContain('Appearance');
+  expect(view.frame()).toContain('Sessions');
+
+  // Click Appearance pill -> filters strictly to Appearance commands
+  await clickText(view, 'Appearance', 'All');
+  expect(view.frame()).toContain('/theme');
+  expect(view.frame()).not.toContain('/sandbox');
+
+  // Type a query inside Appearance, then Esc clears query first without leaving Appearance
+  await view.press('theme');
+  expect(view.frame()).toContain('❯ /theme');
+  await view.press(escape);
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('Esc all');
+  expect(view.frame()).not.toContain('/sandbox');
+
+  // Second Esc resets category back to All without closing
+  await view.press(escape);
+  expect(closed).toBe(0);
+  expect(view.frame()).toContain('/sandbox');
+  expect(view.frame()).toContain('Esc close');
+
+  // Tab advances to next category (Workspace & Security), Shift+Tab returns to All
+  await view.press('\t');
+  expect(view.frame()).toContain('/sandbox');
+  expect(view.frame()).not.toContain('/theme');
+  await view.press('\x1b[Z');
+  expect(view.frame()).toContain('/sandbox');
+  expect(view.frame()).toContain('Esc close');
+
+  // Esc from All with empty query closes the palette
+  await view.press(escape);
+  expect(closed).toBe(1);
+});
+
+test('wide palette renders 2-column Command Inspector with metadata, busy warning, and clickable Run action', async () => {
+  const [busy, setBusy] = createSignal(false);
+  const picked: string[] = [];
+  const view = await renderSessionView(
+    () => <CommandPaletteDialog width={120} busy={busy()} onSelect={id => picked.push(id)} onClose={() => {}} />,
+    {width: 120, rows: 36},
+  );
+
+  // Move to /usage which has aliases (/cost, /stats) and is available while busy
+  await view.press('/usage');
+  const usageFrame = view.frame();
+  expect(usageFrame).toContain('Usage & Estimated Cost');
+  expect(usageFrame).toContain('Command details');
+  expect(usageFrame).toMatch(/Command\s+\/usage/);
+  expect(usageFrame).toMatch(/Category\s+Navigation/);
+  expect(usageFrame).toMatch(/Aliases\s+\/cost, \/stats/);
+  expect(usageFrame).toMatch(/Availability\s+Available/);
+  expect(usageFrame).toContain('Description');
+  expect(usageFrame).toContain('▶ Run /usage (Enter)');
+
+  // Click the Inspector's Run button to execute the highlighted command
+  await clickText(view, '▶ Run /usage (Enter)');
+  expect(picked).toEqual(['/usage']);
+
+  // Inspect /model which has optional arguments and becomes disabled when busy
+  await view.press('\x15');
+  await view.press('/model');
+  const idleModel = view.frame();
+  expect(idleModel).toMatch(/Arguments\s+optional/);
+  expect(idleModel).toMatch(/Shortcut\s+\S+/);
+  expect(idleModel).toContain('▶ Run /model (Enter)');
+
+  setBusy(true);
+  await show(view, 'Blocked while streaming');
+  expect(view.frame()).toContain('Unavailable while busy');
+  // Clicking the disabled Run button in the Inspector does not dispatch /model
+  await clickText(view, '▶ Run /model (Enter)');
+  expect(picked).toEqual(['/usage']);
+});
+
+test('narrow and 40x15 palettes keep single-column layout within viewport bounds', async () => {
+  const view80 = await renderSessionView(
+    () => <CommandPaletteDialog width={80} busy={false} onSelect={() => {}} onClose={() => {}} />,
+    {width: 80, rows: 24},
+  );
+  expect(view80.frame()).toContain('All');
+  expect(view80.frame()).not.toContain('▶ Run');
+
+  const view40 = await renderSessionView(
+    () => <CommandPaletteDialog width={40} busy={false} onSelect={() => {}} onClose={() => {}} />,
+    {width: 40, rows: 15},
+  );
+  const lines = view40.frame().split('\n');
+  expect(lines.length).toBeLessThanOrEqual(15);
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  expect(view40.frame()).not.toContain('▶ Run');
+
+  // Minimum 2-column split threshold (88x18) renders Inspector within exact viewport bounds
+  const view88 = await renderSessionView(
+    () => <CommandPaletteDialog width={88} busy={false} onSelect={() => {}} onClose={() => {}} />,
+    {width: 88, rows: 18},
+  );
+  const lines88 = view88.frame().split('\n');
+  expect(lines88.length).toBeLessThanOrEqual(18);
+  for (const line of lines88) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
+  expect(view88.frame()).toContain('▶ Run');
+});
+
+test('CommandPaletteDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivider, expanded list, Rich Inspector StudioMetaGrid, and 40x15 safety', async () => {
+  const [busy, setBusy] = createSignal(false);
+  let closed = 0;
+  const view = await renderSessionView(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <CommandPaletteDialog width={120} busy={busy()} onSelect={() => {}} onClose={() => closed++} />
+      </LiveDialog>
+    ),
+    {width: 120, rows: 40},
+  );
+  const frame = view.frame();
+  const lines = frame.split('\n');
+  expect(lines).toHaveLength(40);
+  expect(lines[1]).toContain('Command Palette');
+  expect(lines[1]).toContain('✕ Esc');
+  expect(lines[38]).toContain('─'.repeat(116));
+  expect(lines[39]).toContain('Esc close');
+  expect(lines[36]).toContain('│');
+  expect(lines[37]).toMatch(/[│└]/);
+
+  // Full-height expands visible command list to 15 two-line entries (30 rows)
+  expect(frame).toMatch(/1–15 of \d+/);
+
+  // Rich Command Inspector metadata grid + description + Run action
+  expect(frame).toContain('Command details');
+  expect(frame).toMatch(/Command\s+\/\S+/);
+  expect(frame).toMatch(/Category\s+\S+/);
+  expect(frame).toMatch(/Availability\s+Available/);
+  expect(frame).toContain('Description');
+  expect(frame).toContain('▶ Run');
+
+  // Streaming busy state updates Availability to Blocked while streaming
+  await view.press('/model');
+  setBusy(true);
+  await show(view, 'Blocked while streaming');
+  expect(view.frame()).toMatch(/Availability\s+Blocked while streaming/);
+  expect(view.frame()).toContain('Unavailable while busy');
+
+  // Click top-right ✕ Esc closes the palette directly
+  await clickText(view, '✕ Esc');
+  expect(closed).toBe(1);
+
+  // Narrow 40x15 full-screen stays bounded and omits close chrome / footerDivider
+  const narrow = await renderSessionView(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <CommandPaletteDialog width={40} busy={false} onSelect={() => {}} onClose={() => {}} />
+      </LiveDialog>
+    ),
+    {width: 40, rows: 15},
+  );
+  const narrowFrame = narrow.frame();
+  const narrowLines = narrowFrame.split('\n');
+  expect(narrowLines.length).toBeLessThanOrEqual(15);
+  for (const line of narrowLines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  expect(narrowFrame).not.toContain('✕ Esc');
+  expect(narrowLines[13]?.trim()).not.toBe('─'.repeat(36));
+  expect(narrowLines.at(-1)).toContain('Esc close');
 });

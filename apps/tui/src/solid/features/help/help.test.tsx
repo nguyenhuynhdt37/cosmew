@@ -303,3 +303,113 @@ test('shell slots retain transcript and plan while the modal replaces composer a
     await view.unmount();
   }
 });
+
+function locateInFrame(frame: string, needle: string): {row: number; column: number} {
+  const lines = frame.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const index = lines[row]!.indexOf(needle);
+    if (index >= 0) {
+      return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+    }
+  }
+  throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+}
+
+test('full-screen wide Help General tab shows clickable quick-jump pills and hides command pills without onCommand', async () => {
+  const {LiveDialog} = await import('../../ui');
+  const {useOverlay} = await import('../../contexts/overlay');
+  const {onMount, Show} = await import('solid-js');
+  const {client} = dialogFixture();
+  const ran: string[] = [];
+
+  function RoutedHelpHarness(props: {withCommands: boolean}) {
+    const overlay = useOverlay();
+    onMount(() => {
+      overlay.open('help', () => (
+        <LiveDialog rows={30} fullScreen>
+          <HelpDialog onCommand={props.withCommands ? cmd => ran.push(cmd) : undefined} />
+        </LiveDialog>
+      ));
+    });
+    return (
+      <Show when={overlay.active}>
+        {entry => {
+          const content = entry().content;
+          return typeof content === 'function' ? content() : content;
+        }}
+      </Show>
+    );
+  }
+
+  const withCmds = await renderSolid(() => <RoutedHelpHarness withCommands />, {client, width: 110, rows: 30});
+  try {
+    expect(withCmds.frame()).toContain('[Commands]');
+    expect(withCmds.frame()).toContain('[Custom commands]');
+    expect(withCmds.frame()).toContain('[/model]');
+    expect(withCmds.frame()).toContain('[/permissions]');
+    expect(withCmds.frame()).toContain('[/sandbox]');
+    expect(withCmds.frame()).toContain('[/mcp]');
+    expect(withCmds.frame()).toContain('Shortcuts');
+
+    // Clicking [Commands] jumps directly to the Commands tab.
+    const commandsPill = locateInFrame(withCmds.frame(), '[Commands]');
+    await withCmds.mockMouse.click(commandsPill.column + 2, commandsPill.row, 0);
+    await withCmds.flush();
+    expect(withCmds.frame()).toContain('Filter commands');
+
+    // Return to General and click [Custom commands].
+    await withCmds.press('\x1b[Z');
+    const customPill = locateInFrame(withCmds.frame(), '[Custom commands]');
+    await withCmds.mockMouse.click(customPill.column + 2, customPill.row, 0);
+    await withCmds.flush();
+    expect(withCmds.frame()).toContain('No custom commands found');
+
+    // Return to General; non-primary / modifier clicks on [/model] are ignored.
+    await withCmds.press('\t');
+    const modelPill = locateInFrame(withCmds.frame(), '[/model]');
+    await withCmds.mockMouse.click(modelPill.column + 2, modelPill.row, 2);
+    await withCmds.mockMouse.click(modelPill.column + 2, modelPill.row, 0, {modifiers: {ctrl: true}});
+    await withCmds.flush();
+    expect(ran).toEqual([]);
+
+    // Primary click on [/sandbox] closes Help and triggers onCommand('/sandbox').
+    const sandboxPill = locateInFrame(withCmds.frame(), '[/sandbox]');
+    await withCmds.mockMouse.click(sandboxPill.column + 2, sandboxPill.row, 0);
+    await withCmds.flush();
+    expect(ran).toEqual(['/sandbox']);
+    expect(withCmds.frame()).not.toContain('Shortcuts');
+  } finally {
+    await withCmds.unmount();
+  }
+
+  // Without onCommand, only tab-jump pills appear.
+  const withoutCmds = await renderSolid(() => <RoutedHelpHarness withCommands={false} />, {
+    client,
+    width: 110,
+    rows: 30,
+  });
+  try {
+    expect(withoutCmds.frame()).toContain('[Commands]');
+    expect(withoutCmds.frame()).toContain('[Custom commands]');
+    expect(withoutCmds.frame()).not.toContain('[/model]');
+    expect(withoutCmds.frame()).not.toContain('[/mcp]');
+  } finally {
+    await withoutCmds.unmount();
+  }
+
+  // Below 92 columns, quick-jump pills are omitted even in full-screen mode.
+  const narrowFull = await renderSolid(
+    () => (
+      <LiveDialog rows={30} fullScreen>
+        <HelpDialog onCommand={cmd => ran.push(cmd)} />
+      </LiveDialog>
+    ),
+    {client, width: 80, rows: 30},
+  );
+  try {
+    expect(narrowFull.frame()).not.toContain('[/model]');
+    expect(narrowFull.frame()).toContain('Shortcuts');
+  } finally {
+    await narrowFull.unmount();
+  }
+});

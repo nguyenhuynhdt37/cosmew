@@ -1288,3 +1288,186 @@ test('HTTP 400/422 attaches redacted bounded provider detail to INVALID_INPUT an
     x.db.close();
   }
 });
+
+test('safe default outputCap caps third-party Chat and Gemini gateways with headroom while omitting defaults for OpenAI Responses and direct OpenAI Chat', async () => {
+  const x = setup('chat');
+  try {
+    const chatBodies: Record<string, unknown>[] = [];
+    const chatFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      chatBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return Response.json({
+        id: 'cap-chat',
+        object: 'chat.completion',
+        created: 1700000000,
+        model: 'fixture-model',
+        choices: [{index: 0, message: {role: 'assistant', content: 'ok'}, finish_reason: 'stop'}],
+        usage: {prompt_tokens: 10, completion_tokens: 2, total_tokens: 12},
+      });
+    }) as unknown as typeof fetch;
+
+    const baseRequest: ModelRequest = {
+      requestId: crypto.randomUUID(),
+      modelId: 'fixture-model',
+      messages: [{role: 'user', content: 'hi'}],
+      tools: [],
+    };
+
+    // 1. Third-party Chat gateway (OpenRouter) receives 32,768 default cap when outputLimit > 32,768.
+    const openrouterProvider = x.f.provider('chat', {id: 'openrouter'});
+    const openrouterAccount = {...x.account, providerId: 'openrouter'};
+    const openrouterTransport = new ProviderTransport(
+      openrouterProvider,
+      openrouterAccount,
+      x.vault,
+      new ConfiguredNetworkPolicy(),
+      chatFetch,
+    );
+    const largeInfo = normalizeModel('fixture-model', 'fixture');
+    largeInfo.outputLimit = 65_536;
+    largeInfo.contextLimit = 128_000;
+    await new ProviderAdapter(openrouterTransport, 'fixture-model', largeInfo).generate(baseRequest);
+    expect(chatBodies.at(-1)?.max_tokens).toBe(32_768);
+
+    // 2. Small contextLimit clamps the default cap to remaining headroom.
+    const tightInfo = normalizeModel('fixture-model', 'fixture');
+    tightInfo.outputLimit = 65_536;
+    tightInfo.contextLimit = 4_096;
+    const expectedHeadroom = 4_096 - estimateRequestInputTokens(baseRequest) - 1_024;
+    await new ProviderAdapter(openrouterTransport, 'fixture-model', tightInfo).generate(baseRequest);
+    expect(chatBodies.at(-1)?.max_tokens).toBe(Math.floor(expectedHeadroom));
+
+    // 3. Very small headroom (< 1,024) omits max_tokens rather than risking HTTP 400.
+    const tinyInfo = normalizeModel('fixture-model', 'fixture');
+    tinyInfo.outputLimit = 65_536;
+    tinyInfo.contextLimit = 1_500;
+    await new ProviderAdapter(openrouterTransport, 'fixture-model', tinyInfo).generate(baseRequest);
+    expect(chatBodies.at(-1)?.max_tokens).toBeUndefined();
+
+    // 4. Direct OpenAI Chat omits default max_tokens.
+    const directChatProvider = x.f.provider('chat', {id: 'openai', baseURL: 'https://api.openai.com/v1'});
+    const directChatTransport = new ProviderTransport(
+      directChatProvider,
+      {...x.account, providerId: 'openai'},
+      x.vault,
+      new ConfiguredNetworkPolicy(),
+      chatFetch,
+    );
+    await new ProviderAdapter(directChatTransport, 'fixture-model', largeInfo).generate(baseRequest);
+    expect(chatBodies.at(-1)?.max_tokens).toBeUndefined();
+
+    // 5. OpenAI Responses omits default max_output_tokens.
+    const responsesBodies: Record<string, unknown>[] = [];
+    const responsesTransport = new ProviderTransport(
+      x.f.provider('responses', {id: 'openai'}),
+      {...x.account, providerId: 'openai'},
+      x.vault,
+      new ConfiguredNetworkPolicy(),
+      (async (_url: string | URL | Request, init?: RequestInit) => {
+        responsesBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return Response.json({
+          id: 'resp_cap',
+          object: 'response',
+          created_at: 1700000000,
+          model: 'fixture-model',
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              id: 'msg_1',
+              role: 'assistant',
+              status: 'completed',
+              content: [{type: 'output_text', text: 'ok', annotations: []}],
+            },
+          ],
+          error: null,
+          incomplete_details: null,
+          usage: {input_tokens: 10, output_tokens: 2, total_tokens: 12},
+        });
+      }) as unknown as typeof fetch,
+    );
+    await new ProviderAdapter(responsesTransport, 'fixture-model', largeInfo).generate(baseRequest);
+    expect(responsesBodies.at(-1)?.max_output_tokens).toBeUndefined();
+
+    // 6. Gemini gateway receives safe default maxOutputTokens cap.
+    const geminiBodies: Record<string, unknown>[] = [];
+    const geminiTransport = new ProviderTransport(
+      x.f.provider('gemini', {id: 'gemini'}),
+      {...x.account, providerId: 'gemini'},
+      x.vault,
+      new ConfiguredNetworkPolicy(),
+      (async (_url: string | URL | Request, init?: RequestInit) => {
+        geminiBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return Response.json({
+          candidates: [{content: {role: 'model', parts: [{text: 'ok'}]}, finishReason: 'STOP', index: 0}],
+          usageMetadata: {promptTokenCount: 10, candidatesTokenCount: 2},
+        });
+      }) as unknown as typeof fetch,
+    );
+    await new ProviderAdapter(geminiTransport, 'fixture-model', largeInfo).generate(baseRequest);
+    expect((geminiBodies.at(-1)?.generationConfig as {maxOutputTokens?: number} | undefined)?.maxOutputTokens).toBe(
+      32_768,
+    );
+  } finally {
+    x.db.close();
+  }
+});
+
+test('stream soft-recovers invalid JSON tool arguments for advertised tools while keeping malformed names and unknown tools PROTOCOL', async () => {
+  const x = setup('chat');
+  try {
+    const info = normalizeModel('fixture-model', 'fixture');
+    info.capabilities.tools = 'supported';
+    const tools = [
+      {
+        name: 'lookup',
+        description: 'Lookup item',
+        inputSchema: {
+          type: 'object',
+          properties: {query: {type: 'string'}},
+          required: ['query'],
+          additionalProperties: false,
+        },
+      },
+    ];
+
+    // 1. Advertised tool with malformed JSON arguments soft-recovers into a clean toolCallComplete.
+    x.f.set({toolCall: {name: 'lookup', args: '{"query": "unclosed'}});
+    const events = await Array.fromAsync(
+      new ProviderAdapter(x.transport, 'fixture-model', info).stream({
+        ...x.request,
+        tools,
+      }),
+    );
+    const callEvent = events.find(e => e.type === 'toolCallComplete');
+    expect(callEvent?.type).toBe('toolCallComplete');
+    if (callEvent?.type === 'toolCallComplete') {
+      expect(callEvent.call.name).toBe('lookup');
+      expect(callEvent.call.input).toEqual({__cosmew_invalid_json__: '{"query": "unclosed'});
+    }
+    expect(events.at(-1)?.type).toBe('completed');
+
+    // 2. Malformed tool name still fails fast with PROTOCOL.
+    x.f.set({toolCall: {name: 'lookup with spaces', args: '{}'}});
+    await expect(
+      Array.fromAsync(
+        new ProviderAdapter(x.transport, 'fixture-model', info).stream({
+          ...x.request,
+          tools,
+        }),
+      ),
+    ).rejects.toMatchObject({code: 'PROTOCOL'});
+
+    // 3. Unadvertised tool name still fails with PROTOCOL.
+    x.f.set({toolCall: {name: 'unlisted_tool', args: '{}'}});
+    await expect(
+      Array.fromAsync(
+        new ProviderAdapter(x.transport, 'fixture-model', info).stream({
+          ...x.request,
+          tools,
+        }),
+      ),
+    ).rejects.toMatchObject({code: 'PROTOCOL'});
+  } finally {
+    x.db.close();
+  }
+});

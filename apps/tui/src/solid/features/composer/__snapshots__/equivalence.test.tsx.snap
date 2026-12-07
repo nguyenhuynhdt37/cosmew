@@ -67,7 +67,7 @@ exports[`Composer Ink/Solid frame equivalence at 40 columns busy with queued inp
 ────────────────────────────────────────
 ❯ ↑ edit queued messages
 ────────────────────────────────────────
-  enter queue · ctrl+j new line
+  enter queue/steer · ctrl+j new line
   Manual · sample-mo… · Esc to interrupt"
 `;
 
@@ -117,7 +117,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns idle with startup su
 ────────────────────────────────────────────────────────────────────────────────
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · ctrl+r history
+  tab/→ accept suggestion · shift+tab permissions · / commands · alt+k palette
   ⏸ manual mode on · sample-model · ◐ low · /effort · ? help"
 `;
 
@@ -178,7 +178,7 @@ exports[`Composer Ink/Solid frame equivalence at 80 columns busy with queued inp
 ────────────────────────────────────────────────────────────────────────────────
 ❯ ↑ edit queued messages
 ────────────────────────────────────────────────────────────────────────────────
-  enter queue · ctrl+j new line
+  enter queue/steer · ctrl+j new line
   ⏸ manual mode on · sample-model · Esc to interrupt · 2 shells · ↓ to manage"
 `;
 
@@ -228,7 +228,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns idle with startup s
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Suggestion · Explain this codebase
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · ctrl+r history
+  tab/→ accept suggestion · shift+tab permissions · / commands · alt+k palette · ctrl+r history
   ⏸ manual mode on · sample-model · ◐ low · /effort · ? help"
 `;
 
@@ -289,7 +289,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns busy with queued in
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ ↑ edit queued messages
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter queue · ctrl+j new line
+  enter queue/steer · ctrl+j new line
   ⏸ manual mode on · sample-model · ◐ low · Esc to interrupt · /effort · 2 shells · ↓ to manage"
 `;
 
@@ -319,7 +319,7 @@ exports[`Composer Ink/Solid frame equivalence at 120 columns bypassPermissions m
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Custom placeholder
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter send · ctrl+j new line · shift+tab permissions · / commands · ctrl+r history
+  enter send · ctrl+j new line · shift+tab permissions · / commands · alt+k palette · ctrl+r history
   ⏵⏵ bypass permissions on · sample-model · ◐ low · /effort · ? help · shift+tab to cycle"
 `;
 

@@ -1,6 +1,12 @@
 import {expect, test} from 'bun:test';
 import {Database} from 'bun:sqlite';
-import {type Account, type ModelRequest, type Provider} from '@cosmew/contracts';
+import {
+  SAMPLED_PROMPT,
+  type Account,
+  type ModelRequest,
+  type Provider,
+  type SampledPromptEvent,
+} from '@cosmew/contracts';
 import {SqliteSettings} from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
 import {
@@ -441,5 +447,204 @@ test('catalog.ts parses cacheReadPerMillion and cacheWritePerMillion for per-tok
     });
   } finally {
     db.close();
+  }
+});
+
+test('Responses API sends parallel_tool_calls: true when tools are provided and omits it without tools', async () => {
+  const wireBodies: Record<string, unknown>[] = [];
+  const {transport} = makeTransport({id: 'openai', protocol: 'responses'}, (async (
+    _url: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    wireBodies.push(body);
+    const payload = responsesMessagePayload('gpt-5.4', [{id: 'msg_1', text: 'ok'}]);
+    return body.stream ? responsesSse(payload) : Response.json(payload);
+  }) as unknown as typeof fetch);
+
+  const adapter = new ProviderAdapter(transport, 'gpt-5.4');
+  const tools = [
+    {
+      name: 'read',
+      description: 'Read a file',
+      inputSchema: {type: 'object', properties: {path: {type: 'string'}}, required: ['path']},
+    },
+  ];
+
+  const streamWithTools = await Array.fromAsync(
+    adapter.stream({
+      requestId: crypto.randomUUID(),
+      modelId: 'gpt-5.4',
+      messages: [{role: 'user', content: 'Inspect repo'}],
+      tools,
+    }),
+  );
+  expect(streamWithTools.at(-1)?.type).toBe('completed');
+  expect(wireBodies[0]?.parallel_tool_calls).toBe(true);
+
+  await adapter.generate({
+    requestId: crypto.randomUUID(),
+    modelId: 'gpt-5.4',
+    messages: [{role: 'user', content: 'Plain answer'}],
+    tools: [],
+  });
+  expect(wireBodies[1]?.parallel_tool_calls).toBeUndefined();
+});
+
+test('Responses API sends text.verbosity for gpt-5.4, honors COSMEW_TEXT_VERBOSITY, and retries once on 400 rejection', async () => {
+  const previousVerbosity = process.env.COSMEW_TEXT_VERBOSITY;
+  delete process.env.COSMEW_TEXT_VERBOSITY;
+  try {
+    for (const mode of ['generate', 'stream'] as const) {
+      const wireBodies: Record<string, unknown>[] = [];
+      const provider: Provider = {
+        id: 'openai',
+        name: 'OpenAI Fixture',
+        protocol: 'responses',
+        baseURL: 'http://127.0.0.1:19999/v1',
+        auth: 'api-key',
+        catalog: 'openai',
+        metadataVersion: 1,
+        timeoutMs: 5000,
+      };
+      const vault = memoryVault();
+      const key = crypto.randomUUID();
+      vault.values.set(key, 'fixture-secret');
+      const account: Account = {
+        id: crypto.randomUUID(),
+        providerId: provider.id,
+        alias: 'test',
+        credential: {kind: 'keyring', key},
+        status: 'valid',
+        validatedAt: new Date().toISOString(),
+      };
+      const transport = new ProviderTransport(
+        provider,
+        account,
+        vault,
+        new ConfiguredNetworkPolicy(),
+        (async (_url: string | URL | Request, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+          wireBodies.push(body);
+          const text = body.text as {verbosity?: unknown} | undefined;
+          if (text?.verbosity !== undefined) {
+            return Response.json(
+              {error: {message: "Unknown parameter: 'text.verbosity'.", type: 'invalid_request_error'}},
+              {status: 400},
+            );
+          }
+          const payload = responsesMessagePayload('gpt-5.4', [{id: 'msg_ok', text: 'Recovered'}]);
+          return body.stream ? responsesSse(payload) : Response.json(payload);
+        }) as unknown as typeof fetch,
+        undefined,
+        text => text,
+      );
+
+      const adapter = new ProviderAdapter(transport, 'gpt-5.4');
+      const req = (): ModelRequest => ({
+        requestId: crypto.randomUUID(),
+        modelId: 'gpt-5.4',
+        instructions: 'System prompt',
+        cacheKey: 'conv-verbosity',
+        messages: [{role: 'user', content: 'hi'}],
+        tools: [],
+      });
+
+      if (mode === 'generate') {
+        expect((await adapter.generate(req())).text).toBe('Recovered');
+        expect((await adapter.generate(req())).text).toBe('Recovered');
+      } else {
+        expect((await Array.fromAsync(adapter.stream(req()))).at(-1)?.type).toBe('completed');
+        expect((await Array.fromAsync(adapter.stream(req()))).at(-1)?.type).toBe('completed');
+      }
+
+      expect(wireBodies).toHaveLength(3);
+      expect(wireBodies[0]?.text).toEqual({verbosity: 'medium'});
+      expect(wireBodies[0]?.prompt_cache_retention).toBe('24h');
+      expect((wireBodies[1]?.text as {verbosity?: unknown} | undefined)?.verbosity).toBeUndefined();
+      // Explicit text.verbosity rejection preserves prompt_cache_retention.
+      expect(wireBodies[1]?.prompt_cache_retention).toBe('24h');
+      // Adapter remembers text.verbosity is unsupported and avoids another 400 roundtrip.
+      expect((wireBodies[2]?.text as {verbosity?: unknown} | undefined)?.verbosity).toBeUndefined();
+    }
+
+    // Env overrides: explicit level and disabling via `off`.
+    const envBodies: Record<string, unknown>[] = [];
+    const {transport: envTransport} = makeTransport({id: 'openai', protocol: 'responses'}, (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      envBodies.push(body);
+      return Response.json(responsesMessagePayload('gpt-5.4', [{id: 'msg_env', text: 'ok'}]));
+    }) as unknown as typeof fetch);
+    const envAdapter = new ProviderAdapter(envTransport, 'gpt-5.4');
+    process.env.COSMEW_TEXT_VERBOSITY = 'high';
+    await envAdapter.generate({
+      requestId: crypto.randomUUID(),
+      modelId: 'gpt-5.4',
+      messages: [{role: 'user', content: 'hi'}],
+      tools: [],
+    });
+    process.env.COSMEW_TEXT_VERBOSITY = 'off';
+    await envAdapter.generate({
+      requestId: crypto.randomUUID(),
+      modelId: 'gpt-5.4',
+      messages: [{role: 'user', content: 'hi'}],
+      tools: [],
+    });
+    expect(envBodies[0]?.text).toEqual({verbosity: 'high'});
+    expect((envBodies[1]?.text as {verbosity?: unknown} | undefined)?.verbosity).toBeUndefined();
+  } finally {
+    if (previousVerbosity === undefined) delete process.env.COSMEW_TEXT_VERBOSITY;
+    else process.env.COSMEW_TEXT_VERBOSITY = previousVerbosity;
+  }
+});
+
+test('Responses API stream sets SAMPLED_PROMPT.commentaryOnly only for commentary-only stop turns', async () => {
+  const previousOptMode = process.env.COSMEW_OPT_MODE;
+  let items: Array<{id: string; text: string; phase?: string}> = [];
+  const {transport} = makeTransport({id: 'openai', protocol: 'responses'}, (async () =>
+    responsesSse(responsesMessagePayload('gpt-5.4', items))) as unknown as typeof fetch);
+  const adapter = new ProviderAdapter(transport, 'gpt-5.4');
+  const runStream = async () => {
+    const events = await Array.fromAsync(
+      adapter.stream({
+        requestId: crypto.randomUUID(),
+        modelId: 'gpt-5.4',
+        messages: [{role: 'user', content: 'Check status'}],
+        tools: [],
+      }),
+    );
+    return events.find(event => event.type === 'completed') as SampledPromptEvent | undefined;
+  };
+
+  try {
+    items = [{id: 'msg_commentary', text: 'Checking files first...', phase: 'commentary'}];
+    const commentaryCompleted = await runStream();
+    expect(commentaryCompleted?.finishReason).toBe('stop');
+    expect(commentaryCompleted?.[SAMPLED_PROMPT]?.commentaryOnly).toBe(true);
+
+    items = [
+      {id: 'msg_commentary', text: 'Checking files first...', phase: 'commentary'},
+      {id: 'msg_final', text: 'All checks passed.', phase: 'final_answer'},
+    ];
+    const finalCompleted = await runStream();
+    expect(finalCompleted?.finishReason).toBe('stop');
+    expect(finalCompleted?.[SAMPLED_PROMPT]?.commentaryOnly).toBeUndefined();
+
+    // Even when cache optimization flags are both off, commentaryOnly still attaches replay + flag.
+    process.env.COSMEW_OPT_MODE = '0';
+    items = [{id: 'msg_commentary_only', text: 'Still working...', phase: 'commentary'}];
+    const flagsOffCommentary = await runStream();
+    expect(flagsOffCommentary?.[SAMPLED_PROMPT]?.commentaryOnly).toBe(true);
+    expect(flagsOffCommentary?.[SAMPLED_PROMPT]?.replay.modelId).toBe('gpt-5.4');
+
+    items = [{id: 'msg_final_only', text: 'Done.', phase: 'final_answer'}];
+    const flagsOffFinal = await runStream();
+    expect(flagsOffFinal?.[SAMPLED_PROMPT]).toBeUndefined();
+  } finally {
+    if (previousOptMode === undefined) delete process.env.COSMEW_OPT_MODE;
+    else process.env.COSMEW_OPT_MODE = previousOptMode;
   }
 });

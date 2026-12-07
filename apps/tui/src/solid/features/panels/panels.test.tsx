@@ -23,6 +23,8 @@ import {
   notImplementedResult,
   rewindRows,
 } from '.';
+import {PluginUninstallConfirmView} from './plugin-detail';
+import {MarketplaceBrowserView, MarketplaceManageView} from './plugins-marketplace';
 
 const normalize = (frame: string) =>
   frame
@@ -563,5 +565,230 @@ test('HooksDialog shows Installed/Active labels and subtracts SearchBox height f
     expect(view.frame()).toContain('v active hooks');
   } finally {
     await view.unmount();
+  }
+});
+
+async function clickFrameText(view: Awaited<ReturnType<typeof renderSolid>>, needle: string) {
+  const lines = view.frame().split('\n');
+  const y = lines.findIndex(line => line.includes(needle));
+  expect(y).toBeGreaterThanOrEqual(0);
+  const x = lines[y]!.indexOf(needle) + 1;
+  await view.mockMouse.click(x, y);
+  await view.flush();
+}
+
+test('HooksDialog Event Guide renders 2-column details with config example at wide width and navigates back on BreadcrumbBar click', async () => {
+  const fixture = dialogFixture({
+    hooks: () => ({
+      supported: true,
+      enabled: true,
+      hooks: [
+        {
+          scope: 'user',
+          event: 'PreToolUse',
+          matcher: 'Bash',
+          command: 'echo audit-hook',
+          timeoutMs: 10000,
+        },
+      ],
+    }),
+  });
+  const view = await renderSolid(() => <HooksDialog width={116} onOpenPlugins={() => {}} />, {
+    client: fixture.client,
+    width: 116,
+    rows: 30,
+  });
+  try {
+    await view.press('v'); // switch to lifecycle events list
+    await view.press('\r'); // open PreToolUse Event Guide
+    const frame = view.frame();
+    expect(frame).toContain('← Hooks / PreToolUse');
+    expect(frame).toContain('Matcher support: Supported');
+    expect(frame).toContain('Blockable: Can block action');
+    expect(frame).toContain('Installed: 1 · Active: 1');
+    expect(frame).toContain('Event guide');
+    expect(frame).toContain('Registered handlers:');
+    expect(frame).toContain('echo audit-hook');
+    expect(frame).toContain('Configuration example (~/.cosmew/settings.json):');
+    expect(frame).toContain('Open Plugins tab to install/trust hooks');
+
+    await clickFrameText(view, '← Hooks');
+    expect(view.frame()).not.toContain('Configuration example (~/.cosmew/settings.json):');
+    expect(view.frame()).toContain('PreToolUse');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Plugins & Marketplace sub-views render 2-column detail cards and clickable BreadcrumbBar', async () => {
+  const plugin: InstalledPluginView = {
+    id: 'sec-pack@official',
+    name: 'sec-pack',
+    version: '2.1.0',
+    description: 'Security guardrails with hooks and diagnostics.',
+    source: {kind: 'marketplace', marketplace: 'official', pluginName: 'sec-pack'},
+    format: 'claude',
+    path: '/fixture/plugins/sec-pack',
+    trustedHash: '1111222233334444',
+    installedAt: '2026-12-01T00:00:00Z',
+    enabled: true,
+    trustState: 'trust-changed',
+    contentHash: 'aaaabbbbccccdddd',
+    counts: {skills: 2, commands: 1, agents: 0, hooks: 2, mcpServers: 1},
+    grants: [
+      {kind: 'hook', summary: 'PreToolUse (Bash): check-shell.sh'},
+      {kind: 'mcp', summary: 'stdio: sec-scanner'},
+    ],
+    diagnostics: ['Hash changed since previous approval'],
+  };
+  const marketplace = {
+    name: 'official',
+    description: 'Official curated plugin catalog.',
+    format: 'claude' as const,
+    source: 'anthropics/claude-plugins-official',
+    updatedAt: '2026-12-06',
+    plugins: [
+      {name: 'sec-pack', description: 'Security guardrails', category: 'security', sourceSummary: './sec-pack'},
+      {name: 'lint-pack', description: 'Code linter', category: 'qa', sourceSummary: './lint-pack'},
+    ],
+  };
+  const fixture = dialogFixture({
+    plugins: () => ({
+      supported: true,
+      directory: '/fixture/plugins',
+      untrustedCount: 1,
+      diagnostics: [],
+      plugins: [plugin],
+      marketplaces: [marketplace],
+    }),
+  });
+
+  const view = await renderSolid(() => <PluginsDialog width={116} />, {
+    client: fixture.client,
+    width: 116,
+    rows: 32,
+  });
+  try {
+    // 1) PluginActionsView: 2-column full grants + diagnostics + clickable BreadcrumbBar
+    await view.press('\r');
+    const actionsFrame = view.frame();
+    expect(actionsFrame).toContain('← Plugins / sec-pack@official · Actions');
+    expect(actionsFrame).toContain('SHA-256: aaaabbbbcccc · trust-changed');
+    expect(actionsFrame).toContain('Trusted hash: 1111222233334444');
+    expect(actionsFrame).toContain('Pending execution grants (2):');
+    expect(actionsFrame).toContain('PreToolUse (Bash): check-shell.sh');
+    expect(actionsFrame).toContain('stdio: sec-scanner');
+    expect(actionsFrame).toContain('Hash changed since previous approval');
+
+    await clickFrameText(view, '← Plugins');
+    expect(view.frame()).toContain('1 installed');
+    expect(view.frame()).not.toContain('← Plugins / sec-pack@official · Actions');
+
+    // 2) InstallPluginView: clickable BreadcrumbBar returns to root
+    await view.press('i');
+    expect(view.frame()).toContain('← Plugins / Install plugin');
+    await clickFrameText(view, '← Plugins');
+    expect(view.frame()).toContain('1 installed');
+
+    // 3) MarketplaceManageView -> MarketplaceInspectView -> AddMarketplaceView: 2-column + BreadcrumbBar
+    await view.press('\x1b[B'); // Browse marketplaces
+    await view.press('\x1b[B'); // Manage marketplaces
+    await view.press('\r');
+    expect(view.frame()).toContain('Plugin Marketplaces');
+    expect(view.frame()).toContain('Catalog preview:');
+    expect(view.frame()).toContain('Official curated plugin catalog.');
+
+    await view.press('\r'); // inspect official marketplace
+    expect(view.frame()).toContain('← Marketplaces / official');
+    expect(view.frame()).toContain('Source: anthropics/claude-plugins-official');
+    await clickFrameText(view, '← Marketplaces');
+    expect(view.frame()).toContain('Plugin Marketplaces');
+
+    await view.press('a'); // Add marketplace
+    expect(view.frame()).toContain('← Marketplaces / Add marketplace');
+    expect(view.frame()).toContain('Supported marketplace sources');
+    await clickFrameText(view, '← Marketplaces');
+    expect(view.frame()).toContain('Plugin Marketplaces');
+  } finally {
+    await view.unmount();
+  }
+
+  // 4) Direct sub-views with optional onBack support BreadcrumbBar mouse clicks & 2-column cards
+  let uninstallBacked = 0;
+  const uninstallView = await renderSolid(
+    () => (
+      <PluginUninstallConfirmView
+        plugin={plugin}
+        width={116}
+        availableRows={28}
+        cursor={0}
+        onBack={() => uninstallBacked++}
+        onCursorChange={() => {}}
+      />
+    ),
+    {client: fixture.client, width: 116, rows: 28},
+  );
+  try {
+    expect(uninstallView.frame()).toContain('← Plugins / Uninstall sec-pack@official');
+    expect(uninstallView.frame()).toContain('Hash changed since previous approval');
+    expect(uninstallView.frame()).toContain('stdio: sec-scanner');
+    await clickFrameText(uninstallView, '← Plugins');
+    expect(uninstallBacked).toBe(1);
+  } finally {
+    await uninstallView.unmount();
+  }
+
+  let browseBacked = 0;
+  const browseView = await renderSolid(
+    () => (
+      <MarketplaceBrowserView
+        marketplace={marketplace}
+        width={116}
+        availableRows={28}
+        marketplaceCount={1}
+        feedback={null}
+        filtering={false}
+        query=""
+        windowed={{items: marketplace.plugins, start: 0, end: 2, total: 2, above: 0, below: 0}}
+        cursor={0}
+        selectedEntry={marketplace.plugins[0]}
+        installedIds={new Set(['sec-pack@official'])}
+        busy={false}
+        onBack={() => browseBacked++}
+        onCursorChange={() => {}}
+      />
+    ),
+    {client: fixture.client, width: 116, rows: 28},
+  );
+  try {
+    expect(browseView.frame()).toContain('← Plugins / official');
+    await clickFrameText(browseView, '← Plugins');
+    expect(browseBacked).toBe(1);
+  } finally {
+    await browseView.unmount();
+  }
+
+  let manageBacked = 0;
+  const manageView = await renderSolid(
+    () => (
+      <MarketplaceManageView
+        width={116}
+        availableRows={28}
+        feedback={null}
+        cursor={0}
+        items={[{kind: 'mkt', marketplace}]}
+        busy={false}
+        onBack={() => manageBacked++}
+        onCursorChange={() => {}}
+      />
+    ),
+    {client: fixture.client, width: 116, rows: 28},
+  );
+  try {
+    expect(manageView.frame()).toContain('← Plugins / Marketplaces');
+    await clickFrameText(manageView, '← Plugins');
+    expect(manageBacked).toBe(1);
+  } finally {
+    await manageView.unmount();
   }
 });

@@ -1,8 +1,8 @@
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Select model
+  [All(1)] Recent(0) + Add
+  Active: sample-model · Effort:
+  default · 1 account
   ←/→ effort: default
   ⌕ Search models or providers
     Sample API
@@ -10,6 +10,6 @@
     100k ctx · tools · low · high
     Other
       + Connect custom or other provi…
-  Type to search · Enter select · ←/→
-  or Ctrl+E effort · Ctrl+R refresh ·
-  Esc close
+
+
+  Enter select · ←/→ effort · Esc

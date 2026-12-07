@@ -1,8 +1,9 @@
+  Cosmew · fixture                                 Δ 1 file +1 -1 · Fullscreen
 
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
+ ▀██▄██▀   /model · /resume · /view · /help
 
 ❯ Explain the parser limit
 
@@ -11,7 +12,6 @@
   Up then Enter retries the request.
   Request failed [TRANSPORT] Provider connection failed. Check endpoint, network
    and TLS settings.
-
 
 
 

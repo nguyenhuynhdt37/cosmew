@@ -34,11 +34,11 @@ import {sandboxConfig, type Audit, type ToolDispatcherOptions, type ToolOutput} 
 import type {ToolRouter} from './dispatcher';
 import type {PreparedTool, ToolHandler} from './handlers/types';
 import {verificationPlanHandler} from './handlers/verification-plan';
-import {verificationQaHandler} from './handlers/verification-qa';
 import {lessonToolTarget} from './lesson-evidence';
 import {outputPermissionContext} from './output-archive';
 import {PatchFormatter} from './runtimes/format-patch';
 import {CommandCaptureSanitizer, createOutputStreamForwarder, finalizeToolResult} from './stream-redactor';
+import {repairToolInput} from './tool-input-repair';
 import {VerificationObserver, type ProbeBlock} from './verification-observer';
 import {OUTSIDE_WORKING_DIRECTORIES_MESSAGE} from './working-roots';
 
@@ -171,8 +171,6 @@ export class ToolOrchestrator {
   private getVerificationHandler(callName: string, verification?: VerificationDispatch): ToolHandler | undefined {
     if (!verification) return undefined;
     if (callName === 'verification_plan') return verificationPlanHandler(verification);
-    if (callName === 'verify_qa' && typeof verification.runQa === 'function')
-      return verificationQaHandler(verification);
     return this.probes.get(callName);
   }
 
@@ -338,6 +336,9 @@ export class ToolOrchestrator {
         const verificationHandler = this.getVerificationHandler(call.name, verification);
         const resolved = this.resolveWithVerificationHandler(call.name, verificationHandler);
         if (!('handler' in resolved)) return finish(resolved);
+
+        effectiveInput = repairToolInput(call.name, effectiveInput, resolved.handler.descriptor.inputSchema);
+        hookInputForHooks = effectiveInput;
 
         type PrepareResult =
           {early: ToolResult} | {prepared: ActivePreparedTool; lspRule: LspRuleAuthorization | undefined};

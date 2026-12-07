@@ -448,23 +448,41 @@ test('mouse wheel scrolls the conversation without editing the draft or moving t
   }
 });
 
-test('panels open with a full-width ▔ rule at the bottom while the transcript stays above', async () => {
+test('panels open cleanly: in-context panels keep transcript above while full-screen studios fill viewport and restore on Esc', async () => {
   const view = await openReady(100, 30, true, 3);
   try {
     view.stdin.write('hello');
     await settle();
     view.stdin.write('\r');
     await waitFor(view.fullFrame, 'answer line 3');
+
+    // In-context overlay (/theme) keeps the live transcript visible above its ▔ rule
+    view.stdin.write('/theme');
+    await settle();
+    view.stdin.write('\r');
+    await waitFor(view.fullFrame, 'Preview ·');
+    const inlineFrame = view.rows();
+    const inlineRule = inlineFrame.findIndex(line => /^▔{20,}$/.test(line));
+    expect(inlineRule, inlineFrame.join('\n')).toBeGreaterThan(0);
+    expect(inlineFrame.slice(0, inlineRule).join('\n')).toContain('answer line');
+    expect(inlineFrame.join('\n')).not.toContain('manual mode on');
+    expect(inlineFrame).toHaveLength(30);
+    view.stdin.write('\x1b');
+    await waitFor(view.fullFrame, 'manual mode on');
+
+    // Full-screen Studio (/help) fills the viewport from row 0 and restores transcript + composer on Esc
     view.stdin.write('/help');
     await settle();
     view.stdin.write('\r');
     await waitFor(view.fullFrame, 'Help');
-    const frame = view.rows();
-    const panel = frame.findIndex(line => /^▔{20,}$/.test(line));
-    expect(panel, frame.join('\n')).toBeGreaterThan(0);
-    expect(frame.slice(0, panel).join('\n')).toContain('answer line');
-    expect(frame.join('\n')).not.toContain('manual mode on');
-    expect(frame).toHaveLength(30);
+    const helpFrame = view.rows();
+    const helpRule = helpFrame.findIndex(line => /^▔{20,}$/.test(line));
+    expect(helpRule, helpFrame.join('\n')).toBe(0);
+    expect(helpFrame.join('\n')).not.toContain('manual mode on');
+    expect(helpFrame).toHaveLength(30);
+    view.stdin.write('\x1b');
+    await waitFor(view.fullFrame, 'manual mode on');
+    expect(view.fullFrame()).toContain('answer line 3');
   } finally {
     await view.unmount();
   }

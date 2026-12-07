@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, For, Match, Show, Switch} from 'solid-js';
+import type {MouseEvent} from '@opentui/core';
 import {type PermissionMode} from '@cosmew/contracts';
+import type {DisplayMode} from '@cosmew/sdk';
 import {textWidth} from '../../../input/text';
 import {
   compactShortcutLine,
@@ -15,6 +17,7 @@ import {
   twoColumnShortcutRows,
 } from '../status/logic';
 import {compactUsage} from '../../../core/features/usage/logic';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
 import {
   Box,
@@ -33,6 +36,23 @@ import {useTerminalSize} from '../../contexts/terminal-size';
 import {createKeybindings} from '../../contexts/keymap';
 
 export {contextCells, contextLeft, footerSuffix, formatTokens, modeLine, modeParts, shortcutWidths};
+
+export type ComposerFooterAction =
+  | 'mode'
+  | 'cycleMode'
+  | 'model'
+  | 'effort'
+  | 'effortCommand'
+  | 'fast'
+  | 'usage'
+  | 'compact'
+  | 'verification'
+  | 'tasks'
+  | 'goal'
+  | 'transcript'
+  | 'help'
+  | 'displayMode'
+  | 'interrupt';
 
 export interface ComposerFooterProps {
   mode: PermissionMode;
@@ -53,8 +73,11 @@ export interface ComposerFooterProps {
   transcriptHint?: string;
   verificationChip?: string;
   goalChip?: {label: string; active: boolean};
+  displayMode?: DisplayMode;
   shortcuts?: readonly (readonly string[])[];
   width: number;
+  isActive?: boolean;
+  onAction?: (action: ComposerFooterAction) => void;
 }
 
 const statusOrder = [
@@ -73,6 +96,7 @@ const statusOrder = [
   'transcript',
   'verification',
   'cycleMode',
+  'displayMode',
 ] as const;
 type StatusField = (typeof statusOrder)[number];
 const compactModes: Record<PermissionMode, string> = {
@@ -82,96 +106,219 @@ const compactModes: Record<PermissionMode, string> = {
   bypassPermissions: 'Bypass',
 };
 
+function isPrimaryClick(event: MouseEvent): boolean {
+  return (
+    (event.button === undefined || event.button === 0) &&
+    !event.modifiers?.shift &&
+    !event.modifiers?.alt &&
+    !event.modifiers?.ctrl
+  );
+}
+
+function fieldAction(field: StatusField): ComposerFooterAction | undefined {
+  return field === 'shell' ? undefined : field;
+}
+
+interface StatusPart {
+  field: StatusField;
+  label: string;
+  color?: string;
+  key?: string;
+  start: number;
+  end: number;
+}
+
+function partsEqual(prev: readonly StatusPart[], next: readonly StatusPart[]): boolean {
+  if (prev.length !== next.length) return false;
+  for (let at = 0; at < prev.length; at++) {
+    const left = prev[at]!;
+    const right = next[at]!;
+    if (
+      left.field !== right.field ||
+      left.label !== right.label ||
+      left.color !== right.color ||
+      left.key !== right.key ||
+      left.start !== right.start ||
+      left.end !== right.end
+    )
+      return false;
+  }
+  return true;
+}
+
 export function ComposerFooter(props: ComposerFooterProps) {
   const ui = useUiTheme();
   const theme = useTheme();
-  const inset = () => (props.width <= 2 || (props.busy && props.width < 36) ? 0 : 2);
-  const contentWidth = () => Math.max(1, props.width - 2);
+  const enabled = useInputEnabled(() => props.isActive !== false);
+  const triggerAction = (event: MouseEvent, action: ComposerFooterAction | undefined) => {
+    if (!action || !props.onAction || !enabled() || !isPrimaryClick(event)) return;
+    event.stopPropagation();
+    props.onAction(action);
+  };
+  const inset = createMemo(() => (props.width <= 2 || (props.busy && props.width < 36) ? 0 : 2));
+  const contentWidth = createMemo(() => Math.max(1, props.width - 2));
   const mode = createMemo(() => props.mode);
   const model = createMemo(() => props.model);
   const effort = createMemo(() => props.effort);
   const fastMode = createMemo(() => !!props.fastMode);
+  const hasContext = createMemo(() => Boolean(props.context));
+  const usedTokens = createMemo(() => props.context?.usedTokens);
+  const modelLimitTokens = createMemo(() => props.context?.modelLimitTokens ?? null);
   const compactRemaining = createMemo(() => props.remaining ?? props.context?.remainingUntilAutoCompact ?? null);
-  const usage = createMemo(() => compactUsage(props.context, props.costUSD));
-  const contextOnly = createMemo(() => compactUsage(props.context, null));
-  const tokensOnly = createMemo(() =>
-    props.context ? compactUsage({usedTokens: props.context.usedTokens, modelLimitTokens: null}, null) : '',
-  );
+  const goalLabel = createMemo(() => props.goalChip?.label);
+  const goalActive = createMemo(() => Boolean(props.goalChip?.active));
+  const displayMode = createMemo(() => props.displayMode);
+  const hasAction = createMemo(() => Boolean(props.onAction));
+  const usage = createMemo(() => {
+    const used = usedTokens();
+    return compactUsage(
+      hasContext() && used !== undefined ? {usedTokens: used, modelLimitTokens: modelLimitTokens()} : undefined,
+      props.costUSD,
+    );
+  });
+  const contextOnly = createMemo(() => {
+    const used = usedTokens();
+    return compactUsage(
+      hasContext() && used !== undefined ? {usedTokens: used, modelLimitTokens: modelLimitTokens()} : undefined,
+      null,
+    );
+  });
+  const tokensOnly = createMemo(() => {
+    const used = usedTokens();
+    return hasContext() && used !== undefined ? compactUsage({usedTokens: used, modelLimitTokens: null}, null) : '';
+  });
   const agents = createMemo(() => props.agents);
   const shells = createMemo(() => props.shells);
-  const modeInfo = () => modeParts(mode());
-  const labelColor = () =>
+  const modeInfo = createMemo(() => modeParts(mode()));
+  const labelColor = createMemo(() =>
     mode() === 'bypassPermissions'
       ? ui.color('bypass')
       : mode() === 'plan'
         ? ui.color('planMode')
         : mode() === 'acceptEdits'
           ? theme.color('warning')
-          : ui.color('dim');
-  const parts = createMemo(() => {
-    const text = (value: string) => safeText(value).replace(/\s+/g, ' ').trim();
-    const segments = new Map<StatusField, {label: string; color?: string; key?: string}>();
-    let room = Math.max(1, props.width - inset());
-    const add = (field: StatusField, choices: string[], color?: string, key?: string) => {
-      const separator = segments.size ? 3 : 0;
-      const label = choices.find(choice => choice && textWidth(key ? `${key} ${choice}` : choice) <= room - separator);
-      if (!label) return;
-      segments.set(field, {label, color, key});
-      room -= separator + textWidth(key ? `${key} ${label}` : label);
-    };
+          : ui.color('dim'),
+  );
+  const parts = createMemo<StatusPart[]>(
+    () => {
+      const text = (value: string) => safeText(value).replace(/\s+/g, ' ').trim();
+      const segments = new Map<
+        StatusField,
+        {field: StatusField; label: string; color?: string; key?: string; width: number}
+      >();
+      let room = Math.max(1, props.width - inset());
+      const add = (field: StatusField, choices: string[], color?: string, key?: string) => {
+        const separator = segments.size ? 3 : 0;
+        const safeKey = key ? safeText(key) : undefined;
+        let chosen: {label: string; width: number} | undefined;
+        for (const choice of choices) {
+          if (!choice) continue;
+          const width = textWidth(safeKey ? `${safeKey} ${safeText(choice)}` : safeText(choice));
+          if (width <= room - separator) {
+            chosen = {label: choice, width};
+            break;
+          }
+        }
+        if (!chosen) return;
+        segments.set(field, {field, label: chosen.label, color, key, width: chosen.width});
+        room -= separator + chosen.width;
+      };
 
-    const modeLabel = modeInfo().label;
-    if (props.busy && props.width < 56) add('mode', [compactModes[mode()]], labelColor());
-    else
-      add(
-        'mode',
-        [props.width > 24 && props.width <= 40 ? modeLabel.replace(/^\S+ /, '') : modeLabel, compactModes[mode()]],
-        labelColor(),
-      );
+      const modeLabel = modeInfo().label;
+      if (props.busy && props.width < 56) add('mode', [compactModes[mode()]], labelColor());
+      else
+        add(
+          'mode',
+          [props.width > 24 && props.width <= 40 ? modeLabel.replace(/^\S+ /, '') : modeLabel, compactModes[mode()]],
+          labelColor(),
+        );
 
-    if (props.busy) {
-      const key = text(props.interruptKey ?? 'Esc').split('/')[0]!;
-      if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
-      if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
-    }
-    const compact = compactRemaining();
-    if (props.context && compact != null && compact <= 20) {
-      add('compact', [`compact in ${compact}%`, `${compact}% left`], theme.color('warning'));
-    }
-    if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
-    const modelId = model();
-    if (modelId && room >= 7) {
-      const width = Math.max(10, Math.floor(contentWidth() / 2));
-      // Leave room for help in the idle composer if both labels can be identified.
-      const helpWidth = props.showHelp && !props.busy ? textWidth(' · ? help') : 0;
-      const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
-      add('model', [truncateText(text(modelId), Math.min(width, modelRoom))]);
-    }
-    add('usage', [usage(), contextOnly(), tokensOnly()]);
-    if (props.bash) add('shell', ['for shell mode', 'shell'], ui.color('bashMode'), '!');
-    if (props.transcriptHint) add('transcript', [text(props.transcriptHint)]);
-    const taskHints = footerSuffix({agents: agents(), shells: shells()});
-    if (taskHints.length) add('tasks', [taskHints.join(' · '), taskHints.at(-1)!]);
-    if (props.showHelp && !props.busy) add('help', ['help'], undefined, '?');
+      if (props.busy) {
+        const key = text(props.interruptKey ?? 'Esc').split('/')[0]!;
+        if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
+        if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
+      }
+      const compact = compactRemaining();
+      if (hasContext() && compact != null && compact <= 20) {
+        add('compact', [`compact in ${compact}%`, `${compact}% left`], theme.color('warning'));
+      }
+      if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
+      const modelId = model();
+      if (modelId && room >= 7) {
+        const width = Math.max(10, Math.floor(contentWidth() / 2));
+        // Leave room for help in the idle composer if both labels can be identified.
+        const helpWidth = props.showHelp && !props.busy ? textWidth(' · ? help') : 0;
+        const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
+        add('model', [truncateText(text(modelId), Math.min(width, modelRoom))]);
+      }
+      add('usage', [usage(), contextOnly(), tokensOnly()]);
+      if (props.bash) add('shell', ['for shell mode', 'shell'], ui.color('bashMode'), '!');
+      if (props.transcriptHint) add('transcript', [text(props.transcriptHint)]);
+      const taskHints = footerSuffix({agents: agents(), shells: shells()});
+      if (taskHints.length) add('tasks', [taskHints.join(' · '), taskHints.at(-1)!]);
+      if (props.showHelp && !props.busy) add('help', ['help'], undefined, '?');
 
-    const effortLabel = effort();
-    if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
-    if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
-    if (props.goalChip)
-      add('goal', [text(props.goalChip.label)], props.goalChip.active ? ui.color('thinking') : theme.color('warning'));
-    if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
-    if (props.width >= 80 && modeInfo().hint)
-      add('cycleMode', [
-        modeInfo()
-          .hint.trim()
-          .replace(/^\(|\)$/g, ''),
-      ]);
-    return statusOrder.flatMap(field => segments.get(field) ?? []);
-  });
+      const effortLabel = effort();
+      if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
+      if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
+      const goal = goalLabel();
+      if (goal) add('goal', [text(goal)], goalActive() ? ui.color('thinking') : theme.color('warning'));
+      if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
+      if (props.width >= 80 && modeInfo().hint)
+        add('cycleMode', [
+          modeInfo()
+            .hint.trim()
+            .replace(/^\(|\)$/g, ''),
+        ]);
+      const viewMode = displayMode();
+      if (viewMode && props.width >= 96 && !props.busy) {
+        add('displayMode', [viewMode === 'inline' ? 'inline' : 'fullscreen'], ui.color('dim'));
+      }
 
+      const ordered: StatusPart[] = [];
+      let cursor = 0;
+      for (const field of statusOrder) {
+        const segment = segments.get(field);
+        if (!segment) continue;
+        if (ordered.length > 0) cursor += 3;
+        ordered.push({
+          field: segment.field,
+          label: segment.label,
+          color: segment.color,
+          key: segment.key,
+          start: cursor,
+          end: cursor + segment.width,
+        });
+        cursor += segment.width;
+      }
+      return ordered;
+    },
+    [],
+    {equals: partsEqual},
+  );
+
+  const handleStatusClick = (event: MouseEvent) => {
+    if (!props.onAction || !enabled() || !isPrimaryClick(event)) return;
+    const target = event.currentTarget ?? event.target;
+    const col = event.x - (target?.x ?? inset());
+    const limit = Math.max(1, props.width - inset());
+    if (col < 0 || col >= limit) return;
+    const hit = parts().find(part => col >= part.start && col < part.end);
+    const action = hit ? fieldAction(hit.field) : undefined;
+    if (!action) return;
+    event.stopPropagation();
+    props.onAction(action);
+  };
+
+  // Single-Text hit-tested status row keeps the hot streaming path at two Yoga nodes total.
   const statusLine = () => (
-    <Box width={props.width} paddingLeft={inset()} flexShrink={0} minWidth={0}>
-      <Text color={ui.color('dim')} minWidth={0} wrap="truncate-end">
+    <Box width={props.width} height={1} paddingLeft={inset()} flexShrink={0} minWidth={0}>
+      <Text
+        color={ui.color('dim')}
+        minWidth={0}
+        wrap="truncate-end"
+        onMouseDown={hasAction() ? handleStatusClick : undefined}
+      >
         <For each={parts()}>
           {(part, index) => (
             <Text>
@@ -241,8 +388,14 @@ export function ComposerFooter(props: ComposerFooterProps) {
           );
         }}
       </Match>
-      <Match when={compactRemaining() != null && !props.context}>
-        <Box width={props.width} paddingLeft={props.width >= 4 ? 2 : 0} justifyContent="flex-end" minWidth={0}>
+      <Match when={compactRemaining() != null && !hasContext()}>
+        <Box
+          width={props.width}
+          paddingLeft={props.width >= 4 ? 2 : 0}
+          justifyContent="flex-end"
+          minWidth={0}
+          onMouseDown={event => triggerAction(event, 'compact')}
+        >
           <Text
             color={ui.color('dim')}
             wrap={props.width < 20 ? 'truncate-end' : 'wrap'}
@@ -336,23 +489,49 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
 }
 
 /** Count reflects backend SANDBOX_DENIED outcomes in the current turn, not an OS log monitor. */
-export function SandboxBanner(props: {enabled: boolean; count: number}) {
+export function SandboxBanner(props: {enabled: boolean; count: number; isActive?: boolean; onClick?: () => void}) {
+  const enabled = useInputEnabled(() => props.isActive !== false);
   return (
     <Show when={props.enabled && props.count > 0}>
-      <TextLine>{`⧈ Sandbox blocked ${props.count} ${props.count === 1 ? 'operation' : 'operations'}`}</TextLine>
+      <TextLine
+        onMouseDown={
+          props.onClick
+            ? event => {
+                if (!enabled() || !isPrimaryClick(event)) return;
+                event.stopPropagation();
+                props.onClick?.();
+              }
+            : undefined
+        }
+      >{`⧈ Sandbox blocked ${props.count} ${props.count === 1 ? 'operation' : 'operations'}`}</TextLine>
     </Show>
   );
 }
 
 /** Session analysis mode is independent of permission mode and the OS sandbox switch. */
-export function SessionModeBanner(props: {mode: 'chat' | 'plan' | 'review'; width: number}) {
+export function SessionModeBanner(props: {
+  mode: 'chat' | 'plan' | 'review';
+  width: number;
+  isActive?: boolean;
+  onClick?: () => void;
+}) {
   const ui = useUiTheme();
+  const enabled = useInputEnabled(() => props.isActive !== false);
   return (
     <Show when={props.mode !== 'chat'}>
       <TextLine
         width={props.width}
         color={ui.color('planMode')}
         wrap="truncate-end"
+        onMouseDown={
+          props.onClick
+            ? event => {
+                if (!enabled() || !isPrimaryClick(event)) return;
+                event.stopPropagation();
+                props.onClick?.();
+              }
+            : undefined
+        }
       >{`${props.mode === 'review' ? 'Review' : 'Plan'} · read-only · /chat to implement`}</TextLine>
     </Show>
   );

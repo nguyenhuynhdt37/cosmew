@@ -5,9 +5,7 @@ import {join} from 'node:path';
 import {
   verificationDiagnosticSchema,
   type CommandRuntime,
-  type ProductSurfaceProfile,
   type VerificationProbe,
-  type VerificationReviewRequest,
   type VerificationVerdict,
 } from '@cosmew/contracts';
 import {
@@ -215,68 +213,6 @@ test('zero corrective rounds preserves the observed failure without another requ
     });
     expect(h.verification()?.correctionRounds).toBeUndefined();
   });
-});
-
-const surface = {
-  surfaces: ['cli'],
-  multiSurface: false,
-  signals: ['CLI entry point'],
-  launchHints: [],
-} satisfies ProductSurfaceProfile;
-
-test.each(['strict', 'off'] as const)('exploratory reviewer metadata and results in %s mode', async mode => {
-  const requests: VerificationReviewRequest[] = [];
-  await fixture(
-    {
-      tools: ['write', 'exec_command'],
-      verification: {mode, exploratory: true},
-      verificationSurface: () => async () => surface,
-      commandRuntime: commands(() => ''),
-      reviewer: {
-        async review(request) {
-          requests.push(request);
-          return {
-            usage: {inputTokens: 30, outputTokens: 10, costUSD: null},
-            stepsUsed: 3,
-            toolCallsUsed: 2,
-            exploratory: {
-              status: 'fail',
-              scenariosPlanned: 2,
-              scenariosRun: 1,
-              summary: 'A read-only scenario reported a failure.',
-              evidenceIds: request.knownEvidenceIds ?? [],
-            },
-          };
-        },
-      },
-    },
-    async h => {
-      const result = await h.send(requirement, [write(fixA), check('clean'), answer]);
-      if (mode === 'off') {
-        expect(requests).toHaveLength(0);
-        expect(h.verification()).toBeNull();
-        expect(result.events.some(event => event.type.startsWith('verification.'))).toBe(false);
-        return;
-      }
-      expect(requests).toHaveLength(1);
-      const verdict = h.verification()!;
-      expect(requests[0]).toMatchObject({
-        exploratory: true,
-        surface,
-        changedPaths: [fixA],
-        knownEvidenceIds: verdict.criteria[0]!.evidenceIds,
-        budget: {maxSteps: 4, maxToolCalls: 8},
-      });
-      expect(verdict).toMatchObject({
-        status: 'pass',
-        exploratory: {status: 'fail', scenariosRun: 1},
-        budget: {used: {steps: 3, toolCalls: 2}},
-        diagnostic: {
-          symptoms: expect.arrayContaining(['Exploratory verification: A read-only scenario reported a failure.']),
-        },
-      });
-    },
-  );
 });
 
 const secret = 'fixture-secret';

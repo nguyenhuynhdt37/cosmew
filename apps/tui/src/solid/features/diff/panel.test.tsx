@@ -551,3 +551,137 @@ test('wrapped multi-line baseNotice reserves exact physical rows without overflo
   await settle();
   expect(view.frame()).toContain('tail-check-row-40');
 });
+
+function locatePanelText(frame: string, needle: string): {row: number; column: number} {
+  const lines = frame.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const index = lines[row]!.indexOf(needle);
+    if (index >= 0) {
+      return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+    }
+  }
+  throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+}
+
+test('DiffSidePanel supports mouse clicks for source, close, file-header expand toggle, and footer copy/actions at 44 cols', async () => {
+  const [focused, setFocused] = createSignal(false);
+  const [active, setActive] = createSignal(true);
+  const [base, setBase] = createSignal<'session' | 'uncommitted' | 'branch'>('uncommitted');
+  const copied: string[] = [];
+  const notices: string[] = [];
+  let closed = 0;
+  let focusCalls = 0;
+  let blurCalls = 0;
+  const supportedReport: WorkspaceDiffReport = {
+    ...report,
+    base: 'uncommitted',
+    capabilities: {session: {available: true}, uncommitted: {available: true}, branch: {available: true}},
+  };
+  const view = await renderFeature(
+    () => (
+      <DiffSidePanel
+        report={{...supportedReport, base: base()}}
+        width={44}
+        height={24}
+        isActive={active()}
+        focused={focused()}
+        onFocus={() => {
+          focusCalls++;
+          setFocused(true);
+        }}
+        onBlur={() => {
+          blurCalls++;
+          setFocused(false);
+        }}
+        onClose={() => {
+          closed++;
+        }}
+        onChangeBase={next => {
+          setBase(next);
+        }}
+        onCopy={text => {
+          copied.push(text);
+          return true;
+        }}
+        onNotice={text => {
+          notices.push(text);
+        }}
+      />
+    ),
+    {width: 44, rows: 24},
+  );
+  await settle();
+
+  const initialFrame = view.frame()!;
+  expect(initialFrame.split('\n')).toHaveLength(24);
+  for (const row of initialFrame.split('\n')) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(44);
+  expect(initialFrame).toContain('ctrl+↑/ctrl+↓ files · copy');
+
+  // Unfocused click on `copy` copies current file without stealing focus.
+  const copyUnfocused = locatePanelText(initialFrame, 'copy');
+  await view.mockMouse.click(copyUnfocused.column + 1, copyUnfocused.row, 2);
+  await view.mockMouse.click(copyUnfocused.column + 1, copyUnfocused.row, 0, {modifiers: {shift: true}});
+  await view.flush();
+  expect(copied).toEqual([]);
+  await view.mockMouse.click(copyUnfocused.column + 1, copyUnfocused.row, 0);
+  await settle();
+  expect(copied.at(-1)).toBe(workspaceUnifiedDiff(report.files[0]!));
+  expect(notices.at(-1)).toBe('Copied diff for a.txt');
+  expect(focusCalls).toBe(0);
+
+  // Click `source: Uncommitted ▾` cycles base to Branch without stealing focus.
+  const sourcePos = locatePanelText(view.frame()!, 'source: Uncommitted ▾');
+  await view.mockMouse.click(sourcePos.column + 2, sourcePos.row, 0);
+  await view.flush();
+  expect(base()).toBe('branch');
+  expect(view.frame()).toContain('source: Branch ▾');
+  expect(focusCalls).toBe(0);
+
+  // Click file header toggles expanded mode (hides file list and focuses panel) and clicking again restores list.
+  const headerPos = locatePanelText(view.frame()!, '1/2 a.txt');
+  await view.mockMouse.click(headerPos.column + 2, headerPos.row, 0);
+  await view.flush();
+  const expandedFrame = view.frame()!;
+  expect(expandedFrame.split('\n')).toHaveLength(24);
+  for (const row of expandedFrame.split('\n')) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(44);
+  expect(expandedFrame).not.toContain('❯ M a.txt');
+  expect(expandedFrame).toContain('esc files');
+  expect(focused()).toBe(true);
+
+  // Click `c copy` on focused expanded footer copies again.
+  const copyFocused = locatePanelText(expandedFrame, 'c copy');
+  await view.mockMouse.click(copyFocused.column + 1, copyFocused.row, 0);
+  await settle();
+  expect(copied).toHaveLength(2);
+
+  // Click file header again collapses back to file list.
+  const headerExpandedPos = locatePanelText(view.frame()!, '1/2 a.txt');
+  await view.mockMouse.click(headerExpandedPos.column + 2, headerExpandedPos.row, 0);
+  await view.flush();
+  expect(view.frame()).toContain('❯ M a.txt');
+  expect(view.frame()).toContain('enter open');
+
+  // Click `tab prompt` blurs focus back to composer.
+  const promptPos = locatePanelText(view.frame()!, 'tab prompt');
+  await view.mockMouse.click(promptPos.column + 1, promptPos.row, 0);
+  await view.flush();
+  expect(blurCalls).toBe(1);
+  expect(focused()).toBe(false);
+
+  // Inactive panel ignores close/source clicks.
+  setActive(false);
+  await view.flush();
+  const closePos = locatePanelText(view.frame()!, '✕');
+  await view.mockMouse.click(closePos.column, closePos.row, 0);
+  await view.flush();
+  expect(closed).toBe(0);
+
+  // Active panel closes on `✕` click without calling onFocus.
+  setActive(true);
+  await view.flush();
+  const focusBeforeClose = focusCalls;
+  await view.mockMouse.click(closePos.column, closePos.row, 0);
+  await view.flush();
+  expect(closed).toBe(1);
+  expect(focusCalls).toBe(focusBeforeClose);
+});

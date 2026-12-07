@@ -40,7 +40,7 @@ const states = [
   server({name: 'unchecked', connection: 'stopped', auth: {state: 'unknown'}}),
 ];
 
-test('server rows and details label HTTP as Remote and stdio as Local', async () => {
+test('server rows and details label HTTP as Online and stdio as Local', async () => {
   const remote = server();
   const local = server({
     name: 'local-docs',
@@ -53,18 +53,18 @@ test('server rows and details label HTTP as Remote and stdio as Local', async ()
       <Box flexDirection="column">
         <ServerLabel server={remote} />
         <ServerLabel server={local} />
-        <ServerDetails server={remote} advanced={false} configPath="/fixture/mcp.json" />
-        <ServerDetails server={local} advanced={false} configPath="/fixture/mcp.json" />
+        <ServerDetails server={remote} configPath="/fixture/mcp.json" />
+        <ServerDetails server={local} configPath="/fixture/mcp.json" />
       </Box>
     ),
     {width: 100, rows: 30},
   );
   try {
     const frame = view.frame();
-    expect(frame).toContain('✔ docs  Remote · 5 tools');
-    expect(frame).toContain('✔ local-docs  Local · 5 tools');
-    expect(frame).toContain('Status: ✔ Connected · Remote · User scope');
-    expect(frame).toContain('Status: ✔ Connected · Local · User scope');
+    expect(frame).toContain('✔ docs · Online · 5 tools');
+    expect(frame).toContain('✔ local-docs · Local · 5 tools');
+    expect(frame).toContain('Status: ✔ Connected · Online service');
+    expect(frame).toContain('Status: ✔ Connected · Local tool');
   } finally {
     await view.unmount();
   }
@@ -77,7 +77,7 @@ test('disabled state overrides a stale connected flag in rows, overview and guid
       <Box flexDirection="column">
         <Overview servers={[disabled]} />
         <ServerLabel server={disabled} />
-        <ServerDetails server={disabled} advanced={false} configPath="/fixture/mcp.json" />
+        <ServerDetails server={disabled} configPath="/fixture/mcp.json" />
       </Box>
     ),
     {width: 100, rows: 30},
@@ -86,8 +86,8 @@ test('disabled state overrides a stale connected flag in rows, overview and guid
     const frame = view.frame();
     expect(frame).toContain('1 disabled');
     expect(frame).toContain('◯ docs');
-    expect(frame).toContain('Disabled');
-    expect(frame).toContain('Enable this server');
+    expect(frame).toContain('Status: ◯ Off · Online service');
+    expect(frame).toContain('Turn on to connect');
     expect(frame).not.toContain('5 tools');
     expect(frame).not.toContain('1 connected');
     expect(frame).not.toContain('Ready —');
@@ -103,7 +103,7 @@ test('a needs-auth connection requests sign-in while unknown auth alone remains 
         <Overview servers={[states[1]!, states[5]!]} />
         <ServerLabel server={states[1]!} />
         <ServerLabel server={states[5]!} />
-        <ServerDetails server={states[1]!} advanced={false} configPath="/fixture/mcp.json" />
+        <ServerDetails server={states[1]!} configPath="/fixture/mcp.json" />
       </Box>
     ),
     {width: 100, rows: 30},
@@ -114,8 +114,8 @@ test('a needs-auth connection requests sign-in while unknown auth alone remains 
     expect(frame).toContain('1 not connected');
     expect(frame).toContain('⚠ login');
     expect(frame).toContain('◯ unchecked');
-    expect(frame).toContain('Authentication: Not checked');
-    expect(frame).toContain('Authenticate in browser');
+    expect(frame).toContain('Account: Not checked yet');
+    expect(frame).toContain('Sign in with your browser');
   } finally {
     await view.unmount();
   }
@@ -131,7 +131,7 @@ test('NO_COLOR preserves distinct state markers and actionable text', async () =
         {states.map(item => (
           <ServerLabel server={item} />
         ))}
-        <ServerDetails server={states[0]!} advanced={false} configPath="/fixture/mcp.json" />
+        <ServerDetails server={states[0]!} configPath="/fixture/mcp.json" />
       </Box>
     ),
     {themeEngine: engine, width: 100, rows: 30},
@@ -156,11 +156,11 @@ test('NO_COLOR preserves distinct state markers and actionable text', async () =
 });
 
 for (const columns of [40, 60]) {
-  test(`overview, rows and advanced details fit ${columns} terminal columns`, async () => {
+  test(`overview, rows and details fit ${columns} terminal columns`, async () => {
     const long = server({
       name: 'documentation-server-with-a-long-name',
       endpoint: 'https://documentation.example.test/very/long/mcp/endpoint',
-      diagnostic: 'Connection failed. Reconnect or open Advanced settings to run Doctor.',
+      diagnostic: 'Connection failed. Reconnect or run Test connection.',
       connection: 'failed',
     });
     const view = await renderSolid(
@@ -168,17 +168,17 @@ for (const columns of [40, 60]) {
         <Box flexDirection="column" width={columns}>
           <Overview servers={states} />
           <ServerLabel server={long} nameWidth={32} />
-          <ServerDetails server={long} advanced configPath="/fixture/long-user-home/.cosmew/mcp.json" />
+          <ServerDetails server={long} configPath="/fixture/long-user-home/.cosmew/mcp.json" />
         </Box>
       ),
       {width: columns, rows: 40},
     );
     try {
       const frame = view.frame();
-      expect(frame).toContain('6 servers');
-      expect(frame).toContain('Authentication: Not required');
-      expect(frame).toContain('Config:');
-      expect(frame).toContain('Doctor');
+      expect(frame).toContain('6 MCPs');
+      expect(frame).toContain('Account: Not required');
+      expect(frame).toContain('Address:');
+      expect(frame).toContain('Test connection');
       for (const line of frame.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
     } finally {
       await view.unmount();
@@ -197,7 +197,7 @@ describe('MCP manager components Ink/Solid frame equivalence', () => {
             {states.map(item => (
               <ServerLabel server={item} nameWidth={10} />
             ))}
-            <ServerDetails server={states[0]!} advanced configPath="/fixture/mcp.json" />
+            <ServerDetails server={states[0]!} configPath="/fixture/mcp.json" />
           </Box>
         ),
         {width, rows: 40},

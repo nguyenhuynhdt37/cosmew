@@ -60,18 +60,22 @@ test('warm Anthropic cache resists pruning, with independent pressure, expiry an
     archiveId: message => (message.content.endsWith(reference) ? archiveId : undefined),
   };
   expect(planCachePrune(messages, policy)).toBeUndefined();
-  expect(planCachePrune(messages, {...policy, inputTokens: 109_500})?.trigger).toBe('window_pressure');
+  expect(planCachePrune(messages, {...policy, inputTokens: 109_500})).toBeUndefined();
+  expect(planCachePrune(messages, {...policy, inputTokens: 117_000})?.trigger).toBe('window_pressure');
   const expired = planCachePrune(messages, {...policy, elapsedMs: 300_000});
   expect(expired?.trigger).toBe('cache_expired');
   expect(expired?.messages[0]?.content).toContain(`"output_id":"${archiveId}","offset":0`);
   expect(expired?.messages.slice(1)).toEqual(messages.slice(1));
+  expect(planCachePrune(messages, {...policy, inputTokens: 40_000, elapsedMs: 300_000})).toBeUndefined();
   expect(planCachePrune(messages, {...policy, remainingRounds: 60})?.trigger).toBe('cache_savings');
   expect(
     planCachePrune(messages, {...policy, remainingRounds: 10, economics: {readRate: 0.5, writeRate: 1}})?.trigger,
   ).toBe('cache_savings');
   expect(planCachePrune(messages, {...policy, inputTokens: 40_000, remainingRounds: 60})).toBeUndefined();
   const recentWindow: Message = {role: 'tool', toolName: 'read', content: 'y'.repeat(45_000) + '\n\n' + reference};
+  const recentWindow2: Message = {role: 'tool', toolName: 'read', content: 'z'.repeat(45_000) + '\n\n' + reference};
   expect(planCachePrune([recentWindow, user], {...policy, remainingRounds: 60})).toBeUndefined();
+  expect(planCachePrune([recentWindow, recentWindow2, user], {...policy, elapsedMs: 300_000})).toBeUndefined();
 });
 
 test.each(['on', 'off', 'no-port', 'withdrawn'])(
@@ -114,7 +118,7 @@ test.each(['on', 'off', 'no-port', 'withdrawn'])(
           const event: SampledPromptEvent = {
             type: 'completed',
             finishReason: round < 3 || (round === 3 && shouldPrune) ? 'tool_calls' : 'stop',
-            usage,
+            usage: {...usage, inputTokens: 20_500},
             [SAMPLED_PROMPT]: {replay: {...selection, replayReasoning: false}, cache: economics},
           };
           yield event;
@@ -202,8 +206,8 @@ test.each(['before', 'after'])('keeps original command evidence when its archive
       now += 8 * 24 * 60 * 60 * 1000;
     };
     const run = await harness.send('Run the report once. Then update notes.txt.', [
-      {id: 'report', name: 'exec_command', input: {cmd, max_output_tokens: 14_000}, reportedInput: 23_000},
-      {id: 'read-notes', name: 'read', input: {path: 'notes.txt'}, reportedInput: 23_000},
+      {id: 'report', name: 'exec_command', input: {cmd, max_output_tokens: 14_000}, reportedInput: 23_500},
+      {id: 'read-notes', name: 'read', input: {path: 'notes.txt'}, reportedInput: 23_500},
       {
         respond: request => {
           expect(original(request)).toContain(marker);
@@ -213,7 +217,7 @@ test.each(['before', 'after'])('keeps original command evidence when its archive
             id: 'edit-notes',
             name: 'edit',
             input: {path: 'notes.txt', old_string: 'old note', new_string: 'new note'},
-            reportedInput: 23_000,
+            reportedInput: 23_500,
           };
         },
       },
@@ -225,7 +229,7 @@ test.each(['before', 'after'])('keeps original command evidence when its archive
           }
           const output_id = harness.recordedResult('report')?.evidenceOutputId;
           expect(output_id).toBeDefined();
-          return {id: 'page-expired', name: 'tool_output', input: {output_id}, reportedInput: 23_000};
+          return {id: 'page-expired', name: 'tool_output', input: {output_id}, reportedInput: 23_500};
         },
       },
       {text: 'Finished.'},
@@ -300,7 +304,7 @@ test.each(['on', 'off'])(
         tools,
         undefined,
         undefined,
-        {verification: () => ({mode: 'light', qaSubagent: 'off'})},
+        {verification: () => ({mode: 'strict', maxCorrectionRounds: 0})},
       );
       const events = await Array.fromAsync(conversation.send('Inspect module exports.'));
       expect(invokedProbe).toBe(mode === 'on' ? 0 : 1);

@@ -1,7 +1,32 @@
 import {parseArgs} from 'node:util';
 import type {VerificationMode} from '@cosmew/contracts';
+import type {DisplayMode} from '@cosmew/sdk';
 
-const VERIFICATION_MODES = new Set<VerificationMode>(['off', 'light', 'strict', 'adaptive']);
+const VERIFICATION_MODES = new Set<VerificationMode>(['off', 'strict']);
+const DISPLAY_MODES = new Set<DisplayMode>(['fullscreen', 'inline']);
+
+export function resolveDisplayModeFlag(
+  values: {inline?: unknown; fullscreen?: unknown; view?: unknown},
+  env: Record<string, string | undefined> = process.env,
+): {mode?: DisplayMode; invalid?: boolean} {
+  const inline = values.inline === true;
+  const fullscreen = values.fullscreen === true;
+  const rawView = typeof values.view === 'string' ? values.view.trim().toLowerCase() : undefined;
+  if (inline && fullscreen) return {invalid: true};
+  if (rawView !== undefined) {
+    if (!DISPLAY_MODES.has(rawView as DisplayMode)) return {invalid: true};
+    if ((inline && rawView !== 'inline') || (fullscreen && rawView !== 'fullscreen')) return {invalid: true};
+    return {mode: rawView as DisplayMode};
+  }
+  if (inline) return {mode: 'inline'};
+  if (fullscreen) return {mode: 'fullscreen'};
+  const fromEnv = env.COSMEW_DISPLAY_MODE?.trim().toLowerCase();
+  if (fromEnv) {
+    if (!DISPLAY_MODES.has(fromEnv as DisplayMode)) return {invalid: true};
+    return {mode: fromEnv as DisplayMode};
+  }
+  return {};
+}
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 import type {BackendTuiOptions} from './interactive-entry';
 
@@ -81,6 +106,7 @@ const SUBCOMMAND_STRING_OPTIONS = [
   'branch',
   'subpath',
   'path',
+  'view',
 ] as const;
 
 const SUBCOMMAND_BOOLEAN_OPTIONS = new Set([
@@ -89,6 +115,8 @@ const SUBCOMMAND_BOOLEAN_OPTIONS = new Set([
   'version',
   'continue',
   'tui',
+  'inline',
+  'fullscreen',
   'backend-process',
   'standalone',
   'dangerously-skip-permissions',
@@ -191,6 +219,9 @@ export function interactiveLaunch(
         resume: {type: 'string'},
         continue: {type: 'boolean', short: 'c'},
         tui: {type: 'boolean'},
+        inline: {type: 'boolean'},
+        fullscreen: {type: 'boolean'},
+        view: {type: 'string'},
         'backend-process': {type: 'boolean'},
         standalone: {type: 'boolean'},
       },
@@ -199,6 +230,8 @@ export function interactiveLaunch(
     return;
   }
   const values = parsed.values;
+  const display = resolveDisplayModeFlag(values, env);
+  if (display.invalid) return;
   if (
     env.COSMEW_BACKEND_PROCESS === '0' &&
     env.COSMEW_STANDALONE !== '1' &&
@@ -228,6 +261,7 @@ export function interactiveLaunch(
       permissionArgs: permissionFlagsToCliArgs(permissions),
       account: values.account,
       model: values.model,
+      ...(display.mode ? {displayMode: display.mode} : {}),
       ...(verify === undefined ? {} : {verify}),
       continueLatest: values.continue === true && !values.resume,
       initialCommand: explicitTui

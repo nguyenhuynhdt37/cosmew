@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Memory
-  ❯ parser-layout       project · used 2 times · Parser ownership and test locations · 2026-11-29T10:00:00Z
-    Open memory folder
-    Lessons             0 learned in this workspace
-
-  ↑/↓ to navigate · Enter to select · Esc to close
+  Memory                                                                                                         ✕ Esc
+  [Memories (1)]  Lessons (0)   Open Folder
+  Tab/Shift+Tab switch · Click any tab
+  1 memory · 1 used · 0 lessons
+  ❯ parser-layout                                       ┌────────────────────────────────────────────────────────────┐
+    Open memory folder                                  │  parser-layout                                             │
+    Lessons                                             │                                                            │
+                                                        │  Memory details                                            │
+                                                        │  ──────────────────────────────────────────────────────────│
+                                                        │  Scope        project                                      │
+                                                        │  Usage count  used 2 times                                 │
+                                                        │  Updated      2026-11-29                                   │
+                                                        │  Last used    2026-11-29                                   │
+                                                        │  Lessons      0 lessons                                    │
+                                                        │  Folder       /fixture-memory                              │
+                                                        │                                                            │
+                                                        │  Summary                                                   │
+                                                        │  Parser ownership and test locations                       │
+                                                        │                                                            │
+                                                        │  Select Read memory to view note content.                  │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Read memory                                             │
+                                                        │    Delete memory…                                          │
+                                                        │    Open memory folder                                      │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        └────────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Type to filter · ↑/↓ move · Enter select · → actions · Tab tabs · Esc close

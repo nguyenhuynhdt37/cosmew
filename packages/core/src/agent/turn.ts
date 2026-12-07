@@ -1,12 +1,10 @@
 import {
   FutrynError,
-  browserProbeTool,
   combineUsage,
   isSyntheticSystemNotification,
   knownCostUSD,
   messageSchema,
   readOptimizationFlags,
-  uiProbeTool,
   type ExecutionEventData,
   type Message,
   type ModelEvent,
@@ -20,7 +18,7 @@ import {normalizeHistory} from '../context/builder';
 import {taskForRequest, steerTask, observeResult} from './progress';
 import {ProgressQueue} from './progress-queue';
 import {authorizationDenial} from './runtime-verification';
-import {TurnCompletion, sampleAssistantMessage, type NextStep, type QaSummaryState} from './turn-completion';
+import {TurnCompletion, sampleAssistantMessage, type NextStep} from './turn-completion';
 import {TurnProjector} from './turn-projector';
 import {
   JournalTextBuffer,
@@ -190,8 +188,6 @@ export class TurnRun {
             stableVerificationSchemas: this.flags.toolSchema,
             isAuthorizationBlock: result => verification.isAuthorizationBlock(result),
             verificationSignal: () => verification.signal,
-            hideTool: name =>
-              !!(browserProbeTool(name) || uiProbeTool(name)) && verification.hideVerificationMcpFromMain(),
             verificationExhausted: () => {
               this.completion.updateUsage();
               return verification.correcting && verification.exhausted(0, true);
@@ -222,7 +218,6 @@ export class TurnRun {
       deliveredSteering: this.deliveredSteering,
       anchorNotice: message => this.runtimeNotices.push({afterStep: this.steps.length, message, artifact: false}),
       pushNotices: (...events) => this.notices.push(...events),
-      getVerificationReviewBudgetUsed: () => this.completion.reviewBudgetUsage,
       getLessonCorrection: () => this.completion.lessonCorrectionText,
       clearLessonCorrection: () => this.completion.clearLessonCorrection(),
       addCompactionUsage: usage => this.syncUsage(combineUsage(this.modelUsage, usage), this.childUsage),
@@ -316,7 +311,6 @@ export class TurnRun {
     let forceCompaction = false;
     let rejectedContext: PreparedRequest['context'] | undefined;
     let reportAuthorizationBlock: AbortSignal | undefined;
-    let reportQaSummary: QaSummaryState | undefined;
 
     const blockStop = (sig?: AbortSignal) =>
       !!(this.stop || sig?.aborted || (this.completion.hasProvisional && this.completion.isBudgetSpent()));
@@ -326,8 +320,8 @@ export class TurnRun {
         yield* this.completeAuthorizationBlock();
         return;
       }
-      if (this.completion.hasProvisional && (blockStop() || (reportQaSummary && this.turn.pending.length))) {
-        yield* this.completeProvisional(reportQaSummary);
+      if (this.completion.hasProvisional && blockStop()) {
+        yield* this.completeProvisional();
         return;
       }
       // Codex run_turn: pending input is drained into history before every request except the
@@ -344,12 +338,7 @@ export class TurnRun {
 
       let prepared: PreparedRequest;
       try {
-        prepared = await this.projector.prepareRequest(
-          round,
-          forceCompaction,
-          reportAuthorizationBlock,
-          reportQaSummary !== undefined,
-        );
+        prepared = await this.projector.prepareRequest(round, forceCompaction, reportAuthorizationBlock);
       } catch (error) {
         if (reportAuthorizationBlock && error instanceof FutrynError && error.code === 'CONTEXT_LIMIT') {
           yield* this.completeAuthorizationBlock();
@@ -358,7 +347,7 @@ export class TurnRun {
         if (!this.completion.hasProvisional || !(error instanceof FutrynError) || error.code !== 'CONTEXT_LIMIT') {
           throw error;
         }
-        yield* this.completeProvisional(reportQaSummary);
+        yield* this.completeProvisional();
         return;
       }
       forceCompaction = false;
@@ -382,7 +371,7 @@ export class TurnRun {
         this.completion.hasProvisional &&
         (this.stop || this.completion.isBudgetSpent(prepared.context.estimateTokens))
       ) {
-        yield* reportAuthorizationBlock ? this.completeAuthorizationBlock() : this.completeProvisional(reportQaSummary);
+        yield* reportAuthorizationBlock ? this.completeAuthorizationBlock() : this.completeProvisional();
         return;
       }
       this.completion.noteSampleStarted();
@@ -392,19 +381,6 @@ export class TurnRun {
 
       if (reportAuthorizationBlock) {
         yield* this.completeAuthorizationBlock(sample);
-        return;
-      }
-      if (reportQaSummary) {
-        const failedQaSummary =
-          sample.streamError !== undefined ||
-          sample.preempted ||
-          sample.terminal?.finishReason !== 'stop' ||
-          sample.terminal.endTurn === false ||
-          this.stop ||
-          this.budgetStop(round) ||
-          this.completion.isBudgetSpent();
-        if (failedQaSummary) yield* this.completeProvisional(reportQaSummary);
-        else yield* this.complete(sample, reportQaSummary.next, reportQaSummary.suffix, reportQaSummary.verdict);
         return;
       }
       if (this.tools.authorizationBlock) {
@@ -468,10 +444,7 @@ export class TurnRun {
       outputContinuations = 0;
 
       const resolution = yield* this.completion.resolve(sample, prepared, round);
-      if (resolution.kind === 'follow-up') {
-        if (resolution.qaSummary) reportQaSummary = resolution.qaSummary;
-        continue;
-      }
+      if (resolution.kind === 'follow-up') continue;
       yield* this.complete(sample, resolution.next, resolution.suffix, resolution.verdict);
       return;
     }
@@ -542,6 +515,7 @@ export class TurnRun {
       this.steps.push(...skillBodies.map(content => messageSchema.parse({role: 'user', content})), item.message);
       if (!isSynthetic) {
         this.tools.clearWriteDenial();
+        this.completion.resetContinuations();
         if (!state.task) state.task = taskForRequest(item.message.content);
         else if (steerTask(state.task, item.message.content)) {
           this.completion.resetArtifactCorrections();
@@ -556,8 +530,8 @@ export class TurnRun {
     }
   }
 
-  private async *completeProvisional(saved?: QaSummaryState): AsyncGenerator<ModelEvent> {
-    const resolved = await this.completion.resolveProvisional(saved);
+  private async *completeProvisional(): AsyncGenerator<ModelEvent> {
+    const resolved = await this.completion.resolveProvisional();
     yield* this.complete(resolved.sample, resolved.next, resolved.suffix, resolved.verdict);
   }
 
@@ -752,10 +726,8 @@ export class TurnRun {
   /** A user budget that is used up, checked before each model round. */
   private budgetStop(round: number): TurnStopReason | undefined {
     const {budget} = this;
-    const reviewUsed = this.completion.reviewBudgetUsage;
-    if (budget.maxSteps !== undefined && round + reviewUsed.steps >= budget.maxSteps) return 'budget_steps';
-    if (budget.maxToolCalls !== undefined && this.tools.executed + reviewUsed.calls >= budget.maxToolCalls)
-      return 'budget_tool_calls';
+    if (budget.maxSteps !== undefined && round >= budget.maxSteps) return 'budget_steps';
+    if (budget.maxToolCalls !== undefined && this.tools.executed >= budget.maxToolCalls) return 'budget_tool_calls';
     return this.workExhausted();
   }
 

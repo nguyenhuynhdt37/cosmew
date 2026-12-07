@@ -13,7 +13,7 @@ import {VerificationDialog} from '.';
 const check = 'bun test tests/x.test.ts';
 const verdict: VerificationVerdict = {
   turnId: 'turn-x',
-  mode: 'adaptive',
+  mode: 'strict',
   status: 'pass',
   stopReason: 'verified',
   generation: 3,
@@ -94,7 +94,7 @@ const verdict: VerificationVerdict = {
 
 function fixtureWithVerdict(sample: VerificationVerdict) {
   const {client} = dialogFixture();
-  client.setVerificationMode(sample.mode);
+  client.setVerificationMode(sample.mode === 'strict' ? 'strict' : 'off');
   const read = client.verification.bind(client);
   spyOn(client, 'verification').mockImplementation(() => ({...read(), verdict: sample}));
   return client;
@@ -113,15 +113,15 @@ test('mode keys send explicit scopes through the typed remote call and show the 
   await view.press('\x1b[B');
   expect(rpc).not.toHaveBeenCalled();
   await view.press('\r');
-  expect(rpc).toHaveBeenLastCalledWith('setVerificationMode', 'light', 'session');
+  expect(rpc).toHaveBeenLastCalledWith('setVerificationMode', 'strict', 'session');
   expect(mutate).toHaveBeenCalledTimes(1);
-  expect(view.frame()).toContain('Session override · Light');
+  expect(view.frame()).toContain('Session override · Strict');
   expect(view.frame()).toContain('Default · Off');
-  await view.press('\x1b[B');
+  await view.press('\x1b[A');
   await view.press('d');
-  expect(rpc).toHaveBeenLastCalledWith('setVerificationMode', 'adaptive', 'user');
+  expect(rpc).toHaveBeenLastCalledWith('setVerificationMode', 'off', 'user');
   expect(mutate).toHaveBeenCalledTimes(2);
-  expect(view.frame()).toContain('Default · Adaptive');
+  expect(view.frame()).toContain('Default · Off');
   expect(view.frame()).not.toContain('Session override');
 });
 
@@ -139,7 +139,7 @@ test('/verify <mode> applies to the session and opens the panel with that mode s
 });
 
 test('requirement details expand inline and Escape collapses before closing the panel', async () => {
-  const view = await openSolid(fixtureWithVerdict(verdict), {width: 120, rows: 40});
+  const view = await openSolid(fixtureWithVerdict(verdict), {width: 88, rows: 36});
   try {
     await view.executeSlashCommand('/verify');
     await view.waitFor('✔ Passed');
@@ -220,7 +220,7 @@ test('key hints and dispatch follow user remaps', async () => {
     await view.press('d');
     expect(client.verification().settingsMode).toBe('off');
     await view.press('s');
-    expect(client.verification().settingsMode).toBe('light');
+    expect(client.verification().settingsMode).toBe('strict');
   } finally {
     keymapStore.reset();
   }
@@ -350,15 +350,271 @@ test('async onRecheck shows Re-checking… status, blocks double-trigger, and ov
     await view.flush();
     expect(view.frame()).not.toContain('Re-checking…');
 
-    // Smooth Up/Down traversal through modes (starts on Adaptive=2) -> 4 findings -> 2 requirements and back
-    for (let i = 0; i < 6; i++) await view.press('\x1b[B');
+    // Smooth Up/Down traversal through modes (starts on Strict=1) -> 4 findings -> 2 requirements and back
+    for (let i = 0; i < 5; i++) await view.press('\x1b[B');
     expect(view.frame()).toContain('❯ ✗ First requirement');
     await view.press('\x1b[B');
     expect(view.frame()).toContain('❯ ✔ Second requirement');
-    for (let i = 0; i < 9; i++) await view.press('\x1b[A');
+    for (let i = 0; i < 7; i++) await view.press('\x1b[A');
     expect(view.frame()).toContain('Default · Off');
     expect(view.frame()).toContain('❯   Off');
   } finally {
     await view.unmount();
+  }
+});
+
+function inspectorText(frame: string): string {
+  const lines = frame.split('\n');
+  const top = lines.findIndex(line => line.includes('┌') && line.includes('┐'));
+  const bottom = lines.findIndex((line, i) => i > top && line.includes('└') && line.includes('┘'));
+  if (top < 0 || bottom < 0) return '';
+  const boxCols = Bun.stringWidth(lines[top]!.slice(lines[top]!.indexOf('┌'), lines[top]!.lastIndexOf('┐') + 1));
+  return lines
+    .slice(top + 1, bottom)
+    .map(line => {
+      const right = line.lastIndexOf('│');
+      if (right < 0) return '';
+      let left = line.lastIndexOf('│', right - 1);
+      while (left >= 0 && Bun.stringWidth(line.slice(left, right + 1)) < boxCols) {
+        left = line.lastIndexOf('│', left - 1);
+      }
+      return left >= 0 ? line.slice(left + 1, right).trim() : '';
+    })
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+}
+
+async function clickText(view: Awaited<ReturnType<typeof renderSolid>>, text: string, onLine = text) {
+  const lines = view.frame().split('\n');
+  const row = lines.findIndex(line => line.includes(onLine) && line.includes(text));
+  expect(row).toBeGreaterThanOrEqual(0);
+  const column = Bun.stringWidth(lines[row]!.slice(0, lines[row]!.indexOf(text))) + 1;
+  await view.mockMouse.click(column, row);
+  await view.flush();
+}
+
+test('2-column Live Evidence Inspector shows mode summary and live requirement details on highlight at 120x40 and fits 92x18', async () => {
+  const client = fixtureWithVerdict(verdict);
+  const view = await renderSolid(() => <VerificationDialog width={120} />, {client, width: 120, rows: 40});
+  try {
+    // Initially focused on Strict mode: right inspector shows mode description, budget, verdict stop reason, and actions.
+    const modePane = inspectorText(view.frame());
+    expect(modePane).toContain('Strict · May block');
+    expect(modePane).toContain('Look for up-to-date evidence');
+    expect(modePane).toContain('All required checks passed');
+    expect(modePane).toContain('Extra · 1 request · 2 tool calls · 340 tokens');
+    expect(modePane).toContain('Apply Strict (active) (Enter)');
+    expect(modePane).toContain('Save Strict as default (d)');
+    expect(modePane).not.toContain('The latest test run passed.');
+
+    // Highlight the requirement without pressing Enter: Live Evidence Inspector updates automatically.
+    await view.press('\x1b[B');
+    const reqPane = inspectorText(view.frame());
+    for (const text of [
+      'Fix src/x.ts and run the focused tests',
+      check,
+      'Outdated',
+      'Fresh',
+      '3 passed · 0 failed · 1 skipped',
+      'GET http://localhost:3000/health',
+      'HTTP 200',
+      'test file changed — result not trusted',
+      'test edited as you asked',
+      'The latest test run passed.',
+      'Re-check criterion (c)',
+    ]) {
+      expect(reqPane).toContain(text);
+    }
+    const lines = view.frame().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(40);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(120);
+  } finally {
+    await view.unmount();
+  }
+
+  // Minimum split threshold (92x18) stays strictly within viewport bounds.
+  const tightView = await renderSolid(
+    () => (
+      <LiveDialog rows={18}>
+        <VerificationDialog width={92} />
+      </LiveDialog>
+    ),
+    {client, width: 92, rows: 18},
+  );
+  try {
+    const lines = tightView.frame().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(18);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(92);
+    expect(inspectorText(tightView.frame())).toContain('Strict · May block');
+  } finally {
+    await tightView.unmount();
+  }
+});
+
+test('wide verification toolbar pills (Mode, Save default, Re-check) and ClickableFooterBar respond to mouse clicks', async () => {
+  const unmet: VerificationVerdict = {
+    ...verdict,
+    status: 'fail',
+    stopReason: 'reported',
+    passed: 0,
+    criteria: [{...verdict.criteria[0]!, status: 'fail'}],
+  };
+  const client = fixtureWithVerdict(unmet);
+  const mutate = spyOn(client, 'setVerificationMode');
+  const rechecked: (string | undefined)[] = [];
+  let closed = 0;
+  const view = await renderSolid(
+    () => <VerificationDialog width={120} onRecheck={id => rechecked.push(id)} onClose={() => closed++} />,
+    {client, width: 120, rows: 40},
+  );
+  try {
+    const toolbarLine = '★ Save default';
+    expect(view.frame()).toContain('★ Save default (d)');
+    expect(view.frame()).toContain('↻ Re-check (c)');
+
+    // Click Off mode pill on the top toolbar -> applies to session
+    await clickText(view, 'Off', toolbarLine);
+    expect(mutate).toHaveBeenLastCalledWith('off', 'session');
+    expect(client.verification().mode).toBe('off');
+
+    // Click Strict mode pill on the top toolbar -> applies back to session
+    await clickText(view, 'Strict', toolbarLine);
+    expect(mutate).toHaveBeenLastCalledWith('strict', 'session');
+    expect(client.verification().mode).toBe('strict');
+
+    // Click Re-check pill on the top toolbar while on mode row -> re-checks all (undefined)
+    await clickText(view, '↻ Re-check', toolbarLine);
+    expect(rechecked).toEqual([undefined]);
+
+    // Highlight requirement -> click Save default pill -> persists current snapshot().mode ('strict') as user default
+    await view.press('\x1b[B');
+    await clickText(view, '★ Save default', toolbarLine);
+    expect(mutate).toHaveBeenLastCalledWith('strict', 'user');
+    expect(client.verification().settingsMode).toBe('strict');
+
+    // Click Re-check criterion action in the right Inspector -> re-checks highlighted criterion 'x'
+    await clickText(view, 'Re-check criterion');
+    expect(rechecked).toEqual([undefined, 'x']);
+
+    // Clicking a mode row in the left OptionList only highlights it (does not auto-apply) and updates Inspector
+    const callCountBeforeClick = mutate.mock.calls.length;
+    await clickText(view, 'Off · No extra requests');
+    expect(mutate).toHaveBeenCalledTimes(callCountBeforeClick);
+    expect(inspectorText(view.frame())).toContain('Apply Off (Enter)');
+
+    // Clicking Apply Off in the Mode Inspector applies Off for this session
+    await clickText(view, 'Apply Off (Enter)');
+    expect(mutate).toHaveBeenLastCalledWith('off', 'session');
+    expect(client.verification().mode).toBe('off');
+
+    // Click Esc close in ClickableFooterBar -> closes dialog
+    await clickText(view, 'Esc close');
+    expect(closed).toBe(1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('VerificationDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivider, Rich Inspector StudioMetaGrid, exploratory 2-line contract, and 40x15 safety', async () => {
+  const fullVerdict: VerificationVerdict = {
+    ...verdict,
+    status: 'fail',
+    stopReason: 'reported',
+    passed: 1,
+    required: 2,
+    exploratory: {
+      status: 'fail',
+      scenariosPlanned: 2,
+      scenariosRun: 2,
+      summary: 'Checkout button failed on retry.',
+      evidenceIds: ['ev-qa-1'],
+      findings: [
+        {
+          scenario: 'Retry payment submission',
+          symptom: 'Duplicate charge triggered on second click',
+          severity: 'blocking',
+          file: 'src/checkout.ts',
+          line: 88,
+          evidenceId: 'ev-qa-1',
+        },
+      ],
+    },
+  };
+  const client = fixtureWithVerdict(fullVerdict);
+  let closed = 0;
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <VerificationDialog width={120} onClose={() => closed++} />
+      </LiveDialog>
+    ),
+    {client, width: 120, rows: 40},
+  );
+  try {
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('Verification');
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(118));
+    expect(lines[39]).toContain('Esc close');
+    expect(lines[36]).toContain('│');
+    expect(lines[37]).toMatch(/[│└]/);
+
+    // Mode Rich Inspector StudioSection + StudioMetaGrid + 2-line exploratory contract
+    expect(frame).toContain('Mode details');
+    expect(frame).toMatch(/Mode\s+Strict/);
+    expect(frame).toMatch(/Cost\s+May block/);
+    expect(frame).toMatch(/Scope\s+Active for session/);
+    expect(frame).toMatch(/Verdict\s+✗ Failed \(1\/2\)/);
+    expect(frame).toContain('Exploratory verification · fail ·');
+    expect(frame).toContain('Checkout button failed on retry.');
+
+    // Highlight QA finding -> Finding details StudioMetaGrid + Scenario/Symptom lines
+    await view.press('\x1b[B');
+    const findingFrame = view.frame();
+    expect(findingFrame).toContain('Finding details');
+    expect(findingFrame).toMatch(/Finding\s+#1 of 1/);
+    expect(findingFrame).toMatch(/Impact\s+Blocking \(needs fix\)/);
+    expect(findingFrame).toMatch(/Evidence ID\s+ev-qa-1/);
+    expect(findingFrame).toMatch(/Source file\s+src\/checkout\.ts:88/);
+    expect(findingFrame).toContain('Scenario · Retry payment submission');
+    expect(findingFrame).toContain('Symptom · Duplicate charge triggered on second click');
+
+    // Highlight Requirement -> Requirement details StudioMetaGrid
+    await view.press('\x1b[B');
+    const reqFrame = view.frame();
+    expect(reqFrame).toContain('Requirement details');
+    expect(reqFrame).toMatch(/Result\s+✔ Passed/);
+    expect(reqFrame).toMatch(/Binding\s+Required/);
+    expect(reqFrame).toMatch(/Evidence\s+3 checks/);
+
+    // Click top-right ✕ Esc closes dialog
+    await clickText(view, '✕ Esc');
+    expect(closed).toBe(1);
+  } finally {
+    await view.unmount();
+  }
+
+  // Narrow 40x15 full-screen stays bounded and omits close chrome / footerDivider
+  const narrow = await renderSolid(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <VerificationDialog width={40} />
+      </LiveDialog>
+    ),
+    {client, width: 40, rows: 15},
+  );
+  try {
+    const frame = narrow.frame();
+    const lines = frame.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    expect(frame).not.toContain('✕ Esc');
+    expect(lines[13]?.trim()).not.toBe('─'.repeat(38));
+    expect(lines.at(-1)).toContain('Esc close');
+  } finally {
+    await narrow.unmount();
   }
 });

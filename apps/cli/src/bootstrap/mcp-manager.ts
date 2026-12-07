@@ -541,6 +541,7 @@ export class McpManager {
     saved: ReturnType<McpManager['read']>,
     secrets: Record<string, string> | undefined,
     signal?: AbortSignal,
+    previewOriginName?: string,
   ) {
     const problems: string[] = [];
     const spec = parseMcpEntry(name, next, problems);
@@ -552,14 +553,23 @@ export class McpManager {
       : undefined;
     let committed = false;
     try {
-      await this.values.publish(name, field, mcpImportIdentity(spec), entries, previous, secrets, values => {
-        signal?.throwIfAborted();
-        this.options.onChange?.();
-        this.store.update(saved.revision, document => {
-          document.mcpServers[name] = {...next, [field]: values};
-        });
-        committed = true;
-      });
+      await this.values.publish(
+        name,
+        field,
+        mcpImportIdentity(spec),
+        entries,
+        previous,
+        secrets,
+        values => {
+          signal?.throwIfAborted();
+          this.options.onChange?.();
+          this.store.update(saved.revision, document => {
+            document.mcpServers[name] = {...next, [field]: values};
+          });
+          committed = true;
+        },
+        previewOriginName,
+      );
     } finally {
       if (committed) await this.connect(signal?.aborted ? undefined : signal);
     }
@@ -647,6 +657,13 @@ export class McpManager {
       throw new FutrynError('INVALID_INPUT');
     }
     if (action.type === 'edit' && !exists) throw new FutrynError('NOT_FOUND');
+    if (
+      action.type === 'add' &&
+      action.previewOriginName !== undefined &&
+      !validMcpServerName(action.previewOriginName)
+    ) {
+      throw new FutrynError('INVALID_INPUT');
+    }
     const previous = object(saved.document.mcpServers[name]);
     const previousMeta = object(previous.cosmew);
     if (action.type === 'edit' && previousMeta.installationId) throw new FutrynError('UNSUPPORTED');
@@ -668,6 +685,7 @@ export class McpManager {
       saved,
       action.secrets,
       signal,
+      action.type === 'add' ? action.previewOriginName : undefined,
     );
     return {
       message:

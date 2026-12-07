@@ -4,7 +4,7 @@ import type {JSX} from '@opentui/solid';
 import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
 import {settle} from '../../testing/wait';
-import {LiveDialog} from '../../ui';
+import {LiveDialog, stringCells} from '../../ui';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await view.unmount();
@@ -181,4 +181,68 @@ test('trust choices respond to number keys 1/2, mouse clicks, and compact rows <
   } finally {
     await compact.unmount();
   }
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('StartupGate option click highlights first and footer Enter confirm / Esc exit buttons execute explicitly', async () => {
+  let ready = 0;
+  let exits = 0;
+  const fixture = createClientFixture();
+  const view = await renderGate(
+    () => {
+      const state = useStartupGate({
+        onReady: () => ready++,
+        onExit: () => exits++,
+      });
+      return <StartupGate state={state} width={80} />;
+    },
+    {fixture},
+  );
+  await view.flush();
+
+  // First click on Yes only highlights without trusting or enabling tools.
+  const yesPos = locateText(view.frame(), 'Yes, I trust this folder');
+  await view.mockMouse.click(yesPos.col, yesPos.row);
+  await view.flush();
+  expect(view.frame()).toContain('❯ Yes, I trust this folder');
+  expect(ready).toBe(0);
+  expect(fixture.client.workspaceTrusted()).toBe(false);
+
+  // Clicking Enter confirm on the footer trusts the highlighted option.
+  const confirmPos = locateText(view.frame(), 'Enter confirm');
+  await view.mockMouse.click(confirmPos.col, confirmPos.row);
+  await view.flush();
+  expect(ready).toBe(1);
+  expect(exits).toBe(0);
+  expect(fixture.client.workspaceTrusted()).toBe(true);
+  await view.unmount();
+
+  // Clicking Esc exit on the footer exits cleanly without trusting.
+  let ready2 = 0;
+  let exits2 = 0;
+  const fixture2 = createClientFixture();
+  const view2 = await renderGate(
+    () => {
+      const state = useStartupGate({
+        onReady: () => ready2++,
+        onExit: () => exits2++,
+      });
+      return <StartupGate state={state} width={80} />;
+    },
+    {fixture: fixture2},
+  );
+  await view2.flush();
+  const exitPos = locateText(view2.frame(), 'Esc exit');
+  await view2.mockMouse.click(exitPos.col, exitPos.row);
+  await view2.flush();
+  expect(exits2).toBe(1);
+  expect(ready2).toBe(0);
+  expect(fixture2.client.workspaceTrusted()).toBe(false);
 });

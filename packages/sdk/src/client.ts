@@ -322,7 +322,13 @@ export class FutrynClient {
 
   private currentAccountId(): string | null {
     try {
-      return (this.sessions.currentSession()?.selection ?? this.ports.resolveSelection(undefined))?.accountId ?? null;
+      return (
+        (
+          this.sessions.currentSession()?.selection ??
+          this.sessions.sessionSelection() ??
+          this.ports.resolveSelection(undefined)
+        )?.accountId ?? null
+      );
     } catch {
       return null;
     }

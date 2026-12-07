@@ -1,6 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import {CosmewError, FutrynError, providerSchema, type Integration, type Provider} from '@cosmew/contracts';
+import {
+  CosmewError,
+  FutrynError,
+  providerSchema,
+  type Account,
+  type Integration,
+  type Provider,
+} from '@cosmew/contracts';
+import {LiveDialog} from '../../ui';
 import {render, routed, key} from '../models/testing';
 import {openSolid, settle} from '../../../solid/testing';
 import {dialogFixture, provider, account, model, selection} from '../../../core/features/picker/test-fixture';
@@ -9,6 +17,10 @@ import {ConnectDialog} from '.';
 const down = '\x1b[B';
 const enter = '\r';
 const esc = '\x1b';
+const tab = '\t';
+const shiftTab = '\x1b[Z';
+const right = '\x1b[C';
+const left = '\x1b[D';
 
 for (const [width, rows] of [
   [40, 15],
@@ -901,4 +913,530 @@ test('models.dev connected providers display Connected badge and remove custom p
   expect(removed).toBe(0);
   expect(rmView.lastFrame()).toContain('Connect · Custom GW');
   await rmView.unmount();
+});
+
+async function clickText(view: Awaited<ReturnType<typeof render>>, needle: string) {
+  const lines = view.lastFrame().split('\n');
+  const y = lines.findIndex(line => line.includes(needle));
+  expect(y).toBeGreaterThanOrEqual(0);
+  const x = Bun.stringWidth(lines[y]!.slice(0, lines[y]!.indexOf(needle))) + 1;
+  await view.mockMouse.click(x, y);
+  await view.flush();
+}
+
+test('StudioTabs mouse click switches between Providers and Connected with counts and stays hidden in onboarding', async () => {
+  const fixture = dialogFixture({
+    listAccounts: () => [
+      {...account, id: 'acc-1', alias: 'Work Account', providerId: provider.id, status: 'valid'},
+      {...account, id: 'acc-2', alias: 'Logged Out', providerId: provider.id, status: 'logged-out'},
+    ],
+  });
+
+  const view = await routed(() => <ConnectDialog />, fixture, {width: 110, rows: 30});
+  await settle();
+  expect(view.lastFrame()).toContain('Providers (1)');
+  expect(view.lastFrame()).toContain('Connected (1)');
+  expect(view.lastFrame()).toContain('+ Custom Provider');
+  expect(view.lastFrame()).toContain('1 connected');
+  expect(view.lastFrame()).toContain('1 provider');
+
+  await clickText(view, 'Connected (1)');
+  expect(view.lastFrame()).toContain('Work Account');
+  expect(view.lastFrame()).toContain('Connected accounts');
+
+  await clickText(view, 'Providers (1)');
+  expect(view.lastFrame()).toContain('Connect a provider');
+  await view.unmount();
+
+  const onboarding = await routed(
+    () => <ConnectDialog onboardingStep="Step 2 of 4" onOnboardingDone={() => {}} />,
+    fixture,
+    {
+      width: 110,
+      rows: 30,
+    },
+  );
+  await settle();
+  expect(onboarding.lastFrame()).not.toContain('Connected (1)');
+  expect(onboarding.lastFrame()).not.toContain('+ Custom Provider');
+  expect(onboarding.lastFrame()).not.toContain('1 connected');
+  expect(onboarding.lastFrame()).not.toContain('← Back');
+  await onboarding.unmount();
+});
+
+test('connect sub-steps render 2-column live summary, clickable BreadcrumbBar, clickable Copy sign-in URL pill, and never expose plaintext custom API keys', async () => {
+  const copied: string[] = [];
+  const secretValue = 'sk-super-secret-custom-live-card-4321';
+  const openrouter = {...provider, id: 'openrouter', name: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1'};
+  const fixture = dialogFixture({
+    listProviders: () => [provider, openrouter],
+    listIntegrations: () => [
+      {
+        provider,
+        notice: '',
+        methods: [
+          {id: 'api-key', name: 'API key', description: 'Stored in OS keyring.'},
+          {id: 'env', name: 'Environment variable', description: 'Use shell env var.'},
+        ],
+      },
+      {
+        provider: openrouter,
+        notice: '',
+        methods: [{id: 'openrouter-oauth', name: 'OAuth Code', description: 'Browser OAuth code'}],
+      },
+    ],
+    beginProviderAuth: async () => ({
+      id: 'challenge-click',
+      authorizationURL: 'https://auth.openrouter.test/start',
+      userCode: 'WXYZ-9876',
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      autoComplete: false,
+    }),
+    cancelProviderAuth: () => {},
+  });
+
+  const view = await routed(
+    () => (
+      <ConnectDialog
+        writeClipboard={url => {
+          copied.push(url);
+          return true;
+        }}
+      />
+    ),
+    fixture,
+    {width: 116, rows: 30},
+  );
+  await settle();
+
+  // 1) Method & Secret sub-steps render 2-column live summary + clickable BreadcrumbBar
+  await key(view, 'Sample API');
+  await key(view, enter); // provider -> method
+  expect(view.lastFrame()).toContain('← Back');
+  expect(view.lastFrame()).toContain('OS Keyring security');
+  expect(view.lastFrame()).toMatch(/Endpoint\s+https:\/\/api\.example\.test\/v1/);
+  await key(view, enter); // method -> secret
+  expect(view.lastFrame()).toContain('← Back');
+  expect(view.lastFrame()).toContain('API key (OS keyring)');
+  await clickText(view, '← Back'); // secret -> method
+  expect(view.lastFrame()).toContain('Connect · Sample API');
+  await clickText(view, '← Back'); // method -> provider
+  expect(view.lastFrame()).toContain('Connect a provider');
+
+  // 2) OAuth sub-step shows clickable Copy sign-in URL pill
+  await key(view, 'OpenRouter');
+  await key(view, enter); // OpenRouter method
+  await key(view, enter); // OAuth Code -> oauth step
+  await settle();
+  expect(view.lastFrame()).toContain('Copy sign-in URL (Ctrl+Y)');
+  expect(view.lastFrame()).toContain('WXYZ-9876');
+  await clickText(view, 'Copy sign-in URL');
+  await settle();
+  expect(copied).toEqual(['https://auth.openrouter.test/start']);
+  expect(view.lastFrame()).toContain('Sign-in URL copied to clipboard.');
+  await clickText(view, '← Back'); // oauth -> method
+  await clickText(view, '← Back'); // method -> provider
+
+  // 3) Custom provider wizard shows live summary fields and NEVER prints plaintext API key
+  await key(view, 'Custom provider');
+  await key(view, enter);
+  await key(view, 'Corp Gateway');
+  await key(view, enter);
+  expect(view.lastFrame()).toContain('Custom provider summary');
+  expect(view.lastFrame()).toContain('Name: Corp Gateway');
+  expect(view.lastFrame()).toContain('Slug: corp-gateway');
+  await key(view, enter); // accept slug -> url
+  await key(view, 'https://corp.example.test/v1');
+  await key(view, enter); // url -> protocol
+  expect(view.lastFrame()).toContain('URL: https://corp.example.test/v1');
+  await key(view, enter); // protocol -> auth
+  await key(view, enter); // auth (api-key) -> custom-api-key
+  await view.mockInput.pasteBracketedText(secretValue);
+  await view.flush();
+  await key(view, enter); // api-key -> models-mode
+  expect(view.lastFrame()).toContain('Keyring: Entered (staged for OS keyring)');
+  expect(view.frames.join('\n')).not.toContain(secretValue);
+  expect(view.lastFrame()).not.toContain('sk-super-secret');
+
+  // Click BreadcrumbBar to step back from custom-models-mode -> custom-api-key
+  await clickText(view, '← Back');
+  expect(view.lastFrame()).toContain('Custom provider · API key');
+  await view.unmount();
+
+  // 4) Busy OAuth auto-complete step also exposes clickable Copy sign-in URL pill
+  const oauth = {...provider, id: 'chatgpt', name: 'ChatGPT', auth: 'oauth' as const};
+  const busyCopied: string[] = [];
+  const busyFixture = dialogFixture({
+    listProviders: () => [oauth],
+    listIntegrations: () => [
+      {
+        provider: oauth,
+        notice: '',
+        methods: [{id: 'oauth-browser', name: 'OAuth Browser', description: 'Browser'}],
+      },
+    ],
+    beginProviderAuth: async () => ({
+      id: 'challenge-busy-click',
+      authorizationURL: 'https://auth.example.test/busy-pill',
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      autoComplete: true,
+    }),
+    completeOAuthSignIn: async (_p, _id, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new CosmewError('CANCELLED')), {once: true});
+      }),
+    cancelProviderAuth: () => {},
+  });
+  const busyView = await routed(
+    () => (
+      <ConnectDialog
+        writeClipboard={url => {
+          busyCopied.push(url);
+          return true;
+        }}
+      />
+    ),
+    busyFixture,
+    {width: 116, rows: 30},
+  );
+  await settle();
+  await key(busyView, enter);
+  await key(busyView, enter);
+  await settle();
+  expect(busyView.lastFrame()).toContain('Copy sign-in URL (Ctrl+Y)');
+  await clickText(busyView, 'Copy sign-in URL');
+  await settle();
+  expect(busyCopied).toEqual(['https://auth.example.test/busy-pill']);
+  expect(busyView.lastFrame()).toContain('Sign-in URL copied to clipboard.');
+  await key(busyView, esc);
+  await busyView.unmount();
+});
+
+test('Connect Studio supports Tab/Shift+Tab, + Custom Provider tab from both tabs, arrow pane focus, and keeps digit typing in search', async () => {
+  const secondProvider = {...provider, id: 'gw-23', name: 'Gateway 23', baseURL: 'https://gw23.example.test/v1'};
+  const fixture = dialogFixture({
+    listProviders: () => [provider, secondProvider],
+    listIntegrations: () => [
+      {provider, notice: '', methods: [{id: 'api-key', name: 'API key', description: 'Key'}]},
+      {provider: secondProvider, notice: '', methods: [{id: 'api-key', name: 'API key', description: 'Key'}]},
+    ],
+  });
+
+  const view = await routed(() => <ConnectDialog />, fixture, {width: 116, rows: 30});
+  await settle();
+  expect(view.lastFrame()).toContain('Providers (2)');
+  expect(view.lastFrame()).toContain('Connected (1)');
+  expect(view.lastFrame()).toContain('1 connected · 2 providers');
+
+  // Typing digits filters the provider list rather than switching StudioTabs
+  await key(view, '23');
+  expect(view.lastFrame()).toContain('23▏');
+  expect(view.lastFrame()).toContain('Gateway 23');
+  await key(view, esc); // clear search
+
+  // Right/left arrows continue focusing the MasterDetailPane Inspector
+  await key(view, right);
+  expect(view.lastFrame()).toContain('↑/↓ action');
+  expect(view.lastFrame()).toContain('←/Esc back');
+  await key(view, left);
+  expect(view.lastFrame()).toContain('→ actions');
+
+  // Tab and Shift+Tab switch between Providers and Connected tabs
+  await key(view, tab);
+  expect(view.lastFrame()).toContain('Connected accounts');
+  expect(view.lastFrame()).toContain('Personal');
+
+  // Clicking + Custom Provider from Connected tab launches the custom provider wizard
+  await clickText(view, '+ Custom Provider');
+  expect(view.lastFrame()).toContain('Custom provider · Display name');
+  await key(view, esc);
+  expect(view.lastFrame()).toContain('Connected accounts');
+
+  await key(view, shiftTab);
+  expect(view.lastFrame()).toContain('Connect a provider');
+
+  // Clicking + Custom Provider from Providers tab also launches the custom provider wizard
+  await clickText(view, '+ Custom Provider');
+  expect(view.lastFrame()).toContain('Custom provider · Display name');
+  await key(view, esc);
+  expect(view.lastFrame()).toContain('Connect a provider');
+  await view.unmount();
+});
+
+test('Connect Studio shows StudioProblemCard with clickable Re-authenticate for invalid/expired accounts and full-width ClickableFooterBar', async () => {
+  const expiredAccount: Account = {
+    ...account,
+    id: '11111111-1111-4111-8111-111111111111',
+    alias: 'Expired Acct',
+    status: 'expired' as unknown as Account['status'],
+  };
+  const invalidAccount: Account = {
+    ...account,
+    id: '22222222-2222-4222-8222-222222222222',
+    alias: 'Invalid Acct',
+    status: 'invalid',
+  };
+  const fixture = dialogFixture({
+    listAccounts: () => [expiredAccount, invalidAccount],
+    getAccount: id => (id === invalidAccount.id ? invalidAccount : expiredAccount),
+  });
+
+  const view = await routed(() => <ConnectDialog initialStep="accounts" />, fixture, {width: 116, rows: 30});
+  await settle();
+  const expiredFrame = view.lastFrame()!;
+  expect(expiredFrame).toContain('Connected (2) !');
+  expect(expiredFrame).toContain('2 connected');
+  expect(expiredFrame).toContain('2 need attention');
+  expect(expiredFrame).toContain('⚠ Account needs re-authentication');
+  expect(expiredFrame).toContain('has expired');
+  expect(expiredFrame).toContain('Quick fix: Re-authenticate');
+
+  // Full-width single-line ClickableFooterBar outside the master column
+  const footerLine = expiredFrame.split('\n').find(line => line.includes('Enter manage') && line.includes('Esc back'));
+  expect(footerLine).toBeDefined();
+  expect(footerLine).toContain('Ctrl+A providers');
+  expect(footerLine).toContain('→ actions');
+
+  // Move to Invalid Acct and verify StudioProblemCard quick fix opens account management
+  await key(view, down);
+  const invalidFrame = view.lastFrame()!;
+  expect(invalidFrame).toContain('⚠ Account needs re-authentication');
+  expect(invalidFrame).toContain('Your saved credential was rejected');
+  expect(invalidFrame).toContain('Re-authenticate to restore access.');
+  await clickText(view, 'Quick fix: Re-authenticate');
+  expect(view.lastFrame()).toContain('Account · Invalid Acct');
+  expect(view.lastFrame()).toContain('Reconnect / replace credential');
+  await key(view, esc);
+
+  // Full-width ClickableFooterBar click targets work
+  await clickText(view, '→ actions');
+  expect(view.lastFrame()).toContain('↑/↓ action');
+  await clickText(view, '←/Esc back');
+  expect(view.lastFrame()).toContain('→ actions');
+  await clickText(view, 'Ctrl+A providers');
+  expect(view.lastFrame()).toContain('Connect a provider');
+  await clickText(view, 'Esc close');
+  expect(view.lastFrame()).not.toContain('Connect a provider');
+});
+
+test('Connect Studio renders compact StudioTabs, StudioOverview, and single-line footer cleanly at 40x15', async () => {
+  const broken: Account = {...account, status: 'invalid'};
+  const fixture = dialogFixture({
+    listAccounts: () => [broken],
+    getAccount: () => broken,
+  });
+
+  const view = await routed(() => <ConnectDialog />, fixture, {width: 40, rows: 15});
+  await settle();
+  const frame = view.lastFrame()!;
+  expect(frame).toContain('Connect a provider');
+  expect(frame).toContain('[Providers(1)]');
+  expect(frame).toContain('Accounts(1)');
+  expect(frame).toContain('+ Custom');
+  expect(frame).toContain('1 connected');
+  expect(frame.replace(/\s+/g, ' ')).toContain('1 need attention');
+  const footerLine = frame.split('\n').find(line => line.includes('Enter select') && line.includes('Esc'));
+  expect(footerLine).toBeDefined();
+  expect(footerLine).toContain('Ctrl+A accts');
+  expect(frame).not.toContain('Tab/Shift+Tab switch');
+});
+
+test('Connect Studio fills full-screen 120x40 viewport with expanded list, footerDivider, Rich Inspector StudioMetaGrid, and clickable ✕ Esc across tabs and sub-steps', async () => {
+  const providersList: Provider[] = Array.from({length: 24}, (_, index) => ({
+    ...provider,
+    id: `provider-${String(index).padStart(2, '0')}`,
+    name: `Provider ${String(index).padStart(2, '0')}`,
+    baseURL: `https://p${String(index).padStart(2, '0')}.example.test/v1`,
+  }));
+  const integrationsList: Integration[] = providersList.map((entry, index) => ({
+    provider: entry,
+    notice: '',
+    methods: [
+      {id: 'api-key', name: 'API key', description: 'Stored securely in OS keyring.'},
+      {id: 'env', name: 'Environment variable', description: 'Read from shell env.'},
+    ],
+    modelsDev: {modelCount: 20 + index, env: [`PROVIDER_${String(index).padStart(2, '0')}_KEY`]},
+  }));
+  const validAcc: Account = {
+    ...account,
+    id: '11111111-1111-4111-8111-111111111111',
+    providerId: providersList[0]!.id,
+    alias: 'Primary Acct',
+    status: 'valid',
+  };
+  const invalidAcc: Account = {
+    ...account,
+    id: '22222222-2222-4222-8222-222222222222',
+    providerId: providersList[1]!.id,
+    alias: 'Broken Acct',
+    status: 'invalid',
+  };
+  const fixture = dialogFixture({
+    listProviders: () => providersList,
+    listIntegrations: () => integrationsList,
+    listAccounts: () => [validAcc, invalidAcc],
+    getAccount: id => (id === invalidAcc.id ? invalidAcc : validAcc),
+  });
+
+  const view = await routed(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <ConnectDialog width={120} />
+      </LiveDialog>
+    ),
+    fixture,
+    {width: 120, rows: 40},
+  );
+  await settle();
+
+  // 1) Providers tab: 40/40 rows, top-right ✕ Esc, footerDivider, stretched Inspector border, expanded list, aligned StudioMetaGrid.
+  const providersFrame = view.lastFrame()!;
+  const lines = providersFrame.split('\n');
+  expect(lines).toHaveLength(40);
+  expect(lines[1]).toContain('Connect a provider');
+  expect(lines[1]).toContain('✕ Esc');
+  expect(lines[38]).toContain('─'.repeat(116));
+  expect(lines[39]).toContain('Enter select');
+  expect(lines[39]).toContain('Esc close');
+  expect(lines[36]).toContain('│');
+  expect(lines[37]).toMatch(/[│└]/);
+
+  // Expanded fullScreen visibleRows renders well beyond 16 providers at once.
+  expect(providersFrame).toContain('Provider 00');
+  expect(providersFrame).toContain('Provider 18');
+
+  expect(providersFrame).toContain('Provider details');
+  expect(providersFrame).toMatch(/Status\s+✔ 1 connected account\(s\)/);
+  expect(providersFrame).toMatch(/Endpoint\s+https:\/\/p00\.example\.test\/v1/);
+  expect(providersFrame).toMatch(/Catalog\s+20 models/);
+  expect(providersFrame).toMatch(/Env vars\s+\$PROVIDER_00_KEY/);
+  expect(providersFrame).toContain('Sign-in methods');
+  expect(providersFrame).toContain('• API key — Stored securely in OS keyring.');
+  expect(providersFrame).toContain('• Environment variable — Read from shell env.');
+
+  const statusLine = lines.find(line => line.includes('✔ 1 connected account(s)'))!;
+  const endpointLine = lines.find(line => line.includes('https://p00.example.test/v1'))!;
+  expect(Bun.stringWidth(statusLine.slice(0, statusLine.indexOf('✔ 1 connected account(s)')))).toBe(
+    Bun.stringWidth(endpointLine.slice(0, endpointLine.indexOf('https://p00.example.test/v1'))),
+  );
+
+  // 2) Sub-steps (method & secret) preserve full-height 40/40 rows, footerDivider, stretched Inspector, and secret masking.
+  await key(view, enter); // provider -> method
+  const methodFrame = view.lastFrame()!;
+  const methodLines = methodFrame.split('\n');
+  expect(methodLines).toHaveLength(40);
+  expect(methodLines[1]).toContain('Connect · Provider 00');
+  expect(methodLines[1]).toContain('✕ Esc');
+  expect(methodLines[38]).toContain('─'.repeat(116));
+  expect(methodLines[39]).toContain('Enter select');
+  expect(methodLines[39]).toContain('Esc back');
+  expect(methodLines[36]).toContain('│');
+  expect(methodFrame).toContain('Connection details');
+  expect(methodFrame).toMatch(/Endpoint\s+https:\/\/p00\.example\.test\/v1/);
+
+  await key(view, enter); // method -> secret
+  const secretValue = 'sk-fullheight-secret-9988';
+  await view.mockInput.pasteBracketedText(secretValue);
+  await view.flush();
+  const secretFrame = view.lastFrame()!;
+  const secretLines = secretFrame.split('\n');
+  expect(secretLines).toHaveLength(40);
+  expect(secretLines[38]).toContain('─'.repeat(116));
+  expect(secretLines[39]).toContain('Enter save to keyring');
+  expect(secretLines[39]).toContain('Esc back');
+  expect(secretFrame).toContain('9988');
+  expect(view.frames.join('\n')).not.toContain(secretValue);
+
+  // Clicking ✕ Esc steps back through sub-steps cleanly.
+  await clickText(view, '✕ Esc');
+  expect(view.lastFrame()).toContain('Connect · Provider 00');
+  await clickText(view, '✕ Esc');
+  expect(view.lastFrame()).toContain('Connect a provider');
+
+  // 3) Connected tab: full-height 40/40 rows + Rich Inspector Account details StudioMetaGrid + StudioProblemCard.
+  await clickText(view, 'Connected (2) !');
+  const accountsFrame = view.lastFrame()!;
+  const accountLines = accountsFrame.split('\n');
+  expect(accountLines).toHaveLength(40);
+  expect(accountLines[38]).toContain('─'.repeat(116));
+  expect(accountLines[36]).toContain('│');
+  expect(accountsFrame).toContain('Account details');
+  expect(accountsFrame).toMatch(/Status\s+✔ Active \(valid\)/);
+  expect(accountsFrame).toMatch(/Provider\s+Provider 00/);
+  expect(accountsFrame).toMatch(/Auth\s+none/);
+  expect(accountsFrame).toMatch(/Cached models\s+1/);
+  expect(accountsFrame).toMatch(/Endpoint\s+https:\/\/p00\.example\.test\/v1/);
+
+  await key(view, down); // Broken Acct
+  const brokenFrame = view.lastFrame()!;
+  expect(brokenFrame).toMatch(/Status\s+Invalid/);
+  expect(brokenFrame).toContain('⚠ Account needs re-authentication');
+  expect(brokenFrame).toContain('Quick fix: Re-authenticate');
+
+  // Step back to Providers tab, then click ✕ Esc to close dialog.
+  await clickText(view, '✕ Esc');
+  expect(view.lastFrame()).toContain('Connect a provider');
+  await clickText(view, '✕ Esc');
+  expect(view.lastFrame()).not.toContain('Connect a provider');
+});
+
+test('Connect Studio stays safe at 40x15 full-screen and leaves onboarding layout untouched', async () => {
+  const manyProviders: Provider[] = Array.from({length: 10}, (_, index) => ({
+    ...provider,
+    id: `prov-${String(index).padStart(2, '0')}`,
+    name: `Prov ${String(index).padStart(2, '0')}`,
+    baseURL: `https://prov${index}.example.test/v1`,
+  }));
+  const broken: Account = {...account, providerId: manyProviders[0]!.id, status: 'invalid'};
+  const fixture = dialogFixture({
+    listProviders: () => manyProviders,
+    listIntegrations: () =>
+      manyProviders.map(entry => ({
+        provider: entry,
+        notice: '',
+        methods: [{id: 'api-key', name: 'API key', description: 'OS keyring'}],
+      })),
+    listAccounts: () => [broken],
+    getAccount: () => broken,
+  });
+
+  const narrow = await routed(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <ConnectDialog width={40} />
+      </LiveDialog>
+    ),
+    fixture,
+    {width: 40, rows: 15},
+  );
+  await settle();
+  const narrowFrame = narrow.lastFrame()!;
+  const narrowLines = narrowFrame.split('\n');
+  expect(narrowLines.length).toBeLessThanOrEqual(15);
+  expect(narrowFrame).not.toContain('✕ Esc');
+  expect(narrowLines[13]?.trim()).not.toBe('─'.repeat(36));
+  expect(narrowLines[14]).toContain('Enter select');
+  expect(narrowLines[14]).toContain('Esc');
+  expect(narrowFrame).toContain('[Providers(10)]');
+  expect(narrowFrame).toContain('Prov 00');
+  await narrow.unmount();
+
+  const onboarding = await routed(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <ConnectDialog width={120} onboardingStep="Step 2 of 4" onOnboardingDone={() => {}} />
+      </LiveDialog>
+    ),
+    fixture,
+    {width: 120, rows: 40},
+  );
+  await settle();
+  const onboardingFrame = onboarding.lastFrame()!;
+  expect(onboardingFrame).toContain('Step 2 of 4');
+  expect(onboardingFrame).toContain('Skip for now');
+  expect(onboardingFrame).toContain('Enter to select · Esc back');
+  expect(onboardingFrame).not.toContain('Providers (10)');
+  expect(onboardingFrame).not.toContain('+ Custom Provider');
+  expect(onboardingFrame).not.toContain('Provider details');
+  await onboarding.unmount();
 });

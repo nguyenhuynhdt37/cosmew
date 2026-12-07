@@ -1,11 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import {verificationModeSchema, type AppearanceConfig} from '@cosmew/contracts';
+import type {MouseEvent} from '@opentui/core';
 import {useWorkspaceReportClient} from '../../hooks/workspace-report';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {useOverlay} from '../../contexts/overlay';
 import {ThemesDialog} from '../themes';
 import {SandboxDialog} from '../sandbox';
-import {batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX} from 'solid-js';
+import {batch, createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {createKeybindings as useKeybindings} from '../../contexts/keymap';
 const useTextInput = (handler: NonNullable<import('../../contexts/keymap').KeybindingOptions['onKey']>) =>
@@ -19,17 +21,31 @@ import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {
   Box,
+  ClickableFooterBar,
   DialogBody,
   DialogFrame,
-  KeyHint,
+  InspectorActions,
   ListPicker,
+  MasterDetailPane,
+  StudioMetaGrid,
+  StudioProblemCard,
+  StudioSection,
+  StudioTabs,
   safeText,
   Text,
   TextLine,
+  canSplitMasterDetail,
   useDialogBodyRows,
+  useDialogFullScreen,
   useDialogRows,
+  useMasterDetailFocus,
+  wrapText,
+  type FooterActionItem,
+  type InspectorActionItem,
+  type StudioMetaRow,
+  type StudioOverviewTone,
+  type StudioTabItem,
 } from '../../ui';
-import {PanelTabs} from '../../ui/panel-tabs';
 import {describeDialogError, useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {reportRows} from '../../../core/features/usage/logic';
 import {
@@ -62,19 +78,42 @@ export interface SettingsDialogProps extends DialogProps {
   /** Tab shown first: `/config` Config, `/status` Status, `/usage` Usage, `/cost` Stats. */
   initialTab?: SettingsTab;
 }
+function isPrimaryClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
+}
+
 export function SettingsDialog(input: SettingsDialogProps) {
   const props = input;
   const onNavigate = (action: ConfigurationAction) => input.onNavigate?.(action);
   const initialTab = input.initialTab ?? 'Config';
   const client = useClient();
   const reportClient = useWorkspaceReportClient();
+  const safeReportClient = isRemoteClient(reportClient)
+    ? reportClient
+    : new Proxy(reportClient, {
+        get(target, key, receiver) {
+          if (key === 'getWorkspaceDiff') {
+            return () => {
+              try {
+                return target.getWorkspaceDiff();
+              } catch {
+                return null;
+              }
+            };
+          }
+          const value = Reflect.get(target, key, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
   const router = useOverlay();
+  const inputEnabled = useInputEnabled();
   const theme = useTheme();
   const engine = theme.engine;
   const color = theme.color;
   const size = useDialogSize(props);
   const terminal = useTerminalSize();
   const dialogRows = useDialogRows();
+  const fullScreen = useDialogFullScreen();
   const totalRows = () => dialogRows() ?? terminal().rows;
   const showDetailLine = () => totalRows() >= 20;
   const {refresh, revision} = useDialogRefresh();
@@ -178,6 +217,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
   createEffect(() => {
     if (tab() !== 'Usage') return;
     const timer = setInterval(refresh, 30_000);
+    (timer as {unref?: () => void}).unref?.();
     onCleanup(() => clearInterval(timer));
   });
   const selectTab = (next: SettingsTab) => {
@@ -269,6 +309,30 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const applyInline = (row: ReturnType<typeof rows>[number], delta: 1 | -1): boolean => {
     const action = row.action;
     if (!action) return false;
+    if (action === 'displayMode') {
+      const current = overrides().userPreferences?.displayMode ?? client.userPreferences().displayMode ?? 'fullscreen';
+      const next = current === 'inline' ? 'fullscreen' : 'inline';
+      const key = 'pref:displayMode';
+      const token = nextToken(key);
+      task.setMessage('');
+      setInlineMessage(undefined);
+      setOverrides(prev => ({...prev, userPreferences: {...prev.userPreferences, displayMode: next}}));
+      runBackground(
+        key,
+        token,
+        () => callClient(client, 'updateUserPreferences', {displayMode: next}),
+        () => {
+          clearPreferenceOverride('displayMode');
+          const notices = client.appearanceNotices().join(' ');
+          if (notices) setInlineMessage({text: notices, tone: 'warning'});
+        },
+        error => {
+          clearPreferenceOverride('displayMode');
+          setInlineMessage({text: describeDialogError(error), tone: 'error'});
+        },
+      );
+      return true;
+    }
     if (
       action === 'autoCompact' ||
       action === 'autoFormat' ||
@@ -454,44 +518,264 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const statusMessage = () =>
     inlineMessage() ?? (task.message() ? {text: task.message(), tone: 'warning' as const} : undefined);
   const muted = () => color('foregroundMuted');
-  const valueTone = (row: ReturnType<typeof rows>[number]) => {
+  const valueTone = (row: ReturnType<typeof rows>[number]): 'warning' | 'success' | 'dim' | 'command' => {
     if (row.label === 'Untrusted repository settings') return 'warning';
     if (row.action === 'sandbox') return row.value === 'Enabled' ? 'success' : 'warning';
     if (row.disabled || ['OFF', 'DISABLED', 'COLLAPSED'].includes(row.value)) return 'dim';
     if (['ON', 'ENABLED', 'VISIBLE'].includes(row.value)) return 'success';
     return 'command';
   };
+  const metaValueTone = (row: ReturnType<typeof rows>[number]): StudioOverviewTone => {
+    const tone = valueTone(row);
+    if (tone === 'warning') return 'warning';
+    if (tone === 'success') return 'success';
+    if (tone === 'dim') return 'foregroundMuted';
+    return 'info';
+  };
+  const describeControl = (row: ReturnType<typeof rows>[number]): {label: string; tone?: StudioOverviewTone} => {
+    if (row.disabled) return {label: 'Unavailable', tone: 'warning'};
+    if (!row.action) return {label: 'Read-only', tone: 'foregroundMuted'};
+    if (isInlineValueAction(row.action, activeAppearance())) return {label: '←/→ or Enter to cycle'};
+    return {label: 'Enter to open'};
+  };
   const narrow = () => size.width < 64;
   const page = () => tab() + (details() ? '-details' : '');
+  const configSplit = () =>
+    tab() === 'Config' && fullScreen() && canSplitMasterDetail(Math.max(20, size.width - 2), totalRows(), 92, 18);
+
+  const configActions = createMemo<InspectorActionItem[]>(() => {
+    const row = highlightedRow();
+    if (!row) return [];
+    const list: InspectorActionItem[] = [];
+    const idx = highlightedIndex();
+    if (!row.disabled && row.action) {
+      if (isInlineValueAction(row.action, activeAppearance())) {
+        list.push({
+          id: 'next',
+          label: `Change / Next value (${row.value})`,
+          tone: 'accent',
+          hint: '→ or Enter',
+          onTrigger: () => step(idx, 1),
+        });
+        list.push({
+          id: 'prev',
+          label: 'Previous value',
+          hint: '←',
+          onTrigger: () => step(idx, -1),
+        });
+      } else {
+        list.push({
+          id: 'open',
+          label: `Open ${row.label}…`,
+          tone: 'accent',
+          hint: 'Enter',
+          onTrigger: () => activate(idx),
+        });
+      }
+    }
+    if (row.section === 'Appearance') {
+      list.push({
+        id: 'scope',
+        label: `Switch scope to ${scope() === 'global' ? 'project (session only)' : 'global'}`,
+        hint: 'Ctrl+G',
+        onTrigger: () => setScope(s => (s === 'global' ? 'project' : 'global')),
+      });
+    }
+    return list;
+  });
+
+  const focus = useMasterDetailFocus({
+    enabled: configSplit,
+    actions: configActions,
+  });
+
+  const studioTabs = createMemo<readonly StudioTabItem<SettingsTab>[]>(() => {
+    const untrustedCount = untrusted().count;
+    return SETTINGS_TABS.map(id => ({
+      id,
+      label: id,
+      ...(id === 'Status' && untrustedCount > 0 ? {count: untrustedCount, attention: true} : {}),
+    }));
+  });
+
+  const configPickerItems = createMemo(() =>
+    rows().map((row, index) => ({
+      id: String(index),
+      label: row.label,
+      description: row.value,
+      descriptionTone: valueTone(row),
+      group: row.section,
+      section: row.section,
+    })),
+  );
+
+  const configEditFooterItems = createMemo<FooterActionItem[]>(() =>
+    narrow()
+      ? [
+          {id: 'move', keys: '↑/↓', label: 'move'},
+          {id: 'change', keys: '←/→', label: 'change'},
+          {id: 'search', keys: '/', label: 'search'},
+        ]
+      : [
+          {id: 'move', keys: '↑/↓', label: 'move'},
+          {id: 'change', keys: '←/→/Enter', label: 'change'},
+          ...(configSplit()
+            ? [
+                {
+                  id: 'actions',
+                  keys: 'Alt+→',
+                  label: 'actions',
+                  onTrigger: () => {
+                    focus.focusDetail(0);
+                  },
+                },
+              ]
+            : []),
+          {id: 'search', keys: '/', label: 'search'},
+        ],
+  );
+
+  const configNavFooterItems = createMemo<FooterActionItem[]>(() => [
+    {
+      id: 'pages',
+      keys: narrow() ? 'Tab' : 'Tab/Shift+Tab',
+      label: 'pages',
+      onTrigger: () => {
+        switchTab(1);
+      },
+    },
+    {
+      id: 'scope',
+      keys: 'Ctrl+G',
+      label: narrow() ? 'scope' : 'appearance scope',
+      onTrigger: () => {
+        setScope(s => (s === 'global' ? 'project' : 'global'));
+      },
+    },
+    {
+      id: 'close',
+      keys: 'Esc',
+      label: narrow() ? 'close' : 'to close',
+      onTrigger: () => {
+        router.close();
+      },
+    },
+  ]);
+
+  const configDetailFooterItems = createMemo<FooterActionItem[]>(() => [
+    {id: 'action', keys: '↑/↓', label: 'action'},
+    {
+      id: 'apply',
+      keys: 'Enter',
+      label: 'apply',
+      disabled: task.busy() || configActions().length === 0,
+      onTrigger: () => {
+        focus.invokeAction(focus.actionCursor());
+      },
+    },
+    {
+      id: 'back',
+      keys: 'Alt+←/Esc',
+      label: 'back to list',
+      onTrigger: () => {
+        focus.focusMaster();
+      },
+    },
+  ]);
+
+  const nonConfigNavigationFooter = createMemo<FooterActionItem[]>(() => [
+    {
+      id: 'pages',
+      keys: narrow() ? 'Tab' : 'Tab/Shift+Tab',
+      label: 'pages',
+      onTrigger: () => {
+        switchTab(1);
+      },
+    },
+    {
+      id: 'close',
+      keys: 'Esc',
+      label: 'to close',
+      onTrigger: () => {
+        router.close();
+      },
+    },
+  ]);
+
+  const detailFooterItems = createMemo<FooterActionItem[]>(() => [
+    {
+      id: 'details',
+      keys: 'd',
+      label: details() ? 'summary' : 'details',
+      onTrigger: () => {
+        setDetails(v => !v);
+      },
+    },
+    ...(tab() === 'Usage'
+      ? [
+          {
+            id: 'refresh-quota',
+            keys: 'r',
+            label: 'refresh quota',
+            onTrigger: () => {
+              refreshQuota();
+            },
+          },
+        ]
+      : []),
+  ]);
+
   return (
     <DialogFrame
       width={size.width}
       ruleGlyph="▔"
       header={{title: 'Settings'}}
+      onClose={() => router.close()}
       subject={
         <>
-          <PanelTabs
-            compact
-            tabs={SETTINGS_TABS}
+          <StudioTabs
+            tabs={studioTabs()}
             selected={tab()}
-            onSelect={value => selectTab(value as SettingsTab)}
+            onSelect={selectTab}
+            width={Math.max(20, size.width - 2)}
+            showHint={totalRows() >= 22 && !narrow()}
+            hint="Tab/Shift+Tab switch · Click any tab"
           />
           <Show when={tab() === 'Config'}>
             <Box justifyContent="space-between" columnGap={2}>
               <TextLine bold color={color('accent')} wrap="truncate-end">
                 {activeSection()}
               </TextLine>
-              <TextLine color={muted()} wrap="truncate-end">
-                {narrow()
-                  ? `Appearance scope: ${scope()}`
-                  : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : hasShadowedAppearance() ? 'global (session override active)' : scope()}`}
-              </TextLine>
+              <Box
+                flexShrink={1}
+                minWidth={0}
+                onMouseDown={event => {
+                  if (!isPrimaryClick(event)) return;
+                  event.stopPropagation();
+                  if (inputEnabled()) setScope(s => (s === 'global' ? 'project' : 'global'));
+                }}
+              >
+                <TextLine color={muted()} wrap="truncate-end">
+                  {narrow()
+                    ? `Appearance scope: ${scope()}`
+                    : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : hasShadowedAppearance() ? 'global (session override active)' : scope()}`}
+                </TextLine>
+              </Box>
             </Box>
           </Show>
           <Show when={(tab() === 'Config' || tab() === 'Status') && untrusted().count > 0}>
-            <TextLine wrap="truncate-end" color={color('warning')}>
-              {`⚠ Untrusted ${untrusted().scopes.join(', ')} — press Enter to review in /permissions`}
-            </TextLine>
+            <Box
+              minWidth={0}
+              onMouseDown={event => {
+                if (!isPrimaryClick(event)) return;
+                event.stopPropagation();
+                if (inputEnabled() && !task.busy()) onNavigate('permissions');
+              }}
+            >
+              <TextLine wrap="truncate-end" color={color('warning')}>
+                {`⚠ Untrusted ${untrusted().scopes.join(', ')} — press Enter to review in /permissions`}
+              </TextLine>
+            </Box>
           </Show>
         </>
       }
@@ -509,7 +793,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
                   revision();
                   return view.endsWith('-details')
                     ? reportRows(
-                        client as Parameters<typeof reportRows>[0],
+                        safeReportClient as Parameters<typeof reportRows>[0],
                         view === 'Status-details' ? 'status' : 'usage',
                         '',
                         true,
@@ -521,9 +805,18 @@ export function SettingsDialog(input: SettingsDialogProps) {
                     {report() ? (
                       report()!.map(row => <TextLine>{row}</TextLine>)
                     ) : usage() ? (
-                      <UsageOverview accounts={usage()!.accounts} summary={usage()!.summary} width={size.width - 2} />
+                      <UsageOverview
+                        accounts={usage()!.accounts}
+                        summary={usage()!.summary}
+                        width={size.width - 2}
+                        fullScreen={fullScreen()}
+                      />
                     ) : (
-                      <SettingsFields groups={fields()} width={size.width - 2} />
+                      <SettingsFields
+                        groups={fields()}
+                        width={size.width - 2}
+                        twoColumns={fullScreen() && size.width >= 96 && fields().length >= 2}
+                      />
                     )}
                   </DialogBody>
                 );
@@ -531,30 +824,103 @@ export function SettingsDialog(input: SettingsDialogProps) {
             </Show>
           }
         >
-          <ConfigBody compact={narrow()}>
+          <ConfigBody compact={narrow()} fullScreen={fullScreen()}>
             {room => (
-              <ListPicker
-                settingsKeys
-                keepDescriptions
-                items={rows().map((row, index) => ({
-                  id: String(index),
-                  label: row.label,
-                  description: row.value,
-                  descriptionTone: valueTone(row),
-                  group: row.section,
-                  section: row.section,
-                }))}
-                placeholder="Search settings…"
-                visibleRows={room()}
-                cursor={cursor()}
-                onCursorChange={setCursor}
-                onHighlight={item => {
-                  setActiveSection(item.section);
-                  setHighlightedIndex(Number(item.id));
+              <MasterDetailPane
+                width={Math.max(20, size.width - 2)}
+                rows={totalRows()}
+                minSplitWidth={fullScreen() ? 92 : Number.MAX_SAFE_INTEGER}
+                masterRatio={0.54}
+                masterMin={48}
+                masterMax={66}
+                arrowFocus={false}
+                focus={configSplit() ? focus : undefined}
+                actions={configActions()}
+                master={(_masterWidth, isSplit) => (
+                  <ListPicker
+                    settingsKeys
+                    keepDescriptions
+                    isActive={!isSplit || !focus.detailFocused()}
+                    items={configPickerItems()}
+                    placeholder="Search settings…"
+                    visibleRows={room()}
+                    cursor={cursor()}
+                    onCursorChange={setCursor}
+                    onHighlight={item => {
+                      setActiveSection(item.section);
+                      setHighlightedIndex(Number(item.id));
+                    }}
+                    hint={false}
+                    onSelect={item => activate(Number(item.id))}
+                    onStep={(item, delta) => step(Number(item.id), delta)}
+                  />
+                )}
+                detail={detailWidth => {
+                  const row = highlightedRow();
+                  const cardWidth = Math.max(16, detailWidth - 2);
+                  const sectionGap = totalRows() >= 34 ? 1 : 0;
+                  const renderUntrustedCard = () => (
+                    <Show when={untrusted().count > 0}>
+                      <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
+                        <StudioProblemCard
+                          title="Untrusted repository settings"
+                          explanation={`Untrusted ${untrusted().scopes.join(', ')} ignored until approved by SHA-256 hash.`}
+                          quickFixLabel="review in /permissions"
+                          onQuickFix={() => {
+                            if (!task.busy()) onNavigate('permissions');
+                          }}
+                          isActive={!task.busy()}
+                          width={cardWidth}
+                        />
+                      </Box>
+                    </Show>
+                  );
+                  if (!row) {
+                    return (
+                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                        <TextLine color={muted()}>Select a setting to view details and adjust its value.</TextLine>
+                        {renderUntrustedCard()}
+                      </Box>
+                    );
+                  }
+                  const control = describeControl(row);
+                  const detailRows: StudioMetaRow[] = [
+                    {label: 'Value', value: safeText(row.value), tone: metaValueTone(row)},
+                    {label: 'Section', value: row.section},
+                    {label: 'Scope', value: formatRowScope(row)},
+                    {label: 'Control', value: control.label, tone: control.tone},
+                  ];
+                  return (
+                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                      <Text bold color={color('accent')} wrap="truncate-end">
+                        {safeText(row.label)}
+                      </Text>
+                      <StudioSection title="Setting details" width={detailWidth} divider marginTop={sectionGap}>
+                        <StudioMetaGrid width={detailWidth} rows={detailRows} />
+                      </StudioSection>
+                      <StudioSection title="Description" width={detailWidth} marginTop={sectionGap}>
+                        <For each={wrapText(safeText(row.description ?? row.value), cardWidth)}>
+                          {line => <TextLine>{line}</TextLine>}
+                        </For>
+                        <Show when={row.disabled}>
+                          {reason => (
+                            <Box marginTop={sectionGap} minWidth={0}>
+                              <TextLine color={color('warning')}>{`⚠ ${safeText(reason())}`}</TextLine>
+                            </Box>
+                          )}
+                        </Show>
+                      </StudioSection>
+                      {renderUntrustedCard()}
+                      <InspectorActions
+                        actions={configActions()}
+                        focused={focus.detailFocused()}
+                        cursor={focus.actionCursor()}
+                        onInvoke={idx => focus.invokeAction(idx)}
+                        arrowHint={false}
+                      />
+                    </Box>
+                  );
                 }}
-                hint={false}
-                onSelect={item => activate(Number(item.id))}
-                onStep={(item, delta) => step(Number(item.id), delta)}
               />
             )}
           </ConfigBody>
@@ -566,19 +932,28 @@ export function SettingsDialog(input: SettingsDialogProps) {
           fallback={
             <>
               <Show when={tab() === 'Status' && untrusted().count > 0}>
-                <KeyHint keys="Enter" label="review untrusted settings in /permissions" />
-              </Show>
-              <KeyHint keys={narrow() ? 'Tab' : 'Tab/Shift+Tab'} label="pages · Esc to close" />
-              <Show when={tab() === 'Usage' || tab() === 'Status'}>
-                <KeyHint
-                  keys="d"
-                  label={`${details() ? 'summary' : 'details'}${tab() === 'Usage' ? ' · r refresh quota' : ''}`}
+                <ClickableFooterBar
+                  items={[
+                    {
+                      id: 'untrusted',
+                      keys: 'Enter',
+                      label: 'review untrusted settings in /permissions',
+                      disabled: task.busy(),
+                      onTrigger: () => {
+                        onNavigate('permissions');
+                      },
+                    },
+                  ]}
                 />
+              </Show>
+              <ClickableFooterBar items={nonConfigNavigationFooter()} />
+              <Show when={tab() === 'Usage' || tab() === 'Status'}>
+                <ClickableFooterBar items={detailFooterItems()} />
               </Show>
             </>
           }
         >
-          <Show when={showDetailLine() && highlightedRow()}>
+          <Show when={!configSplit() && showDetailLine() && highlightedRow()}>
             {row => (
               <Box minWidth={0}>
                 <Text wrap="truncate-end">
@@ -597,26 +972,43 @@ export function SettingsDialog(input: SettingsDialogProps) {
               </TextLine>
             )}
           </Show>
-          <KeyHint
-            keys="↑/↓"
-            label={narrow() ? 'move · ←/→ change · / search' : 'move · ←/→/Enter change · / search'}
-          />
-          <KeyHint
-            keys={narrow() ? 'Tab' : 'Tab/Shift+Tab'}
-            label={narrow() ? 'pages · Ctrl+G scope · Esc' : 'pages · Ctrl+G appearance scope · Esc to close'}
-          />
+          <Show
+            when={configSplit() && focus.detailFocused()}
+            fallback={
+              <>
+                <ClickableFooterBar wrap items={configEditFooterItems()} />
+                <ClickableFooterBar wrap items={configNavFooterItems()} />
+              </>
+            }
+          >
+            <ClickableFooterBar wrap items={configDetailFooterItems()} />
+          </Show>
         </Show>
       }
     />
   );
 }
 
-function ConfigBody(props: {compact: boolean; children: (rows: () => number) => JSX.Element}) {
+function ConfigBody(props: {compact: boolean; fullScreen?: boolean; children: (rows: () => number) => JSX.Element}) {
   const available = useDialogBodyRows();
   // Leave room for the search box, section group headers, and list continuation markers.
-  const rows = () => Math.max(1, Math.min(24, available() - (props.compact ? 4 : 8)));
+  const rows = () => {
+    const budget = available();
+    if (props.fullScreen) {
+      return Math.max(1, budget - (props.compact ? 4 : 7));
+    }
+    return Math.max(1, Math.min(24, budget - (props.compact ? 4 : 8)));
+  };
   return (
-    <Box flexDirection="column" maxHeight={available()} overflow="hidden">
+    <Box
+      flexDirection="column"
+      width="100%"
+      minWidth={0}
+      flexGrow={props.fullScreen ? 1 : undefined}
+      minHeight={props.fullScreen ? 0 : undefined}
+      maxHeight={available()}
+      overflow="hidden"
+    >
       {props.children(rows)}
     </Box>
   );

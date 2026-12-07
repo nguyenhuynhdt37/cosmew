@@ -2,47 +2,59 @@
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  1 server · 1 needs sign-in
-  Sign-in required
-  Sign in to let Cosmew connect to
-  this server.
-  s Sign in
-  ❯ ⚠ remote  Remote · needs sign-in
-    Add server…
-    Browse MCP registry…
-    ↓ 2 more
-  Enter view · a add · Esc close"
+  MCP Studio
+  [Mine(1)] Browse Add Import
+  1 MCP · 1 needs sign-in
+  ⚠ Sign-in needed
+  Sign in with your browser or paste
+  an API key to finish connecting.
+  Quick fix: press s (Sign in)
+  ❯ ⚠ remote · Needs sign-in
+    + Add MCP tool…
+  Enter manage · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  1 server · 1 needs sign-in
-  Sign-in required
-  Sign in to let Cosmew connect to this server.
-  s Sign in
-  ❯ ⚠ remote  Remote · needs sign-in
-    Add server…
-    Browse MCP registry…
-    Recommended servers…
-    Set up manually…
-  a add · d registry · r recommended · f refresh · / filter
-  ↑/↓ move · Enter view · Esc close"
+  MCP Studio
+  [Installed (1) !]  Browse   Add Server   Import
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  1 MCP · 1 needs sign-in
+  ⚠ Sign-in needed
+  Sign in with your browser or paste an API key to finish connecting.
+  Quick fix: press s (Sign in)
+  ❯ ⚠ remote · Online · Needs sign-in
+    + Add MCP tool…
+  ↑/↓ move · Enter manage · f refresh · Esc close"
 `;
 
 exports[`McpManagerDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  1 server · 1 needs sign-in
-  Sign-in required
-  Sign in to let Cosmew connect to this server.
-  s Sign in
-  ❯ ⚠ remote  Remote · needs sign-in
-    Add server…
-    Browse MCP registry…
-    Recommended servers…
-    Set up manually…
-  a add · d registry · r recommended · f refresh · / filter
-  ↑/↓ move · Enter view · Esc close"
+  MCP Studio
+  [Installed (1) !]  Browse   Add Server   Import
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  1 MCP · 1 needs sign-in
+  ❯ 1. ⚠ remote · Needs sign-in              ┌───────────────────────────────────────────────────────────────────────┐
+    2. + Add MCP tool…                       │  remote                                                               │
+                                             │  ──────────────────────────────────────────────────────────────────── │
+                                             │  Status     ⚠ Needs sign-in                                           │
+                                             │  Transport  Online service                                            │
+                                             │  Auth       Account: Sign-in needed                                   │
+                                             │  Tools      0 loaded                                                  │
+                                             │  Config     /fixture/mcp.json                                         │
+                                             │  Sign in with your browser or enter an API key.                       │
+                                             │  ⚠ Sign-in needed                                                     │
+                                             │  Sign in with your browser or paste an API key to finish connecting.  │
+                                             │  Quick fix: press s (Sign in)                                         │
+                                             │  Actions (click or → then Enter):                                     │
+                                             │    Sign in…                                                           │
+                                             │    Connect now                                                        │
+                                             │    View tools (0)                                                     │
+                                             │    API keys & headers (0)                                             │
+                                             │    Edit web address…                                                  │
+                                             │    Test connection                                                    │
+                                             │    Turn off                                                           │
+                                             │    Remove…                                                            │
+                                             └───────────────────────────────────────────────────────────────────────┘
+  ↑/↓ select · → actions · / filter · f refresh · Esc close"
 `;

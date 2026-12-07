@@ -1,16 +1,8 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Select model
+  Select model                                                           ✕ Esc
+  [All Models (1)]  Recent (0)   + Add Model
+  Tab/Shift+Tab switch · Click any tab
+  Active: sample-model · Effort: default · 1 account
   ←/→ effort: default (low · high)
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Search models or providers                                             │
@@ -20,5 +12,13 @@
     Other
       + Connect custom or other provider…  Open provider setup and custom end…
 
-  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc
-  close
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  Enter select · ←/→ effort · Ctrl+E effort · Ctrl+R refresh · Ctrl+A add ·
+  Esc close

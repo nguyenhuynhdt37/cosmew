@@ -38,7 +38,7 @@ export function EnvEditor(props: {
   const task = useSetupTask();
   const headers = () => props.server.transport === 'http';
   const values = () => (headers() ? props.server.headers : props.server.env) ?? [];
-  const title = () => (headers() ? 'HTTP headers' : 'Environment variables');
+  const title = () => (headers() ? 'API keys & headers' : 'API keys & settings');
   const canSecure = () => values().some(item => item.kind === 'plain' && item.value === undefined);
   const [stage, setStage] = createSignal<Stage>(props.initialKey ? 'value' : 'list');
   const [key, setKey] = createSignal(props.initialKey ?? '');
@@ -266,7 +266,9 @@ export function EnvEditor(props: {
           title={title()}
           body={
             <Show when={!values().length}>
-              <TextLine>{headers() ? 'No headers configured.' : 'No variables configured.'}</TextLine>
+              <TextLine>
+                {headers() ? 'No API keys or headers configured yet.' : 'No API keys or settings configured yet.'}
+              </TextLine>
             </Show>
           }
           options={

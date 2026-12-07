@@ -22,7 +22,6 @@ import {createHandlers} from './handlers';
 import {verificationHttpHandler, verificationTerminalHandler} from './handlers/verification-probes';
 import type {ToolHandler} from './handlers/types';
 import {verificationPlanDescriptor} from './handlers/verification-plan';
-import {verificationQaDescriptor} from './handlers/verification-qa';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
 import {mcpResourceHandler} from './handlers/mcp-resource';
@@ -75,10 +74,32 @@ export class ToolRegistry {
 }
 
 /** Exact names only: no native-runtime aliases, fallbacks or unregistered handlers. */
+const TOOL_NAME_HINTS: Readonly<Record<string, string>> = {
+  bash: 'exec_command',
+  shell: 'exec_command',
+  run_command: 'exec_command',
+  execute_command: 'exec_command',
+  view_file: 'read',
+  read_file: 'read',
+  edit_file: 'edit',
+  str_replace_editor: 'edit',
+  str_replace: 'edit',
+  write_file: 'write',
+  create_file: 'write',
+  search_files: 'grep',
+  ripgrep: 'grep',
+  find_files: 'glob',
+  list_files: 'glob',
+  ls: 'glob',
+  todowrite: 'update_plan',
+  todo_write: 'update_plan',
+};
+
 export class ToolRouter {
   constructor(
     private readonly registry: ToolRegistry,
     private readonly mcp?: McpToolSource,
+    private readonly isVisible?: (name: string) => boolean,
   ) {}
   resolve(name: string): {handler: ToolHandler} | ToolOutput {
     const dynamic = this.mcp?.resolve(name);
@@ -94,21 +115,34 @@ export class ToolRouter {
       return {handler: dynamic};
     }
     const entry = this.registry.get(name);
-    if (!entry || !entry.exposed)
+    if (!entry || !entry.exposed) {
+      const lower = name.toLowerCase();
+      const hint = Object.hasOwn(TOOL_NAME_HINTS, lower) ? TOOL_NAME_HINTS[lower] : undefined;
+      const content =
+        hint && this.isHintAvailable(hint)
+          ? `Unknown tool "${name}". Use "${hint}" instead.`
+          : `Unknown tool "${name}". Available: ${this.names().join(', ')}.`;
       return {
         status: 'error',
         code: 'UNKNOWN_TOOL',
-        content: `Unknown tool "${name}". Available: ${this.names().join(', ')}.`,
+        content,
       };
+    }
     if (!entry.handler.available())
       return (
         entry.handler.unavailable ?? {status: 'error', code: 'TOOL_UNAVAILABLE', content: 'The tool is unavailable.'}
       );
     return {handler: entry.handler};
   }
+  private isHintAvailable(name: string): boolean {
+    const entry = this.registry.get(name);
+    if (!entry || !entry.exposed || !entry.handler.available()) return false;
+    return this.isVisible ? this.isVisible(name) : true;
+  }
   private names(): string[] {
     const extra: ToolDescriptor[] = this.mcp?.descriptors() ?? [];
-    return [...this.registry.descriptors().map(d => d.name), ...extra.map(d => d.name)];
+    const names = [...this.registry.descriptors().map(d => d.name), ...extra.map(d => d.name)];
+    return this.isVisible ? names.filter(name => this.isVisible!(name)) : names;
   }
 }
 
@@ -147,7 +181,7 @@ export class ToolDispatcher implements ToolPort {
     );
     this.orchestrator = new ToolOrchestrator(
       options,
-      new ToolRouter(this.registry, this.mcpTools),
+      new ToolRouter(this.registry, this.mcpTools, name => !isToolDiscoveryDenied(options, name)),
       this.probes,
       () => this.verificationBrowserTools(),
       platform => (platform === 'desktop' ? this.verificationDesktopTools() : this.verificationMobileTools()),
@@ -203,18 +237,6 @@ export class ToolDispatcher implements ToolPort {
   }
   verificationPlan() {
     return isToolDiscoveryDenied(this.options, 'verification_plan') ? undefined : verificationPlanDescriptor;
-  }
-
-  verificationQa(): ToolDescriptor | undefined {
-    const config = sandboxConfig(this.options);
-    if (
-      config.readOnly ||
-      config.permissionMode === 'plan' ||
-      this.options.analysisOnly?.() ||
-      isToolDiscoveryDenied(this.options, 'verify_qa')
-    )
-      return;
-    return verificationQaDescriptor;
   }
 
   verificationHasBackgroundTask(): boolean {

@@ -164,7 +164,13 @@ test('real SQLite import is read-only and the permission parser retains unknown 
 
 test('user preferences default for existing settings and round-trip independently of appearance', () => {
   const f = fixture();
-  const other = {theme: 'light', permissions: {deny: ['Read(secret)']}, verbose: 'invalid', autoFormat: 'invalid'};
+  const other = {
+    theme: 'light',
+    permissions: {deny: ['Read(secret)']},
+    verbose: 'invalid',
+    autoFormat: 'invalid',
+    displayMode: 'invalid',
+  };
   writeFileSync(f.path, JSON.stringify(other));
   const store = new FileAppearanceStore({stateDirectory: f.directory});
   const {client} = createClientFixture({userPreferencesStore: store});
@@ -175,9 +181,10 @@ test('user preferences default for existing settings and round-trip independentl
     showTurnDuration: true,
     learnFromMistakes: true,
     desktopNotifications: true,
+    displayMode: 'fullscreen',
   });
   client.updateUserPreferences({autoCompact: false, autoFormat: false, verbose: true});
-  client.updateUserPreferences({showTurnDuration: false, desktopNotifications: false});
+  client.updateUserPreferences({showTurnDuration: false, desktopNotifications: false, displayMode: 'inline'});
   const restarted = new FileAppearanceStore({stateDirectory: f.directory});
   expect(restarted.readPreferences()).toEqual({
     autoCompact: false,
@@ -186,6 +193,7 @@ test('user preferences default for existing settings and round-trip independentl
     showTurnDuration: false,
     learnFromMistakes: true,
     desktopNotifications: false,
+    displayMode: 'inline',
   });
   expect(JSON.parse(readFileSync(f.path, 'utf8'))).toMatchObject({
     ...other,
@@ -194,6 +202,7 @@ test('user preferences default for existing settings and round-trip independentl
     verbose: true,
     showTurnDuration: false,
     desktopNotifications: false,
+    displayMode: 'inline',
   });
 });
 
@@ -282,8 +291,21 @@ test('verification is Off by default and updating its mode preserves the user bu
     }),
   );
   expect(store.readVerification()).toEqual({mode: 'strict', budget: {maxSteps: 2}});
-  store.writeVerificationMode('adaptive');
+  store.writeVerificationMode('strict');
   const restarted = new FileAppearanceStore({stateDirectory: f.directory});
-  expect(restarted.readVerification()).toEqual({mode: 'adaptive', budget: {maxSteps: 2}});
+  expect(restarted.readVerification()).toEqual({mode: 'strict', budget: {maxSteps: 2}});
   expect(restarted.readPreferences().autoCompact).toBe(false);
+
+  for (const legacyMode of ['light', 'adaptive'] as const) {
+    writeFileSync(
+      f.path,
+      JSON.stringify({
+        verification: {mode: legacyMode, budget: {maxSteps: 3}},
+      }),
+    );
+    expect(new FileAppearanceStore({stateDirectory: f.directory}).readVerification()).toEqual({
+      mode: 'off',
+      budget: {maxSteps: 3},
+    });
+  }
 });

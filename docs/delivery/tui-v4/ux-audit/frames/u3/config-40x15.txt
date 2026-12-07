@@ -1,5 +1,3 @@
-
-          /model · /resume · /help
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
  Settings
  Status [Config] Usage Stats
@@ -10,6 +8,8 @@
    Verbose              OFF
    Show turn duration   ON
    Format edited files  ON
+   Display mode         FULLSCREEN
      ↓ 51 more
+
  ↑/↓ move · ←/→ change · / search
- Tab pages · Ctrl+G scope · Esc
+ Tab pages · Ctrl+G scope · Esc close

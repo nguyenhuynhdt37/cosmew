@@ -20,6 +20,7 @@ import {
   itemPresentation,
   liveTail,
 } from '../../../core/features/transcript/presentation';
+import {formatTurnFileChanges, summarizeTurnFileChanges} from '../../../core/features/transcript/progress';
 import {
   singleLineSearchExcerpt,
   splitSearchHighlights,
@@ -153,6 +154,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
       if (current.streaming && props.showSpinner !== false) add('spinner');
       if (current.errorText) add('error');
       if (current.notices?.length) add('notices');
+      if (!props.detailed && !current.streaming && summarizeTurnFileChanges(current)) add('file-changes');
       if (
         props.showTurnDuration !== false &&
         !current.streaming &&
@@ -414,7 +416,11 @@ export function TranscriptItem(props: TranscriptItemProps) {
               </Show>
               <Show when={entry().kind === 'interrupted'}>
                 <ResultLine width={width()}>
-                  <Text color={ui.color('dim')}>Interrupted · What should Cosmew do instead?</Text>
+                  <Text color={ui.color('dim')}>
+                    {width() >= 58
+                      ? 'Interrupted · What should Cosmew do instead? (Type to redirect, or /undo to revert)'
+                      : 'Interrupted · What should Cosmew do instead?'}
+                  </Text>
                 </ResultLine>
               </Show>
               <Show when={entry().kind === 'spinner'}>
@@ -443,24 +449,30 @@ export function TranscriptItem(props: TranscriptItemProps) {
                         </Box>
                       </Box>
                       <For each={lines().slice(1)}>
-                        {line => (
-                          <Box paddingLeft={Math.min(2, width())} minWidth={0}>
-                            <Show
-                              when={props.searchQuery && textMatchesQuery(safeText(line), props.searchQuery)}
-                              fallback={
-                                <TextLine width={detailWidth()} color={color(textRoles.body.token)}>
-                                  {line}
-                                </TextLine>
-                              }
-                            >
-                              <Box width={detailWidth()} minWidth={0}>
-                                <Text wrap="wrap" color={color(textRoles.body.token)}>
-                                  {paintMatched(line)}
-                                </Text>
-                              </Box>
-                            </Show>
-                          </Box>
-                        )}
+                        {line => {
+                          const isActionHint = /^(?:Use |Run |Wait |Check |Up then Enter|The partial response )/.test(
+                            line,
+                          );
+                          const lineColor = color(isActionHint ? 'accent' : textRoles.body.token);
+                          return (
+                            <Box paddingLeft={Math.min(2, width())} minWidth={0}>
+                              <Show
+                                when={props.searchQuery && textMatchesQuery(safeText(line), props.searchQuery)}
+                                fallback={
+                                  <TextLine width={detailWidth()} color={lineColor}>
+                                    {line}
+                                  </TextLine>
+                                }
+                              >
+                                <Box width={detailWidth()} minWidth={0}>
+                                  <Text wrap="wrap" color={lineColor}>
+                                    {paintMatched(line)}
+                                  </Text>
+                                </Box>
+                              </Show>
+                            </Box>
+                          );
+                        }}
                       </For>
                       <Show when={reported()?.[2]}>
                         {code => (
@@ -503,6 +515,21 @@ export function TranscriptItem(props: TranscriptItemProps) {
                     )}
                   </For>
                 </Show>
+              </Show>
+              <Show when={entry().kind === 'file-changes'}>
+                {(() => {
+                  const summary = createMemo(() => summarizeTurnFileChanges(item()));
+                  return (
+                    <Show when={summary()}>
+                      {changes => (
+                        <Text wrap="truncate-end" color={ui.color('dim')}>
+                          <Text color={ui.color('accent')}>{'Δ '}</Text>
+                          {formatTurnFileChanges(changes(), Math.max(1, width() - 2))}
+                        </Text>
+                      )}
+                    </Show>
+                  );
+                })()}
               </Show>
               <Show when={entry().kind === 'done'}>
                 <Text

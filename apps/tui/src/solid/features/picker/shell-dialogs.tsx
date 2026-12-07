@@ -17,13 +17,16 @@ import {ThemesDialog} from '../themes';
 import {HelpDialog} from '../help';
 import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
-import {ExtensionsDialog} from '../extensions';
+import {AgentsDialog} from '../agents';
+import {SkillsDialog} from '../skills';
 import {VerificationDialog} from '../verification';
 import {MemoryDialog} from '../memory';
-import {RewindDialog} from '../panels';
+import {HooksDialog, McpDialog, PluginsDialog, RewindDialog} from '../panels';
 import {UndoDialog} from '../undo';
 import {Usage, useUsage} from '../usage';
 import type {SettingsSection} from '../../../core/features/settings/logic';
+
+const INLINE_ROUTES = new Set(['effort', 'context', 'undo', 'themes', 'theme']);
 
 function ContextDialog(props: {width: number}) {
   const overlay = useOverlay();
@@ -73,7 +76,7 @@ export function useFeatureDialogs(options: {
       : undefined;
     const show = (id: string, content: () => JSX.Element) => {
       options.opened?.(id, route);
-      overlay.open(id, content);
+      overlay.open(id, content, INLINE_ROUTES.has(route) ? undefined : {fullScreen: true});
       return true;
     };
     switch (route) {
@@ -127,37 +130,48 @@ export function useFeatureDialogs(options: {
         ));
       case 'background-tasks':
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
-      case 'agents':
-      case 'skills':
-      case 'mcp':
-      case 'hooks':
-      case 'plugins': {
+      case 'mcp': {
+        const sub = args?.trim().toLowerCase();
         const initialTab =
-          route === 'mcp'
-            ? 'MCP'
-            : route === 'plugins'
-              ? 'Plugins'
-              : route === 'hooks'
-                ? 'Hooks'
-                : route === 'skills'
-                  ? 'Skills'
-                  : 'Agents';
-        skillOverrides = {};
+          sub === 'add' ? 'Add' : sub === 'browse' ? 'Browse' : sub === 'import' ? 'Import' : 'Installed';
         return show(route, () => (
-          <ExtensionsDialog
+          <McpDialog
             width={options.width()}
             initialTab={initialTab}
-            initialMcpAdd={route === 'mcp' && args === 'add'}
-            onSkillChange={changes => {
-              skillOverrides = changes;
-            }}
-            onFlushSkills={flushSkillOverrides}
-            onOpenPermissions={() => {
-              void open('permissions');
-            }}
+            initialAdd={sub === 'add'}
+            onClose={options.closePanel}
           />
         ));
       }
+      case 'plugins':
+        return show(route, () => <PluginsDialog width={options.width()} onClose={options.closePanel} />);
+      case 'hooks':
+        return show(route, () => (
+          <HooksDialog
+            width={options.width()}
+            onClose={options.closePanel}
+            onOpenPermissions={() => {
+              void open('permissions');
+            }}
+            onOpenPlugins={() => {
+              void open('plugins');
+            }}
+          />
+        ));
+      case 'skills':
+        skillOverrides = {};
+        return show(route, () => (
+          <SkillsDialog
+            width={options.width()}
+            onChange={changes => {
+              skillOverrides = changes;
+            }}
+            onFlush={flushSkillOverrides}
+            onClose={options.closePanel}
+          />
+        ));
+      case 'agents':
+        return show(route, () => <AgentsDialog width={options.width()} onClose={options.closePanel} />);
       case 'verification':
         return show(route, () => (
           <VerificationDialog
@@ -323,10 +337,7 @@ export function useFeatureDialogs(options: {
   });
   const close = async () => {
     const id = overlay.active?.id;
-    if (
-      (id === 'skills' || id === 'mcp' || id === 'hooks' || id === 'plugins' || id === 'agents') &&
-      !(await flushSkillOverrides())
-    ) {
+    if (id === 'skills' && !(await flushSkillOverrides())) {
       return;
     }
     if (id?.startsWith('plan:')) options.cancelTurn();

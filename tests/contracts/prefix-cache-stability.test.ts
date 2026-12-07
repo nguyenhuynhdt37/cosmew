@@ -331,6 +331,89 @@ test('activating dynamic mcp__* tools keeps explorationGuidance and turn instruc
   expect(seen[1]!.instructions).toBe(seen[0]!.instructions);
 });
 
+test('model-family prompts stay byte-identical across rounds and dynamic mcp__* activation for every model family', async () => {
+  const families = ['gpt-5.4', 'claude-sonnet-4-6', 'gemini-2.5-pro', 'deepseek-v3'] as const;
+  const baseDescriptors: ToolDescriptor[] = [
+    {name: 'read', description: 'Read file', capability: 'fs.read', inputSchema: {type: 'object'}},
+    {name: 'edit', description: 'Edit file', capability: 'fs.write', inputSchema: {type: 'object'}},
+    {name: 'exec_command', description: 'Run command', capability: 'process.execute', inputSchema: {type: 'object'}},
+    {
+      name: 'tool_search',
+      description: 'Search deferred MCP tools',
+      capability: 'fs.read',
+      inputSchema: {type: 'object'},
+    },
+  ];
+  const baseNames = baseDescriptors.map(tool => tool.name);
+  const dynamicDescriptor: ToolDescriptor = {
+    name: 'mcp__github__list_issues',
+    description: 'List GitHub issues',
+    capability: 'network.fetch',
+    inputSchema: {type: 'object'},
+  };
+  const seenByModel = new Map<string, string>();
+  const previewByModel = new Map<string, number>();
+
+  for (const modelId of families) {
+    const {store} = createStore();
+    const seen: ModelRequest[] = [];
+    let activated = false;
+
+    const model: ModelPort = {
+      generate: async () => {
+        throw new FutrynError('UNSUPPORTED');
+      },
+      async *stream(request): AsyncGenerator<ModelEvent> {
+        const idx = seen.push(structuredClone(request)) - 1;
+        if (idx === 0) {
+          yield {type: 'toolCallComplete', call: {id: 'ts0', name: 'tool_search', input: {query: 'github'}}};
+          yield {type: 'completed', finishReason: 'tool_calls', usage};
+          return;
+        }
+        if (idx === 1) {
+          yield {type: 'toolCallComplete', call: {id: 'r1', name: 'read', input: {path: 'app.ts'}}};
+          yield {type: 'completed', finishReason: 'tool_calls', usage};
+          return;
+        }
+        yield {type: 'textDelta', text: `Finished cleanly for ${modelId}.`};
+        yield {type: 'completed', finishReason: 'stop', usage};
+      },
+    };
+
+    const tools: ToolPort = {
+      descriptors: () => (activated ? [...baseDescriptors, dynamicDescriptor] : baseDescriptors),
+      invoke: async call => {
+        if (call.name === 'tool_search') {
+          activated = true;
+          return {callId: call.id, name: call.name, status: 'ok', content: 'Activated mcp__github__list_issues'};
+        }
+        return {callId: call.id, name: call.name, status: 'ok', content: 'export const ok = true;'};
+      },
+    };
+
+    const familySelection = {accountId: crypto.randomUUID(), modelId};
+    const conv = new Conversation(familySelection, model, store, undefined, tools);
+    const expectedInstructions = explorationGuidance(baseNames, {}, undefined, modelId);
+    previewByModel.set(modelId, conv.previewContext({role: 'user', content: 'Find GitHub issues'}, 0).estimateTokens);
+
+    for await (const _ of conv.send('Find GitHub issues')) {
+      /* drain */
+    }
+
+    expect(seen).toHaveLength(3);
+    expect(seen[0]!.tools?.some(t => t.name === 'mcp__github__list_issues')).toBe(false);
+    expect(seen[1]!.tools?.some(t => t.name === 'mcp__github__list_issues')).toBe(true);
+    expect(seen[2]!.tools?.some(t => t.name === 'mcp__github__list_issues')).toBe(true);
+    expect(seen[0]!.instructions).toBe(expectedInstructions);
+    expect(seen[1]!.instructions).toBe(seen[0]!.instructions);
+    expect(seen[2]!.instructions).toBe(seen[0]!.instructions);
+    seenByModel.set(modelId, seen[0]!.instructions!);
+  }
+
+  expect(new Set(seenByModel.values()).size).toBe(families.length);
+  expect(previewByModel.get('gemini-2.5-pro')!).toBeGreaterThan(previewByModel.get('gpt-5.4')!);
+});
+
 test('non-preemptive steering does not cancel an in-flight stream and delivers on the next round', async () => {
   const {store} = createStore();
   const seen: ModelRequest[] = [];

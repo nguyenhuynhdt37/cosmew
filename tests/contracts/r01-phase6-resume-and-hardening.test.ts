@@ -321,13 +321,13 @@ test('restart preserves a passed criterion, detects source drift and accepts fre
 test('session overrides persist across startup, inherit on fork and report a historical mode mismatch', async () => {
   await fixture(async f => {
     const {id, client} = await f.seed();
-    client.setVerificationMode('light');
+    client.setVerificationMode('off');
     const forkId = client.forkSession().id;
     await f.restart();
     const resumed = f.makeClient();
     resumed.resumeSession(id);
     expect(await resumed.checkVerificationFreshness()).toMatchObject({
-      mode: 'light',
+      mode: 'off',
       settingsMode: 'off',
       resumedFromMode: 'strict',
     });
@@ -340,7 +340,7 @@ test('session overrides persist across startup, inherit on fork and report a his
     });
     expect(resumed.listSessions().find(s => s.id === id)?.verification).toMatchObject({mode: 'strict', status: 'pass'});
     resumed.resumeSession(forkId);
-    expect(resumed.verification().mode).toBe('light');
+    expect(resumed.verification().mode).toBe('off');
   });
 }, 15_000);
 
@@ -376,16 +376,45 @@ test('Off resume without a verdict performs zero fingerprint captures', async ()
 test('the user mode store keeps the 200 most recently updated overrides', () => {
   const stateDirectory = mkdtempSync(join(tmpdir(), 'cosmew-phase6-modes-'));
   try {
-    const modes = Object.fromEntries(Array.from({length: 200}, () => [crypto.randomUUID(), 'light']));
+    const modes = Object.fromEntries(Array.from({length: 200}, () => [crypto.randomUUID(), 'off']));
     const [first, second] = Object.keys(modes);
     writeFileSync(join(stateDirectory, 'settings.json'), JSON.stringify({sessionVerificationModes: modes}));
     const store = new FileAppearanceStore({stateDirectory});
-    store.writeSessionVerificationMode(first!, 'adaptive');
-    store.writeSessionVerificationMode(crypto.randomUUID(), 'strict');
+    store.writeSessionVerificationMode(first!, 'strict');
+    store.writeSessionVerificationMode(crypto.randomUUID(), 'off');
     const stored = new FileAppearanceStore({stateDirectory}).readSessionVerificationModes();
     expect(Object.keys(stored)).toHaveLength(200);
-    expect(stored[first!]).toBe('adaptive');
+    expect(stored[first!]).toBe('strict');
     expect(stored[second!]).toBeUndefined();
+  } finally {
+    rmSync(stateDirectory, {recursive: true, force: true});
+  }
+});
+
+test('legacy light and adaptive modes in user settings and session overrides normalize to off', () => {
+  const stateDirectory = mkdtempSync(join(tmpdir(), 'cosmew-phase6-legacy-modes-'));
+  try {
+    const lightId = crypto.randomUUID();
+    const adaptiveId = crypto.randomUUID();
+    const strictId = crypto.randomUUID();
+    writeFileSync(
+      join(stateDirectory, 'settings.json'),
+      JSON.stringify({
+        verification: {mode: 'adaptive'},
+        sessionVerificationModes: {
+          [lightId]: 'light',
+          [adaptiveId]: 'adaptive',
+          [strictId]: 'strict',
+        },
+      }),
+    );
+    const store = new FileAppearanceStore({stateDirectory});
+    expect(store.readVerification().mode).toBe('off');
+    expect(store.readSessionVerificationModes()).toEqual({
+      [lightId]: 'off',
+      [adaptiveId]: 'off',
+      [strictId]: 'strict',
+    });
   } finally {
     rmSync(stateDirectory, {recursive: true, force: true});
   }

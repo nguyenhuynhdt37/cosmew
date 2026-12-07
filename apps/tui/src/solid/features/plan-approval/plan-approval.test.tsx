@@ -2,6 +2,7 @@
 import {afterEach, expect, test} from 'bun:test';
 import type {JSX} from '@opentui/solid';
 import {LiveDialog} from '../../ui/dialog-layout';
+import {stringCells} from '../../ui';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {PlanApprovalDialog} from './index';
 import {renderSolid} from '../../testing/render-solid';
@@ -340,4 +341,79 @@ test('plan approval displays proposal title/revision, keeps feedback preview acr
 
   abort.abort();
   expect(await cancelled).toBe('CANCELLED');
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('plan approval option click only highlights; footer clicks trigger Enter, Ctrl+G editor, and Esc cancel', async () => {
+  const {fixture, abort, pending} = setup();
+  const edited: string[] = [];
+  const view = await renderDialog(
+    () => (
+      <PlanApprovalDialog
+        width={80}
+        visibleRows={2}
+        onCancel={() => abort.abort()}
+        onEdit={async text => {
+          edited.push(text);
+          return '# Edited via footer click';
+        }}
+      />
+    ),
+    {fixture},
+  );
+  await view.flush();
+
+  // Clicking ctrl+g on footer opens external editor without approving or changing mode.
+  const editPos = locateText(view.frame(), 'ctrl+g to edit in $EDITOR');
+  await view.mockMouse.click(editPos.col, editPos.row);
+  await view.flush();
+  expect(edited).toHaveLength(1);
+  expect(fixture.client.pendingPlanApproval()?.plan).toBe('# Edited via footer click');
+  expect(fixture.client.permissionMode()).toBe('plan');
+
+  // Clicking option 2 only highlights; plan remains pending until clicking Enter to select on footer.
+  const manualPos = locateText(view.frame(), '2. Yes, manually approve edits');
+  await view.mockMouse.click(manualPos.col, manualPos.row);
+  await view.flush();
+  expect(view.frame()).toContain('❯ 2. Yes, manually approve edits');
+  expect(fixture.client.pendingPlanApproval()).not.toBeNull();
+  expect(fixture.client.permissionMode()).toBe('plan');
+
+  const confirmPos = locateText(view.frame(), 'Enter to select');
+  await view.mockMouse.click(confirmPos.col, confirmPos.row);
+  await view.flush();
+  expect(await pending).toEqual({kind: 'approved', mode: 'manual', plan: '# Edited via footer click'});
+  expect(fixture.client.permissionMode()).toBe('default');
+
+  // Esc cancel clears feedback first, then Esc to cancel aborts plan approval.
+  const second = setup();
+  const cancelled = second.pending.catch(error => error.code);
+  const view2 = await renderDialog(() => <PlanApprovalDialog width={80} onCancel={() => second.abort.abort()} />, {
+    fixture: second.fixture,
+  });
+  await view2.flush();
+  const feedbackPos = locateText(view2.frame(), '3. Tell Cosmew what to change');
+  await view2.mockMouse.click(feedbackPos.col, feedbackPos.row);
+  await view2.flush();
+  await view2.press('Split step 2');
+  expect(view2.frame()).toContain('Enter request changes · Esc cancel');
+
+  const clearPos = locateText(view2.frame(), 'Esc cancel');
+  await view2.mockMouse.click(clearPos.col, clearPos.row);
+  await view2.flush();
+  expect(second.fixture.client.pendingPlanApproval()).not.toBeNull();
+  expect(view2.frame()).toContain('Enter to select · Esc to cancel');
+
+  const cancelPos = locateText(view2.frame(), 'Esc to cancel');
+  await view2.mockMouse.click(cancelPos.col, cancelPos.row);
+  await view2.flush();
+  expect(await cancelled).toBe('CANCELLED');
+  expect(second.fixture.client.permissionMode()).toBe('plan');
 });

@@ -674,3 +674,86 @@ test('like Codex no output cap is sent unless asked for, and an asked cap is cla
   expect(await sent({contextLimit: 400_000, outputLimit: 8_000}, 50_000)).toBe(8_000);
   expect(await sent({contextLimit: 400_000}, 2_000)).toBe(2_000);
 });
+
+const replayAccountId = crypto.randomUUID();
+const responsesReplay = (text: string, phase: 'commentary' | 'final_answer', u = usage(10, 5)): ModelEvent[] => [
+  {type: 'textDelta', text},
+  {
+    type: 'providerReplay',
+    replay: {
+      version: 1,
+      providerId: 'openai',
+      accountId: replayAccountId,
+      protocol: 'responses',
+      modelId: 'fixture',
+      endpointHash: 'a'.repeat(64),
+      parts: [{type: 'text', text, metadata: {phase}}],
+    },
+  },
+  {type: 'usage', usage: u},
+  {type: 'completed', finishReason: 'stop', usage: u},
+];
+
+test('commentary-only stop response continues with a runtime notice until tool execution and final answer', async () => {
+  const h = harness((_, attempt) => {
+    if (attempt === 0) return responsesReplay('Checking the repository files first.', 'commentary');
+    if (attempt === 1) return callRead('c-read', 'a.txt');
+    return responsesReplay('Completed the inspection cleanly.', 'final_answer');
+  });
+
+  const events = await h.send();
+  expect(h.requests).toHaveLength(3);
+  expect(h.invoked.map(c => c.id)).toEqual(['c-read']);
+  expect(h.requests[1]!.messages).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({role: 'assistant', content: 'Checking the repository files first.'}),
+      expect.objectContaining({role: 'user', content: expect.stringContaining('Continuation reminder')}),
+    ]),
+  );
+  expect(events.at(-1)?.type).toBe('completed');
+  expect(h.receipt()).toMatchObject({outcome: 'completed', stopReason: 'completed'});
+});
+
+test('commentary-only stop responses stop safely after three continuations without throwing PROTOCOL', async () => {
+  const h = harness((_, attempt) => responsesReplay(`Still working update ${attempt}.`, 'commentary'));
+
+  const events = await h.send();
+  expect(h.requests).toHaveLength(4);
+  expect(h.invoked).toHaveLength(0);
+  for (let i = 1; i < 4; i++) {
+    expect(h.requests[i]!.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({role: 'user', content: expect.stringContaining('Continuation reminder')}),
+      ]),
+    );
+  }
+  expect(events.at(-1)?.type).toBe('completed');
+  expect(h.receipt()).toMatchObject({outcome: 'completed', stopReason: 'completed'});
+});
+
+test('a real tool call resets the commentary-only continuation budget', async () => {
+  const h = harness((_, attempt) => {
+    if (attempt < 3) return responsesReplay(`Pre-tool commentary ${attempt}.`, 'commentary');
+    if (attempt === 3) return callRead('r-reset', 'a.txt');
+    if (attempt < 7) return responsesReplay(`Post-tool commentary ${attempt}.`, 'commentary');
+    return responsesReplay('Final answer after reset.', 'final_answer');
+  });
+
+  const events = await h.send();
+  expect(h.invoked.map(c => c.id)).toEqual(['r-reset']);
+  expect(h.requests).toHaveLength(8);
+  expect(events.at(-1)?.type).toBe('completed');
+  expect(h.receipt()).toMatchObject({outcome: 'completed', stopReason: 'completed'});
+});
+
+test('non-pause endTurn=false responses are bounded and complete safely without looping forever', async () => {
+  const h = harness((_, attempt) => [
+    {type: 'textDelta', text: `Chunk ${attempt}.`},
+    {type: 'completed', finishReason: 'stop', endTurn: false, usage: usage(10, 5)},
+  ]);
+
+  const events = await h.send();
+  expect(h.requests).toHaveLength(6);
+  expect(events.at(-1)?.type).toBe('completed');
+  expect(h.receipt()).toMatchObject({outcome: 'completed', stopReason: 'completed'});
+});

@@ -98,8 +98,12 @@ export function useSetupMenu(
     {
       previous: () => setCursor(Math.max(0, cursor() - 1)),
       next: () => setCursor(Math.max(0, Math.min(rows().length - 1, cursor() + 1))),
-      submit,
-      close: back,
+      submit: () => {
+        submit();
+      },
+      close: () => {
+        back();
+      },
     },
     {isActive: active},
   );
@@ -195,7 +199,7 @@ export function SetupWarnings(props: {problems: readonly string[]}) {
   );
 }
 
-export function DiscardForm(props: {width: number; keep: () => void; discard: () => void}) {
+export function DiscardForm(props: {width: number; title?: string; keep: () => void; discard: () => void}) {
   const [cursor, setCursor] = createSignal(0);
   const rows: MenuRow[] = [
     {id: 'keep', label: 'Keep editing', choose: props.keep},
@@ -211,7 +215,7 @@ export function DiscardForm(props: {width: number; keep: () => void; discard: ()
   return (
     <SetupFrame
       width={props.width}
-      title="Discard this draft?"
+      title={props.title ?? 'Discard this draft?'}
       options={<SetupMenu width={props.width} rows={rows} cursor={cursor()} setCursor={setCursor} />}
     />
   );

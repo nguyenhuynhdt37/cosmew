@@ -1,19 +1,8 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks  [Skills]  Agents
-  Tab/Shift+Tab switch tabs
+  Skills                                                                 ✕ Esc
+  [All (1)]  Project (1)   Personal (0)   Built-in (0)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  1 skill · 1 enabled · ~10 tokens
   Source: .cosmew/skills/review/SKILL.md
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter skills…                                                         │
@@ -21,4 +10,15 @@
     Project
   ❯ /review [Enabled]  Review changes for regressions
 
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
   Space/Enter visibility · t sort · Esc save and close

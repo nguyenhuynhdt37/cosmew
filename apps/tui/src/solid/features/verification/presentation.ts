@@ -1,4 +1,5 @@
 import {
+  type StoredVerificationMode,
   type VerificationCriterion,
   type VerificationEvidence,
   type VerificationMode,
@@ -7,13 +8,13 @@ import {
   type VerificationVerdict,
 } from '@cosmew/contracts';
 
-export const verificationModes = ['off', 'light', 'adaptive', 'strict'] as const satisfies readonly VerificationMode[];
+export const verificationModes = ['off', 'strict'] as const satisfies readonly VerificationMode[];
 export const modeLabels = {
   off: {name: 'Off', cost: 'No extra requests'},
-  light: {name: 'Light', cost: 'Cheapest'},
-  adaptive: {name: 'Adaptive', cost: 'Recommended'},
+  light: {name: 'Light', cost: 'Legacy'},
+  adaptive: {name: 'Adaptive', cost: 'Legacy'},
   strict: {name: 'Strict', cost: 'May block'},
-} as const satisfies Record<VerificationMode, {name: string; cost: string}>;
+} as const satisfies Record<StoredVerificationMode, {name: string; cost: string}>;
 
 export const verdictLabels = {
   pass: {icon: '✔', title: 'Passed', tone: 'success'},

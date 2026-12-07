@@ -10,4 +10,4 @@
   2 -  console.log("Hello, World!");
   2 +  console.log("Hello, Cosmew!");
  To change this later, run /theme
- Enter to select
+ Enter select · s skip (Auto)

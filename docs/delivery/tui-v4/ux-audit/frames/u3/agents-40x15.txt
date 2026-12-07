@@ -1,15 +1,15 @@
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext MCP Plug Hook Skill [Agent]
-  Tab/Shift+Tab switch tabs
+  Agents
+  [All(2)] Runs(1) Types(1)
+  1 run · 1 type · 1 completed
     Child runs
   ❯ ✔ completed · Inspect parser tests
     explore · child-1 · 12s
     Types
     explore
-  Enter details · r refresh · Esc
-  close
+
+
+
+
+
+  Enter open · t log · Esc close

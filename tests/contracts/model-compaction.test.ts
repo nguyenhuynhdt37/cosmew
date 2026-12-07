@@ -381,7 +381,132 @@ test('summary generation uses its own bounded output reserve and keeps the turn 
     window: 100_000,
     maxEstimatedCostUSD: 0.25,
   });
-  expect(seen[0]).toMatchObject({maxOutputTokens: 4096, maxEstimatedCostUSD: 0.25, tools: []});
+  expect(seen[0]).toMatchObject({maxOutputTokens: 16_384, maxEstimatedCostUSD: 0.25, tools: []});
+});
+
+test('summarizeWithModel caps high reasoningEffort at medium and falls back cleanly on UNSUPPORTED', async () => {
+  const {summarizeWithModel} = await import('../../packages/core/src/context/model-compaction');
+  const seenHigh: ModelRequest[] = [];
+  const acceptMedium: ModelPort = {
+    async *stream(request) {
+      seenHigh.push(request);
+      yield* answer('medium effort handoff', SUMMARY_USAGE);
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  await summarizeWithModel({
+    model: acceptMedium,
+    selection: {accountId: 'a', modelId: 'm'},
+    visible: [{role: 'user', content: 'hello'}],
+    window: 100_000,
+    reasoningEffort: 'high',
+  });
+  expect(seenHigh.map(r => r.reasoningEffort)).toEqual(['medium']);
+
+  const seenFallback: ModelRequest[] = [];
+  const highOnly: ModelPort = {
+    async *stream(request) {
+      seenFallback.push(request);
+      if (request.reasoningEffort === 'medium') throw new FutrynError('UNSUPPORTED');
+      yield* answer('fallback high handoff', SUMMARY_USAGE);
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  const fallbackResult = await summarizeWithModel({
+    model: highOnly,
+    selection: {accountId: 'a', modelId: 'm'},
+    visible: [{role: 'user', content: 'hello'}],
+    window: 100_000,
+    reasoningEffort: 'high',
+  });
+  expect(seenFallback.map(r => r.reasoningEffort)).toEqual(['medium', 'high']);
+  expect(fallbackResult.text).toBe('fallback high handoff');
+
+  const seenSupportsOnly: ModelRequest[] = [];
+  const noEffortParam: ModelPort = {
+    async *stream(request) {
+      seenSupportsOnly.push(request);
+      if (request.reasoningEffort !== undefined) throw new FutrynError('UNSUPPORTED');
+      yield* answer('default effort handoff', SUMMARY_USAGE);
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  await summarizeWithModel({
+    model: noEffortParam,
+    selection: {accountId: 'a', modelId: 'm'},
+    visible: [{role: 'user', content: 'hello'}],
+    window: 100_000,
+    supportsReasoning: true,
+  });
+  expect(seenSupportsOnly.map(r => r.reasoningEffort)).toEqual(['medium', 'low', undefined]);
+});
+
+test('calibrated measured pressure avoids premature tool withdrawal when local ASCII estimate exceeds 85% but provider usage is 55%', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'hannes-calibrated-pressure-'));
+  const app = startup(home, {vault: memoryVault()});
+  cleanup.push(() => {
+    app.db.close();
+    rmSync(home, {recursive: true, force: true});
+  });
+  const asciiSource = 'export function compute(value: number): number { return value + 1; }\n';
+  const bigFile = asciiSource.repeat(760); // ~52.4 KB (~17.5k local tokens > 85% of 20k)
+  const smallFile = asciiSource.repeat(45); // ~3.1 KB (~1k local tokens)
+  const requests: ModelRequest[] = [];
+  let round = 0;
+  const model: ModelPort = {
+    async *stream(request) {
+      requests.push(request);
+      const current = round++;
+      if (current === 0) {
+        const local0 =
+          estimateTokens(request.messages) + estimateTokens(request.tools) + estimateTokens(request.instructions ?? '');
+        const measured0 = Math.max(1, Math.round(local0 * 0.62));
+        yield {type: 'toolCallComplete', call: {id: 'r1', name: 'read', input: {path: 'big.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage: usage(measured0, 20)};
+        return;
+      }
+      if (current === 1) {
+        yield {type: 'toolCallComplete', call: {id: 'r2', name: 'read', input: {path: 'small.ts'}}};
+        yield {type: 'completed', finishReason: 'tool_calls', usage: usage(11_000, 30)}; // 55% of 20_000
+        return;
+      }
+      yield* answer('Completed full ASCII inspection with tools still enabled.', usage(11_600, 40));
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  const tools: ToolPort = {
+    descriptors: () => [{name: 'read', description: 'read', inputSchema: {type: 'object'}, capability: 'fs.read'}],
+    invoke: async call => ({
+      callId: call.id,
+      name: call.name,
+      status: 'ok',
+      content: call.id === 'r1' ? bigFile : smallFile,
+    }),
+  };
+  const selection = {accountId: crypto.randomUUID(), modelId: 'fixture'};
+  const conversation = new Conversation(selection, model, app.conversations, undefined, tools, undefined, undefined, {
+    contextLimit: () => 20_000,
+    autoCompact: () => false,
+    sleep: async () => {},
+  });
+  const events: ModelEvent[] = [];
+  for await (const event of conversation.send('Inspect large ASCII source files')) events.push(event);
+  expect(events.at(-1)).toMatchObject({type: 'completed'});
+  expect(requests).toHaveLength(3);
+  expect(requests.some(isSummary)).toBe(false);
+  expect(hasEnabledTools(requests[1])).toBe(true);
+  expect(hasEnabledTools(requests[2])).toBe(true);
+  expect(requests[2]!.messages.find(m => m.toolCallId === 'r1')?.content).toBe(bigFile);
+  const receipt = app.conversations.get(conversation.id)?.turns?.at(-1);
+  expect(receipt?.stopReason).not.toBe('context_window');
 });
 
 test('the summarizer drops oversized older exchanges before the newest user request and tool result', async () => {

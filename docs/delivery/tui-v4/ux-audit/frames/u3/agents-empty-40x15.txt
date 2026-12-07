@@ -1,15 +1,15 @@
- ▀██▄██▀  /model · /resume · /help
-
-❯ /resume
-  ⎿  Resume cancelled
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext MCP Plug Hook Skill [Agent]
-  Tab/Shift+Tab switch tabs
+  Agents
+  [All(1)] Runs(0) Types(1)
+  0 runs · 1 type
   No child agents in this session.
   Ask Cosmew to delegate a task.
     Types
   ❯ explore
     Built-in · Read files
-  Enter details · r refresh · Esc
-  close
+
+
+
+
+
+  Enter open · r refresh · Esc close

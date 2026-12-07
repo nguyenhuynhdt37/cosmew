@@ -96,7 +96,6 @@ export interface TurnProjectorContext extends TurnSharedContext {
   readonly deliveredSteering: ReadonlySet<string>;
   anchorNotice(message: Message): void;
   pushNotices(...events: ModelEvent[]): void;
-  getVerificationReviewBudgetUsed(): {steps: number; calls: number};
   getLessonCorrection(): string | undefined;
   clearLessonCorrection(): void;
   addCompactionUsage(usage: Usage): void;
@@ -130,6 +129,8 @@ export class TurnProjector {
   /** Provider-measured tokens of the previous round: its input plus its output form the next prefix. */
   private lastInput: number | null | undefined;
   private lastOutput: number | null | undefined;
+  private lastPreparedEstimate: number | undefined;
+  private lastSampledEstimate: number | undefined;
   /** A model summary failed this turn: do not spend another request on it (the excerpt fallback applies). */
   private modelCompactionOff = false;
   /** When tool schemas consume most of a small context window, keep host guidance concise. */
@@ -173,6 +174,29 @@ export class TurnProjector {
   noteMeasuredUsage(inputTokens: number | null | undefined, outputTokens: number | null | undefined): void {
     this.lastInput = inputTokens;
     this.lastOutput = outputTokens;
+    this.lastSampledEstimate =
+      inputTokens !== null && inputTokens !== undefined && inputTokens > 0 ? this.lastPreparedEstimate : undefined;
+  }
+
+  private calibratedMeasure(estimate: number, round: number): number {
+    if (round <= 0) return estimate;
+    const measured = (this.lastInput ?? 0) + (this.lastOutput ?? 0);
+    if (
+      this.lastInput !== null &&
+      this.lastInput !== undefined &&
+      this.lastInput > 0 &&
+      this.lastSampledEstimate !== undefined &&
+      this.lastSampledEstimate > this.lastInput &&
+      estimate >= this.lastSampledEstimate
+    ) {
+      const rawRatio = this.lastInput / this.lastSampledEstimate;
+      if (rawRatio >= 0.4) {
+        const ratio = Math.max(0.5, rawRatio);
+        const delta = estimate - this.lastSampledEstimate;
+        return Math.ceil(measured + delta * ratio);
+      }
+    }
+    return Math.max(estimate, measured);
   }
 
   noteToolHeader(header: TurnToolHeader): void {
@@ -226,7 +250,6 @@ export class TurnProjector {
     round: number,
     recoveringOverflow: boolean,
     reportAuthorizationBlock?: AbortSignal,
-    disableTools = false,
   ): Promise<PreparedRequest> {
     const {ctx} = this;
     const {host, tools, flags, lessons, verification} = ctx;
@@ -238,10 +261,10 @@ export class TurnProjector {
       lessons.update(recovery, ledger);
       ctx.pushNotices(...lessons.drainNotices());
     }
-    if (verification && !disableTools && (round > 0 || ctx.deliveredSteering.size)) {
+    if (verification && (round > 0 || ctx.deliveredSteering.size)) {
       await verification.sync(ledger, ctx.signal);
     }
-    const withdrawTools = Boolean(ctx.getStop() || reportAuthorizationBlock || disableTools);
+    const withdrawTools = Boolean(ctx.getStop() || reportAuthorizationBlock);
     if (this.forked && this.inheritedHistory && !this.forkArchivesAvailable(this.forked, !withdrawTools)) {
       await this.restoreForkHistory();
     }
@@ -314,7 +337,6 @@ export class TurnProjector {
     const initialGuidanceText = guidance();
     const initialGuidanceTokens = this.instructionsTokenCount(initialGuidanceText);
 
-    const measuredPressure = round > 0 ? (this.lastInput ?? 0) + (this.lastOutput ?? 0) : 0;
     const economics = flags.cacheAwarePrune ? previousSample?.cache : undefined;
     const basePinned = flags.cacheAwarePrune ? this.pinnedToolOutputs(ledger) : undefined;
     const readPins = recoveringOverflow ? undefined : firstProjection?.pinned;
@@ -339,22 +361,21 @@ export class TurnProjector {
       ? (message: Message) => !isReadPinned(message) && canTruncate(message)
       : undefined;
 
-    const reviewUsed = ctx.getVerificationReviewBudgetUsed();
     let pruning = planCachePrune(
       projected.raw.slice(exactPrefixLength),
       economics && safeArchiveId
         ? {
             economics,
             usableWindow: this.window,
-            inputTokens: Math.max(measuredPressure, projected.tokens + offeredTokens + initialGuidanceTokens),
+            inputTokens: this.calibratedMeasure(projected.tokens + offeredTokens + initialGuidanceTokens, round),
             previousInputTokens: previousSample!.inputTokens,
             elapsedMs: Date.now() - previousSample!.sampledAt,
             remainingRounds: withdrawTools
               ? 0
               : Math.min(
                   Math.max(1, Math.min(8, round)),
-                  (ctx.budget.maxSteps ?? Infinity) - round - reviewUsed.steps,
-                  (ctx.budget.maxToolCalls ?? Infinity) - tools.executed - reviewUsed.calls,
+                  (ctx.budget.maxSteps ?? Infinity) - round,
+                  (ctx.budget.maxToolCalls ?? Infinity) - tools.executed,
                 ),
             unchangedPrefixTokens: index =>
               this.estimate(projected.raw.slice(0, exactPrefixLength + index)) + offeredTokens + initialGuidanceTokens,
@@ -379,7 +400,7 @@ export class TurnProjector {
         : pruning.messages;
       projected = this.updateProjection(nextRaw, exactPrefixLength);
       // The previous provider usage includes the larger prefix.
-      this.lastInput = this.lastOutput = undefined;
+      this.lastInput = this.lastOutput = this.lastSampledEstimate = undefined;
     }
 
     // Tool schemas are part of the request and can legitimately occupy most of a small model
@@ -391,10 +412,7 @@ export class TurnProjector {
     }
     const measuredInstructions = this.compactGuidance ? guidance() : initialGuidanceText;
     const measuredInstructionsTokens = this.instructionsTokenCount(measuredInstructions);
-    const measure = () => {
-      const estimate = projected.tokens + offeredTokens + measuredInstructionsTokens;
-      return Math.max(estimate, round > 0 ? (this.lastInput ?? 0) + (this.lastOutput ?? 0) : 0);
-    };
+    const measure = () => this.calibratedMeasure(projected.tokens + offeredTokens + measuredInstructionsTokens, round);
 
     if (ledger) {
       try {
@@ -416,7 +434,6 @@ export class TurnProjector {
     // Compact before considering tool withdrawal, using the same pressure threshold.
     if (
       !reportAuthorizationBlock &&
-      !disableTools &&
       (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) &&
       host.options.autoCompact?.() !== false
     ) {
@@ -551,6 +568,7 @@ export class TurnProjector {
       runtimeNotices,
       ledger,
       checkpointFrame: this.base ? this.base.frame : visible.frame,
+      measureEstimate: rawEstimate => this.calibratedMeasure(rawEstimate, round),
     });
     history = appended.history;
     estimate = appended.estimate;
@@ -561,11 +579,12 @@ export class TurnProjector {
       outputReserve: this.maxOutputTokens ?? 0,
       messages: history.length,
     };
-    if (context.estimateTokens >= this.window) {
+    if (this.calibratedMeasure(estimate, round) >= this.window) {
       ctx.setStop('context_window');
       throw new FutrynError('CONTEXT_LIMIT');
     }
 
+    this.lastPreparedEstimate = estimate;
     const tokenOptimization = auditTokenOptimization(source, history);
     const readVisibility = flags.readElision ? host.readVisibility : undefined;
     return {
@@ -646,9 +665,6 @@ export class TurnProjector {
       : forked
         ? structuredClone([...forked.tools])
         : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
-    if (verification?.hideVerificationMcpFromMain()) {
-      offered = offered.filter(tool => !browserProbeTool(tool.name) && !uiProbeTool(tool.name));
-    }
     const guidanceNames = offered.map(d => d.name);
     const analysisOnly = host.options.analysisOnly?.() === true;
     if (verification) {
@@ -815,7 +831,7 @@ export class TurnProjector {
       this.modelVisibleHistory(source, 0, params.safeArchiveId, params.canReadSource),
       0,
     );
-    this.lastInput = this.lastOutput = undefined;
+    this.lastInput = this.lastOutput = this.lastSampledEstimate = undefined;
     ctx.onCompacted();
     const tokensAfter = Math.max(
       projected.tokens +
@@ -908,7 +924,7 @@ export class TurnProjector {
       }
     }
     // Provider usage describes the larger request, so it is no longer a lower bound.
-    this.lastInput = this.lastOutput = undefined;
+    this.lastInput = this.lastOutput = this.lastSampledEstimate = undefined;
     return this.updateProjection(combined, exactPrefixLength, {
       reads: recutReads,
       size: recutSize,
@@ -924,6 +940,7 @@ export class TurnProjector {
     runtimeNotices: Set<number>;
     ledger: Ledger | undefined;
     checkpointFrame: LedgerFrame | undefined;
+    measureEstimate: (rawEstimate: number) => number;
   }): {
     history: Message[];
     estimate: number;
@@ -933,7 +950,7 @@ export class TurnProjector {
     const {ctx} = this;
     const {host, lessons} = ctx;
     let {history, historySize, estimate} = params;
-    const {headerTokens, runtimeNotices, ledger, checkpointFrame} = params;
+    const {headerTokens, runtimeNotices, ledger, checkpointFrame, measureEstimate} = params;
 
     let integrity: ContextIntegrityCounts | undefined;
     if (ledger) {
@@ -944,7 +961,7 @@ export class TurnProjector {
         ? appendMessageContextSize(historySize, history.length, restored.message, this.replayProfile)
         : historySize;
       let size = restored ? estimateUtf8Tokens(restoredSize.bytes) + restoredSize.media + headerTokens : estimate;
-      if (restored && size >= this.window) {
+      if (restored && measureEstimate(size) >= this.window) {
         // Keep the required check headers and reduce only page-able diagnostic detail.
         restored = ledgerFrame(missingLedgerItems(history, ledger, frames, this.window, 0).items);
         restoredSize = restored
@@ -952,7 +969,7 @@ export class TurnProjector {
           : historySize;
         size = restored ? estimateUtf8Tokens(restoredSize.bytes) + restoredSize.media + headerTokens : estimate;
       }
-      if (size >= this.window) {
+      if (measureEstimate(size) >= this.window) {
         ctx.record({type: 'context.integrity', counts});
         ctx.setStop('context_window');
         throw new FutrynError('CONTEXT_LIMIT');
@@ -978,7 +995,7 @@ export class TurnProjector {
         const message: Message = {role: 'user', content: hints.text};
         const nextSize = appendMessageContextSize(historySize, history.length, message, this.replayProfile);
         const size = estimateUtf8Tokens(nextSize.bytes) + nextSize.media + headerTokens;
-        if (size < this.window) {
+        if (measureEstimate(size) < this.window) {
           runtimeNotices.add(history.length);
           lessonNotice = {message, ids: hints.ids, correction: correction !== undefined};
           history = [...history, message];
@@ -1155,7 +1172,7 @@ export class TurnProjector {
     this.inheritedHistory = undefined;
     this.forkArchiveUnavailable = true;
     this.toolHeader = undefined;
-    this.lastInput = this.lastOutput = undefined;
+    this.lastInput = this.lastOutput = this.lastSampledEstimate = undefined;
     await this.loadProjectMessages();
   }
 
@@ -1402,7 +1419,14 @@ export class TurnProjector {
     const stop = getStop();
     const verificationInstruction = verification?.instruction();
     let base: string;
-    if (offeredNames.length) base = toolGuidance(offeredNames, budget, this.compactGuidance, verificationInstruction);
+    if (offeredNames.length)
+      base = toolGuidance(
+        offeredNames,
+        budget,
+        this.compactGuidance,
+        verificationInstruction,
+        this.ctx.host.selection.modelId,
+      );
     else if (stop || steps.length) base = budgetExhaustedNotice(stop);
     else
       base =

@@ -1,10 +1,29 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, For} from 'solid-js';
+import type {MouseEvent} from '@opentui/core';
+import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
-import {Box, safeText, TextLine, wrapText} from '../../ui';
+import {Box, PillBar, safeText, Text, TextLine, wrapText, type ActionPill} from '../../ui';
+import {markPanelControl} from '../../ui/panel-controls';
+
+export interface TaskOutputControls {
+  follow: () => void;
+  top: () => void;
+}
+
+function isPrimaryClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
+}
 
 /** A bounded live tail. Manual scrolling pauses follow; reaching the end resumes it. */
-export function TaskOutput(props: {text: string; width: number; visibleRows: number; onBack(): void}) {
+export function TaskOutput(props: {
+  text: string;
+  width: number;
+  visibleRows: number;
+  onBack(): void;
+  onControls?: (controls: TaskOutputControls | undefined) => void;
+}) {
+  const enabled = useInputEnabled();
   const lines = createMemo(() => wrapText(safeText(props.text.slice(-8192)) || '(No output yet)', props.width));
   const count = () => Math.max(1, props.visibleRows);
   const max = () => Math.max(0, lines().length - count());
@@ -22,31 +41,83 @@ export function TaskOutput(props: {text: string; width: number; visibleRows: num
   };
   const page = () => Math.max(1, Math.floor(count() / 2));
 
+  const controls: TaskOutputControls = {follow: bottom, top};
+  props.onControls?.(controls);
+  onCleanup(() => props.onControls?.(undefined));
+
   createKeybindings({
     Select: {
-      'select:previous': () => move(-1),
-      'select:next': () => move(1),
-      'select:pageUp': () => move(-page()),
-      'select:pageDown': () => move(page()),
-      'select:first': top,
-      'select:last': bottom,
-      'select:accept': () => props.onBack(),
+      'select:previous': () => {
+        move(-1);
+      },
+      'select:next': () => {
+        move(1);
+      },
+      'select:pageUp': () => {
+        move(-page());
+      },
+      'select:pageDown': () => {
+        move(page());
+      },
+      'select:first': () => {
+        top();
+      },
+      'select:last': () => {
+        bottom();
+      },
+      'select:accept': () => {
+        props.onBack();
+      },
       'select:cancel': () => {
         props.onBack();
       },
     },
     Scroll: {
-      'scroll:lineUp': () => move(-1),
-      'scroll:lineDown': () => move(1),
-      'scroll:pageUp': () => move(-page()),
-      'scroll:pageDown': () => move(page()),
-      'scroll:top': top,
-      'scroll:bottom': bottom,
+      'scroll:lineUp': () => {
+        move(-1);
+      },
+      'scroll:lineDown': () => {
+        move(1);
+      },
+      'scroll:pageUp': () => {
+        move(-page());
+      },
+      'scroll:pageDown': () => {
+        move(page());
+      },
+      'scroll:top': () => {
+        top();
+      },
+      'scroll:bottom': () => {
+        bottom();
+      },
     },
   });
 
   const followKey = useBindingLabel('Select', 'select:last');
   const visible = createMemo(() => lines().slice(start(), start() + count()));
+  const statusText = () =>
+    `${start() + 1}–${Math.min(lines().length, start() + count())}/${lines().length} · ${offset() === null ? 'following' : `${followKey()} follow`}`;
+  const statusPills = createMemo<ActionPill[]>(() => {
+    if (props.width < 30) return [];
+    const items: ActionPill[] = [];
+    if (start() > 0) {
+      items.push({
+        id: 'top',
+        label: '↑ Top',
+        onTrigger: top,
+      });
+    }
+    if (offset() !== null) {
+      items.push({
+        id: 'follow',
+        label: '⇣ Follow',
+        tone: 'accent',
+        onTrigger: bottom,
+      });
+    }
+    return items;
+  });
 
   return (
     <>
@@ -55,7 +126,7 @@ export function TaskOutput(props: {text: string; width: number; visibleRows: num
         width={props.width}
         minWidth={0}
         onMouseScroll={event => {
-          if (event.scroll) move(event.scroll.direction === 'up' ? -1 : 1);
+          if (enabled() && event.scroll) move(event.scroll.direction === 'up' ? -1 : 1);
         }}
       >
         <For each={visible()}>
@@ -66,9 +137,32 @@ export function TaskOutput(props: {text: string; width: number; visibleRows: num
           )}
         </For>
       </Box>
-      <TextLine width={props.width} wrap="truncate-end">
-        {`${start() + 1}–${Math.min(lines().length, start() + count())}/${lines().length} · ${offset() === null ? 'following' : `${followKey()} follow`}`}
-      </TextLine>
+      <Box
+        ref={markPanelControl}
+        flexDirection="row"
+        justifyContent="space-between"
+        width={props.width}
+        height={1}
+        overflow="hidden"
+        minWidth={0}
+      >
+        <Box
+          flexShrink={1}
+          minWidth={0}
+          onMouseDown={event => {
+            if (!isPrimaryClick(event) || offset() === null) return;
+            event.stopPropagation();
+            if (enabled()) bottom();
+          }}
+        >
+          <Text wrap="truncate-end">{safeText(statusText())}</Text>
+        </Box>
+        <Show when={statusPills().length > 0}>
+          <Box flexShrink={0} paddingLeft={1}>
+            <PillBar compact={props.width < 38 && statusPills().length > 1} wrap={false} items={statusPills()} />
+          </Box>
+        </Show>
+      </Box>
     </>
   );
 }

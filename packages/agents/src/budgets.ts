@@ -145,9 +145,11 @@ export function resolveSubagentModelAndEffort(options: {
       ? desiredEffort
       : found.model.defaultReasoningEffort && supportedEfforts.includes(found.model.defaultReasoningEffort)
         ? found.model.defaultReasoningEffort
-        : !cleanEffort && desiredEffort === 'low' && supportedEfforts.length > 0
-          ? pickLightestReasoningEffort(supportedEfforts)
-          : undefined;
+        : !cleanEffort && desiredEffort === 'medium' && supportedEfforts.includes('low')
+          ? 'low'
+          : !cleanEffort && desiredEffort === 'low' && supportedEfforts.length > 0
+            ? pickLightestReasoningEffort(supportedEfforts)
+            : undefined;
 
   return {
     ok: true,

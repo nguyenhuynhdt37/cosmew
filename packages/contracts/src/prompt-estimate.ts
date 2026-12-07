@@ -27,8 +27,32 @@ export interface PromptCacheEconomics {
 /** Internal metadata on the existing completion event. Symbol keys stay off JSONL and IPC. */
 export const SAMPLED_PROMPT = Symbol('sampled prompt');
 export type SampledPromptEvent = Extract<ModelEvent, {type: 'completed'}> & {
-  [SAMPLED_PROMPT]?: {replay: PromptReplayProfile; cache?: PromptCacheEconomics; keyRouting?: true};
+  [SAMPLED_PROMPT]?: {
+    replay: PromptReplayProfile;
+    cache?: PromptCacheEconomics;
+    keyRouting?: true;
+    commentaryOnly?: true;
+  };
 };
+
+/**
+ * Whether a Responses API replay contains only `commentary` text (no `final_answer` or unphased
+ * answer text).
+ */
+export function isCommentaryOnlyReplay(replay?: ProviderReplay): boolean {
+  if (!replay || replay.protocol !== 'responses' || !Array.isArray(replay.parts) || replay.parts.length === 0) {
+    return false;
+  }
+  let hasCommentary = false;
+  for (const part of replay.parts) {
+    if (part.type !== 'text') continue;
+    const phase = typeof part.metadata?.phase === 'string' ? part.metadata.phase : undefined;
+    if (phase === 'final_answer') return false;
+    if (phase === undefined && part.text.trim().length > 0) return false;
+    if (phase === 'commentary' && part.text.trim().length > 0) hasCommentary = true;
+  }
+  return hasCommentary;
+}
 
 /** Project only the assistant fields that can enter the wire input, with no duplicate replay text. */
 export function estimateAssistantInput(

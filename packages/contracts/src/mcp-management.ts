@@ -28,7 +28,7 @@ export interface McpManagedValue {
 export type McpCatalogRecipe =
   | {kind: 'remote'; url: string}
   | {kind: 'npm'; packageName: string; version: string; integrity?: string; bin?: string}
-  | {kind: 'manual'; reason: string};
+  | {kind: 'manual'; reason: string; suggestedSnippet?: string};
 export interface McpCatalogItem {
   id: string;
   name: string;
@@ -121,6 +121,7 @@ export type McpManagementAction =
       name: string;
       config: McpServerConfiguration;
       secrets?: Record<string, string>;
+      previewOriginName?: string;
       source?: 'manual' | 'registry' | 'recommended';
       catalogId?: string;
     }

@@ -49,8 +49,8 @@ async function setupInteractive() {
   return {home, ws, server, app, client, close};
 }
 
-test('CONTRACT_VERSION is 1.108 and guidance stays within prompt size budgets with all plan tools', () => {
-  expect(CONTRACT_VERSION).toBe('1.108');
+test('CONTRACT_VERSION is 1.110 and guidance stays within prompt size budgets with all plan tools', () => {
+  expect(CONTRACT_VERSION).toBe('1.110');
   const full = explorationGuidance([
     'read',
     'grep',
@@ -68,13 +68,16 @@ test('CONTRACT_VERSION is 1.108 and guidance stays within prompt size budgets wi
     'agent',
     'agent_message',
   ]);
-  expect(Buffer.byteLength(full)).toBeLessThanOrEqual(4800);
+  expect(Buffer.byteLength(full)).toBeLessThanOrEqual(9600);
   expect(full).toContain('write_plan');
   expect(full).toContain('exit_plan_mode');
 
   const auto = explorationGuidance(['read', 'grep', 'edit', 'enter_plan_mode']);
   expect(auto).toContain('enter_plan_mode');
-  expect(auto).toContain('complex multi-file features');
+  expect(auto).toContain('implement directly when the user asks to build or change code with clear goals');
+  expect(auto).toContain(
+    'call enter_plan_mode only when the user asks for a plan first or major architectural trade-offs are genuinely ambiguous',
+  );
 });
 
 test('auto plan .md lifecycle: enter_plan_mode -> write_plan (.md 0600 redacted) -> exit_plan_mode -> approve -> chat', async () => {

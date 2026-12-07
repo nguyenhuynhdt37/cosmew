@@ -450,7 +450,7 @@ test.each([
   ['done', 'completed', 0, 'off', '1.90'],
   ['blocked', 'blocked', 4, 'off', '1.90'],
   ['continue', 'budget_limited', 4, 'off', '1.90'],
-  ['done', 'completed', 0, 'adaptive', '1.98'],
+  ['done', 'completed', 0, 'strict', '1.98'],
 ] as const)(
   'headless evaluator decision %s yields %s and exits %d in %s',
   async (decision, status, code, mode, version) => {

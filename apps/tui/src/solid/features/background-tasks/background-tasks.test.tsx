@@ -7,6 +7,7 @@ import {ThemeEngine} from '../../../theme/theme';
 import {settle} from '../../../solid/testing/wait';
 import {dialogFixture, selection, session} from '../../../core/features/picker/test-fixture';
 
+import {LiveDialog} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
 import {BackgroundTasksDialog} from '.';
 import {AgentConversation} from './conversation';
@@ -394,5 +395,598 @@ test('AgentConversation live-refreshes remote session transcript while subagent 
     expect(view.frame()).toContain('Remote message 2');
   } finally {
     await view.unmount();
+  }
+});
+
+const locate = (frame: string, needle: string) => {
+  const lines = frame.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const index = lines[row]!.indexOf(needle);
+    if (index >= 0) return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+  }
+  throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+};
+
+test('TaskOutput dialog exposes clickable BreadcrumbBar Stop/Back and ClickableFooterBar Follow/Stop/Back', async () => {
+  const stopped: string[] = [];
+  const item: BackgroundTask = {
+    id: 'shell-1',
+    kind: 'shell',
+    status: 'running',
+    description: 'Run test suite',
+    startedAt: '2026-11-29T00:00:00.000Z',
+    outputTail: Array.from({length: 18}, (_, i) => `log-line-${i}`).join('\n'),
+  };
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => [item],
+    stopBackgroundTask: async id => {
+      stopped.push(id);
+      return true;
+    },
+  });
+  fixture.client.createSession();
+
+  const view = await renderSolid(() => <BackgroundTasksDialog width={80} visibleRows={4} />, {
+    client: fixture.client,
+    width: 80,
+    rows: 24,
+  });
+  try {
+    await view.press('\r');
+    expect(view.frame()).toContain('← Tasks / Run test suite');
+    expect(view.frame()).toContain('[■ Stop]');
+    expect(view.frame()).toContain('log-line-17');
+
+    // Scroll to top using [↑ Top], then resume tail by clicking footer Follow action
+    const topPos = locate(view.frame(), '[↑ Top]');
+    await view.mockMouse.click(topPos.column + 2, topPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('log-line-0');
+
+    const followFooterPos = locate(view.frame(), 'follow latest');
+    await view.mockMouse.click(followFooterPos.column + 2, followFooterPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('log-line-17');
+    expect(view.frame()).toContain('following');
+
+    // Click [■ Stop] pill on BreadcrumbBar
+    const stopPos = locate(view.frame(), '[■ Stop]');
+    await view.mockMouse.click(stopPos.column + 2, stopPos.row, 0);
+    await view.flush();
+    expect(stopped).toEqual(['shell-1']);
+    expect(view.frame()).toContain('Stopping task');
+
+    // Click ← Tasks on BreadcrumbBar to return to list
+    const backPos = locate(view.frame(), '← Tasks');
+    await view.mockMouse.click(backPos.column + 2, backPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('Background tasks & agents');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('AgentConversation toolbar clicks trigger Back, Switch, Stop, Message, Detailed, Follow and stay bounded at 40x15', async () => {
+  const switches: number[] = [];
+  let backs = 0;
+  let stops = 0;
+  const messages = [
+    {
+      role: 'assistant' as const,
+      content: 'FIRST_ENTRY',
+      toolCalls: [{id: 't1', name: 'read', input: {path: 'src/app.ts'}}],
+      revision: 1,
+      state: 'committed' as const,
+    },
+    {
+      role: 'tool' as const,
+      toolName: 'read',
+      toolCallId: 't1',
+      content: 'DETAILED_TOOL_BODY',
+      revision: 1,
+      state: 'committed' as const,
+    },
+    ...Array.from({length: 18}, (_, idx) => ({
+      role: 'assistant' as const,
+      content: `MSG_${idx}`,
+      revision: 1,
+      state: 'committed' as const,
+    })),
+  ];
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'parent', selection, messages: []}),
+    subagents: () => [
+      {
+        id: 'agent-1',
+        parentConversationId: 'parent',
+        parentTurnId: null,
+        callId: 'c1',
+        depth: 1,
+        agentType: 'explore',
+        description: 'Inspect layout',
+        selection,
+        forkContext: false,
+        background: true,
+        status: 'running',
+        toolCount: 1,
+        usage: null,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        finishedAt: null,
+        steps: [],
+        summary: '',
+      },
+    ],
+    getSession: id => ({...session, id, messages}),
+  });
+  fixture.client.createSession();
+
+  const view = await renderSolid(
+    () => (
+      <AgentConversation
+        task={{
+          id: 'agent-1',
+          kind: 'agent',
+          status: 'running',
+          description: 'Inspect layout',
+          outputTail: '',
+          startedAt: '2026-11-29T00:00:00.000Z',
+        }}
+        width={100}
+        onBack={() => {
+          backs++;
+        }}
+        onStop={() => {
+          stops++;
+        }}
+        onSwitch={delta => {
+          switches.push(delta);
+        }}
+        agentPosition="1/2"
+      />
+    ),
+    {client: fixture.client, width: 100, rows: 24},
+  );
+  try {
+    expect(view.frame()).toContain('[← Back]');
+    expect(view.frame()).toContain('[◀]');
+    expect(view.frame()).toContain('[▶]');
+    expect(view.frame()).toContain('[■ Stop]');
+    expect(view.frame()).toContain('[✎ Message]');
+    expect(view.frame()).toContain('[☷ Detailed]');
+
+    // Click [◀] and [▶]
+    const prevPos = locate(view.frame(), '[◀]');
+    await view.mockMouse.click(prevPos.column + 1, prevPos.row, 0);
+    await view.flush();
+    const nextPos = locate(view.frame(), '[▶]');
+    await view.mockMouse.click(nextPos.column + 1, nextPos.row, 0);
+    await view.flush();
+    expect(switches).toEqual([-1, 1]);
+
+    // Scroll to top -> [⇣ Follow] appears; click [☷ Detailed] reveals tool body; click [⇣ Follow] jumps to tail
+    await view.press('\x1b[H');
+    expect(view.frame()).toContain('FIRST_ENTRY');
+    expect(view.frame()).toContain('[⇣ Follow]');
+    expect(view.frame()).not.toContain('DETAILED_TOOL_BODY');
+
+    const detailedPos = locate(view.frame(), '[☷ Detailed]');
+    await view.mockMouse.click(detailedPos.column + 2, detailedPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('DETAILED_TOOL_BODY');
+
+    const followPos = locate(view.frame(), '[⇣ Follow]');
+    await view.mockMouse.click(followPos.column + 2, followPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('MSG_17');
+    expect(view.frame()).toContain('following');
+
+    // Click [✎ Message] enters compose mode; clicking [■ Stop] while composing is ignored
+    const msgPos = locate(view.frame(), '[✎ Message]');
+    await view.mockMouse.click(msgPos.column + 2, msgPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('Message: ▏');
+    const stopWhileCompose = locate(view.frame(), '[■ Stop]');
+    await view.mockMouse.click(stopWhileCompose.column + 2, stopWhileCompose.row, 0);
+    await view.flush();
+    expect(stops).toBe(0);
+    await view.press('\x1b');
+
+    // Click [■ Stop] and [← Back] outside compose mode
+    const stopPos = locate(view.frame(), '[■ Stop]');
+    await view.mockMouse.click(stopPos.column + 2, stopPos.row, 0);
+    await view.flush();
+    expect(stops).toBe(1);
+
+    const backPos = locate(view.frame(), '[← Back]');
+    await view.mockMouse.click(backPos.column + 2, backPos.row, 0);
+    await view.flush();
+    expect(backs).toBe(1);
+  } finally {
+    await view.unmount();
+  }
+
+  // Narrow 40x15 check: no line overflows 40 columns and height fits
+  const narrow = await renderSolid(
+    () => (
+      <AgentConversation
+        task={{
+          id: 'agent-1',
+          kind: 'agent',
+          status: 'running',
+          description: 'Inspect layout in narrow terminal viewport',
+          outputTail: '',
+          startedAt: '2026-11-29T00:00:00.000Z',
+        }}
+        width={40}
+        onBack={() => {}}
+        onStop={() => {}}
+        onSwitch={() => {}}
+        agentPosition="1/2"
+      />
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    const lines = narrow.frame().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  } finally {
+    await narrow.unmount();
+  }
+});
+
+test('BackgroundTasksDialog supports StudioTabs (1–3, Tab/Shift+Tab, mouse click), StudioOverview semantic colors, and 0 idle timers', async () => {
+  const intervalSpy = spyOn(globalThis, 'setInterval');
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  await themeEngine.setTheme('dark');
+  const tokens = themeEngine.getActiveTokens();
+  const hex = (c: {toInts(): number[]}) =>
+    '#' +
+    c
+      .toInts()
+      .slice(0, 3)
+      .map(v => v.toString(16).padStart(2, '0'))
+      .join('');
+
+  const tasks: BackgroundTask[] = [
+    {
+      id: 'done-1',
+      kind: 'shell',
+      status: 'done',
+      description: 'Lint passed',
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: 'all clean',
+      exitCode: 0,
+    },
+    {
+      id: 'fail-1',
+      kind: 'shell',
+      status: 'failed',
+      description: 'Typecheck failed',
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: 'TS2322',
+      exitCode: 2,
+    },
+    {
+      id: 'stop-1',
+      kind: 'shell',
+      status: 'stopped',
+      description: 'Stopped server',
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: 'stopped',
+    },
+  ];
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => tasks,
+  });
+  fixture.client.createSession();
+
+  const view = await renderSolid(() => <BackgroundTasksDialog />, {
+    client: fixture.client,
+    themeEngine,
+    width: 120,
+    rows: 30,
+  });
+  try {
+    expect(intervalSpy).not.toHaveBeenCalled();
+    expect(view.frame()).toContain('All (3) !');
+    expect(view.frame()).toContain('Running (0)');
+    expect(view.frame()).toContain('Completed (3)');
+    expect(view.frame()).toContain('3 tasks · 1 done · 1 failed · 1 stopped');
+
+    const spans = view.captureSpans().lines.flatMap(l => l.spans);
+    expect(spans.some(s => s.text.includes('1 done') && hex(s.fg) === tokens.success.toLowerCase())).toBe(true);
+    expect(spans.some(s => s.text.includes('1 failed') && hex(s.fg) === tokens.error.toLowerCase())).toBe(true);
+    expect(spans.some(s => s.text.includes('1 stopped') && hex(s.fg) === tokens.foregroundMuted.toLowerCase())).toBe(
+      true,
+    );
+
+    // Press 2 -> Running tab shows empty state and x is a no-op
+    await view.press('2');
+    expect(view.frame()).toContain('No running tasks');
+    await view.press('x');
+    expect(view.frame()).not.toContain('Stopping task');
+
+    // Press 3 -> Completed tab lists finished tasks
+    await view.press('3');
+    expect(view.frame()).toContain('Lint passed');
+    expect(view.frame()).toContain('Typecheck failed');
+
+    // Click All tab with mouse
+    const allPos = locate(view.frame(), 'All (3) !');
+    await view.mockMouse.click(allPos.column + 1, allPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('Stopped server');
+
+    // Tab and Shift+Tab rotate tabs
+    await view.press('\t');
+    expect(view.frame()).toContain('No running tasks');
+    await view.press('\x1b[Z');
+    expect(view.frame()).toContain('Lint passed');
+  } finally {
+    intervalSpy.mockRestore();
+    await view.unmount();
+  }
+});
+
+test('BackgroundTasksDialog renders StudioProblemCard for failed/waiting tasks and full-width ClickableFooterBar in split mode', async () => {
+  const stopped: string[] = [];
+  const tasks: BackgroundTask[] = [
+    {
+      id: 'shell-run',
+      kind: 'shell',
+      status: 'running',
+      description: 'Watch server',
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: 'listening on 3000',
+    },
+    {
+      id: 'shell-fail',
+      kind: 'shell',
+      status: 'failed',
+      description: 'Typecheck failed',
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: 'TS2322 type mismatch',
+      exitCode: 2,
+    },
+  ];
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => tasks,
+    subagents: () => [
+      {
+        id: 'agent-wait',
+        parentConversationId: 'owner',
+        parentTurnId: null,
+        callId: 'c1',
+        depth: 1,
+        agentType: 'worker',
+        description: 'Needs approval',
+        selection,
+        forkContext: false,
+        background: true,
+        status: 'running',
+        toolCount: 1,
+        usage: null,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        finishedAt: null,
+        steps: [],
+        summary: '',
+      },
+    ],
+    stopBackgroundTask: async id => {
+      stopped.push(id);
+      return true;
+    },
+  });
+  fixture.client.createSession();
+  fixture.client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'exec_command',
+    target: 'bun test',
+    reason: 'Run suite',
+    subagent: {agentId: 'agent-wait', agentType: 'worker', description: 'Needs approval'},
+  });
+
+  const view = await renderSolid(() => <BackgroundTasksDialog />, {client: fixture.client, width: 120, rows: 30});
+  try {
+    // Single-line full-width ClickableFooterBar outside the master column
+    const footerLine = view
+      .frame()
+      .split('\n')
+      .find(line => line.includes('Enter output'));
+    expect(footerLine).toBeDefined();
+    expect(footerLine).toContain('x stop');
+    expect(footerLine).toContain('→ actions');
+    expect(footerLine).toContain('esc close');
+    expect(footerLine).not.toContain('│');
+
+    // Click x stop and Enter output directly on footer
+    const stopPos = locate(view.frame(), 'x stop');
+    await view.mockMouse.click(stopPos.column + 1, stopPos.row, 0);
+    await view.flush();
+    expect(stopped).toEqual(['shell-run']);
+
+    const openPos = locate(view.frame(), 'Enter output');
+    await view.mockMouse.click(openPos.column + 1, openPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('listening on 3000');
+    await view.press('\x1b');
+
+    // Failed task shows StudioProblemCard with Exit code and clickable quick fix
+    await view.press('\x1b[B');
+    expect(view.frame()).toContain('⚠ Task failed (Exit 2)');
+    const fixPos = locate(view.frame(), 'Quick fix: press Enter (Open full output)');
+    await view.mockMouse.click(fixPos.column + 2, fixPos.row, 0);
+    await view.flush();
+    expect(view.frame()).toContain('TS2322 type mismatch');
+    await view.press('\x1b');
+
+    // Waiting-for-permission agent shows warning StudioProblemCard
+    await view.press('\x1b[B');
+    expect(view.frame()).toContain('⚠ Waiting for permission approval');
+  } finally {
+    await view.unmount();
+  }
+
+  // Narrow 40x15 + NO_COLOR stays bounded and uses compact tab labels
+  const noColorEngine = new ThemeEngine({env: {NO_COLOR: '1'}, systemDarkPreference: true});
+  await noColorEngine.initialize();
+  const narrow = await renderSolid(() => <BackgroundTasksDialog width={40} visibleRows={4} />, {
+    client: fixture.client,
+    themeEngine: noColorEngine,
+    width: 40,
+    rows: 15,
+  });
+  try {
+    expect(narrow.frame()).toContain('[All(3)] Running(2) Done(1)');
+    for (const line of narrow.frame().split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  } finally {
+    await narrow.unmount();
+  }
+});
+
+test('BackgroundTasksDialog renders Full-Height 40-row layout with close button, footerDivider, Rich Inspector StudioMetaGrid, expanded output preview, 0 idle timers, and 40x15 safety', async () => {
+  const intervalSpy = spyOn(globalThis, 'setInterval');
+  let closed = 0;
+  const tasks: BackgroundTask[] = [
+    {
+      id: 'shell-full-1',
+      kind: 'shell',
+      status: 'done',
+      description: 'bun run test:suite',
+      exitCode: 0,
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: Array.from({length: 20}, (_, idx) => `preview-line-${idx + 1}`).join('\n'),
+    },
+    ...Array.from({length: 16}, (_, idx) => ({
+      id: `shell-extra-${idx + 2}`,
+      kind: 'shell' as const,
+      status: 'done' as const,
+      description: `Background job ${idx + 2}`,
+      exitCode: 0,
+      startedAt: '2026-11-29T00:00:00.000Z',
+      outputTail: `done-${idx + 2}`,
+    })),
+  ];
+  const fixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => tasks,
+  });
+  fixture.client.createSession();
+
+  const full = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <BackgroundTasksDialog
+          width={120}
+          onClose={() => {
+            closed++;
+          }}
+        />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 120, rows: 40},
+  );
+  try {
+    expect(intervalSpy).not.toHaveBeenCalled();
+    const lines = full.frame().split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('Background tasks & agents');
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('Enter output');
+    expect(lines[39]).toContain('esc close');
+    // Inspector frame stretches down to right above footerDivider
+    expect(lines[36]).toContain('│');
+    expect(lines[37]).toMatch(/[│└]/);
+
+    // Rich Inspector: Task details + StudioMetaGrid + expanded Output preview (14 trailing lines)
+    expect(full.frame()).toContain('Task details');
+    expect(full.frame()).toContain('Exit code');
+    expect(full.frame()).toContain('shell-full-1');
+    expect(full.frame()).toContain('Command');
+    expect(full.frame()).toContain('Output preview');
+    expect(full.frame()).toContain('preview-line-7');
+    expect(full.frame()).toContain('preview-line-20');
+
+    // Expanded visibleRows renders > 12 tasks simultaneously at 40 rows
+    expect(full.frame()).toContain('Background job 15');
+
+    // Clicking ✕ Esc triggers onClose
+    const closePos = locate(full.frame(), '✕ Esc');
+    await full.mockMouse.click(closePos.column + 1, closePos.row, 0);
+    await full.flush();
+    expect(closed).toBe(1);
+
+    // TaskOutput sub-view stays 40 rows tall with ✕ Esc, footerDivider, pinned footer, and tall output viewport
+    await full.press('\r');
+    const outputLines = full.frame().split('\n');
+    expect(outputLines).toHaveLength(40);
+    expect(outputLines[1]).toContain('bun run test:suite');
+    expect(outputLines[1]).toContain('✕ Esc');
+    expect(outputLines[38]).toContain('─'.repeat(116));
+    expect(outputLines[39]).toContain('follow latest');
+    expect(full.frame()).toContain('preview-line-1');
+    expect(full.frame()).toContain('preview-line-20');
+  } finally {
+    intervalSpy.mockRestore();
+    await full.unmount();
+  }
+
+  // Empty Full-Height view still renders ✕ Esc, footerDivider, and pinned footer
+  let emptyClosed = 0;
+  const emptyFixture = dialogFixture({
+    startSession: () => ({id: 'owner', selection, messages: []}),
+    backgroundTasks: () => [],
+  });
+  emptyFixture.client.createSession();
+  const emptyFull = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <BackgroundTasksDialog
+          width={120}
+          onClose={() => {
+            emptyClosed++;
+          }}
+        />
+      </LiveDialog>
+    ),
+    {client: emptyFixture.client, width: 120, rows: 40},
+  );
+  try {
+    const lines = emptyFull.frame().split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('esc close');
+    const closePos = locate(emptyFull.frame(), '✕ Esc');
+    await emptyFull.mockMouse.click(closePos.column + 1, closePos.row, 0);
+    await emptyFull.flush();
+    expect(emptyClosed).toBe(1);
+  } finally {
+    await emptyFull.unmount();
+  }
+
+  // Narrow 40x15 fullScreen hides ✕ Esc and footerDivider and fits cleanly
+  const narrowFull = await renderSolid(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <BackgroundTasksDialog width={40} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    const lines = narrowFull.frame().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    expect(narrowFull.frame()).not.toContain('✕ Esc');
+    expect(lines[13]?.trim()).not.toBe('─'.repeat(36));
+    expect(lines[14]).toContain('esc close');
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  } finally {
+    await narrowFull.unmount();
   }
 });

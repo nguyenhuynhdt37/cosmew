@@ -256,6 +256,12 @@ export interface AppearanceStore {
   completeOnboardingStep?(id: string): void;
 }
 
+export type DisplayMode = 'fullscreen' | 'inline';
+
+export function isDisplayMode(value: unknown): value is DisplayMode {
+  return value === 'fullscreen' || value === 'inline';
+}
+
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
   autoCompact: true,
   autoFormat: true,
@@ -263,6 +269,7 @@ export const DEFAULT_USER_PREFERENCES = Object.freeze({
   showTurnDuration: true,
   learnFromMistakes: true,
   desktopNotifications: true,
+  displayMode: 'fullscreen' as DisplayMode,
 });
 
 export interface UserPreferences {
@@ -272,6 +279,7 @@ export interface UserPreferences {
   showTurnDuration: boolean;
   learnFromMistakes?: boolean;
   desktopNotifications: boolean;
+  displayMode?: DisplayMode;
 }
 
 export interface UserPreferencesStore {

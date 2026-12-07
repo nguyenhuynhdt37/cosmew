@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
+import {InputScope} from '../../contexts/input-scope';
 import {cleanup} from './test-harness';
 import {Text} from '../../ui/primitives';
 import type {ToolResult, WorkspaceDiffReport} from '@cosmew/contracts';
@@ -604,4 +605,383 @@ test('DiffDialog keeps 40x15 bounded when base-switch notice wraps onto multiple
   for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
   expect(view.frame()).toContain('ctrl+x b');
   expect(view.frame()).toContain('esc');
+});
+
+function locateText(frame: string, needle: string): {row: number; column: number} {
+  const lines = frame.split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const index = lines[row]!.indexOf(needle);
+    if (index >= 0) {
+      return {row, column: Bun.stringWidth(lines[row]!.slice(0, index))};
+    }
+  }
+  throw new Error(`Expected ${JSON.stringify(needle)} in frame:\n${frame}`);
+}
+
+test('DiffDialog at 110+ columns renders side-by-side 2-column layout and clickable toolbar/layer/source/footer controls', async () => {
+  const requested: string[] = [];
+  const notices: string[] = [];
+  const copied: string[] = [];
+  let closed = 0;
+  const wideReport: WorkspaceDiffReport = {
+    workspace: '/w',
+    gitAvailable: true,
+    base: 'uncommitted',
+    capabilities: {session: {available: true}, uncommitted: {available: true}, branch: {available: true}},
+    totalAdditions: 3,
+    totalDeletions: 1,
+    files: [
+      {
+        path: 'src/alpha.ts',
+        status: 'modified',
+        layer: 'unstaged',
+        additions: 1,
+        deletions: 1,
+        lines: [
+          {type: 'del', oldLine: 7, newLine: null, content: 'alphaOld'},
+          {type: 'add', oldLine: null, newLine: 7, content: 'alphaNew'},
+        ],
+      },
+      {
+        path: 'src/beta.ts',
+        status: 'added',
+        layer: 'staged',
+        additions: 2,
+        deletions: 0,
+        lines: [
+          {type: 'add', oldLine: null, newLine: 1, content: 'betaLine1'},
+          {type: 'add', oldLine: null, newLine: 2, content: 'betaLine2'},
+        ],
+      },
+    ],
+  };
+  const fixture = createClientFixture({
+    getWorkspaceDiff: options => ({...wideReport, base: options?.base ?? 'uncommitted'}),
+    refreshWorkspaceDiff: async options => {
+      const base = options?.base ?? 'uncommitted';
+      requested.push(base);
+      return {...wideReport, base};
+    },
+  });
+  fixture.client.setToolsEnabled(true);
+  const view = await renderFeature(
+    () => (
+      <DiffDialog
+        width={116}
+        initialBase="uncommitted"
+        onClose={() => {
+          closed++;
+        }}
+        onNotice={text => {
+          notices.push(text);
+        }}
+        onCopy={text => {
+          copied.push(text);
+          return true;
+        }}
+      />
+    ),
+    {fixture, width: 116, rows: 28},
+  );
+  await settle();
+  await view.flush();
+
+  const initialFrame = view.frame()!;
+  const initialLines = initialFrame.split('\n');
+  expect(initialLines.length).toBeLessThanOrEqual(28);
+  for (const line of initialLines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(116);
+
+  // Side-by-side layout: left file list row shares the same row as the right divider + diff header/content.
+  const firstFileRow = initialLines.find(line => line.includes('❯ M src/alpha.ts'))!;
+  expect(firstFileRow).toContain('│');
+  expect(firstFileRow).toContain('1/2 src/alpha.ts');
+  expect(initialLines.some(line => line.includes('src/beta.ts') && line.includes('│'))).toBe(true);
+  expect(initialFrame).toContain('layer:');
+  expect(initialFrame).toContain('[all]');
+  expect(initialFrame).toContain('[Copy]');
+  expect(initialFrame).toContain('[Refresh]');
+  expect(initialFrame).toContain('[Full]');
+  expect(initialFrame).toContain('source: Uncommitted ▾');
+
+  // Click second file in left column -> right column updates to beta.ts.
+  const betaFilePos = locateText(initialFrame, 'src/beta.ts');
+  await view.mockMouse.click(betaFilePos.column + 1, betaFilePos.row);
+  await view.flush();
+  expect(view.frame()).toContain('2/2 src/beta.ts');
+  expect(view.frame()).toContain('betaLine1');
+
+  // Right-click and shift-click on [Copy] must be ignored.
+  const copyPos = locateText(view.frame()!, '[Copy]');
+  await view.mockMouse.click(copyPos.column + 1, copyPos.row, 2);
+  await view.mockMouse.click(copyPos.column + 1, copyPos.row, 0, {modifiers: {shift: true}});
+  await view.flush();
+  expect(copied).toEqual([]);
+
+  // Primary click on [Copy] copies the currently selected file (beta.ts).
+  await view.mockMouse.click(copyPos.column + 1, copyPos.row, 0);
+  await settle();
+  expect(copied.at(-1)).toContain('src/beta.ts\n+betaLine1\n+betaLine2');
+  expect(notices.at(-1)).toBe('Copied diff to clipboard.');
+
+  // Click [Refresh] triggers a workspace diff refresh.
+  const refreshCountBefore = requested.length;
+  const refreshPos = locateText(view.frame()!, '[Refresh]');
+  await view.mockMouse.click(refreshPos.column + 1, refreshPos.row, 0);
+  await settle();
+  expect(requested.length).toBeGreaterThan(refreshCountBefore);
+
+  // Click [Full] switches out of side-by-side into full-width expanded diff and shows [Files].
+  const fullPos = locateText(view.frame()!, '[Full]');
+  await view.mockMouse.click(fullPos.column + 1, fullPos.row, 0);
+  await view.flush();
+  const fullFrame = view.frame()!;
+  expect(fullFrame).toContain('[Files]');
+  expect(fullFrame).toContain('esc files');
+  expect(fullFrame).not.toContain('❯ A src/beta.ts');
+  expect(fullFrame).toContain('betaLine1');
+
+  // Click [Files] restores side-by-side 2-column layout.
+  const filesPos = locateText(fullFrame, '[Files]');
+  await view.mockMouse.click(filesPos.column + 1, filesPos.row, 0);
+  await view.flush();
+  const restoredFrame = view.frame()!;
+  expect(restoredFrame).toContain('[Full]');
+  const restoredRow = restoredFrame.split('\n').find(line => line.includes('src/alpha.ts') && line.includes('│'));
+  expect(restoredRow).toBeTruthy();
+
+  // Click layer pill `staged` filters to staged files only.
+  const stagedPos = locateText(restoredFrame, 'staged');
+  await view.mockMouse.click(stagedPos.column + 1, stagedPos.row, 0);
+  await view.flush();
+  expect(view.frame()).toContain('[staged]');
+  expect(view.frame()).toContain('1/1 src/beta.ts');
+  expect(view.frame()).not.toContain('src/alpha.ts');
+
+  // Click layer pill `untracked` shows empty state and disables [Copy].
+  const untrackedPos = locateText(view.frame()!, 'untracked');
+  await view.mockMouse.click(untrackedPos.column + 1, untrackedPos.row, 0);
+  await view.flush();
+  expect(view.frame()).toContain('[untracked]');
+  expect(view.frame()).toContain('No changes in this view');
+  const copiesBeforeEmpty = copied.length;
+  const disabledCopyPos = locateText(view.frame()!, '[Copy]');
+  await view.mockMouse.click(disabledCopyPos.column + 1, disabledCopyPos.row, 0);
+  await settle();
+  expect(copied.length).toBe(copiesBeforeEmpty);
+
+  // Click `all` restores both files.
+  const allPos = locateText(view.frame()!, 'all');
+  await view.mockMouse.click(allPos.column + 1, allPos.row, 0);
+  await view.flush();
+  expect(view.frame()).toContain('[all]');
+  expect(view.frame()).toContain('1/2 src/alpha.ts');
+
+  // Click `source: Uncommitted ▾` cycles to Branch.
+  const sourcePos = locateText(view.frame()!, 'source: Uncommitted ▾');
+  await view.mockMouse.click(sourcePos.column + 2, sourcePos.row, 0);
+  await settle();
+  await view.flush();
+  expect(requested.at(-1)).toBe('branch');
+  expect(view.frame()).toContain('source: Branch ▾');
+
+  // Click `✕` closes the dialog.
+  const closePos = locateText(view.frame()!, '✕');
+  await view.mockMouse.click(closePos.column, closePos.row, 0);
+  await view.flush();
+  expect(closed).toBe(1);
+});
+
+test('DiffDialog stays stacked single-column below 96 columns (80 and 40 cols) with responsive toolbar', async () => {
+  const requested: string[] = [];
+  let copied = '';
+  let closed = 0;
+  const narrowReport: WorkspaceDiffReport = {
+    ...report,
+    base: 'uncommitted',
+    capabilities: {session: {available: true}, uncommitted: {available: true}, branch: {available: true}},
+  };
+  const fixture = createClientFixture({
+    getWorkspaceDiff: options => ({...narrowReport, base: options?.base ?? 'uncommitted'}),
+    refreshWorkspaceDiff: async options => {
+      const base = options?.base ?? 'uncommitted';
+      requested.push(base);
+      return {...narrowReport, base};
+    },
+  });
+  fixture.client.setToolsEnabled(true);
+
+  const view80 = await renderFeature(
+    () => (
+      <DiffDialog
+        width={80}
+        onClose={() => {
+          closed++;
+        }}
+        onCopy={text => {
+          copied = text;
+          return true;
+        }}
+      />
+    ),
+    {fixture, width: 80, rows: 24},
+  );
+  await settle();
+  await view80.flush();
+  const frame80 = view80.frame()!;
+  const lines80 = frame80.split('\n');
+  expect(lines80.length).toBeLessThanOrEqual(24);
+  for (const line of lines80) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+  expect(frame80).toContain('layer: all');
+  expect(frame80).toContain('[Copy]');
+  expect(frame80).toContain('[Refresh]');
+  expect(frame80).toContain('[Full]');
+  // Single-column stacked layout: file row and diff header are on separate rows without a side-by-side divider.
+  const fileRow80 = lines80.find(line => line.includes('❯ M a.ts'))!;
+  expect(fileRow80).not.toContain('│');
+  expect(fileRow80).not.toContain('1/2 a.ts');
+
+  const layerPos80 = locateText(frame80, 'layer: all');
+  await view80.mockMouse.click(layerPos80.column + 1, layerPos80.row, 0);
+  await view80.flush();
+  expect(view80.frame()).toContain('layer: staged');
+  expect(view80.frame()).toContain('1/1 b.ts');
+
+  const copyPos80 = locateText(view80.frame()!, '[Copy]');
+  await view80.mockMouse.click(copyPos80.column + 1, copyPos80.row, 0);
+  await settle();
+  expect(copied).toContain('b.ts\n+other');
+
+  await view80.unmount();
+
+  const view40 = await renderFeature(
+    () => (
+      <DiffDialog
+        width={40}
+        onClose={() => {
+          closed++;
+        }}
+        onCopy={text => {
+          copied = text;
+          return true;
+        }}
+      />
+    ),
+    {fixture, width: 40, rows: 15},
+  );
+  await settle();
+  await view40.flush();
+  const frame40 = view40.frame()!;
+  const lines40 = frame40.split('\n');
+  expect(lines40.length).toBeLessThanOrEqual(15);
+  for (const line of lines40) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  expect(frame40).toContain('layer: all');
+  expect(frame40).not.toContain('[Copy]');
+  expect(frame40).not.toContain('[Refresh]');
+  expect(lines40.find(line => line.includes('❯ M a.ts'))).not.toContain('│');
+
+  // Clickable footer works even at 40x15.
+  copied = '';
+  const footerCopy40 = locateText(frame40, 'c copy');
+  await view40.mockMouse.click(footerCopy40.column + 1, footerCopy40.row, 0);
+  await settle();
+  expect(copied).toContain('a.ts\n-old\n+new');
+
+  const footerEsc40 = locateText(view40.frame()!, 'esc');
+  await view40.mockMouse.click(footerEsc40.column, footerEsc40.row, 0);
+  await view40.flush();
+  expect(closed).toBe(1);
+});
+
+test('DiffDialog side-by-side keeps many files + generated group bounded and blocks clicks when InputScope is inactive', async () => {
+  let copies = 0;
+  let refreshes = 0;
+  let closed = 0;
+  const [scoped, setScoped] = createSignal(false);
+  const largeReport: WorkspaceDiffReport = {
+    workspace: '/w',
+    gitAvailable: true,
+    base: 'uncommitted',
+    capabilities: {session: {available: true}, uncommitted: {available: true}, branch: {available: true}},
+    totalAdditions: 400,
+    totalDeletions: 0,
+    files: [
+      ...Array.from({length: 25}, (_, index) => ({
+        path: `src/mod-${String(index).padStart(2, '0')}.ts`,
+        status: 'modified' as const,
+        layer: 'unstaged' as const,
+        additions: 30,
+        deletions: 0,
+        lines: Array.from({length: 30}, (__, lineAt) => ({
+          type: 'add' as const,
+          oldLine: null,
+          newLine: lineAt + 1,
+          content: `mod-${index}-line-${lineAt + 1}`,
+        })),
+      })),
+      {
+        path: 'tests/generated/snap.ts',
+        status: 'added',
+        layer: 'staged',
+        additions: 1,
+        deletions: 0,
+        lines: [{type: 'add', oldLine: null, newLine: 1, content: 'gen'}],
+      },
+    ],
+  };
+  const fixture = createClientFixture({
+    getWorkspaceDiff: options => ({...largeReport, base: options?.base ?? 'uncommitted'}),
+    refreshWorkspaceDiff: async options => {
+      refreshes++;
+      return {...largeReport, base: options?.base ?? 'uncommitted'};
+    },
+  });
+  fixture.client.setToolsEnabled(true);
+  const view = await renderFeature(
+    () => (
+      <InputScope active={scoped()}>
+        <DiffDialog
+          width={116}
+          onClose={() => {
+            closed++;
+          }}
+          onCopy={() => {
+            copies++;
+            return true;
+          }}
+        />
+      </InputScope>
+    ),
+    {fixture, width: 116, rows: 24},
+  );
+  await settle();
+  await view.flush();
+
+  const frame = view.frame()!;
+  const lines = frame.split('\n');
+  expect(lines.length).toBeLessThanOrEqual(24);
+  for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(116);
+  expect(frame).not.toContain('\x1b[');
+  expect(frame).not.toContain('┌');
+  expect(frame).toContain('more below');
+  expect(frame).toContain('tests/generated (hide)');
+  expect(frame).toContain('mod-0-line-16');
+
+  // Inactive InputScope blocks clicks on toolbar pills, source, and close button.
+  const refreshesBefore = refreshes;
+  for (const needle of ['[Copy]', '[Refresh]', '[Full]', 'source: Uncommitted ▾', '✕']) {
+    const pos = locateText(frame, needle);
+    await view.mockMouse.click(pos.column, pos.row, 0);
+  }
+  await settle();
+  expect(copies).toBe(0);
+  expect(refreshes).toBe(refreshesBefore);
+  expect(closed).toBe(0);
+
+  // Re-enabling InputScope restores click handling.
+  setScoped(true);
+  await view.flush();
+  const copyPos = locateText(view.frame()!, '[Copy]');
+  await view.mockMouse.click(copyPos.column + 1, copyPos.row, 0);
+  await settle();
+  expect(copies).toBe(1);
 });

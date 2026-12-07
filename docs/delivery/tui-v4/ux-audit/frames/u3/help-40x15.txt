@@ -12,4 +12,4 @@
   ctrl+t tasks       \ Enter newline
   ctrl+shift+_ undo  ctrl+g edit
   ctrl+z suspend     opt+p model
-  PgUp/PgDn · +6 more lines
+  PgUp/PgDn · +7 more lines

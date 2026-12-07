@@ -326,6 +326,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
         /* Challenge may have been consumed. */
       }
     }, 250);
+    (timer as {unref?: () => void}).unref?.();
     onCleanup(() => clearInterval(timer));
   });
 
@@ -395,19 +396,19 @@ export function ConnectDialog(input: ConnectDialogProps) {
   const activate = (id: string) =>
     execute(async signal => {
       const st = state();
+      if ((st.step === 'provider' || st.step === 'accounts') && id === '__custom') {
+        customKeyRef.current = '';
+        pushStep('custom-name', {
+          custom: createEmptyCustomDraft(),
+          providerId: undefined,
+          providerLabel: undefined,
+          accountId: undefined,
+        });
+        return;
+      }
       if (st.step === 'provider') {
         if (id === '__skip-onboarding' && onOnboardingDone) {
           onOnboardingDone();
-          return;
-        }
-        if (id === '__custom') {
-          customKeyRef.current = '';
-          pushStep('custom-name', {
-            custom: createEmptyCustomDraft(),
-            providerId: undefined,
-            providerLabel: undefined,
-            accountId: undefined,
-          });
           return;
         }
         const integration = integrationFor(id);
@@ -489,14 +490,14 @@ export function ConnectDialog(input: ConnectDialogProps) {
     return validateCustomStepInput(client, st, value);
   };
 
+  const accounts = createMemo(() => {
+    revision();
+    return client.listAccounts();
+  });
+
   const choices = createMemo(() => {
     revision();
-    const entries = connectionChoices(
-      state(),
-      integrations(),
-      client.listAccounts(),
-      client.status().activeAccount?.id,
-    );
+    const entries = connectionChoices(state(), integrations(), accounts(), client.status().activeAccount?.id);
     if (onOnboardingDone && state().step === 'provider') {
       entries.unshift({
         id: '__skip-onboarding',
@@ -506,6 +507,11 @@ export function ConnectDialog(input: ConnectDialogProps) {
     }
     return entries;
   });
+
+  const connectedCount = createMemo(() => accounts().filter(a => a.status !== 'logged-out').length);
+  const brokenAccountCount = createMemo(
+    () => accounts().filter(a => a.status === 'invalid' || (a.status as string) === 'expired').length,
+  );
 
   const message = () => task.message() || state().statusMessage;
   const hintFor = (step: ConnectStep) => {
@@ -523,6 +529,7 @@ export function ConnectDialog(input: ConnectDialogProps) {
           onboardingStep={props.onboardingStep}
           onOnboardingDone={onOnboardingDone}
           integrations={integrations()}
+          accounts={accounts()}
           integrationFor={integrationFor}
           choices={choices()}
           message={message()}
@@ -530,6 +537,20 @@ export function ConnectDialog(input: ConnectDialogProps) {
           readClipboard={props.readClipboard}
           validateInput={validateInput}
           busy={task.busy()}
+          connectedCount={connectedCount()}
+          brokenAccountCount={brokenAccountCount()}
+          hasCustomApiKey={Boolean(customKeyRef.current)}
+          onCopyUrl={url => {
+            void copySignInUrl(url);
+          }}
+          onSwitchView={nextStep =>
+            replaceStep(nextStep, {
+              history: nextStep === 'accounts' ? ['provider'] : [],
+              accountId: undefined,
+              providerId: undefined,
+              providerLabel: undefined,
+            })
+          }
           onCancel={goBack}
           onActivate={activate}
           onSubmit={submit}

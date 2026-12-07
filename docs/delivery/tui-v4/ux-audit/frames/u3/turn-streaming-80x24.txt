@@ -1,8 +1,9 @@
+  Cosmew · fixture                                 Δ 1 file +1 -1 · Fullscreen
 
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
+ ▀██▄██▀   /model · /resume · /view · /help
 
 ❯ Review the parser limit
 
@@ -15,10 +16,9 @@
 
 
 
-
 ✻ Responding…                                    · Tip: Type @ to mention a file
 ────────────────────────────────────────────────────────────────────────────────
-❯ Type to queue
+❯ Type to queue or steer
 ────────────────────────────────────────────────────────────────────────────────
-  enter queue · ctrl+j new line
+  enter queue/steer · ctrl+j new line
   ⏸ manual mode on · sample-model · ◐ default · Esc to interrupt · /effort

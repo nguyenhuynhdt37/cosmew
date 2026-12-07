@@ -31,20 +31,21 @@ async function fixture(
 // Based on d2d3efe3 (contract 1.85) with the same scripted OpenAI Chat turn.
 // ADR 0162 refreshed the request hashes because exec_command guidance now allows known-safe reads in plan mode.
 // ADR 0170 refreshed the request hashes after compacting static tool descriptor and guidance wire bytes.
+// ADR 0180 refreshed the request hashes after upgrading model-family persistence guidance and EXEC_LIMITS output headroom.
 const fastModeBaselines = [
   {
     fastMode: false,
     requests: [
-      'd0286d4af3dda45134011716c83df75db0718e22049d9cb0f70fb91c8a22cb96',
-      'a4b1a6e2294d311ee6ef002cea1deabe5c5dda62da79d8ad27fcb2d1a800daa5',
+      'c15b8820f8890f018076113a978304e7105fb20c5e1f45ab3fd7fbaf0f1ec9bf',
+      'ad16957d2360c09a4833be66755944574f7fc80efa37b1c7e8cc3c8b94b64d9b',
     ],
     events: 'dc39828773e6859a5ad6bf53048dbe55af6addef7fe91d195197785f9ffbcdfa',
   },
   {
     fastMode: true,
     requests: [
-      '20fabec5f49dfe377ef712211f65325292dea57935ae8021b8f4161d33ff64c5',
-      '34cf70d7943b533466c636d8b3ca6ba37098c0977b64e5f38899f95c7d5bbbdf',
+      '2767b88a403bc274ed1269065b578da2b484a2247d936e6fefe8e91d1d420c32',
+      '84ec4f5b3108dcb6ebd85a46e39c84ff8047ba2ad02449c152235cd3ffdc50e7',
     ],
     events: 'f00446228b1ff79b15f31fc39dd34933b9472ed48424c6884a10d1b713a8ca63',
   },
@@ -106,7 +107,7 @@ test('a fresh passing check satisfies the explicit criterion without another req
 });
 
 test('ambiguous requirements are unknown and invalid proposal sources are rejected', async () => {
-  await fixture({verification: {mode: 'light'}}, async h => {
+  await fixture({verification: {mode: 'strict', maxCorrectionRounds: 0}}, async h => {
     const result = await h.send('Make it better.', [
       {
         id: 'proposal',
@@ -118,7 +119,7 @@ test('ambiguous requirements are unknown and invalid proposal sources are reject
     expect(result.tools[0]).toMatchObject({status: 'error', code: 'INVALID_INPUT'});
     expect(h.verification()).toMatchObject({
       status: 'unknown',
-      stopReason: 'reported',
+      stopReason: 'budget',
       criteria: [{text: 'Make it better.', status: 'unknown', binding: true}],
     });
   });
@@ -199,15 +200,15 @@ test('a different user-specified check with a pinned oracle can satisfy the same
 });
 
 test('success in another directory is not a verification result for the workspace root', async () => {
-  await fixture({verification: {mode: 'light'}}, async h => {
+  await fixture({verification: {mode: 'strict', maxCorrectionRounds: 0}}, async h => {
     h.exitCode = 0;
     await h.send(requirement, [{...check, input: {cmd: command, workdir: 'tests'}}, answer]);
     expect(h.verification()).toMatchObject({status: 'unknown', evidence: []});
   });
 });
 
-test('Light records valid candidate criteria without turning them into binding requirements', async () => {
-  await fixture({verification: {mode: 'light'}}, async h => {
+test('Strict records valid candidate criteria without turning them into binding requirements', async () => {
+  await fixture({verification: {mode: 'strict', maxCorrectionRounds: 0}}, async h => {
     const response = await h.send('Improve the cart total.', [
       {id: 'proposal', name: 'verification_plan', input: {sourceId: 'user:1', text: 'Handle an additional case'}},
       answer,
@@ -268,7 +269,7 @@ test('cancellation during the verification continuation stays cancelled across r
 });
 
 test('compaction and restart preserve source text and oracle acceptance', async () => {
-  await fixture({verification: {mode: 'light'}}, async h => {
+  await fixture({verification: {mode: 'strict', maxCorrectionRounds: 0}}, async h => {
     h.exitCode = 0;
     await h.send(requirement, [check, {text: 'Historical investigation notes about the cart. '.repeat(60)}]);
     const original = h.verification()?.criteria[0];
@@ -280,7 +281,7 @@ test('compaction and restart preserve source text and oracle acceptance', async 
 });
 
 test('explicit user list items retain separate verbatim criteria with one source', async () => {
-  await fixture({tools: ['write', 'exec_command'], verification: {mode: 'light'}}, async h => {
+  await fixture({tools: ['write', 'exec_command'], verification: {mode: 'strict', maxCorrectionRounds: 0}}, async h => {
     h.exitCode = 0;
     const first = '- ' + requirement;
     const second = '- Make it more intuitive.';
@@ -307,7 +308,7 @@ test('an applied write and a new language-server error are distinct observations
       more: 0,
     }),
   } as unknown as NonNullable<Parameters<typeof makeHarness>[1]['codeIntel']>;
-  await fixture({tools: ['write'], codeIntel, verification: {mode: 'light', budget: {maxSteps: 0}}}, async h => {
+  await fixture({tools: ['write'], codeIntel, verification: {mode: 'strict', budget: {maxSteps: 0}}}, async h => {
     await h.send('Update `cart.ts`.', [write, answer]);
     expect(h.verification()).toMatchObject({
       status: 'fail',
@@ -331,7 +332,7 @@ test('the corrective budget cannot spend the original turn allowance twice', asy
 });
 
 test('a fresh pinned candidate documents a prose check without promoting the user criterion', async () => {
-  await fixture({verification: {mode: 'light'}, commandOutput: '1 pass\n0 fail'}, async h => {
+  await fixture({verification: {mode: 'strict', maxCorrectionRounds: 0}, commandOutput: '1 pass\n0 fail'}, async h => {
     h.exitCode = 0;
     const result = await h.send('Make it more intuitive.', [
       {id: 'propose', name: 'verification_plan', input: {sourceId: 'user:1', text: 'Check cart behavior.', command}},

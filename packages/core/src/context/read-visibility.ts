@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto';
 import type {Message, ReadVisibilitySnapshot, ToolResult} from '@cosmew/contracts';
 
 const MAX_PROJECTIONS = 64;
-const MAX_ELISION_ROUNDS = 6;
-const MAX_ELISION_BYTES = 72_000;
+const MAX_ELISION_ROUNDS = 2;
+const MAX_ELISION_BYTES = 20_000;
 const ARCHIVE_SUFFIX = /\n\n\[tool_output output_id=([\da-f-]{36}); use tool_output to retrieve archived evidence\]$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 

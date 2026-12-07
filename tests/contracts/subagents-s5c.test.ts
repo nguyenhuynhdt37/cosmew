@@ -435,10 +435,10 @@ test('an unchanged machine handoff remains byte-exact in foreground and backgrou
 test('explore and plan subagents cap maxSteps and maxToolCalls via Math.min(parent, roleDefault)', async () => {
   const uncapped = manager({});
   await spawn(uncapped, {agent_type: 'explore'});
-  expect(uncapped.contexts[0]!.limits.budget).toMatchObject({maxSteps: 12, maxToolCalls: 24});
+  expect(uncapped.contexts[0]!.limits.budget).toMatchObject({maxSteps: 24, maxToolCalls: 60});
 
   await spawn(uncapped, {agent_type: 'plan'});
-  expect(uncapped.contexts[1]!.limits.budget).toMatchObject({maxSteps: 14, maxToolCalls: 28});
+  expect(uncapped.contexts[1]!.limits.budget).toMatchObject({maxSteps: 24, maxToolCalls: 60});
 
   await spawn(uncapped, {agent_type: 'worker'});
   expect(uncapped.contexts[2]!.limits.budget.maxSteps).toBeUndefined();
@@ -446,17 +446,17 @@ test('explore and plan subagents cap maxSteps and maxToolCalls via Math.min(pare
 
   // Parent caps tighter than role defaults stay enforced; looser parent caps get clamped down.
   let parentBudget: SubagentParentLimits = {
-    budget: {maxSteps: 5, maxToolCalls: 40},
+    budget: {maxSteps: 5, maxToolCalls: 80},
     usage: null,
     elapsedMs: 0,
   };
   const capped = manager({limits: () => parentBudget});
   await spawn(capped, {agent_type: 'explore'});
-  expect(capped.contexts[0]!.limits.budget).toMatchObject({maxSteps: 5, maxToolCalls: 24});
+  expect(capped.contexts[0]!.limits.budget).toMatchObject({maxSteps: 5, maxToolCalls: 60});
 
   parentBudget = {budget: {maxSteps: 30, maxToolCalls: 10}, usage: null, elapsedMs: 0};
   await spawn(capped, {agent_type: 'plan'});
-  expect(capped.contexts[1]!.limits.budget).toMatchObject({maxSteps: 14, maxToolCalls: 10});
+  expect(capped.contexts[1]!.limits.budget).toMatchObject({maxSteps: 24, maxToolCalls: 10});
 
   // Direct inheritChildLimits preserves 3-arg compatibility while clamping when roleDefaults is passed.
   const direct = inheritChildLimits(
@@ -465,7 +465,7 @@ test('explore and plan subagents cap maxSteps and maxToolCalls via Math.min(pare
     baseConfig(),
     BUILTIN_AGENT_PROFILES.explore.defaultBudget,
   );
-  expect(direct.ok && direct.limits.budget).toEqual({maxSteps: 12, maxToolCalls: 24});
+  expect(direct.ok && direct.limits.budget).toEqual({maxSteps: 24, maxToolCalls: 60});
 });
 
 test('background inbox loop accumulates usage across turns and inspectSubagent sums all stored turns', async () => {

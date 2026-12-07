@@ -90,7 +90,7 @@ test('R01 preserves criteria and oracle pins across a model switch and recalcula
   writeFileSync(
     join(home, 'settings.json'),
     JSON.stringify({
-      verification: {mode: 'adaptive', independentReview: true, budget: {maxSteps: 1}},
+      verification: {mode: 'strict', budget: {maxSteps: 1}},
     }),
   );
   const mock = makeMultiModelServices(
@@ -135,15 +135,8 @@ test('R01 preserves criteria and oracle pins across a model switch and recalcula
   expect(after.budget.limits.maxTokens).toBe(64000);
   expect(after.criteria[0]?.id).toBe(before.criteria[0]?.id);
   expect(after.criteria[0]?.oracles).toEqual(before.criteria[0]?.oracles);
-  const isReviewerPrompt = (entry: (typeof mock.wire)[number]) =>
-    entry.body.messages.some(m =>
-      String(m.content).startsWith('You are an independent, read-only verification reviewer.'),
-    );
-  const reviewRequests = mock.wire.filter(isReviewerPrompt);
-  expect(reviewRequests).toEqual([]);
-  const mainRequests = mock.wire.filter(entry => !isReviewerPrompt(entry));
   const distinctMainRoutes: [string, string][] = [];
-  for (const {url, body} of mainRequests) {
+  for (const {url, body} of mock.wire) {
     const pair: [string, string] = [new URL(url).hostname, body.model];
     const prev = distinctMainRoutes.at(-1);
     if (!prev || prev[0] !== pair[0] || prev[1] !== pair[1]) distinctMainRoutes.push(pair);

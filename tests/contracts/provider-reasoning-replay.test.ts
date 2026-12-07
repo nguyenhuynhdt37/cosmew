@@ -408,15 +408,48 @@ for (const truncatedTool of ['pending', 'done'] as const) {
 
     if (truncatedTool === 'done') {
       const malformed = fixture('responses', responsesStream(output), 'gpt-5');
-      const calls: string[] = [];
+      const malformedEvents = await Array.fromAsync(malformed.adapter.stream(malformed.request));
+      const malformedCalls = malformedEvents.filter(e => e.type === 'toolCallComplete').map(e => e.call);
+      expect(malformedCalls.map(c => c.id)).toEqual(['call_done', 'call_after_cut', 'call_cut']);
+      expect(malformedCalls.find(c => c.id === 'call_cut')).toEqual({
+        id: 'call_cut',
+        name: 'read',
+        input: {__cosmew_invalid_json__: '{"path":'},
+      });
+
+      const badNameOutput = [
+        output[0]!,
+        read('done'),
+        {...read('bad_name'), name: 'read invalid', arguments: '{"path":', status: 'incomplete'},
+        read('after_cut'),
+      ];
+      const badName = fixture('responses', responsesStream(badNameOutput), 'gpt-5');
+      const badNameCalls: string[] = [];
       await expect(
         (async () => {
-          for await (const event of malformed.adapter.stream(malformed.request)) {
-            if (event.type === 'toolCallComplete') calls.push(event.call.id);
+          for await (const event of badName.adapter.stream(badName.request)) {
+            if (event.type === 'toolCallComplete') badNameCalls.push(event.call.id);
           }
         })(),
       ).rejects.toMatchObject({code: 'PROTOCOL', retryable: false});
-      expect(calls).toEqual(['call_done']);
+      expect(badNameCalls).toEqual(['call_done']);
+
+      const unadvertisedOutput = [
+        output[0]!,
+        read('done'),
+        {...read('unknown'), name: 'unadvertised_tool', arguments: '{}', status: 'completed'},
+        read('after_cut'),
+      ];
+      const unadvertised = fixture('responses', responsesStream(unadvertisedOutput), 'gpt-5');
+      const unadvertisedCalls: string[] = [];
+      await expect(
+        (async () => {
+          for await (const event of unadvertised.adapter.stream(unadvertised.request)) {
+            if (event.type === 'toolCallComplete') unadvertisedCalls.push(event.call.id);
+          }
+        })(),
+      ).rejects.toMatchObject({code: 'PROTOCOL', retryable: false});
+      expect(unadvertisedCalls).toEqual(['call_done']);
     }
   });
 }

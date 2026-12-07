@@ -538,7 +538,55 @@ export function captureProviderReplay(
 const OPENAI_DEVELOPER_SYSTEM_MODEL = /^(?:gpt-[56]|o[134](?:\b|-))/i;
 /** `@ai-sdk/openai` strips `promptCacheRetention` and logs a stderr warning on GPT-6+ models. */
 const OPENAI_GPT6_OR_LATER_MODEL = /^gpt-(?:[6-9]|\d{2,})(?:\b|[.-])/i;
+const OPENAI_GPT5_OR_LATER_MODEL = /^(?:openai\/)?gpt-(?:[5-9]|\d{2,})(?:\b|[.-])/i;
 const PROMPT_CACHE_RETENTION_REJECTION_MARKER = /\b(?:prompt_cache_retention|promptCacheRetention)\b/i;
+const TEXT_VERBOSITY_REJECTION_MARKER =
+  /(?:\btext\.verbosity\b|\btextVerbosity\b|(?:unknown|unsupported|invalid|unrecognized)[^.\n]{0,60}\bverbosity\b|\bverbosity\b[^.\n]{0,60}(?:unknown|unsupported|not supported|invalid|unrecognized))/i;
+
+export type OpenAITextVerbosity = 'low' | 'medium' | 'high';
+
+export function resolveConfiguredTextVerbosity(
+  env: Record<string, string | undefined> = process.env,
+): OpenAITextVerbosity | undefined {
+  const raw = env.COSMEW_TEXT_VERBOSITY?.trim().toLowerCase();
+  if (!raw) return 'medium';
+  if (raw === 'off' || raw === 'false' || raw === '0') return undefined;
+  if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+  return 'medium';
+}
+
+export function isTextVerbosityRejectionError(error: unknown): boolean {
+  if (!error) return false;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : typeof error === 'object' && 'message' in (error as Record<string, unknown>)
+          ? String((error as Record<string, unknown>).message)
+          : '';
+  const body =
+    typeof error === 'object' && error !== null && 'responseBody' in (error as Record<string, unknown>)
+      ? String((error as Record<string, unknown>).responseBody)
+      : '';
+  let dataText = '';
+  if (typeof error === 'object' && error !== null && 'data' in (error as Record<string, unknown>)) {
+    const data = (error as Record<string, unknown>).data;
+    if (typeof data === 'string') dataText = data;
+    else if (data && typeof data === 'object') {
+      try {
+        dataText = JSON.stringify(data);
+      } catch {
+        dataText = '';
+      }
+    }
+  }
+  return (
+    TEXT_VERBOSITY_REJECTION_MARKER.test(message) ||
+    TEXT_VERBOSITY_REJECTION_MARKER.test(body) ||
+    (dataText.length <= 8192 && TEXT_VERBOSITY_REJECTION_MARKER.test(dataText))
+  );
+}
 
 export function isPromptCacheRetentionRejectionError(error: unknown): boolean {
   if (!error) return false;
@@ -643,6 +691,7 @@ export interface WireConfiguration {
   directOpenAIChat: boolean;
   useChatCacheKey: boolean;
   useDefaultReasoningSummary: boolean;
+  textVerbositySent: boolean;
   resolvedCacheKey?: string;
   bedrockOutputCap?: number;
   bedrockReasoningOptions?: BedrockReasoningOptions;
@@ -687,6 +736,8 @@ export function resolveWireConfiguration(params: {
   providerCacheEnabled: boolean;
   promptCacheRetentionUnsupported: boolean;
   disablePromptCacheRetention: boolean;
+  textVerbosityUnsupported?: boolean;
+  disableTextVerbosity?: boolean;
   resolveCacheKey: (rawKey: string) => string;
 }): WireConfiguration {
   const {
@@ -701,6 +752,8 @@ export function resolveWireConfiguration(params: {
     providerCacheEnabled,
     promptCacheRetentionUnsupported,
     disablePromptCacheRetention,
+    textVerbosityUnsupported = false,
+    disableTextVerbosity = false,
     resolveCacheKey,
   } = params;
 
@@ -743,11 +796,18 @@ export function resolveWireConfiguration(params: {
     !OPENAI_GPT6_OR_LATER_MODEL.test(modelId) &&
     !promptCacheRetentionUnsupported &&
     !disablePromptCacheRetention;
+  const configuredTextVerbosity =
+    isResponsesWire(p) && OPENAI_GPT5_OR_LATER_MODEL.test(modelId) && !textVerbosityUnsupported && !disableTextVerbosity
+      ? resolveConfiguredTextVerbosity()
+      : undefined;
+  const textVerbositySent = configuredTextVerbosity !== undefined;
 
   const providerOptions = isResponsesWire(p)
     ? {
         store: false,
         include: ['reasoning.encrypted_content'],
+        ...(request.tools.length > 0 ? {parallelToolCalls: true} : {}),
+        ...(configuredTextVerbosity ? {textVerbosity: configuredTextVerbosity} : {}),
         ...(useOpenAIPriority ? {serviceTier: 'priority' as const} : {}),
         ...(systemMessageMode ? {systemMessageMode} : {}),
         ...(resolvedCacheKey ? {promptCacheKey: resolvedCacheKey} : {}),
@@ -802,6 +862,7 @@ export function resolveWireConfiguration(params: {
     directOpenAIChat,
     useChatCacheKey,
     useDefaultReasoningSummary,
+    textVerbositySent,
     resolvedCacheKey,
     bedrockOutputCap,
     bedrockReasoningOptions,
@@ -819,6 +880,7 @@ export function createWireLanguageModel(params: {
   dispatch: WireDispatch;
   responseHeaders: {value?: Headers};
   onPromptCacheRetentionSent?: () => void;
+  onTextVerbositySent?: () => void;
 }): LanguageModel {
   const {
     provider: p,
@@ -830,6 +892,7 @@ export function createWireLanguageModel(params: {
     dispatch,
     responseHeaders,
     onPromptCacheRetentionSent,
+    onTextVerbositySent,
   } = params;
 
   const customFetch = createWireFetch(p, key, dispatch, responseHeaders, 'standard', (url, init, headers) => {
@@ -846,6 +909,9 @@ export function createWireLanguageModel(params: {
     }
     if (typeof init?.body === 'string' && init.body.includes('"prompt_cache_retention"')) {
       onPromptCacheRetentionSent?.();
+    }
+    if (wire.textVerbositySent && typeof init?.body === 'string' && init.body.includes('"verbosity"')) {
+      onTextVerbositySent?.();
     }
     let body = init?.body;
     if (wire.useChatCacheKey && wire.resolvedCacheKey && typeof body === 'string') {

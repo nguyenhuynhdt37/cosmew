@@ -1,15 +1,15 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext MCP Plug Hook [Skill] Agent
-  Tab/Shift+Tab switch tabs
+  Skills
+  [All(1)] Proj(1) User(0) Sys(0)
+  1 skill · 1 enabled · ~10 tokens
   ⌕ Filter skills…
     Project
   ❯ /review [Enabled]
     Review changes for regressions
+
+
+
+
+
+
   Space toggle · Esc save and close

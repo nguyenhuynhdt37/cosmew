@@ -166,41 +166,53 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
     const ui = await openSolid(client, {width: 100, rows: 34});
     try {
       await ui.executeSlashCommand('/mcp add');
-      await ui.waitFor('Paste MCP setup');
+      await ui.waitFor('Paste any MCP link');
       await ui.type('npx -y @example/peekaboo');
       await ui.press(ENTER);
       await ui.waitFor('Runs on your computer: npx -y @example/peekaboo');
 
       // Step back to Paste setup without closing /mcp
+      ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('Paste MCP setup');
+      await ui.waitFor('Paste any MCP link');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       // Escape with non-empty pasted setup prompts to confirm discard, and Keep editing returns to Paste setup
+      ui.discardCapturedFrames();
       await ui.press(ESC);
       await ui.waitFor('Discard pasted setup?');
       expect(ui.frame()).not.toContain('shift+tab permissions');
+      ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('Paste MCP setup');
+      await ui.waitFor('Paste any MCP link');
 
-      // Discard pasted setup closes /mcp add cleanly
+      // Discard pasted setup returns to Installed server list cleanly, then Escape closes MCP Studio
+      ui.discardCapturedFrames();
       await ui.press(ESC);
       await ui.waitFor('Discard pasted setup?');
       await ui.press(DOWN);
+      ui.discardCapturedFrames();
       await ui.press(ENTER);
+      await ui.waitFor('remote');
+      ui.discardCapturedFrames();
+      await ui.press(ESC);
       await ui.waitFor('shift+tab permissions');
 
-      // Re-open /mcp server list -> enter server details -> Esc steps back to list -> second Esc closes
+      // Re-open /mcp server list -> focus server actions in right pane -> Esc steps back to list -> second Esc closes
+      ui.discardCapturedFrames();
       await ui.executeSlashCommand('/mcp');
       await ui.waitFor('remote');
+      ui.discardCapturedFrames();
       await ui.press(ENTER);
-      await ui.waitFor('Esc back');
+      await ui.waitFor('←/Esc back to list');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
+      ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('remote');
+      await ui.waitFor('↑/↓ select');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
+      ui.discardCapturedFrames();
       await ui.press(ESC);
       await ui.waitFor('shift+tab permissions');
     } finally {

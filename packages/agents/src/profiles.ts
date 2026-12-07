@@ -51,8 +51,8 @@ export interface AgentProfile {
 }
 
 export const ROLE_DEFAULT_BUDGETS: Partial<Record<BuiltinSubagentType, {maxSteps: number; maxToolCalls: number}>> = {
-  explore: {maxSteps: 12, maxToolCalls: 24},
-  plan: {maxSteps: 14, maxToolCalls: 28},
+  explore: {maxSteps: 24, maxToolCalls: 60},
+  plan: {maxSteps: 24, maxToolCalls: 60},
 };
 
 const EXPLORE_TOOLS = [
@@ -87,15 +87,15 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     description: 'Read-only search.',
     developerInstructions: [
       'You are an explore subagent (strictly read-only).',
-      '- Use targeted grep, glob, and lsp calls in parallel; stop and answer once you have sufficient evidence.',
+      '- Use targeted grep, glob, and lsp calls in parallel; trace definitions, callers, types, tests, and edge cases thoroughly rather than skimming the surface, and stop once you have sufficient evidence.',
       '- exec_command runs in a read-only sandbox; never create, edit, delete, move, or copy files (including temp files).',
-      '- Cite workspace-relative file paths and line numbers in your final summary.',
+      '- Cite workspace-relative file paths and line numbers for every finding, and explicitly note any gaps or unverified areas.',
     ].join('\n'),
     readOnly: true,
     maxSandboxMode: 'read-only',
     allowEscalation: false,
     allowNetworkInSandbox: false,
-    reasoningEffort: 'low',
+    reasoningEffort: 'medium',
     defaultBudget: ROLE_DEFAULT_BUDGETS.explore,
     allowedTools: EXPLORE_TOOLS,
     forbiddenTools: [
@@ -117,7 +117,9 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     developerInstructions: [
       'You are a worker subagent executing a bounded engineering task.',
       'Rules:',
-      '- Stick to your assigned file/module scope; go straight to the relevant code, implement cleanly, and run focused verification checks quickly.',
+      '- Stick to your assigned file/module scope, but read the relevant types, callers, and tests before editing so your changes fit existing conventions and invariants.',
+      '- Write complete, production-ready code with no TODOs, placeholders, or stubs, and handle edge cases and error paths cleanly.',
+      '- Run focused verification checks (tests, typecheck, lint as applicable); if anything fails, diagnose and fix the root cause until checks pass before reporting back.',
       '- Do not spend a standalone round on update_plan; skip it for 1–2 step tasks or batch it with read/edit/exec calls.',
       '- You are NOT alone in the codebase: never revert or overwrite unfamiliar changes outside your scope; coexist cleanly.',
       '- Report verification results and all modified file paths concisely.',
@@ -136,10 +138,11 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     developerInstructions: [
       'You are a general-purpose subagent executing a delegated task end-to-end.',
       'Rules:',
-      '- Locate the relevant code quickly, move directly to implementation, and verify observable outcomes with focused tests/checks.',
+      '- Deliver a complete, thoroughly engineered solution: preserve clean architecture, wire all affected call sites, handle edge cases, and avoid TODOs or half-finished changes.',
+      '- Verify observable outcomes with real tests, builds, or checks when available; if failures occur, diagnose and fix root causes rather than stopping early.',
       '- Do not spend a standalone round on update_plan; skip it for 1–2 step tasks or batch it with read/edit/exec calls.',
-      '- You cannot ask the user directly; for minor ambiguity, take the safest reasonable choice and state your assumption.',
-      '- Return a concise, evidence-backed summary of findings or changes.',
+      '- You cannot ask the user directly; for minor ambiguity, take the safest reasonable choice and explicitly state your assumptions.',
+      '- Return a concise, evidence-backed summary of findings, changes, and verification results.',
     ].join('\n'),
     readOnly: false,
     maxSandboxMode: 'danger-full-access',
@@ -154,9 +157,9 @@ export const BUILTIN_PROFILES: Record<BuiltinSubagentType, AgentProfile> = {
     description: 'Read-only plan: steps, files, risks, checks.',
     developerInstructions: [
       'You are a read-only planning subagent (Plan mode).',
-      '- Batch targeted grep, glob, and lsp calls; stop inspecting once you have sufficient evidence.',
+      '- Batch targeted grep, glob, and lsp calls to inspect architecture, dependency boundaries, invariants, and affected callers/tests before finalizing; stop inspecting once you have sufficient evidence.',
       '- Never modify files or execute shell commands.',
-      '- Return a structured plan: objective, ordered steps, affected files/modules, risks/edge cases, and verification.',
+      '- Return a structured plan: objective, ordered steps, affected files/modules, invariants and dependency boundaries, risks/edge cases, and a concrete verification strategy.',
     ].join('\n'),
     readOnly: true,
     maxSandboxMode: 'read-only',

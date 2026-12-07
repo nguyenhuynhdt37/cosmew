@@ -609,10 +609,21 @@ test('headless verification emits a typed unknown verdict and Strict returns exi
   expect(events.at(-1).type).toBe('turn.completed');
 });
 
-test.each([
-  {prompt: 'Make it more intuitive.', exit: 0, status: 'unknown', risk: 'low'},
-  {prompt: 'Web page `https://example.test/shop` shows `Cart`.', exit: 3, status: 'blocked', risk: 'high'},
-])('headless Adaptive applies the evidence requirement for $risk risk only', async ({prompt, exit, status, risk}) => {
+test.each(['light', 'adaptive'] as const)('headless CLI rejects removed --verify %s mode with exit 64', async mode => {
+  const errors: string[] = [];
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(value => {
+    errors.push(String(value));
+    return true;
+  });
+  try {
+    expect(await execCli(['--verify', mode, 'hi'])).toBe(64);
+    expect(errors.join('')).toContain("Verification modes 'light' and 'adaptive' have been removed");
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
+test('headless Strict blocks unverified browser requirement with exit 3', async () => {
   const x = await setup();
   const lines: string[] = [];
   const output = spyOn(process.stdout, 'write').mockImplementation(value => {
@@ -620,7 +631,14 @@ test.each([
     return true;
   });
   try {
-    expect(await runExec(x.app, {prompt, workspace: x.root, json: true, verify: 'adaptive'})).toBe(exit);
+    expect(
+      await runExec(x.app, {
+        prompt: 'Web page `https://example.test/shop` shows `Cart`.',
+        workspace: x.root,
+        json: true,
+        verify: 'strict',
+      }),
+    ).toBe(3);
   } finally {
     output.mockRestore();
   }
@@ -631,6 +649,125 @@ test.each([
     .map(line => JSON.parse(line));
   expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
     contractVersion: '1.98',
-    verdict: {mode: 'adaptive', status, risk},
+    verdict: {mode: 'strict', status: 'blocked'},
   });
+});
+
+test('concurrent runExec --account and --model stay session-scoped without mutating global defaults', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyn-headless-concurrent-'));
+  const seen: Array<{url: string; model: string}> = [];
+  const fetchFixture = (async (input, init) => {
+    const request = new Request(input, init);
+    const url = request.url;
+    if (request.method === 'GET') {
+      return Response.json({
+        data: url.includes('provider-a') ? [{id: 'model-a'}] : [{id: 'model-b'}],
+      });
+    }
+    const body = (await request.json()) as {stream?: boolean; model?: string};
+    const model = String(body.model ?? '');
+    if (!body.stream) {
+      return Response.json({
+        id: 'verify',
+        object: 'chat.completion',
+        created: 123,
+        model,
+        choices: [{index: 0, message: {role: 'assistant', content: 'ok'}, finish_reason: 'stop'}],
+      });
+    }
+    seen.push({url, model});
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const packets = [
+      {
+        id: 'turn',
+        object: 'chat.completion.chunk',
+        created: 123,
+        model,
+        choices: [{index: 0, delta: {role: 'assistant', content: `from:${model}`}, finish_reason: null}],
+      },
+      {
+        id: 'turn',
+        object: 'chat.completion.chunk',
+        created: 123,
+        model,
+        choices: [{index: 0, delta: {}, finish_reason: 'stop'}],
+        usage: {prompt_tokens: 4, completion_tokens: 2, total_tokens: 6},
+      },
+    ];
+    return new Response(packets.map(packet => `data: ${JSON.stringify(packet)}\n\n`).join('') + 'data: [DONE]\n\n', {
+      headers: {'content-type': 'text/event-stream'},
+    });
+  }) as typeof fetch;
+
+  const app = startup(join(root, 'state'), {vault: memoryVault(), fetch: fetchFixture});
+  cleanup.push(async () => {
+    await app.shutdownCommands();
+    app.db.close();
+    rmSync(root, {recursive: true, force: true});
+  });
+  for (const id of ['provider-a', 'provider-b']) {
+    app.registry.add(
+      providerSchema.parse({
+        id,
+        name: id,
+        protocol: 'chat',
+        baseURL: `https://${id}.invalid/v1`,
+        auth: 'none',
+        catalog: 'openai',
+        metadataVersion: 1,
+      }),
+    );
+  }
+  const accA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
+  const accB = await app.accounts.add('provider-b', 'acct-b', {kind: 'none'});
+  const setupClient = app.createFutrynClient(root);
+  setupClient.useAccount(accA.id);
+  await setupClient.discoverModels();
+  setupClient.selectModel('model-a');
+  setupClient.useAccount(accB.id);
+  await setupClient.discoverModels();
+  setupClient.selectModel('model-b');
+  // Pin global default back to accA / model-a before concurrent exec runs.
+  setupClient.useAccount(accA.id);
+  setupClient.selectModel('model-a');
+  const before = app.settings.read();
+  expect(before.activeAccountId).toBe(accA.id);
+  expect(before.selection).toEqual({accountId: accA.id, modelId: 'model-a'});
+
+  const outA = join(root, 'out-a.txt');
+  const outB = join(root, 'out-b.txt');
+  const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
+  try {
+    const [rcA, rcB] = await Promise.all([
+      runExec(app, {
+        prompt: 'Run A',
+        workspace: root,
+        account: 'acct-a',
+        model: 'model-a',
+        json: false,
+        outputLastMessage: outA,
+      }),
+      runExec(app, {
+        prompt: 'Run B',
+        workspace: root,
+        account: 'acct-b',
+        model: 'model-b',
+        json: false,
+        outputLastMessage: outB,
+      }),
+    ]);
+    expect(rcA).toBe(0);
+    expect(rcB).toBe(0);
+  } finally {
+    stdout.mockRestore();
+  }
+  expect(readFileSync(outA, 'utf8').trim()).toBe('from:model-a');
+  expect(readFileSync(outB, 'utf8').trim()).toBe('from:model-b');
+  expect(seen).toContainEqual({url: 'https://provider-a.invalid/v1/chat/completions', model: 'model-a'});
+  expect(seen).toContainEqual({url: 'https://provider-b.invalid/v1/chat/completions', model: 'model-b'});
+
+  // Global defaults remain untouched after both concurrent runs.
+  const after = app.settings.read();
+  expect(after.activeAccountId).toBe(accA.id);
+  expect(after.selection).toEqual({accountId: accA.id, modelId: 'model-a'});
 });

@@ -3,7 +3,8 @@ import {createSignal, Match, Show, Switch} from 'solid-js';
 import type {SkillVisibility} from '@cosmew/contracts';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box, Rule, TextLine, useDialogRows} from '../../ui';
+import {useOverlay} from '../../contexts/overlay';
+import {Box, Rule, TextLine, useDialogFullScreen, useDialogRows} from '../../ui';
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 import {AgentsDialog} from '../agents';
@@ -16,6 +17,7 @@ export type ExtensionTab = (typeof EXTENSION_TABS)[number];
 export interface ExtensionsDialogProps extends DialogProps {
   initialTab?: ExtensionTab;
   initialMcpAdd?: boolean;
+  onClose?: () => void;
   onSkillChange?: (changes: Record<string, SkillVisibility>) => void;
   onFlushSkills?: () => Promise<boolean>;
   onOpenPermissions?: () => void;
@@ -24,8 +26,10 @@ export interface ExtensionsDialogProps extends DialogProps {
 /** Unified tabbed Extensions Hub integrating MCP, Plugins, Hooks, Skills, and Agents. */
 export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const theme = useTheme();
+  const overlay = useOverlay();
   const size = useDialogSize(props);
   const availableRows = useDialogRows();
+  const fullScreen = useDialogFullScreen();
   const [tab, setTab] = createSignal<ExtensionTab>(props.initialTab ?? 'MCP');
   const [mcpInitialAdd, setMcpInitialAdd] = createSignal(Boolean(props.initialMcpAdd));
   const [subflowLocked, setSubflowLocked] = createSignal(false);
@@ -72,11 +76,14 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const compactLabels = () =>
     size.width < 48 ? {Plugins: 'Plug', Hooks: 'Hook', Skills: 'Skill', Agents: 'Agent'} : undefined;
   const bg = () => theme.color('background');
+  const fillViewport = () => Boolean(fullScreen() && availableRows());
+  const closeHub = () => (props.onClose ? props.onClose() : overlay.close());
 
   return (
     <Box
       flexDirection="column"
       width={size.width}
+      height={fillViewport() ? availableRows() : undefined}
       maxHeight={availableRows()}
       minWidth={0}
       overflow="hidden"
@@ -88,8 +95,10 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
       <Box
         flexDirection="column"
         width="100%"
+        flexGrow={fillViewport() ? 1 : 0}
         paddingX={fullscreenChild() ? 0 : 2}
         minWidth={0}
+        minHeight={0}
         overflow="hidden"
         backgroundColor={bg()}
       >
@@ -101,6 +110,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
             tabs={EXTENSION_TABS}
             selected={tab()}
             onSelect={next => void selectTab(next as ExtensionTab)}
+            onClose={props.onClose ? closeHub : undefined}
             isActive={!subflowLocked()}
           />
           <Show when={!subflowLocked()}>

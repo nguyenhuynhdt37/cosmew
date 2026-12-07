@@ -14,6 +14,7 @@ for (const [network, prefix] of [
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
   ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
   ['198.51.100.0', 24],
@@ -24,8 +25,81 @@ for (const [network, prefix] of [
 const globalV6 = new BlockList();
 globalV6.addSubnet('2000::', 3, 'ipv6');
 privateAddresses.addSubnet('2001::', 23, 'ipv6');
+privateAddresses.addSubnet('2001:2::', 48, 'ipv6');
+privateAddresses.addSubnet('2001:10::', 28, 'ipv6');
+privateAddresses.addSubnet('2001:20::', 28, 'ipv6');
 privateAddresses.addSubnet('2001:db8::', 32, 'ipv6');
 privateAddresses.addSubnet('2002::', 16, 'ipv6');
+privateAddresses.addSubnet('3fff::', 20, 'ipv6');
+
+function parseIpv6Hextets(raw: string): number[] | undefined {
+  const input = raw.trim().toLowerCase();
+  if (!input || input.includes('%') || input.includes(':::') || isIP(input) !== 6) return undefined;
+  let normalized = input;
+  if (normalized.includes('.')) {
+    const lastColon = normalized.lastIndexOf(':');
+    if (lastColon < 0) return undefined;
+    const v4Part = normalized.slice(lastColon + 1);
+    if (isIP(v4Part) !== 4) return undefined;
+    const [a, b, c, d] = v4Part.split('.').map(Number) as [number, number, number, number];
+    const hi = ((a << 8) | b).toString(16);
+    const lo = ((c << 8) | d).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = normalized.split('::');
+  if (halves.length > 2) return undefined;
+  const parseGroup = (part: string): number[] | undefined => {
+    if (!part) return [];
+    const groups = part.split(':');
+    const out: number[] = [];
+    for (const group of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return undefined;
+      out.push(parseInt(group, 16));
+    }
+    return out;
+  };
+  const left = parseGroup(halves[0]!);
+  if (!left) return undefined;
+  if (halves.length === 1) return left.length === 8 ? left : undefined;
+  const right = parseGroup(halves[1]!);
+  if (!right) return undefined;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return undefined;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function isDirectPublicAddress(address: string, family: number): boolean {
+  if (family === 4) return isIP(address) === 4 && !privateAddresses.check(address, 'ipv4');
+  if (family === 6) {
+    return (
+      isIP(address) === 6 &&
+      !address.includes('%') &&
+      globalV6.check(address, 'ipv6') &&
+      !privateAddresses.check(address, 'ipv6')
+    );
+  }
+  return false;
+}
+
+/** True only for RFC 6052 Well-Known Prefix 64:ff9b::/96 wrapping a public IPv4 address. */
+function isPublicNat64Synthesized(address: string, family: number): boolean {
+  if (family !== 6 || isIP(address) !== 6) return false;
+  const hextets = parseIpv6Hextets(address);
+  if (
+    !hextets ||
+    hextets[0] !== 0x0064 ||
+    hextets[1] !== 0xff9b ||
+    hextets[2] !== 0 ||
+    hextets[3] !== 0 ||
+    hextets[4] !== 0 ||
+    hextets[5] !== 0
+  )
+    return false;
+  const h6 = hextets[6]!;
+  const h7 = hextets[7]!;
+  const embeddedIpv4 = `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
+  return isIP(embeddedIpv4) === 4 && !privateAddresses.check(embeddedIpv4, 'ipv4');
+}
 export function isMcpLoopback(url: URL): boolean {
   return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 }
@@ -66,14 +140,13 @@ export async function validateMcpOAuthFetchTarget(
       });
   if (signal.aborted) reject();
   if (!addresses.length) reject();
+  const literalIp = isIP(host) !== 0;
   for (const {address, family} of addresses) {
-    if (family === 4) {
-      if (isIP(address) !== 4 || privateAddresses.check(address, 'ipv4')) reject();
-    } else if (family === 6) {
-      if (isIP(address) !== 6 || !globalV6.check(address, 'ipv6') || privateAddresses.check(address, 'ipv6')) reject();
-    } else reject();
+    if (!isDirectPublicAddress(address, family) && (literalIp || !isPublicNat64Synthesized(address, family))) {
+      reject();
+    }
   }
-  return addresses[0]!;
+  return addresses.find(({address, family}) => isDirectPublicAddress(address, family)) ?? addresses[0]!;
 }
 
 /** OAuth requests pin the validated DNS answer while retaining hostname, Host and TLS verification. */

@@ -7,7 +7,7 @@ Beyond the interactive terminal UI, Cosmew provides headless execution modes for
 
 ## Headless automation (`cosmew exec`)
 
-Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs with verification off, `"1.90"` for `--goal` runs with verification off, or `"1.98"` when `--verify` is enabled), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.108"`, reported by `cosmew --version --json`):
+Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs with verification off, `"1.90"` for `--goal` runs with verification off, or `"1.98"` when `--verify` is enabled), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.110"`, reported by `cosmew --version --json`):
 
 ```sh
 cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
@@ -23,7 +23,7 @@ Key flags for unattended execution:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
 - `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
-- `--verify <off|light|strict|adaptive>` — Enables mechanical verification and switches `HeadlessEvent` output to `contractVersion: "1.98"`.
+- `--verify <off|strict>` — Enables mechanical verification and switches `HeadlessEvent` output to `contractVersion: "1.98"`.
 - `cosmew acp` — Serves the Agent Client Protocol over stdio for external host integrations.
 
 Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.

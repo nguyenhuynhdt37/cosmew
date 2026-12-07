@@ -104,6 +104,7 @@ export class McpConfigValues {
     previous: Record<string, unknown> | undefined,
     secrets: Record<string, string> | undefined,
     commit: (entries: Record<string, string>) => void,
+    previewOriginName?: string,
   ): Promise<void> {
     const existing = mcpEntries(previous?.[field]);
     if (secrets !== undefined && mcpEntries(secrets) !== secrets) throw new FutrynError('INVALID_INPUT');
@@ -132,10 +133,11 @@ export class McpConfigValues {
         } else if (value.startsWith(MCP_IMPORT_PREFIX)) {
           const preview = [...this.previews.values()].find(item => item.values.has(value));
           const pending = preview?.values.get(value);
+          const expectedServer = previewOriginName ?? name;
           if (
             !preview ||
             !pending ||
-            pending.server !== name ||
+            pending.server !== expectedServer ||
             pending.field !== field ||
             pending.key !== key ||
             pending.target !== target

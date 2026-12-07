@@ -16,9 +16,9 @@ export function describeMcpProblem(server: McpManagedServer): McpProblem | undef
   const missing = /^Missing value for (.+)$/i.exec(diagnostic);
   if (missing) {
     return {
-      title: 'Missing value',
-      explanation: `${missing[1]} has no value — add it.`,
-      fixLabel: 'Add value',
+      title: 'Missing API key or setting',
+      explanation: `${missing[1]} is required before ${server.name} can start.`,
+      fixLabel: 'Enter value',
       fixAction: 'values',
     };
   }
@@ -38,13 +38,13 @@ export function describeMcpProblem(server: McpManagedServer): McpProblem | undef
   if (/\b403\b|\bforbidden\b/i.test(diagnostic))
     return {
       title: 'Access denied (403)',
-      explanation: 'Your account or token may lack access. Check its permissions, then sign in again.',
+      explanation: 'Your account or API key lacks permission. Check your account access, then sign in again.',
       ...(server.transport === 'http' ? signIn : retry),
     };
   if (/\b401\b|\bunauthorized\b/i.test(diagnostic))
     return {
-      title: 'Sign-in rejected (401)',
-      explanation: 'The server rejected the current credentials. Sign in again or update your token.',
+      title: 'Sign-in expired or rejected (401)',
+      explanation: 'Sign in again or update your API key.',
       ...signIn,
     };
   if (
@@ -52,11 +52,15 @@ export function describeMcpProblem(server: McpManagedServer): McpProblem | undef
     ['needs-login', 'expired'].includes(server.auth.state) ||
     /authentication required/i.test(diagnostic)
   )
-    return {title: 'Sign-in required', explanation: 'Sign in to let Cosmew connect to this server.', ...signIn};
+    return {
+      title: 'Sign-in needed',
+      explanation: 'Sign in with your browser or paste an API key to finish connecting.',
+      ...signIn,
+    };
   if (/\b404\b|\bnot found\b/i.test(diagnostic) && server.transport === 'http')
     return {
-      title: 'Server URL not found (404)',
-      explanation: 'Check the MCP URL in the server’s setup instructions.',
+      title: 'Web address not found (404)',
+      explanation: 'Check that the service URL matches the provider’s MCP instructions.',
       fixLabel: 'Edit URL',
       fixAction: 'endpoint',
     };

@@ -4,7 +4,15 @@ import type {UndoPreview} from '@cosmew/sdk';
 import {useClient} from '../../contexts/client';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {DialogBody, DialogFrame, KeyHint, TextLine, safeText, useUiTheme} from '../../ui';
+import {
+  ClickableFooterBar,
+  DialogBody,
+  DialogFrame,
+  TextLine,
+  safeText,
+  useUiTheme,
+  type FooterActionItem,
+} from '../../ui';
 import {OptionList} from '../../ui/option-list';
 import {useDialogSize, useDialogTask} from '../../ui/picker-dialog';
 
@@ -103,6 +111,32 @@ export function UndoDialog(props: {width: number; onCancel(): void; onUndone(dra
   };
   const innerWidth = () => Math.max(4, size.width - 2);
   const muted = () => color('foregroundMuted');
+  const hasPreview = createMemo(() => Boolean(preview()));
+  const footerItems = createMemo<FooterActionItem[]>(() =>
+    hasPreview()
+      ? [
+          {id: 'move', keys: `${previous()}/${next()}`, label: ''},
+          {id: 'accept', keys: accept(), label: 'confirm', onTrigger: acceptCurrent},
+          {
+            id: 'cancel',
+            keys: cancel(),
+            label: 'cancel',
+            onTrigger: () => {
+              if (!task.busy()) props.onCancel();
+            },
+          },
+        ]
+      : [
+          {
+            id: 'close',
+            keys: cancel(),
+            label: 'close',
+            onTrigger: () => {
+              if (!task.busy()) props.onCancel();
+            },
+          },
+        ],
+  );
   return (
     <DialogFrame
       width={size.width}
@@ -161,13 +195,7 @@ export function UndoDialog(props: {width: number; onCancel(): void; onUndone(dra
           </>
         </Show>
       }
-      footer={
-        <KeyHint
-          keys={preview() ? `${previous()}/${next()} · ${accept()}` : cancel()}
-          label={preview() ? `confirm · ${cancel()} cancel` : 'close'}
-          essential
-        />
-      }
+      footer={<ClickableFooterBar isActive={!task.busy()} wrap items={footerItems()} />}
     />
   );
 }

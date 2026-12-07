@@ -18,3 +18,6 @@ export * from './truncate';
 export * from './dialog-stack';
 export * from './use-filterable-list';
 export * from './text-cursor';
+export * from './master-detail';
+export * from './action-bar';
+export * from './studio-chrome';

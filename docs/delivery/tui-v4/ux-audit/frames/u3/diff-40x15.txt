@@ -1,8 +1,3 @@
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ────────────────────────────────────────
  Diff                    1 file +1 -1 ✕
  layer: all       source: Uncommitted ▾
@@ -12,4 +7,9 @@
  @@ -7,1 +7,1 @@
   7 -const limit = 3;
   7 +const limit = 5;
+
+
+
+
+
  ↑/↓ · enter · c copy · ctrl+x b · esc

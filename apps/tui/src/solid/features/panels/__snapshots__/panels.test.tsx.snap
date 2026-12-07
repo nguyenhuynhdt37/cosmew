@@ -3,6 +3,7 @@
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
+  [Hooks(1)] Events(20)
   1 active hook on 1/20 events ·
   active
   ❯ [user] PreToolUse (Bash) · 10s
@@ -32,10 +33,12 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 40 colum
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
+  [Active Hooks (1)]  Lifecycle Events (20)
+  Tab/Shift+Tab switch · 1–2 jump · Click any tab
   1 active hook on 1/20 events · active
   ❯ [user] PreToolUse (Bash) · 10s
   Target: echo check
-  v events · / filter · Esc to close"
+  v events · / filter · Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence PluginsDialog matches Ink at 80 columns 1`] = `
@@ -58,16 +61,38 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 80 colum
 exports[`Panels Ink/Solid frame equivalence HooksDialog matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Hooks
+  [Active Hooks (1)]  Lifecycle Events (20)
+  Tab/Shift+Tab switch · 1–2 jump · Click any tab
   1 active hook on 1/20 events · active
-  ❯ [user] PreToolUse (Bash) · 10s
-  Target: echo check
-  v events · / filter · Esc to close"
+  ❯ [user] PreToolUse (Bash) · 10s                                ┌──────────────────────────────────────────────────┐
+                                                                  │  PreToolUse (Bash)                               │
+                                                                  │  Hook details                                    │
+                                                                  │  Event    PreToolUse                             │
+                                                                  │  Type     command                                │
+                                                                  │  Source   user (~/.cosmew/settings.json)         │
+                                                                  │  Matcher  Bash                                   │
+                                                                  │  Status   Active                                 │
+                                                                  │                                                  │
+                                                                  │  Handler                                         │
+                                                                  │  Command: echo check                             │
+                                                                  │  Timeout: 10s                                    │
+                                                                  │                                                  │
+                                                                  │  Before tool execution                           │
+                                                                  │                                                  │
+                                                                  │  Actions (click or → then Enter):                │
+                                                                  │    Browse all 20 lifecycle events (v)            │
+                                                                  └──────────────────────────────────────────────────┘
+  v events · / filter · Esc close"
 `;
 
 exports[`Panels Ink/Solid frame equivalence PluginsDialog matches Ink at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Plugins
   Not implemented
+                                                                 ┌───────────────────────────────────────────────────┐
+                                                                 │  Select a plugin or marketplace action to view    │
+                                                                 │  details and run quick operations.                │
+                                                                 └───────────────────────────────────────────────────┘
   ↑/↓ navigate · Esc close"
 `;
 
@@ -75,8 +100,10 @@ exports[`Panels Ink/Solid frame equivalence RewindDialog matches Ink at 120 colu
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Rewind
   Restore the code and/or conversation to the point before…
-    first
-      a.txt +2 -1
-  ❯ Current state
+    first                                                ┌───────────────────────────────────────────────────────────┐
+      a.txt +2 -1                                        │  Current state                                            │
+  ❯ Current state                                        │  Keep working from the latest conversation and workspace  │
+                                                         │  state.                                                   │
+                                                         └───────────────────────────────────────────────────────────┘
   Enter review restore options · Esc cancel"
 `;

@@ -1,24 +1,24 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks   Skills  [Agents]
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-    Agent · child-1
-    ●   child-1 [explore] Inspect rendering · running · bg · 1 tool · 0 tokens ·
-     5s
-    ❯ View transcript
-      Stop agent
-      Back to agents
+  Agent · child-1                                                        ✕ Esc
+  ← Agents / Inspect rendering
+  ●   child-1 [explore] Inspect rendering · running · bg · 1 tool · 0 tokens ·
+   5s
+  ❯ View transcript
+    Stop agent
+    Back to agents
 
-    Enter select · Esc back
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
+  Enter select · ■ stop · Esc back

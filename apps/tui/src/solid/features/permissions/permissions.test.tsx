@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, spyOn, test, jest} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {Text, LiveDialog} from '../../ui';
+import {Text, LiveDialog, stringCells} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {PermissionsDialog, PermissionRulesDialog, usePermissions} from '.';
@@ -796,5 +796,480 @@ test('multi-line short commands stay contiguous without Cwd/Reason splitting the
     expect(denied).toEqual(['Use safer flag']);
   } finally {
     await longView.unmount();
+  }
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('permission request footer buttons trigger amend, submit, back, cancel and revoke while option click only highlights', async () => {
+  const {PermissionRequestDialog} = await import('.');
+  const fixture = dialogFixture();
+  const req = fixture.client.enqueuePermissionRequest({
+    capability: 'fs.write',
+    action: 'edit',
+    target: 'app.ts',
+    reason: 'Update handler',
+    decisions: ['once', 'session'],
+  });
+  const denied: string[] = [];
+  const view = await renderSolid(
+    () => <PermissionRequestDialog request={req} width={80} onDenied={reason => denied.push(reason)} />,
+    {client: fixture.client, width: 80, rows: 24},
+  );
+  try {
+    // Clicking an OptionList row only moves highlight without approving or denying.
+    const noPos = locateText(view.frame(), '4. No');
+    await view.mockMouse.click(noPos.col, noPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('❯ 4. No');
+    expect(fixture.client.listPendingPermissions()).toHaveLength(1);
+    expect(denied).toEqual([]);
+
+    // Click Tab to amend on footer -> opens comment input.
+    const amendPos = locateText(view.frame(), 'Tab to amend');
+    await view.mockMouse.click(amendPos.col, amendPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Tell Cosmew what to do differently');
+    await view.press('Prefer minimal diff');
+
+    // Click Esc back on amend footer -> closes comment without denying and preserves draft.
+    const backPos = locateText(view.frame(), 'Esc back');
+    await view.mockMouse.click(backPos.col, backPos.row);
+    await view.flush();
+    expect(fixture.client.listPendingPermissions()).toHaveLength(1);
+    expect(view.frame()).toContain('1. Yes');
+
+    // Re-open comment via Tab to amend, then click Enter submit on footer -> denies with comment.
+    const reopenPos = locateText(view.frame(), 'Tab to amend');
+    await view.mockMouse.click(reopenPos.col, reopenPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Prefer minimal diff');
+    const submitPos = locateText(view.frame(), 'Enter submit');
+    await view.mockMouse.click(submitPos.col, submitPos.row);
+    await view.flush();
+    expect(denied).toEqual(['Prefer minimal diff']);
+    expect(fixture.client.listPermissions()[0]?.status).toBe('denied');
+  } finally {
+    await view.unmount();
+  }
+
+  // Click Esc to cancel on main footer denies directly; Ctrl+X revoke grants calls revokeToolGrants.
+  let activeGrants = ['fs.read:/fixture/first.ts'];
+  const fixture2 = dialogFixture({
+    toolGrants: {
+      list: () => [...activeGrants],
+      clear: () => {
+        activeGrants = [];
+      },
+    },
+  });
+  expect(fixture2.client.listToolGrants()).toEqual(['fs.read:/fixture/first.ts']);
+
+  const req2 = fixture2.client.enqueuePermissionRequest({
+    capability: 'fs.read',
+    action: 'read',
+    target: 'second.ts',
+    reason: 'Inspect',
+    decisions: ['once'],
+  });
+  const revokeSpy = spyOn(fixture2.client, 'revokeToolGrants');
+  const view2 = await renderSolid(() => <PermissionRequestDialog request={req2} width={80} onDenied={() => {}} />, {
+    client: fixture2.client,
+    width: 80,
+    rows: 24,
+  });
+  try {
+    expect(view2.frame()).toContain('Ctrl+X revoke grants');
+    const revokePos = locateText(view2.frame(), 'Ctrl+X revoke grants');
+    await view2.mockMouse.click(revokePos.col, revokePos.row);
+    await view2.flush();
+    expect(revokeSpy).toHaveBeenCalledTimes(1);
+    expect(fixture2.client.listToolGrants()).toEqual([]);
+    expect(view2.frame()).not.toContain('Ctrl+X revoke grants');
+    expect(fixture2.client.listPendingPermissions()).toHaveLength(1);
+
+    const cancelPos = locateText(view2.frame(), 'Esc to cancel');
+    await view2.mockMouse.click(cancelPos.col, cancelPos.row);
+    await view2.flush();
+    expect(fixture2.client.listPendingPermissions()).toHaveLength(0);
+    expect(fixture2.client.listPermissions().find(item => item.approvalId === req2.approvalId)?.status).toBe('denied');
+  } finally {
+    revokeSpy.mockRestore();
+    await view2.unmount();
+  }
+});
+
+test('permission rules sub-views expose clickable BreadcrumbBar back to Permissions', async () => {
+  const fixture = dialogFixture();
+  fixture.client.addPermissionRule('allow', 'Bash(npm test:*)');
+  const view = await renderSolid(() => <PermissionRulesDialog />, {client: fixture.client, width: 80, rows: 24});
+  try {
+    // Enter Add rule flow -> effect step -> click ← Permissions returns to root view.
+    await view.press(ENTER);
+    expect(view.frame()).toContain('Add rule: choose rule type');
+    expect(view.frame()).toContain('← Permissions');
+    const back1 = locateText(view.frame(), '← Permissions');
+    await view.mockMouse.click(back1.col, back1.row);
+    await view.flush();
+    expect(view.frame()).toContain('Add a new rule…');
+    expect(view.frame()).not.toContain('Add rule: choose rule type');
+
+    // Enter Remove rule flow -> click ← Permissions returns to root without deleting rule.
+    await view.press(DOWN);
+    await view.press(ENTER);
+    expect(view.frame()).toContain('Remove allow rule');
+    expect(view.frame()).toContain('← Permissions');
+    const back2 = locateText(view.frame(), '← Permissions');
+    await view.mockMouse.click(back2.col, back2.row);
+    await view.flush();
+    expect(view.frame()).toContain('[Allow] Bash(npm test:*)');
+    expect(fixture.client.permissionRules().allow).toEqual(['Bash(npm test:*)']);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('PermissionRulesDialog renders StudioTabs with attention badge, semantic StudioOverview, StudioProblemCard quick fix, and full-width ClickableFooterBar', async () => {
+  const {RGBA} = await import('@opentui/core');
+  const {onMount, Show} = await import('solid-js');
+  const {useOverlay} = await import('../../contexts/overlay');
+  const {ThemeEngine} = await import('../../../theme/theme');
+  const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  const fixture = dialogFixture();
+  fixture.client.addPermissionRule('allow', 'Bash(npm test:*)');
+  const baseSnapshot = fixture.client.permissionSettings();
+  const readSpy = spyOn(fixture.client, 'permissionSettings').mockReturnValue({
+    ...baseSnapshot,
+    pendingTrust: [
+      {
+        scope: 'project',
+        path: '/workspace/.cosmew/settings.json',
+        hash: 'sha256-test',
+        grants: ['allow rule: Bash(git status:*)'],
+      },
+    ],
+  });
+  const trustSpy = spyOn(fixture.client, 'approvePendingSettings').mockImplementation(() => {});
+
+  function RoutedPermissionsHarness() {
+    const overlay = useOverlay();
+    onMount(() => {
+      overlay.open('permissions', () => <PermissionRulesDialog />);
+    });
+    return (
+      <Show when={overlay.active}>
+        {entry => {
+          const content = entry().content;
+          return typeof content === 'function' ? content() : content;
+        }}
+      </Show>
+    );
+  }
+
+  const view = await renderSolid(() => <RoutedPermissionsHarness />, {
+    client: fixture.client,
+    themeEngine: theme,
+    width: 120,
+    rows: 30,
+  });
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('Rules (1)');
+    expect(frame).toContain('Mode & Trust (1) !');
+    expect(frame).toContain('Blocked (0)');
+    expect(frame).toContain('Workspace (1)');
+    expect(frame).toContain('Mode: default · 1 rules · Sandbox OFF · 1 untrusted');
+    expect(frame).toContain('⚠ Untrusted repository settings');
+    expect(frame).toContain('Quick fix: open Mode & Trust');
+
+    // Semantic overview colors use theme tokens (info for rules, warning for Sandbox OFF / untrusted).
+    const spans = view.captureSpans().lines.flatMap(line => line.spans);
+    const rulesSpan = spans.find(span => span.text.includes('1 rules'));
+    const sandboxSpan = spans.find(span => span.text.includes('Sandbox OFF'));
+    expect(rulesSpan?.fg.equals(RGBA.fromHex(theme.getActiveTokens().info))).toBe(true);
+    expect(sandboxSpan?.fg.equals(RGBA.fromHex(theme.getActiveTokens().warning))).toBe(true);
+
+    // Full-width ClickableFooterBar renders below the MasterDetailPane box.
+    const lines = frame.split('\n');
+    const bottomBorderRow = lines.findIndex(line => line.includes('└'));
+    const footerPos = locateText(frame, 'Enter add rule');
+    expect(footerPos.row).toBeGreaterThan(bottomBorderRow);
+    expect(lines[footerPos.row]).toContain('c filter type');
+    expect(lines[footerPos.row]).toContain('n new');
+    expect(lines[footerPos.row]).toContain('Tab switch');
+    expect(lines[footerPos.row]).toContain('Esc close');
+
+    // Click StudioProblemCard quick fix -> switches to Mode & Trust without approving settings.
+    const fixPos = locateText(frame, 'Quick fix: open Mode & Trust');
+    await view.mockMouse.click(fixPos.col, fixPos.row);
+    await view.flush();
+    expect(trustSpy).not.toHaveBeenCalled();
+    expect(view.frame()).toContain('Trust project settings for this session');
+
+    // Highlight pending trust item -> Inspector shows SHA-256 StudioProblemCard above grants list.
+    for (let i = 0; i < 3; i++) await view.press(DOWN);
+    expect(view.frame()).toContain('⚠ Untrusted project settings (SHA-256)');
+    expect(view.frame()).toContain('exact SHA-256 content');
+    expect(view.frame()).toContain('allow rule: Bash(git status:*)');
+    expect(trustSpy).not.toHaveBeenCalled();
+
+    // Click Rules tab in StudioTabs -> returns to Rules.
+    const rulesTabPos = locateText(view.frame(), 'Rules (1)');
+    await view.mockMouse.click(rulesTabPos.col, rulesTabPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Add a new rule…');
+
+    // Click `c filter type` in footer -> cycles rule filter.
+    const filterPos = locateText(view.frame(), 'c filter type');
+    await view.mockMouse.click(filterPos.col, filterPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('[Allow (1)]');
+
+    // Click `n new` in footer -> starts add flow, then Esc returns.
+    const newPos = locateText(view.frame(), 'n new');
+    await view.mockMouse.click(newPos.col, newPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Add allow rule: which settings file?');
+    await view.press('\x1b');
+    expect(view.frame()).toContain('Add a new rule…');
+
+    // Focus inspector with Alt+→ -> footer switches to detail mode; click back to list restores master focus.
+    await view.press('\x1b[1;3C');
+    expect(view.frame()).toContain('Alt+←/Esc back to list');
+    const backPos = locateText(view.frame(), 'Alt+←/Esc back to list');
+    await view.mockMouse.click(backPos.col, backPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Tab switch');
+
+    // Click `Tab switch` -> switches to Mode & Trust; click `Esc close` -> closes overlay.
+    const tabSwitchPos = locateText(view.frame(), 'Tab switch');
+    await view.mockMouse.click(tabSwitchPos.col, tabSwitchPos.row);
+    await view.flush();
+    expect(view.frame()).toContain('Session permission mode');
+    const closePos = locateText(view.frame(), 'Esc close');
+    await view.mockMouse.click(closePos.col, closePos.row);
+    await view.flush();
+    expect(view.frame()).not.toContain('Permissions');
+  } finally {
+    readSpy.mockRestore();
+    trustSpy.mockRestore();
+    await view.unmount();
+  }
+});
+
+test('PermissionRulesDialog stays legible with compact StudioTabs and ClickableFooterBar at 40x15', async () => {
+  const fixture = dialogFixture();
+  fixture.client.addPermissionRule('allow', 'Bash(npm test:*)');
+  const baseSnapshot = fixture.client.permissionSettings();
+  const readSpy = spyOn(fixture.client, 'permissionSettings').mockReturnValue({
+    ...baseSnapshot,
+    pendingTrust: [
+      {
+        scope: 'project',
+        path: '/workspace/.cosmew/settings.json',
+        hash: 'sha256-compact',
+        grants: ['allow rule: Bash(git status:*)'],
+      },
+    ],
+  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={15}>
+        <PermissionRulesDialog />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('[Rules(1)]');
+    expect(frame).toContain('Mode(1)');
+    expect(frame).toContain('Dirs(1)');
+    expect(frame).toContain('Mode: default');
+    expect(frame).toContain('Add a new rule…');
+    expect(frame).toContain('Enter add');
+    expect(frame).toContain('Tab switch');
+    expect(frame).toContain('Esc close');
+    await view.press('\t');
+    expect(view.frame()).toContain('Sandbox OFF');
+  } finally {
+    readSpy.mockRestore();
+    await view.unmount();
+  }
+});
+
+test('PermissionRulesDialog fills full-screen 120x40 viewport with expanded list, footerDivider, ✕ Esc close, and Rich Inspector StudioMetaGrid', async () => {
+  const {onMount, Show} = await import('solid-js');
+  const {useOverlay} = await import('../../contexts/overlay');
+  const fixture = dialogFixture();
+  for (let i = 0; i < 20; i++) {
+    fixture.client.addPermissionRule('allow', `Bash(cmd-${String(i).padStart(2, '0')}:*)`);
+  }
+  const blockedReq = fixture.client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'exec_command',
+    target: 'rm -rf /tmp/demo',
+    reason: 'Denied by safety review',
+    decisions: ['once'],
+  });
+  fixture.client.resolvePermission(blockedReq.approvalId, blockedReq.scopeHash, 'deny');
+
+  const baseSnapshot = fixture.client.permissionSettings();
+  const manyGrants = Array.from({length: 10}, (_, i) => `allow rule: Bash(grant-${String(i + 1).padStart(2, '0')}:*)`);
+  const readSpy = spyOn(fixture.client, 'permissionSettings').mockReturnValue({
+    ...baseSnapshot,
+    additionalDirectories: ['/workspace/extra'],
+    pendingTrust: [
+      {
+        scope: 'project',
+        path: '/workspace/.cosmew/settings.json',
+        hash: 'sha256-fullheight',
+        grants: manyGrants,
+      },
+    ],
+  });
+  const trustSpy = spyOn(fixture.client, 'approvePendingSettings').mockImplementation(() => {});
+
+  function RoutedFullScreenPermissions() {
+    const overlay = useOverlay();
+    onMount(() => {
+      overlay.open('permissions', () => (
+        <LiveDialog rows={40} fullScreen>
+          <PermissionRulesDialog />
+        </LiveDialog>
+      ));
+    });
+    return (
+      <Show when={overlay.active}>
+        {entry => {
+          const content = entry().content;
+          return typeof content === 'function' ? content() : content;
+        }}
+      </Show>
+    );
+  }
+
+  const view = await renderSolid(() => <RoutedFullScreenPermissions />, {
+    client: fixture.client,
+    width: 120,
+    rows: 40,
+  });
+  try {
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('Permissions');
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('Enter add rule');
+    expect(lines[39]).toContain('Esc close');
+    // Inspector border stretches down to the rows immediately above footerDivider.
+    expect(lines[36]).toContain('│');
+    expect(lines[37]).toMatch(/[│└]/);
+
+    // Expanded full-height picker shows all 20 rules at once without clamping at 10–12 rows.
+    expect(frame).toContain('Add a new rule…');
+    expect(frame).toContain('[Allow] Bash(cmd-00:*)');
+    expect(frame).toContain('[Allow] Bash(cmd-19:*)');
+
+    // Rules tab (add): StudioSection + StudioMetaGrid + full 6 pattern syntax examples.
+    expect(frame).toContain('Rule overview');
+    expect(frame).toMatch(/Precedence\s+Deny > Ask > Allow > Mode/);
+    expect(frame).toMatch(/Allow \/ Ask \/ Deny\s+20 allow · 0 ask · 0 deny/);
+    expect(frame).toMatch(/Layers\s+local > project > user/);
+    expect(frame).toContain('Pattern syntax');
+    expect(frame).toContain('Bash(npm test:*)');
+    expect(frame).toContain('Read(./src/**)');
+    expect(frame).toContain('Edit(./src/**)');
+    expect(frame).toContain('WebFetch(domain:x)');
+    expect(frame).toContain('WebSearch');
+    expect(frame).toContain('mcp__server__tool');
+
+    // Highlight an existing rule -> Rule details StudioMetaGrid.
+    await view.press(DOWN);
+    const ruleFrame = view.frame();
+    expect(ruleFrame).toContain('Rule details');
+    expect(ruleFrame).toMatch(/Effect\s+Allow/);
+    expect(ruleFrame).toMatch(/Pattern\s+Bash\(cmd-00:\*\)/);
+    expect(ruleFrame).toMatch(/Layer\s+local/);
+    expect(ruleFrame).toMatch(/Trust\s+Trusted settings layer/);
+
+    // Mode & Trust tab -> Mode & protection StudioMetaGrid + expanded pending trust grants (never auto-approves).
+    await view.press('\t');
+    const modeFrame = view.frame();
+    expect(modeFrame).toContain('Mode & protection');
+    expect(modeFrame).toMatch(/Active mode\s+default/);
+    expect(modeFrame).toMatch(/Sandbox\s+Disabled/);
+    expect(modeFrame).toMatch(/Auto-allow Bash\s+Disabled/);
+    expect(modeFrame).toMatch(/Allowed domains\s+0/);
+    expect(modeFrame).toMatch(/Session grants\s+0 active/);
+    expect(modeFrame).toContain('grant-08');
+    expect(trustSpy).not.toHaveBeenCalled();
+
+    // Highlight pending trust entry -> SHA-256 card + up to 10 grants visible on tall screen.
+    for (let i = 0; i < 3; i++) await view.press(DOWN);
+    const trustFrame = view.frame();
+    expect(trustFrame).toContain('⚠ Untrusted project settings (SHA-256)');
+    expect(trustFrame).toContain('grant-10');
+    expect(trustSpy).not.toHaveBeenCalled();
+
+    // Blocked tab -> StudioSection + StudioMetaGrid (Action, Target, Outcome, Reason).
+    await view.press('\t');
+    const blockedFrame = view.frame();
+    expect(blockedFrame).toContain('Blocked request details');
+    expect(blockedFrame).toMatch(/Action\s+exec_command/);
+    expect(blockedFrame).toMatch(/Target\s+rm -rf \/tmp\/demo/);
+    expect(blockedFrame).toMatch(/Outcome\s+denied/);
+    expect(blockedFrame).toMatch(/Reason\s+Denied by safety review/);
+
+    // Workspace tab -> StudioSection + StudioMetaGrid (Directory, Scope, Hard guards).
+    await view.press('\t');
+    const wsFrame = view.frame();
+    expect(wsFrame).toContain('Working directories & hard guards');
+    expect(wsFrame).toMatch(/Directory\s+/);
+    expect(wsFrame).toMatch(/Scope\s+Working directory/);
+    expect(wsFrame).toMatch(/Hard guards\s+\.git, \.cosmew, ~\/\.ssh, ~\/\.aws, keychain/);
+
+    // Click top-right ✕ Esc -> closes overlay cleanly without approving pending trust.
+    const closePos = locateText(view.frame(), '✕ Esc');
+    await view.mockMouse.click(closePos.col, closePos.row);
+    await view.flush();
+    expect(view.frame()).not.toContain('Permissions');
+    expect(trustSpy).not.toHaveBeenCalled();
+  } finally {
+    readSpy.mockRestore();
+    trustSpy.mockRestore();
+    await view.unmount();
+  }
+});
+
+test('PermissionRulesDialog stays safe and hides ✕ Esc and footerDivider in fullScreen 40x15', async () => {
+  const fixture = dialogFixture();
+  fixture.client.addPermissionRule('allow', 'Bash(npm test:*)');
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <PermissionRulesDialog />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    expect(frame).not.toContain('✕ Esc');
+    expect(lines.some(line => line.trim() === '─'.repeat(36))).toBe(false);
+    expect(frame).toContain('Add a new rule…');
+    expect(frame).toContain('Enter add');
+    expect(frame).toContain('Esc close');
+  } finally {
+    await view.unmount();
   }
 });

@@ -2,16 +2,16 @@
 
 exports[`MCP empty state, paste preview and import list fit 40x15: empty 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools,
-  like GitHub, a browser or a
-  database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex,
-    Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
+  MCP Studio
+  [Mine(0)] Browse Add Import(2)
+  Connect extra tools like GitHub,
+  Figma, Playwright, or your database
+  so Cosmew can use them.
+  ❯ Browse popular MCP tools…
+    Paste a link, command, or JSON…
+    Import 2 tools from other apps…
+    Set up URL or command manually…
+  Enter select · Esc close"
 `;
 
 exports[`MCP empty state, paste preview and import list fit 40x15: paste preview 1`] = `
@@ -19,7 +19,7 @@ exports[`MCP empty state, paste preview and import list fit 40x15: paste preview
  Preview github
  Connects to:
  https://api.example.test/mcp
- HTTP headers
+ API keys & headers
    Name: github
  ❯ Authorization: required
    Review and confirm
@@ -28,7 +28,7 @@ exports[`MCP empty state, paste preview and import list fit 40x15: paste preview
 
 exports[`MCP empty state, paste preview and import list fit 40x15: import list 1`] = `
 "────────────────────────────────────────
- Import MCP servers
+ Import MCP tools
  2 selected · a all/none · ←/→ toggle
    Codex · ~/.codex/config.toml
  ❯ [✔] search · npx -y @example/docs
@@ -44,20 +44,23 @@ exports[`MCP empty state, paste preview and import list fit 40x15: import list 1
 
 exports[`MCP empty state, paste preview and import list fit 80x24: empty 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex, Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
+  MCP Studio
+  [Installed (0)]  Browse   Add Server   Import (2)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  Connect extra tools like GitHub, Figma, Playwright, or your database so
+  Cosmew can use them.
+  ❯ Browse popular MCP tools…
+    Paste a link, command, or JSON…
+    Import 2 tools from other apps…
+    Set up URL or command manually…
+  ↑/↓ move · Enter select · f refresh · Esc close"
 `;
 
 exports[`MCP empty state, paste preview and import list fit 80x24: paste preview 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
  Preview github
  Connects to: https://api.example.test/mcp
- HTTP headers
+ API keys & headers
    Name: github
  ❯ Authorization: required
    Review and confirm
@@ -66,7 +69,7 @@ exports[`MCP empty state, paste preview and import list fit 80x24: paste preview
 
 exports[`MCP empty state, paste preview and import list fit 80x24: import list 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
- Import MCP servers
+ Import MCP tools
  2 selected · a all/none · ←/→ toggle
    Codex · ~/.codex/config.toml
  ❯ [✔] search · npx -y @example/docs
@@ -78,20 +81,22 @@ exports[`MCP empty state, paste preview and import list fit 80x24: import list 1
 
 exports[`MCP empty state, paste preview and import list fit 120x40: empty 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP servers
-  MCP servers give Cosmew extra tools, like GitHub, a browser or a database.
-  ❯ Paste a link or setup command…
-    Import 2 servers from Codex, Claude Desktop
-    Browse recommended servers…
-    Set up manually…
-  ↑/↓ move · Enter select · Esc close"
+  MCP Studio
+  [Installed (0)]  Browse   Add Server   Import (2)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  Connect extra tools like GitHub, Figma, Playwright, or your database so Cosmew can use them.
+  ❯ Browse popular MCP tools…
+    Paste a link, command, or JSON…
+    Import 2 tools from other apps…
+    Set up URL or command manually…
+  ↑/↓ move · Enter select · f refresh · Esc close"
 `;
 
 exports[`MCP empty state, paste preview and import list fit 120x40: paste preview 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Preview github
  Connects to: https://api.example.test/mcp
- HTTP headers
+ API keys & headers
    Name: github
  ❯ Authorization: required
    Review and confirm
@@ -100,7 +105,7 @@ exports[`MCP empty state, paste preview and import list fit 120x40: paste previe
 
 exports[`MCP empty state, paste preview and import list fit 120x40: import list 1`] = `
 "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Import MCP servers
+ Import MCP tools
  2 selected · a all/none · ←/→ toggle
    Codex · ~/.codex/config.toml
  ❯ [✔] search · npx -y @example/docs

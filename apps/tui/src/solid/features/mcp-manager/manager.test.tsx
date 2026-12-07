@@ -7,7 +7,7 @@ import {dialogFixture as createFixture} from '../../../core/features/picker/test
 
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {openSolid} from '../../testing/solid-session';
-import {Text} from '../../ui';
+import {LiveDialog, Text} from '../../ui';
 import {McpManagerDialog} from '.';
 
 const normalize = (frame: string) =>
@@ -72,7 +72,7 @@ const choose = async (view: SolidRender, label: string) => {
     const active = view
       .frame()
       .split('\n')
-      .find(line => line.trimStart().startsWith('❯'));
+      .find(line => line.trimStart().startsWith('❯') || /│\s*❯\s/.test(line));
     if (active?.includes(label)) {
       await view.press(enter);
       return;
@@ -81,6 +81,7 @@ const choose = async (view: SolidRender, label: string) => {
   }
   throw new Error(`Menu choice missing: ${label}\n${view.frame()}`);
 };
+const right = '\x1b[C';
 
 const replaceField = async (view: SolidRender, value: string) => {
   for (let i = 0; i < 40; i++) await view.press('\x7f');
@@ -109,14 +110,14 @@ test('configured details preserve independent states and disabling uses selected
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    expect(view.frame()).toContain('Authentication: Sign-in required');
-    await choose(view, 'Disable');
+    expect(view.frame()).toContain('Account: Sign-in needed');
+    await choose(view, 'Turn off');
     await waitLoaded(view);
     expect(actions).toEqual([{type: 'disable', name: 'remote'}]);
-    expect(view.frame()).toContain('◯ Disabled');
+    expect(view.frame()).toContain('◯ Off');
     await view.press('\x1b');
     expect(view.frame()).toContain('1 disabled');
-    expect(view.frame()).toMatch(/remote +Remote · Disabled/);
+    expect(view.frame()).toMatch(/remote · Off/);
     expect(view.frame()).not.toContain('ready to connect');
   } finally {
     await view.unmount();
@@ -139,18 +140,17 @@ test('metadata browsing never installs; pinned recipe needs a name and explicit 
   });
   try {
     await waitLoaded(view);
-    await view.press('r');
+    await view.press('2');
     await waitLoaded(view);
     expect(actions).toEqual([{type: 'recommended'}]);
     await view.press(enter);
-    expect(view.frame()).toContain('Cosmew-tested: false');
+    expect(view.frame()).toContain('Runs locally via npm: @fixture/mcp@1.0.0');
     expect(actions).toHaveLength(1);
+    await choose(view, 'Change display name');
+    await replaceField(view, 'chosen');
     await view.press(enter);
-    await view.press('chosen');
-    await view.press(enter);
-    expect(view.frame()).toContain('Install @fixture/mcp@1.0.0 as chosen');
+    expect(view.frame()).toContain("Add & Connect as 'chosen'");
     expect(actions).toHaveLength(1);
-    await view.press(down);
     await view.press(enter);
     await waitLoaded(view);
     expect(actions[1]).toEqual({
@@ -166,7 +166,7 @@ test('metadata browsing never installs; pinned recipe needs a name and explicit 
   }
 });
 
-test('credential entry is masked and requires separate confirmation; failures do not print raw secrets', async () => {
+test('credential entry in AuthWizard is masked and failures do not print raw secrets', async () => {
   const actions: McpManagementAction[] = [];
   const seenFrames: string[] = [];
   const fixture = dialogFixture({
@@ -184,29 +184,24 @@ test('credential entry is masked and requires separate confirmation; failures do
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Set bearer credential');
+    await choose(view, 'Sign in…');
+    await choose(view, 'Enter an API key or token…');
     await view.press('private-secret');
     seenFrames.push(view.frame());
     expect(view.frame()).toContain('••••');
     expect(view.frame()).not.toContain('private-secret');
     await view.press(enter);
-    seenFrames.push(view.frame());
-    expect(actions).toHaveLength(0);
-    expect(view.frame()).not.toContain('private-secret');
-    await view.press(down);
-    await view.press(enter);
     await waitLoaded(view);
     seenFrames.push(view.frame());
     expect(actions).toEqual([{type: 'credentials', name: 'remote', bearer: 'private-secret'}]);
-    expect(view.frame()).toContain('MCP action failed');
+    expect(view.frame()).toContain('Could not save the API key.');
     expect(seenFrames.join('\n')).not.toContain('private-secret');
   } finally {
     await view.unmount();
   }
 });
 
-test('GitHub sign-in opens a masked PAT prompt and confirms before saving', async () => {
+test('GitHub sign-in opens a direct masked token prompt without browser login', async () => {
   const actions: McpManagementAction[] = [];
   const seenFrames: string[] = [];
   const github: McpManagerSnapshot = {
@@ -228,14 +223,11 @@ test('GitHub sign-in opens a masked PAT prompt and confirms before saving', asyn
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    expect(view.frame()).not.toContain('Authenticate in browser');
-    await choose(view, 'Set GitHub personal access token');
+    await choose(view, 'Sign in with GitHub token…');
+    expect(view.frame()).not.toContain('Sign in with browser');
     await view.press('fixture-pat');
     seenFrames.push(view.frame());
-    await view.press(enter);
-    seenFrames.push(view.frame());
-    expect(actions).toEqual([]);
-    await view.press(down);
+    expect(view.frame()).toContain('••••');
     await view.press(enter);
     await waitLoaded(view);
     seenFrames.push(view.frame());
@@ -246,7 +238,7 @@ test('GitHub sign-in opens a masked PAT prompt and confirms before saving', asyn
   }
 });
 
-test('a server requiring registered OAuth exposes a masked bearer fallback in details', async () => {
+test('a server requiring registered OAuth exposes a masked API key prompt directly', async () => {
   const actions: McpManagementAction[] = [];
   const seenFrames: string[] = [];
   const remote: McpManagerSnapshot = {
@@ -274,15 +266,14 @@ test('a server requiring registered OAuth exposes a masked bearer fallback in de
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    expect(view.frame()).toContain('requires a registered OAuth client');
-    expect(view.frame()).not.toContain('Authenticate in browser');
-    await choose(view, 'Set bearer credential');
+    expect(view.frame().replace(/│/g, ' ').replace(/\s+/g, ' ')).toContain(
+      'This service expects a registered app or an API key.',
+    );
+    await choose(view, 'Sign in…');
+    expect(view.frame()).not.toContain('Sign in with browser');
     await view.press('fixture-user-token');
     seenFrames.push(view.frame());
-    await view.press(enter);
-    seenFrames.push(view.frame());
-    expect(actions).toEqual([]);
-    await view.press(down);
+    expect(view.frame()).toContain('••••');
     await view.press(enter);
     await waitLoaded(view);
     seenFrames.push(view.frame());
@@ -324,7 +315,7 @@ test('Esc aborts once and drains pending operation before permitting another act
     await waitLoaded(view);
     await choose(view, 'remote');
     await choose(view, 'Connect');
-    expect(view.frame()).toContain('Reconnecting and discovering tools…');
+    expect(view.frame()).toContain('Reconnecting and checking tools…');
     await view.press('\x1b');
     expect(signal?.aborted).toBe(true);
     expect(view.frame()).toContain('waiting for cleanup');
@@ -354,33 +345,33 @@ test('manual remote setup and removal each show the concrete target before mutat
   });
   try {
     await waitLoaded(view);
-    await choose(view, 'Set up manually');
-    await choose(view, 'Remote server');
+    await view.press('3');
+    await view.press(down);
+    await view.press(right);
+    await view.press(enter);
     await view.press('https://example.test/mcp');
     await view.press(enter);
     await replaceField(view, 'added');
     await view.press(enter);
     expect(actions).toHaveLength(0);
-    expect(view.frame()).toContain('Add remote added at https://example.test/mcp');
+    expect(view.frame()).toContain("Add and connect 'added' (https://example.test/mcp)");
     await choose(view, 'Confirm');
     await waitLoaded(view);
     expect(actions[0]).toEqual({
       type: 'add',
       name: 'added',
-      config: {transport: 'http', url: 'https://example.test/mcp'},
+      config: {transport: 'http', url: 'https://example.test/mcp', enabled: true},
     });
-    await view.press('\x1b');
     await choose(view, 'remote');
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Remove server');
+    await choose(view, 'Remove…');
     expect(view.frame().replace(/\s+/g, ' ')).toContain(
-      'Remove remote? Its saved secrets are deleted from your keychain. Cosmew also tries to sign you out of this server.',
+      'Remove remote? Its saved API keys and sign-in tokens are deleted from your keychain. Cosmew also tries to sign you out of this server.',
     );
     expect(view.frame()).not.toContain('The package Cosmew installed');
     expect(actions).toHaveLength(1);
-    await view.press(enter);
+    await choose(view, 'Cancel');
     expect(actions).toHaveLength(1);
-    await choose(view, 'Remove server');
+    await choose(view, 'Remove…');
     await choose(view, 'Confirm');
     await waitLoaded(view);
     expect(actions[1]).toEqual({type: 'remove', name: 'remote'});
@@ -419,23 +410,24 @@ test('/mcp add saves a local server with Enter and shows it as ready to connect'
   const ui = await openSolid(client, {width: 100, rows: 28});
   try {
     await ui.executeSlashCommand('/mcp add');
-    await ui.waitFor('Paste MCP setup');
+    await ui.waitFor('Paste any MCP link');
     await ui.type('npx -y @example/peekaboo');
     await ui.press(enter);
     await ui.waitFor('Runs on your computer: npx -y @example/peekaboo');
     await ui.press(down);
     await ui.press(enter);
-    await ui.waitFor('when you connect it');
-    expect(ui.frame()).toMatch(/❯ +Add selected servers[^\n]*\n +Back to review/);
+    await ui.waitFor('Runs on your computer when connected.');
+    expect(ui.frame()).toMatch(/❯ +Add & Connect[^\n]*\n +Save without connecting[^\n]*\n +Back to review/);
     expect(actions).toEqual([{type: 'parse', text: 'npx -y @example/peekaboo'}]);
+    await ui.press(down);
     await ui.press(enter);
-    await ui.waitFor('Ready to connect');
+    await ui.waitFor('Saved peekaboo.');
     expect(actions[1]).toEqual({
       type: 'add',
       name: 'peekaboo',
       config: {...config, env: {}, enabled: false},
     });
-    expect(ui.frame()).toContain('Ready to connect · Local · User scope');
+    expect(ui.frame()).toContain('Connect now');
   } finally {
     await ui.close();
   }
@@ -457,29 +449,32 @@ test('Discover sends only an explicit metadata query and manual local setup pres
   });
   try {
     await waitLoaded(view);
-    await view.press('d');
+    await view.press('2');
+    await waitLoaded(view);
+    await view.press('/');
     await view.press('fixture query');
-    expect(actions).toHaveLength(0);
+    expect(actions.filter(a => a.type === 'search')).toHaveLength(0);
     await view.press(enter);
     await waitLoaded(view);
-    expect(actions).toEqual([{type: 'search', query: 'fixture query'}]);
-    await view.press('c');
-    await choose(view, 'Set up manually');
-    await choose(view, 'Local server');
+    expect(actions.filter(a => a.type === 'search')).toEqual([{type: 'search', query: 'fixture query'}]);
+    await view.press('3');
+    await view.press(down);
+    await view.press(right);
+    await view.press(right);
+    await view.press(enter);
     await view.press('local');
     await view.press(enter);
     await view.press('/fixture/server');
     await view.press(enter);
     await view.press('["argument with spaces", "--flag"]');
     await view.press(enter);
-    expect(actions).toHaveLength(1);
-    await view.press(down);
-    await view.press(enter);
+    expect(actions.filter(a => a.type === 'add')).toHaveLength(0);
+    await choose(view, 'Confirm');
     await waitLoaded(view);
-    expect(actions[1]).toEqual({
+    expect(actions.at(-1)).toEqual({
       type: 'add',
       name: 'local',
-      config: {transport: 'stdio', command: '/fixture/server', args: ['argument with spaces', '--flag']},
+      config: {transport: 'stdio', command: '/fixture/server', args: ['argument with spaces', '--flag'], enabled: true},
     });
   } finally {
     await view.unmount();
@@ -506,14 +501,12 @@ test('edit remote endpoint keeps identity, omits secret config and confirms full
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Edit remote endpoint');
+    await choose(view, 'Edit web address…');
     expect(view.frame()).toContain('https://example.test/old');
     await view.press(enter);
     expect(actions).toHaveLength(0);
     expect(view.frame()).toContain('Old headers are cleared');
-    await view.press(down);
-    await view.press(enter);
+    await choose(view, 'Confirm');
     await waitLoaded(view);
     expect(actions[0]).toEqual({
       type: 'edit',
@@ -543,8 +536,10 @@ test('invalid dotted or oversized names stay editable and never reach the backen
     });
     try {
       await waitLoaded(view);
-      await choose(view, 'Set up manually');
-      await choose(view, 'Remote server');
+      await view.press('3');
+      await view.press(down);
+      await view.press(right);
+      await view.press(enter);
       await view.press('https://example.test/mcp');
       await view.press(enter);
       await replaceField(view, name);
@@ -564,7 +559,8 @@ test('registry Next page uses the current query and opaque cursor without instal
     mcpManagerSnapshot: async () => snapshot,
     manageMcp: async action => {
       actions.push(action);
-      return {snapshot, entries: [], ...(actions.length === 1 ? {nextCursor: 'opaque:page2'} : {})};
+      const searchCalls = actions.filter(a => a.type === 'search').length;
+      return {snapshot, entries: [], ...(searchCalls === 1 ? {nextCursor: 'opaque:page2'} : {})};
     },
   });
   const view = await renderSolid(() => <McpManagerDialog width={100} />, {
@@ -574,19 +570,20 @@ test('registry Next page uses the current query and opaque cursor without instal
   });
   try {
     await waitLoaded(view);
-    await view.press('d');
+    await view.press('2');
+    await waitLoaded(view);
+    await view.press('/');
     await view.press('docs');
     await view.press(enter);
     await waitLoaded(view);
-    expect(view.frame()).toContain('Next page');
-    await view.press(down);
-    await view.press(enter);
+    expect(view.frame()).toContain('Load more MCPs…');
+    await choose(view, 'Load more MCPs…');
     await waitLoaded(view);
-    expect(actions).toEqual([
+    expect(actions.filter(a => a.type === 'search')).toEqual([
       {type: 'search', query: 'docs'},
       {type: 'search', query: 'docs', cursor: 'opaque:page2'},
     ]);
-    expect(view.frame()).not.toContain('Next page');
+    expect(view.frame()).not.toContain('Load more MCPs…');
   } finally {
     await view.unmount();
   }
@@ -618,17 +615,15 @@ test('local edit requests new arguments without exposing old environment and pre
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Replace local executable');
-    expect(view.frame()).toContain('Replacement local executable');
+    await choose(view, 'Edit command…');
+    expect(view.frame()).toContain('New command to run');
     await view.press('/fixture/replacement');
     await view.press(enter);
     await view.press('["space here"]');
     await view.press(enter);
     expect(view.frame()).toContain('Existing environment variables are kept');
     expect(actions).toHaveLength(0);
-    await view.press(down);
-    await view.press(enter);
+    await choose(view, 'Confirm');
     await waitLoaded(view);
     expect(actions).toEqual([
       {
@@ -642,18 +637,21 @@ test('local edit requests new arguments without exposing old environment and pre
   }
 });
 
-test('MCP opens the Claude-style server list without a tabbed manager header', async () => {
+test('MCP opens the MCP Studio tabbed header without legacy shortcuts', async () => {
   const fixture = dialogFixture({mcpManagerSnapshot: async () => snapshot});
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    expect(view.frame()).toContain('MCP servers');
-    expect(view.frame()).toContain('1 server');
-    expect(view.frame()).toContain('1 server · 1 needs sign-in');
+    expect(view.frame()).toContain('MCP Studio');
+    expect(view.frame()).toContain('Installed (1) !');
+    expect(view.frame()).toContain('Browse');
+    expect(view.frame()).toContain('Add Server');
+    expect(view.frame()).toContain('Import');
+    expect(view.frame()).toContain('1 MCP · 1 needs sign-in');
     expect(view.frame()).toContain('remote');
-    expect(view.frame()).toContain('needs sign-in');
+    expect(view.frame()).toContain('Needs sign-in');
     expect(view.frame()).not.toContain('c Configured · d Discover');
-    expect(view.frame()).toContain('Enter view');
+    expect(view.frame()).toContain('Enter manage');
   } finally {
     await view.unmount();
   }
@@ -671,31 +669,31 @@ test('remote setup asks for URL first, suggests a name, and retains invalid inpu
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    await choose(view, 'Set up manually');
-    await choose(view, 'Remote server');
-    expect(view.frame()).toContain('Server URL');
+    await choose(view, 'Set up URL or command manually…');
+    await choose(view, 'Online service (URL)');
+    expect(view.frame()).toContain('Web address (URL)');
     expect(view.frame()).toContain('https://developers.openai.com/mcp');
     await view.press('not-a-url');
     await view.press(enter);
-    expect(view.frame()).toContain('Enter a valid http:// or https:// URL');
+    expect(view.frame()).toContain('Enter a valid http:// or https:// address');
     expect(view.frame()).toContain('not-a-url');
     expect(actions).toHaveLength(0);
     for (let n = 0; n < 9; n++) await view.press('\x7f');
     await view.press('https://developers.openai.com/mcp');
     await view.press(enter);
-    expect(view.frame()).toContain('Server name');
+    expect(view.frame()).toContain('Display name');
     expect(view.frame()).toContain('developers-openai-com');
     await view.press(enter);
-    expect(view.frame()).toContain('Add remote developers-openai-com');
+    expect(view.frame()).toContain("Add and connect 'developers-openai-com'");
     expect(actions).toHaveLength(0);
-    await view.press(enter);
+    await choose(view, 'Cancel');
     expect(actions).toHaveLength(0);
   } finally {
     await view.unmount();
   }
 });
 
-test('auth-free server details put tools first and hide credential controls in Advanced settings', async () => {
+test('auth-free server details put tools first and place sign-in at bottom', async () => {
   const connected: McpManagerSnapshot = {
     ...snapshot,
     servers: snapshot.servers.map(server => ({
@@ -714,11 +712,12 @@ test('auth-free server details put tools first and hide credential controls in A
     expect(view.frame()).toContain('5 tools');
     await choose(view, 'remote');
     expect(view.frame()).toContain('✔ Connected');
-    expect(view.frame()).toContain('Authentication: Not required');
+    expect(view.frame()).toContain('Account: Not required');
     expect(view.frame()).toContain('https://developers.openai.com/mcp');
     expect(view.frame()).not.toContain('Set bearer credential');
-    expect(view.frame()).toContain('Advanced settings');
-    expect(view.frame()).toContain('View tools');
+    expect(view.frame()).not.toContain('Advanced settings');
+    expect(view.frame()).toContain('View tools (5)');
+    expect(view.frame()).toContain('Test connection');
   } finally {
     await view.unmount();
   }
@@ -736,21 +735,21 @@ test('Tab navigation preserves fields and cannot skip URL validation before conf
   const view = await renderSolid(() => <McpManagerDialog width={60} />, {client: fixture.client, width: 60, rows: 40});
   try {
     await waitLoaded(view);
-    await choose(view, 'Set up manually');
-    await choose(view, 'Remote server');
+    await choose(view, 'Set up URL or command manually…');
+    await choose(view, 'Online service (URL)');
     await view.press('\t');
     await view.press('chosen');
     await view.press(enter);
-    expect(view.frame()).toContain('Enter a valid http:// or https:// URL');
-    expect(view.frame()).toContain('Server name: chosen');
+    expect(view.frame()).toContain('Enter a valid http:// or https:// address');
+    expect(view.frame()).toContain('Display name: chosen');
     expect(actions).toHaveLength(0);
     await view.press('https://example.test/mcp');
     await view.press(enter);
     await view.press('\x1b[Z');
-    expect(view.frame()).toContain('❯ Server URL: https://example.test/mcp');
+    expect(view.frame()).toContain('❯ Web address (URL): https://example.test/mcp');
     await view.press(enter);
     await view.press(enter);
-    expect(view.frame()).toContain('Add remote chosen');
+    expect(view.frame()).toContain("Add and connect 'chosen'");
     expect(actions).toHaveLength(0);
   } finally {
     await view.unmount();
@@ -773,35 +772,34 @@ test('duplicate server names are explained inline, and list navigation stops at 
   });
   try {
     await waitLoaded(view);
-    await choose(view, 'Set up manually');
-    for (let i = 0; i < 20; i++) await view.press(down);
+    await view.press('3');
+    await view.press(down);
+    await view.press(right);
+    await view.press(right);
     await view.press(enter);
-    expect(view.frame()).toContain('Local executable');
+    expect(view.frame()).toContain('Command to run');
     await view.press('remote');
     await view.press(enter);
     expect(view.frame()).toContain('This name is already used');
-    expect(view.frame()).toContain('Server name: remote');
+    expect(view.frame()).toContain('Display name: remote');
     expect(actions).toHaveLength(0);
   } finally {
     await view.unmount();
   }
 });
 
-test('Escape backs out of tools and advanced settings to the server before returning to the list', async () => {
+test('Escape backs out of tools and detail focus before returning to the list', async () => {
   const fixture = dialogFixture({mcpManagerSnapshot: async () => snapshot});
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
     await choose(view, 'remote');
     await choose(view, 'View tools');
-    expect(view.frame()).toContain('remote tools');
+    expect(view.frame()).toContain('remote · Tools');
     await view.press('\x1b');
-    expect(view.frame()).toContain('View tools');
-    await choose(view, 'Advanced settings');
+    expect(view.frame()).toContain('View tools (0)');
     await view.press('\x1b');
-    expect(view.frame()).toContain('View tools');
-    await view.press('\x1b');
-    expect(view.frame()).toContain('MCP servers');
+    expect(view.frame()).toContain('MCP Studio');
   } finally {
     await view.unmount();
   }
@@ -832,12 +830,12 @@ test('overview summarizes connection states and local search filters servers wit
     expect(view.frame()).toContain('1 disabled');
     await view.press('/');
     await view.press('docs');
-    expect(view.frame()).toContain('1 of 3 servers');
+    expect(view.frame()).toContain('1 of 3 tools');
     expect(view.frame()).not.toContain('⚠ github');
     expect(actions).toHaveLength(0);
     await view.press(enter);
     await view.press(enter);
-    expect(view.frame()).toContain('Ready — ask Cosmew');
+    expect(view.frame()).toContain('Ready — Cosmew can use these tools');
     await choose(view, 'View tools');
     expect(actions).toHaveLength(0);
   } finally {
@@ -873,7 +871,7 @@ test('tools filter by name and description, and Esc clears a filter before leavi
     expect(view.frame()).not.toContain('mcp__remote__fetch');
     await view.press('\x1b');
     expect(view.frame()).toContain('mcp__remote__fetch');
-    expect(view.frame()).toContain('remote tools');
+    expect(view.frame()).toContain('remote · Tools');
   } finally {
     await view.unmount();
   }
@@ -927,9 +925,10 @@ test('removing an unmanaged local server only describes keychain cleanup', async
   try {
     await waitLoaded(view);
     await choose(view, 'local');
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Remove server');
-    expect(view.frame()).toContain('Remove local? Its saved secrets are deleted from your keychain.');
+    await choose(view, 'Remove…');
+    expect(view.frame()).toContain(
+      'Remove local? Its saved API keys and sign-in tokens are deleted from your keychain.',
+    );
     expect(view.frame()).not.toContain('The package Cosmew installed');
     expect(view.frame()).not.toContain('tries to sign you out');
   } finally {
@@ -955,12 +954,11 @@ test('managed installations omit executable replacement and removal describes pa
   try {
     await waitLoaded(view);
     await choose(view, 'managed');
-    await choose(view, 'Advanced settings');
-    expect(view.frame()).not.toContain('Replace local executable');
+    expect(view.frame()).not.toContain('Edit command…');
     expect(view.frame()).toContain('1.0.0');
-    await choose(view, 'Remove server');
+    await choose(view, 'Remove…');
     expect(view.frame().replace(/\s+/g, ' ')).toContain(
-      'Remove managed? Its saved secrets are deleted from your keychain. The package Cosmew installed for it is removed too.',
+      'Remove managed? Its saved API keys and sign-in tokens are deleted from your keychain. The managed package installed for it is removed too.',
     );
     expect(view.frame()).not.toContain('tries to sign you out');
   } finally {
@@ -975,11 +973,11 @@ test('all configuration problems are reachable rather than silently truncating t
   const view = await renderSolid(() => <McpManagerDialog width={80} />, {client: fixture.client, width: 80, rows: 40});
   try {
     await waitLoaded(view);
-    expect(view.frame()).toContain('3 configuration issues');
-    await choose(view, 'Configuration diagnostics');
+    expect(view.frame()).toContain('3 config issues');
+    await choose(view, 'Configuration issues');
     expect(view.frame()).toContain('Third issue');
     await view.press('\x1b');
-    expect(view.frame()).toContain('MCP servers');
+    expect(view.frame()).toContain('MCP Studio');
   } finally {
     await view.unmount();
   }
@@ -999,13 +997,13 @@ test('temporary load errors offer retry instead of falsely showing an unsupporte
   );
   try {
     await waitLoaded(view);
-    expect(view.frame()).toContain('Could not load MCP servers');
+    expect(view.frame()).toContain('Could not load MCP tools');
     expect(view.frame()).not.toContain('Legacy read-only fallback');
     expect(view.frame()).not.toContain('private endpoint');
     await view.press('f');
     await waitLoaded(view);
     expect(view.frame()).toContain('remote');
-    expect(view.frame()).not.toContain('Could not load MCP servers');
+    expect(view.frame()).not.toContain('Could not load MCP tools');
   } finally {
     await view.unmount();
   }
@@ -1032,7 +1030,7 @@ describe('McpManagerDialog Ink/Solid frame equivalence', () => {
   }
 });
 
-test('single-key c/d/r navigation only fires at top-level list without active filter and never steals keys in detail or tools view', async () => {
+test('single-key tab and quick-fix navigation never steals keys in detail, tools, or filter view', async () => {
   const actions: McpManagementAction[] = [];
   const connected: McpManagerSnapshot = {
     ...snapshot,
@@ -1058,16 +1056,15 @@ test('single-key c/d/r navigation only fires at top-level list without active fi
   try {
     await waitLoaded(view);
     await choose(view, 'docs');
-    await view.press('d');
-    await view.press('r');
-    await view.press('c');
-    expect(view.frame()).toContain('View tools');
-    expect(view.frame()).not.toContain('Search official registry');
+    await view.press('2');
+    await view.press('a');
+    expect(view.frame()).toContain('View tools (1)');
+    expect(view.frame()).not.toContain('Search MCP directory');
 
-    await choose(view, 'View tools');
-    await view.press('d');
+    await choose(view, 'View tools (1)');
+    await view.press('2');
     await view.press('r');
-    expect(view.frame()).toContain('docs tools');
+    expect(view.frame()).toContain('docs · Tools');
     expect(view.frame()).toContain('search_docs');
     expect(actions).toHaveLength(0);
 
@@ -1075,14 +1072,14 @@ test('single-key c/d/r navigation only fires at top-level list without active fi
     await view.press('\x1b');
     await view.press('/docs');
     await view.press(enter);
-    await view.press('d');
-    expect(view.frame()).toContain('1 of 1 servers');
+    await view.press('2');
+    expect(view.frame()).toContain('1 of 1 tools');
   } finally {
     await view.unmount();
   }
 });
 
-test('friendly progress text, Configuration diagnostics first item, mid-line cursor editing, and natural stdio args', async () => {
+test('friendly progress text, Configuration issues first item, mid-line cursor editing, and natural stdio args', async () => {
   const {parseMcpArgsInput} = await import('./server-form');
   expect(parseMcpArgsInput('-y @org/mcp --dir "my folder" --flag=\'a b\'')).toEqual({
     ok: true,
@@ -1108,38 +1105,459 @@ test('friendly progress text, Configuration diagnostics first item, mid-line cur
   const view = await renderSolid(() => <McpManagerDialog width={90} />, {client: fixture.client, width: 90, rows: 30});
   try {
     await waitLoaded(view);
-    // Configuration diagnostics appears at the very top before servers
-    expect(view.frame()).toContain('❯ Configuration diagnostics (1)');
+    expect(view.frame()).toContain('❯ 1. ⚠ Configuration issues (1)');
 
     await choose(view, 'remote');
-    await choose(view, 'Disable');
-    expect(view.frame()).toContain('Disconnecting server…');
+    await choose(view, 'Turn off');
+    expect(view.frame()).toContain('Turning server off…');
     finishAction();
     await waitLoaded(view);
 
-    await choose(view, 'Advanced settings');
-    await choose(view, 'Sign in');
-    expect(view.frame()).toContain('Waiting for browser sign-in…');
+    await choose(view, 'Sign in…');
+    await choose(view, 'Sign in with browser');
+    expect(view.frame()).toContain('Waiting for browser sign-in to remote…');
     finishAction();
     await waitLoaded(view);
 
     await view.press('\x1b');
-    await view.press('\x1b');
-    await choose(view, 'Set up manually');
-    await choose(view, 'Local server');
+    await view.press('3');
+    await view.press(down);
+    await view.press(right);
+    await view.press(right);
+    await view.press(enter);
     await view.press('nat-srv');
     await view.press(enter);
-    // Mid-line cursor editing with Left arrow + Backspace + insert
     await view.press('nodx');
-    await view.press('\x1b[D'); // Left before x
+    await view.press('\x1b[D');
     await view.press('e');
-    await view.press('\x1b[C'); // Right after x
-    await view.press('\x7f'); // Backspace deletes x -> 'node'
+    await view.press('\x1b[C');
+    await view.press('\x7f');
     await view.press(enter);
     await view.press('-y @example/srv --root "my dir"');
     await view.press(enter);
-    expect(view.frame()).toContain('Add local nat-srv: node -y @example/srv --root my dir');
+    expect(view.frame()).toContain("Add and start local tool 'nat-srv' (node -y @example/srv --root my dir)");
   } finally {
     await view.unmount();
+  }
+});
+
+const findTextCellCoords = (view: {frame(): string}, needle: string) => {
+  const lines = view.frame().split('\n');
+  for (let row = 0; row < lines.length; row++) {
+    const line = lines[row]!;
+    const idx = line.indexOf(needle);
+    if (idx >= 0) {
+      return {row, col: Bun.stringWidth(line.slice(0, idx)) + 1};
+    }
+  }
+  throw new Error(`Text not found in frame: ${needle}\n${view.frame()}`);
+};
+
+test('mouse clicks switch all 4 Studio tabs and trigger right-pane actions directly', async () => {
+  const actions: McpManagementAction[] = [];
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => snapshot,
+    manageMcp: async action => {
+      actions.push(action);
+      if (action.type === 'recommended') return {snapshot, entries: [entry]};
+      if (action.type === 'import-scan') {
+        return {
+          snapshot,
+          importSources: [
+            {
+              id: 'claude-code',
+              label: 'Claude Code',
+              path: '~/.claude.json',
+              problems: [],
+              candidates: [
+                {
+                  name: 'imported-tool',
+                  config: {transport: 'stdio', command: 'npx', args: ['-y', '@example/tool']},
+                  needsValue: [],
+                  secretKeys: [],
+                  alreadyConfigured: false,
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (action.type === 'disable') {
+        return {
+          snapshot: {
+            ...snapshot,
+            servers: snapshot.servers.map(s => ({...s, enabled: false, connection: 'disabled'})),
+          },
+        };
+      }
+      return {snapshot};
+    },
+  });
+  const view = await renderSolid(() => <McpManagerDialog width={100} />, {
+    client: fixture.client,
+    width: 100,
+    rows: 40,
+  });
+  try {
+    await waitLoaded(view);
+    const browseBtn = findTextCellCoords(view, 'Browse');
+    await view.mockMouse.click(browseBtn.col, browseBtn.row);
+    await waitLoaded(view);
+    expect(view.frame()).toContain('Search MCP directory');
+
+    const addBtn = findTextCellCoords(view, 'Add Server');
+    await view.mockMouse.click(addBtn.col, addBtn.row);
+    await waitLoaded(view);
+    expect(view.frame()).toContain('Paste any MCP link');
+
+    const importBtn = findTextCellCoords(view, 'Import');
+    await view.mockMouse.click(importBtn.col, importBtn.row);
+    await waitLoaded(view);
+    expect(view.frame()).toContain('Claude Code');
+
+    const installedBtn = findTextCellCoords(view, 'Installed (1)');
+    await view.mockMouse.click(installedBtn.col, installedBtn.row);
+    await waitLoaded(view);
+    expect(view.frame()).toContain('Actions (click or → then Enter):');
+
+    const turnOffBtn = findTextCellCoords(view, 'Turn off');
+    await view.mockMouse.click(turnOffBtn.col, turnOffBtn.row);
+    await waitLoaded(view);
+    expect(actions.some(a => a.type === 'disable' && a.name === 'remote')).toBe(true);
+    expect(view.frame()).toContain('◯ Off');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('responsive layout toggles between 1-column at width 40 and Master-Detail 2-column at width 100', async () => {
+  const fixture = dialogFixture({mcpManagerSnapshot: async () => snapshot});
+  const narrow = await renderSolid(() => <McpManagerDialog width={40} />, {
+    client: fixture.client,
+    width: 40,
+    rows: 24,
+  });
+  try {
+    await waitLoaded(narrow);
+    expect(narrow.frame()).not.toContain('Actions (click or → then Enter):');
+    expect(narrow.frame()).not.toContain('┌');
+    await narrow.press(enter);
+    expect(narrow.frame()).toContain('Status: ⚠ Needs sign-in');
+    expect(narrow.frame()).toContain('View tools (0)');
+  } finally {
+    await narrow.unmount();
+  }
+
+  const wide = await renderSolid(() => <McpManagerDialog width={100} />, {
+    client: fixture.client,
+    width: 100,
+    rows: 30,
+  });
+  try {
+    await waitLoaded(wide);
+    expect(wide.frame()).toContain('Actions (click or → then Enter):');
+    expect(wide.frame()).toContain('┌');
+    expect(wide.frame()).toContain('Sign in…');
+  } finally {
+    await wide.unmount();
+  }
+});
+
+test('AuthWizard automatically falls back to API key entry when browser OAuth is unsupported', async () => {
+  const {MCP_OAUTH_ISSUES} = await import('@cosmew/contracts');
+  const {McpManagementError} = await import('@cosmew/sdk');
+  const actions: McpManagementAction[] = [];
+  const seenFrames: string[] = [];
+  const httpServer: McpManagerSnapshot = {
+    ...snapshot,
+    servers: [{...snapshot.servers[0]!, endpoint: 'https://api.example.test/mcp'}],
+  };
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => httpServer,
+    manageMcp: async action => {
+      actions.push(action);
+      if (action.type === 'login' && !action.bearer) {
+        throw new McpManagementError('INVALID_INPUT', MCP_OAUTH_ISSUES['client-registration-required']);
+      }
+      return {
+        snapshot: {
+          ...httpServer,
+          servers: [{...httpServer.servers[0]!, connection: 'connected', auth: {state: 'authorized'}}],
+        },
+      };
+    },
+  });
+  const view = await renderSolid(() => <McpManagerDialog width={100} />, {
+    client: fixture.client,
+    width: 100,
+    rows: 36,
+  });
+  try {
+    await waitLoaded(view);
+    await choose(view, 'remote');
+    await choose(view, 'Sign in…');
+    await choose(view, 'Sign in with browser');
+    await waitLoaded(view);
+    seenFrames.push(view.frame());
+    expect(view.frame()).toContain('Browser sign-in isn’t available for remote.');
+    expect(view.frame()).toContain('API key or token for remote');
+    await view.press('fallback-token-xyz');
+    seenFrames.push(view.frame());
+    expect(view.frame()).toContain('••••');
+    await view.press(enter);
+    await waitLoaded(view);
+    expect(actions.at(-1)).toEqual({
+      type: 'credentials',
+      name: 'remote',
+      bearer: 'fallback-token-xyz',
+      expectedEndpoint: 'https://api.example.test/mcp',
+    });
+    expect(seenFrames.join('\n')).not.toContain('fallback-token-xyz');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Browse Playwright manual recipe launches PasteSetup with suggestedSnippet and auto-parses it', async () => {
+  const actions: McpManagementAction[] = [];
+  const playwrightItem: McpCatalogItem = {
+    id: 'playwright',
+    name: 'Playwright',
+    description: 'Automate a real Chromium browser.',
+    registryListed: false,
+    tested: false,
+    recipes: [
+      {
+        kind: 'manual',
+        reason: 'Run Playwright locally with npx.',
+        suggestedSnippet: 'npx @playwright/mcp@latest',
+      },
+    ],
+  };
+  const parsedCandidate = {
+    name: 'playwright',
+    config: {transport: 'stdio' as const, command: 'npx', args: ['@playwright/mcp@latest']},
+    needsValue: [],
+    secretKeys: [],
+  };
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => snapshot,
+    manageMcp: async action => {
+      actions.push(action);
+      if (action.type === 'recommended') return {snapshot, entries: [playwrightItem]};
+      if (action.type === 'parse') return {snapshot, candidates: [parsedCandidate]};
+      return {snapshot};
+    },
+  });
+  const view = await renderSolid(() => <McpManagerDialog width={100} />, {
+    client: fixture.client,
+    width: 100,
+    rows: 36,
+  });
+  try {
+    await waitLoaded(view);
+    await view.press('2');
+    await waitLoaded(view);
+    expect(view.frame()).toContain('Playwright');
+    await view.press(enter);
+    await waitLoaded(view);
+    expect(actions).toContainEqual({type: 'parse', text: 'npx @playwright/mcp@latest'});
+    expect(view.frame()).toContain('Preview playwright');
+    expect(view.frame()).toContain('npx @playwright/mcp@latest');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('full-height LiveDialog (120x40) stretches split inspector to pinned footer divider, supports ✕ Esc and clickable footer, and previews tools', async () => {
+  const manyTools = Array.from({length: 14}, (_, index) => ({
+    name: index === 0 ? 'mcp__github__list_issues' : `mcp__github__tool_${index + 1}`,
+    description: index === 0 ? 'List repository issues' : `Helper tool #${index + 1}`,
+  }));
+  const manyServers: McpManagerSnapshot = {
+    supported: true,
+    configPath: '/fixture/mcp.json',
+    problems: [],
+    servers: [
+      {
+        name: 'github',
+        transport: 'http',
+        source: 'registry',
+        enabled: true,
+        connection: 'connected',
+        auth: {state: 'authorized'},
+        installation: {state: 'not-applicable'},
+        toolCount: manyTools.length,
+        tools: manyTools,
+        endpoint: 'https://api.githubcopilot.com/mcp',
+      },
+      ...Array.from({length: 17}, (_, index) => ({
+        ...snapshot.servers[0]!,
+        name: `server-${String(index + 2).padStart(2, '0')}`,
+        connection: 'connected' as const,
+        auth: {state: 'not-required' as const},
+        toolCount: 2,
+        tools: [],
+      })),
+    ],
+  };
+  let closed = 0;
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => manyServers,
+    manageMcp: async () => ({snapshot: manyServers, importSources: []}),
+  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <McpManagerDialog
+          width={120}
+          onClose={() => {
+            closed++;
+          }}
+        />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 120, rows: 40},
+  );
+  try {
+    await waitLoaded(view);
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('MCP Studio');
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[39]).toContain('→ actions');
+    expect(lines[39]).toContain('/ filter');
+    expect(lines[39]).toContain('f refresh');
+    expect(lines[39]).toContain('Esc close');
+    // Inspector frame stretches all the way down to the rows directly above the footer divider.
+    expect(lines[36]).toContain('│');
+    expect(lines[37]).toMatch(/[│└]/);
+    // List window expands past the legacy 10-row cap on a 40-row full-height terminal.
+    expect(frame).toContain('18. ✔ server-18');
+    // StudioMetaGrid metadata rows in right Inspector.
+    expect(frame).toContain('Status');
+    expect(frame).toContain('✔ Connected');
+    expect(frame).toContain('Transport');
+    expect(frame).toContain('Online service');
+    expect(frame).toContain('Endpoint');
+    expect(frame).toContain('https://api.githubcopilot.com/mcp');
+    expect(frame).toContain('Auth');
+    expect(frame).toContain('Account: Signed in');
+    expect(frame).toContain('Tools');
+    expect(frame).toContain('14 available');
+    expect(frame).toContain('Config');
+    expect(frame).toContain('/fixture/mcp.json');
+    // Tools preview section in right Inspector with truncation hint.
+    expect(frame).toContain('Available tools (14)');
+    expect(frame).toContain('mcp__github__list_issues');
+    expect(frame).toMatch(/\+\d+ more — press Enter\/Tools to inspect/);
+
+    // Clickable footer buttons work directly with left click.
+    const filterBtn = findTextCellCoords(view, '/ filter');
+    await view.mockMouse.click(filterBtn.col, filterBtn.row);
+    await view.flush();
+    expect(view.frame()).toContain('Filter installed MCPs…');
+    const clearBtn = findTextCellCoords(view, 'Esc clear');
+    await view.mockMouse.click(clearBtn.col, clearBtn.row);
+    await view.flush();
+    expect(view.frame()).not.toContain('Filter installed MCPs…');
+
+    const actionsBtn = findTextCellCoords(view, '→ actions');
+    await view.mockMouse.click(actionsBtn.col, actionsBtn.row);
+    await view.flush();
+    expect(view.frame()).toContain('←/Esc back to list');
+    const backBtn = findTextCellCoords(view, '←/Esc back to list');
+    await view.mockMouse.click(backBtn.col, backBtn.row);
+    await view.flush();
+    expect(view.frame()).toContain('→ actions');
+
+    // Top-right ✕ Esc button triggers onClose.
+    const closeBtn = findTextCellCoords(view, '✕ Esc');
+    await view.mockMouse.click(closeBtn.col, closeBtn.row);
+    await view.flush();
+    expect(closed).toBe(1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('full-height Browse tab renders CatalogInspector StudioMetaGrid + multiline description, and 40x15 fullScreen stays compact', async () => {
+  const richCatalog: McpCatalogItem = {
+    id: 'postgres-mcp',
+    name: 'PostgreSQL Inspector',
+    version: '2.1.0',
+    description:
+      'Inspect database schemas, explain query plans safely, and run read-only analytical queries across development PostgreSQL databases directly from Cosmew.',
+    registryListed: true,
+    tested: true,
+    sourceUrl: 'https://registry.example.test/postgres',
+    recipes: [{kind: 'npm', packageName: '@example/postgres-mcp', version: '2.1.0', integrity: 'sha512-pg'}],
+  };
+  const fixture = dialogFixture({
+    mcpManagerSnapshot: async () => snapshot,
+    manageMcp: async action => ({
+      snapshot,
+      importSources: [],
+      entries: action.type === 'recommended' ? [richCatalog] : undefined,
+    }),
+  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={40} fullScreen>
+        <McpManagerDialog width={120} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 120, rows: 40},
+  );
+  try {
+    await waitLoaded(view);
+    await view.press('2');
+    await waitLoaded(view);
+    const frame = view.frame();
+    const lines = frame.split('\n');
+    expect(lines).toHaveLength(40);
+    expect(lines[1]).toContain('✕ Esc');
+    expect(lines[38]).toContain('─'.repeat(116));
+    expect(lines[35]).toContain('│');
+    expect(lines[36]).toMatch(/[│└]/);
+    expect(frame).toContain('PostgreSQL Inspector');
+    expect(frame).toContain('Status');
+    expect(frame).toContain('Available');
+    expect(frame).toContain('Type');
+    expect(frame).toContain('Local npm package');
+    expect(frame).toContain('Package');
+    expect(frame).toContain('@example/postgres-mcp@2.1.0');
+    expect(frame).toContain('Install as');
+    expect(frame).toContain('postgres-mcp');
+    expect(frame).toContain('Registry');
+    expect(frame).toContain('Official Registry · v2.1.0');
+    expect(frame).toContain('Description');
+    expect(frame).toContain('Inspect database schemas');
+    expect(frame).toContain('PostgreSQL databases');
+  } finally {
+    await view.unmount();
+  }
+
+  const narrow = await renderSolid(
+    () => (
+      <LiveDialog rows={15} fullScreen>
+        <McpManagerDialog width={40} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 40, rows: 15},
+  );
+  try {
+    await waitLoaded(narrow);
+    const frame = narrow.frame();
+    const lines = frame.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(15);
+    expect(frame).not.toContain('✕ Esc');
+    expect(lines[14]).toContain('Esc close');
+    expect(lines[13]?.trim()).not.toBe('─'.repeat(36));
+    for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+  } finally {
+    await narrow.unmount();
   }
 });

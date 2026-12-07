@@ -9,7 +9,7 @@
 
 ✻ Responding…
 ────────────────────────────────────────
-❯ Type to queue
+❯ Type to queue or steer
 ────────────────────────────────────────
-  enter queue · ctrl+j new line
+  enter queue/steer · ctrl+j new line
   Manual · sample-mo… · Esc to interrupt

@@ -1,4 +1,4 @@
-import {afterEach, beforeEach, expect, spyOn, test} from 'bun:test';
+import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -23,7 +23,6 @@ import {WorkspaceRoot} from '@cosmew/workspace';
 import {compactSubagentResultForModel} from '../../packages/core/src/context/builder';
 import {deriveContinuationLedger} from '../../packages/core/src/context/continuation-ledger';
 import {fixtureFetch, memoryVault} from '../fixtures';
-import {makeHarness} from '../fixtures/context-integrity';
 
 const flagNames = [
   'COSMEW_OPT_MODE',
@@ -471,59 +470,6 @@ test.each(['on', 'off'] as const)('authorization reporting blocks calls with opt
     expect(report?.toolChoice).toBeUndefined();
   }
 });
-
-test.each([
-  {mode: 'on', unsolicitedCall: true},
-  {mode: 'off', unsolicitedCall: true},
-  {mode: 'on', unsolicitedCall: false},
-])(
-  'the tools-disabled QA summary with optimization $mode and unsolicited call $unsolicitedCall',
-  async ({mode, unsolicitedCall}) => {
-    process.env.COSMEW_OPT_MODE = mode;
-    const stream = spyOn(ProviderAdapter.prototype, 'stream');
-    cleanup.push(() => stream.mockRestore());
-    const h = makeHarness(directory(), {
-      tools: 'write',
-      verification: {mode: 'adaptive', qaSubagent: 'readonly'},
-      reviewer: {
-        async review() {
-          return {
-            usage: {inputTokens: 30, outputTokens: 5, costUSD: 0},
-            stepsUsed: 1,
-            exploratory: {
-              status: 'pass',
-              scenariosPlanned: 1,
-              scenariosRun: 1,
-              summary: 'QA observed a hard-to-read label.',
-              evidenceIds: [],
-              findings: [
-                {severity: 'advisory', scenario: 'Open the page', symptom: 'Label is faint', file: 'app.ts', line: 1},
-              ],
-            },
-          };
-        },
-      },
-    });
-    cleanup.push(() => h.close());
-    const result = await h.send('Chỉnh sửa app.ts.', [
-      {id: 'write', name: 'write', input: {path: 'app.ts', content: 'export const label = "OK";\n'}},
-      {text: 'Đã chỉnh sửa tệp.'},
-      unsolicitedCall
-        ? {id: 'refused', name: 'write', input: {path: 'app.ts', content: 'must never execute'}}
-        : {text: 'QA observed a hard-to-read label.'},
-    ]);
-    expect(result.tools.map(tool => tool.callId)).toEqual(['write']);
-    const requests = stream.mock.calls.map(([request]) => request);
-    const report = requests.at(-1);
-    expect(report?.messages.at(-1)?.content).toContain('Reply with text only');
-    expect(report?.toolChoice).toBe(mode === 'on' ? 'none' : undefined);
-    expect(report?.tools).toEqual(mode === 'on' ? requests.at(-2)?.tools : []);
-    if (mode === 'on') expect(report?.instructions).toBe(requests.at(-2)?.instructions);
-    if (!unsolicitedCall) {
-      expect(h.cacheTelemetry().at(-1)).toMatchObject({invalidationReason: 'stable_append', prefixChanged: false});
-    }
-  },
-);
 
 test('deferred MCP descriptions stay fixed and session activations append in selection order', async () => {
   const older = Array.from({length: 17}, (_, i) => `mcp__older__item_${i}`);

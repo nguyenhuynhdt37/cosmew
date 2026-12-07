@@ -4,7 +4,7 @@ import {createMemo, createSignal, Switch, Match} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {DialogBody, DialogFrame, KeyHint, TextLine} from '../../ui';
+import {ClickableFooterBar, DialogBody, DialogFrame, TextLine, type FooterActionItem} from '../../ui';
 import {ConnectDialog} from '../connect';
 import {ThemesDialog} from '../themes';
 import {isOnboardingStep, nextStep, previousStep, type OnboardingStep} from '../../../core/features/onboarding/logic';
@@ -125,8 +125,14 @@ export function SecurityNotes(props: {
         }
       : {}),
   });
-  const footerLabel = () =>
-    props.onBack ? 'to continue · Esc back' : props.onExit ? 'to continue · Esc exit' : 'to continue';
+  const footerItems = createMemo<FooterActionItem[]>(() => [
+    {id: 'continue', keys: 'Enter', label: 'to continue', onTrigger: () => props.onContinue()},
+    ...(props.onBack
+      ? [{id: 'back', keys: 'Esc', label: 'back', onTrigger: () => props.onBack?.()}]
+      : props.onExit
+        ? [{id: 'exit', keys: 'Esc', label: 'exit', onTrigger: () => props.onExit?.()}]
+        : []),
+  ]);
   return (
     <DialogFrame
       width={props.width ?? terminal().columns}
@@ -136,9 +142,12 @@ export function SecurityNotes(props: {
           <TextLine bold>Cosmew can make mistakes.</TextLine>
           <TextLine>Review edits and commands before approving them.</TextLine>
           <TextLine>Trusted code reduces prompt injection risk.</TextLine>
+          <TextLine color="dim">
+            Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline &amp; Fullscreen · ? opens help.
+          </TextLine>
         </DialogBody>
       }
-      footer={<KeyHint keys="Enter" label={footerLabel()} essential />}
+      footer={<ClickableFooterBar wrap items={footerItems()} />}
     />
   );
 }

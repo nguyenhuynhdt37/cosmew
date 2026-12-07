@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Resume session
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Filter sessions…                                                                                               │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    fixture
-  ❯ Fix parser validation  sample-model · Review the parser limit
-    Review test coverage   sample-model · Resize correctly
-
-    Preview · 1 message
-      Review the parser limit
-
-  Ctrl+N to start a new session · ↑/↓ to navigate · Enter to resume · Esc to close
+  Resume session                                                                                                 ✕ Esc
+  [All Sessions (2)]  Active Chat (0)   + New Chat
+  Tab/Shift+Tab switch · Click any tab
+  2 sessions · fixture · sample-model
+  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
+  │ ⌕ Filter sessions…                                │ │  Fix parser validation                                     │
+  ╰───────────────────────────────────────────────────╯ │                                                            │
+  ❯ Fix parser validation                               │  Session details                                           │
+    Review test coverage                                │  ──────────────────────────────────────────────────────────│
+                                                        │  Status      Saved session                                 │
+                                                        │  Model       sample-model                                  │
+                                                        │  Messages    1 message                                     │
+                                                        │  Session ID  22222222-2222-4222-8222-222222222222          │
+                                                        │  Updated     2026-11-29                                    │
+                                                        │                                                            │
+                                                        │  Conversation preview                                      │
+                                                        │  Preview · 1 message                                       │
+                                                        │    Review the parser limit                                 │
+                                                        │                                                            │
+                                                        │  Actions (click or → then Enter):                          │
+                                                        │    Resume session (Enter)                                  │
+                                                        │    Fork session (Ctrl+F)                                   │
+                                                        │    Rename session… (Ctrl+R)                                │
+                                                        │    Delete session… (Ctrl+D)                                │
+                                                        │    Start new session (Ctrl+N)                              │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        │                                                            │
+                                                        └────────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ctrl+N new · ↑/↓ move · → actions · Enter select · Tab tabs · Esc close

@@ -1,7 +1,9 @@
 import type {Message, PromptCacheEconomics} from '@cosmew/contracts';
 import {pruneOldToolOutputs, type PruneToolOutputsResult} from './builder';
 
-const PRUNE_PRESSURE = 0.73;
+const PRUNE_PRESSURE = 0.78;
+const CACHE_EXPIRED_MIN_PRESSURE = 0.5;
+const CACHE_EXPIRED_PROTECT_TOKENS = 32_000;
 const ECONOMICS_MIN_PRESSURE = 0.5;
 const ECONOMICS_PROTECT_TOKENS = 20_000;
 const MINIMUM_ECONOMICS_SAVINGS = 4_096;
@@ -34,7 +36,7 @@ export function planCachePrune(
   const windowPressure = policy.inputTokens >= policy.usableWindow * PRUNE_PRESSURE;
   const {readRate, writeRate, ttlMs} = policy.economics;
   const cacheExpired = ttlMs !== undefined && policy.elapsedMs >= ttlMs;
-  if (windowPressure || cacheExpired) {
+  if (windowPressure) {
     const candidate = pruneOldToolOutputs(messages, {
       protectTokens: 0,
       minimumSavingsTokens: 1,
@@ -42,7 +44,18 @@ export function planCachePrune(
       isPinned,
     });
     if (!candidate.pruned.size) return;
-    return {...candidate, trigger: windowPressure ? 'window_pressure' : 'cache_expired'};
+    return {...candidate, trigger: 'window_pressure'};
+  }
+  if (cacheExpired) {
+    if (policy.inputTokens < policy.usableWindow * CACHE_EXPIRED_MIN_PRESSURE) return;
+    const candidate = pruneOldToolOutputs(messages, {
+      protectTokens: CACHE_EXPIRED_PROTECT_TOKENS,
+      minimumSavingsTokens: MINIMUM_ECONOMICS_SAVINGS,
+      archiveId: policy.archiveId,
+      isPinned,
+    });
+    if (!candidate.pruned.size) return;
+    return {...candidate, trigger: 'cache_expired'};
   }
   if (policy.inputTokens < policy.usableWindow * ECONOMICS_MIN_PRESSURE) return;
   const candidate = pruneOldToolOutputs(messages, {

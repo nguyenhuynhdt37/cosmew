@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Select model
-  ←/→ effort: default (low · high)
-  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ Search models or providers                                                                                     │
-  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    Sample API
-  ❯ ✔ sample-model                         100k ctx · tools · low · high
-    Other
-      + Connect custom or other provider…  Open provider setup and custom endpoints
-
-  Type to search · Enter select · ←/→ or Ctrl+E effort · Ctrl+R refresh · Esc close
+  Select model                                                                                                   ✕ Esc
+  [All Models (1)]  Recent (0)   + Add Model
+  Tab/Shift+Tab switch · Click any tab
+  Active: sample-model · Effort: default · 1 account
+  ←/→ effort: default                                    ┌───────────────────────────────────────────────────────────┐
+  ╭────────────────────────────────────────────────────╮ │  sample-model                                             │
+  │ ⌕ Search models or providers                       │ │                                                           │
+  ╰────────────────────────────────────────────────────╯ │  Model details                                            │
+    Sample API                                           │  ─────────────────────────────────────────────────────────│
+  ❯ ✔ sample-model                                       │  Status        ✔ Active model                             │
+    Other                                                │  Provider      Sample API (Personal)                      │
+      + Connect custom or other provider…                │  Capabilities  100k ctx · tools                           │
+                                                         │  Context       100k tokens                                │
+                                                         │  Protocol      chat                                       │
+                                                         │                                                           │
+                                                         │  Reasoning effort (←/→ or click)                          │
+                                                         │  [default]  low   high                                    │
+                                                         │                                                           │
+                                                         │  Actions (click or Alt+→):                                │
+                                                         │    Keep active (apply effort) (Enter)                     │
+                                                         │    Use for this session only (Ctrl+S)                     │
+                                                         │    Reasoning effort picker (default) (Ctrl+E)             │
+                                                         │    Refresh models for account (Ctrl+R)                    │
+                                                         │    Add custom model ID… (Ctrl+A)                          │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         └───────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter select · ←/→ effort · Ctrl+E effort · Ctrl+R refresh · Ctrl+A add · Alt+→ actions · Esc close

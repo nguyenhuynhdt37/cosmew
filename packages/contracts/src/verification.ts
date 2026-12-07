@@ -1,11 +1,16 @@
 import {z} from 'zod';
-import type {Selection} from './models';
-import type {TurnBudget, usageSchema} from './telemetry';
 
-export const verificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptive']);
+export const storedVerificationModeSchema = z.enum(['off', 'light', 'strict', 'adaptive']);
+export type StoredVerificationMode = z.infer<typeof storedVerificationModeSchema>;
+export const verificationModeSchema = z.enum(['off', 'strict']);
 export type VerificationMode = z.infer<typeof verificationModeSchema>;
-const enabledModeSchema = verificationModeSchema.exclude(['off']);
+const storedEnabledModeSchema = storedVerificationModeSchema.exclude(['off']);
 const count = z.number().int().nonnegative();
+
+/** Normalize retired verification modes ('light', 'adaptive') from persisted config to 'off'. */
+export function normalizeVerificationMode(mode: StoredVerificationMode | undefined): VerificationMode {
+  return mode === 'strict' ? 'strict' : 'off';
+}
 export const verificationQaModeSchema = z.enum(['off', 'readonly', 'interactive']);
 export type VerificationQaMode = z.infer<typeof verificationQaModeSchema>;
 export const verificationQaModelSchema = z.strictObject({
@@ -56,20 +61,6 @@ export const verificationBrowserUrlSchema = z
 export const verificationLoopbackUrlSchema = verificationBrowserUrlSchema.refine(
   value => !!browserUrl(value, ['http:', 'https:'], true),
 );
-
-export const verificationQaCallInputSchema = z.strictObject({
-  focus: z.string().trim().min(1).max(800).optional(),
-  url: verificationBrowserUrlSchema.optional(),
-  scenarios: z.array(z.string().trim().min(1).max(400)).max(8).optional(),
-});
-export type VerificationQaCallInput = z.infer<typeof verificationQaCallInputSchema>;
-
-export interface VerificationQaCallResult {
-  status: 'ok' | 'error' | 'denied';
-  code?: string;
-  content: string;
-  target?: string;
-}
 
 export const verificationQaBrowserSchema = z.strictObject({
   server: z
@@ -153,8 +144,7 @@ const budgetSchema = z.strictObject({
   maxDurationMs: count.optional(),
   maxCostUSD: z.number().nonnegative().optional(),
 });
-export const verificationSettingsSchema = z.strictObject({
-  mode: verificationModeSchema,
+const verificationSettingsFields = {
   budget: budgetSchema.optional(),
   independentReview: z.boolean().optional(),
   maxCorrectionRounds: z.number().int().min(0).max(3).optional(),
@@ -164,14 +154,20 @@ export const verificationSettingsSchema = z.strictObject({
   qaModel: verificationQaModelSchema.optional(),
   qaBrowser: verificationQaBrowserSchema.optional(),
   isolateProbesToQa: z.boolean().optional(),
+};
+export const verificationSettingsSchema = z.strictObject({
+  mode: verificationModeSchema,
+  ...verificationSettingsFields,
+});
+export const storedVerificationSettingsSchema = z.strictObject({
+  mode: storedVerificationModeSchema,
+  ...verificationSettingsFields,
 });
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
 
 export const VERIFICATION_MODE_DESCRIPTIONS: Record<VerificationMode, string> = {
   off: 'Finish without an extra verification step.',
-  light: 'Use the evidence already gathered and follow up on clear failures.',
   strict: 'Look for up-to-date evidence for every requirement before calling it verified.',
-  adaptive: 'Check routine work lightly and look for stronger evidence when the risk is higher.',
 };
 
 export const verificationOraclePathSchema = z
@@ -821,7 +817,7 @@ export function isBlockingVerificationQaFailure(exploratory?: VerificationExplor
 
 export const verificationVerdictSchema = z.object({
   turnId: z.string(),
-  mode: enabledModeSchema,
+  mode: storedEnabledModeSchema,
   risk: riskLevel.optional(),
   riskReasons: z.array(z.string()).optional(),
   probePriority: z.array(probePriority).optional(),
@@ -872,56 +868,6 @@ export const verificationVerdictSchema = z.object({
   }),
 });
 export type VerificationVerdict = z.infer<typeof verificationVerdictSchema>;
-export interface VerificationReviewRequest {
-  selection: Selection;
-  /** A fresh, bounded packet of redacted requirements and host observations. No parent messages. */
-  observationPacket: string;
-  budget: TurnBudget & {maxSteps: number; maxToolCalls: number; maxTokens: number; maxDurationMs: number};
-  /** Context limit for each model request, independent of the session's cumulative token budget. */
-  contextWindowTokens?: number;
-  maxOutputTokens?: number;
-  exploratory?: boolean;
-  surface?: ProductSurfaceProfile;
-  changedPaths?: string[];
-  knownEvidenceIds?: string[];
-  qaMode?: 'readonly' | 'interactive';
-  qaModel?: VerificationQaModel;
-  qaBrowser?: VerificationQaBrowser;
-  liveServerUrls?: readonly string[];
-  diffExcerpt?: string;
-  /** Exact commands declared by binding terminal criteria that QA `verify_terminal` may run. */
-  allowedTerminalCommands?: string[];
-  /** Explicit origins declared by binding browser criteria that QA browser navigation may visit. */
-  allowedBrowserOrigins?: string[];
-  focus?: string;
-  requestedScenarios?: readonly string[];
-  onProgress?: (activity: VerificationQaActivity) => void;
-  /** Deliver a dispatcher-authenticated probe receipt for an isolated runtime criterion. */
-  onProbe?: (callId: string, probe: VerificationProbe, status?: 'ok' | 'error' | 'denied') => void;
-}
-
-export interface VerificationReviewerPort {
-  /** One independent provider request without parent conversation state or retries.
-   * A QA host may also collect authorized observations within the reserve.
-   */
-  review(
-    request: VerificationReviewRequest,
-    signal: AbortSignal,
-  ): Promise<{
-    finding?: VerificationFinding;
-    exploratory?: VerificationExploratory;
-    usage: z.infer<typeof usageSchema>;
-    started?: false;
-    stepsUsed?: number;
-    toolCallsUsed?: number;
-    /** Workspace-relative files independently confirmed by the reviewer host. */
-    verifiedFiles?: string[];
-    /** Workspace-relative files actually read or matched via QA read/grep tools in this run. */
-    verifiedReadFiles?: string[];
-    /** Actual provider selection when a QA model override was used. */
-    selection?: Selection;
-  }>;
-}
 
 export const verificationFreshnessSchema = z.enum(['current', 'pending', 'changed', 'unavailable']);
 export type VerificationFreshness = z.infer<typeof verificationFreshnessSchema>;
@@ -961,7 +907,7 @@ export interface VerificationSnapshot {
   settingsMode: VerificationMode;
   verdict: VerificationVerdict | null;
   freshness?: VerificationFreshness;
-  resumedFromMode?: VerificationMode;
+  resumedFromMode?: StoredVerificationMode;
   options?: VerificationOptions;
   rounds?: VerificationRoundDelta[];
   recheck?: {ran: number; skippedReason?: string};
@@ -1083,7 +1029,6 @@ export interface VerificationDispatch {
     record(observation: VerificationWorkspaceObservation): void;
   };
   propose(proposal: VerificationProposal, signal?: AbortSignal): Promise<boolean>;
-  runQa?(input: VerificationQaCallInput, signal?: AbortSignal): Promise<VerificationQaCallResult>;
 }
 
 export function recoveredVerification(

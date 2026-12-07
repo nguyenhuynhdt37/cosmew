@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {buildAgentToolDescription} from '@cosmew/agents';
-import {explorationGuidance} from '@cosmew/core';
+import {explorationGuidance, resolvePromptFamily, type PromptModelFamily} from '@cosmew/core';
 
 test('wave 1 guidance describes only offered capabilities and actual configured approval boundaries', () => {
   const baseline = explorationGuidance(['read', 'grep']);
@@ -73,7 +73,7 @@ test('guidance and agent tool description stay within prompt size budgets', () =
     'mcp_resource',
   ];
   const fullGuidance = explorationGuidance(allTools);
-  expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(3540);
+  expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(9600);
   expect(fullGuidance).toContain('agent_message');
   expect(fullGuidance).toContain('never spend a final tool-only round');
 
@@ -81,4 +81,105 @@ test('guidance and agent tool description stay within prompt size budgets', () =
   expect(Buffer.byteLength(agentDesc)).toBeLessThanOrEqual(515);
   expect(agentDesc).toContain('agent_message');
   for (const role of ['explore', 'worker', 'general', 'plan']) expect(agentDesc).toContain(`- ${role}:`);
+});
+
+test('resolvePromptFamily classifies model IDs and explorationGuidance stays cache-stable and capability-scoped', () => {
+  const familyCases: Array<[string | undefined, PromptModelFamily]> = [
+    ['gpt-5.4', 'openai-gpt'],
+    ['openai/gpt-5.4', 'openai-gpt'],
+    ['GPT-6.2-sol', 'openai-gpt'],
+    ['gpt-10', 'openai-gpt'],
+    ['o1-mini', 'openai-gpt'],
+    ['openai/o3', 'openai-gpt'],
+    ['o4-mini', 'openai-gpt'],
+    ['codex', 'openai-gpt'],
+    ['openai/codex-mini', 'openai-gpt'],
+    ['claude-sonnet-4-6', 'anthropic-claude'],
+    ['anthropic/claude-opus-4-6', 'anthropic-claude'],
+    ['CLAUDE-3-7-sonnet', 'anthropic-claude'],
+    ['gemini-2.5-pro', 'gemini'],
+    ['google/gemini-2.5-flash', 'gemini'],
+    ['GEMINI-3-pro', 'gemini'],
+    ['deepseek-v3', 'default'],
+    ['gpt-4o', 'default'],
+    ['', 'default'],
+    [undefined, 'default'],
+  ];
+  for (const [modelId, expected] of familyCases) {
+    expect(resolvePromptFamily(modelId)).toBe(expected);
+  }
+
+  const all23Tools = [
+    'read',
+    'glob',
+    'grep',
+    'skill',
+    'memory',
+    'tool_output',
+    'exec_command',
+    'apply_patch',
+    'edit',
+    'multiedit',
+    'write',
+    'update_plan',
+    'enter_plan_mode',
+    'write_plan',
+    'exit_plan_mode',
+    'request_user_input',
+    'web_search',
+    'web_fetch',
+    'lsp',
+    'lsp_rename',
+    'agent',
+    'agent_wait',
+    'agent_close',
+  ];
+  const sampleModels = ['gpt-5.4', 'claude-sonnet-4-6', 'gemini-2.5-pro', 'deepseek-v3'] as const;
+  const fullOutputs = new Set<string>();
+
+  for (const modelId of sampleModels) {
+    const first = explorationGuidance(all23Tools, {}, undefined, modelId);
+    const repeated = explorationGuidance(all23Tools, {}, undefined, modelId);
+    const withDynamicMcp = explorationGuidance(
+      [...all23Tools, 'mcp__github__list_issues', 'mcp__slack__post_message'],
+      {},
+      undefined,
+      modelId,
+    );
+    expect(repeated).toBe(first);
+    expect(withDynamicMcp).toBe(first);
+    fullOutputs.add(first);
+
+    const bytes = Buffer.byteLength(first, 'utf8');
+    expect(bytes).toBeGreaterThanOrEqual(5_500);
+    expect(bytes).toBeLessThanOrEqual(9_200);
+
+    // Nonzero exit guidance instructs root-cause diagnosis & re-run instead of stopping early.
+    expect(first).toContain(
+      'A nonzero exit is diagnostic evidence: inspect the error, fix the root cause in code or command, and re-run to verify; do not blindly retry the identical failing command unchanged.',
+    );
+    expect(first).not.toContain('Nonzero exit is evidence, not retry cue.');
+
+    // Read-only guidance must never include write or exec instructions.
+    const readOnly = explorationGuidance(['read', 'grep'], {}, undefined, modelId);
+    expect(readOnly).toBe(explorationGuidance(['read', 'grep', 'mcp__docs__search'], {}, undefined, modelId));
+    expect(readOnly).toContain('No write tools.');
+    expect(readOnly).toContain('No command tool.');
+    for (const forbidden of [
+      'Engineering craft',
+      'Greenfield',
+      'Existing codebases',
+      'placeholder code',
+      'TODO/FIXME',
+      'After edits',
+      'nonzero exit',
+      'build, typecheck',
+      're-run',
+    ]) {
+      expect(readOnly).not.toContain(forbidden);
+    }
+  }
+
+  // Each model family yields distinct profile guidance.
+  expect(fullOutputs.size).toBe(sampleModels.length);
 });

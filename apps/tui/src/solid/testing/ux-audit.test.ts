@@ -38,7 +38,7 @@ const panels = [
   ['model', '/model', 'Select model', ['sample-model', 'Sample API', 'Search models', 'effort: default']],
   ['theme', '/theme', 'Sync with system', ['Code colors', 'Auto', 'Enter select', 'Esc cancel']],
   ['permissions', '/permissions', 'Add a new rule…', ['Allow', 'Blocked', 'Enter add rule', 'Esc close']],
-  ['mcp', '/mcp', 'catalog', ['1 needs sign-in', 'Add server…']],
+  ['mcp', '/mcp', 'catalog', ['1 needs sign-in', '+ Add MCP tool…']],
   ['agents', '/agents', 'explore', ['Types', 'Child runs', 'completed']],
   ['tasks', '/tasks', 'Run parser tests', ['done', 'Enter output']],
   ['resume', '/resume', 'Fix parser validation', ['Review test coverage', 'Filter sessions', 'sample-model', 'Ctrl+N']],
@@ -311,7 +311,7 @@ for (const [width, rows] of sizes) {
       async ui => {
         const theme = await capture(ui, 'onboarding-theme', 'Choose a theme');
         expect(theme).toContain('Step 1 of 4');
-        expect(theme).toContain('Enter to select');
+        expect(theme).toContain('Enter select · s skip (Auto)');
         expect(theme).toContain('run /theme');
         await ui.press(ENTER);
         const auth = await capture(ui, 'onboarding-auth', 'Skip for now');
@@ -715,13 +715,12 @@ for (const [width, rows] of sizes) {
         const view = await capture(ui, name, marker);
         for (const required of markers) expect(view).toContain(required);
         if (name === 'mcp') {
-          if (width < 80) expect(view).toContain('↓ 3 more');
-          else {
-            expect(view).toContain('Browse MCP registry…');
-            expect(view).toContain('Recommended servers…');
-          }
+          expect(view).toContain('Browse');
+          if (width >= 84) expect(view).toContain('Actions (click or → then Enter):');
+          else if (width >= 80) expect(view).toContain('Add Server');
+          else expect(view).toContain('Quick fix: press s (Sign in)');
         }
-        if (name === 'config' && width >= 80) expect(view).toMatch(/Notifications +ON/);
+        if (name === 'config' && width >= 80) expect(view).toMatch(/Display mode +FULLSCREEN/);
         if (name === 'diff') {
           expect(view).toContain('modified');
           if (width >= 110) {
@@ -839,7 +838,7 @@ for (const [width, rows] of sizes) {
           ['tasks', 'No background tasks', 'Ctrl+B moves a running task here.'],
           ['memory', 'No saved memories yet.', 'Ask Cosmew to remember a detail.'],
           ['skills', 'No skills available.', '.cosmew/skills/<name>/SKILL.md'],
-          ['mcp', 'MCP servers give Cosmew extra tools', 'Paste a link or setup command…'],
+          ['mcp', 'Connect extra tools', 'Browse popular MCP tools…'],
         ]) {
           await ui.executeSlashCommand(`/${name}`);
           const empty = await capture(ui, `${name}-empty`, action!);

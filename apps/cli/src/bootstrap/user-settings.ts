@@ -7,13 +7,16 @@ import {
   partialAppearanceSchema,
   type AppearanceConfig,
   type PartialAppearanceConfig,
+  normalizeVerificationMode,
+  storedVerificationModeSchema,
+  storedVerificationSettingsSchema,
   verificationSettingsSchema,
-  verificationModeSchema,
   type VerificationSettings,
   type VerificationMode,
 } from '@cosmew/contracts';
 import {
   DEFAULT_USER_PREFERENCES,
+  isDisplayMode,
   type AppearanceStore,
   type EditorMode,
   type UserPreferences,
@@ -117,8 +120,8 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   readVerification(): VerificationSettings {
     this.load();
     if (!this.blocked && this.corrupt === undefined) {
-      const settings = verificationSettingsSchema.safeParse(this.raw.verification);
-      if (settings.success) return settings.data;
+      const settings = storedVerificationSettingsSchema.safeParse(this.raw.verification);
+      if (settings.success) return {...settings.data, mode: normalizeVerificationMode(settings.data.mode)};
     }
     return {mode: 'off'};
   }
@@ -138,8 +141,10 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     const modes = this.raw.sessionVerificationModes;
     if (this.blocked || this.corrupt !== undefined || !record(modes)) return {};
     const entries = Object.entries(modes).flatMap(([id, mode]) => {
-      const value = verificationModeSchema.safeParse(mode);
-      return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) && value.success ? [[id, value.data] as const] : [];
+      const value = storedVerificationModeSchema.safeParse(mode);
+      return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) && value.success
+        ? [[id, normalizeVerificationMode(value.data)] as const]
+        : [];
     });
     return Object.fromEntries(entries.slice(-200));
   }
@@ -160,9 +165,14 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     this.load();
     const preferences: UserPreferences = {...DEFAULT_USER_PREFERENCES};
     if (!this.blocked && this.corrupt === undefined) {
+      const target = preferences as unknown as Record<string, unknown>;
       for (const key of Object.keys(preferences) as (keyof UserPreferences)[]) {
         const value = this.raw[key];
-        if (typeof value === 'boolean') preferences[key] = value;
+        if (key === 'displayMode') {
+          if (isDisplayMode(value)) preferences.displayMode = value;
+        } else if (typeof value === 'boolean') {
+          target[key] = value;
+        }
       }
     }
     return {...preferences, ...this.unsavedPreferences};
@@ -176,10 +186,15 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
 
   writePreferences(patch: Partial<UserPreferences>): void {
     this.load();
-    const changes = {...this.unsavedPreferences};
+    const changes: Partial<UserPreferences> = {...this.unsavedPreferences};
+    const target = changes as unknown as Record<string, unknown>;
     for (const key of Object.keys(DEFAULT_USER_PREFERENCES) as (keyof UserPreferences)[]) {
       const value = patch[key];
-      if (typeof value === 'boolean') changes[key] = value;
+      if (key === 'displayMode') {
+        if (isDisplayMode(value)) changes.displayMode = value;
+      } else if (typeof value === 'boolean') {
+        target[key] = value;
+      }
     }
     this.save({...this.raw, ...changes});
     this.unsavedPreferences = this.messages.length ? changes : {};

@@ -13,7 +13,7 @@ import {verificationReport, verificationRerunPrompt, verificationStatusNotice} f
 import type {CommandAction, CommandHost} from './types';
 
 export const VERIFY_USAGE =
-  'Usage: /verify [off|light|strict|adaptive] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify report [md|json]';
+  'Usage: /verify [off|strict] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify report [md|json]';
 
 function recheckFailure(error: unknown): string {
   const code = error instanceof CosmewError ? error.code : 'ERROR';
@@ -82,6 +82,11 @@ async function verifyCommand(host: CommandHost, args: string): Promise<boolean |
       host.notice(`Verification correction rounds set to ${target} for this session.`);
       return;
     }
+    case 'light':
+    case 'adaptive':
+      if (target) break;
+      host.notice("Verification modes 'light' and 'adaptive' have been removed. Use /verify off or /verify strict.");
+      return;
     case 'exploratory':
     case 'review':
     case 'qa':

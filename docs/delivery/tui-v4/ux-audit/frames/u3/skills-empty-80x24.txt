@@ -1,24 +1,24 @@
-
-❯ /resume
-  ⎿  Resume cancelled
-
-❯ /agents
-  ⎿  Closed agents
-
-❯ /tasks
-  ⎿  Closed tasks
-
-❯ /memory
-  ⎿  Closed memory
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Extensions  MCP   Plugins   Hooks  [Skills]  Agents
-  Tab/Shift+Tab switch tabs
-  Skills are reusable instructions.
-  Add .cosmew/skills/<name>/SKILL.md.
+  Skills                                                                 ✕ Esc
+  [All (0)]  Project (0)   Personal (0)   Built-in (0)
+  Tab/Shift+Tab switch · 1–4 jump · Click any tab
+  Skills give Cosmew reusable workflows. Add .cosmew/skills/<name>/SKILL.md to
+  create one.
   ╭──────────────────────────────────────────────────────────────────────────╮
   │ ⌕ Filter skills…                                                         │
   ╰──────────────────────────────────────────────────────────────────────────╯
     No skills available.
 
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────
   Esc close

@@ -1,8 +1,8 @@
-
+  Cosmew · fixture                                 Δ 1 file +1 -1 · Fullscreen
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
+ ▀██▄██▀   /model · /resume · /view · /help
 
 ❯ /context
   Context · estimated usage

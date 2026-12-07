@@ -1,17 +1,17 @@
 
-    ╭──────────────────────────────────────────────────────────────────────╮
-    │                                                                      │
-    │                █▄   ▄█                                               │
-    │               ▄███████▄   Cosmew v0.2.0                              │
-    │               ██▄███▄██   ○ No account connected                     │
-    │                ▀██▄██▀    /login to connect an account               │
-    │  ──────────────────────────────────────────────────────────────────  │
-    │  Model   No model selected                                           │
-    │  Mode    Manual · sandbox off                                        │
-    │  Path    /fixture                                                    │
-    │  /model · /resume · /sandbox · @file · Shift+Tab                     │
-    │                                                                      │
-    ╰──────────────────────────────────────────────────────────────────────╯
+
+ ──────────────────────────────────────────────────────────────────────────
+  █▄   ▄█
+ ▄███████▄  Cosmew v0.2.0
+ ██▄███▄██  ○ No account connected
+  ▀██▄██▀   /login to connect an account
+ ──────────────────────────────────────────────────────────────────────────
+ Model   No model selected
+ Mode    Manual · sandbox off
+ View    Fullscreen
+ Path    /fixture
+ /model · /resume · /view · /sandbox · @file · Shift+Tab
+ ──────────────────────────────────────────────────────────────────────────
 
 
 

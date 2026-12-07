@@ -5,7 +5,7 @@ import {TranscriptItem} from '../transcript';
 import {ActivityNavigation, type ActivityAnchor} from '../transcript/activity';
 import {activityIds as itemActivityIds} from '../../../core/features/transcript/presentation';
 import {ScrollCoordinates, rowWithin} from '../../ui/windowed-rows';
-import type {ScrollBoxRenderable} from '@opentui/core';
+import type {MouseEvent, ScrollBoxRenderable} from '@opentui/core';
 import {createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show} from 'solid-js';
 import {readClipboardText} from '../../../clipboard';
 import type {SessionRecord, SubagentSummaryView} from '@cosmew/contracts';
@@ -19,7 +19,9 @@ import {useTheme} from '../../contexts/theme';
 import {
   backspaceUnicode,
   Box,
+  ClickableFooterBar,
   graphemes,
+  PillBar,
   Rule,
   stringCells,
   Text,
@@ -27,6 +29,8 @@ import {
   safeText,
   useDialogRows,
   useUiTheme,
+  type ActionPill,
+  type FooterActionItem,
 } from '../../ui';
 import {formatElapsed} from '../../../core/features/agents/logic';
 import {taskStatusLabel, type VisibleTask} from '../../../core/features/background-tasks/tasks';
@@ -39,6 +43,10 @@ import {
 export {childConversation, type AgentPresentation};
 
 const composePasteDecoder = new TextDecoder();
+
+function isPrimaryClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
+}
 
 /** Keep the compose cursor `▏`, recent draft tail, and trailing key hints visible inside narrow bars. */
 export function formatAgentComposeLine(
@@ -155,12 +163,18 @@ export function AgentConversation(props: {
     on(overlayId, id => {
       if (!id) return;
       overlay.setFullScreen(id, true);
-      onCleanup(() => overlay.setFullScreen(id, false));
+      overlay.setTrapEscape(id, true);
+      onCleanup(() => {
+        overlay.setFullScreen(id, false);
+        overlay.setTrapEscape(id, false);
+      });
     }),
   );
 
   const height = () => Math.max(6, dialogRows() ?? (terminal().rows || 24) - 1);
-  const viewRows = () => Math.max(1, height() - 6);
+  const showToolbar = () => height() >= 10;
+  const headerRows = () => (showToolbar() ? 4 : 3);
+  const viewRows = () => Math.max(1, height() - headerRows() - 3);
 
   const [detailed, setDetailed] = createSignal(props.presentation?.detailed ?? false);
   const [expanded, setExpanded] = createSignal<Set<string>>(props.presentation?.expanded ?? new Set<string>());
@@ -366,6 +380,113 @@ export function AgentConversation(props: {
   const composeCancelKey = useBindingLabel('AgentCompose', 'agentCompose:cancel');
   const composeKey = useBindingLabel('Footer', 'footer:messageAgent');
   const stopKey = useBindingLabel('Footer', 'footer:close');
+  const toolbarEnabled = useInputEnabled(() => !composing());
+
+  const canMessage = () => Boolean(client.toolsEnabled() && data().owned && data().owned!.status !== 'closed');
+  const openCompose = () => {
+    if (!client.toolsEnabled()) {
+      setDelivery('Cannot message agent: tools are disabled for the current model.');
+      return;
+    }
+    const owned = data().owned;
+    if (owned && owned.status !== 'closed') {
+      setDelivery('');
+      setComposing(true);
+    }
+  };
+
+  const toolbarPills = createMemo<ActionPill[]>(() => {
+    const compact = props.width < 64;
+    const items: ActionPill[] = [
+      {
+        id: 'back',
+        label: '← Back',
+        onTrigger: props.onBack,
+      },
+    ];
+    if (props.onSwitch) {
+      items.push(
+        {
+          id: 'prev',
+          label: '◀',
+          tone: 'accent',
+          onTrigger: () => props.onSwitch?.(-1),
+        },
+        {
+          id: 'next',
+          label: '▶',
+          tone: 'accent',
+          onTrigger: () => props.onSwitch?.(1),
+        },
+      );
+    }
+    if (props.task.status === 'running') {
+      items.push({
+        id: 'stop',
+        label: '■ Stop',
+        tone: 'error',
+        onTrigger: props.onStop,
+      });
+    }
+    if (canMessage()) {
+      items.push({
+        id: 'message',
+        label: compact ? '✎ Msg' : '✎ Message',
+        onTrigger: openCompose,
+      });
+    }
+    items.push({
+      id: 'detailed',
+      label: compact ? '☷ Det' : '☷ Detailed',
+      active: detailed(),
+      onTrigger: () => setDetailed(value => !value),
+    });
+    if (!following()) {
+      items.push({
+        id: 'follow',
+        label: compact ? '⇣ End' : '⇣ Follow',
+        tone: 'accent',
+        onTrigger: toBottom,
+      });
+    }
+    return items;
+  });
+
+  const footerItems = createMemo<FooterActionItem[]>(() => {
+    const items: FooterActionItem[] = [
+      {id: 'back', keys: backKey(), label: 'back', onTrigger: props.onBack},
+      {id: 'message', keys: composeKey(), label: 'message', onTrigger: openCompose},
+      {
+        id: 'tool',
+        keys: nextToolKey(),
+        label: 'tool',
+        onTrigger: () => {
+          focusActivity(1);
+        },
+      },
+      {
+        id: 'toggle',
+        keys: toggleKey(),
+        label: 'toggle',
+        onTrigger: () => {
+          const current = focused();
+          if (current && activityIds().includes(current)) toggleActivity(current);
+        },
+      },
+      {
+        id: 'expand',
+        keys: expandKey(),
+        label: detailed() ? 'collapse' : 'expand tools',
+        onTrigger: () => {
+          setDetailed(value => !value);
+        },
+      },
+    ];
+    if (props.task.status === 'running') {
+      items.push({id: 'stop', keys: stopKey(), label: 'stop', onTrigger: props.onStop});
+    }
+    return items;
+  });
 
   createKeybindings(
     () =>
@@ -421,15 +542,7 @@ export function AgentConversation(props: {
             },
             Footer: {
               'footer:messageAgent': () => {
-                if (!client.toolsEnabled()) {
-                  setDelivery('Cannot message agent: tools are disabled for the current model.');
-                  return;
-                }
-                const owned = data().owned;
-                if (owned && owned.status !== 'closed') {
-                  setDelivery('');
-                  setComposing(true);
-                }
+                openCompose();
               },
               'footer:close': () => {
                 props.onStop();
@@ -495,35 +608,54 @@ export function AgentConversation(props: {
       minWidth={0}
       overflow="hidden"
     >
-      <Box height={3} flexShrink={0} flexDirection="column">
-        <Text wrap="truncate-end" bold>
-          {`← ${props.backLabel ?? 'Main chat'} / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · `}
-          <Text
-            color={theme.color(
-              props.task.interrupted || props.task.status === 'stopped'
-                ? 'foregroundMuted'
-                : props.task.status === 'done'
-                  ? 'success'
-                  : props.task.status === 'failed'
-                    ? 'error'
-                    : 'warning',
-            )}
+      <Box height={headerRows()} flexShrink={0} flexDirection="column">
+        <Box flexDirection="row" width={props.width} height={1} overflow="hidden" minWidth={0}>
+          <Box
+            flexShrink={0}
+            onMouseDown={event => {
+              if (!isPrimaryClick(event)) return;
+              event.stopPropagation();
+              if (toolbarEnabled()) props.onBack();
+            }}
           >
-            {taskStatusLabel(props.task)}
+            <Text bold color={ui.color('accent')} wrap="truncate-end">
+              {`← ${safeText(props.backLabel ?? 'Main chat')}`}
+            </Text>
+          </Box>
+          <Text bold flexShrink={1} minWidth={0} wrap="truncate-end">
+            {` / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · `}
+            <Text
+              color={theme.color(
+                props.task.interrupted || props.task.status === 'stopped'
+                  ? 'foregroundMuted'
+                  : props.task.status === 'done'
+                    ? 'success'
+                    : props.task.status === 'failed'
+                      ? 'error'
+                      : 'warning',
+              )}
+            >
+              {taskStatusLabel(props.task)}
+            </Text>
+            {(() => {
+              const owned = data().owned;
+              const elapsed = owned
+                ? formatElapsed(owned.createdAt, owned.finishedAt, now())
+                : props.task.startedAt && props.task.status === 'running'
+                  ? formatElapsed(props.task.startedAt, null, now())
+                  : '';
+              return elapsed ? ` · ${elapsed}` : '';
+            })()}
           </Text>
-          {(() => {
-            const owned = data().owned;
-            const elapsed = owned
-              ? formatElapsed(owned.createdAt, owned.finishedAt, now())
-              : props.task.startedAt && props.task.status === 'running'
-                ? formatElapsed(props.task.startedAt, null, now())
-                : '';
-            return elapsed ? ` · ${elapsed}` : '';
-          })()}
-        </Text>
+        </Box>
         <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
           {props.task.description}
         </TextLine>
+        <Show when={showToolbar()}>
+          <Box height={1} width={props.width} overflow="hidden" minWidth={0}>
+            <PillBar compact={props.width < 64} wrap={false} isActive={!composing()} items={toolbarPills()} />
+          </Box>
+        </Show>
         <Rule width={props.width} />
       </Box>
       <scrollbox
@@ -572,16 +704,37 @@ export function AgentConversation(props: {
       </scrollbox>
       <Box height={3} flexShrink={0} flexDirection="column">
         <Rule width={props.width} />
-        <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
-          {delivery() ||
-            props.message ||
-            `${data().owned?.toolCount ?? 0} ${(data().owned?.toolCount ?? 0) === 1 ? 'tool' : 'tools'} · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
-        </TextLine>
-        <TextLine width={props.width} wrap="truncate-end">
-          {composing()
-            ? formatAgentComposeLine(draft(), props.width, composeSendKey(), composeCancelKey(), sending())
-            : `${backKey()} back · ${composeKey()} message · ${nextToolKey()} tool · ${toggleKey()} toggle · ${expandKey()} ${detailed() ? 'collapse' : 'expand tools'}${props.task.status === 'running' ? ` · ${stopKey()} stop` : ''}`}
-        </TextLine>
+        <Box
+          width={props.width}
+          height={1}
+          overflow="hidden"
+          minWidth={0}
+          onMouseDown={event => {
+            if (!isPrimaryClick(event)) return;
+            if (!following() && !delivery() && !props.message && toolbarEnabled()) {
+              event.stopPropagation();
+              toBottom();
+            }
+          }}
+        >
+          <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
+            {delivery() ||
+              props.message ||
+              `${data().owned?.toolCount ?? 0} ${(data().owned?.toolCount ?? 0) === 1 ? 'tool' : 'tools'} · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
+          </TextLine>
+        </Box>
+        <Show
+          when={composing()}
+          fallback={
+            <Box width={props.width} height={1} overflow="hidden" minWidth={0}>
+              <ClickableFooterBar isActive={!composing()} items={footerItems()} />
+            </Box>
+          }
+        >
+          <TextLine width={props.width} wrap="truncate-end">
+            {formatAgentComposeLine(draft(), props.width, composeSendKey(), composeCancelKey(), sending())}
+          </TextLine>
+        </Show>
       </Box>
     </Box>
   );

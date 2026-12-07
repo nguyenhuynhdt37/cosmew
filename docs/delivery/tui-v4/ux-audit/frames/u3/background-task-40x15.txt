@@ -1,15 +1,15 @@
-
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Run parser tests
+  ← Tasks / Run parser tests
   Done · Exit 0
   3 parser tests passed.
   0 failures.
   1–2/2 · following
+
+
+
+
+
+
   ↑/↓ scroll · end follow latest
   esc/Enter back

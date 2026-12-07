@@ -1,4 +1,5 @@
 import {CosmewError, PERMISSION_MODES, type PermissionMode} from '@cosmew/contracts';
+import type {DisplayMode} from '@cosmew/sdk';
 import {callClient} from '../../../client-call';
 import {themeSelection} from '../../../theme/theme';
 import type {CommandAction} from './types';
@@ -20,8 +21,9 @@ export const configHandlers = {
   overlay: async ({host, def, args, typed}) => {
     const {client} = host;
     if (def.overlay === 'mcp' && args) {
-      if (args === 'add') host.open('mcp', args);
-      else host.notice('Use /mcp to manage servers, /mcp add to open setup, or cosmew mcp --help for CLI subcommands.');
+      const sub = args.trim().toLowerCase();
+      if (['installed', 'browse', 'add', 'import'].includes(sub)) host.open('mcp', sub);
+      else host.notice('Usage: /mcp [installed|browse|add|import] · or run cosmew mcp --help for CLI subcommands.');
       return;
     }
     // `/cost` and `/stats` are the Stats tab of the usage panel.
@@ -232,5 +234,62 @@ export const configHandlers = {
   },
   skills: ({host}) => {
     host.open('skills');
+  },
+  view: async ({host, args, typed}) => {
+    const current = host.displayMode?.() ?? host.client.userPreferences().displayMode ?? 'fullscreen';
+    const raw = args.trim().toLowerCase();
+    const resolveTarget = (): DisplayMode | 'status' | 'choose' | 'invalid' => {
+      if (typed === '/inline' && !raw) return 'inline';
+      if (typed === '/fullscreen' && !raw) return 'fullscreen';
+      if (!raw) return 'choose';
+      if (raw === 'inline' || raw === 'scrollback') return 'inline';
+      if (raw === 'fullscreen' || raw === 'full' || raw === 'workspace') return 'fullscreen';
+      if (raw === 'toggle' || raw === 'switch') return current === 'inline' ? 'fullscreen' : 'inline';
+      if (raw === 'status') return 'status';
+      return 'invalid';
+    };
+    const target = resolveTarget();
+    if (target === 'invalid') {
+      host.notice('Usage: /view [inline|fullscreen|toggle|status] · shortcuts: /inline, /fullscreen');
+      return;
+    }
+    if (target === 'status') {
+      host.notice(
+        `Display mode: ${current === 'inline' ? 'Inline (native terminal scrollback)' : 'Fullscreen (interactive workspace)'}.`,
+      );
+      return;
+    }
+    let next: DisplayMode | undefined;
+    if (target === 'choose') {
+      if (host.choose) {
+        const picked = await host.choose('Display mode', [
+          {
+            id: 'inline',
+            label: `${current === 'inline' ? '● ' : '  '}Inline — native terminal scrollback, natural scrolling & copy`,
+          },
+          {
+            id: 'fullscreen',
+            label: `${current === 'fullscreen' ? '● ' : '  '}Fullscreen — workspace layout with side diff panel & sticky transcript`,
+          },
+        ]);
+        if (!picked) return;
+        next = picked.id === 'inline' ? 'inline' : 'fullscreen';
+      } else {
+        next = current === 'inline' ? 'fullscreen' : 'inline';
+      }
+    } else {
+      next = target;
+    }
+    if (!next) return;
+    if (host.setDisplayMode) {
+      await host.setDisplayMode(next);
+    } else {
+      await callClient(host.client, 'updateUserPreferences', {displayMode: next});
+    }
+    host.notice(
+      next === 'inline'
+        ? 'Switched to Inline mode — history stays in native terminal scrollback (/fullscreen or Alt+V to switch back).'
+        : 'Switched to Fullscreen mode — interactive workspace active (/inline or Alt+V to switch back).',
+    );
   },
 } satisfies Record<string, CommandAction>;

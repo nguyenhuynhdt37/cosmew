@@ -947,7 +947,12 @@ globalThis.fetch = async (input, init) => {
     try {
       expect(existsSync(state)).toBe(false);
       launch();
-      await waitForPaint(['Choose a theme', 'Step 1 of 4', 'To change this later, run /theme', 'Enter to select']);
+      await waitForPaint([
+        'Choose a theme',
+        'Step 1 of 4',
+        'To change this later, run /theme',
+        'Enter select · s skip (Auto)',
+      ]);
       const auth = ['Connect an account', 'Step 2 of 4', 'Skip for now', 'Enter to select · Esc back'];
       write('\r');
       await waitForPaint(auth);

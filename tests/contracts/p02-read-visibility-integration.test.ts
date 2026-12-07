@@ -198,7 +198,7 @@ test('adaptive pruning preserves a cited producer for first delivery and later r
     const conversation = open(undefined, {contextLimit: () => 30_000, autoCompact: () => false});
     scripts.push([read('first', {limit: 10})]);
     await send(conversation, 'Inspect the file');
-    measuredInput.push(23_000, 23_000, 23_000);
+    measuredInput.push(23_500, 23_500, 23_500);
     scripts.push(
       [read('later', {limit: 4})],
       [read('bridge', {offset: 11, limit: 2})],
@@ -309,7 +309,7 @@ test.each(['pruning', 'pressure'])('fork restores inherited evidence after a par
       writeFileSync(join(root, 'a.txt'), 'first unrelated source');
       writeFileSync(join(root, 'b.txt'), 'second unrelated source');
       scripts.push([read('parent-large')], [read('parent-a', {path: 'a.txt'})], [read('parent-b', {path: 'b.txt'})]);
-      measuredInput.push(23_000, 23_000, 23_000);
+      measuredInput.push(23_500, 23_500, 23_500);
     } else {
       scripts.push([read('parent-large')]);
       measuredInput.push(26_000);
@@ -366,32 +366,35 @@ test('rereads beyond the recency window return full pages while earlier elisions
       [read('first')],
       [read('near-elide')],
       [read('hop-1', {path: 'other.txt'})],
-      [read('hop-2', {path: 'other.txt', force: true})],
-      [read('hop-3', {path: 'other.txt', force: true})],
-      [read('hop-4', {path: 'other.txt', force: true})],
-      [read('hop-5', {path: 'other.txt', force: true})],
-      [read('hop-6', {path: 'other.txt', force: true})],
+      [read('boundary-elide')],
       [read('after-far')],
     );
-    await send(conversation, 'Inspect across many rounds');
+    await send(conversation, 'Inspect across the 2-round recency boundary');
     const finalRequest = requests.at(-1)!;
     expect(result(finalRequest, 'first')).toContain(marker);
     expect(result(finalRequest, 'near-elide')).toContain('[unchanged]');
+    expect(result(finalRequest, 'boundary-elide')).toContain('[unchanged]');
     expect(result(finalRequest, 'after-far')).toContain(marker);
     expect(result(finalRequest, 'after-far')).not.toContain('[unchanged]');
   });
 
   await fixture('on', async ({root, open, requests, scripts}) => {
-    const bulkContent = Array.from({length: 400}, (_, index) => `row-${index}-${'b'.repeat(100)}`).join('\n');
+    const bulkContent = Array.from({length: 110}, (_, index) => `row-${index}-${'b'.repeat(95)}`).join('\n');
     writeFileSync(join(root, 'bulk-1.txt'), bulkContent);
     writeFileSync(join(root, 'bulk-2.txt'), bulkContent);
-    const conversation = open();
+
+    const withinBytes = open();
+    scripts.push([read('first-small')], [read('bulk-small', {path: 'bulk-1.txt'})], [read('within-bytes')]);
+    await send(withinBytes, 'Inspect within 20 KB intervening output');
+    expect(result(requests.at(-1)!, 'within-bytes')).toContain('[unchanged]');
+
+    const overBytes = open();
     scripts.push(
       [read('first')],
       [read('bulk-1', {path: 'bulk-1.txt'}), read('bulk-2', {path: 'bulk-2.txt'})],
       [read('after-bulk')],
     );
-    await send(conversation, 'Inspect across large intervening output');
+    await send(overBytes, 'Inspect beyond 20 KB intervening output');
     const finalRequest = requests.at(-1)!;
     expect(result(finalRequest, 'after-bulk')).toContain(marker);
     expect(result(finalRequest, 'after-bulk')).not.toContain('[unchanged]');

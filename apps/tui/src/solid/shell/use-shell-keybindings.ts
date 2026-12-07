@@ -38,6 +38,9 @@ export interface ShellKeybindingsOptions {
   setDiffFocused: (value: boolean) => void;
   textSelection: Accessor<boolean>;
   setTextSelection: (fn: (prev: boolean) => boolean) => void;
+  inlineActive?: () => boolean;
+  onSyncMousePolicy?: (textSelection: boolean) => void;
+  onToggleDisplayMode?: () => void;
   canOpenPalette: () => boolean;
   openCommandPalette: () => void;
   closeOverlay: () => void;
@@ -128,9 +131,18 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
   createKeybindings({
     Global: {
       'app:toggleTextSelection': () => {
+        if (options.inlineActive?.()) {
+          notices.addNotice('Native terminal text selection and scrollback are always active in Inline mode.');
+          return;
+        }
         options.setTextSelection(value => !value);
-        renderer.useMouse = !options.textSelection();
+        if (options.onSyncMousePolicy) options.onSyncMousePolicy(options.textSelection());
+        else renderer.useMouse = !options.textSelection();
         if (!options.textSelection()) notices.addNotice('Mouse scrolling resumed.');
+      },
+      'app:toggleDisplayMode': () => {
+        if (!options.ready() || options.isClosing() || overlay.active || options.detailed()) return;
+        options.onToggleDisplayMode?.();
       },
       'app:interrupt': () => {
         if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
@@ -163,7 +175,7 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
       'chat:cancel': () => {
         if (options.detailed()) queueMicrotask(() => options.setDetailed(false));
         else if (overlay.active) {
-          if (!overlay.active.fullScreen) options.closeOverlay();
+          if (!overlay.active.trapEscape) options.closeOverlay();
         } else if (!options.ready()) options.gateExit?.();
         else stopWork();
       },

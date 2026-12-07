@@ -8,7 +8,17 @@ import {useClient as useFutrynClient, useClientState} from '../../contexts/clien
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
-import {DialogBody, DialogFrame, KeyHint, TextLine, safeText, truncateText, useDialogRows, wrapText} from '../../ui';
+import {
+  ClickableFooterBar,
+  DialogBody,
+  DialogFrame,
+  TextLine,
+  safeText,
+  truncateText,
+  useDialogRows,
+  wrapText,
+  type FooterActionItem,
+} from '../../ui';
 import {Dialog, useDialogSize, useDialogTask, type DialogProps} from '../picker';
 import {stateFor, choose, collect, answersFor} from '../../../core/features/question/logic';
 import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} from './text-cursor';
@@ -203,16 +213,31 @@ export function QuestionRequestDialog({
   };
   const rows = () => (review() ? 2 : chatRow() + 1);
   const [reviewCursor, setReviewCursor] = createSignal(0);
-  const typing = () => !review() && cursor() === otherRow() && typingOther();
-  useKeymap({
-    close: () => {
-      if (task.busy()) return;
-      if (typing()) {
-        setTypingOther(false);
-        return;
-      }
+  const typing = createMemo(() => !review() && cursor() === otherRow() && typingOther());
+  const triggerClose = () => {
+    if (task.busy()) return;
+    if (typing()) {
+      setTypingOther(false);
+      return;
+    }
+    dismiss();
+  };
+  const triggerSubmit = () => {
+    if (task.busy()) return;
+    if (!review()) return activate();
+    if (reviewCursor() === 0) submit();
+    else {
       dismiss();
-    },
+    }
+  };
+  const triggerToggle = () => {
+    if (task.busy() || review() || !question().multiple || cursor() >= otherRow()) return;
+    const next = choose(question(), answer(), cursor());
+    update(next);
+    task.setMessage('');
+  };
+  useKeymap({
+    close: triggerClose,
     previous: () => {
       if (task.busy()) return;
       if (review()) setReviewCursor(c => (c + 1) % 2);
@@ -223,14 +248,7 @@ export function QuestionRequestDialog({
       if (review()) setReviewCursor(c => (c + 1) % 2);
       else moveCursorTo((cursor() + 1) % rows());
     },
-    submit: () => {
-      if (task.busy()) return;
-      if (!review()) return activate();
-      if (reviewCursor() === 0) submit();
-      else {
-        dismiss();
-      }
-    },
+    submit: triggerSubmit,
   });
   const pasteOtherFromClipboard = useInlinePaste({
     active: () => !task.busy() && typing(),
@@ -365,45 +383,66 @@ export function QuestionRequestDialog({
       isActive={!task.busy()}
     />
   );
-  const footerHint = () => {
+  const triggerNextTab = () => {
+    switchTab({key: 'tab'}, 1);
+  };
+  const footerItems = createMemo<FooterActionItem[]>(() => {
     if (typing()) {
-      if (compact()) return {keys: 'Enter', label: 'confirm · Esc stop'};
-      return {
-        keys: 'Enter',
-        label: several ? 'confirm · Tab questions · Esc stop editing' : 'confirm · Esc stop editing',
-      };
+      if (compact()) {
+        return [
+          {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: triggerSubmit},
+          {id: 'stop', keys: 'Esc', label: 'stop', onTrigger: triggerClose},
+        ];
+      }
+      return [
+        {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: triggerSubmit},
+        ...(several ? [{id: 'tab', keys: 'Tab', label: 'questions', onTrigger: triggerNextTab}] : []),
+        {id: 'stop', keys: 'Esc', label: 'stop editing', onTrigger: triggerClose},
+      ];
     }
     if (review()) {
-      return {
-        keys: 'Enter',
-        label: compact() ? 'select · ←/→ · Esc cancel' : 'select · Tab/←/→ questions · Esc cancel',
-      };
+      return [
+        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        compact()
+          ? {id: 'tab', keys: '←/→', label: '', onTrigger: several ? triggerNextTab : undefined}
+          : {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: several ? triggerNextTab : undefined},
+        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+      ];
     }
     if (question().multiple) {
       if (compact()) {
-        return {
-          keys: 'Space',
-          label: several ? 'toggle · ←/→ · Esc cancel' : 'toggle · Enter · Esc cancel',
-        };
+        return [
+          {id: 'toggle', keys: 'Space', label: 'toggle', onTrigger: triggerToggle},
+          several
+            ? {id: 'tab', keys: '←/→', label: '', onTrigger: triggerNextTab}
+            : {id: 'select', keys: 'Enter', label: '', onTrigger: triggerSubmit},
+          {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+        ];
       }
-      return {
-        keys: 'Space',
-        label: several
-          ? 'toggle · Enter select · Tab/←/→ questions · Esc cancel'
-          : 'toggle · Enter select · ↑/↓ move · Esc cancel',
-      };
+      return [
+        {id: 'toggle', keys: 'Space', label: 'toggle', onTrigger: triggerToggle},
+        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        several
+          ? {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: triggerNextTab}
+          : {id: 'move', keys: '↑/↓', label: 'move'},
+        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+      ];
     }
     if (compact()) {
-      return {
-        keys: 'Enter',
-        label: several ? 'select · ←/→ · Esc cancel' : 'select · ↑/↓ · Esc cancel',
-      };
+      return [
+        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        several ? {id: 'tab', keys: '←/→', label: '', onTrigger: triggerNextTab} : {id: 'move', keys: '↑/↓', label: ''},
+        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+      ];
     }
-    return {
-      keys: 'Enter',
-      label: several ? 'select · Tab/←/→ questions · Esc cancel' : 'select · ↑/↓ move · Esc cancel',
-    };
-  };
+    return [
+      {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+      several
+        ? {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: triggerNextTab}
+        : {id: 'move', keys: '↑/↓', label: 'move'},
+      {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+    ];
+  });
   return (
     <DialogFrame
       width={size.width}
@@ -483,7 +522,7 @@ export function QuestionRequestDialog({
           ) : null}
         </>
       }
-      footer={<KeyHint keys={footerHint().keys} label={footerHint().label} essential />}
+      footer={<ClickableFooterBar isActive={!task.busy()} wrap items={footerItems()} />}
     />
   );
 }

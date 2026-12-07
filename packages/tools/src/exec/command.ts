@@ -5,8 +5,8 @@ import type {CommandOutcome} from '@cosmew/contracts';
 
 /**
  * Bounds for one exec_command call. Yield bounds default to synchronous-first waits (60 s default,
- * 120 s max, matching OpenCode's `bash` default timeout) with a 4 000-token default output budget
- * (up to 14 000 tokens via `max_output_tokens`; overflow is archived in `tool_output`). `timeout_ms`
+ * 120 s max, matching OpenCode's `bash` default timeout) with an 8 000-token default output budget
+ * (up to 20 000 tokens via `max_output_tokens`; overflow is archived in `tool_output`). `timeout_ms`
  * is Cosmew's hard lease: Codex keeps terminals until exit or eviction, Cosmew's PID1 deadline
  * bounds an orphan after an owner crash. Output tokens are approximated as 4 bytes each.
  */
@@ -21,9 +21,9 @@ export const EXEC_LIMITS = {
   defaultTimeoutMs: 10_000,
   minTimeoutMs: 1_000,
   maxTimeoutMs: 1_800_000,
-  defaultOutputTokens: 4_000,
+  defaultOutputTokens: 8_000,
   minOutputTokens: 100,
-  maxOutputTokens: 14_000,
+  maxOutputTokens: 20_000,
   bytesPerToken: 4,
 } as const;
 

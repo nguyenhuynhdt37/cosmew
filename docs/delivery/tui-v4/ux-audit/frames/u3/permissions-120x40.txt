@@ -1,40 +1,40 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Permissions
-  [Rules]  Mode & Trust   Blocked   Workspace
-
+  Permissions                                                                                                    ✕ Esc
+  [Rules (0)]  Mode & Trust   Blocked (0)   Workspace (1)
+  Tab/Shift+Tab/←/→ switch · Click any tab
+  Mode: default · 0 rules · Sandbox OFF
   Filter: [All] · Allow (0) · Ask (0) · Deny (0)  (c cycle)
 
-  ❯ Add a new rule…
-  Enter add rule · c filter type · n new
-  ↑/↓ move · Tab/←/→ switch · Esc close
+  ❯ Add a new rule…                                      ┌───────────────────────────────────────────────────────────┐
+                                                         │  Create a permission rule                                 │
+                                                         │                                                           │
+                                                         │  Rule overview                                            │
+                                                         │  ─────────────────────────────────────────────────────────│
+                                                         │  Precedence          Deny > Ask > Allow > Mode            │
+                                                         │  Allow / Ask / Deny  0 allow · 0 ask · 0 deny             │
+                                                         │  Layers              local > project > user               │
+                                                         │                                                           │
+                                                         │  Pattern syntax                                           │
+                                                         │  Bash(npm test:*) — prefix match shell commands           │
+                                                         │  Read(./src/**) — read files matching glob                │
+                                                         │  Edit(./src/**) — edit/write files matching glob          │
+                                                         │  WebFetch(domain:x) — specific web domain                 │
+                                                         │  WebSearch — web search queries                           │
+                                                         │  mcp__server__tool — MCP tool or whole server             │
+                                                         │                                                           │
+                                                         │  Actions (click or Alt+→):                                │
+                                                         │    Add Allow rule (run without asking)                    │
+                                                         │    Add Ask rule (always prompt)                           │
+                                                         │    Add Deny rule (always block)                           │
+                                                         │    Filter rule type (all) (c)                             │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         │                                                           │
+                                                         └───────────────────────────────────────────────────────────┘
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter add rule · c filter type · n new · Tab switch · Esc close

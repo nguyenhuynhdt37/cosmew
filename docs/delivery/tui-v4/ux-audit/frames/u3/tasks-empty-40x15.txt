@@ -1,15 +1,15 @@
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
-❯ /resume
-  ⎿  Resume cancelled
-
-❯ /agents
-  ⎿  Closed agents
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
+  [All(0)] Running(0) Done(0)
   Track commands and agents here.
   Ctrl+B moves a running task here.
   ❯ No background tasks
+
+
+
+
+
+
+
+
   Enter refresh · esc close

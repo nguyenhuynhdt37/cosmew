@@ -1,8 +1,9 @@
+  Cosmew · fixture                                 Δ 1 file +1 -1 · Fullscreen
 
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
+ ▀██▄██▀   /model · /resume · /view · /help
 
 ❯ Explain the parser limit
 
@@ -10,7 +11,6 @@
   Use /login or /model.
   Request failed [AUTH] Account credentials are missing, expired or could not be
    verified. Sign in again or check provider access.
-
 
 
 

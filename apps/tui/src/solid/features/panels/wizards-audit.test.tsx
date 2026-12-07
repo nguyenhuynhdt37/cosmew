@@ -75,7 +75,7 @@ async function chooseMenu(view: SolidRender, label: string) {
     const active = view
       .frame()
       .split('\n')
-      .find(line => line.trimStart().startsWith('❯'));
+      .find(line => line.trimStart().startsWith('❯') || /│\s*❯\s/.test(line));
     if (active?.includes(label)) {
       await view.press(ENTER);
       return;
@@ -159,11 +159,11 @@ describe('MCP manager audit fixes', () => {
     try {
       await Bun.sleep(10);
       await view.flush();
-      await chooseMenu(view, 'Set up manually');
-      await chooseMenu(view, 'Remote server');
+      await chooseMenu(view, 'Set up URL or command manually…');
+      await chooseMenu(view, 'Online service (URL)');
       await view.mockInput.pasteBracketedText('https://api.example.test/mcp\n');
       await view.flush();
-      expect(view.frame()).toContain('❯ Server URL: https://api.example.test/mcp');
+      expect(view.frame()).toContain('❯ Web address (URL): https://api.example.test/mcp');
     } finally {
       await view.unmount();
     }
@@ -210,14 +210,13 @@ describe('MCP manager audit fixes', () => {
       await Bun.sleep(10);
       await view.flush();
       await chooseMenu(view, 'remote');
-      await chooseMenu(view, 'Advanced settings');
-      await chooseMenu(view, 'Edit remote endpoint');
+      await chooseMenu(view, 'Edit web address…');
       await view.press('\x15'); // Ctrl+U clears initial endpoint
       await view.press('not-a-valid-url');
       await view.press(ENTER);
-      expect(view.frame()).toContain('Replacement HTTP endpoint');
+      expect(view.frame()).toContain('New web address (URL)');
       expect(view.frame()).toContain('not-a-valid-url');
-      expect(view.frame()).toContain('Enter a valid http:// or https:// URL');
+      expect(view.frame()).toContain('Enter a valid http:// or https:// address');
       expect(actions.filter(a => a.type !== 'import-scan')).toHaveLength(0);
 
       await view.press(ESC);
@@ -225,16 +224,14 @@ describe('MCP manager audit fixes', () => {
       await view.press(DOWN);
       await view.press(ENTER);
       await view.press(ESC);
-      await view.press(ESC);
 
       await chooseMenu(view, 'local-srv');
-      await chooseMenu(view, 'Advanced settings');
-      await chooseMenu(view, 'Replace local executable');
+      await chooseMenu(view, 'Edit command…');
       await view.press('node');
       await view.press(ENTER);
       await view.press('["broken-json');
       await view.press(ENTER);
-      expect(view.frame()).toContain('Replacement arguments as JSON array');
+      expect(view.frame()).toContain('New arguments (optional)');
       expect(view.frame()).toContain('["broken-json');
       expect(view.frame()).toContain('Arguments must be a JSON array of strings');
       expect(actions.filter(a => a.type !== 'import-scan')).toHaveLength(0);
@@ -246,18 +243,21 @@ describe('MCP manager audit fixes', () => {
       await view.press(DOWN);
       await view.press(ENTER);
       await view.press(ESC);
-      await view.press(ESC);
-      await view.press('d'); // Discover registry
+      await view.press('2'); // Switch to Browse tab
+      await Bun.sleep(10);
+      await view.flush();
+      await view.press('/');
       await view.press('docs');
       await view.press(ENTER);
       await Bun.sleep(10);
       await view.flush();
       await chooseMenu(view, 'Docs Catalog');
-      await view.press(ENTER);
+      await chooseMenu(view, 'Change display name');
+      await view.press('\x15');
       await view.press('bad.name');
       await view.press(ENTER);
-      expect(view.frame()).toContain('Server name: bad.name');
-      expect(view.frame()).toContain('Invalid server name');
+      expect(view.frame()).toContain('Display name: bad.name');
+      expect(view.frame()).toContain('Use 1–32 letters');
     } finally {
       await view.unmount();
     }
@@ -287,15 +287,15 @@ describe('MCP manager audit fixes', () => {
       await view.flush();
       await view.press('/docs');
       await view.press(ENTER); // Finish typing filter, query remains 'docs'
-      expect(view.frame()).toContain('1 of 2 servers');
+      expect(view.frame()).toContain('1 of 2 tools');
       // Tab must remain locked on MCP while filter query is active
       await view.press('\t');
-      expect(view.frame()).toContain('1 of 2 servers');
+      expect(view.frame()).toContain('1 of 2 tools');
       expect(view.frame()).not.toContain('No plugins installed');
       // Esc clears filter instead of closing the dialog
       await view.press(ESC);
-      expect(view.frame()).toContain('2 servers');
-      expect(view.frame()).not.toContain('1 of 2 servers');
+      expect(view.frame()).toContain('2 MCPs');
+      expect(view.frame()).not.toContain('1 of 2 tools');
     } finally {
       await view.unmount();
     }

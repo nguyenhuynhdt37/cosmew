@@ -1,21 +1,7 @@
-
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  sample-model · Personal
-██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
-❯ /resume
-  ⎿  Resume cancelled
-
-❯ /agents
-  ⎿  Closed agents
-
-❯ /tasks
-  ⎿  Closed tasks
-
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Memory
+  Memory                                                                 ✕ Esc
+  [Memories (0)]  Lessons (0)   Open Folder
+  Tab/Shift+Tab switch · Click any tab
   No saved memories yet.
   Ask Cosmew to remember a detail.
   ❯ Open memory folder

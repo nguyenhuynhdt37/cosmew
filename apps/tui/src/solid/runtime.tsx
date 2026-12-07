@@ -3,7 +3,7 @@ import {createCliRenderer, type CliRenderer} from '@opentui/core';
 import {render, type JSX} from '@opentui/solid';
 import {frameOutputStream, observeViewportShifts, routeExternalOutput} from './output/frame-output';
 import {callClient, isRemoteClient} from '../client-call';
-import type {RemoteCosmewClient} from '@cosmew/sdk';
+import type {DisplayMode, RemoteCosmewClient} from '@cosmew/sdk';
 import {createExternalEditor} from './editor';
 import type {FutrynTuiOptions} from '../types';
 import {ThemeEngine} from '../theme/theme';
@@ -213,10 +213,14 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     if (!detachOnExit) await callClient(options.client, 'setUserInputAvailable', false);
     await engine.initialize();
     if (stopping) return;
+    const initialDisplayMode: DisplayMode =
+      options.displayMode ?? (options.client.userPreferences?.().displayMode === 'inline' ? 'inline' : 'fullscreen');
     const tree = () => (
       <SolidApp
         client={options.client}
         themeEngine={engine}
+        displayMode={initialDisplayMode}
+        onSurfaceChange={surface => output?.setBypass(surface !== 'alternate-screen')}
         initialCommand={options.initialCommand}
         detachOnExit={detachOnExit}
         slots={
@@ -296,14 +300,18 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       store: keymapStore,
       logPath: () => keybindingsLogPath(),
     });
-    if (!renderer && !hostMultiplexer()) output = frameOutputStream(stdout as NodeJS.WriteStream);
+    if (!renderer && !hostMultiplexer())
+      output = frameOutputStream(stdout as NodeJS.WriteStream, {bypass: initialDisplayMode === 'inline'});
     renderer ??= await createCliRenderer({
       stdin: stdin as NodeJS.ReadStream,
       stdout: output ?? (stdout as NodeJS.WriteStream),
       remote: output ? false : undefined,
       width: options.cols,
       height: options.rows,
-      screenMode: 'alternate-screen',
+      screenMode: initialDisplayMode === 'inline' ? 'split-footer' : 'alternate-screen',
+      footerHeight: 7,
+      externalOutputMode: initialDisplayMode === 'inline' ? 'capture-stdout' : 'passthrough',
+      useMouse: initialDisplayMode !== 'inline',
       exitOnCtrlC: false,
       exitSignals: [],
       targetFps: 60,

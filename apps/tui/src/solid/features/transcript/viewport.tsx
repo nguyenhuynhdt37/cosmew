@@ -835,6 +835,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         ) : (
           <DetailedFooter
             width={width()}
+            isActive={props.isActive !== false}
             editorName={props.editorName}
             rightStatus={props.viewerStatus}
             status={props.dialogWaiting ? 'dialog waiting' : props.working ? 'working' : undefined}
@@ -852,6 +853,20 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                   }) ?? undefined)
                 : undefined
             }
+            onToggleDetailed={props.onExitDetailed}
+            onToggleShowAll={() => {
+              if (props.inline) setShowAll(value => !value);
+            }}
+            onOpenEditor={props.onOpenEditor}
+            onOpenSearch={() => {
+              props.onScrollInput?.();
+              setSearching(true);
+            }}
+            onToggleHelp={() => {
+              setLegend(value => !value);
+            }}
+            onNextMatch={() => cycle(1)}
+            onPreviousMatch={() => cycle(-1)}
           />
         )
       ) : null}

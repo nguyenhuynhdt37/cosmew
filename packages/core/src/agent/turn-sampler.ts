@@ -3,6 +3,7 @@ import {
   SAMPLED_PROMPT,
   attributeUsage,
   codexBackoffMs,
+  isCommentaryOnlyReplay,
   providerReplaySchema,
   type HookPort,
   type ModelEvent,
@@ -31,6 +32,7 @@ import {
  */
 const TEXT_DELTA_FLUSH_INTERVAL_MS = 250;
 const TEXT_DELTA_FLUSH_CHARS = 32 * 1024;
+const MAX_CONSECUTIVE_ERROR_ROUNDS = 12;
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -584,6 +586,7 @@ export class TurnSampler {
 
   private updateStagnation(calls: ToolCall[], results: ToolResult[]): void {
     const {tools} = this.ctx;
+    if (results.length === 0) return;
     const newEvidence = results.some(r => r.status === 'ok' && !tools.wasUnchanged(r));
     if (newEvidence) {
       this.stagnant = 0;
@@ -592,25 +595,25 @@ export class TurnSampler {
       this.stagnationNoticeShown = false;
       return;
     }
-    const allUnchanged = results.every(r => r.status === 'ok' && tools.wasUnchanged(r));
-    const allDenied = results.every(r => r.status === 'denied');
+    const allUnchangedOrDenied = results.every(
+      r => r.status === 'denied' || (r.status === 'ok' && tools.wasUnchanged(r)),
+    );
     const sig = calls
       .map((call, index) => {
         const res = results[index];
         return `${call.name}:${stable(call.input)}:${res?.status ?? ''}:${res?.code ?? ''}`;
       })
       .join('|');
-    if (allUnchanged || allDenied) {
+    if (allUnchangedOrDenied) {
       this.stagnant++;
       this.lastFailureSignature = sig;
-      this.consecutiveErrorRounds = 0;
       return;
     }
     this.consecutiveErrorRounds++;
-    if (sig === this.lastFailureSignature || this.consecutiveErrorRounds >= 12) {
+    if (sig === this.lastFailureSignature || this.consecutiveErrorRounds >= MAX_CONSECUTIVE_ERROR_ROUNDS) {
       this.stagnant++;
     } else {
-      this.stagnant = 0;
+      this.stagnant = 1;
       this.stagnationNoticeShown = false;
     }
     this.lastFailureSignature = sig;
@@ -763,6 +766,12 @@ export class TurnSampler {
 
     if (event.type === 'completed') {
       result.terminal = event;
+      const commentaryOnly =
+        result.calls.length === 0 &&
+        event.finishReason === 'stop' &&
+        (Boolean((event as SampledPromptEvent)[SAMPLED_PROMPT]?.commentaryOnly) ||
+          isCommentaryOnlyReplay(result.providerReplay));
+      if (commentaryOnly) result.commentaryOnly = true;
       host.cacheTracker.finish(result.cachePrefix, event.usage, {
         metadata: (event as SampledPromptEvent)[SAMPLED_PROMPT],
         cacheKey: prepared.cacheKey,

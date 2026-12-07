@@ -1,5 +1,6 @@
 # ADR 0147 — Bộ điều khiển kiểm chứng của host
 
+Chế độ `light` và `adaptive` đã ngừng ở contract 1.109, chỉ giữ `off` và `strict`. [ADR 0174](0174-streamline-verification-modes.md)
 QA subagent và reviewer tự động đã ngừng trong Cosmew ở contract 1.103. Các mục
 QA bên dưới ghi lại lịch sử triển khai. [ADR 0161](0161-retire-automated-verification-qa.md)
 

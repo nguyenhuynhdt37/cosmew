@@ -4,6 +4,8 @@ import type {JSX} from '@opentui/solid';
 import {defaultAppearance} from '@cosmew/contracts';
 import {createClientFixture} from '../../../solid/testing';
 import {renderSolid} from '../../testing/render-solid';
+import {stringCells} from '../../ui';
+import {SecurityNotes} from '.';
 const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await view.unmount();
@@ -193,4 +195,50 @@ test('Esc navigates backward across onboarding steps and exits only from the fir
   await view.press(ESC);
   await waitForFrame(view, frame => frame.includes('Choose a theme'));
   expect(exits).toBe(0);
+});
+
+function locateText(frame: string, needle: string): {col: number; row: number} {
+  const lines = frame.split('\n');
+  const row = lines.findIndex(line => line.includes(needle));
+  expect(row, `expected frame to contain ${JSON.stringify(needle)}`).toBeGreaterThanOrEqual(0);
+  const idx = lines[row]!.indexOf(needle);
+  return {col: stringCells(lines[row]!.slice(0, idx)) + 1, row};
+}
+
+test('SecurityNotes footer buttons trigger continue, back, and exit via mouse clicks', async () => {
+  const events: string[] = [];
+  const fixture = createClientFixture();
+  const withBack = await renderGate(
+    () => (
+      <SecurityNotes
+        width={80}
+        onContinue={() => events.push('continue')}
+        onBack={() => events.push('back')}
+        onExit={() => events.push('exit')}
+      />
+    ),
+    {fixture},
+  );
+  await withBack.flush();
+  const continuePos = locateText(withBack.frame(), 'Enter to continue');
+  await withBack.mockMouse.click(continuePos.col, continuePos.row);
+  await withBack.flush();
+  const backPos = locateText(withBack.frame(), 'Esc back');
+  await withBack.mockMouse.click(backPos.col, backPos.row);
+  await withBack.flush();
+  expect(events).toEqual(['continue', 'back']);
+  await withBack.unmount();
+
+  const exitEvents: string[] = [];
+  const withExit = await renderGate(
+    () => (
+      <SecurityNotes width={80} onContinue={() => exitEvents.push('continue')} onExit={() => exitEvents.push('exit')} />
+    ),
+    {fixture},
+  );
+  await withExit.flush();
+  const exitPos = locateText(withExit.frame(), 'Esc exit');
+  await withExit.mockMouse.click(exitPos.col, exitPos.row);
+  await withExit.flush();
+  expect(exitEvents).toEqual(['exit']);
 });

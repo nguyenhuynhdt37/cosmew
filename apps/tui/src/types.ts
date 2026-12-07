@@ -1,4 +1,4 @@
-import type {CosmewClient} from '@cosmew/sdk';
+import type {CosmewClient, DisplayMode} from '@cosmew/sdk';
 import type {ThemeEngine} from './theme/theme';
 
 export interface TuiUpdateCheck {
@@ -20,6 +20,7 @@ export interface TuiUpdateResult {
 /** Options accepted by the interactive terminal host (`runInteractiveTui`). */
 export interface FutrynTuiOptions {
   client: CosmewClient;
+  displayMode?: DisplayMode;
   detachOnExit?: boolean;
   themeEngine?: ThemeEngine;
   cols?: number;

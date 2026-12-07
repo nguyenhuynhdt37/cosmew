@@ -76,6 +76,27 @@ function commandHost(client: CommandHost['client'], over: Partial<CommandHost> =
 }
 
 const flat = (frame: string) => frame.replace(/\s+/g, ' ');
+function inspectorText(frame: string): string {
+  const lines = frame.split('\n');
+  const top = lines.findIndex(line => line.includes('┌') && line.includes('┐'));
+  const bottom = lines.findIndex((line, i) => i > top && line.includes('└') && line.includes('┘'));
+  if (top < 0 || bottom < 0) return '';
+  const boxCols = Bun.stringWidth(lines[top]!.slice(lines[top]!.indexOf('┌'), lines[top]!.lastIndexOf('┐') + 1));
+  return lines
+    .slice(top + 1, bottom)
+    .map(line => {
+      const right = line.lastIndexOf('│');
+      if (right < 0) return '';
+      let left = line.lastIndexOf('│', right - 1);
+      while (left >= 0 && Bun.stringWidth(line.slice(left, right + 1)) < boxCols) {
+        left = line.lastIndexOf('│', left - 1);
+      }
+      return left >= 0 ? line.slice(left + 1, right).trim() : '';
+    })
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+}
 
 describe('verification footer chip', () => {
   test('stays hidden when verification is off unless resumed from an active mode', () => {
@@ -107,12 +128,12 @@ describe('verification footer chip', () => {
   });
 
   test('does not swallow an unmet or drifted verdict produced under another mode', () => {
-    expect(verificationChipLabel(snap({mode: 'adaptive', verdict: {...unmetVerdict(), mode: 'strict'}}))).toBe(
-      'verify: adaptive ⚠ 1 unmet',
+    expect(verificationChipLabel(snap({mode: 'strict', verdict: {...unmetVerdict(), mode: 'adaptive'}}))).toBe(
+      'verify: strict ⚠ 1 unmet',
     );
     expect(
-      verificationChipLabel(snap({mode: 'light', resumedFromMode: 'strict', freshness: 'changed', verdict: verdict()})),
-    ).toBe('verify: light ↻ re-check');
+      verificationChipLabel(snap({mode: 'strict', resumedFromMode: 'light', freshness: 'changed', verdict: verdict()})),
+    ).toBe('verify: strict ↻ re-check');
   });
 });
 
@@ -246,7 +267,7 @@ describe('/verify subcommands', () => {
       expect(submitted).toHaveLength(5);
       expect(notices).toEqual([
         'Unknown verification criterion "missing". Open /verify to see criterion ids.',
-        'Verification is off for this session. Use /verify light|strict|adaptive before /verify rerun.',
+        'Verification is off for this session. Use /verify strict before /verify rerun.',
       ]);
 
       const busy = commandHost(fixture.client, {busy: () => true});
@@ -437,8 +458,9 @@ describe('VerificationDialog', () => {
     const view = await renderSolid(() => <VerificationDialog />, {client: fixture.client, width: 120, rows: 40});
     try {
       const frame = flat(view.frame());
-      expect(frame).toContain('Status · ↻ re-check · The workspace changed since the last verification.');
-      expect(frame).toContain('Rounds: 2 ');
+      const detail = inspectorText(view.frame());
+      expect(detail).toContain('Status · ↻ re-check · The workspace changed since the last verification.');
+      expect(detail).toContain('Rounds: 2');
       expect(frame).not.toContain('Rounds: 2/');
       expect(frame).not.toContain('Progress');
       expect(frame).not.toContain('Options');

@@ -343,6 +343,12 @@ export class FrameOutput {
             .map(([, value]) => value)
             .join(';'));
   }
+  /** Clear the shadow screen when switching terminal surfaces without disabling optimization. */
+  invalidate() {
+    this.started = false;
+    this.reset();
+  }
+
   /** Translate one complete UTF-8 copy, leaving native bytes untouched when
    * nothing was saved. Empty or fragmented copies are never held for later. */
   private translate(chunk: Uint8Array, columns: number, rows: number, viewportShift?: number): string | undefined {
@@ -389,14 +395,20 @@ export class FrameOutput {
 
 /** NativeSession owns ordering and waits for this write's real sink callback,
  * so backpressure/errors cannot advance the presentation ahead of the terminal. */
-export function frameOutputStream(sink: NodeJS.WriteStream) {
+export function frameOutputStream(sink: NodeJS.WriteStream, options?: {bypass?: boolean}) {
   const encoder = new FrameOutput();
   const write = sink.write.bind(sink);
   const fd = sink === process.stdout && sink.isTTY && process.platform !== 'win32' ? process.stdout.fd : undefined;
   let shifted = 0;
+  let bypass = Boolean(options?.bypass);
   const stream = new Writable({
     write(chunk: Buffer, _encoding, done) {
       try {
+        if (bypass) {
+          shifted = 0;
+          write(chunk, done);
+          return;
+        }
         const encoded = encoder.writeBorrowed(chunk, sink.columns, sink.rows, shifted);
         shifted = 0;
         // NativeSession issues one copy at a time. Write small TTY updates
@@ -445,6 +457,12 @@ export function frameOutputStream(sink: NodeJS.WriteStream) {
   return Object.assign(stream as NodeJS.WriteStream, {
     viewportShifted(rows: number) {
       shifted += rows;
+    },
+    setBypass(next: boolean) {
+      if (bypass === next) return;
+      bypass = next;
+      shifted = 0;
+      encoder.invalidate();
     },
   });
 }

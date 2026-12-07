@@ -1,15 +1,15 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
-
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Ext MCP Plug Hook Skill [Agent]
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-    Agent · child-1
-    ●   child-1 [explore] Inspect
-    rendering · running · bg · 1 tool ·
-    0 tokens · 5s
-    ❯ View transcript
-      Stop agent
-      Back to agents
-    Enter select · Esc back
+  Agent · child-1
+  ← Agents / Inspect rendering
+  ●   child-1 [explore] Inspect
+  rendering · running · bg · 1 tool ·
+  0 tokens · 5s
+  ❯ View transcript
+    Stop agent
+    Back to agents
+
+
+
+
+
+  Enter select · ■ stop · Esc back

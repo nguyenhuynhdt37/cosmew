@@ -45,6 +45,7 @@ test('user preferences toggle from Config and switch the live transcript view', 
       showTurnDuration: false,
       learnFromMistakes: true,
       desktopNotifications: true,
+      displayMode: 'fullscreen',
     });
   } finally {
     await view.close();

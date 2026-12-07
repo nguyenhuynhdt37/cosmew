@@ -2,14 +2,13 @@
  █▄   ▄█   Cosmew v0.2.0
 ▄███████▄  sample-model · Personal
 ██▄███▄██  /fixture
- ▀██▄██▀   /model · /resume · /help
-
+ ▀██▄██▀   /model · /resume · /view · /help
 
 
 
 
 ────────────────────────────────────────────────────────────────────────────────
-❯ Type a message
+❯ Ask anything, or type / for commands, @ for files
 ────────────────────────────────────────────────────────────────────────────────
   Shortcuts · Esc close
   ! for shell mode                       backslash (\) then enter for newline
@@ -21,4 +20,5 @@
   shift+tab to cycle modes               ctrl+g to edit in $EDITOR
   shift+↑/↓ to change effort             ctrl+v to paste image
   ctrl+o to see full transcript          ctrl+b to background task
-  ctrl+t to toggle tasks                 /keybindings to customize
+  opt+v to switch inline/fullscreen      /keybindings to customize
+  ctrl+t to toggle tasks
