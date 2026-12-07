@@ -254,7 +254,7 @@ for (const [width, rows] of sizes) {
     for (const line of plain.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
     const path = join(directory, `${name}-${dimensions}.txt`);
     // Keep timestamp labels and platform-specific Alt/Option modifier names stable across CI hosts.
-    const normalizedPlain = process.platform === 'darwin' ? plain : plain.replace(/\balt\+p\b/g, 'opt+p');
+    const normalizedPlain = process.platform === 'darwin' ? plain : plain.replace(/\balt\+([pv])\b/g, 'opt+$1');
     const text =
       normalizedPlain
         .replace(/^( +)(\d{1,2}:\d{2} [AP]M)(?= sample-model\b)/gm, (_, indent: string, time: string) =>
