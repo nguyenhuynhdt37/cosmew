@@ -7,6 +7,7 @@ export const MAIN_NPM_PACKAGE = 'cosmew';
 export const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const REPO_ROOT = resolve(dirname(import.meta.path), '..');
 const REPOSITORY_URL = 'https://github.com/nguyenhuynhdt37/cosmew';
+const HOMEPAGE_URL = 'https://cosmew.itup.io.vn';
 
 export interface StageNpmOptions {
   binDir: string;
@@ -207,7 +208,7 @@ export function stageNpmPackages(options: StageNpmOptions): StageNpmResult {
       files,
       preferUnplugged: true,
       repository: {type: 'git', url: `git+${REPOSITORY_URL}.git`},
-      homepage: REPOSITORY_URL,
+      homepage: HOMEPAGE_URL,
       bugs: {url: `${REPOSITORY_URL}/issues`},
       publishConfig: {access: 'public'},
     });
@@ -266,7 +267,7 @@ export function stageNpmPackages(options: StageNpmOptions): StageNpmResult {
     },
     optionalDependencies,
     repository: {type: 'git', url: `git+${REPOSITORY_URL}.git`},
-    homepage: REPOSITORY_URL,
+    homepage: HOMEPAGE_URL,
     bugs: {url: `${REPOSITORY_URL}/issues`},
     publishConfig: {access: 'public'},
   });
