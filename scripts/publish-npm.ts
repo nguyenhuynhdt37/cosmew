@@ -146,7 +146,15 @@ export async function publishStagedPackages(options: PublishNpmOptions): Promise
 
   const results: PublishPackageResult[] = [];
   const publishOne = async (pkg: {name: string; version: string; dir: string}): Promise<PublishPackageResult> => {
-    if (!options.dryRun && (await isVersionPublished(pkg.name, pkg.version, registry, fetcher))) {
+    if (await isVersionPublished(pkg.name, pkg.version, registry, fetcher)) {
+      if (options.dryRun) {
+        const packRes = execNpm(['pack', '--dry-run'], pkg.dir);
+        if (packRes.status !== 0) {
+          throw new Error(
+            `npm pack --dry-run failed for ${pkg.name}@${pkg.version}: ${packRes.stderr || packRes.stdout || `exit status ${String(packRes.status)}`}`,
+          );
+        }
+      }
       return {name: pkg.name, version: pkg.version, status: 'already-published'};
     }
     const args = ['publish', '--access', 'public', '--tag', tag];

@@ -367,4 +367,42 @@ describe('npm multi-platform staging and wrapper execution', () => {
       }
     });
   });
+
+  test('publishStagedPackages uses npm pack --dry-run for already-published versions during dry-run', async () => {
+    await withTempDir(async dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      writeFileSync(join(binDir, 'cosmew-darwin-arm64'), 'bin-darwin-arm64', 'utf8');
+      stageNpmPackages({binDir, outDir, version: '0.4.0', allowPartial: true});
+
+      const recordedCalls: {pkg: string; args: string[]}[] = [];
+      const results = await publishStagedPackages({
+        dir: outDir,
+        allowPartial: true,
+        dryRun: true,
+        fetcher: async (input: string | URL | Request) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const alreadyPublished = url.includes('/cosmew-darwin-arm64/0.4.0');
+          return new Response(alreadyPublished ? '{"version":"0.4.0"}' : '{}', {
+            status: alreadyPublished ? 200 : 404,
+          });
+        },
+        execNpm: (args, cwd) => {
+          const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as {name: string};
+          recordedCalls.push({pkg: pkg.name, args});
+          return {status: 0, stdout: 'ok', stderr: ''};
+        },
+      });
+
+      expect(results).toEqual([
+        {name: 'cosmew-darwin-arm64', version: '0.4.0', status: 'already-published'},
+        {name: 'cosmew', version: '0.4.0', status: 'dry-run'},
+      ]);
+      expect(recordedCalls[0]).toEqual({pkg: 'cosmew-darwin-arm64', args: ['pack', '--dry-run']});
+      expect(recordedCalls[1]?.pkg).toBe('cosmew');
+      expect(recordedCalls[1]?.args).toContain('publish');
+      expect(recordedCalls[1]?.args).toContain('--dry-run');
+    });
+  });
 });
