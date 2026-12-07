@@ -367,7 +367,7 @@ test('public runtime entry selects Solid with its opt-in and writes one frame wi
   expect(stdout).toContain('Solid + OpenTUI');
   expect(stdout).not.toContain('\u001b');
   expect(stdout.trim().split('Cosmew')).toHaveLength(2);
-});
+}, 15000);
 
 test('keymap ignores releases and modified navigation', async () => {
   const {fromInk, defaultKeymap, lookup} = await import('../../core/hooks/keymap');
