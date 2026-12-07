@@ -279,6 +279,7 @@ describe('npm multi-platform staging and wrapper execution', () => {
           expect(args).toContain('--provenance');
           expect(args).toContain('--access');
           expect(args).toContain('public');
+          expect(args).not.toContain('--registry');
           published.add(pkg.name);
           return {status: 0, stdout: 'ok', stderr: ''};
         },
@@ -322,6 +323,47 @@ describe('npm multi-platform staging and wrapper execution', () => {
         const otpIndex = args.indexOf('--otp');
         expect(otpIndex).toBeGreaterThanOrEqual(0);
         expect(args[otpIndex + 1]).toBe('123456');
+      }
+    });
+  });
+
+  test('publishStagedPackages appends trailing slash only for non-default registry', async () => {
+    await withTempDir(async dir => {
+      const binDir = join(dir, 'bin');
+      const outDir = join(dir, 'npm');
+      mkdirSync(binDir, {recursive: true});
+      writeFileSync(join(binDir, 'cosmew-darwin-arm64'), 'bin-darwin-arm64', 'utf8');
+      stageNpmPackages({binDir, outDir, version: '0.4.0', allowPartial: true});
+
+      const published = new Set<string>();
+      const recordedArgs: string[][] = [];
+      await publishStagedPackages({
+        dir: outDir,
+        allowPartial: true,
+        registry: 'https://custom.registry.example',
+        pollIntervalMs: 5,
+        pollTimeoutMs: 500,
+        fetcher: async (input: string | URL | Request) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const match = /\/([^/]+)\/0\.4\.0$/.exec(url);
+          const name = match ? decodeURIComponent(match[1]!) : '';
+          return new Response(published.has(name) ? '{"version":"0.4.0"}' : '{}', {
+            status: published.has(name) ? 200 : 404,
+          });
+        },
+        execNpm: (args, cwd) => {
+          const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as {name: string};
+          recordedArgs.push(args);
+          published.add(pkg.name);
+          return {status: 0, stdout: 'ok', stderr: ''};
+        },
+      });
+
+      expect(recordedArgs).toHaveLength(2);
+      for (const args of recordedArgs) {
+        const regIndex = args.indexOf('--registry');
+        expect(regIndex).toBeGreaterThanOrEqual(0);
+        expect(args[regIndex + 1]).toBe('https://custom.registry.example/');
       }
     });
   });

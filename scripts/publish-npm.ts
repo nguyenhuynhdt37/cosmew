@@ -149,7 +149,10 @@ export async function publishStagedPackages(options: PublishNpmOptions): Promise
     if (!options.dryRun && (await isVersionPublished(pkg.name, pkg.version, registry, fetcher))) {
       return {name: pkg.name, version: pkg.version, status: 'already-published'};
     }
-    const args = ['publish', '--access', 'public', '--tag', tag, '--registry', registry];
+    const args = ['publish', '--access', 'public', '--tag', tag];
+    if (registry !== DEFAULT_REGISTRY) {
+      args.push('--registry', `${registry}/`);
+    }
     if (options.provenance) args.push('--provenance');
     if (options.otp) args.push('--otp', options.otp);
     if (options.dryRun) args.push('--dry-run');
