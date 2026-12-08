@@ -17,18 +17,6 @@
         "@cosmew/tools": "workspace:*",
         "@cosmew/tui": "workspace:*",
         "@cosmew/workspace": "workspace:*",
-        "@futryn/agents": "workspace:@cosmew/agents@*",
-        "@futryn/code-intel": "workspace:@cosmew/code-intel@*",
-        "@futryn/contracts": "workspace:@cosmew/contracts@*",
-        "@futryn/core": "workspace:@cosmew/core@*",
-        "@futryn/mcp": "workspace:@cosmew/mcp@*",
-        "@futryn/models": "workspace:@cosmew/models@*",
-        "@futryn/persistence": "workspace:@cosmew/persistence@*",
-        "@futryn/sdk": "workspace:@cosmew/sdk@*",
-        "@futryn/security": "workspace:@cosmew/security@*",
-        "@futryn/tools": "workspace:@cosmew/tools@*",
-        "@futryn/tui": "workspace:@cosmew/tui@*",
-        "@futryn/workspace": "workspace:@cosmew/workspace@*",
         "@types/bun": "1.4.4",
         "prettier": "3.9.10",
         "typescript": "7.0.2",
@@ -36,7 +24,7 @@
     },
     "apps/cli": {
       "name": "@cosmew/cli",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "bin": {
         "cosmew": "./src/index.ts",
       },
@@ -57,7 +45,7 @@
     },
     "apps/tui": {
       "name": "@cosmew/tui",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@cosmew/contracts": "workspace:*",
         "@cosmew/sdk": "workspace:*",
@@ -410,30 +398,6 @@
     "@fontsource-variable/space-grotesk": ["@fontsource-variable/space-grotesk@5.3.0", "", {}, "sha512-2IxmvfB08i9vnGB3Ym/AXvhRE+8XOjWMXIyDum03c+tPwH0FUoMNQfGpU8NXPxjbws0Vvss3AH0Zqt4oJBBAdw=="],
 
     "@fontsource/silkscreen": ["@fontsource/silkscreen@5.3.0", "", {}, "sha512-M1NQ3LQH0LFNvyFPd/piHEGMImPPtpLglNnLC6Vdcq9kL0jNIOtTQmksAWCc4enbDnw1OnIpZtjNEfRqYm/QmA=="],
-
-    "@futryn/agents": ["@cosmew/agents@workspace:packages/agents"],
-
-    "@futryn/code-intel": ["@cosmew/code-intel@workspace:packages/code-intel"],
-
-    "@futryn/contracts": ["@cosmew/contracts@workspace:packages/contracts"],
-
-    "@futryn/core": ["@cosmew/core@workspace:packages/core"],
-
-    "@futryn/mcp": ["@cosmew/mcp@workspace:packages/mcp"],
-
-    "@futryn/models": ["@cosmew/models@workspace:packages/models"],
-
-    "@futryn/persistence": ["@cosmew/persistence@workspace:packages/persistence"],
-
-    "@futryn/sdk": ["@cosmew/sdk@workspace:packages/sdk"],
-
-    "@futryn/security": ["@cosmew/security@workspace:packages/security"],
-
-    "@futryn/tools": ["@cosmew/tools@workspace:packages/tools"],
-
-    "@futryn/tui": ["@cosmew/tui@workspace:apps/tui"],
-
-    "@futryn/workspace": ["@cosmew/workspace@workspace:packages/workspace"],
 
     "@hono/node-server": ["@hono/node-server@2.1.11", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog=="],
 

@@ -57,31 +57,15 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run typecheck
-      - name: Run verification contracts
+      - name: Run Windows compatibility and core contracts
         run: >-
           bun test
-          tests/contracts/r01-verification.test.ts
-          tests/contracts/r01-phase5-diagnostics-loop.test.ts
-          tests/contracts/r01-exploratory-verifier.test.ts
-          tests/contracts/r01-phase6-resume-and-hardening.test.ts
-          tests/contracts/r01-phase7-qa-subagent.test.ts
-          tests/contracts/r01-phase8-browser-config.test.ts
-          tests/contracts/r01-phase8-qa-attestation.test.ts
-          tests/contracts/r01-phase9-proactive-qa.test.ts
-          tests/contracts/r01-phase10-rerun-and-llm-qa-report.test.ts
-          tests/contracts/r01-phase11-live-qa-reliability.test.ts
+          tests/contracts/legacy-verification-compat.test.ts
+          tests/contracts/compaction-midturn-and-softcap.test.ts
+          tests/contracts/plugin-studio-parity.test.ts
+          tests/contracts/hooks-studio-parity.test.ts
+          tests/contracts/self-update.test.ts
           tests/contracts/parallel-qa-and-worktree-subagents.test.ts
-          tests/contracts/r01-phase6-tools-hardening.test.ts
-          tests/contracts/r01-runtime-probes.test.ts
-          tests/contracts/r01-adaptive-phase3.test.ts
-          tests/contracts/r01-cross-platform.test.ts
-          tests/contracts/r01-benchmark.test.ts
-          tests/contracts/r01-shell-writes.test.ts
-          tests/contracts/r01-phase1-product-surface.test.ts
-          tests/contracts/r01-tui-deep.test.ts
-          tests/contracts/r01-browser-deep.test.ts
-          tests/contracts/r01-ui-desktop-mobile.test.ts
-          tests/contracts/r01-visual-inspect.test.ts
           tests/contracts/session-model-switching.test.ts
           tests/contracts/windows-conpty.test.ts
           tests/contracts/windows-secure-files.test.ts
