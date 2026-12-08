@@ -420,6 +420,18 @@ export const searchPolicyHandler: PolicyHandler<PreparedSearch> = {
     }
     return null;
   },
+  beforeExecute(_runtime, state) {
+    return state.lspRule?.revalidate() ?? undefined;
+  },
+  afterExecute(_runtime, state, _prepared, output) {
+    const lspDenied = state.lspRule?.revalidate();
+    if (lspDenied) return {early: state.finish(lspDenied)};
+    return output;
+  },
+  beforeReturn(_runtime, state) {
+    const lspDenied = state.lspRule?.revalidate();
+    if (lspDenied) return state.finish(lspDenied);
+  },
 };
 
 export const patchPolicyHandler: PolicyHandler<PreparedPatch> = {

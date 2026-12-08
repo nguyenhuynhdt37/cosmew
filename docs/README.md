@@ -38,6 +38,8 @@ Full-viewport 1-column OpenCode dialog UX across MCP, Plugins, Hooks, Skills, Ag
 
 Removal of the Host Verification Engine (`/verify`, `--verify`, `verify_*` / `verification_plan` tools, `VerificationDialog`, SDK/IPC verification surface; contract `1.112`) with passive backward-compatible replay for legacy SQLite journals and settings, while preserving `account_verifications`, SHA-256 trust, `/goal`, and Learned Lessons. [ADR 0186](adr/0186-remove-verification-feature.md)
 
+Static Repo Map & zero-subprocess multi-language Symbol Outline in `@cosmew/code-intel` integrated directly into `lsp` (`repoMap`, static fallback for `documentSymbol` / `workspaceSymbol` under full `ToolDispatcher` & `Tool(lsp)` read policy). [ADR 0187](adr/0187-static-repo-map-and-symbol-outline.md)
+
 Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew

@@ -299,7 +299,7 @@ export class ToolOrchestrator {
           if (
             isLspTool(call.name) &&
             'kind' in nextPrepared &&
-            (nextPrepared.kind === 'read' || nextPrepared.kind === 'deferred')
+            (nextPrepared.kind === 'read' || nextPrepared.kind === 'search' || nextPrepared.kind === 'deferred')
           ) {
             return authorizeLspRule(this.options, this.permissions, call.name, nextPrepared.file, audit, signal).then(
               nextLspRule => finishPrepareAfterLsp(nextPrepared, nextLspRule),

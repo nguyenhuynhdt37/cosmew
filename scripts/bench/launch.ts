@@ -185,8 +185,6 @@ export function buildLaunch(
         '--effort',
         effort,
         '--fast',
-        '--verify',
-        'off',
         '--permission-mode',
         'acceptEdits',
         ...commands.flatMap(command => ['--allowedTools', 'Bash(' + command + ')']),

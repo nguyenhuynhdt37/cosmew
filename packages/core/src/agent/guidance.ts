@@ -44,7 +44,11 @@ export function explorationGuidance(
     ...(has('grep')
       ? ['grep: locate via "files_with_matches" or glob/type before "content"; page with head_limit/offset.']
       : []),
-    ...(has('lsp') ? ['Prefer lsp for defs/refs/types/symbols/call hierarchy; missing server != absent symbol.'] : []),
+    ...(has('lsp')
+      ? [
+          'Prefer lsp (repoMap for dir overview, documentSymbol/workspaceSymbol, defs/refs/types) before reading many files; missing server != absent symbol.',
+        ]
+      : []),
     ...(has('tool_output')
       ? ['tool_output references archived capture (not live state/permissions); page by output_id.']
       : []),

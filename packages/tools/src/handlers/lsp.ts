@@ -1,7 +1,18 @@
 import {fileURLToPath} from 'node:url';
 import {z} from 'zod';
 import {FutrynError, type ToolDescriptor} from '@cosmew/contracts';
-import {lspFailureMessage, offsetAt, toCodePointColumn, toUtf16Character, type LspManager} from '@cosmew/code-intel';
+import {
+  buildRepoMap,
+  extractFileOutline,
+  formatDocumentOutline,
+  lspFailureMessage,
+  offsetAt,
+  REPO_MAP_LIMITS,
+  searchStaticWorkspaceSymbols,
+  toCodePointColumn,
+  toUtf16Character,
+  type LspManager,
+} from '@cosmew/code-intel';
 import {WorkspaceDenied, type ResolvedPath} from '@cosmew/workspace';
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {
@@ -29,6 +40,7 @@ export const LSP_OPERATIONS = [
   'hover',
   'documentSymbol',
   'workspaceSymbol',
+  'repoMap',
   'goToImplementation',
   'prepareCallHierarchy',
   'incomingCalls',
@@ -48,7 +60,7 @@ export const lspDescriptor: ToolDescriptor = {
   name: 'lsp',
   capability: 'code.intel',
   description:
-    'Query LSP (prefer to grep for definitions/references/types). 1-based positions except documentSymbol (path) and workspaceSymbol (query; file path picks language). Returns path:line:column. External paths ask.',
+    'LSP + fast static code map (prefer to grep/repeated reads). 1-based positions except repoMap (dir/file, opt query), documentSymbol (file), workspaceSymbol (dir/file + query). External paths ask.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -211,12 +223,84 @@ function documentSymbols(value: unknown, depth = 0, out: string[] = []): string[
   return out;
 }
 
+function readStaticOutlineFile(options: ToolDispatcherOptions, file: ResolvedPath): ToolOutput {
+  const {bytes, size} = options.workspace.readBytes(file, REPO_MAP_LIMITS.maxFileBytes);
+  if (size > REPO_MAP_LIMITS.maxFileBytes)
+    return {
+      status: 'ok',
+      target: file.relative,
+      content: `${file.relative} exceeds ${Math.floor(REPO_MAP_LIMITS.maxFileBytes / 1024)} KiB static outline cap.`,
+    };
+  const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
+  const lines = formatDocumentOutline(extractFileOutline(text, file.relative));
+  return {
+    status: 'ok',
+    target: file.relative,
+    content: lines.length ? lines.join('\n') : 'No symbols.',
+  };
+}
+
+function staticCanRead(options: ToolDispatcherOptions, root: ResolvedPath): (file: ResolvedPath) => boolean {
+  const rootOutside = outsideWorkingDirectories(options, root.absolute);
+  return file => {
+    const decision = readTargetDecision(options, file);
+    if (decision.effect === 'allow') return true;
+    // When the caller explicitly authorized scanning an outside directory, allow ordinary source
+    // files inside that approved directory while still refusing secrets, .git, and deny rules.
+    return rootOutside && decision.effect === 'ask' && decision.reason === 'outside-working-directories';
+  };
+}
+
+function runStaticRepoMap(
+  options: ToolDispatcherOptions,
+  target: ResolvedPath,
+  query: string | undefined,
+  signal?: AbortSignal,
+): ToolOutput {
+  const result = buildRepoMap({
+    workspace: options.workspace,
+    root: target,
+    resolvePath: path => resolveWorkspacePath(options, path),
+    canRead: staticCanRead(options, target),
+    query,
+    signal,
+  });
+  return {
+    status: 'ok',
+    target: target.relative,
+    content: result.content,
+    truncated: result.truncated || undefined,
+  };
+}
+
+function runStaticWorkspaceSymbols(
+  options: ToolDispatcherOptions,
+  target: ResolvedPath,
+  query: string,
+  signal?: AbortSignal,
+): ToolOutput {
+  const result = searchStaticWorkspaceSymbols({
+    workspace: options.workspace,
+    root: target,
+    resolvePath: path => resolveWorkspacePath(options, path),
+    canRead: staticCanRead(options, target),
+    query,
+    signal,
+  });
+  return {
+    status: 'ok',
+    target: target.relative,
+    content: result.lines.length ? result.lines.join('\n') : 'No symbols.',
+    truncated: result.truncated || undefined,
+  };
+}
+
 export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
   const lsp = () => options.codeIntel!;
   return {
     descriptor: lspDescriptor,
-    available: () => options.codeIntel?.available() === true,
-    discoverable: options.codeIntelDiscoverable,
+    available: () => Boolean(options.codeIntel),
+    discoverable: () => Boolean(options.codeIntel),
     unavailable: {
       status: 'error',
       code: 'LSP_UNAVAILABLE',
@@ -230,23 +314,79 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
           `Expected {operation: ${LSP_OPERATIONS.join('|')}, path, line?, character?, query?}.`,
         );
       const input = parsed.data;
-      const positional = !['documentSymbol', 'workspaceSymbol'].includes(input.operation);
-      if (positional && (input.line === undefined || input.character === undefined))
+      const nonPositional =
+        input.operation === 'documentSymbol' || input.operation === 'workspaceSymbol' || input.operation === 'repoMap';
+      if (!nonPositional && (input.line === undefined || input.character === undefined))
         return refuse('INVALID_INPUT', `${input.operation} needs line and character (1-based).`);
       if (input.operation === 'workspaceSymbol' && !input.query)
         return refuse('INVALID_INPUT', 'workspaceSymbol needs a query.');
       const file = resolveWorkspacePath(options, input.path);
+
+      // Static Repo Map works on directories and single files with zero subprocesses.
+      if (input.operation === 'repoMap') {
+        if (file.kind !== 'directory' && file.kind !== 'file')
+          return refuse('INVALID_INPUT', `${file.relative} is not a file or directory.`);
+        const execute = async (signal?: AbortSignal) => runStaticRepoMap(options, file, input.query, signal);
+        return file.kind === 'directory'
+          ? {kind: 'search', file, reason: 'search-skips-secrets', execute}
+          : {kind: 'read', file, execute};
+      }
+
+      // Directory-scoped workspaceSymbol uses fast static symbol search under full search policy.
+      if (input.operation === 'workspaceSymbol' && file.kind === 'directory') {
+        return {
+          kind: 'search',
+          file,
+          reason: 'search-skips-secrets',
+          execute: async signal => runStaticWorkspaceSymbols(options, file, input.query!, signal),
+        };
+      }
+
       if (file.kind !== 'file') return refuse('INVALID_INPUT', `${file.relative} is not a file.`);
-      const status = lsp().status(file);
-      if (!status.ok) return refuse('LSP_UNAVAILABLE', status.message);
+
+      const manager = lsp();
+      const serverReady = manager.available() && manager.status(file).ok;
+
+      // Static fallback for documentSymbol / workspaceSymbol when no language server is available.
+      if (!serverReady) {
+        if (input.operation === 'documentSymbol') {
+          return {
+            kind: 'read',
+            file,
+            execute: async () => readStaticOutlineFile(options, file),
+          };
+        }
+        if (input.operation === 'workspaceSymbol') {
+          const scanRoot = options.workspace.resolve('.');
+          return {
+            kind: 'read',
+            file,
+            execute: async signal => runStaticWorkspaceSymbols(options, scanRoot, input.query!, signal),
+          };
+        }
+        const status = manager.available()
+          ? manager.status(file)
+          : ({
+              ok: false,
+              reason: 'unavailable',
+              message: 'Language servers need the native command sandbox, which is not available on this host.',
+            } as const);
+        return refuse('LSP_UNAVAILABLE', !status.ok ? status.message : 'Language server unavailable.');
+      }
+
       return {
         kind: 'read',
         file,
         execute: async signal => {
           try {
-            return await runOperation(options, lsp(), file, input, signal);
+            return await runOperation(options, manager, file, input, signal);
           } catch (error) {
             if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) throw error;
+            if (input.operation === 'documentSymbol') return readStaticOutlineFile(options, file);
+            if (input.operation === 'workspaceSymbol') {
+              const scanRoot = options.workspace.resolve('.');
+              return runStaticWorkspaceSymbols(options, scanRoot, input.query!, signal);
+            }
             if (error instanceof FutrynError && error.code === 'TIMEOUT')
               return refuse('LSP_TIMEOUT', 'The language server did not answer within 10 seconds.');
             return refuse('LSP_FAILED', lspFailureMessage(error) ?? 'The language server request failed.');
@@ -371,6 +511,8 @@ async function runOperation(
         .filter((l): l is string => l !== null);
       return done(lines, incoming ? 'No callers.' : 'No callees.');
     }
+    case 'repoMap':
+      return runStaticRepoMap(options, file, input.query, signal);
   }
 }
 
