@@ -104,6 +104,8 @@ ${HOOKS_HELP.trimEnd()}
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
   cosmew run [--json] < message.txt
   cosmew acp                     Serve the Agent Client Protocol over stdio
+  cosmew web [--port <n>] [--cd <dir>] [--permission-mode default|acceptEdits|plan]
+                                 Start the loopback-only Local Web Companion UI
   cosmew update | upgrade [--check] [--version <semver>] [--channel <tag>] [--method <m>] [--force] [--json]
   cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]

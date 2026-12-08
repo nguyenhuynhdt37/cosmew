@@ -40,6 +40,12 @@ Removal of the Host Verification Engine (`/verify`, `--verify`, `verify_*` / `ve
 
 Static Repo Map & zero-subprocess multi-language Symbol Outline in `@cosmew/code-intel` integrated directly into `lsp` (`repoMap`, static fallback for `documentSymbol` / `workspaceSymbol` under full `ToolDispatcher` & `Tool(lsp)` read policy). [ADR 0187](adr/0187-static-repo-map-and-symbol-outline.md)
 
+User-level per-role & `small_model` routing (`[model_routing]` in `~/.cosmew/config.toml` for compaction, session title, and read-only `explore`/`plan` subagents with safe fallback to the active session model). [ADR 0188](adr/0188-small-model-and-role-routing.md)
+
+Daemon Unix socket isolation in Linux `bwrap` (`--tmpfs /tmp` + `--remount-ro /tmp` around required submounts, `$XDG_RUNTIME_DIR` and read-only state masking, Linux CI `bwrap` verification) and macOS Seatbelt (`/tmp/cosmew-run-*`, state, `$XDG_RUNTIME_DIR` AF_UNIX denials). [ADR 0189](adr/0189-sandbox-daemon-socket-isolation.md)
+
+Loopback-only Local Web Companion (`cosmew web` on `127.0.0.1` with 256-bit Bearer auth, strict Host/Origin/CSRF protection, SSE streaming, diff, and permission approvals) and read-only `/status`, `/model`, `/diff` slash commands on `cosmew acp`. [ADR 0190](adr/0190-local-web-companion-and-acp-control-plane.md)
+
 Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew

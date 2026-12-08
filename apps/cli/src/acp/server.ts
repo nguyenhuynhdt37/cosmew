@@ -24,13 +24,26 @@ const METHODS = new Set([
   'session/set_mode',
   'session/cancel',
 ]);
-const AVAILABLE_COMMANDS = SLASH_COMMANDS.filter(
-  command => command.command === '/help' || command.command === '/compact',
-).map(command => ({
-  name: command.command.slice(1),
-  description: command.command === '/help' ? 'Show commands available in this editor session' : command.description,
-  ...(command.arguments ? {input: {hint: 'What to preserve'}} : {}),
-}));
+const ACP_COMMAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  '/help': 'Show commands available in this editor session',
+  '/status': 'Show workspace, model, permission mode, sandbox, and session status',
+  '/model': 'Show the active model and provider for this session (read-only)',
+  '/diff': 'Show current workspace diff (read-only)',
+};
+const ACP_COMMAND_ORDER = ['/help', '/status', '/model', '/diff', '/compact'] as const;
+const ACP_COMMAND_SET = new Set<string>(ACP_COMMAND_ORDER);
+const AVAILABLE_COMMANDS = ACP_COMMAND_ORDER.flatMap(name => {
+  const command = SLASH_COMMANDS.find(entry => entry.command === name);
+  if (!command) return [];
+  return [
+    {
+      name: command.command.slice(1),
+      description: ACP_COMMAND_DESCRIPTIONS[command.command] ?? command.description,
+      ...(command.command === '/compact' ? {input: {hint: 'What to preserve'}} : {}),
+    },
+  ];
+});
+const MAX_ACP_DIFF_CHARS = 32 * 1024;
 
 type Turn = {
   controller: AbortController;
@@ -100,6 +113,97 @@ function completedReason(finishReason: string, budgetStop: string | undefined) {
     return 'max_turn_requests';
   if (['content_filter', 'refusal', 'safety', 'blocked'].includes(finishReason)) return 'refusal';
   return 'end_turn';
+}
+
+function formatAcpStatus(session: Session): string {
+  const status = session.client.status();
+  const modelId = status.activeModel?.id ?? status.selection?.modelId ?? 'none';
+  const provider = status.activeProvider?.name ?? status.activeProvider?.id ?? 'none';
+  const sandboxState = status.sandbox.enabled
+    ? status.sandbox.autoAllowBashIfSandboxed
+      ? 'enabled (auto-allow sandboxed Bash)'
+      : 'enabled'
+    : 'disabled';
+  return [
+    `Session: ${session.id}${status.sessionTitle ? ` (${status.sessionTitle})` : ''}`,
+    `Workspace: ${status.workspace}`,
+    `Model: ${modelId} (${provider})`,
+    `Permission mode: ${status.permissionMode}`,
+    `Tools: ${session.client.toolsEnabled() ? 'enabled' : 'chat-only'}`,
+    `Sandbox: ${sandboxState}`,
+  ].join('\n');
+}
+
+function formatAcpModel(client: FutrynClient, args: string): string {
+  const status = client.status();
+  const modelId = status.activeModel?.id ?? status.selection?.modelId ?? 'none';
+  const providerId = status.activeProvider?.id ?? 'none';
+  const providerName = status.activeProvider?.name ?? providerId;
+  const lines = [
+    `Model: ${modelId}`,
+    `Provider: ${providerName}${providerName !== providerId ? ` (${providerId})` : ''}`,
+  ];
+  if (status.activeAccount?.alias) lines.push(`Account: ${status.activeAccount.alias}`);
+  if (status.activeModel?.contextLimit) {
+    lines.push(`Context limit: ${status.activeModel.contextLimit.toLocaleString('en-US')} tokens`);
+  }
+  if (status.activeModel?.outputLimit) {
+    lines.push(`Output limit: ${status.activeModel.outputLimit.toLocaleString('en-US')} tokens`);
+  }
+  if (status.reasoningEffort) lines.push(`Reasoning effort: ${status.reasoningEffort}`);
+  if (status.fastModeSupported) lines.push(`Fast mode: ${status.fastMode ? 'on' : 'off'}`);
+  if (args.trim()) {
+    lines.push('Note: /model is read-only in ACP. Switch models in the Cosmew TUI or CLI.');
+  }
+  return lines.join('\n');
+}
+
+async function formatAcpDiff(client: FutrynClient, redact: (text: string) => string): Promise<string> {
+  if (!client.toolsEnabled()) {
+    return 'Workspace diff is unavailable in chat-only mode (workspace access not granted).';
+  }
+  let report = await client.refreshWorkspaceDiff({base: 'uncommitted'});
+  if (report.state === 'not-repository' || report.state === 'git-unavailable') {
+    const sessionReport = await client.refreshWorkspaceDiff({base: 'session'});
+    if (sessionReport.state === 'ready') report = sessionReport;
+  }
+  if (report.state !== 'ready') {
+    return redact(report.message ?? 'Workspace diff is unavailable.');
+  }
+  if (!report.files.length) return 'No workspace changes.';
+
+  const header = `Workspace diff (${report.base ?? 'uncommitted'}${report.branch ? ` · ${report.branch}` : ''}): ${report.files.length} file(s), +${report.totalAdditions} / -${report.totalDeletions}`;
+  const out: string[] = [header];
+  let chars = header.length;
+  let truncated = Boolean(report.truncated);
+
+  const append = (line: string): boolean => {
+    if (chars + line.length + 1 > MAX_ACP_DIFF_CHARS) {
+      truncated = true;
+      return false;
+    }
+    out.push(line);
+    chars += line.length + 1;
+    return true;
+  };
+
+  for (const file of report.files) {
+    if (!append('')) break;
+    if (!append(`--- a/${file.oldPath ?? file.path}`)) break;
+    if (!append(`+++ b/${file.path}`)) break;
+    if (file.binary) {
+      if (!append('Binary file changed')) break;
+      continue;
+    }
+    for (const line of file.lines) {
+      const prefix = line.type === 'add' ? '+' : line.type === 'del' ? '-' : line.type === 'context' ? ' ' : '';
+      if (!append(`${prefix}${line.content}`)) break;
+    }
+    if (truncated) break;
+  }
+
+  if (truncated) out.push('[Diff truncated]');
+  return redact(out.join('\n'));
 }
 
 export function serveAcp(
@@ -446,16 +550,34 @@ export function serveAcp(
       await session.consent;
       if (signal.aborted) return {stopReason: 'cancelled'};
       const command = plainText ? parseSlashCommand(text) : undefined;
-      if (command?.definition?.command === '/help' || command?.definition?.command === '/compact') {
+      if (command?.definition?.command && ACP_COMMAND_SET.has(command.definition.command)) {
         if (command.error) throw invalidParams(command.error);
-        const message =
-          command.definition.command === '/help'
-            ? AVAILABLE_COMMANDS.map(entry => `/${entry.name} — ${entry.description}`).join('\n')
-            : (await runWithMcpClient(client, () => client.compact(command.args, {signal}))).compacted
+        let message: string;
+        switch (command.definition.command) {
+          case '/help':
+            message = AVAILABLE_COMMANDS.map(entry => `/${entry.name} — ${entry.description}`).join('\n');
+            break;
+          case '/status':
+            message = formatAcpStatus(session);
+            break;
+          case '/model':
+            message = formatAcpModel(client, command.args);
+            break;
+          case '/diff':
+            message = await formatAcpDiff(client, value => app.redactor.text(value));
+            break;
+          default:
+            message = (await runWithMcpClient(client, () => client.compact(command.args, {signal}))).compacted
               ? 'Context compacted.'
               : 'No older context to compact.';
+            break;
+        }
         if (signal.aborted) return {stopReason: 'cancelled'};
-        send(id, {sessionUpdate: 'agent_message_chunk', content: textBlock(message)});
+        for (const update of chunks('agent_message_chunk', app.redactor.text(message))) {
+          if (signal.aborted) return {stopReason: 'cancelled'};
+          send(id, update);
+          await rpc.drain();
+        }
         return {stopReason: 'end_turn'};
       }
       for (const image of images) attached.push((await client.attachImage(image)).id);

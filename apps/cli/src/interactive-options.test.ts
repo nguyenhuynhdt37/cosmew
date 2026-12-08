@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {interactiveLaunch} from './interactive-options';
+import {extractSubcommand, interactiveLaunch} from './interactive-options';
 
 test('split-process launch normalizes permission aliases without loading backend composition', () => {
   const launch = interactiveLaunch(
@@ -94,6 +94,18 @@ test('interactive launch resolves --inline, --fullscreen, --view and COSMEW_DISP
   expect(interactiveLaunch(['--view', 'bogus'], true, {})).toBeUndefined();
   expect(interactiveLaunch(['--view'], true, {})).toBeUndefined();
   expect(interactiveLaunch(['tui'], true, {COSMEW_DISPLAY_MODE: 'bogus'})).toBeUndefined();
+});
+
+test('extractSubcommand routes web subcommand and preserves leading/trailing options', () => {
+  expect(extractSubcommand(['web', '--port', '0', '--permission-mode', 'plan'])).toEqual({
+    name: 'web',
+    args: ['--port', '0', '--permission-mode', 'plan'],
+  });
+  expect(extractSubcommand(['--port', '8080', 'web', '--cd', '.'])).toEqual({
+    name: 'web',
+    args: ['--port', '8080', '--cd', '.'],
+  });
+  expect(extractSubcommand(['--', 'web'])).toBeUndefined();
 });
 
 test('canonical CLI rejects conflicting or invalid display mode flags with exit 64', async () => {

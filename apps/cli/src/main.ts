@@ -788,6 +788,11 @@ async function main() {
       process.exitCode = await acpCli(sub.args);
       return;
     }
+    if (sub?.name === 'web') {
+      const {webCli} = await import('./web-companion/cli');
+      process.exitCode = await webCli(sub.args);
+      return;
+    }
     if (sub?.name === 'exec') {
       process.exitCode = await execCli(sub.args);
       return;

@@ -23,7 +23,8 @@ Key flags for unattended execution:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
 - `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
-- `cosmew acp` — Serves the Agent Client Protocol over stdio for external host integrations.
+- `cosmew acp` — Serves the Agent Client Protocol over stdio for Zed / VS Code and other external hosts (including read-only `/status`, `/model`, and `/diff` slash commands).
+- `cosmew web` — Launches the loopback-only (`127.0.0.1`) Local Web Companion protected by a per-run 256-bit Bearer token (`/#token=...`), strict `Host`/`Origin` CSRF checks, SSE streaming, workspace diff inspection, and `ToolDispatcher` permission approvals (`--permission-mode default|acceptEdits|plan`; non-loopback hosts and `bypassPermissions` are refused).
 
 Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.
 

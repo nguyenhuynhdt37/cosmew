@@ -23,7 +23,8 @@ Các cờ quan trọng khi chạy tự động:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
 - `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
 - `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát (kèm tuỳ chọn `--max-turns`, `--max-budget-usd`, `--max-time`).
-- `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho các host tích hợp ngoài.
+- `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho Zed / VS Code và các host tích hợp ngoài (hỗ trợ cả lệnh slash chỉ đọc `/status`, `/model`, `/diff`).
+- `cosmew web` — Khởi chạy Local Web Companion chỉ nghe trên loopback (`127.0.0.1`), bảo vệ bằng Bearer token 256-bit riêng mỗi phiên (`/#token=...`), kiểm soát chặt `Host`/`Origin` chống DNS rebinding/CSRF, stream SSE, xem diff và duyệt quyền qua `ToolDispatcher` (`--permission-mode default|acceptEdits|plan`; từ chối bind non-loopback và `bypassPermissions`).
 
 Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
 

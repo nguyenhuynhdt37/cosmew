@@ -28,9 +28,19 @@ export function resolveDisplayModeFlag(
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 import type {BackendTuiOptions} from './interactive-entry';
 
-export type RoutedSubcommandName = 'mcp' | 'plugin' | 'hooks' | 'hook' | 'exec' | 'acp' | 'update' | 'upgrade';
+export type RoutedSubcommandName = 'mcp' | 'plugin' | 'hooks' | 'hook' | 'exec' | 'acp' | 'web' | 'update' | 'upgrade';
 
-const ROUTED_SUBCOMMANDS = new Set<string>(['mcp', 'plugin', 'hooks', 'hook', 'exec', 'acp', 'update', 'upgrade']);
+const ROUTED_SUBCOMMANDS = new Set<string>([
+  'mcp',
+  'plugin',
+  'hooks',
+  'hook',
+  'exec',
+  'acp',
+  'web',
+  'update',
+  'upgrade',
+]);
 
 const SUBCOMMAND_STRING_OPTIONS = [
   'provider',
@@ -114,6 +124,7 @@ const SUBCOMMAND_STRING_OPTIONS = [
   'tool',
   'input-json',
   'source',
+  'port',
 ] as const;
 
 const SUBCOMMAND_BOOLEAN_OPTIONS = new Set([
