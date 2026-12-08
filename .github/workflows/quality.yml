@@ -41,6 +41,25 @@ jobs:
           uname -a
       - name: Typecheck, lint and all product tests
         run: bun run quality
+      - name: Verify Linux bubblewrap sandbox isolation
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
+          echo "kernel.unprivileged_userns_clone=$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo unavailable)"
+          echo "kernel.apparmor_restrict_unprivileged_userns=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo unavailable)"
+          if bwrap --ro-bind / / /bin/true; then
+            echo "Live bwrap probe succeeded; enforcing live Linux bwrap isolation tests."
+            COSMEW_REQUIRE_LIVE_BWRAP=1 bun test tests/security/linux-bwrap-socket-isolation.test.ts tests/security/linux-bwrap-proxy-and-windows.test.ts
+          else
+            status=$?
+            echo "::warning::Live bwrap probe exited with ${status} (runner kernel/AppArmor likely restricts unprivileged user namespaces); running non-kernel bwrap contract tests without mocking live execution."
+            bun test tests/security/linux-bwrap-socket-isolation.test.ts tests/security/linux-bwrap-proxy-and-windows.test.ts
+          fi
 
   windows-verification:
     name: R01 verification (Windows)

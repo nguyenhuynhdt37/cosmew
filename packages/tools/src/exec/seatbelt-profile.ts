@@ -37,6 +37,8 @@ export interface SeatbeltOptions {
   denied?: string[];
   /** Localhost bind/connect (default true); helper services turn it off. */
   loopback?: boolean;
+  /** Optional override for `$XDG_RUNTIME_DIR` protection; defaults to `process.env.XDG_RUNTIME_DIR`. */
+  xdgRuntimeDir?: string;
 }
 
 /** SBPL regex for an absolute glob (`*` = within a segment, `**` = across segments); matches the path and everything below it. */
@@ -66,6 +68,40 @@ const caseInsensitive = (text: string) =>
 
 const quote = (text: string) => JSON.stringify(text);
 const subpath = (path: string) => `(subpath ${quote(path)})`;
+
+/**
+ * Fallback Unix socket directory used by `backend-daemon` when `<stateDir>/run/backend-*.sock`
+ * exceeds `sun_path` limits (ADR 0189). Both canonical and case-insensitive APFS forms are denied.
+ */
+const DAEMON_TMP_RUN_REGEX = '^(/private)?/tmp/cosmew-run-[0-9]+(/|$)';
+const DAEMON_TMP_RUN_CI_REGEX = `^(${caseInsensitive('/private')})?${caseInsensitive('/tmp/cosmew-run-')}([0-9]+|${caseInsensitive('user')})(/|$)`;
+
+const SYSTEM_ROOTS_NEVER_DENY_XDG = new Set([
+  '/',
+  '/tmp',
+  '/private',
+  '/private/tmp',
+  '/var',
+  '/private/var',
+  '/Users',
+  '/home',
+]);
+
+function realPath(path: string): string | undefined {
+  try {
+    return typeof realpathSync.native === 'function' ? realpathSync.native(path) : realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function prefixOf(target: string): string {
+  return target === '/' ? '/' : target + '/';
+}
+
+function pathContains(parent: string, child: string): boolean {
+  return child === parent || child.startsWith(prefixOf(parent));
+}
 
 export function secretPatterns(): SecretPatterns {
   const deny = SECRET_FILE_RULES.map(rule => {
@@ -280,32 +316,33 @@ export class SeatbeltSandbox implements NativeSandbox {
     }
     rules.push(...this.skillRules());
     if (state) {
+      const statePaths = this.protectedStatePaths();
       const skillExceptions = (this.options.skillDirectories ?? []).filter(directory =>
-        directory.startsWith(join(state, 'skills') + '/'),
+        statePaths.some(base => directory.startsWith(join(base, 'skills') + '/')),
       );
       if (skillExceptions.length) {
-        rules.push(`(deny file-write* ${subpath(state)})`);
-        rules.push(
-          `(deny file-read* (require-all ${subpath(state)} ${skillExceptions.map(directory => `(require-not ${subpath(directory)})`).join(' ')}))`,
-        );
-      } else rules.push(`(deny file-read* file-write* ${subpath(state)})`);
+        rules.push(`(deny file-write* ${statePaths.map(subpath).join(' ')})`);
+        for (const base of statePaths) {
+          rules.push(
+            `(deny file-read* (require-all ${subpath(base)} ${skillExceptions.map(directory => `(require-not ${subpath(directory)})`).join(' ')}))`,
+          );
+        }
+      } else rules.push(`(deny file-read* file-write* ${statePaths.map(subpath).join(' ')})`);
+    }
+    // Always hide backend-daemon fallback socket directories under `/tmp/cosmew-run-*` (ADR 0189).
+    rules.push(
+      `(deny file-read* file-write* (regex #${quote(DAEMON_TMP_RUN_REGEX)}) (regex #${quote(DAEMON_TMP_RUN_CI_REGEX)}))`,
+    );
+    const xdgRuntimePaths = this.protectedXdgRuntimePaths(sandbox);
+    if (xdgRuntimePaths.length > 0) {
+      rules.push(`(deny file-read* file-write* ${xdgRuntimePaths.map(subpath).join(' ')})`);
     }
     // The default sensitive list. A workspace that lives inside one of these (a repository under
     // ~/.claude, say) is the user's explicit choice and stays reachable.
-    const realPath = (p: string): string | undefined => {
-      try {
-        return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
-      } catch {
-        return undefined;
-      }
-    };
     const realWorkspace = realPath(workspace);
     const realHome = realPath(home);
-    const prefixOf = (target: string) => (target === '/' ? '/' : target + '/');
     const isInsideWorkspace = (target: string) =>
-      workspace === target ||
-      workspace.startsWith(prefixOf(target)) ||
-      (realWorkspace !== undefined && (realWorkspace === target || realWorkspace.startsWith(prefixOf(target))));
+      pathContains(target, workspace) || (realWorkspace !== undefined && pathContains(target, realWorkspace));
 
     const sensitiveSet = new Set<string>();
     for (const rel of SENSITIVE_HOME_PATHS) {
@@ -367,21 +404,71 @@ export class SeatbeltSandbox implements NativeSandbox {
     return rules;
   }
 
+  private protectedStatePaths(): string[] {
+    const {state} = this.options;
+    if (!state) return [];
+    const paths = new Set<string>([state]);
+    const resolved = realPath(state);
+    if (resolved) paths.add(resolved);
+    return [...paths];
+  }
+
+  private protectedXdgRuntimePaths(sandbox: CommandSandbox): string[] {
+    const raw = (this.options.xdgRuntimeDir ?? process.env.XDG_RUNTIME_DIR)?.trim();
+    if (!raw || !isAbsolute(raw) || /[\x00-\x1f\x7f]/.test(raw)) return [];
+    const normalized = raw.length > 1 ? raw.replace(/\/+$/, '') : raw;
+    const candidates = new Set<string>([normalized]);
+    const resolved = realPath(normalized);
+    if (resolved) candidates.add(resolved);
+
+    const keepPaths = new Set<string>();
+    for (const root of [...this.writableRoots(sandbox), this.options.scratch, this.options.home]) {
+      keepPaths.add(root);
+      const canonical = realPath(root);
+      if (canonical) keepPaths.add(canonical);
+    }
+
+    const out: string[] = [];
+    for (const candidate of candidates) {
+      if (SYSTEM_ROOTS_NEVER_DENY_XDG.has(candidate)) continue;
+      let shadowsKeep = false;
+      for (const keep of keepPaths) {
+        if (pathContains(candidate, keep)) {
+          shadowsKeep = true;
+          break;
+        }
+      }
+      if (!shadowsKeep) out.push(candidate);
+    }
+    return out;
+  }
+
+  private daemonUnixSocketDenyRules(sandbox: CommandSandbox): string[] {
+    const predicates = [`(regex #${quote(DAEMON_TMP_RUN_REGEX)})`, `(regex #${quote(DAEMON_TMP_RUN_CI_REGEX)})`];
+    for (const path of this.protectedStatePaths()) predicates.push(subpath(path));
+    for (const path of this.protectedXdgRuntimePaths(sandbox)) predicates.push(subpath(path));
+    return predicates.map(predicate => `(deny network-outbound (remote unix-socket ${predicate}))`);
+  }
+
   /**
    * Only the local machine is reachable: binding any local address (a dev server listens on
    * 0.0.0.0 by default) and traffic to and from localhost, exactly the three rules Codex emits for
    * `allow_local_binding` (`sandboxing/src/seatbelt.rs`, pinned 090be4df). Inbound is limited to
    * localhost, so a bound port is not reachable from other hosts. The Cosmew proxy listens on
    * loopback, so a command reaches external hosts only through it (ADR 0061); there is no rule that
-   * opens the network.
+   * opens the network. Explicit `remote unix-socket` denials at the end ensure daemon sockets under
+   * `state`, `/tmp/cosmew-run-*`, and `$XDG_RUNTIME_DIR` remain unreachable even if a future rule
+   * opens AF_UNIX (ADR 0189).
    */
-  private networkRules(_sandbox: CommandSandbox): string[] {
-    if (this.options.loopback === false) return ['(deny network*)'];
+  private networkRules(sandbox: CommandSandbox): string[] {
+    const unixSocketDenies = this.daemonUnixSocketDenyRules(sandbox);
+    if (this.options.loopback === false) return ['(deny network*)', ...unixSocketDenies];
     return [
       '(deny network*)',
       '(allow network-bind (local ip "*:*"))',
       '(allow network-inbound (local ip "localhost:*"))',
       '(allow network-outbound (remote ip "localhost:*"))',
+      ...unixSocketDenies,
     ];
   }
 }

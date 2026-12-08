@@ -355,11 +355,20 @@ describe('bubblewrap sandbox and linux self-test', () => {
       f.workspace,
     );
 
-    expect(hasArgSequence(argv, ['--tmpfs', '/tmp'])).toBe(false);
-    expect(hasArgSequence(argv, ['--bind', join(f.scratch, 'tmp'), join(f.scratch, 'tmp')])).toBe(true);
-    expect(hasArgSequence(argv, ['--bind', join(f.scratch, 'home'), join(f.scratch, 'home')])).toBe(true);
-    expect(hasArgSequence(argv, ['--bind', f.workspace, f.workspace])).toBe(true);
-    expect(hasArgSequence(argv, ['--bind', f.extra, f.extra])).toBe(true);
+    const roRootIdx = indexOfArgSequence(argv, ['--ro-bind', '/', '/']);
+    const tmpfsTmpIdx = indexOfArgSequence(argv, ['--tmpfs', '/tmp']);
+    const remountRoTmpIdx = indexOfArgSequence(argv, ['--remount-ro', '/tmp']);
+    const scratchTmpIdx = indexOfArgSequence(argv, ['--bind', join(f.scratch, 'tmp'), join(f.scratch, 'tmp')]);
+    const scratchHomeIdx = indexOfArgSequence(argv, ['--bind', join(f.scratch, 'home'), join(f.scratch, 'home')]);
+    const wsBindIdx = indexOfArgSequence(argv, ['--bind', f.workspace, f.workspace]);
+    const extraBindIdx = indexOfArgSequence(argv, ['--bind', f.extra, f.extra]);
+
+    expect(tmpfsTmpIdx).toBeGreaterThan(roRootIdx);
+    expect(scratchHomeIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(scratchTmpIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(wsBindIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(extraBindIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(remountRoTmpIdx).toBeGreaterThan(extraBindIdx);
     expect(hasArgSequence(argv, ['--ro-bind', '/dev/null', join(f.workspace, '.env')])).toBe(true);
 
     for (const root of [f.workspace, f.extra]) {
@@ -491,9 +500,13 @@ describe('bubblewrap sandbox and linux self-test', () => {
     expect(chdirIdx).toBeGreaterThan(-1);
     const probe = argv[chdirIdx + 1]!;
     expect(probe).not.toBe(f.workspace);
-    expect(hasArgSequence(argv, ['--bind', probe, probe])).toBe(true);
+    const tmpfsTmpIdx = indexOfArgSequence(argv, ['--tmpfs', '/tmp']);
+    const probeBindIdx = indexOfArgSequence(argv, ['--bind', probe, probe]);
+    const remountRoTmpIdx = indexOfArgSequence(argv, ['--remount-ro', '/tmp']);
+    expect(tmpfsTmpIdx).toBeGreaterThan(indexOfArgSequence(argv, ['--ro-bind', '/', '/']));
+    expect(probeBindIdx).toBeGreaterThan(tmpfsTmpIdx);
+    expect(remountRoTmpIdx).toBeGreaterThan(probeBindIdx);
     expect(hasArgSequence(argv, ['--bind', f.workspace, f.workspace])).toBe(false);
-    expect(hasArgSequence(argv, ['--tmpfs', '/tmp'])).toBe(false);
     expect(hasArgSequence(argv, ['--tmpfs', join(probe, '.cosmew'), '--remount-ro', join(probe, '.cosmew')])).toBe(
       true,
     );

@@ -39,6 +39,10 @@ export interface BubblewrapOptions {
   scratch: string;
   home: string;
   hideSecrets: boolean;
+  /** Optional override for `$XDG_RUNTIME_DIR` masking; defaults to `process.env.XDG_RUNTIME_DIR`. */
+  xdgRuntimeDir?: string;
+  /** Optional override for host `/tmp` path (defaults to `'/tmp'`; used to test root-exposes-tmp deterministically). */
+  tmpRoot?: string;
 }
 
 interface ResolvedTarget {
@@ -48,6 +52,21 @@ interface ResolvedTarget {
 
 const GLOB_META = /[*?]/;
 const MAX_GLOB_ENTRIES = 10_000;
+const DAEMON_TMP_DIR_RE = /^cosmew-run-/i;
+const SYSTEM_ROOTS_NEVER_MASK = new Set(['/', '/tmp', '/var', '/run', '/private', '/private/tmp', '/private/var']);
+
+function pathContains(parent: string, child: string): boolean {
+  if (parent === '/') return child.startsWith('/');
+  return child === parent || child.startsWith(parent + '/');
+}
+
+function canonicalOrRaw(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
 
 function statTarget(path: string): ResolvedTarget | null {
   try {
@@ -146,12 +165,12 @@ function resolveSandboxTargets(
 }
 
 /**
- * Linux bubblewrap sandbox (ADR 0035), modelled on Codex `sandboxing/src/bwrap.rs`: read-only
- * root, writable workspace bind (workspace-write) plus `additionalDirectories`, read-only `.git` with
- * an empty config, the default sensitive home directories hidden, masked Cosmew state, private TMPDIR,
- * a PID namespace that dies with the command, and no network.
- *
- * IMPLEMENTED — NOT TESTED on a Linux host.
+ * Linux bubblewrap sandbox (ADR 0035, ADR 0189), modelled on Codex `sandboxing/src/bwrap.rs`:
+ * read-only root, isolated `/tmp` tmpfs (remounted read-only after required submounts), writable
+ * workspace bind (workspace-write) plus `additionalDirectories`, read-only `.git` with an empty
+ * config, default sensitive home directories hidden, read-only masked Cosmew state and
+ * `$XDG_RUNTIME_DIR`, private TMPDIR, a PID namespace that dies with the command, and no network
+ * (except an explicitly bridged host proxy socket when `socat` is available).
  */
 export class BubblewrapSandbox implements NativeSandbox {
   readonly name = 'linux-bubblewrap' as const;
@@ -179,13 +198,14 @@ export class BubblewrapSandbox implements NativeSandbox {
       }
     }
 
+    const roots = [workspace, ...extraRoots];
     const readOnly: string[] = [];
     const readOnlyGitConfigs: string[] = [];
     const hiddenFiles: string[] = [];
     const hiddenDirectories: string[] = [];
     const seenMasked = new Set<string>();
 
-    for (const root of [workspace, ...extraRoots]) {
+    for (const root of roots) {
       const masks = scanExecutionMasks(root, (path, directory) => this.classify(root, path, directory));
       for (const path of masks.readOnly) {
         const abs = join(root.root, path);
@@ -235,6 +255,32 @@ export class BubblewrapSandbox implements NativeSandbox {
         ]
       : argv;
 
+    const configuredTmp = this.options.tmpRoot ?? '/tmp';
+    const canonicalTmp = canonicalOrRaw(configuredTmp);
+    const canonicalHome = canonicalOrRaw(home);
+    const rootExposesTmp = roots.some(
+      root =>
+        pathContains(root.root, configuredTmp) ||
+        (canonicalTmp !== configuredTmp && pathContains(root.root, canonicalTmp)),
+    );
+    const homeUnderTmpBind = this.homeUnderTmpBind(canonicalHome, configuredTmp, canonicalTmp, roots);
+    const maskedPaths = new Set<string>(hiddenDirectories);
+    const sensitiveHomeArgs = this.sensitiveHome(canonicalHome, roots, maskedPaths);
+    const stateMaskArgs = this.stateOutsideRoots(roots, maskedPaths);
+    const xdgRuntimeMaskArgs = this.xdgRuntimeDirMask(
+      [
+        ...roots.map(root => root.root),
+        scratch,
+        join(scratch, 'home'),
+        join(scratch, 'tmp'),
+        canonicalHome,
+        ...(proxySocket ? [proxySocket] : []),
+      ],
+      maskedPaths,
+    );
+    const daemonTmpMaskArgs = this.daemonTmpMasks(roots, configuredTmp, canonicalTmp, maskedPaths);
+    const proxyBindArgs = proxySocket ? ['--bind', proxySocket, BWRAP_PROXY_SOCKET_GUEST] : [];
+
     return [
       bwrap,
       '--die-with-parent',
@@ -252,32 +298,44 @@ export class BubblewrapSandbox implements NativeSandbox {
       '/dev',
       '--proc',
       '/proc',
+      // Isolate host `/tmp` completely so host AF_UNIX sockets (including `/tmp/cosmew-run-<uid>`)
+      // disappear from the sandbox mount namespace (ADR 0189). Required submounts under `/tmp` are
+      // bound below, and `/tmp` itself is remounted read-only afterward unless a root is `/tmp`.
+      '--tmpfs',
+      configuredTmp,
+      ...homeUnderTmpBind,
       readOnlyScratch ? '--ro-bind' : '--bind',
       join(scratch, 'home'),
       join(scratch, 'home'),
       readOnlyScratch ? '--ro-bind' : '--bind',
       join(scratch, 'tmp'),
       join(scratch, 'tmp'),
-      ...(proxySocket ? ['--bind', proxySocket, BWRAP_PROXY_SOCKET_GUEST] : []),
+      ...(!rootExposesTmp ? proxyBindArgs : []),
       writeMode ? '--bind' : '--ro-bind',
       workspace.root,
       workspace.root,
       ...extraRoots.flatMap(root => ['--bind', root.root, root.root]),
+      ...(rootExposesTmp ? proxyBindArgs : []),
       // Mount sensitive home paths AFTER workspace/extraRoots binds so workspace === home or an
       // extraRoot containing home can never expose ~/.ssh, ~/.aws, ~/.gnupg, ~/.cosmew, etc.
-      ...this.sensitiveHome(home, [workspace, ...extraRoots]),
+      ...sensitiveHomeArgs,
       ...denyWriteTargets.flatMap(target => ['--ro-bind', target.path, target.path]),
       ...readOnly.flatMap(abs => ['--ro-bind', abs, abs]),
       // Git works with an empty repository config; credentials stay hidden.
       ...readOnlyGitConfigs.flatMap(abs => ['--ro-bind', '/dev/null', abs]),
       ...hiddenFiles.flatMap(abs => ['--ro-bind', '/dev/null', abs]),
       ...hiddenDirectories.flatMap(abs => ['--tmpfs', abs, '--remount-ro', abs]),
-      ...this.stateOutsideRoots([workspace, ...extraRoots]),
+      ...stateMaskArgs,
+      ...xdgRuntimeMaskArgs,
+      ...daemonTmpMaskArgs,
       ...denyReadTargets.flatMap(target =>
         target.directory
           ? ['--tmpfs', target.path, '--remount-ro', target.path]
           : ['--ro-bind', '/dev/null', target.path],
       ),
+      // Keep `/tmp` itself read-only after submounts are in place (non-recursive remount) so
+      // commands can write only to their private `$TMPDIR` and workspace roots (ADR 0061, ADR 0189).
+      ...(!rootExposesTmp ? ['--remount-ro', configuredTmp] : []),
       '--chdir',
       cwd,
       '--',
@@ -285,25 +343,36 @@ export class BubblewrapSandbox implements NativeSandbox {
     ];
   }
 
+  /**
+   * When `home` lives under `/tmp/` (for example the Linux self-test's throwaway `probeHome`) and
+   * is not already covered by a workspace root, expose it read-only after `--tmpfs /tmp` so normal
+   * non-sensitive home reads keep working while `sensitiveHome` still masks credential subdirs.
+   */
+  private homeUnderTmpBind(
+    canonicalHome: string,
+    configuredTmp: string,
+    canonicalTmp: string,
+    roots: readonly WorkspaceRoot[],
+  ): string[] {
+    const tmpPrefixes =
+      canonicalTmp === configuredTmp ? [configuredTmp + '/'] : [configuredTmp + '/', canonicalTmp + '/'];
+    const matchedPrefix = tmpPrefixes.find(prefix => canonicalHome.startsWith(prefix));
+    if (!matchedPrefix) return [];
+    const firstSegment = canonicalHome.slice(matchedPrefix.length).split('/')[0] ?? '';
+    if (!firstSegment || DAEMON_TMP_DIR_RE.test(firstSegment)) return [];
+    if (roots.some(root => pathContains(root.root, canonicalHome))) return [];
+    if (!existsSync(canonicalHome)) return [];
+    return ['--ro-bind', canonicalHome, canonicalHome];
+  }
+
   /** Credential directories under the real home are hidden; the rest of the filesystem stays readable (ADR 0061). */
-  private sensitiveHome(home: string, roots: readonly WorkspaceRoot[]): string[] {
-    let canonicalHome = home;
-    try {
-      canonicalHome = realpathSync.native(home);
-    } catch {
-      /* keep raw home when non-existent */
-    }
+  private sensitiveHome(canonicalHome: string, roots: readonly WorkspaceRoot[], maskedPaths: Set<string>): string[] {
     const candidates = new Set<string>();
     for (const rel of SENSITIVE_HOME_PATHS) {
       const candidate = join(canonicalHome, rel);
       if (!existsSync(candidate)) continue;
-      let resolved = candidate;
-      try {
-        resolved = realpathSync.native(candidate);
-      } catch {
-        /* keep candidate */
-      }
-      if (roots.some(root => root.root === resolved || root.root.startsWith(resolved + '/'))) continue;
+      const resolved = canonicalOrRaw(candidate);
+      if (roots.some(root => pathContains(resolved, root.root))) continue;
       candidates.add(resolved);
     }
     const sorted = [...candidates].sort((a, b) => a.length - b.length);
@@ -311,11 +380,14 @@ export class BubblewrapSandbox implements NativeSandbox {
     const out: string[] = [];
     for (const path of sorted) {
       if (maskedDirs.some(dir => path.startsWith(dir + '/'))) continue;
+      if (maskedPaths.has(path)) continue;
       try {
         if (statSync(path).isDirectory()) {
           maskedDirs.push(path);
+          maskedPaths.add(path);
           out.push('--tmpfs', path, '--remount-ro', path);
         } else {
+          maskedPaths.add(path);
           out.push('--ro-bind', '/dev/null', path);
         }
       } catch {
@@ -331,6 +403,15 @@ export class BubblewrapSandbox implements NativeSandbox {
     if (name === '.cosmew' || name === '.futryn' || name === '.hannes') return 'hide';
     if (name.startsWith('.cosmew-patch-') || name.startsWith('.futryn-patch-') || name.startsWith('.hannes-patch-'))
       return 'hide';
+    const configuredTmp = this.options.tmpRoot ?? '/tmp';
+    const canonicalTmp = canonicalOrRaw(configuredTmp);
+    if (
+      (workspace.root === configuredTmp || workspace.root === canonicalTmp) &&
+      !path.includes('/') &&
+      DAEMON_TMP_DIR_RE.test(path)
+    ) {
+      return 'hide';
+    }
 
     const decision = evaluateRead(path, join(workspace.root, path), {stateDirectory: this.options.state});
     if (decision.effect === 'deny') return 'hide';
@@ -338,10 +419,93 @@ export class BubblewrapSandbox implements NativeSandbox {
     return 'keep';
   }
 
-  private stateOutsideRoots(roots: WorkspaceRoot[]): string[] {
+  private stateOutsideRoots(roots: readonly WorkspaceRoot[], maskedPaths: Set<string>): string[] {
     const {state} = this.options;
     if (!state) return [];
-    const insideRoot = roots.some(root => state === root.root || state.startsWith(root.root + '/'));
-    return insideRoot ? [] : ['--tmpfs', state];
+    const resolvedState = canonicalOrRaw(state);
+    const insideRoot = roots.some(root => pathContains(root.root, state) || pathContains(root.root, resolvedState));
+    if (insideRoot) return [];
+    const target = existsSync(state) ? resolvedState : state;
+    if (maskedPaths.has(target)) return [];
+    maskedPaths.add(target);
+    return ['--tmpfs', target, '--remount-ro', target];
+  }
+
+  /**
+   * Mask `$XDG_RUNTIME_DIR` with a read-only tmpfs when it points to an existing directory outside
+   * workspace/extraRoots/scratch/home/proxySocket, preventing AF_UNIX socket access there (ADR 0189).
+   */
+  private xdgRuntimeDirMask(protectedPaths: readonly string[], maskedPaths: Set<string>): string[] {
+    const raw = (this.options.xdgRuntimeDir ?? process.env.XDG_RUNTIME_DIR)?.trim();
+    if (!raw || !isAbsolute(raw) || /[\x00-\x1f\x7f]/.test(raw)) return [];
+    const target = statTarget(raw);
+    if (!target?.directory) return [];
+    if (SYSTEM_ROOTS_NEVER_MASK.has(target.path)) return [];
+    if (maskedPaths.has(target.path)) return [];
+    for (const keep of protectedPaths) {
+      if (!keep) continue;
+      const canonicalKeep = canonicalOrRaw(keep);
+      if (pathContains(target.path, keep) || pathContains(target.path, canonicalKeep)) return [];
+    }
+    maskedPaths.add(target.path);
+    return ['--tmpfs', target.path, '--remount-ro', target.path];
+  }
+
+  /**
+   * Defense-in-depth when `workspace` or an `extraRoot` exposes host `/tmp` directly (e.g. root is
+   * `/tmp` or `/`): explicitly mask every existing `cosmew-run-*` entry under `/tmp` (including
+   * `cosmew-run-<uid>` even if `/tmp` listing is restricted) after the root bind.
+   */
+  private daemonTmpMasks(
+    roots: readonly WorkspaceRoot[],
+    configuredTmp: string,
+    canonicalTmp: string,
+    maskedPaths: Set<string>,
+  ): string[] {
+    const exposedTmpDirs = new Set<string>();
+    for (const candidate of new Set([configuredTmp, canonicalTmp])) {
+      if (roots.some(root => pathContains(root.root, candidate))) {
+        exposedTmpDirs.add(candidate);
+      }
+    }
+    if (exposedTmpDirs.size === 0) return [];
+
+    const targets = new Map<string, ResolvedTarget>();
+    const uidEntry = `cosmew-run-${process.getuid?.() ?? 'user'}`;
+    for (const tmpDir of exposedTmpDirs) {
+      for (const directName of new Set([uidEntry, 'cosmew-run-user'])) {
+        const direct = join(tmpDir, directName);
+        const resolved = statTarget(direct);
+        if (resolved) targets.set(direct, {path: direct, directory: resolved.directory});
+      }
+      let entries;
+      try {
+        entries = readdirSync(tmpDir, {withFileTypes: true});
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!DAEMON_TMP_DIR_RE.test(entry.name)) continue;
+        const full = join(tmpDir, entry.name);
+        if (entry.isSymbolicLink()) {
+          const resolved = statTarget(full);
+          targets.set(full, {path: full, directory: resolved?.directory ?? false});
+        } else {
+          targets.set(full, {path: full, directory: entry.isDirectory()});
+        }
+      }
+    }
+
+    const out: string[] = [];
+    for (const target of [...targets.values()].sort((a, b) => a.path.localeCompare(b.path))) {
+      if (maskedPaths.has(target.path)) continue;
+      maskedPaths.add(target.path);
+      if (target.directory) {
+        out.push('--tmpfs', target.path, '--remount-ro', target.path);
+      } else {
+        out.push('--ro-bind', '/dev/null', target.path);
+      }
+    }
+    return out;
   }
 }
