@@ -3,8 +3,8 @@
   Used ~0 / 100k tokens (0%)
   ⛀ Instructions: 0 (0%)
   ⛁ Messages: 0 (0%)
-  ⛶ Free space: 85k (85%)
-  ⛝ Autocompact buffer: 15k (15%)
+  ⛶ Free space: 80k (80%)
+  ⛝ Autocompact buffer: 20k (20%)
   MCP: mcp.json · 0 agents · 1 skill
   System/tools excluded from estimate
 

@@ -1,9 +1,9 @@
   Cosmew · fixture                                                                       Δ 1 file +1 -1 ● · Fullscreen
                                                                   │Diff                                               ✕
- █▄   ▄█   Cosmew v0.2.0                                          │1 file changed +1 -1           source: Uncommitted ▾
-▄███████▄  sample-model · Personal                                │
-██▄███▄██  /fixture                                               │❯ M src/parser.ts                              +1 -1
- ▀██▄██▀   /model · /resume · /view · /help                       │
+██▄   ▄██  Cosmew v0.2.0                                          │1 file changed +1 -1           source: Uncommitted ▾
+█████████  sample-model · Personal                                │
+██❯  ▂▂██  /fixture                                               │❯ M src/parser.ts                              +1 -1
+ ▀█████▀   /model · /resume · /view · /help                       │
                                                                   │────────────────────────────────────────────────────
 ❯ Review the parser limit                                         │1/1 src/parser.ts                           modified
                                                                   │────────────────────────────────────────────────────

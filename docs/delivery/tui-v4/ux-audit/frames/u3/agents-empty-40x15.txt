@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents
-  [All(1)] Runs(0) Types(1)
-  0 runs · 1 type
-  No child agents in this session.
-  Ask Cosmew to delegate a task.
-    Types
-  ❯ explore
-    Built-in · Read files
+
+ ▏Search agents…                   esc
+ [All (1)] Runs (0) Types (1)
+
+   AGENT TYPES
+ > explore         Read files  Built-in
 
 
 
-
-
-  Enter open · r refresh · Esc close
+ ──────────────────────────────────────
+ Source: Built-in · Read-only
+ Tools: read
+ No child agents in this session. Ask …
+────────────────────────────────────────
+ view tab refresh ctrl+r  profile enter

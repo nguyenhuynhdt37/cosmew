@@ -38,18 +38,18 @@ const panels = [
   ['model', '/model', 'Select model', ['sample-model', 'Sample API', 'Search models', 'effort: default']],
   ['theme', '/theme', 'Sync with system', ['Code colors', 'Auto', 'Enter select', 'Esc cancel']],
   ['permissions', '/permissions', 'Add a new rule…', ['Allow', 'Blocked', 'Enter add rule', 'Esc close']],
-  ['mcp', '/mcp', 'catalog', ['1 needs sign-in', '+ Add MCP tool…']],
-  ['agents', '/agents', 'explore', ['Types', 'Child runs', 'completed']],
+  ['mcp', '/mcp', 'catalog', ['Sign in required', 'Search MCP servers']],
+  ['agents', '/agents', 'explore', ['AGENT TYPES', 'CHILD RUNS', 'completed']],
   ['tasks', '/tasks', 'Run parser tests', ['done', 'Enter output']],
   ['resume', '/resume', 'Fix parser validation', ['Review test coverage', 'Filter sessions', 'sample-model', 'Ctrl+N']],
   ['memory', '/memory', 'parser-layout', ['Open memory folder', 'Esc']],
-  ['skills', '/skills', '/review', ['Enabled', 'Filter skills…', 'Esc save and close']],
+  ['skills', '/skills', 'review', ['Enabled', 'Search skills…']],
   ['usage', '/usage', 'Usage', ['No usage yet in this session.', 'Quota not reported', 'Esc to close']],
   [
     'context',
     '/context',
     'Context · estimated usage',
-    ['Used ~0 / 100k tokens (0%)', 'Free space', '(85%)', 'Autocompact buffer', '(15%)'],
+    ['Used ~0 / 100k tokens (0%)', 'Free space', '(80%)', 'Autocompact buffer', '(20%)'],
   ],
   ['status', '/status', 'Workspace:', ['Permissions:', 'Sandbox:', 'OFF', 'Model:', 'sample-model', 'Esc to close']],
   ['diff', '/diff', 'source: Uncommitted', []],
@@ -716,9 +716,8 @@ for (const [width, rows] of sizes) {
         for (const required of markers) expect(view).toContain(required);
         if (name === 'mcp') {
           expect(view).toContain('Browse');
-          if (width >= 84) expect(view).toContain('Actions (click or → then Enter):');
-          else if (width >= 80) expect(view).toContain('Add Server');
-          else expect(view).toContain('Quick fix: press s (Sign in)');
+          expect(view).toContain('Sign in required');
+          expect(view).toContain('sign in space');
         }
         if (name === 'config' && width >= 80) expect(view).toMatch(/Display mode +FULLSCREEN/);
         if (name === 'diff') {
@@ -834,11 +833,11 @@ for (const [width, rows] of sizes) {
       async ui => {
         for (const [name, title, action] of [
           ['resume', 'No saved chats to resume yet.', 'Ctrl+N start a chat'],
-          ['agents', 'No child agents in this session.', 'Ask Cosmew to delegate a task.'],
+          ['agents', 'Search agents…', 'AGENT TYPES'],
           ['tasks', 'No background tasks', 'Ctrl+B moves a running task here.'],
           ['memory', 'No saved memories yet.', 'Ask Cosmew to remember a detail.'],
-          ['skills', 'No skills available.', '.cosmew/skills/<name>/SKILL.md'],
-          ['mcp', 'Connect extra tools', 'Browse popular MCP tools…'],
+          ['skills', 'No skills available', 'Search skills…'],
+          ['mcp', 'Search MCP servers…', 'GET STARTED'],
         ]) {
           await ui.executeSlashCommand(`/${name}`);
           const empty = await capture(ui, `${name}-empty`, action!);
@@ -881,11 +880,12 @@ for (const [width, rows] of sizes) {
         await ui.type('Inspect rendering');
         await ui.press(ENTER);
         const menu = await capture(ui, 'agent-running-actions', 'Stop agent');
-        expect(menu).toMatch(/❯ +View transcript/);
+        expect(menu).toMatch(/(?:❯|┃|>)\s+View transcript/);
         expect(menu).not.toContain('Stop agent (unavailable)');
         fixture.client.emitReactiveEvent('subagent.progress');
         await ui.handleKey('Down');
-        expect(ui.frame()).toMatch(/❯ +Stop agent/);
+        await ui.handleKey('Down');
+        expect(ui.frame()).toMatch(/(?:❯|┃|>)\s+Stop agent/);
         await ui.press(ENTER);
         expect(stopped).toBe(running.id);
       } finally {

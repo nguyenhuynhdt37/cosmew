@@ -1,26 +1,4 @@
-
-
-
- ────────────────────────────────────────────────────────────────────────────────────────────
-  █▄   ▄█    ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██
- ▄███████▄  ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██
- ██▄███▄██  ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███
-  ▀██▄██▀    ▀████▀  ▀████▀  ▀█████▀ ██    ██ ██████ ▀█▀  ▀█▀
- Cosmew v0.2.0 · ○ No account connected · Fullscreen
- /login to connect an account
- ────────────────────────────────────────────────────────────────────────────────────────────
- WORKSPACE                                             │ QUICK START
- Model   No model selected                             │ /model    Switch model & effort
- Account No account connected                          │ /resume   Continue a session
- Mode    Manual · sandbox off                          │ /view     Switch Inline / Fullscreen
- View    Fullscreen                                    │ /sandbox  Toggle OS sandbox
- Tools   1 skill                                       │ @file     Attach file context
- Path    /fixture                                      │ Shift+Tab Cycle permission mode
- ────────────────────────────────────────────────────────────────────────────────────────────
- RECENT SESSIONS                                                                      /resume
- › Fix parser validation                                                          8d ago · 1m
- › Review test coverage                                                                    3m
- ────────────────────────────────────────────────────────────────────────────────────────────
+  Cosmew v0.2.0 · ○ No account connected · ◈ /fixture                                     /help · /config · Fullscreen
 
 
 
@@ -30,11 +8,33 @@
 
 
 
+                              ██▄   ▄██   ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██
+                              █████████  ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██
+                              ██❯  ▂▂██  ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███
+                               ▀█████▀    ▀████▀  ▀████▀  ▀█████▀ ██    ██ ██████ ▀█▀  ▀█▀
+
+                                   No model selected · Manual · sandbox off · 1 skill
+                                              /login to connect an account
+
+              ────────────────────────────────────────────────────────────────────────────────────────────
+              ┃ ❯ Suggestion · Explain this codebase
+              ┃
+              ┃ No model selected                                 Tab accept · Enter send · Shift+Tab mode
+              ────────────────────────────────────────────────────────────────────────────────────────────
+
+                 /model model · /resume sessions · /view view · /sandbox · @file files · Shift+Tab mode
+
+              ────────────────────────────────────────────────────────────────────────────────────────────
+              RECENT SESSIONS                                                                      /resume
+              › Fix parser validation                                                          9d ago · 1m
+              › Review test coverage                                                                    3m
 
 
 
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-❯ Suggestion · Explain this codebase
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · alt+k palette · ctrl+r history
-  ⏸ manual mode on · ? help · fullscreen
+
+
+
+
+
+
+  ⏸ manual mode on                                                              ? help · Ctrl+R history · Alt+V inline

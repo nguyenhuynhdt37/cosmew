@@ -1,40 +1,40 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agent · child-1                                                                                                ✕ Esc
-  ← Agents / Inspect rendering
-  ❯ View transcript                                ┌─────────────────────────────────────────────────────────────────┐
-    Stop agent                                     │  Inspect rendering                                              │
-    Back to agents                                 │  ● running · bg · 5s                                            │
-                                                   │                                                                 │
-                                                   │  Run details                                                    │
-                                                   │  ───────────────────────────────────────────────────────────────│
-                                                   │  Agent type  explore                                            │
-                                                   │  Run ID      child-1                                            │
-                                                   │  Duration    5s                                                 │
-                                                   │  Tool calls  1 (background)                                     │
-                                                   │  Model       sample-model                                       │
-                                                   │                                                                 │
-                                                   │  Summary & output                                               │
-                                                   │  ───────────────────────────────────────────────────────────────│
-                                                   │  Found layout issue                                             │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   │                                                                 │
-                                                   └─────────────────────────────────────────────────────────────────┘
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Enter select · ■ stop · Esc back
+
+   Agent · child-1 Inspect rendering                                                                        esc back
+
+   > View transcript               Found layout issue                                                          1 step
+     Inspect run details & output  1 tool call
+     Stop agent                    Send stop signal to this running subagent                                  running
+     Back to agents                Return to agents list
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ● running · bg · 5s · explore · sample-model
+   Tool calls: 1
+   Found layout issue
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   stop ctrl+x                                                                                           select enter

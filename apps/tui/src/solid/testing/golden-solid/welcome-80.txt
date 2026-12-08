@@ -1,5 +1,5 @@
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  No account connected
-██▄███▄██  /Users/test/a-long-workspace/日本語
- ▀██▄██▀   /login to connect an account
+██▄   ▄██  Cosmew v0.2.0
+█████████  No account connected
+██❯  ▂▂██  /Users/test/a-long-workspace/日本語
+ ▀█████▀   /login to connect an account
 

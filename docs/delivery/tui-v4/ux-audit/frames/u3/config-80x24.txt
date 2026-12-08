@@ -15,7 +15,7 @@
    Workspace            /fixture
    Active directory     /fixture
    Shell                Runtime-selected shell
-     ↓ 48 more
+     ↓ 47 more
 
 
  ──────────────────────────────────────────────────────────────────────────────

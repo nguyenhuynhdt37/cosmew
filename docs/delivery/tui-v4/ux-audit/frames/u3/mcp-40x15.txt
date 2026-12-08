@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP Studio
-  [Mine(1)] Browse Add Import
-  1 MCP · 1 needs sign-in
-  ⚠ Sign-in needed
-  Sign in with your browser or paste
-  an API key to finish connecting.
-  Quick fix: press s (Sign in)
-  ❯ ⚠ catalog · Needs sign-in
-    + Add MCP tool…
+
+ ▏Search MCP servers…              esc
+ [Mine (1)] Browse Import
+
+ > catalog           Sign in required →
 
 
 
 
-  Enter manage · Esc close
+
+ ──────────────────────────────────────
+ Online service · Account: Sign-in nee…
+ ⚠ Sign-in needed — Sign in with your …
+────────────────────────────────────────
+ view tab   sign in space sign in enter

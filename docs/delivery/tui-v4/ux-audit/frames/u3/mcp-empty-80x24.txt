@@ -1,12 +1,12 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP Studio                                                             ✕ Esc
-  [Installed (0)]  Browse   Add Server   Import
-  Tab/Shift+Tab switch · 1–4 jump · Click any tab
-  Connect extra tools like GitHub, Figma, Playwright, or your database so
-  Cosmew can use them.
-  ❯ Browse popular MCP tools…
-    Paste a link, command, or JSON…
-    Set up URL or command manually…
+
+   ▏Search MCP servers…                                                  esc
+   [Installed (0)]  Browse  Import
+
+     GET STARTED
+   > Browse MCP registry              Discover popular & official MC…  Ctrl+B
+     Paste JSON / URL                 Paste npx/uvx command, URL, or…  Ctrl+V
+     Add local or remote server       Configure an HTTP URL or stdio…  Ctrl+A
+     Import from Claude / Cursor / …  Scan Claude, Cursor, VS Code, …  Ctrl+I
 
 
 
@@ -18,7 +18,7 @@
 
 
 
-
-
-  ────────────────────────────────────────────────────────────────────────────
-  ↑/↓ move · Enter select · f refresh · Esc close
+   ──────────────────────────────────────────────────────────────────────────
+   Connect tools like GitHub, Figma, Playwright, or Postgres from the MCP di…
+────────────────────────────────────────────────────────────────────────────────
+   view tab browse ctrl+b add ctrl+a import ctrl+i paste ctrl+v    open enter

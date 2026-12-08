@@ -1,8 +1,8 @@
 
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
+██▄   ▄██ Cosmew v0.2.0
+█████████ sample-model · Personal
+██❯  ▂▂██ /fixture
+ ▀█████▀  /model · /resume · /help
 
 ────────────────────────────────────────
  Create file

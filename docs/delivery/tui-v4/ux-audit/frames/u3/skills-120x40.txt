@@ -1,40 +1,40 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills                                                                                                         ✕ Esc
-  [All (1)]  Project (1)   Personal (0)   Built-in (0)
-  Tab/Shift+Tab switch · 1–4 jump · Click any tab
-  1 skill · 1 enabled · ~10 tokens
-  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
-  │ ⌕ Filter skills…                                  │ │  /review                                                   │
-  ╰───────────────────────────────────────────────────╯ │                                                            │
-    Project                                             │  Details                                                   │
-  ❯ /review [Enabled]                                   │  Visibility  Enabled                                       │
-                                                        │  Source      Project                                       │
-                                                        │  Size        ~10 tokens                                    │
-                                                        │  Model call  Allowed                                       │
-                                                        │  File path   .cosmew/skills/review/SKILL.md                │
-                                                        │                                                            │
-                                                        │  Description                                               │
-                                                        │  Review changes for regressions                            │
-                                                        │                                                            │
-                                                        │  Visibility mode                                           │
-                                                        │  Shown to you and loaded automatically when relevant.      │
-                                                        │                                                            │
-                                                        │  Actions (click or → then Enter):                          │
-                                                        │    Enabled (current)                                       │
-                                                        │    Set Name only                                           │
-                                                        │    Set User only                                           │
-                                                        │    Set Disabled                                            │
-                                                        │    Sort by token size (t)                                  │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        └────────────────────────────────────────────────────────────┘
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ↑/↓ move · Space toggle · → actions · t sort · Esc save and close
+
+   ▏Search skills…                                                                                               esc
+   [All (1)]  Project (1)  Personal (0)  Built-in (0)
+
+     PROJECT
+   > review          Review changes for regressions                                                  Enabled ✓ · ~10t
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Shown to you and loaded automatically when relevant.
+   /review · Project · ~10 tokens · .cosmew/skills/review/SKILL.md
+   1 skill · 1 enabled · ~10 active tokens
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   view tab sort tokens ctrl+s                                                          toggle space visibility enter

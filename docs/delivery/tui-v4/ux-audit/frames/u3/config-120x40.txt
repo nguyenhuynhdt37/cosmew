@@ -7,34 +7,34 @@
  │ ⌕ Press / to filter…                                        │ │  Auto-compact                                      │
  ╰─────────────────────────────────────────────────────────────╯ │                                                    │
    General                                                       │  Setting details                                   │
- ❯ Auto-compact             ON                                   │  ──────────────────────────────────────────────────│
-   Verbose                  OFF                                  │  Value    ON                                       │
-   Show turn duration       ON                                   │  Section  General                                  │
-   Format edited files      ON                                   │  Scope    Global                                   │
-   Display mode             FULLSCREEN                           │  Control  ←/→ or Enter to cycle                    │
-   Workspace                /fixture                             │                                                    │
-   Active directory         /fixture                             │  Description                                       │
-   Shell                    Runtime-selected shell               │  Automatically summarize older turns before        │
-   Notifications            ON                                   │  hitting the context limit                         │
-   Language                 English interface                    │                                                    │
-   Learn from mistakes      ON                                   │  Actions (click or Alt+→):                         │
-   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings… │    Change / Next value (ON) (→ or Enter)           │
-   Editor mode              normal                               │    Previous value (←)                              │
-   Verify before finishing  Off · Finish without an extra verif… │                                                    │
+ ❯ Auto-compact         ON                                       │  ──────────────────────────────────────────────────│
+   Verbose              OFF                                      │  Value    ON                                       │
+   Show turn duration   ON                                       │  Section  General                                  │
+   Format edited files  ON                                       │  Scope    Global                                   │
+   Display mode         FULLSCREEN                               │  Control  ←/→ or Enter to cycle                    │
+   Workspace            /fixture                                 │                                                    │
+   Active directory     /fixture                                 │  Description                                       │
+   Shell                Runtime-selected shell                   │  Automatically summarize older turns before        │
+   Notifications        ON                                       │  hitting the context limit                         │
+   Language             English interface                        │                                                    │
+   Learn from mistakes  ON                                       │  Actions (click or Alt+→):                         │
+   Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.jso… │    Change / Next value (ON) (→ or Enter)           │
+   Editor mode          normal                                   │    Previous value (←)                              │
    Models & Providers                                            │                                                    │
-   Provider                 Sample API                           │                                                    │
-   Account                  Personal                             │                                                    │
-   Default model            sample-model                         │                                                    │
-   Reasoning effort         Provider default                     │                                                    │
-   Endpoint / sign-in       Use secure provider connection flow  │                                                    │
-   Tools capability         supported                            │                                                    │
+   Provider             Sample API                               │                                                    │
+   Account              Personal                                 │                                                    │
+   Default model        sample-model                             │                                                    │
+   Reasoning effort     Provider default                         │                                                    │
+   Endpoint / sign-in   Use secure provider connection flow      │                                                    │
+   Tools capability     supported                                │                                                    │
    Agent                                                         │                                                    │
-   Mode                     chat                                 │                                                    │
-   Available tools          None                                 │                                                    │
-   Execution owner          Cosmew agent · Cosmew tools          │                                                    │
-   Request rounds           Unlimited                            │                                                    │
-   Tool calls               Unlimited                            │                                                    │
-     ↓ 31 more                                                   └────────────────────────────────────────────────────┘
+   Mode                 chat                                     │                                                    │
+   Available tools      None                                     │                                                    │
+   Execution owner      Cosmew agent · Cosmew tools              │                                                    │
+   Request rounds       Unlimited                                │                                                    │
+   Tool calls           Unlimited                                │                                                    │
+   Token budget         Unlimited                                │                                                    │
+     ↓ 30 more                                                   └────────────────────────────────────────────────────┘
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  ↑/↓ move · ←/→/Enter change · Alt+→ actions · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

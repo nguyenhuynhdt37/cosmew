@@ -1,40 +1,40 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills                                                                                                         ✕ Esc
-  [All (0)]  Project (0)   Personal (0)   Built-in (0)
-  Tab/Shift+Tab switch · 1–4 jump · Click any tab
-  Skills give Cosmew reusable workflows. Add .cosmew/skills/<name>/SKILL.md to create one.
-  ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐
-  │ ⌕ Filter skills…                                  │ │  Add reusable instruction packs in                         │
-  ╰───────────────────────────────────────────────────╯ │  .cosmew/skills/<name>/SKILL.md or ~/.cosmew/skills/.      │
-    No skills available.                                │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        │                                                            │
-                                                        └────────────────────────────────────────────────────────────┘
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ↑/↓ move · Space toggle · → actions · t sort · Esc save and close
+
+   ▏Search skills…                                                                                               esc
+   [All (0)]  Project (0)  Personal (0)  Built-in (0)
+
+   No skills available. Add .cosmew/skills/<name>/SKILL.md to create one.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Add .cosmew/skills/<name>/SKILL.md or ~/.cosmew/skills/<name>/SKILL.md to create a reusable skill.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   view tab sort tokens ctrl+s                                                          toggle space visibility enter

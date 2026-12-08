@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
-  [All(0)] Proj(0) User(0) Sys(0)
-  Skills give Cosmew reusable
-  workflows. Add
-  .cosmew/skills/<name>/SKILL.md to
-  create one.
-  ⌕ Filter skills…
-    No skills available.
+
+ ▏Search skills…                   esc
+ [All (0)] Proj (0) User (0) Sys (0)
+
+ No skills available. Add
+ .cosmew/skills/<name>/SKILL.md to
+ create one.
 
 
 
 
-
-  Esc close
+ ──────────────────────────────────────
+ Add .cosmew/skills/<name>/SKILL.md or…
+────────────────────────────────────────
+          toggle space visibility enter

@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents
-  [All(2)] Runs(1) Types(1)
-  1 run · 1 type · 1 completed
-    Child runs
-  ❯ ✔ completed · Inspect parser tests
-    explore · child-1 · 12s
-    Types
-    explore
 
+ ▏Search agents…                   esc
+ [All (2)] Runs (1) Types (1)
 
+   CHILD RUNS
+ > Inspect parser…    ✔ completed · 12s
+   AGENT TYPES
+   explore          Read fil…  Built-in
 
-
-
-  Enter open · t log · Esc close
+ ──────────────────────────────────────
+ explore · child-1 · 1 tool call (bg)
+ Found layout issue
+ 1 run · 1 type · 1 completed
+────────────────────────────────────────
+ view tab  transcript ctrl+t open enter

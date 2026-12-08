@@ -1,13 +1,8 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP Studio                                                             ✕ Esc
-  [Installed (1) !]  Browse   Add Server   Import
-  Tab/Shift+Tab switch · 1–4 jump · Click any tab
-  1 MCP · 1 needs sign-in
-  ⚠ Sign-in needed
-  Sign in with your browser or paste an API key to finish connecting.
-  Quick fix: press s (Sign in)
-  ❯ ⚠ catalog · Online · Needs sign-in
-    + Add MCP tool…
+
+   ▏Search MCP servers…                                                  esc
+   [Installed (1)]  Browse  Import
+
+   > catalog         HTTP                                  Sign in required →
 
 
 
@@ -20,5 +15,10 @@
 
 
 
-  ────────────────────────────────────────────────────────────────────────────
-  ↑/↓ move · Enter manage · f refresh · Esc close
+
+   ──────────────────────────────────────────────────────────────────────────
+   Online service · Account: Sign-in needed
+   ⚠ Sign-in needed — Sign in with your browser or paste an API key to finis…
+   Config: /fixture-config/mcp.json
+────────────────────────────────────────────────────────────────────────────────
+   view tab browse ctrl+b add ctrl+a              sign in space sign in enter

@@ -1,40 +1,40 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agents                                                                                                         ✕ Esc
-  [All (2)]  Runs (1)   Agent Types (1)
-  Tab/Shift+Tab switch · 1–3 jump · Click any tab
-  1 run · 1 type · 1 completed
-    Child runs                                           ┌───────────────────────────────────────────────────────────┐
-  ❯ ✔ completed · Inspect parser tests (12s)             │  Inspect parser tests                                     │
-    Types                                                │  explore · child-1 · 1 tool call                          │
-    explore · Built-in                                   │                                                           │
-                                                         │  Run details                                              │
-                                                         │  ─────────────────────────────────────────────────────────│
-                                                         │  Status      ✔ completed                                  │
-                                                         │  Agent type  explore                                      │
-                                                         │  Run ID      child-1                                      │
-                                                         │  Duration    12s                                          │
-                                                         │  Tool calls  1 (background)                               │
-                                                         │  Model       sample-model                                 │
-                                                         │                                                           │
-                                                         │  Summary & output                                         │
-                                                         │  ─────────────────────────────────────────────────────────│
-                                                         │  Found layout issue                                       │
-                                                         │                                                           │
-                                                         │  Actions (click or → then Enter):                         │
-                                                         │    View transcript (t)                                    │
-                                                         │    Manage run actions (Enter)                             │
-                                                         │    Refresh list (r)                                       │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         │                                                           │
-                                                         └───────────────────────────────────────────────────────────┘
-  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Enter details · t transcript · → actions · r refresh · Esc close
+
+   ▏Search agents…                                                                                               esc
+   [All (2)]  Runs (1)  Agent Types (1)
+
+     CHILD RUNS
+   > Inspect parser tests  explore · child-1 · sample-model                                         ✔ completed · 12s
+     AGENT TYPES
+     explore               Read files                                                                        Built-in
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   explore · child-1 · 1 tool call (bg)
+   Found layout issue
+   1 run · 1 type · 1 completed
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   view tab refresh ctrl+r                                                               transcript ctrl+t open enter

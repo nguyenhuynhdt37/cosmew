@@ -3,7 +3,7 @@
   ← Checkpoints / Restore options
   ❯ 1. Restore code and conversation                     ┌───────────────────────────────────────────────────────────┐
     2. Restore conversation only                         │  Checkpoint details                                       │
-    3. Restore code only                                 │  8d ago · 1 file · src/parser.ts +1 -1                    │
+    3. Restore code only                                 │  9d ago · 1 file · src/parser.ts +1 -1                    │
     4. Summarize from here                               │                                                           │
     5. Never mind                                        │  Review the parser limit                                  │
                                                          │                                                           │

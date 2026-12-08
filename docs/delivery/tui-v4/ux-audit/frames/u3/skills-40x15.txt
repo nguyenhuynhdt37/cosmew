@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Skills
-  [All(1)] Proj(1) User(0) Sys(0)
-  1 skill · 1 enabled · ~10 tokens
-  ⌕ Filter skills…
-    Project
-  ❯ /review [Enabled]
-    Review changes for regressions
+
+ ▏Search skills…                   esc
+ [All (1)] Proj (1) User (0) Sys (0)
+
+   PROJECT
+ > review          Review c…  Enabled ✓
 
 
 
-
-
-
-  Space toggle · Esc save and close
+ ──────────────────────────────────────
+ Shown to you and loaded automatically…
+ /review · Project · ~10 tokens · .cos…
+ 1 skill · 1 enabled · ~10 active toke…
+────────────────────────────────────────
+          toggle space visibility enter

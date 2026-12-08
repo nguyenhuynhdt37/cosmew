@@ -1,11 +1,10 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Agent · child-1                                                        ✕ Esc
-  ← Agents / Inspect rendering
-  ●   child-1 [explore] Inspect rendering · running · bg · 1 tool · 0 tokens ·
-   5s
-  ❯ View transcript
-    Stop agent
-    Back to agents
+
+   Agent · child-1 Inspect rendering                                esc back
+
+   > View transcript               Found layout issue                  1 step
+     Inspect run details & output  1 tool call
+     Stop agent                    Send stop signal to this running…  running
+     Back to agents                Return to agents list
 
 
 
@@ -17,8 +16,9 @@
 
 
 
-
-
-
-  ────────────────────────────────────────────────────────────────────────────
-  Enter select · ■ stop · Esc back
+   ──────────────────────────────────────────────────────────────────────────
+   ● running · bg · 5s · explore · sample-model
+   Tool calls: 1
+   Found layout issue
+────────────────────────────────────────────────────────────────────────────────
+   stop ctrl+x                                                   select enter

@@ -2,6 +2,6 @@
   Rewind                                                                 ✕ Esc
   Restore the code and/or conversation to the point before…
     Review the parser limit
-      8d ago · 1 file · src/parser.ts +1 -1
+      9d ago · 1 file · src/parser.ts +1 -1
   ❯ Current state
   Enter review restore options · Esc cancel

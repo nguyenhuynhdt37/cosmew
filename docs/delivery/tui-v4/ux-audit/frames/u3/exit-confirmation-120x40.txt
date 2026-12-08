@@ -1,26 +1,4 @@
-
-
-
- ────────────────────────────────────────────────────────────────────────────────────────────
-  █▄   ▄█    ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██
- ▄███████▄  ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██
- ██▄███▄██  ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███
-  ▀██▄██▀    ▀████▀  ▀████▀  ▀█████▀ ██    ██ ██████ ▀█▀  ▀█▀
- Cosmew v0.2.0 · ● Ready · Fullscreen
- ────────────────────────────────────────────────────────────────────────────────────────────
- WORKSPACE                                             │ QUICK START
- Model   sample-model                                  │ /model    Switch model & effort
- Account Personal                                      │ /resume   Continue a session
- Mode    Manual · sandbox off                          │ /view     Switch Inline / Fullscreen
- View    Fullscreen                                    │ /sandbox  Toggle OS sandbox
- Tools   1 skill                                       │ @file     Attach file context
- Path    /fixture                                      │ Shift+Tab Cycle permission mode
- ────────────────────────────────────────────────────────────────────────────────────────────
- RECENT SESSIONS                                                                      /resume
- › Fix parser validation                                                          8d ago · 1m
- › Review test coverage                                                                    3m
- ────────────────────────────────────────────────────────────────────────────────────────────
-⚠ Scheduled parser check failed. · parser-check
+  Cosmew v0.2.0 · ● Ready · ◈ /fixture                                                    /help · /config · Fullscreen
 
 
 
@@ -30,11 +8,33 @@
 
 
 
+                              ██▄   ▄██   ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██
+                              █████████  ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██
+                              ██❯  ▂▂██  ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███
+                               ▀█████▀    ▀████▀  ▀████▀  ▀█████▀ ██    ██ ██████ ▀█▀  ▀█▀
+
+                                sample-model · Personal · Manual · sandbox off · 1 skill
+
+              ────────────────────────────────────────────────────────────────────────────────────────────
+              ┃ ❯ Suggestion · Explain this codebase
+              ┃
+              ┃ sample-model · ◐ default                          Tab accept · Enter send · Shift+Tab mode
+              ────────────────────────────────────────────────────────────────────────────────────────────
+
+                 /model model · /resume sessions · /view view · /sandbox · @file files · Shift+Tab mode
+
+              ⚠ Scheduled parser check failed. · parser-check
+
+              ────────────────────────────────────────────────────────────────────────────────────────────
+              RECENT SESSIONS                                                                      /resume
+              › Fix parser validation                                                          9d ago · 1m
+              › Review test coverage                                                                    3m
 
 
 
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-❯ Suggestion · Explain this codebase
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  tab/→ accept suggestion · shift+tab permissions · / commands · @ files · alt+k palette · ctrl+r history
-  Ctrl+C again to exit
+
+
+
+
+
+  Ctrl+C again to exit                                                          ? help · Ctrl+R history · Alt+V inline

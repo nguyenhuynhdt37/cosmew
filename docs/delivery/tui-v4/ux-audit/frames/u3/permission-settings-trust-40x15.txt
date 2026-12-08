@@ -1,6 +1,6 @@
-▄███████▄ sample-model · Personal
-██▄███▄██ /fixture
- ▀██▄██▀  /model · /resume · /help
+█████████ sample-model · Personal
+██❯  ▂▂██ /fixture
+ ▀█████▀  /model · /resume · /help
 
 ────────────────────────────────────────
  Trust settings

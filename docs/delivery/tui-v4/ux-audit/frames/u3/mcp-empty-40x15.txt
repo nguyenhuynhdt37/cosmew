@@ -1,15 +1,15 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  MCP Studio
-  [Mine(0)] Browse Add Import
-  Connect extra tools like GitHub,
-  Figma, Playwright, or your database
-  so Cosmew can use them.
-  ❯ Browse popular MCP tools…
-    Paste a link, command, or JSON…
-    Set up URL or command manually…
+
+ ▏Search MCP servers…              esc
+ [Mine (0)] Browse Import
+
+   GET STARTED
+ > Browse MCP reg…  Discover p…  Ctrl+B
+   Paste JSON / U…  Paste npx/…  Ctrl+V
+   Add local or r…  Configure …  Ctrl+A
+   Import from Cl…  Scan Claud…  Ctrl+I
 
 
-
-
-
-  Enter select · Esc close
+ ──────────────────────────────────────
+ Connect tools like GitHub, Figma, Pla…
+────────────────────────────────────────
+ view tab browse ctrl+b      open enter

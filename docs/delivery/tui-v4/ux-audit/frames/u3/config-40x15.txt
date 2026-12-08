@@ -9,7 +9,7 @@
    Show turn duration   ON
    Format edited files  ON
    Display mode         FULLSCREEN
-     ↓ 51 more
+     ↓ 50 more
 
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc close
