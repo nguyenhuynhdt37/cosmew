@@ -78,6 +78,7 @@ test('model reads a workspace file through the tool loop; result returns to the 
     'update_plan',
     'web_search',
     'web_fetch',
+    'lsp',
     'agent',
     'agent_message',
     'agent_wait',

@@ -72,6 +72,7 @@ const OFFERED = [
   'update_plan',
   'web_search',
   'web_fetch',
+  'lsp',
   'agent',
   'agent_message',
   'agent_wait',
