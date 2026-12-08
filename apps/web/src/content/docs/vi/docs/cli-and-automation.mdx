@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định khi tắt verification, `"1.90"` khi chạy `--goal` lúc tắt verification, hoặc `"1.98"` khi bật `--verify`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.110"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.112"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -23,7 +23,6 @@ Các cờ quan trọng khi chạy tự động:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
 - `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
 - `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát (kèm tuỳ chọn `--max-turns`, `--max-budget-usd`, `--max-time`).
-- `--verify <off|strict>` — Bật bước kiểm chứng cơ học và chuyển trường `contractVersion` của luồng `HeadlessEvent` sang `"1.98"`.
 - `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho các host tích hợp ngoài.
 
 Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
@@ -70,7 +69,8 @@ Cosmew tự nhận diện phương thức đã cài (`npm`, `bun`, `pnpm`, `yarn
 
 - Các bản cài qua package manager tự uỷ quyền cập nhật đúng trình quản lý gói đó.
 - Bản binary độc lập kiểm chứng chữ ký trong `SHA256SUMS.txt` trước khi thay thế file chạy nguyên tử và gửi tín hiệu dừng êm các backend nhàn rỗi.
-- Đặt `COSMEW_NO_UPDATE_CHECK=1` (hoặc `CI=true`) để tắt kiểm tra cập nhật nền khi khởi động.
+- Các bản production đã phát hành (cài qua npm/trình quản lý gói hoặc binary biên dịch) hiển thị banner cập nhật bền vững và badge trên màn hình chào khi có phiên bản mới, đọc cache cục bộ ngay lập tức và làm mới nền bất đồng bộ mà không làm chậm khởi động; chạy từ mã nguồn dev hoặc môi trường test bỏ qua kiểm tra tự động.
+- Đặt `COSMEW_NO_UPDATE_CHECK=1` (hoặc `CI=true`, hoặc `"updates": {"autoCheck": false}` trong `~/.cosmew/settings.json`) để tắt kiểm tra cập nhật nền khi khởi động.
 
 ## Hướng dẫn xuất bản Website này (`apps/web`)
 

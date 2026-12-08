@@ -25,15 +25,19 @@ Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao.
 | `/init` | — | Phân tích repository ở chế độ chỉ đọc (cần đã chọn model) và tạo file `AGENTS.md` ở gốc dự án. |
 | `/diff` | — | Kiểm tra chi tiết diff Git hiện tại trong repository. |
 | `/tasks` | `/bashes` | Quản lý shell chạy nền và xem chi tiết hội thoại từng subagent. |
-| `/agents` | — | Xem danh sách agent con đang chạy hoặc đã xong và chuyển qua lại giữa các nhánh con. |
+| `/agents` | — | Mở Agents Studio (1 cột có tìm kiếm trực tiếp) để xem subagent đang chạy/đã xong và chuyển qua lại giữa các nhánh con. |
+| `/goal` | — | Chạy, kiểm tra, tạm dừng hoặc tiếp tục mục tiêu tự hành nhiều lượt cho tới khi đạt tiêu chí hoàn tất. |
+| `/view` | `/inline`, `/fullscreen` | Chuyển nhanh giữa Fullscreen (màn hình trung tâm) và chế độ Inline cuộn terminal gốc. |
 | `/resume` | `/sessions`, `/continue` | Khôi phục phiên làm việc SQLite đã lưu mà không chạy lại các tác dụng phụ cũ. |
 | `/fork` | — | Rẽ nhánh hội thoại hiện tại thành một luồng độc lập mới. |
 | `/compact` | — | Tóm tắt ngữ cảnh cũ kèm trọng tâm tuỳ chọn (`/compact [trọng tâm]`). |
 | `/clear` | `/new`, `/reset` | Làm mới cuộc trò chuyện hiện tại và đặt tên cho luồng mới (tuỳ chọn). |
 | `/memory` | — | Xem các ghi nhớ dự án thuộc phạm vi người dùng. |
-| `/skills` | `/skill` | Kiểm tra các skill phát hiện được và bật/tắt mức hiển thị. |
-| `/plugin` | `/plugins` | Quản lý plugin cấp người dùng (`~/.cosmew/plugins/`), marketplace và duyệt tin cậy SHA-256. |
-| `/mcp` | — | Mở trình quản lý MCP để xem danh sách tool, trạng thái OAuth và chẩn đoán kết nối. |
+| `/extensions` | — | Mở Extensions Hub hợp nhất quản lý MCP, Plugins, Hooks, Skills và Agents. |
+| `/skills` | `/skill` | Mở Skills Studio xem kỹ năng phát hiện được, ngân sách token và đổi trạng thái hiển thị (`Space`). |
+| `/hooks` | — | Mở Hooks Studio để tạo, bật/tắt, nhập, chạy thử (dry-run / live) hooks trên 20 sự kiện vòng đời. |
+| `/plugin` | `/plugins` | Mở Plugin Studio duyệt/cài plugin cấp người dùng (`~/.cosmew/plugins/`), chạy doctor/rollback và duyệt tin cậy SHA-256. |
+| `/mcp` | — | Mở MCP Studio duyệt registry, nối server stdio/HTTP, quản lý OAuth/vault bí mật và chẩn đoán kết nối. |
 | `/status` | — | Xem provider, tài khoản, model đang dùng, chế độ quyền, sandbox, thống kê phiên và năng lực backend. |
 | `/usage` | `/cost`, `/stats` | Thống kê lượng token theo lượt/phiên, nguồn provider và hạn mức báo cáo. |
 | `/context` | — | Soi kích thước prompt nền, sức chứa ngữ cảnh và báo cáo kiểm toán tối ưu token. |
@@ -52,6 +56,8 @@ Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao.
 | --- | --- |
 | `Tab` | Tự hoàn thành lệnh `/`, đường dẫn `@` hoặc skill `$` đang chọn. |
 | `Shift+Tab` | Xoay vòng chế độ quyền: `default` &rarr; `acceptEdits` &rarr; `plan`. |
+| `Alt+V` | Chuyển nhanh giữa Fullscreen và chế độ Inline cuộn terminal gốc (`/view`). |
+| `Alt+K` | Mở Command Palette tìm kiếm nhanh mọi lệnh. |
 | `Ctrl+O` | Bật/tắt chế độ xem chi tiết payload đầu vào và kết quả đầy đủ của từng tool. |
 | `Ctrl+Q` | Bật/tắt chế độ bôi đen văn bản gốc của terminal để copy bằng chuột. |
 | `Ctrl+B` | Chuyển lệnh shell đang chạy xuống nền vào hàng đợi `/tasks`. |

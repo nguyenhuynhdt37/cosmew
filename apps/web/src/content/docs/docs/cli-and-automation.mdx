@@ -7,7 +7,7 @@ Beyond the interactive terminal UI, Cosmew provides headless execution modes for
 
 ## Headless automation (`cosmew exec`)
 
-Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs with verification off, `"1.90"` for `--goal` runs with verification off, or `"1.98"` when `--verify` is enabled), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.110"`, reported by `cosmew --version --json`):
+Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs, or `"1.90"` for `--goal` runs), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.112"`, reported by `cosmew --version --json`):
 
 ```sh
 cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
@@ -23,7 +23,6 @@ Key flags for unattended execution:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
 - `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
-- `--verify <off|strict>` — Enables mechanical verification and switches `HeadlessEvent` output to `contractVersion: "1.98"`.
 - `cosmew acp` — Serves the Agent Client Protocol over stdio for external host integrations.
 
 Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.
@@ -70,7 +69,8 @@ Cosmew detects how it was installed (`npm`, `bun`, `pnpm`, `yarn`, `homebrew`, `
 
 - Package-manager installs delegate cleanly to the active manager.
 - Standalone binary installations verify `SHA256SUMS.txt` before performing an atomic binary replacement and signaling idle background hosts to retire cleanly.
-- Set `COSMEW_NO_UPDATE_CHECK=1` (or `CI=true`) to silence background startup version checks.
+- Shipped production builds (npm/package-manager installs and compiled binaries) show a persistent update banner and welcome badge when a newer version is available, reading the local cache immediately and refreshing asynchronously in the background without delaying startup; source checkouts and test runs skip automatic checks.
+- Set `COSMEW_NO_UPDATE_CHECK=1` (or `CI=true`, or `"updates": {"autoCheck": false}` in `~/.cosmew/settings.json`) to silence background startup version checks.
 
 ## Deploying this website (`apps/web`)
 

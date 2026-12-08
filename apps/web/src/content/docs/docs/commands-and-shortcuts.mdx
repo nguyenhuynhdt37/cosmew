@@ -25,15 +25,19 @@ Cosmew follows a keyboard-first terminal workflow. Start in `default` mode to ap
 | `/init` | — | Analyze the repository read-only (requires an active model) and generate `AGENTS.md` at the project root. |
 | `/diff` | — | Inspect current git diffs inside the repository. |
 | `/tasks` | `/bashes` | Manage running background shells and inspect child subagent transcripts. |
-| `/agents` | — | View active or completed subagents and switch between sibling conversations. |
+| `/agents` | — | Open Agents Studio (1-column live search) to view active/completed subagents and switch between sibling conversations. |
+| `/goal` | — | Run, inspect, pause, or resume autonomous multi-turn goals until completion criteria are met. |
+| `/view` | `/inline`, `/fullscreen` | Switch between Fullscreen (Centered Focus Stage) and native scrollback Inline mode. |
 | `/resume` | `/sessions`, `/continue` | Restore a saved SQLite session without replaying unfinished side effects. |
 | `/fork` | — | Branch the current conversation into a separate thread. |
 | `/compact` | — | Summarize older history with an optional focus instruction (`/compact [focus]`). |
 | `/clear` | `/new`, `/reset` | Reset the active conversation and optionally give the new thread a name. |
 | `/memory` | — | Browse user-scoped project memories. |
-| `/skills` | `/skill` | Inspect discovered skills and toggle visibility. |
-| `/plugin` | `/plugins` | Manage user-scoped plugins (`~/.cosmew/plugins/`), marketplaces, and SHA-256 trust approvals. |
-| `/mcp` | — | Open the MCP manager to inspect tools, OAuth status, and server diagnostics. |
+| `/extensions` | — | Open the unified Extensions Hub across MCP, Plugins, Hooks, Skills, and Agents. |
+| `/skills` | `/skill` | Open Skills Studio to inspect discovered skills, token budgets, and toggle visibility (`Space`). |
+| `/hooks` | — | Open Hooks Studio to create, toggle, import, dry-run, and live-test lifecycle hooks across 20 events. |
+| `/plugin` | `/plugins` | Open Plugin Studio to browse/install user-scoped plugins (`~/.cosmew/plugins/`), run doctor/rollback, and manage SHA-256 trust approvals. |
+| `/mcp` | — | Open MCP Studio to browse the registry, connect stdio/HTTP servers, manage OAuth/vault secrets, and run diagnostics. |
 | `/status` | — | View active provider, account, model, permission mode, sandbox state, session stats, and backend capabilities. |
 | `/usage` | `/cost`, `/stats` | View turn/session token usage, provider attribution, and reported quotas. |
 | `/context` | — | Inspect active prompt overhead, context window capacity, and token-optimization audits. |
@@ -52,6 +56,8 @@ Cosmew follows a keyboard-first terminal workflow. Start in `default` mode to ap
 | --- | --- |
 | `Tab` | Complete the highlighted slash command, `@` file path, or `$` skill. |
 | `Shift+Tab` | Cycle permission mode: `default` &rarr; `acceptEdits` &rarr; `plan`. |
+| `Alt+V` | Toggle between Fullscreen and native scrollback Inline view (`/view`). |
+| `Alt+K` | Open the searchable Command Palette. |
 | `Ctrl+O` | Toggle detailed transcript payloads and expanded tool arguments/outputs. |
 | `Ctrl+Q` | Toggle native terminal text selection for drag-and-copy. |
 | `Ctrl+B` | Move a supported running shell command into the background (`/tasks`). |

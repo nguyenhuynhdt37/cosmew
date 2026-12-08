@@ -9,7 +9,7 @@ Cosmew pairs controlled **Model Context Protocol (MCP)** integration with isolat
 
 Cosmew loads MCP server definitions strictly from user-owned `~/.cosmew/mcp.json`. Repository-committed `.mcp.json` or plugin MCP configurations are treated as untrusted and never launched automatically.
 
-Open `/mcp` (or jump straight to a tab with `/mcp browse`, `/mcp add`, `/mcp import`) to launch **MCP Studio** — a visual 4-tab GUI with mouse/keyboard support, 2-column inspector, one-click registry browsing, smart paste, and unified OAuth / API-key sign-in — or manage servers directly from the CLI:
+Open `/mcp` (or `/extensions`, or jump straight to `/mcp browse`, `/mcp add`, `/mcp import`) to launch **MCP Studio** — a full-viewport 1-column interface with always-on live fuzzy search, one-click mouse/keyboard controls, registry browsing, smart paste, doctor diagnostics, and unified OAuth / OS keyring credential management — or manage servers directly from the CLI:
 
 ```sh
 # Search the official MCP Registry
@@ -33,7 +33,7 @@ Supported capabilities:
 
 ## Subagents & background execution
 
-Cosmew supports delegating independent exploration, review, or verification tasks to specialized subagents:
+Cosmew supports delegating independent exploration, review, or testing tasks to specialized subagents:
 
 - Subagents execute inside Cosmew's own loop and obey the same `ToolDispatcher` permission policies (`plan` mode subagents remain strictly read-only).
 - Press `Ctrl+B` during long-running tests or builds to push execution into background `/tasks` while you continue working in the main conversation.
